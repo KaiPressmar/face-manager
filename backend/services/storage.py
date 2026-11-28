@@ -1564,9 +1564,10 @@ def normalize_face_status_filters(face_statuses):
 
 
 def _matching_images_cte(
-    folders=None, persons=None, face_statuses=None, *, all_photos=False, selection=None, person_id=None,
+    folders=None, persons=None, face_statuses=None, *, all_photos=False, selection=None,
+    person_id=None, include_locations=False,
 ):
-    """Build the common CTE used for image pagination queries."""
+    """Select one matching image ID, with preferred location details when requested."""
     folders = folders or []
     persons = _normalize_person_filters(persons)
     face_statuses = normalize_face_status_filters(face_statuses)
@@ -1635,31 +1636,34 @@ def _matching_images_cte(
         profile_params = [FACE_REVIEW_STATUS_ACTIVE, person_id]
         profile_location_join = "JOIN person_images ON person_images.image_id = location.image_id"
 
+    if include_locations:
+        # The selected path is unique. Fetch its columns only when building the page.
+        location_columns = "location.image_id, MIN(location.path) AS path"
+        location_group = "GROUP BY location.image_id"
+        location_details = (
+            ", location.path AS image_path, location.directory, location.filename, location.created_at"
+        )
+        location_join = """
+        JOIN image_location location ON location.path = location_matches.path
+                                    AND location.image_id = location_matches.image_id
+        """
+    else:
+        location_columns = "DISTINCT location.image_id"
+        location_group = location_details = location_join = ""
+
     sql = f"""
-    WITH {person_images} ranked_locations AS (
-        SELECT
-            location.image_id,
-            location.path,
-            location.directory,
-            location.filename,
-            location.created_at,
-            ROW_NUMBER() OVER (
-                PARTITION BY location.image_id ORDER BY location.path
-            ) AS location_rank
+    WITH {person_images} location_matches AS (
+        SELECT {location_columns}
         FROM image_location location
         {profile_location_join}
         {location_where}
+        {location_group}
     ),
     matching_images AS (
-        SELECT
-            i.id AS image_id,
-            location.path AS image_path,
-            location.directory,
-            location.filename,
-            location.created_at
+        SELECT i.id AS image_id{location_details}
         FROM image i
-        JOIN ranked_locations location
-            ON location.image_id = i.id AND location.location_rank = 1
+        JOIN location_matches ON location_matches.image_id = i.id
+        {location_join}
         WHERE {selection_sql}
         {face_clause}
         {person_clause}
@@ -1692,7 +1696,7 @@ def list_available_image_persons(folders=None):
     cache_key = ("available_persons", tuple(folders))
 
     def load_people():
-        cte, params = _matching_images_cte(folders=folders, persons=[])
+        cte, params = _matching_images_cte(folders=folders)
         conn = get_conn()
         rows = conn.execute(
             f"""
@@ -1760,10 +1764,12 @@ def list_images_page(
     )
 
     def load_page():
-        cte, params = _matching_images_cte(
+        filters = dict(
             folders=folders, persons=persons, face_statuses=face_statuses, all_photos=all_photos,
             selection=selection, person_id=person_id,
         )
+        count_cte, count_params = _matching_images_cte(**filters)
+        page_cte, page_params = _matching_images_cte(**filters, include_locations=True)
         matching_order = _image_order_by("matching_images.", sort_by, sort_direction)
         paged_order = _image_order_by("paged_images.", sort_by, sort_direction)
         visible_placeholders = ",".join("?" for _ in visible_statuses)
@@ -1772,15 +1778,15 @@ def list_images_page(
         conn.execute("BEGIN")
         total = conn.execute(
             f"""
-            {cte}
+            {count_cte}
             SELECT COUNT(*) AS total
             FROM matching_images
             """,
-            params,
+            count_params,
         ).fetchone()["total"]
         rows = conn.execute(
             f"""
-            {cte}
+            {page_cte}
             , paged_images AS (
                 SELECT *
                 FROM matching_images
@@ -1816,7 +1822,7 @@ def list_images_page(
             LEFT JOIN person p ON c.person_id = p.id
             ORDER BY {paged_order}, f.id
             """,
-            [*params, limit, offset, *visible_statuses],
+            [*page_params, limit, offset, *visible_statuses],
         ).fetchall()
         conn.close()
         return rows, total

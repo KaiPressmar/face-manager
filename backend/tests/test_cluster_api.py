@@ -339,7 +339,7 @@ class ClusterApiTest(unittest.TestCase):
         import_queue,
         auto_cluster_queue,
     ):
-        import_queue.snapshot.return_value = {"running_count": 0, "queued_count": 0}
+        import_queue.has_work.return_value = False
         auto_cluster_queue.start.return_value = {
             "id": "upgrade-1",
             "reason": f"software_version:{app.APP_VERSION}",

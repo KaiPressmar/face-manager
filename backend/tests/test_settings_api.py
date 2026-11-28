@@ -362,7 +362,7 @@ class SettingsApiTest(unittest.TestCase):
 
     @patch("backend.app.import_queue")
     def test_export_database_requires_idle_queue(self, import_queue):
-        import_queue.snapshot.return_value = {"running_count": 1, "queued_count": 0}
+        import_queue.has_work.return_value = True
 
         with self.assertRaises(HTTPException) as raised:
             app.api_export_database()
@@ -388,6 +388,7 @@ class SettingsApiTest(unittest.TestCase):
         validate_database_file,
         schedule_version_clustering_upgrade,
     ):
+        import_queue.has_work.return_value = False
         import_queue.snapshot.return_value = {"running_count": 0, "queued_count": 0}
         mkstemp.return_value = (12, "/tmp/import.sqlite")
 
