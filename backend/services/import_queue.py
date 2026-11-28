@@ -1005,6 +1005,15 @@ class ImportQueue:
             self._notify_change()
         return len(moved)
 
+    def has_work(self, *, include_paused: bool = True) -> bool:
+        """Check for active, queued or optionally paused imports under the queue lock."""
+        with self._condition:
+            return bool(
+                self._active_job_ids
+                or self._pending
+                or (include_paused and any(job.status == "paused" for job in self._jobs.values()))
+            )
+
     def snapshot(self) -> dict:
         """Return current, queued, and retained terminal jobs.
 

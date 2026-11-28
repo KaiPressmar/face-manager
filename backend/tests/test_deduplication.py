@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -309,6 +310,53 @@ class DeduplicationMigrationTest(unittest.TestCase):
 
                 persons = list_available_image_persons([str(photos)])
                 self.assertEqual(persons, ["Anna", "Unbekannt"])
+
+    def test_image_page_counts_each_located_photo_once_and_uses_preferred_matching_path(self):
+        with tempfile.TemporaryDirectory() as temp_dir, patch.object(
+            schema, "DB_PATH", str(Path(temp_dir) / "library.sqlite"),
+        ):
+            root = Path(temp_dir)
+            folder = root / "photos"
+            outside = root / "archive" / "original.jpg"
+            preferred = folder / "first.jpg"
+            later_alias = folder / "renamed.jpg"
+            without_faces = folder / "without-faces.jpg"
+            without_location = folder / "without-location.jpg"
+            schema.init_db(scan_sources=False)
+            with closing(schema.get_conn()) as conn, conn:
+                conn.executemany(
+                    "INSERT INTO image(id, path, directory, filename) VALUES (?, ?, ?, ?)",
+                    [(i, str(path), str(path.parent), path.name) for i, path in enumerate(
+                        [outside, without_faces, without_location], start=1,
+                    )],
+                )
+                conn.executemany(
+                    "INSERT INTO image_location(image_id, path, directory, filename, created_at) VALUES (?, ?, ?, ?, ?)",
+                    [(i, str(path), str(path.parent), path.name, date) for i, path, date in [
+                        (1, outside, "2026-01-01"),
+                        (1, preferred, "2026-06-01"),
+                        (1, later_alias, "2026-07-01"),
+                        (2, without_faces, None),
+                    ]],
+                )
+                conn.execute("INSERT INTO person(id, name) VALUES (1, 'Anna')")
+                conn.execute("INSERT INTO cluster(id, person_id) VALUES (1, 1)")
+                conn.execute("INSERT INTO face(image_id, cluster_id) VALUES (1, 1), (1, 1), (3, NULL)")
+
+            filters = {"folders": [str(folder)], "all_photos": True, "limit": 1}
+            rows, total = list_images_page(**filters)
+            self.assertEqual(total, 2)
+            self.assertEqual(len(rows), 2)
+            self.assertEqual([(row["image_path"], row["location_count"], row["created_at"]) for row in rows], [
+                (str(preferred), 3, "2026-06-01"),
+                (str(preferred), 3, "2026-06-01"),
+            ])
+            rows, total = list_images_page(**filters, offset=1)
+            self.assertEqual(total, 2)
+            self.assertEqual([(row["image_path"], row["face_id"]) for row in rows], [(str(without_faces), None)])
+            self.assertEqual(list_images_page(**filters, offset=2), ([], 2))
+            self.assertEqual(list_available_image_persons([str(folder)]), ["Anna"])
+            self.assertEqual(list_images_page(person_id=1)[0][0]["image_path"], str(outside))
 
     def test_person_names_are_deduplicated_and_filtered_case_insensitively(self):
         with tempfile.TemporaryDirectory() as temp_dir:

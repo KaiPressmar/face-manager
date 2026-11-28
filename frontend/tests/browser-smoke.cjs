@@ -11,6 +11,7 @@ const helpTourFlow = require('./help-tour-flow.cjs');
 const importSourcesFlow = require('./import-sources-flow.cjs');
 const manualFaceFlow = require('./manual-face-flow.cjs');
 const workspaceNavigationFlow = require('./workspace-navigation-flow.cjs');
+const windowedGalleryFlow = require('./windowed-gallery-flow.cjs');
 const mapFaceliftFlow = require('./map-facelift-flow.cjs');
 const { streetTileFixture } = require('./street-tile-fixture.cjs');
 const personDirectoryFlow = require('./person-directory-flow.cjs');
@@ -2004,6 +2005,7 @@ async function suggestionRefreshFlow(browser, errors) {
       archiveAssignment: (browser, errors) => archiveAssignmentFlow(browser, errors, newPage, webBase),
       compactReview: (browser, errors) => compactReviewFlow(browser, errors, newPage, webBase),
       pagedLibraryFacesFlow,
+      windowedGallery: (browser, errors) => windowedGalleryFlow(browser, errors, newPage, webBase),
       liveWorkflowFlow,
       personDirectory: (browser, errors) => personDirectoryFlow(browser, errors, newPage, webBase),
       existingFlow,

@@ -253,12 +253,7 @@ def _describe_background_activity() -> str | None:
             "Der Bildimport wird gerade sicher abgeschlossen und die Ansichten "
             "werden aktualisiert. Bitte warten Sie einen kurzen Moment."
         )
-    import_snapshot = import_queue.snapshot()
-    if isinstance(import_snapshot, dict) and (
-        import_snapshot.get("running_count")
-        or import_snapshot.get("queued_count")
-        or import_snapshot.get("paused_count")
-    ):
+    if import_queue.has_work():
         return (
             "Ein Bildimport läuft oder wartet. Diese Änderung ist vorübergehend "
             "gesperrt, damit keine Zuordnungen verloren gehen. Bitte warten Sie, "
@@ -437,8 +432,7 @@ import_queue = ImportQueue(
 def _source_scan_idle() -> bool:
     if library.restoring or _imports_finalizing:
         return False
-    queue = import_queue.snapshot()
-    return not (queue["running_count"] or queue["queued_count"])
+    return not import_queue.has_work(include_paused=False)
 
 
 def _publish_import_source_scan(source_id, status, processed, unavailable=0) -> None:
@@ -479,17 +473,12 @@ def _reclustering_writer_available() -> bool:
     """Return whether the single SQLite writer is free for a clustering pass.
 
     Reclustering shares the writer with imports, so a queued clustering task
-    must wait while an import is running, queued, or finalizing. It does not
+    must wait while an import is running, queued, paused, or finalizing. It does not
     consult the auto-cluster queue itself, which serialises its own tasks.
     """
     if _imports_finalizing > 0 or library.restoring:
         return False
-    import_snapshot = import_queue.snapshot()
-    return not (
-        import_snapshot.get("running_count")
-        or import_snapshot.get("queued_count")
-        or import_snapshot.get("paused_count")
-    )
+    return not import_queue.has_work()
 
 
 auto_cluster_queue = AutoClusterQueue(
@@ -501,14 +490,7 @@ auto_cluster_queue = AutoClusterQueue(
 
 def is_backend_idle_for_thumbnail_warmup() -> bool:
     """Return whether low-priority thumbnail warming may run."""
-    if library.restoring:
-        return False
-    import_snapshot = import_queue.snapshot()
-    if import_snapshot.get("running_count", 0) > 0:
-        return False
-    if import_snapshot.get("queued_count", 0) > 0:
-        return False
-    if import_snapshot.get("paused_count", 0) > 0:
+    if library.restoring or import_queue.has_work():
         return False
 
     auto_cluster_snapshot = auto_cluster_queue.snapshot()
@@ -660,12 +642,7 @@ def schedule_version_clustering_upgrade() -> bool:
             _version_clustering_pending = False
             return False
 
-        import_snapshot = import_queue.snapshot()
-        if (
-            import_snapshot.get("running_count")
-            or import_snapshot.get("queued_count")
-            or import_snapshot.get("paused_count")
-        ):
+        if import_queue.has_work():
             _version_clustering_pending = True
             logger.info(
                 "Deferred clustering upgrade for version %s until imports are idle",
@@ -704,12 +681,7 @@ def schedule_version_clustering_upgrade() -> bool:
 
 def is_backend_idle_for_reclustering() -> bool:
     """Return whether low-priority assignment-triggered clustering may start."""
-    import_snapshot = import_queue.snapshot()
-    if (
-        import_snapshot.get("running_count")
-        or import_snapshot.get("queued_count")
-        or import_snapshot.get("paused_count")
-    ):
+    if import_queue.has_work():
         return False
     task = auto_cluster_queue.snapshot().get("task")
     return not (
@@ -1185,9 +1157,8 @@ def serialize_import_snapshot(snapshot, display_platform: str):
 
 
 def ensure_database_is_idle() -> None:
-    """Reject database mutation while imports are queued or running."""
-    snapshot = import_queue.snapshot()
-    if snapshot["running_count"] or snapshot["queued_count"] or snapshot.get("paused_count"):
+    """Reject database mutation while imports are active, queued, or paused."""
+    if import_queue.has_work():
         raise HTTPException(
             status_code=409,
             detail="Eine Datensicherung ist erst möglich, wenn alle Bilder hinzugefügt wurden.",

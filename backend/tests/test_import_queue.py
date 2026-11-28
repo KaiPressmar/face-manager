@@ -87,6 +87,7 @@ class ImportQueueTest(unittest.TestCase):
             for job in self.queue.snapshot()["jobs"]
         ))
         self.assertEqual(self.processor.started, ["/photos/first"])
+        self.assertTrue(self.queue.has_work(include_paused=False))
 
         snapshot = self.queue.snapshot()
         queued = next(job for job in snapshot["jobs"] if job["id"] == second["id"])
@@ -174,12 +175,16 @@ class ImportQueueTest(unittest.TestCase):
         self.queue = ImportQueue(self.processor, repository=self.repository, auto_start=False)
         self.assertEqual(self.queue.snapshot()["waiting_for_source_count"], 2)
         self.assertEqual(self.queue.snapshot()["queued_count"], 0)
+        self.assertFalse(self.queue.has_work())
         self.assertEqual(self.queue.resume("manual")["status"], "queued")
+        self.assertTrue(self.queue.has_work(include_paused=False))
         self.assertEqual(self.queue.cancel("manual")["status"], "cancelled")
 
         self.queue.reload_from_library()
         self.assertEqual(self.queue.snapshot()["waiting_for_source_count"], 0)
         self.assertEqual(self.queue.snapshot()["jobs"][0]["status"], "paused")
+        self.assertTrue(self.queue.has_work())
+        self.assertFalse(self.queue.has_work(include_paused=False))
         [stored, manual], pending = self.repository.load()
         self.assertEqual(stored.status, "paused")
         self.assertEqual(manual.status, "cancelled")

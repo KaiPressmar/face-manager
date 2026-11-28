@@ -11,7 +11,9 @@ import {
 } from "../../utils/api";
 import { pathBasename } from "../../utils/pathDisplay";
 import { copyTextToClipboard } from "../../utils/clipboard";
-import { CARD_GAP, galleryDimensions, photosInWindow, positionPhotos, type CachedPreview } from "./photoGridLayout";
+import {
+  CARD_GAP, galleryDimensions, photosInWindow, photoWindowBand, PHOTO_WINDOW_BAND, positionPhotos, type CachedPreview,
+} from "./photoGridLayout";
 import "./ImageGrid.css";
 
 /** Which face markers to draw on a picture. */
@@ -267,6 +269,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
 }) => {
   const [galleryImageId, setGalleryImageId] = useState<number | null>(null);
   const galleryOpenerId = useRef<number | null>(null);
+  const [closingGalleryOpener, setClosingGalleryOpener] = useState<number | null>(null);
   const [focusedPhotoId, setFocusedPhotoId] = useState<number | null>(null);
   const galleryIndex = galleryImageId === null ? -1 : images.findIndex((image) => image.id === galleryImageId);
   const currentImagesRef = useRef(images);
@@ -278,7 +281,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   const breakpointCols = BREAKPOINT_COLUMNS[gridSize];
   const windowed = images.length > WINDOWED_GRID_THRESHOLD;
   const previousWindowing = useRef(windowed);
-  const [viewport, setViewport] = useState({ width: 0, top: 0, height: 0, columns: 1 });
+  const [viewport, setViewport] = useState({ width: 0, bandTop: 0, height: 0, columns: 1 });
   const [previewRevision, updatePreviewRevision] = useState(0);
   const onPreviewRatioChanged = useCallback(() => updatePreviewRevision((value) => value + 1), []);
   const positioned = useMemo(() => windowed && viewport.width > 0
@@ -287,18 +290,28 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   const windowPhotos = useMemo(() => {
     if (!positioned) return [];
     const overscan = Math.max(650, viewport.height);
-    const visible = photosInWindow(positioned.columns, viewport.top - overscan, viewport.top + viewport.height + overscan);
-    const pinned = new Set([focusedPhotoId, galleryImageId === null ? null : galleryOpenerId.current]);
+    // Cover the whole band so the viewport and overscan stay filled until the next update.
+    const visible = photosInWindow(positioned.columns, viewport.bandTop - overscan,
+      viewport.bandTop + PHOTO_WINDOW_BAND + viewport.height + overscan);
+    const pinned = new Set([focusedPhotoId, galleryImageId === null ? closingGalleryOpener : galleryOpenerId.current]);
     pinned.forEach((id) => {
       const photo = id === null ? undefined : positioned.byId.get(id);
       if (photo && !visible.includes(photo)) visible.push(photo);
     });
     return visible.sort((left, right) => left.index - right.index);
-  }, [focusedPhotoId, galleryImageId, positioned, viewport.height, viewport.top]);
+  }, [closingGalleryOpener, focusedPhotoId, galleryImageId, positioned, viewport.height, viewport.bandTop]);
   const openGallery = useCallback((id: number) => {
     galleryOpenerId.current = id;
     setGalleryImageId(id);
   }, []);
+  const closeGallery = () => {
+    // The modal restores focus after unmounting. Keep its opener mounted if it is outside the window.
+    if (windowed) setClosingGalleryOpener(galleryOpenerId.current);
+    setGalleryImageId(null);
+  };
+  useEffect(() => {
+    if (closingGalleryOpener !== null) setClosingGalleryOpener(null);
+  }, [closingGalleryOpener]);
 
   useEffect(
     () => () => {
@@ -343,9 +356,10 @@ const ImageGrid: React.FC<ImageGridProps> = ({
           .filter((width) => window.innerWidth <= width).sort((left, right) => left - right)[0];
         const columns = breakpointCols[breakpoint] ?? breakpointCols.default;
         const width = grid.clientWidth;
-        setViewport((current) => current.width === width && current.top === top &&
+        const bandTop = photoWindowBand(top);
+        setViewport((current) => current.width === width && current.bandTop === bandTop &&
           current.height === viewportHeight && current.columns === columns ? current
-          : { width, top, height: viewportHeight, columns });
+          : { width, bandTop, height: viewportHeight, columns });
       }
 
       if (isLoading || isLoadingMore || !hasMore || (windowed && !positioned)) return;
@@ -558,7 +572,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
           activeIndex={galleryIndex}
           onNavigateToCluster={onNavigateToCluster}
           onChange={(index) => setGalleryImageId(images[index]?.id ?? null)}
-          onClose={() => setGalleryImageId(null)}
+          onClose={closeGallery}
           onDelete={(image) => removeImage(image as FaceImage)}
           onManualFaceSaved={onManualFaceSaved}
         />

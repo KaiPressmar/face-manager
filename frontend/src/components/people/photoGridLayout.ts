@@ -2,6 +2,12 @@ import { imageThumbnailUrl, type FaceImage } from "../../utils/api";
 import { imageAspectRatiosMatch } from "../../utils/imageGeometry";
 
 export const CARD_GAP = 16;
+export const PHOTO_WINDOW_BAND = 128;
+
+export function photoWindowBand(top: number) {
+  return Math.floor(top / PHOTO_WINDOW_BAND) * PHOTO_WINDOW_BAND;
+}
+
 type PreviewState = { w: number; h: number } | "error";
 export type CachedPreview = { preview?: PreviewState; retry?: number };
 
