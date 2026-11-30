@@ -64,7 +64,7 @@ Wähle unter **Bilder hinzufügen** mehrere Ordner auf einmal aus. In **Bilder**
 
 Unter **Bilder → Ordner verwalten** findest du deine Bilderordner auch nach dem Löschen der Importhistorie. Mit **Jetzt prüfen** suchst du nach neuen Fotos und Unterordnern. Anschließend kannst du **Neue Fotos importieren** wählen oder den automatischen Import für diesen Ordner aktivieren. Für Ordner, die aus einer älteren Importhistorie übernommen wurden, kannst du **Automatisch prüfen** einschalten.
 
-Mit **Speicherort ändern** prüfst du einen verschobenen Ordner am neuen Pfad. Die Vorschau zeigt verifizierte, unklare und fehlende Fotos. Bestätige den passenden Ordner mit **Neuen Speicherort übernehmen**. Bei mehreren passenden Dateien hilft **Unklare Speicherorte prüfen**.
+Mit **Speicherort ändern** prüfst du einen verschobenen Ordner am neuen Pfad. Die Vorschau zeigt verifizierte, unklare und fehlende Fotos. Bestätige den passenden Ordner mit **Neuen Speicherort übernehmen**. Bei mehreren passenden Dateien hilft **Unklare Speicherorte prüfen**. Die gewöhnliche Ordnerprüfung ist wieder verfügbar, sobald du die Vorschau übernommen oder verworfen hast.
 
 ![Ordnerverwaltung mit einem gefundenen neuen Foto und den Aktionen zur Prüfung und zum Import](docs/screenshots/photo-sources.webp)
 
@@ -75,12 +75,12 @@ Mit **Speicherort ändern** prüfst du einen verschobenen Ordner am neuen Pfad. 
 <details>
 <summary>Personen und Gesichtsgruppen</summary>
 
-Unter **Personen** findest du die bereits benannten Personen. Über **Gesichter prüfen** öffnest du die Aufgaben für Gesichter, deren Zuordnung noch offen ist.
+Unter **Personen** findest du die bereits benannten Personen. **Gesichter prüfen** bündelt Namensvorschläge, unbenannte Gesichter und Hinweise zu bestehenden Zuordnungen.
 
 <details>
 <summary>Personenverzeichnis, Profil und Verwaltung</summary>
 
-Suche eine Person nach Namen und öffne ihr Profil. Dort siehst du ihre Fotos. **Zuordnungen korrigieren** öffnet die Gesichter dieser Person. Unter **Person verwalten** kannst du ihren Namen ändern, sie mit einem anderen Eintrag zusammenführen oder sie aus dem Verzeichnis entfernen. Vor dem Zusammenführen oder Entfernen siehst du, wohin die zugeordneten Gesichter wechseln.
+Suche eine Person nach Namen und öffne ihr Profil. Dort siehst du ihre Fotos. **Alle Gesichter korrigieren** öffnet die Gesichter dieser Person. Unter **Person verwalten** kannst du ihren Namen ändern, sie mit einem anderen Eintrag zusammenführen oder sie aus dem Verzeichnis entfernen. Vor dem Zusammenführen oder Entfernen siehst du, wohin die zugeordneten Gesichter wechseln.
 
 ![Personenverzeichnis mit Suchfeld und Porträts bestätigter Personen](docs/screenshots/people-directory.webp)
 
@@ -95,7 +95,7 @@ Suche eine Person nach Namen und öffne ihr Profil. Dort siehst du ihre Fotos. *
 
 Öffne einen Vorschlag, um die Gesichter mit bereits bestätigten Fotos zu vergleichen. Die Ansicht zeigt, wie viele Gesichter geladen und markiert sind. Prüfe die Anzahl in der Aktion, bevor du die markierten Gesichter zuordnest. Unter **Weitere Aktionen** kannst du die Gesichtsgruppe öffnen oder den Vorschlag verwerfen.
 
-Mit **Mehrere auswählen** kannst du passende Empfehlungen gemeinsam bestätigen.
+Mit **Mehrere auswählen** kannst du gut belegte Gruppenvorschläge gemeinsam bestätigen. Hinweise zu einzelnen ähnlichen Gesichtern prüfst du im Detail. Nach der ersten Namensvergabe führt **Weitere passende Gesichter prüfen** zurück zu den Vorschlägen. Bestätigte Vorschläge kannst du über den lokalen Änderungsverlauf rückgängig machen.
 
 ![Übersicht mit zwei Personenvorschlägen und Vorschaubildern](docs/screenshots/people-review.webp)
 
@@ -117,9 +117,17 @@ Mit **Mehrere auswählen** kannst du passende Empfehlungen gemeinsam bestätigen
 </details>
 
 <details>
-<summary>Personen korrigieren</summary>
+<summary>Bestehende Zuordnungen korrigieren</summary>
 
-Öffne im Profil **Zuordnungen korrigieren** oder wähle im Prüfbereich **Personen korrigieren**, um zwischen Personen und Gruppen zu wechseln. Markiere falsch zugeordnete Gesichter und weise sie einer anderen Person zu. Über die weiteren Aktionen kannst du die markierten Gesichter auch wieder zur Prüfung vorlegen.
+Öffne im Profil **Alle Gesichter korrigieren** oder im Prüfbereich **Alle Zuordnungen**, um zwischen Personen und Gruppen zu wechseln. Markiere falsch zugeordnete Gesichter und weise sie einer anderen Person zu. Über die weiteren Aktionen kannst du die markierten Gesichter auch wieder zur Prüfung vorlegen.
+
+Unter **Auffällige Zuordnungen** siehst du mögliche Widersprüche, die Face Manager in ruhigen Momenten lokal prüft. Dazu gehören zwei getrennte Gesichtsausschnitte derselben Person auf einem Foto, auffällige Ähnlichkeiten oder Abweichungen und frühere Aussortierungen aus Sicherungen. Im Profil findest du denselben Bereich über **Auffällige Zuordnungen prüfen**. Unter **Gesichter im Profil** kannst du eindeutige Aufnahmen als Referenz bestätigen oder Gesichter aus mehreren Gruppen gemeinsam korrigieren. Öffne das jeweilige Foto für den Zusammenhang, markiere die betroffenen Gesichter und entscheide über das Ziel. **Zu „Ohne Namen“ verschieben** hält sie für die spätere Benennung sichtbar. **Als unbekannt aussortieren** verschiebt sie ins Archiv.
+
+Referenzen mit Brille, aus verschiedenen Blickwinkeln oder aus unterschiedlichen Jahren helfen, das Profil bei späteren Prüfungen einzuordnen.
+
+![Auffällige Zuordnung mit Vergleichsgesichtern und einem markierten Gesicht zur Korrektur](docs/screenshots/people-assignment-review.webp)
+
+Direkt im Foto findest du in den **Bilddetails** neben der Person **Zuordnung prüfen**. Unter **Frühere Aussortierung** kannst du eine ältere Sicherung zum Vergleich hinzufügen. Wenn die Bibliothek den lokalen Änderungsverlauf unterstützt, kannst du bestätigte Gesichtskorrekturen rückgängig machen.
 
 ![Gesichter von Eileen Collins in der Korrekturansicht mit markiertem Gesicht](docs/screenshots/people-corrections.webp)
 
@@ -169,7 +177,7 @@ Die Beispielporträts stammen von der NASA und der U.S. Navy. [NASA-Porträt in 
 <details>
 <summary>Dateinamen</summary>
 
-Unter **Dateinamen** zeigt **Umbenennung prüfen** den aktuellen und den vorgesehenen Namen. Die letzte Schaltfläche nennt die Zahl der Dateien, die umbenannt werden.
+Unter **Dateinamen** zeigt **Umbenennung prüfen** den aktuellen und den vorgesehenen Namen. Die letzte Schaltfläche nennt die Zahl der Dateien, die umbenannt werden. Deine Markierungen bleiben erhalten, wenn du die Treffer anders sortierst oder die Seitengröße änderst.
 Nach einem Abbruch prüft Face Manager offene Umbenennungen. Unter **Unterbrochene Umbenennungen** kannst du die betroffenen Pfade kopieren und die Prüfung erneut starten.
 
 ![Vorschau der aktuellen und vorgeschlagenen Dateinamen](docs/screenshots/filenames.webp)
@@ -244,7 +252,7 @@ Unter **Darstellung** kannst du Kartenstil, Markierungen, Ortsnamen und Verbindu
 
 ### Als PNG oder ZIP speichern
 
-Wähle **PNG speichern** und füge die Datei in deinem Fotobuchprogramm als Bild ein, etwa in CEWE. Wenn die Stoppliste mehrere Seiten umfasst, blättere in der Vorschau und speichere die aktuelle Seite über **Diese Seite als PNG speichern**. **Alle Seiten als ZIP speichern** bündelt die einzelnen PNG-Dateien. Speichere die Gestaltung über **Entwurf im Album speichern** oder beim Schließen über **Entwurf speichern und schließen**. Über **Fotobuchentwurf öffnen** in den Alben kannst du später weiterarbeiten.
+Wähle **PNG speichern** und füge die Datei in deinem Fotobuchprogramm als Bild ein, etwa in CEWE. Wenn die Stoppliste mehrere Seiten umfasst, blättere in der Vorschau und speichere die aktuelle Seite über **Diese Seite als PNG speichern**. **Alle Seiten als ZIP speichern** bündelt die einzelnen PNG-Dateien. Speichere die Gestaltung über **Entwurf im Album speichern** oder beim Schließen über **Entwurf speichern und schließen**. Über **Fotobuchentwurf öffnen** in den Alben kannst du später mit dem gespeicherten Kartenausschnitt weiterarbeiten.
 
 ![Druckvorschau im schmalen Fenster mit dauerhaft erreichbarem PNG-Export](docs/screenshots/photobook-compact.webp)
 
@@ -296,9 +304,9 @@ Unter **Daten und Wartung → Sicherung** erstellst du eine Sicherung. Unter **S
 
 Die Fotoanalyse läuft auf deinem Gerät. Namen, Zuordnungen und Merkmale erkannter Gesichter speichert Face Manager in einer lokalen Bibliothek. Die Bibliothek verweist auf deine Fotoordner. Wenn du einen Ordner verschiebst, verbinde ihn über **Bilder → Ordner verwalten → Speicherort ändern** mit seinem neuen Pfad.
 
-Unter **Einstellungen → Daten und Wartung** kannst du die Bibliothek sichern oder eine frühere Sicherung wiederherstellen. Die Vorschau zeigt, wie viele Fotos, Personen und Alben in der gewählten Datei stehen. Nach der Bestätigung kannst du den vorherigen Stand speichern. Offene Importe aus der Sicherung lassen sich unter **Aktivitäten** fortsetzen. Sichere deine Originalfotos separat.
+Unter **Einstellungen → Daten und Wartung** kannst du die Bibliothek sichern oder eine frühere Sicherung wiederherstellen. Die Vorschau zeigt, wie viele Fotos, Personen und Alben in der gewählten Datei stehen. Die Darstellung wird aus der Sicherung übernommen. Die Größe des Vorschau-Speichers bleibt eine Einstellung deines Geräts. Nach der Bestätigung kannst du den vorherigen Stand speichern. Offene Importe aus der Sicherung lassen sich unter **Aktivitäten** fortsetzen. Sichere deine Originalfotos separat.
 
-Unter **Aussortierte Gesichter prüfen** findest du Hinweise aus früheren Sicherungen, falls ein eigentlich aussortiertes Gesicht wieder bei einer benannten Person erschienen ist. Du kannst auch eine eigene Sicherung derselben Bibliothek zum Vergleich hinzufügen. Übernimm nur Vorschläge, bei denen du das Gesicht wiedererkennst.
+Unter **Aussortierte Gesichter prüfen** kannst du frühere Sicherungen vergleichen und eine eigene Sicherung derselben Bibliothek hinzufügen. Die gefundenen Hinweise erscheinen auch unter **Auffällige Zuordnungen** bei der betroffenen Person. Die Sicherung zeigt den früheren Archivstatus. Wähle die Gesichter aus, für die er wieder gelten soll.
 
 Karte, Reiseverlauf und Fotobuch-Export verwenden lokal mitgelieferte Karten- und Satellitendaten. Wenn du **Kartendetails online** einschaltest, fragt Face Manager beim Zoomen die benötigten Kartenkacheln bei EOX und OpenFreeMap ab. Die Anbieter erhalten den sichtbaren Kartenbereich und die IP-Adresse der Verbindung. Fotos, Foto-IDs und Aufnahmezeiten bleiben auf dem Gerät. Die Einstellung gilt für die laufende Sitzung. Die optionale Update-Suche fragt GitHub nach neuen Versionen. [Kartendaten und Quellen](frontend/src/components/map/world-land.LICENSE.md) · [Datenaustausch in der Vorschau für gemeinsame Ordner](docs/shared-library-design.md)
 

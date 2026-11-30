@@ -58,9 +58,19 @@ from .error_logging import (
 from .models.face_model import get_runtime_provider_details
 from .services.archive_repair import (
     apply_archive_repair,
+    dismiss_archive_repair,
     preview_archive_repair,
     register_archive_repair_snapshot,
     undo_archive_repair,
+)
+from .services.assignment_review import (
+    get_assignment_review_face,
+    list_assignment_review,
+    list_assignment_review_references,
+)
+from .services.assignment_review_metadata import dismiss_evidence
+from .services.assignment_review_worker import (
+    assignment_review_status, cached_assignment_review, refresh_assignment_review, reset_assignment_review_cache,
 )
 from .services.desktop import (
     is_windows_host,
@@ -193,6 +203,7 @@ from .services.storage import (
     get_person_suggestion_snapshot,
     list_review_suggestions,
     mark_faces_with_review_status,
+    move_faces_to_unnamed,
     dismiss_person_suggestion,
     dismiss_review_suggestion,
     accept_review_suggestions,
@@ -213,6 +224,7 @@ from .services.storage import (
     recluster_all_active_faces,
     refresh_pending_person_suggestions,
     set_cluster_distance_threshold,
+    set_trusted_assignment_examples,
     set_clustering_strictness,
     set_applied_clustering_version,
     set_automatic_update_checks,
@@ -714,12 +726,20 @@ person_suggestion_worker = PersonSuggestionWorker(
     lambda: refresh_pending_person_suggestions(can_publish=_person_suggestion_work_ready),
     lambda: event_hub.publish("person-suggestions", {}),
 )
+assignment_review_worker = PersonSuggestionWorker(
+    _person_suggestion_work_ready,
+    lambda: refresh_assignment_review(_person_suggestion_work_ready),
+    lambda: event_hub.publish("assignment-review", {}),
+    interval_seconds=1.0,
+    name="assignment-review",
+)
 
 
 def mark_cluster_assignments_dirty(reason: str) -> None:
     """Request one debounced reclustering run after assignment mutations."""
     idle_recluster_scheduler.mark_dirty(reason)
     person_suggestion_worker.wake()
+    assignment_review_worker.wake()
 
 
 def _assist_shared_imports(stop: threading.Event) -> None:
@@ -774,6 +794,7 @@ async def lifespan(_app: FastAPI):
                 run_startup_repairs()
             face_thumbnail_warmup_queue.start()
             person_suggestion_worker.start()
+            assignment_review_worker.start()
             shared_library_preview.start()
             if shared_library_preview.analysis_available():
                 assist_thread = threading.Thread(
@@ -795,6 +816,7 @@ async def lifespan(_app: FastAPI):
         if assist_thread is not None:
             assist_thread.join(timeout=1)
         person_suggestion_worker.stop()
+        assignment_review_worker.stop()
         idle_recluster_scheduler.stop()
         clustering_shutdown_error = None
         try:
@@ -1320,6 +1342,9 @@ def api_update_ui_preferences(payload: object = Body(...)) -> dict:
 @app.get("/api/settings")
 def api_get_settings():
     """Return persisted application settings used by the frontend."""
+    generation = library.get_generation()
+    identity = get_person_suggestion_epoch()
+
     def load_settings():
         block_separator = get_filename_person_block_separator()
         joiner = get_filename_person_joiner()
@@ -1358,11 +1383,16 @@ def api_get_settings():
         ttl_seconds=5.0,
         tags={"settings"},
     )
-    return {**settings, **_preview_cache_settings()}
+    result = {**settings, **_preview_cache_settings(), "library_id": identity}
+    library.get_generation(generation)
+    return result
 
 
 @app.put("/api/settings")
-def api_update_settings(data: dict = Body(...)):
+def api_update_settings(
+    data: dict = Body(...),
+    expected_library_id: Annotated[str | None, Header(alias="X-Library-ID")] = None,
+):
     """Persist mutable application settings."""
     if "preview_cache_limit_mib" in data:
         if len(data) != 1:
@@ -1376,7 +1406,7 @@ def api_update_settings(data: dict = Body(...)):
         settings = api_get_settings()
         limit = _save_preview_cache_limit(limit)
         return {**settings, **_preview_cache_fields(limit, False)}
-    return _update_library_settings(data)
+    return _update_library_settings(data, expected_library_id)
 
 
 def _save_preview_cache_limit(value: object) -> int | None:
@@ -1394,7 +1424,10 @@ def _save_preview_cache_limit(value: object) -> int | None:
 
 
 @safe_cluster_mutation
-def _update_library_settings(data: dict):
+def _update_library_settings(data: dict, expected_library_id: str | None = None):
+    identity = get_person_suggestion_epoch()
+    if expected_library_id is not None and expected_library_id != identity:
+        raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Einstellungen neu.")
     threshold = get_cluster_distance_threshold()
     clustering_profile = get_clustering_profile()
     block_separator = get_filename_person_block_separator()
@@ -1459,6 +1492,7 @@ def _update_library_settings(data: dict):
         )
 
     return {
+        "library_id": identity,
         "cluster_distance_threshold": threshold,
         "cluster_distance_threshold_default": DEFAULT_CLUSTER_DISTANCE_THRESHOLD,
         "clustering_strictness": clustering_profile["strictness"],
@@ -1490,8 +1524,12 @@ def _update_library_settings(data: dict):
 
 @app.post("/api/settings/cluster-threshold/auto-tune")
 @safe_cluster_mutation
-def api_auto_tune_cluster_threshold():
+def api_auto_tune_cluster_threshold(
+    expected_library_id: Annotated[str | None, Header(alias="X-Library-ID")] = None,
+):
     """Calibrate and persist the threshold without starting reclustering."""
+    if expected_library_id is not None and expected_library_id != get_person_suggestion_epoch():
+        raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Einstellungen neu.")
     try:
         result = auto_tune_cluster_distance_threshold()
     except ValueError as exc:
@@ -1646,6 +1684,7 @@ def api_undo_archive_repair(selection: _ArchiveRepairUndo):
 
 def _initialize_restored_library(*, from_backup: bool = True) -> None:
     init_db(recover=False, scan_sources=False)
+    reset_assignment_review_cache()
     import_queue.reload_from_library()
     if from_backup:
         import_sources.reset_restored_work()
@@ -1674,7 +1713,7 @@ def api_import_database(
     current = Path(DB_PATH)
     upload = backup = rollback_copy = None
     backup_ready = replaced = library_ready = False
-    restore_gate = drain_started = geo_stopped = suggestion_worker_stopped = False
+    restore_gate = drain_started = geo_stopped = suggestion_worker_stopped = review_worker_stopped = False
 
     try:
         current.parent.mkdir(parents=True, exist_ok=True)
@@ -1699,6 +1738,7 @@ def api_import_database(
                 status_code=409, detail="Hintergrundarbeiten werden noch beendet. Bitte versuche es erneut."
             )
         suggestion_worker_stopped = person_suggestion_worker.stop()
+        review_worker_stopped = assignment_review_worker.stop()
         drain_started = True
         if not image_path_cleanup.stop():
             raise HTTPException(status_code=409, detail="Die Pfadprüfung läuft noch. Bitte versuche es erneut.")
@@ -1772,6 +1812,8 @@ def api_import_database(
         if not replaced or library_ready:
             if suggestion_worker_stopped:
                 person_suggestion_worker.start()
+            if review_worker_stopped:
+                assignment_review_worker.start()
             if drain_started:
                 image_path_cleanup.resume()
                 if library_ready and list_interrupted_image_renames()["pending_count"]:
@@ -1791,6 +1833,7 @@ def api_import_database(
             _publish_imports(library_replaced=True)
             notify_clusters_changed("database_import")
             person_suggestion_worker.wake()
+            assignment_review_worker.wake()
             try:
                 if not schedule_version_clustering_upgrade():
                     run_startup_repairs("database_import")
@@ -2133,7 +2176,12 @@ def api_accept_person_suggestions(data: dict = Body(...)):
             detail="Lade die Vorschläge neu und wähle die Gesichter erneut aus.",
         )
     try:
-        updated = accept_person_suggestion_assignments(assignments)
+        history_action = None
+        with shared_library_preview.local_face_history_allowed() as history_available:
+            if data.get("record_history") is True and history_available:
+                updated, history_action = accept_person_suggestion_assignments(assignments, record_history=True)
+            else:
+                updated = accept_person_suggestion_assignments(assignments)
     except StalePersonSuggestionError as exc:
         raise HTTPException(
             status_code=409,
@@ -2144,7 +2192,7 @@ def api_accept_person_suggestions(data: dict = Body(...)):
     reset_import_resources()
     mark_cluster_assignments_dirty("accept_person_suggestions")
     notify_clusters_changed("accept_person_suggestions")
-    return {"status": "ok", "accepted_count": updated}
+    return {"status": "ok", "accepted_count": updated, "history_action": history_action}
 
 
 @app.post("/api/person-suggestions/{cluster_id}/dismiss")
@@ -2183,13 +2231,20 @@ def api_accept_review_suggestions(data: dict = Body(...)):
     ):
         raise HTTPException(status_code=409, detail="Lade die Vorschläge neu und prüfe die Gesichter erneut.")
     try:
-        updated = accept_review_suggestions(cluster_ids, expected_statuses, expected_face_ids)
+        history_action = None
+        with shared_library_preview.local_face_history_allowed() as history_available:
+            if data.get("record_history") is True and history_available:
+                updated, history_action = accept_review_suggestions(
+                    cluster_ids, expected_statuses, expected_face_ids, record_history=True,
+                )
+            else:
+                updated = accept_review_suggestions(cluster_ids, expected_statuses, expected_face_ids)
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     reset_import_resources()
     mark_cluster_assignments_dirty("accept_review_suggestions")
     notify_clusters_changed("accept_review_suggestions")
-    return {"status": "ok", "accepted_count": updated}
+    return {"status": "ok", "accepted_count": updated, "history_action": history_action}
 
 
 @app.post("/api/review-suggestions/{cluster_id}/dismiss")
@@ -2402,6 +2457,23 @@ def api_redo_face_action(selection: _FaceActionReplay):
     return _replay_face_action(selection, redo=True)
 
 
+def _review_person_id(value: object) -> int:
+    if type(value) is not int or not 0 < value <= 2**63 - 1:
+        raise HTTPException(status_code=400, detail="Wähle eine gültige Person aus.")
+    return value
+
+
+def _expected_review_face_metadata(rows: list[dict]) -> dict[int, tuple[str, bool]]:
+    expected = {}
+    for row in rows:
+        origin = row.get("assignment_origin")
+        trusted = row.get("is_trusted")
+        if origin not in ("unknown", "manual", "confirmed", "automatic") or type(trusted) is not bool:
+            raise HTTPException(status_code=400, detail="Lade die Zuordnung und den Referenzstatus erneut.")
+        expected[row["id"]] = (origin, trusted)
+    return expected
+
+
 @app.post("/api/faces/batch")
 @safe_cluster_mutation
 def api_batch_update_faces(data: dict = Body(...)):
@@ -2414,6 +2486,15 @@ def api_batch_update_faces(data: dict = Body(...)):
         if expected_library_id is not None and expected_library_id != get_person_suggestion_epoch():
             raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Gesichtsauswahl neu.")
         expected_faces = _expected_face_assignments(data.get("expected_faces"))
+        review_person = None
+        review_metadata = None
+        if "review_source_person_id" in data or action == "move_to_unnamed":
+            review_person = _review_person_id(data.get("review_source_person_id"))
+            if not expected_library_id or not expected_faces or len(expected_faces) > 200:
+                raise HTTPException(status_code=400, detail="Lade und markiere die zu prüfenden Gesichter erneut.")
+            if action not in {"assign_person", "mark_unknown_person", "move_to_unnamed"}:
+                raise HTTPException(status_code=400, detail="Diese Aktion ist in der Zuordnungsprüfung nicht verfügbar.")
+            review_metadata = _expected_review_face_metadata(data["expected_faces"])
         if action == "remove_from_cluster":
             cluster_id = int(data.get("cluster_id") or data.get("clusterId"))
             updated = remove_faces_from_cluster(cluster_id, face_ids, expected_faces=expected_faces)
@@ -2421,20 +2502,42 @@ def api_batch_update_faces(data: dict = Body(...)):
         elif action == "create_cluster":
             cluster_id = create_cluster_from_faces(face_ids, expected_faces=expected_faces)
             response = {"status": "ok", "cluster_id": cluster_id}
+        elif action == "move_to_unnamed":
+            with shared_library_preview.local_face_history_allowed() as record_history:
+                updated_count, history_action = move_faces_to_unnamed(
+                    face_ids, review_person, expected_faces=expected_faces, reject_previous=True,
+                    record_history=record_history, expected_review_metadata=review_metadata,
+                )
+            response = {"status": "ok", "updated_count": updated_count, "history_action": history_action}
         elif action in {"assign_person", "mark_unknown_person", "mark_not_face"}:
+            review_options = {
+                "expected_source_person_id": review_person, "reject_source": True,
+                "expected_review_metadata": review_metadata,
+            } if review_person else {}
             with shared_library_preview.local_face_history_allowed() as record_history:
                 if action == "assign_person":
                     person_name = data.get("person_name") or data.get("personName")
                     if not person_name or not str(person_name).strip():
                         raise HTTPException(status_code=400, detail="Gib einen Namen ein.")
+                    if review_person:
+                        if "expected_target_person_id" not in data:
+                            raise HTTPException(status_code=400, detail="Wähle die Zielperson erneut aus.")
+                        target = data["expected_target_person_id"]
+                        if target is not None:
+                            target = _review_person_id(target)
+                            if target == review_person:
+                                raise HTTPException(status_code=400, detail="Wähle eine andere Person aus.")
+                        review_options["expected_target_person_id"] = target
                     result = assign_faces_to_person(
                         face_ids, str(person_name), expected_faces=expected_faces, record_history=record_history,
+                        **review_options,
                     )
                     response_field = "cluster_id"
                 else:
                     status = "unknown_person" if action == "mark_unknown_person" else "not_face"
                     result = mark_faces_with_review_status(
                         face_ids, status, expected_faces=expected_faces, record_history=record_history,
+                        **review_options,
                     )
                     response_field = "updated_count"
             if record_history:
@@ -2447,7 +2550,7 @@ def api_batch_update_faces(data: dict = Body(...)):
             response = {"status": "ok", "updated_count": updated}
         else:
             raise HTTPException(status_code=400, detail="Diese Aktion ist nicht verfügbar.")
-    except StaleFaceAssignmentError as exc:
+    except (StaleFaceAssignmentError, StalePersonRenameTargetError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -2457,6 +2560,198 @@ def api_batch_update_faces(data: dict = Body(...)):
     mark_cluster_assignments_dirty(f"faces_batch:{action}")
     notify_clusters_changed(f"faces_batch:{action}")
     return response
+
+
+_ASSIGNMENT_REVIEW_PAGE = 24
+_AssignmentReviewId = Annotated[int, Field(gt=0, le=2**63 - 1)]
+_AssignmentReviewFingerprint = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+@app.get("/api/assignment-review/status")
+def api_assignment_review_status():
+    generation = library.get_generation()
+    status = assignment_review_status()
+    library.get_generation(generation)
+    return status
+
+
+class _AssignmentReviewScope(BaseModel):
+    library_id: str = Field(min_length=1, max_length=64)
+    person_id: _AssignmentReviewId | None = None
+    face_id: _AssignmentReviewId | None = None
+
+
+class _AssignmentReviewArchive(_AssignmentReviewScope):
+    tokens: list[_AssignmentReviewFingerprint] = Field(min_length=1, max_length=200)
+
+
+class _AssignmentReviewArchiveUndo(BaseModel):
+    library_id: str = Field(min_length=1, max_length=64)
+    batch_id: str = Field(min_length=1, max_length=64)
+
+
+class _AssignmentReviewDismiss(_AssignmentReviewScope):
+    case_id: _AssignmentReviewFingerprint
+    archive_token: _AssignmentReviewFingerprint | None = None
+
+
+class _AssignmentReviewReferences(BaseModel):
+    library_id: str = Field(min_length=1, max_length=64)
+    person_id: _AssignmentReviewId
+    face_ids: list[_AssignmentReviewId] = Field(min_length=1, max_length=32)
+    expected_faces: list[dict] = Field(min_length=1, max_length=32)
+    trusted: bool = True
+
+
+def _require_assignment_review_library(library_id: str) -> None:
+    if library_id != get_person_suggestion_epoch():
+        raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Zuordnungsprüfung neu.")
+
+
+def _archive_assignment_review_item(candidate: dict) -> dict:
+    person_id = candidate["person_id"]
+    person_name = candidate["person_name"]
+    token = candidate.get("token")
+    item = {
+        "id": token or candidate["id"], "kind": "archive", "person_id": person_id, "person_name": person_name,
+        "reference_face_ids": [],
+        "faces": [{
+            "face_id": candidate["face_id"], "image_id": candidate["image_id"],
+            "person_id": person_id, "person_name": person_name, "cluster_id": candidate["cluster_id"],
+            "review_status": "active", "assignment_origin": candidate.get("assignment_origin", "unknown"),
+            "filename": candidate["photo_filename"], "is_trusted": candidate.get("is_trusted", False),
+        }],
+    }
+    if token:
+        item.update(archive_token=token, restore_status=candidate["restore_status"],
+                    source_name=candidate["source_name"], source_date=candidate["source_date"])
+    else:
+        item["reason_code"] = candidate["reason"]
+    return item
+
+
+@app.get("/api/assignment-review")
+def api_assignment_review(
+    person_id: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
+    face_id: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
+    offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+    archive_offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+    scan_after: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
+):
+    generation = library.get_generation()
+    library_id = get_person_suggestion_epoch()
+    face = get_assignment_review_face(face_id) if face_id is not None else None
+    if face is not None and person_id is not None and face["person_id"] != person_id:
+        library.get_generation(generation)
+        raise HTTPException(status_code=404, detail="Das Gesicht hat keine aktuelle Personenzuordnung.")
+    if face is not None:
+        person_id = face["person_id"]
+    person = get_person_directory_entry(person_id) if person_id is not None else None
+    if person_id is not None and person is None:
+        library.get_generation(generation)
+        raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.")
+    if scan_after is None and face_id is None:
+        hints, review_status = cached_assignment_review(
+            person_id=person_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE,
+        )
+    else:
+        hints, review_status = None, assignment_review_status()
+    if hints is None:
+        hints = list_assignment_review(
+            person_id=person_id, face_id=face_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE, scan_after=scan_after,
+        )
+    backups = preview_archive_repair(
+        person_id=person_id, face_id=face_id, offset=archive_offset, limit=_ASSIGNMENT_REVIEW_PAGE, include_conflicts=True,
+    )
+    with shared_library_preview.local_face_history_allowed() as history_available:
+        result = {
+            **hints, "background_status": review_status, "library_id": library_id, "face": face,
+            "person": {"id": person["id"], "name": person["name"]} if person else None,
+            "history_available": history_available,
+            "history_blocked_reason": None if history_available else _SHARED_FACE_HISTORY_BLOCK,
+            "archive": {
+                "items": [_archive_assignment_review_item(item) for item in backups["candidates"] + backups["conflicts"]],
+                "total": backups["review_count"], "has_more": backups["has_more"],
+                "checked_backups": backups["checked_backups"], "skipped_conflicts": backups["skipped_conflicts"],
+                "dismissed_count": backups["dismissed_count"], "latest_batch": backups["latest_batch"],
+                "diagnostics": {
+                    "available_backups": backups.get("available_backups", 0),
+                    "skipped_backups": backups.get("skipped_backups", 0),
+                    "scan_limited": backups.get("scan_limited", False),
+                    "backup_sources": backups.get("backup_sources", []),
+                },
+            },
+        }
+    library.get_generation(generation)
+    return result
+
+
+@app.get("/api/assignment-review/references/{person_id}")
+def api_assignment_review_references(
+    person_id: Annotated[int, ApiPath(gt=0, le=2**63 - 1)],
+    offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+):
+    generation = library.get_generation()
+    result = list_assignment_review_references(person_id=person_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE)
+    library.get_generation(generation)
+    return result
+
+
+@app.post("/api/assignment-review/references")
+@safe_cluster_mutation
+def api_confirm_assignment_review_references(selection: _AssignmentReviewReferences):
+    _require_assignment_review_library(selection.library_id)
+    expected = _expected_face_assignments(selection.expected_faces)
+    review_metadata = _expected_review_face_metadata(selection.expected_faces)
+    try:
+        with shared_library_preview.local_face_history_allowed() as record_history:
+            count, history_action = set_trusted_assignment_examples(
+                selection.face_ids, selection.person_id, trusted=selection.trusted, expected_faces=expected,
+                record_history=record_history, expected_review_metadata=review_metadata,
+            )
+    except (LookupError, StaleFaceAssignmentError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    person_suggestion_worker.wake()
+    assignment_review_worker.wake()
+    notify_clusters_changed("assignment_review_references")
+    return {"updated_count": count, "history_action": history_action}
+
+
+@app.post("/api/assignment-review/dismiss")
+@safe_cluster_mutation
+def api_dismiss_assignment_review(selection: _AssignmentReviewDismiss):
+    _require_assignment_review_library(selection.library_id)
+    if selection.archive_token:
+        try:
+            return dismiss_archive_repair([selection.archive_token], person_id=selection.person_id, face_id=selection.face_id)
+        except (LookupError, ValueError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+    dismiss_evidence(selection.case_id)
+    event_hub.publish("assignment-review", {})
+    return {"count": 1}
+
+
+@app.post("/api/assignment-review/archive/apply")
+@safe_cluster_mutation
+def api_apply_assignment_review_archive(selection: _AssignmentReviewArchive):
+    _require_assignment_review_library(selection.library_id)
+    with shared_library_preview.local_face_history_allowed() as history_available:
+        if not history_available:
+            raise HTTPException(status_code=409, detail=_SHARED_FACE_HISTORY_BLOCK)
+        operation = partial(apply_archive_repair, person_id=selection.person_id, face_id=selection.face_id)
+        return _finish_archive_repair(operation, selection.tokens)
+
+
+@app.post("/api/assignment-review/archive/undo")
+@safe_cluster_mutation
+def api_undo_assignment_review_archive(selection: _AssignmentReviewArchiveUndo):
+    _require_assignment_review_library(selection.library_id)
+    with shared_library_preview.local_face_history_allowed() as history_available:
+        if not history_available:
+            raise HTTPException(status_code=409, detail=_SHARED_FACE_HISTORY_BLOCK)
+        return _finish_archive_repair(undo_archive_repair, selection.batch_id)
 
 
 # -----------------------------
@@ -2545,6 +2840,10 @@ def api_rename_person(person_id: int, data: dict = Body(...)):
         if target_id is not None and (type(target_id) is not int or not 0 < target_id <= 2**63 - 1):
             raise HTTPException(status_code=400, detail="Wähle eine gültige Zielperson aus.")
         options["expected_target_person_id"] = target_id
+    if "expected_source_name" in data:
+        if not isinstance(data["expected_source_name"], str) or not data["expected_source_name"].strip():
+            raise HTTPException(status_code=400, detail="Lade die Person erneut.")
+        options["expected_source_name"] = data["expected_source_name"]
     try:
         next_person_id = rename_person(person_id, str(name), **options)
     except StalePersonRenameTargetError as exc:

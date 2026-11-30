@@ -373,7 +373,7 @@ const ImageRenamePage: React.FC<{
 
   useEffect(() => {
     handleClearSelection();
-  }, [groupingMode, pageSize, sortDirection, selectedFolders, selectedPersons]);
+  }, [selectedFolders, selectedPersons]);
 
   const selectedCount = useMemo(() => {
     if (selectionMode === "all") {

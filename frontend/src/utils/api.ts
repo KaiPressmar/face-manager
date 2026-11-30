@@ -175,6 +175,7 @@ export interface UpdateDownloadState {
 }
 
 export interface AppSettings {
+  library_id?: string;
   cluster_distance_threshold: number;
   cluster_distance_threshold_default: number;
   clustering_strictness: number;
@@ -318,6 +319,8 @@ export interface PersonSuggestion {
   support_count: number;
   face_count: number;
   support_ratio: number;
+  proposal_kind?: "group" | "hint";
+  independent_capture_count?: number;
   recommended: boolean;
   preview_face_ids: number[];
   proposal_token: string;
@@ -730,10 +733,11 @@ export async function fetchSharedConflictEvidence(conflict: SharedLibraryConflic
 
 export async function updateSettings(
   payload: UpdateSettingsPayload,
+  expectedLibraryId?: string,
 ): Promise<AppSettings> {
   const res = await apiFetch(`${API_BASE}/settings`, {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(expectedLibraryId && { "X-Library-ID": expectedLibraryId }) },
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
@@ -760,9 +764,10 @@ export async function startImagePathCleanup(removeMissing: boolean): Promise<Ima
   return await res.json();
 }
 
-export async function autoTuneClusterThreshold(): Promise<ThresholdAutoTuneResult> {
+export async function autoTuneClusterThreshold(expectedLibraryId?: string): Promise<ThresholdAutoTuneResult> {
   const res = await apiFetch(`${API_BASE}/settings/cluster-threshold/auto-tune`, {
     method: "POST",
+    headers: expectedLibraryId ? { "X-Library-ID": expectedLibraryId } : undefined,
   });
   if (!res.ok) {
     throw new Error(
@@ -1120,17 +1125,28 @@ export async function fetchPersonSuggestions(signal?: AbortSignal) {
 export async function acceptPersonSuggestions(
   assignments: PersonSuggestionDecision[],
 ): Promise<number> {
+  return (await acceptPersonSuggestionsWithHistory(assignments)).accepted_count;
+}
+
+interface AcceptedSuggestions {
+  accepted_count: number;
+  history_action?: FaceHistoryAction | null;
+}
+
+export async function acceptPersonSuggestionsWithHistory(
+  assignments: PersonSuggestionDecision[],
+): Promise<AcceptedSuggestions> {
   const res = await apiFetch(`${API_BASE}/person-suggestions/accept`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ assignments }),
+    body: JSON.stringify({ assignments, record_history: true }),
   });
   if (!res.ok) {
     throw new Error(await readApiError(res, "Die Vorschläge konnten nicht übernommen werden."));
   }
   invalidatePersonsCache();
   const payload = await res.json();
-  return Number(payload?.accepted_count || 0);
+  return { accepted_count: Number(payload?.accepted_count || 0), history_action: payload?.history_action };
 }
 
 export async function dismissPersonSuggestion(item: PersonSuggestion): Promise<void> {
@@ -1156,6 +1172,12 @@ export async function fetchReviewSuggestions(signal?: AbortSignal): Promise<Revi
 export async function acceptReviewSuggestions(
   suggestions: ReviewSuggestion[],
 ): Promise<number> {
+  return (await acceptReviewSuggestionsWithHistory(suggestions)).accepted_count;
+}
+
+export async function acceptReviewSuggestionsWithHistory(
+  suggestions: ReviewSuggestion[],
+): Promise<AcceptedSuggestions> {
   const libraryId = suggestions[0]?.library_id;
   if (!libraryId || suggestions.some((item) => item.library_id !== libraryId)) {
     throw new Error("Lade die Aussortiervorschläge neu und prüfe die Gesichter erneut.");
@@ -1164,6 +1186,7 @@ export async function acceptReviewSuggestions(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
+      record_history: true,
       library_id: libraryId,
       cluster_ids: suggestions.map((item) => item.cluster_id),
       expected_review_statuses: Object.fromEntries(
@@ -1178,7 +1201,8 @@ export async function acceptReviewSuggestions(
     throw new Error(await readApiError(res, "Die Vorschläge konnten nicht übernommen werden."));
   }
   const payload = await res.json();
-  return Number(payload?.accepted_count || 0);
+  invalidatePersonsCache();
+  return { accepted_count: Number(payload?.accepted_count || 0), history_action: payload?.history_action };
 }
 
 export async function dismissReviewSuggestion(item: ReviewSuggestion): Promise<void> {
@@ -1194,7 +1218,8 @@ export async function dismissReviewSuggestion(item: ReviewSuggestion): Promise<v
 
 export interface FaceHistoryAction {
   id: string;
-  action: "assign_person" | "mark_unknown_person" | "mark_not_face";
+  action: "assign_person" | "mark_unknown_person" | "mark_not_face" | "move_to_unnamed"
+    | "trust_example" | "untrust_example" | "reject_person" | "accept_person_suggestions" | "accept_review_suggestions";
   face_count: number;
   person_name: string | null;
   created_at: string;
@@ -1223,7 +1248,9 @@ export async function replayFaceAction(
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ library_id: history.library_id, revision: history.revision, action_id: action.id }),
   });
-  if (!response.ok) throw new Error(await readApiError(response, "Die Änderung konnte nicht übernommen werden."));
+  if (!response.ok) {
+    throw Object.assign(new Error(await readApiError(response, "Die Änderung konnte nicht übernommen werden.")), { status: response.status });
+  }
   invalidatePersonsCache();
   return response.json();
 }
@@ -1235,12 +1262,15 @@ export async function batchUpdateFaces(payload: {
     | "assign_person"
     | "mark_unknown_person"
     | "mark_not_face"
+    | "move_to_unnamed"
     | "restore_to_manual_review";
   face_ids: number[];
   cluster_id?: number;
   person_name?: string;
   expected_faces?: Pick<ClusterFace, "id" | "cluster_id" | "review_status" | "person_name">[];
   expected_library_id?: string;
+  review_source_person_id?: number;
+  expected_target_person_id?: number | null;
 }): Promise<{ cluster_id?: number; updated_count?: number; history_action?: FaceHistoryAction | null }> {
   const res = await apiFetch(`${API_BASE}/faces/batch`, {
     method: "POST",
@@ -1248,10 +1278,168 @@ export async function batchUpdateFaces(payload: {
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
-    throw new Error(await readApiError(res, "Die ausgewählten Gesichter konnten nicht aktualisiert werden."));
+    throw Object.assign(new Error(await readApiError(res, "Die ausgewählten Gesichter konnten nicht aktualisiert werden.")), { status: res.status });
   }
   invalidatePersonsCache();
   return await res.json();
+}
+
+export interface AssignmentReviewFace {
+  face_id: number;
+  image_id: number;
+  cluster_id: number | null;
+  person_id: number;
+  person_name: string;
+  review_status: ClusterFace["review_status"];
+  assignment_origin: "unknown" | "manual" | "confirmed" | "automatic";
+  filename?: string | null;
+  is_trusted?: boolean;
+}
+
+export interface AssignmentReviewCase {
+  id: string;
+  kind: "archive" | "same_photo" | "similar_name" | "outlier" | "recurrence";
+  person_id: number;
+  person_name: string;
+  faces: AssignmentReviewFace[];
+  reference_face_ids: number[];
+  comparison_face_ids?: number[];
+  target_person_id?: number;
+  target_person_name?: string;
+  support_count?: number;
+  reason_code?: string;
+  archive_token?: string;
+  source_name?: string;
+  source_date?: string;
+  restore_status?: "unknown_person" | "not_face";
+}
+
+interface AssignmentReviewScope {
+  personId?: number;
+  faceId?: number;
+}
+
+export interface AssignmentReviewArchiveBatch {
+  batch_id: string;
+  count: number;
+}
+
+export interface AssignmentReviewStatus {
+  pending: boolean;
+  checked_faces: number;
+  suggestions: number;
+  complete: boolean;
+}
+
+export interface AssignmentReviewSnapshot {
+  library_id: string;
+  items: AssignmentReviewCase[];
+  total: number;
+  has_more: boolean;
+  scanned_count: number;
+  complete: boolean;
+  next_scan_after?: number | null;
+  background_status?: AssignmentReviewStatus;
+  person: { id: number; name: string } | null;
+  face: AssignmentReviewFace | null;
+  history_available: boolean;
+  history_blocked_reason: string | null;
+  archive: {
+    items: AssignmentReviewCase[];
+    total: number;
+    has_more: boolean;
+    checked_backups: number;
+    skipped_conflicts: number;
+    dismissed_count: number;
+    latest_batch: AssignmentReviewArchiveBatch | null;
+    diagnostics?: {
+      available_backups: number;
+      skipped_backups: number;
+      scan_limited: boolean;
+      backup_sources: { name: string; date: string; state: "checked" | "foreign" | "changed" | "unavailable" }[];
+    };
+  };
+}
+
+async function assignmentReviewRequest<Result>(path: string, signal?: AbortSignal, body?: object): Promise<Result> {
+  const response = await apiFetch(`${API_BASE}/assignment-review${path}`, body ? {
+    method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  } : { signal });
+  if (!response.ok) {
+    throw Object.assign(new Error(await readApiError(response, "Die Zuordnungsprüfung konnte nicht abgeschlossen werden.")),
+      { status: response.status });
+  }
+  return response.json();
+}
+
+export function fetchAssignmentReviewStatus(signal?: AbortSignal) {
+  return assignmentReviewRequest<AssignmentReviewStatus>("/status", signal);
+}
+
+export function fetchAssignmentReview({ personId, faceId, offset = 0, archiveOffset = 0, scanAfter, signal }:
+  AssignmentReviewScope & { offset?: number; archiveOffset?: number; scanAfter?: number; signal?: AbortSignal } = {}) {
+  const params = new URLSearchParams({ offset: String(offset), archive_offset: String(archiveOffset) });
+  if (personId !== undefined) params.set("person_id", String(personId));
+  if (faceId !== undefined) params.set("face_id", String(faceId));
+  if (scanAfter !== undefined) params.set("scan_after", String(scanAfter));
+  return assignmentReviewRequest<AssignmentReviewSnapshot>(`?${params}`, signal);
+}
+
+export function fetchAssignmentReviewReferences(personId: number, { offset = 0, signal }:
+  { offset?: number; signal?: AbortSignal } = {}) {
+  return assignmentReviewRequest<{ items: AssignmentReviewFace[]; total: number; has_more: boolean }>(
+    `/references/${personId}?offset=${offset}`, signal,
+  );
+}
+
+const expectedAssignmentFaces = (faces: AssignmentReviewFace[]) => faces.map((face) => ({
+  id: face.face_id, cluster_id: face.cluster_id, review_status: face.review_status, person_name: face.person_name,
+  assignment_origin: face.assignment_origin, is_trusted: face.is_trusted === true,
+}));
+
+export function confirmAssignmentReviewReferences(faces: AssignmentReviewFace[], libraryId: string, trusted = true) {
+  return assignmentReviewRequest<{ updated_count: number; history_action: FaceHistoryAction | null }>("/references", undefined, {
+    library_id: libraryId, person_id: faces[0]?.person_id, face_ids: faces.map(({ face_id }) => face_id),
+    expected_faces: expectedAssignmentFaces(faces), trusted,
+  });
+}
+
+export function dismissAssignmentReview(item: AssignmentReviewCase, libraryId: string) {
+  return assignmentReviewRequest<{ count: number }>("/dismiss", undefined, {
+    library_id: libraryId, case_id: item.id, archive_token: item.archive_token,
+    person_id: item.person_id, face_id: item.archive_token ? item.faces[0]?.face_id : undefined,
+  });
+}
+
+export async function repairAssignmentReviewArchive(tokens: string[], libraryId: string, scope?: AssignmentReviewScope) {
+  const batch = await assignmentReviewRequest<AssignmentReviewArchiveBatch>("/archive/apply", undefined, {
+    tokens, library_id: libraryId, person_id: scope?.personId, face_id: scope?.faceId,
+  });
+  invalidatePersonsCache();
+  return batch;
+}
+
+export async function undoAssignmentReviewArchive(batchId: string, libraryId: string) {
+  const batch = await assignmentReviewRequest<AssignmentReviewArchiveBatch>("/archive/undo", undefined, {
+    batch_id: batchId, library_id: libraryId,
+  });
+  invalidatePersonsCache();
+  return batch;
+}
+
+export function applyAssignmentReviewFaces(
+  action: "move_to_unnamed" | "mark_unknown_person" | "assign_person",
+  faces: AssignmentReviewFace[], libraryId: string, target?: { id?: number; name: string },
+) {
+  const personId = faces[0]?.person_id;
+  if (personId === undefined || faces.some((face) => face.person_id !== personId)) {
+    throw new Error("Wähle Gesichter aus dem Profil einer Person aus.");
+  }
+  return batchUpdateFaces({
+    action, face_ids: faces.map(({ face_id }) => face_id), review_source_person_id: personId,
+    expected_faces: expectedAssignmentFaces(faces), expected_library_id: libraryId,
+    person_name: target?.name, expected_target_person_id: target ? target.id ?? null : undefined,
+  });
 }
 
 export async function renameCluster(clusterId: number, label: string) {
@@ -1266,17 +1454,18 @@ export async function renameCluster(clusterId: number, label: string) {
 }
 
 export async function renamePerson(
-  personId: number, name: string, expectedTargetPersonId?: number | null, expectedLibraryId?: string,
+  personId: number, name: string, expectedTargetPersonId?: number | null, expectedLibraryId?: string, expectedSourceName?: string,
 ) {
   const res = await apiFetch(`${API_BASE}/persons/${personId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       name, expected_target_person_id: expectedTargetPersonId, expected_library_id: expectedLibraryId,
+      expected_source_name: expectedSourceName,
     }),
   });
   if (!res.ok) {
-    throw new Error(await readApiError(res, "Die Person konnte nicht umbenannt werden."));
+    throw Object.assign(new Error(await readApiError(res, "Die Person konnte nicht umbenannt werden.")), { status: res.status });
   }
   invalidatePersonsCache();
   return await res.json();

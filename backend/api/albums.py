@@ -5,7 +5,7 @@ from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..services import albums
 from ..services.geo_query import GeoPhotoSelection
@@ -74,6 +74,53 @@ class _AlbumDraftViewport(_AlbumDraftOptions):
     north: Annotated[float, Field(ge=-90, le=90)]
 
 
+class _AlbumDraftBounds(_AlbumDraftViewport):
+    @model_validator(mode="after")
+    def validate_bounds(self):
+        if self.west == self.east or self.south >= self.north:
+            raise ValueError("Ungültiger Kartenausschnitt.")
+        return self
+
+
+_AlbumDraftDate = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
+_AlbumDraftStopId = Annotated[str, Field(pattern=r"^[0-9]{1,19}$")]
+
+
+class _AlbumDraftDates(_AlbumDraftOptions):
+    fromDate: _AlbumDraftDate | None = None
+    toDate: _AlbumDraftDate | None = None
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        start = date.fromisoformat(self.fromDate) if self.fromDate is not None else None
+        end = date.fromisoformat(self.toDate) if self.toDate is not None else None
+        if start and end and start > end:
+            raise ValueError("Das Enddatum muss am oder nach dem Startdatum liegen.")
+        return self
+
+
+class _AlbumDraftJourneyQuery(_AlbumDraftDates):
+    bounds: _AlbumDraftBounds | None = None
+    detail: JourneyDetail
+
+
+class _AlbumDraftJourney(_AlbumDraftJourneyQuery):
+    includeInferred: bool
+
+
+class _AlbumDraftTrip(_AlbumDraftJourneyQuery):
+    firstStopId: _AlbumDraftStopId
+    lastStopId: _AlbumDraftStopId
+
+
+class _AlbumDraftSource(_AlbumDraftDates):
+    bounds: _AlbumDraftBounds
+    viewport: _AlbumDraftBounds
+    hasSelection: bool
+    journey: _AlbumDraftJourney | None = None
+    trip: _AlbumDraftTrip | None = None
+
+
 class _AlbumLayoutDraftBody(_AlbumDraftOptions):
     version: Literal[1]
     title: Annotated[str, Field(max_length=72)] | None = None
@@ -89,6 +136,7 @@ class _AlbumLayoutDraftBody(_AlbumDraftOptions):
     markerScale: Annotated[int, Field(ge=70, le=140)] | None = None
     useViewport: bool | None = None
     viewportSnapshot: _AlbumDraftViewport | None = None
+    source: _AlbumDraftSource | None = None
     transports: dict[
         Annotated[str, Field(pattern=r"^[0-9]{1,19}:[0-9]{1,19}$")],
         Literal["car", "train", "plane", "walk", "bike", "boat"],

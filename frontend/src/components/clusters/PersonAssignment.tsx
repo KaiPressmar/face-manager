@@ -26,6 +26,8 @@ export default function PersonAssignment({
   const disabled = busy || faceCount === 0;
   const alreadyAssigned = Boolean(currentPersonName && search === personKey(currentPersonName));
   const canAssign = !alreadyAssigned && !disabled && peopleStatus === "ready" && !!name;
+  const targetDescription = !name || peopleStatus !== "ready" || alreadyAssigned ? undefined : exact
+    ? `Vorhandenes Profil „${exact.name}“ verwenden.` : "Kein vorhandenes Profil mit diesem Namen gefunden.";
 
   const submit = () => {
     if (canAssign) onAssign(exact?.name ?? name);
@@ -44,7 +46,7 @@ export default function PersonAssignment({
     <div className="cluster-assignment-workflow">
       <div className="cluster-assign-bar">
         <PersonCombobox people={people} label="Person suchen oder neuen Namen eingeben"
-          placeholder="Person suchen oder neu anlegen…" describedBy={scopeId} value={query}
+          placeholder="Person suchen oder neu anlegen…" describedBy={targetDescription ? `${scopeId} ${scopeId}-target` : scopeId} value={query}
           disabled={disabled} onChange={setQuery} onSelect={(person) => setQuery(person.name)}
           onConfirm={exact ? submit : undefined} />
         <button className="cluster-action-button cluster-action-button--primary" type="button" disabled={!canAssign} onClick={submit}>
@@ -55,6 +57,7 @@ export default function PersonAssignment({
         {explicitScope && faceCount === 0 ? "Keine Gesichter ausgewählt"
           : `${wholeGroup ? "Ganze Gruppe" : "Auswahl"} · ${count}`}
       </p>
+      {targetDescription && <p id={`${scopeId}-target`} className="cluster-assignment-workflow__scope" role="status">{targetDescription}</p>}
       {alreadyAssigned && <p className="cluster-assignment-workflow__scope" role="status">
         Die Gesichter sind dieser Person bereits zugeordnet.
       </p>}

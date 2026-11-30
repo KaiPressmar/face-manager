@@ -131,6 +131,10 @@ module.exports = async function importSourcesFlow(browser, errors, newPage, webB
     await dialog.getByRole('button', { name: 'Neuen Speicherort prüfen', exact: true }).click();
     await original.getByText('Neuer Speicherort', { exact: true }).waitFor();
     assert.ok(await original.getByText('8 verifizierte Fotos · 2 nicht verifizierte Dateien · 0 neue Fotos', { exact: true }).isVisible());
+    const blockedScan = original.getByRole('button', {name: `Jetzt prüfen: ${oldPath}`});
+    assert.equal(await blockedScan.getAttribute('aria-disabled'), 'true');
+    await blockedScan.press('Enter');
+    assert.ok(await original.getByRole('button', { name: `Neuen Speicherort übernehmen: ${newPath}` }).isVisible());
     await original.getByRole('button', { name: `Neuen Speicherort verwerfen: ${newPath}` }).click();
     await original.getByText('Neuer Speicherort', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal(await dialog.getByRole('listitem', { name: newPath, exact: true }).count(), 0);

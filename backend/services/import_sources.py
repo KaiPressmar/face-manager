@@ -222,6 +222,8 @@ class ImportSources:
             row = _source(conn, source_id)
             if mode == "relink" and (row["status"] != "preview_ready" or row["pending_path"] != path):
                 raise ValueError("Prüfe den gewählten Speicherort zuerst.")
+            if mode in {"scan", "import"} and row["pending_path"] is not None:
+                raise ValueError("Übernimm oder verwirf zuerst die Vorschau des neuen Speicherorts.")
             if path is not None:
                 for other in conn.execute("SELECT id, folder_path FROM import_source WHERE id != ?", (source_id,)):
                     if path_key(other["folder_path"]) == path_key(path):

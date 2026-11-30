@@ -141,7 +141,12 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const detailsToggle = useRef<HTMLButtonElement>(null);
   const detailsId = useId();
   const [detailsOpen, setDetailsOpen] = useState(false);
-  useModalFocus(dialogRef, onClose, !isDeleting, true, () => detailsOpen);
+  useModalFocus(dialogRef, onClose, !isDeleting, true, undefined, () => {
+    if (!detailsOpen) return false;
+    setDetailsOpen(false);
+    detailsToggle.current?.focus();
+    return true;
+  });
   const image = images[activeIndex];
   const locationPaths = image.locations.length > 0
     ? image.locations.map((location) => location.path) : [image.image_path].filter(Boolean);
@@ -327,12 +332,6 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
       aria-hidden={nestedDialogOpen || undefined}
       aria-busy={isDeleting}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && detailsOpen) {
-          event.preventDefault();
-          setDetailsOpen(false);
-          detailsToggle.current?.focus();
-          return;
-        }
         if (event.defaultPrevented || (event.key !== "ArrowLeft" && event.key !== "ArrowRight") ||
             (event.target as HTMLElement).closest(".gallery-details")) return;
         event.preventDefault();
@@ -396,6 +395,22 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
                 </button>
               )}
             </div>
+            {image.faces.some((face) => face.review_status === "active" && face.person_name && face.cluster_id !== null) && (
+              <div className="gallery-locations">
+                <strong>Gesichtszuordnungen</strong>
+                <div className="gallery-actions">
+                  {image.faces.filter((face) => face.review_status === "active" && face.person_name && face.cluster_id !== null)
+                    .map((face, index, assigned) => {
+                      const duplicate = assigned.some((other) => other.id !== face.id && other.person_name === face.person_name);
+                      const label = `${face.person_name}${duplicate ? ` (Gesicht ${index + 1})` : ""}`;
+                      return <button type="button" key={face.id} disabled={isDeleting || nestedDialogOpen || sequence?.loading}
+                        onClick={() => onNavigateToCluster(face.cluster_id!, face.person_name, undefined, face.id)}>
+                        {label}: Zuordnung prüfen
+                      </button>;
+                    })}
+                </div>
+              </div>
+            )}
             {locationPaths.length > 0 && <div className="gallery-locations">
               <strong>Speicherorte</strong>
               {locationPaths.map((path) => (

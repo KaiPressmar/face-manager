@@ -13,9 +13,12 @@ Requests, nicht in diese Versionshinweise.
 - Unter „Bilder → Ordner verwalten“ kannst du gespeicherte Ordner jederzeit prüfen und festlegen, ob neue Fotos automatisch importiert werden.
 - In „Bilder“ kannst du Fotos nach Aufnahmezeitraum filtern.
 - Auf dem Touchscreen kannst du ein Gesicht markieren, indem du zwei Ecken antippst.
+- „Gesichter prüfen“ bündelt Namensvorschläge, unbenannte Gesichter und die Prüfung bestehender Zuordnungen. Face Manager sucht im Hintergrund nach Auffälligkeiten. Du kannst Hinweise und frühere Sicherungen prüfen und mehrere ausgewählte Gesichter gemeinsam korrigieren.
 
 ### Verbessert
 
+- Ähnliche Gesichter werden vorsichtiger gruppiert. Namensvorschläge berücksichtigen unterschiedliche Aufnahmen. Du kannst bestätigte Vorschläge im lokalen Verlauf rückgängig machen.
+- Die Prüfung berücksichtigt auch später bestätigte Vergleichsfotos, etwa wenn jemand eine Brille trägt oder auf älteren Bildern anders aussieht.
 - In den Aktivitäten siehst du neue, bereits vorhandene und nicht lesbare Fotos getrennt. Von dort kannst du betroffene Pfade erneut prüfen oder zu neuen Gesichtern wechseln.
 - Große Fotolisten behalten die Auswahl und Scrollposition bei Aktualisierungen und beim Zurückkehren aus anderen Bereichen.
 - Wechsle direkt zwischen Hell, Dunkel und System und öffne Einstellungsbereiche auch in schmalen Fenstern schnell.
@@ -31,13 +34,21 @@ Requests, nicht in diese Versionshinweise.
 
 - Face Manager hat ein neues App-Symbol und zeigt es unter Ubuntu auch bei geöffnetem Fenster im Dock an.
 - Beim erneuten Import bleiben Zuordnungen und Alben bei nachweislich unveränderten Fotos erhalten. Geänderte Originale werden gemeldet.
-- Nach einer Wiederherstellung zeigt Face Manager die Aktivitäten und Gesichtsgruppen der gewählten Sicherung. Offene Importe kannst du bewusst fortsetzen.
+- Nach einer Wiederherstellung zeigt Face Manager die Aktivitäten, Gesichtsgruppen und Darstellung der gewählten Sicherung. Offene Importe kannst du bewusst fortsetzen.
 - Unterbrochene Umbenennungen lassen sich beim erneuten Start prüfen und wiederherstellen. Bestätigte Importabbrüche bleiben nach einem Neustart wirksam.
 - Wenn Gesichtsgruppen vorübergehend nicht geladen werden können, zeigt die Prüfung einen Fehler und bietet einen erneuten Versuch.
+- Bei Ladefehlern kannst du einen geöffneten Vorschlag oder fehlende Vorschaubilder in der Sammelprüfung direkt erneut laden.
 - Beim Abwählen des letzten Gesichts bleibt die Auswahl leer. Nachgeladene Vorschlagsbilder werden nicht ungefragt mit ausgewählt.
 - Eine Android-Sicherung zeigt den Speicherfortschritt und bestätigt den Export erst nach erfolgreichem Schreiben.
 - Du kannst leere Alben erstellen. Beim Abbrechen kehrst du in der Albenliste an dieselbe Stelle zurück.
 - Die Ergebnisse der Ortssuche bleiben sichtbar, während neue Fotos eingelesen werden.
+- Beim Speichern eines Fotobuchentwurfs merkt sich Face Manager auch den Kartenausschnitt. Beim Wiederöffnen siehst du den letzten gespeicherten Stand.
+- Direkte Albumlinks auf der Karte bleiben auch erhalten, wenn die Albumliste noch lädt oder das Album kurzzeitig unerreichbar ist.
+- „Alle Standorte anzeigen“ bringt dich aus einem leeren Kartenausschnitt zur Weltkarte zurück.
+- Bei der Album-Auswahl bleiben nur verfügbare Fotos markiert. Die Dateiauswahl bleibt beim Sortieren und Ändern der Seitengröße erhalten.
+- Nach dem Entfernen eines Filters bleibt die Tastaturbedienung an der Filterleiste. „Zurück“ schließt in der Galerie zuerst die Bilddetails.
+- Die geprüfte Vorschau eines neuen Ordners bleibt erhalten, bis du sie übernimmst oder verwirfst.
+- Nach dem Ausschalten der automatischen Update-Prüfung erscheint kein Hinweis mehr aus einer noch laufenden Prüfung.
 - In schmalen Fenstern bleibt die Karte nach „Fotoorte auf Karte zeigen“ oder „Stopp auf Karte zeigen“ direkt mit der Tastatur bedienbar.
 - Beim Schließen der Galerie kehrt der Tastaturfokus auch in langen Fotolisten zum ursprünglich geöffneten Foto zurück.
 - Beim Schließen unterbrochene Importe laufen beim nächsten Öffnen weiter. Ist ein Ordner nicht erreichbar, wartet sein Import, bis die Quelle wieder verfügbar ist.

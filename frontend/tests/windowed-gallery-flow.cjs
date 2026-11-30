@@ -15,14 +15,32 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     { path: '/backup/2.jpg', filename: '2.jpg', directory: '/backup' },
   ];
   photos[1].location_count = 2;
+  const outOfWindow = new Set();
+  const deleted = new Set();
   try {
+    await page.addInitScript(() => {
+      window.EventSource = class extends EventTarget {
+        static CONNECTING = 0;
+        constructor() { super(); window.galleryEvents = this; }
+        close() {}
+      };
+    });
     await page.route('**/api/images?**', (route) => {
       const params = new URL(route.request().url()).searchParams;
       const offset = Number(params.get('offset'));
       const limit = Number(params.get('limit'));
-      const items = photos.slice(offset, offset + limit);
-      return route.fulfill({ json: { items, offset, limit, total: photos.length,
-        has_more: offset + items.length < photos.length, available_persons: [] } });
+      const visible = photos.filter((photo) => !outOfWindow.has(photo.id));
+      const items = visible.slice(offset, offset + limit);
+      return route.fulfill({ json: { items, offset, limit, total: visible.length,
+        has_more: offset + items.length < visible.length, available_persons: [] } });
+    });
+    const checked = [];
+    await page.route('**/api/images/search?**', (route) => {
+      const ids = route.request().postDataJSON().selection.image_ids;
+      checked.push(ids);
+      const items = photos.filter((photo) => ids.includes(photo.id) && !deleted.has(photo.id));
+      return route.fulfill({ json: { items, offset: 0, limit: ids.length, total: items.length,
+        has_more: false, available_persons: [] } });
     });
     await page.route(/\/api\/images\/\d+\/(thumbnail|file)(\?.*)?$/, (route) =>
       route.fulfill({ contentType: 'image/svg+xml', body: thumbnail }));
@@ -60,7 +78,11 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     });
     await gallery.getByRole('button', { name: 'Speicherort öffnen: /backup/2.jpg', exact: true }).click();
     await gallery.getByRole('status').filter({ hasText: 'Dateispeicherort geöffnet' }).waitFor();
-    await gallery.getByRole('button', { name: 'Galerie schließen' }).click();
+    assert.equal(await page.evaluate(() => window.faceManagerBack()), true);
+    await details.and(page.locator(':focus')).waitFor();
+    assert.equal(await details.getAttribute('aria-expanded'), 'false', 'Native Back closed the gallery before its details');
+    assert.equal(await page.evaluate(() => window.faceManagerBack()), true);
+    await gallery.waitFor({ state: 'hidden' });
     await second.and(page.locator(':focus')).waitFor();
 
     // Reach the last page through the regular scroll-driven load-more path.
@@ -160,13 +182,35 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     });
     await page.getByRole('button', { name: 'Zeitraum anwenden' }).click();
     await applied;
+    await first.click();
+    await details.click();
+    await page.evaluate(() => window.history.back());
+    await details.and(page.locator(':focus')).waitFor();
+    assert.equal(await details.getAttribute('aria-expanded'), 'false', 'Browser Back closed the gallery before its details');
+    await page.keyboard.press('Escape');
+    await gallery.waitFor({ state: 'hidden' });
     await filters.click();
     const activeFilters = page.getByRole('group', { name: 'Aktive Filter', exact: true });
     const dateChip = activeFilters.getByRole('button', { name: 'Aufnahmezeitraum entfernen', exact: true });
     await dateChip.waitFor();
-    await dateChip.click();
+    await dateChip.press('Enter');
     await dateChip.waitFor({ state: 'hidden' });
-    console.log('PASS windowed gallery: details, pagination, resize, pinned keyboard focus and compact date filters');
+    await filters.and(page.locator(':focus')).waitFor();
+
+    await page.getByRole('button', { name: 'Fotos auswählen', exact: true }).click();
+    await page.getByRole('button', { name: 'Foto 1 auswählen', exact: true }).click();
+    await page.getByRole('button', { name: 'Foto 2 auswählen', exact: true }).click();
+    await page.getByText('2 ausgewählt', { exact: true }).waitFor();
+    outOfWindow.add(1001);
+    outOfWindow.add(1002);
+    deleted.add(1001);
+    await page.evaluate(() => window.galleryEvents.dispatchEvent(
+      new MessageEvent('clusters', { data: JSON.stringify({ reason: 'image_deleted' }) }),
+    ));
+    await page.locator('[data-image-id="1001"]').waitFor({ state: 'detached' });
+    await page.getByText('1 ausgewählt', { exact: true }).waitFor();
+    assert.deepEqual(checked, [[1001, 1002]], 'Lookup should confirm missing IDs outside the currently loaded window');
+    console.log('PASS windowed gallery: details Back, pagination, resize, compact filter focus and authoritative deletion');
   } finally {
     await page.close();
   }

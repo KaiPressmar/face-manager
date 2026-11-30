@@ -71,6 +71,7 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     const mapTop = await map.evaluate((element) => Math.round(element.getBoundingClientRect().top));
     assert.ok(mapTop < 540, `The compact map starts at ${mapTop}px`);
     await checkMapRefresh(page);
+    await verifyEmptyMapReset(page);
 
     const stops = items.slice(0, 11).map((image, index) => ({
       id: `review-${index}`, number: index + 1, section: 1,
@@ -152,12 +153,118 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     assert.equal(new URL(page.url()).hash, '#/weltkarte');
     await journey.and(page.locator('[aria-pressed=true]')).waitFor();
     await verifyDraftSaveAndClose(page, webBase, apiBase, route, albumId);
+    await page.setViewportSize({ width: 1212, height: 799 });
+    await verifyTravelDraftShortcut(page, webBase, apiBase);
+    await verifySavedMapScope(page, webBase, apiBase);
     console.log('PASS compact map, album history and reset, stable map refresh, visible provenance, narrow print preview and draft Back');
   } finally {
     if (albumId) await page.request.delete(`${apiBase}/albums/${albumId}`);
     await page.close();
   }
 };
+
+async function verifyEmptyMapReset(page) {
+  const viewport = page.getByLabel('Kartenausschnitt', { exact: true });
+  const period = page.getByLabel('Zeitraum', { exact: true });
+  await viewport.selectOption('Afrika');
+  await period.selectOption('year-2024');
+  await page.getByRole('button', { name: 'Alle Standorte anzeigen', exact: true }).click();
+  assert.equal(await viewport.inputValue(), 'Welt');
+  assert.equal(await period.inputValue(), 'all');
+  await page.locator('#gps-map-results .gps-page__photo').first().waitFor();
+}
+
+async function verifyTravelDraftShortcut(page, webBase, apiBase) {
+  await page.goto(`${webBase}/#/weltkarte`);
+  await page.getByRole('button', { name: 'Verlauf', exact: true }).click();
+  await page.locator('#gps-map-results').getByRole('button', { name: 'Reisealbum erstellen', exact: true }).click();
+  const picker = page.getByRole('dialog', { name: 'Reisealbum erstellen' });
+  const name = 'Reisealbum mit gespeichertem Entwurf';
+  await picker.getByLabel('Albumname', { exact: true }).fill(name);
+  const created = page.waitForResponse((response) => response.url().endsWith('/api/albums') && response.request().method() === 'POST');
+  await picker.getByRole('button', { name: 'Reisealbum erstellen', exact: true }).click();
+  const { id } = await (await created).json();
+  try {
+    const shortcut = page.getByRole('button', { name: 'Zum Fotobuch des Reisealbums', exact: true });
+    const book = page.getByRole('dialog', { name: 'Fotobuchbild erstellen' });
+    await shortcut.click();
+    await book.locator('.gps-album-dialog__preview img').waitFor();
+    await book.getByLabel('Titel', { exact: true }).fill('Individueller Entwurf der Reise');
+    await book.getByRole('button', { name: 'Schließen', exact: true }).click();
+    await page.getByRole('button', { name: 'Entwurf speichern und schließen', exact: true }).click();
+    await book.waitFor({ state: 'hidden' });
+    await shortcut.click();
+    assert.equal(await book.getByLabel('Titel', { exact: true }).inputValue(), 'Individueller Entwurf der Reise');
+    await book.getByText('Entwurf im Album gespeichert.', { exact: true }).waitFor();
+    assert.equal(await book.getByRole('button', { name: 'Entwurf im Album speichern', exact: true }).isEnabled(), false);
+    await book.getByRole('button', { name: 'Schließen', exact: true }).click();
+  } finally {
+    if (id) await page.request.delete(`${apiBase}/albums/${id}`);
+  }
+}
+
+async function verifySavedMapScope(page, webBase, apiBase) {
+  const findPhoto = async (bounds) => {
+    const response = await page.request.get(`${apiBase}/map/images?${new URLSearchParams({ ...bounds, limit: 1 })}`);
+    assert.ok(response.ok(), await response.text());
+    const { items } = await response.json();
+    assert.ok(items.length, 'The map fixture must have a photo in each test continent');
+    return items[0];
+  };
+  const [northAmerica, europe] = await Promise.all([
+    findPhoto({ west: -145, east: -55, south: 18, north: 62 }),
+    findPhoto({ west: -16, east: 34, south: 40, north: 72 }),
+  ]);
+  const name = 'Ausschnitt aus zwei Kontinenten';
+  const catalogue = await (await page.request.get(`${apiBase}/albums`)).json();
+  const albumList = (url) => url.pathname === '/api/albums';
+  const serveStaleList = (request) => request.fulfill({ json: catalogue });
+  await page.route(albumList, serveStaleList);
+  const response = await page.request.post(`${apiBase}/albums`, { data: { name, image_ids: [northAmerica.id, europe.id] } });
+  assert.equal(response.status(), 201, await response.text());
+  const { id } = await response.json();
+  try {
+    const hash = `#/weltkarte/album/${id}`;
+    const albumDetail = (url) => url.pathname === `/api/albums/${id}`;
+    let albumUnavailable = true;
+    await page.route(albumDetail, (request) => albumUnavailable
+      ? request.fulfill({ status: 503, json: { detail: 'Album vorübergehend nicht erreichbar.' } })
+      : request.continue());
+    await page.goto(`${webBase}/?stale-album-catalogue=1${hash}`);
+    const loadError = page.getByRole('alert').filter({ hasText: 'Album vorübergehend nicht erreichbar.' });
+    await loadError.waitFor();
+    assert.equal(new URL(page.url()).hash, hash, 'A temporary album lookup failure discarded the direct link');
+    albumUnavailable = false;
+    await loadError.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
+    await page.getByRole('button', { name: `Albumfilter entfernen: ${name}`, exact: true }).waitFor();
+    assert.equal(new URL(page.url()).hash, hash, 'The old album catalogue discarded a newly saved album link');
+    await page.unroute(albumList, serveStaleList);
+    await page.getByLabel('Kartenausschnitt', { exact: true }).selectOption('Nordamerika');
+    await page.locator('#gps-map-results').getByText('1 Foto', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Fotobuchbild gestalten', exact: true }).click();
+    const book = page.getByRole('dialog', { name: 'Fotobuchbild erstellen' });
+    await book.getByText('1 Foto im Kartenausschnitt', { exact: true }).waitFor();
+    await book.getByLabel('Titel', { exact: true }).fill('Nordamerika');
+    await book.getByRole('button', { name: 'Schließen', exact: true }).click();
+    await page.getByRole('button', { name: 'Entwurf speichern und schließen', exact: true }).click();
+    await book.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Bilder', exact: true }).click();
+    await page.getByRole('button', { name: 'Alben', exact: true }).click();
+    await page.getByRole('button', { name: `Fotobuchentwurf öffnen · ${name}`, exact: true }).click();
+    await book.getByText('1 Foto im Kartenausschnitt', { exact: true }).waitFor();
+    assert.equal(await book.getByLabel('Titel', { exact: true }).inputValue(), 'Nordamerika');
+    const saved = await page.request.get(`${apiBase}/albums/${id}`);
+    assert.ok(saved.ok());
+    const { layout_draft: draft } = await saved.json();
+    assert.equal(draft.source.hasSelection, false);
+    assert.ok(draft.source.bounds.west < northAmerica.longitude && northAmerica.longitude < draft.source.bounds.east);
+    assert.ok(europe.longitude > draft.source.bounds.east);
+    await book.getByRole('button', { name: 'Schließen', exact: true }).click();
+  } finally {
+    await page.unroute(albumList, serveStaleList);
+    await page.request.delete(`${apiBase}/albums/${id}`);
+  }
+}
 
 async function verifyDraftSaveAndClose(page, webBase, apiBase, albumRoute, albumId) {
   await page.goto(`${webBase}/${albumRoute}`);

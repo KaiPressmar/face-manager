@@ -8,13 +8,19 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from ..db.schema import get_conn
+from .assignment_review_metadata import assignment_metadata_available
 
-_ACTIONS = ("assign_person", "mark_unknown_person", "mark_not_face")
+_ACTIONS = (
+    "assign_person", "mark_unknown_person", "mark_not_face", "move_to_unnamed",
+    "trust_example", "untrust_example", "reject_person",
+    "accept_person_suggestions", "accept_review_suggestions",
+)
 _HISTORY_LIMIT = 50
 _PREVIEW_LIMIT = 10
 _SUMMARY_FIELDS = "id, action, person_name, face_count, created_at, undone"
 _CONFLICT = "Die betroffenen Gesichter oder ihre Zuordnungen wurden inzwischen geändert."
 _STALE = "Der Änderungsverlauf wurde inzwischen geändert. Lade ihn erneut."
+_ASSIGNMENT_METADATA_DEFAULTS = {"provenance": None, "trusted_person_id": None, "rejected_person_ids": []}
 
 
 class FaceActionConflict(ValueError):
@@ -71,6 +77,20 @@ def initialize_face_action_history(cur):
                 WHERE face_id IN ({affected}) AND (SELECT pause_watch FROM face_action_state WHERE id = 1) = 0;
             END
         """)
+    if assignment_metadata_available(cur):
+        for table, events in (
+            ("face_assignment_metadata", ("INSERT", "UPDATE", "DELETE")),
+            ("face_person_rejection", ("INSERT", "DELETE")),
+        ):
+            for event in events:
+                change = "OLD" if event == "DELETE" else "NEW"
+                cur.execute(f"""
+                    CREATE TRIGGER IF NOT EXISTS face_action_{table}_{event.lower()} AFTER {event} ON {table}
+                    BEGIN
+                        UPDATE face_action_watch SET revision = revision + 1
+                        WHERE face_id = {change}.face_id AND (SELECT pause_watch FROM face_action_state WHERE id = 1) = 0;
+                    END
+                """)
 
 
 def face_action_watch_available(cur):
@@ -96,16 +116,28 @@ def _json(value):
 
 
 def _selected_states(cur, face_ids):
-    return [dict(row) for row in cur.execute("""
+    metadata = assignment_metadata_available(cur)
+    fields = """, m.provenance, m.trusted_person_id, (
+        SELECT json_group_array(person_id) FROM (
+            SELECT person_id FROM face_person_rejection WHERE face_id = f.id ORDER BY person_id
+        )
+    ) AS rejected_person_ids""" if metadata else ""
+    join = "LEFT JOIN face_assignment_metadata m ON m.face_id = f.id" if metadata else ""
+    rows = [dict(row) for row in cur.execute(f"""
         SELECT f.id, f.image_id, f.is_manual, i.content_hash,
                f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h,
                f.review_status, f.cluster_id, c.label AS cluster_label, c.person_id, p.name AS person_name,
-               COALESCE(w.revision, 0) AS watch_revision
+               COALESCE(w.revision, 0) AS watch_revision{fields}
         FROM face f JOIN image i ON i.id = f.image_id
         LEFT JOIN cluster c ON c.id = f.cluster_id LEFT JOIN person p ON p.id = c.person_id
         LEFT JOIN face_action_watch w ON w.face_id = f.id
+        {join}
         WHERE f.id IN (SELECT value FROM json_each(?)) ORDER BY f.id
     """, (_json(face_ids),))]
+    for row in rows:
+        if metadata:
+            row["rejected_person_ids"] = json.loads(row["rejected_person_ids"])
+    return rows
 
 
 def _summary(row) -> dict:
@@ -129,11 +161,13 @@ def record_face_action(cur, face_ids, action, mutation):
     if not changed:
         return result, None
     previous, current = map(list, zip(*changed))
+    person_names = {row["person_name"] for row in current}
     cur.executemany("INSERT OR IGNORE INTO face_action_watch(face_id) VALUES (?)", ((row["id"],) for row in previous))
     cur.execute("DELETE FROM face_action_history WHERE undone = 1")
     entry = {
         "id": uuid4().hex, "action": action, "face_count": len(changed),
-        "person_name": current[0]["person_name"] if action == "assign_person" else None,
+        "person_name": next(iter(person_names))
+        if len(person_names) == 1 and action in ("assign_person", "accept_person_suggestions") else None,
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "undone": False,
     }
     cur.execute("""
@@ -181,10 +215,10 @@ def face_action_history(library_id, *, blocked_reason=None):
 def _same_assignment(actual, expected):
     # Trusted reclustering may regenerate active groups without changing the
     # person or archive decision. The watch revision catches manual regrouping.
-    if actual["review_status"] == expected["review_status"] == "active":
-        ignored = {"cluster_id", "cluster_label"}
-        return all(actual[key] == value for key, value in expected.items() if key not in ignored)
-    return actual == expected
+    actual = {**_ASSIGNMENT_METADATA_DEFAULTS, **actual}
+    expected = {**_ASSIGNMENT_METADATA_DEFAULTS, **expected}
+    ignored = {"cluster_id", "cluster_label"} if actual["review_status"] == expected["review_status"] == "active" else set()
+    return all(actual.get(key) == expected.get(key) for key in actual.keys() | expected.keys() if key not in ignored)
 
 
 def _cluster_identity(state):
@@ -217,6 +251,30 @@ def _restore_states(cur, actual, desired):
         "UPDATE face SET cluster_id = ?, review_status = ? WHERE id = ?",
         ((row["cluster_id"], row["review_status"], row["id"]) for row in desired),
     )
+    if assignment_metadata_available(cur):
+        trusted_or_rejected = {
+            person_id for row in desired
+            for person_id in [row.get("trusted_person_id"), *row.get("rejected_person_ids", [])]
+            if person_id is not None
+        }
+        if trusted_or_rejected:
+            people = cur.execute(
+                "SELECT COUNT(*) FROM person WHERE id IN (SELECT value FROM json_each(?))",
+                (_json(sorted(trusted_or_rejected)),),
+            ).fetchone()[0]
+            if people != len(trusted_or_rejected):
+                raise FaceActionConflict("Eine Person aus der früheren Zuordnungsprüfung wurde inzwischen gelöscht.")
+        cur.execute("DELETE FROM face_assignment_metadata WHERE face_id IN (SELECT value FROM json_each(?))", (affected_ids,))
+        cur.execute("DELETE FROM face_person_rejection WHERE face_id IN (SELECT value FROM json_each(?))", (affected_ids,))
+        cur.executemany(
+            "INSERT INTO face_assignment_metadata(face_id, provenance, trusted_person_id) VALUES (?, ?, ?)",
+            ((row["id"], row.get("provenance"), row.get("trusted_person_id")) for row in desired
+             if row.get("provenance") is not None or row.get("trusted_person_id") is not None),
+        )
+        cur.executemany(
+            "INSERT INTO face_person_rejection(face_id, person_id) VALUES (?, ?)",
+            ((row["id"], person_id) for row in desired for person_id in row.get("rejected_person_ids", [])),
+        )
     cur.executemany("""
         DELETE FROM cluster WHERE id = ? AND NOT EXISTS (SELECT 1 FROM face WHERE cluster_id = cluster.id)
     """, ((cluster_id,) for cluster_id in active_clusters.keys() - target_clusters.keys()))
@@ -224,12 +282,12 @@ def _restore_states(cur, actual, desired):
 
 def replay_face_action(action_id, revision, library_id, *, redo=False):
     """Apply one matching head once, returning the new history snapshot."""
-    from .storage import get_person_suggestion_epoch, invalidate_image_query_cache, mark_persons_dirty_for_recluster
+    from .storage import invalidate_image_query_cache, mark_persons_dirty_for_recluster, person_suggestion_epoch_guard
 
-    with closing(get_conn()) as conn, conn:
+    with person_suggestion_epoch_guard() as current_library, closing(get_conn()) as conn, conn:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
-        if library_id != get_person_suggestion_epoch():
+        if library_id != current_library:
             raise FaceActionConflict("Die Bibliothek wurde gewechselt. Lade den Änderungsverlauf neu.")
         entry = _history_head(cur, redo, with_states=True)
         previous_revision = cur.execute("SELECT revision FROM face_action_state WHERE id = 1").fetchone()[0]
