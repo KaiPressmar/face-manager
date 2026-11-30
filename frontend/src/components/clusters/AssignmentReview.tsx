@@ -39,7 +39,7 @@ const kinds = {
   archive: ["Frühere Aussortierung", "Eine Sicherung enthält für denselben Gesichtsausschnitt einen früheren Archivstatus."],
   same_photo: ["Mehrfach auf demselben Foto", "Mehrere Gesichter desselben Fotos sind derselben Person zugeordnet. Prüfe die Ausschnitte im Foto."],
   similar_name: ["Ähnliche Personennamen", "Die Namen ähneln sich und die Vergleichsbilder zeigen Ähnlichkeiten. Prüfe vor Änderungen beide Profile."],
-  outlier: ["Ungewöhnliches Gesicht in einer Gruppe", "Einige Ausschnitte unterscheiden sich von den Vergleichsgesichtern. Das kann auch bei korrekten Zuordnungen vorkommen."],
+  outlier: ["Ungewöhnliches Gesicht in einer Gruppe", "Das Gesicht weicht von den Vergleichsgesichtern ab. Licht, Perspektive oder Alter können das erklären."],
   recurrence: ["Wiederholte Korrekturen", "Bei ähnlichen Ausschnitten gab es frühere Korrekturen. Prüfe die aktuelle Zuordnung im Foto."],
 } as const;
 
@@ -76,8 +76,29 @@ function archiveLabel(status: AssignmentReviewCase["restore_status"]) {
   return "Früherer Archivstatus unklar";
 }
 
-const caseTitle = (item: AssignmentReviewCase) => item.reason_code === "conflicting_backup_evidence"
-  ? "Widersprüchlicher Sicherungshinweis" : kinds[item.kind][0];
+function caseTitle(item: AssignmentReviewCase) {
+  switch (item.reason_code) {
+    case "conflicting_backup_evidence": return "Widersprüchlicher Sicherungshinweis";
+    case "unusual_cluster": return "Ungewöhnliche Gesichtsgruppe";
+    case "mixed_cluster_pair": return "Zwei ungewöhnliche Gesichter in einer Gruppe";
+    default: return kinds[item.kind][0];
+  }
+}
+
+function caseExplanation(item: AssignmentReviewCase) {
+  switch (item.reason_code) {
+    case "conflicting_backup_evidence":
+      return "Die Sicherungen zeigen unterschiedliche Angaben oder der Ausschnitt ist mehrdeutig.";
+    case "unusual_cluster":
+      return "Die Gesichter in dieser Gruppe ähneln sich, weichen aber von den Vergleichsgesichtern des Profils ab.";
+    case "mixed_cluster_pair":
+      return "Die beiden Aufnahmen ähneln sich, weichen aber von den bestätigten Vergleichsgesichtern des Profils ab.";
+    case "explicit_rejection":
+      return "Bei einer früheren Korrektur wurde diese Person für das Gesicht ausdrücklich ausgeschlossen.";
+    default:
+      return kinds[item.kind][1];
+  }
+}
 
 function mergeItems<T extends { id: string }>(previous: T[], next: T[]) {
   return [...new Map([...previous, ...next].map((item) => [item.id, item])).values()];
@@ -270,7 +291,9 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
   const [archivePreviews, setArchivePreviews] = useState<Partial<Record<string, "ready" | "failed">>>({});
   const [archiveAttempts, setArchiveAttempts] = useState<Partial<Record<string, number>>>({});
   const [feedback, setFeedback] = useState<Feedback>();
+  const [historyNearFeedback, setHistoryNearFeedback] = useState(false);
   const feedbackId = useId();
+  const feedbackRef = useRef<HTMLDivElement>(null);
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [busy, setBusy] = useState(false);
   const [stale, setStale] = useState(false);
@@ -377,7 +400,9 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
   const archiveDisabled = disabled || !result?.history_available;
   const globalHistory = personId === undefined && faceId === undefined;
   const latestArchive = result?.archive.latest_batch;
-  const reviewPending = result?.background_status?.pending === true;
+  const reviewPending = faceId === undefined && result?.background_status?.pending === true;
+  const comparisonLimited = result && (result.comparison_limited ?? (!result.complete && result.next_scan_after == null && !reviewPending));
+  const moreCoverage = result?.next_scan_after != null;
 
   useEffect(() => {
     if (!reviewPending || tab !== "current" || opened || faceId !== undefined || busy || loading || archiveMarked.size) return;
@@ -431,6 +456,10 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
       if (!active.current) return;
       if (returnToList) setCaseId(undefined);
       setFeedback(notification);
+      if (notification.undoActionId && result.history_available) {
+        setHistoryNearFeedback(true);
+        requestAnimationFrame(() => feedbackRef.current?.focus());
+      }
       setHistoryRevision((value) => value + 1);
       await load();
     } catch (error) {
@@ -534,12 +563,24 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
     });
   };
 
+  const history = result?.history_available && <FaceActionHistory compact active busy={disabled} revision={historyRevision}
+    recentActionId={feedback?.undoActionId} recentActionDescription={feedbackId} onBusy={setBusy}
+    onChanged={async () => {
+      setFeedback(undefined);
+      setReferenceRevision((value) => value + 1);
+      await load();
+    }} />;
+
   return <section className="assignment-review">
     <h1 ref={titleRef} tabIndex={-1}>Zuordnungen prüfen</h1>
 
     {result?.person && <p className="assignment-review__scope">Person: <strong>{result.person.name}</strong></p>}
     {faceId !== undefined && <p className="assignment-review__scope">Einzelnes Gesicht{single?.filename && ` · ${single.filename}`}</p>}
-    {feedback && <p className="review-workflow-feedback" id={feedbackId} role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
+    {(feedback || (historyNearFeedback && history)) && <div className="assignment-review__feedback" ref={feedbackRef}
+      tabIndex={-1} aria-describedby={feedback ? feedbackId : undefined}>
+      {feedback && <p className="review-workflow-feedback" id={feedbackId} role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
+      {historyNearFeedback && history}
+    </div>}
     {readError && <div className="review-workflow-feedback" role="alert">
       <span>{readError}</span>
       <button type="button" className="secondary-button" disabled={busy || loading} onClick={() => void load()}>Erneut laden</button>
@@ -563,14 +604,22 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
         {tab === "current" && reviewPending && <p className="assignment-review__scope" role="status">
           Auffällige Zuordnungen werden im Hintergrund gesucht.
         </p>}
-        {tab === "current" && (!result.complete || coverage.current.length > 1) && <div className="assignment-review__actions">
+        {tab === "current" && (comparisonLimited || moreCoverage || coverage.current.length > 1) && <div className="assignment-review__coverage">
           <p ref={coverageStatusRef} className="assignment-review__scope" tabIndex={-1}>
-            Prüfbereich {coverage.current.length} · {faceCount(result.scanned_count)} geprüft
+            {comparisonLimited ? "Vergleich nur teilweise möglich." : moreCoverage
+              ? "Für weitere Gesichter steht noch eine Prüfung aus." : "Letzter Prüfbereich erreicht."}
           </p>
-          {coverage.current.length > 1 && <button type="button" className="secondary-button" disabled={disabled}
-            onClick={() => void load("previousCoverage")}>Vorheriger Prüfbereich</button>}
-          {result.next_scan_after != null && <button type="button" className="secondary-button" disabled={disabled}
-            onClick={() => void load("nextCoverage")}>Nächster Prüfbereich</button>}
+          {comparisonLimited && <details className="assignment-review__references">
+            <summary>Warum ist der Vergleich begrenzt?</summary>
+            <p className="assignment-review__scope">Bei sehr vielen Vergleichsgesichtern oder Profilen berücksichtigt Face Manager nur einen Teil der Aufnahmen. Wenn dir eine Zuordnung auffällt, kannst du ihr Originalfoto oder das Personenprofil direkt prüfen.</p>
+          </details>}
+          {(moreCoverage || coverage.current.length > 1) && <div className="assignment-review__actions">
+            <span className="assignment-review__scope">Prüfbereich {coverage.current.length} · {faceCount(result.scanned_count)} geprüft</span>
+            {coverage.current.length > 1 && <button type="button" className="secondary-button" disabled={disabled}
+              onClick={() => void load("previousCoverage")}>Vorheriger Prüfbereich</button>}
+            {moreCoverage && <button type="button" className="secondary-button" disabled={disabled}
+              onClick={() => void load("nextCoverage")}>Nächster Prüfbereich</button>}
+          </div>}
         </div>}
         {tab === "archive" && <>
           <p className="assignment-review__scope">
@@ -613,7 +662,9 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
           onCorrect={(action, picked) => applyFaces(action, undefined, picked)} />}
         {cases.length === 0 ? <p className="assignment-review__empty">
           {tab === "current" ? reviewPending ? "Sobald Hinweise gefunden werden, erscheinen sie hier."
-            : "Für diese Auswahl gibt es derzeit keine Prüfhinweise." : "Keine offenen Hinweise aus Sicherungen gefunden."}
+            : comparisonLimited ? "Im geprüften Teil wurden keine Hinweise gefunden."
+              : moreCoverage || coverage.current.length > 1 ? "In diesem Prüfbereich wurden keine Hinweise gefunden."
+                : "Für diese Auswahl gibt es derzeit keine Prüfhinweise." : "Keine offenen Hinweise aus Sicherungen gefunden."}
         </p> : <ul ref={caseListRef} className="assignment-review__cases">
           {cases.map((item) => {
             const token = item.archive_token;
@@ -668,19 +719,14 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
           <h2 id="assignment-review-detail" ref={detailRef} tabIndex={-1}>
             {evidence.kind === "single" ? `Zuordnung zu ${evidence.person_name}` : `${caseTitle(evidence)} · ${evidence.person_name}`}
           </h2>
-          {opened && <p>{opened.reason_code === "conflicting_backup_evidence"
-            ? "Die Sicherungen zeigen unterschiedliche Angaben oder der Ausschnitt ist mehrdeutig. Prüfe das Foto und entscheide über die aktuelle Zuordnung."
-            : kinds[opened.kind][1]}</p>}
+          {opened && <p>{caseExplanation(opened)}</p>}
           {opened?.archive_token && <p>
             {archiveLabel(opened.restore_status)}
             {opened.source_name && ` · ${opened.source_name}`}
             {sourceDate(opened.source_date) && ` · ${sourceDate(opened.source_date)}`}
           </p>}
-          {opened?.kind === "recurrence" && <p>{opened.reason_code === "explicit_rejection"
-            ? "Bei einer früheren Korrektur wurde diese Person für das Gesicht ausdrücklich ausgeschlossen."
-            : (opened.support_count ?? 0) > 0 ? countWithLabel(opened.support_count!, "ähnliche frühere Entscheidung", "ähnliche frühere Entscheidungen") : undefined}</p>}
-          {opened?.kind === "outlier" && opened.reason_code === "unusual_cluster" && <p>Der Hinweis betrifft eine ganze Gesichtsgruppe. Wähle nur die Ausschnitte, die du korrigieren möchtest.</p>}
-          {opened?.kind === "outlier" && opened.reason_code === "mixed_cluster_pair" && <p>Die beiden Aufnahmen ähneln sich, weichen aber von den bestätigten Vergleichsbildern ab.</p>}
+          {opened?.kind === "recurrence" && opened.reason_code !== "explicit_rejection" && !!opened.support_count &&
+            <p>{countWithLabel(opened.support_count, "ähnliche frühere Entscheidung", "ähnliche frühere Entscheidungen")}</p>}
           {opened?.target_person_name && <p>Ähnlicher Name: <strong>{opened.target_person_name}</strong></p>}
         </header>
 
@@ -694,16 +740,20 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
             <div className="assignment-review__reference-list">{opened.reference_face_ids.map((id) => <Crop key={id} faceId={id} />)}</div>
           </div>
         </div>}
-        {!!faces.length && <ul className="assignment-review__faces">
-          {faces.map((face) => <FaceEvidence key={face.face_id} face={face} occurrence={faceOccurrence(faces, face)} selected={marked.has(face.face_id)}
-            disabled={disabled || contextLoading} onChange={(value) => toggleFace(face.face_id, value)} onOpen={() => openPhoto(face)} />)}
-        </ul>}
+        {!!faces.length && <div className="assignment-review__evidence">
+          <h3>{faces.length === 1 ? "Gesicht zum Prüfen" : "Gesichter zum Prüfen"}</h3>
+          <p className="assignment-review__scope">Der Ausschnitt öffnet das Originalfoto. Das Häkchen wählt das Gesicht für eine Aktion aus.</p>
+          <ul className="assignment-review__faces">
+            {faces.map((face) => <FaceEvidence key={face.face_id} face={face} occurrence={faceOccurrence(faces, face)} selected={marked.has(face.face_id)}
+              disabled={disabled || contextLoading} onChange={(value) => toggleFace(face.face_id, value)} onOpen={() => openPhoto(face)} />)}
+          </ul>
+        </div>}
         <p className="assignment-review__scope" role="status">{faceCount(selected.length)} ausgewählt</p>
 
         <div className="assignment-review__actions">
           {!!opened?.archive_token && <button type="button" className="primary-button" disabled={archiveDisabled || !selected.length}
             onClick={() => setConfirmation({ kind: "archive", items: [opened] })}>Früheren Archivstatus wiederherstellen</button>}
-          <button type="button" className="secondary-button" disabled={disabled || !selected.length}
+          <button type="button" className={opened?.archive_token ? "secondary-button" : "primary-button"} disabled={disabled || !selected.length}
             onClick={() => applyFaces("move_to_unnamed")}>Zu „Ohne Namen“ verschieben</button>
           <button type="button" className="secondary-button" disabled={disabled || !selected.length}
             onClick={() => applyFaces("mark_unknown_person")}>Als unbekannt aussortieren</button>
@@ -714,6 +764,11 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
           busy={disabled} faceCount={selected.length} wholeGroup={false} currentPersonName={evidence.person_name}
           explicitScope onRetry={() => void loadPeople()} onAssign={(name) => applyFaces("assign_person", name)} />}
         <div className="assignment-review__actions">
+          {opened && <button type="button" className="secondary-button" disabled={disabled}
+            onClick={() => void run(async (libraryId) => {
+              await dismissAssignmentReview(opened, libraryId);
+              return { text: "Hinweis ausgeblendet. Die Zuordnung bleibt bestehen." };
+            }, true)}>{opened.kind === "archive" ? "Hinweis ausblenden" : "Zuordnung stimmt"}</button>}
           <button type="button" className="secondary-button" onClick={() => onNavigateReview({ reviewView: "directory", personId: evidence.person_id })}>
             Profil von {evidence.person_name} öffnen
           </button>
@@ -725,11 +780,6 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
             onClick={() => onNavigateReview({ reviewView: "people", personId: evidence.person_id, clusterId: faces[0].cluster_id!, personName: evidence.person_name })}>
             Gesichtsgruppe öffnen
           </button>}
-          {opened && <button type="button" className="secondary-button" disabled={disabled}
-            onClick={() => void run(async (libraryId) => {
-              await dismissAssignmentReview(opened, libraryId);
-              return { text: "Hinweis ausgeblendet. Die Zuordnung bleibt bestehen." };
-            }, true)}>{opened.kind === "archive" ? "Hinweis ausblenden" : "Zuordnung stimmt"}</button>}
         </div>
         <details className="assignment-review__references">
           <summary>Gesamtes Personenprofil bearbeiten</summary>
@@ -750,13 +800,7 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
       </p>}
     </>}
     <footer className="assignment-review__footer">
-      {result?.history_available && <FaceActionHistory compact active busy={disabled} revision={historyRevision}
-        recentActionId={feedback?.undoActionId} recentActionDescription={feedbackId} onBusy={setBusy}
-        onChanged={async () => {
-          setFeedback(undefined);
-          setReferenceRevision((value) => value + 1);
-          await load();
-        }} />}
+      {!historyNearFeedback && history}
       <div className="assignment-review__actions">
         {result && !opened && <button type="button" className="secondary-button" disabled={busy || loading}
           onClick={() => void load("reset")}>Erneut prüfen</button>}

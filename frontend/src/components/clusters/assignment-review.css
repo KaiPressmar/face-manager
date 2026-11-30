@@ -162,6 +162,27 @@
   gap: 5px;
 }
 
+.assignment-review__coverage,
+.assignment-review__evidence,
+.assignment-review__feedback {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.assignment-review__coverage .assignment-review__references[open] {
+  gap: 4px;
+}
+
+.assignment-review__coverage summary {
+  color: var(--text);
+}
+
+.assignment-review__feedback .face-action-history {
+  margin: 0;
+}
+
 .assignment-review__back {
   justify-self: start;
 }

@@ -53,7 +53,8 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
         .filter((item) => !archived.includes(item.id) && (!focus || item.faces[0].face_id === focus));
       return route.fulfill({ json: {
         library_id: libraryId, items, total: items.length, has_more: false, scanned_count: 3,
-        complete: Boolean(scanAfter), next_scan_after: scanAfter ? null : 1000,
+        complete: Boolean(focus), comparison_limited: Boolean(scanAfter), next_scan_after: scanAfter || focus ? null : 1000,
+        background_status: { pending: Boolean(focus), checked_faces: 0, suggestions: 0, complete: false },
         person: params.has('person_id') || focus ? person : null,
         face: [first, second, archiveOnly].find((item) => item.face_id === focus) ?? null,
         history_available: true, history_blocked_reason: null,
@@ -149,6 +150,8 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     await currentTab.click();
     const caseButton = page.getByRole('button', { name: /^Ungewöhnlich/ });
     await caseButton.press('Enter');
+    await page.getByRole('heading', { name: 'Gesichter zum Prüfen', exact: true }).waitFor();
+    await page.getByText(/Der Ausschnitt öffnet das Originalfoto/).waitFor();
     const firstCheck = page.getByRole('checkbox', { name: `Gesicht ${first.face_id} auswählen`, exact: true });
     const secondCheck = page.getByRole('checkbox', { name: `Gesicht ${second.face_id} auswählen`, exact: true });
     const move = page.getByRole('button', { name: 'Zu „Ohne Namen“ verschieben', exact: true });
@@ -164,7 +167,13 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     assert.equal(await firstCheck.isChecked(), false, 'Stale review retained an old selection');
     await firstCheck.press('Space');
     await move.click();
-    await page.getByRole('button', { name: 'Rückgängig', exact: true }).click();
+    const correctionFeedback = page.locator('.assignment-review__feedback', { hasText: '1 Gesicht zu „Ohne Namen“ verschoben.' });
+    const undoButton = correctionFeedback.getByRole('button', { name: 'Rückgängig', exact: true });
+    await undoButton.waitFor();
+    await correctionFeedback.and(page.locator(':focus')).waitFor();
+    await page.keyboard.press('Tab');
+    assert.ok(await undoButton.evaluate((button) => button === document.activeElement), 'Undo is not the next keyboard action');
+    await page.keyboard.press('Enter');
     await page.getByText(/Rückgängig gemacht: 1 Gesicht zu „Ohne Namen“/).waitFor();
     assert.equal(faceWrites.length, 2);
     assert.deepEqual(faceWrites[1], {
@@ -177,6 +186,8 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Small review has horizontal overflow');
     await page.goto(`${webBase}/#/gesichter-pruefen/zuordnungen/gesicht/${first.face_id}`);
     await page.getByRole('heading', { name: `Zuordnung zu ${person.name}` }).waitFor();
+    assert.equal(await page.getByText('Auffällige Zuordnungen werden im Hintergrund gesucht.', { exact: true }).count(), 0,
+      'Exact face review advertised an unrelated library-wide background scan');
     const directFace = page.getByRole('checkbox', { name: `Gesicht ${first.face_id} auswählen`, exact: true });
     assert.equal(await directFace.isChecked(), false);
     await directFace.and(page.locator('input:enabled')).waitFor();
@@ -203,8 +214,14 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     assert.ok(firstHint && firstHint.y < 720, 'The compact view hid all hints below the fold');
     await screenshot(page, 'assignment-review');
     await page.getByRole('button', { name: 'Nächster Prüfbereich' }).click();
-    await page.getByText('Für diese Auswahl gibt es derzeit keine Prüfhinweise.').waitFor();
+    await page.getByText('Im geprüften Teil wurden keine Hinweise gefunden.').waitFor();
+    const limitedNotice = page.getByText('Vergleich nur teilweise möglich.');
+    await limitedNotice.and(page.locator(':focus')).waitFor();
+    await page.getByText('Warum ist der Vergleich begrenzt?', { exact: true }).press('Enter');
+    await page.getByText(/berücksichtigt Face Manager nur einen Teil/).waitFor();
     assert.ok(scans.includes(1000), 'Next scan reused the first face range');
+    await page.setViewportSize({ width: 1212, height: 799 });
+    assert.ok(await limitedNotice.isVisible(), 'Desktop review concealed the limited comparison');
     await page.getByRole('button', { name: 'Vorheriger Prüfbereich' }).click();
     await caseButton.waitFor();
     console.log('PASS assignment review: profile selection, exact photo, conflicting backup, partial restore, stale move, undo, references and scan continuation');

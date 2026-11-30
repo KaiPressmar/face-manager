@@ -19,6 +19,7 @@ Requests, nicht in diese Versionshinweise.
 
 - Ähnliche Gesichter werden vorsichtiger gruppiert. Namensvorschläge berücksichtigen unterschiedliche Aufnahmen. Du kannst bestätigte Vorschläge im lokalen Verlauf rückgängig machen.
 - Die Prüfung berücksichtigt auch später bestätigte Vergleichsfotos, etwa wenn jemand eine Brille trägt oder auf älteren Bildern anders aussieht.
+- Bei vielen Serienbildern berücksichtigt die Gruppierung auch Vergleichsfotos aus anderen Aufnahmen. Die Zuordnungsprüfung zeigt, wenn ein Vergleich nur teilweise möglich war, und bietet „Rückgängig“ direkt nach einer Korrektur an.
 - In den Aktivitäten siehst du neue, bereits vorhandene und nicht lesbare Fotos getrennt. Von dort kannst du betroffene Pfade erneut prüfen oder zu neuen Gesichtern wechseln.
 - Große Fotolisten behalten die Auswahl und Scrollposition bei Aktualisierungen und beim Zurückkehren aus anderen Bereichen.
 - Wechsle direkt zwischen Hell, Dunkel und System und öffne Einstellungsbereiche auch in schmalen Fenstern schnell.
@@ -32,6 +33,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
+- Die Zuordnungsprüfung berücksichtigt bereits abgelehnte Personen und doppelt erfasste Gesichtsausschnitte zuverlässiger.
 - Face Manager hat ein neues App-Symbol und zeigt es unter Ubuntu auch bei geöffnetem Fenster im Dock an.
 - Beim erneuten Import bleiben Zuordnungen und Alben bei nachweislich unveränderten Fotos erhalten. Geänderte Originale werden gemeldet.
 - Nach einer Wiederherstellung zeigt Face Manager die Aktivitäten, Gesichtsgruppen und Darstellung der gewählten Sicherung. Offene Importe kannst du bewusst fortsetzen.

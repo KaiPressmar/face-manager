@@ -117,6 +117,54 @@ class AssignmentReviewTest(unittest.TestCase):
         self.face(alternative, self.image("one genuine alternative example"), 0)
         self.assertEqual(self.issue("similar_name", face_id=subject), [])
 
+    def test_previously_rejected_name_does_not_return_or_promote_runner_up(self):
+        source = self.cluster(self.person("Nora"))
+        alternative_person = self.person("Nola")
+        alternative = self.cluster(alternative_person)
+        runner_up = self.cluster(self.person("Nona"))
+        probe = self.face(source, self.image("subject"), 0)
+        self.face(source, self.image("own"), 1)
+        for number in range(2):
+            self.face(alternative, self.image(f"alternative-{number}"), 0, trusted=alternative_person)
+            example = self.face(runner_up, self.image(f"runner-up-{number}"))
+            vector = np.zeros(512, dtype=np.float32)
+            vector[0], vector[2] = .8, .6
+            self.conn.execute("UPDATE face SET embedding = ? WHERE id = ?", (vector.tobytes(), example))
+        self.assertEqual(self.issue("similar_name", face_id=probe)[0]["target_person_id"], alternative_person)
+        record_person_rejection(self.conn, [probe], alternative_person)
+        self.assertEqual(self.issue("similar_name", face_id=probe), [])
+
+    def test_similar_name_is_withheld_when_person_already_appears_elsewhere_in_photo(self):
+        source = self.cluster(self.person("Leni"))
+        alternative_person = self.person("Lena")
+        alternative = self.cluster(alternative_person)
+        photo = self.image("shared-photo", visual="same pixels")
+        probe = self.face(source, photo, 0)
+        self.face(source, self.image("own"), 1)
+        for number in range(2):
+            self.face(alternative, self.image(f"alternative-{number}"), 0, trusted=alternative_person)
+        self.assertEqual(self.issue("similar_name", face_id=probe)[0]["target_person_id"], alternative_person)
+        other = self.face(alternative, photo, 0, box=(100, 0, 40, 40), trusted=alternative_person)
+        self.assertEqual(self.issue("similar_name", face_id=probe), [])
+        self.conn.execute("DELETE FROM face WHERE id = ?", (other,))
+        copy = self.image("shared-photo-copy", visual="same pixels")
+        self.face(alternative, copy, 0, box=(100, 0, 40, 40), trusted=alternative_person)
+        self.assertEqual(self.issue("similar_name", face_id=probe), [])
+
+    def test_trusted_duplicate_is_counterevidence_without_counting_as_a_new_capture(self):
+        person = self.person("Andrea")
+        cluster = self.cluster(person)
+        for number in range(3):
+            self.face(cluster, self.image(f"verified-{number}"), 0, trusted=person)
+        base = self.image("verified-new-appearance", visual="copy")
+        duplicate = self.image("duplicate", visual="copy")
+        self.face(cluster, base, 1, trusted=person)
+        overlapping = self.face(cluster, duplicate, 1, box=(2, 2, 38, 38))
+        other = self.face(cluster, base, 2, box=(90, 0, 40, 40))
+        self.assertEqual(self.issue("outlier", face_id=overlapping), [])
+        self.assertEqual(self.issue("outlier", face_id=other)[0]["reason_code"], "isolated_face")
+        self.assertEqual(len(self.issue("same_photo", face_id=other)), 1)
+
     def test_outliers_use_independent_coherent_own_person_and_group_off_pattern_faces(self):
         person = self.person("Mina")
         ordinary, unusual = self.cluster(person), self.cluster(person)
@@ -177,6 +225,7 @@ class AssignmentReviewTest(unittest.TestCase):
             result = review.list_assignment_review(face_id=probe)
             self.assertEqual(result["items"], [])
             self.assertFalse(result["complete"])
+            self.assertTrue(result["comparison_limited"])
             record_person_rejection(self.conn, [probe], person)
             self.assertEqual(len(self.issue("recurrence", face_id=probe)), 1)
 
