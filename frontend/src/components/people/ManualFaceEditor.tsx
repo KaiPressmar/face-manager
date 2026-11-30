@@ -117,9 +117,20 @@ export default function ManualFaceEditor({ source, onClose, onSaved }: {
   const ready = photo !== undefined && dimensions !== null && !photoError;
   const canAssign = ready && !dragging && !tapMode && validRectangle(rectangle);
   const allowSuggestions = source.allowSuggestions !== false && photo?.originalAvailable !== false;
-  useModalFocus(dialogRef, onClose, !saving, true, (target) =>
-    target instanceof HTMLElement && (target.matches('[role="combobox"][aria-expanded="true"]') ||
-      (tapMode && target === canvasRef.current)));
+  const finishTapping = () => {
+    tapPointer.current = null;
+    setTapMode(false);
+    setFirstCorner(null);
+    setCornerError("");
+  };
+
+  useModalFocus(dialogRef, onClose, !saving, true,
+    (target) => target instanceof HTMLElement && target.matches('[role="combobox"][aria-expanded="true"]'),
+    () => {
+      if (!tapMode) return false;
+      finishTapping();
+      return true;
+    });
 
   useEffect(() => {
     const request = new AbortController();
@@ -154,13 +165,6 @@ export default function ManualFaceEditor({ source, onClose, onSaved }: {
   }, [peopleRetry]);
 
   useEffect(() => () => suggestionRequest.current?.abort(), []);
-
-  const finishTapping = () => {
-    tapPointer.current = null;
-    setTapMode(false);
-    setFirstCorner(null);
-    setCornerError("");
-  };
 
   const place = (candidate: NormalizedFaceRectangle) => {
     finishTapping();
@@ -254,11 +258,6 @@ export default function ManualFaceEditor({ source, onClose, onSaved }: {
 
   const onCanvasKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!ready || saving || dragging || event.target !== event.currentTarget) return;
-    if (event.key === "Escape" && tapMode) {
-      event.preventDefault();
-      finishTapping();
-      return;
-    }
     if (tapMode) return;
     if (!rectangle && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault();

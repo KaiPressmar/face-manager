@@ -94,6 +94,13 @@ module.exports = async function manualFaceFlow(browser, errors, newPage, webBase
     await surface.press('Escape');
     await rectangle.waitFor();
     assert.equal(await corners.getAttribute('aria-pressed'), 'false');
+    await corners.tap();
+    await surface.tap({ position: { x: area.width * 0.61, y: area.height * 0.64 } });
+    await editor.locator('.manual-face-anchor').waitFor();
+    assert.equal(await phone.evaluate(() => window.faceManagerBack()), true);
+    await rectangle.waitFor();
+    assert.equal(await corners.getAttribute('aria-pressed'), 'false');
+    assert.equal(await editor.isVisible(), true, 'Native Back should cancel only the two-tap mode');
     const place = editor.getByRole('button', { name: 'Rahmen platzieren', exact: true });
     await place.tap();
     await editor.locator('.manual-face-rectangle').waitFor();

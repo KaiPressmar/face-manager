@@ -817,11 +817,14 @@ def _create_recluster_dirty_person_table(cur):
 def _create_person_suggestion_generation(cur):
     """Invalidate proposal snapshots in the same transaction as evidence changes."""
     columns = {row["name"] for row in cur.execute("PRAGMA table_info(cluster_person_suggestion)")}
+    capture_evidence_migration = "independent_capture_count" not in columns
     for name, kind in (
         ("generation", "INTEGER"),
         ("snapshot_token", "TEXT"),
         ("eligible_face_ids", "TEXT"),
         ("reference_face_ids", "TEXT"),
+        ("proposal_kind", "TEXT"),
+        ("independent_capture_count", "INTEGER"),
     ):
         if name not in columns:
             cur.execute(f"ALTER TABLE cluster_person_suggestion ADD COLUMN {name} {kind}")
@@ -834,6 +837,9 @@ def _create_person_suggestion_generation(cur):
            )"""
     )
     cur.execute("INSERT OR IGNORE INTO person_suggestion_state VALUES (1, 1, 0)")
+    if capture_evidence_migration:
+        cur.execute("DELETE FROM cluster_person_suggestion WHERE status = 'pending'")
+        cur.execute("UPDATE person_suggestion_state SET generation = generation + 1 WHERE id = 1")
     settings_keys = """
         ('cluster_distance_threshold', 'cluster_person_anchor_threshold',
          'cluster_ambiguity_margin', 'cluster_support_ratio')
@@ -854,6 +860,20 @@ def _create_person_suggestion_generation(cur):
         ("person_rename", """AFTER UPDATE OF name ON person
                               WHEN OLD.name IS NOT NEW.name"""),
         ("person_delete", "AFTER DELETE ON person"),
+        ("image_capture_evidence", """AFTER UPDATE OF content_hash, visual_hash, captured_at,
+                                      captured_at_utc, capture_time_source, directory ON image
+                                      WHEN OLD.content_hash IS NOT NEW.content_hash
+                                        OR OLD.visual_hash IS NOT NEW.visual_hash
+                                        OR OLD.captured_at IS NOT NEW.captured_at
+                                        OR OLD.captured_at_utc IS NOT NEW.captured_at_utc
+                                        OR OLD.capture_time_source IS NOT NEW.capture_time_source
+                                        OR OLD.directory IS NOT NEW.directory"""),
+        ("image_review_filename", """AFTER UPDATE OF filename ON image
+                                      WHEN OLD.filename IS NOT NEW.filename AND EXISTS (
+                                          SELECT 1 FROM face f JOIN cluster c ON c.id = f.cluster_id
+                                          WHERE f.image_id = NEW.id AND f.review_status = 'active'
+                                            AND c.person_id IS NOT NULL
+                                      )"""),
         ("settings_insert", f"AFTER INSERT ON app_settings WHEN NEW.key IN {settings_keys}"),
         ("settings_delete", f"AFTER DELETE ON app_settings WHEN OLD.key IN {settings_keys}"),
         ("settings_update", f"""AFTER UPDATE OF key, value ON app_settings
@@ -1077,8 +1097,12 @@ def _initialize_schema(conn, *, scan_sources: bool):
     _repair_cluster_integrity(cur)
     _ensure_person_name_indexes(cur)
 
+    from ..services.assignment_review_metadata import initialize_assignment_review_metadata
+    from ..services.assignment_review_worker import initialize_assignment_review_worker
     from ..services.face_action_history import initialize_face_action_history
 
+    initialize_assignment_review_metadata(cur)
+    initialize_assignment_review_worker(cur)
     initialize_face_action_history(cur)
     conn.commit()
     # This repair snapshots the last committed library from a separate

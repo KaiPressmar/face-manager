@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AppSettings,
   ImagePathCleanupStatus,
@@ -23,6 +23,7 @@ import { countWithLabel } from "../../utils/germanFormatting";
 import { downloadRestoreBackup, hasRestoreBackup, previewDatabaseRestore, type RestorePreview } from "../../utils/libraryMaintenance";
 import RestoreConfirmation from "./RestoreConfirmation";
 import ArchiveRepair from "./ArchiveRepair";
+import { subscribeToTopic } from "../../utils/events";
 import "./settings-maintenance-navigation.css";
 
 const THEME_OPTIONS: { value: ThemeMode; label: string; description: string }[] = [
@@ -155,6 +156,7 @@ const MAINTENANCE_DESTINATIONS = [
 ];
 
 type FeedbackArea = "erkennung" | "updates" | "protokoll";
+type StrictnessSave = { value: number; revision: number; libraryId?: string };
 
 const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({ active }: { active: boolean }) {
   const [pathCleanup, setPathCleanup] = useState<ImagePathCleanupStatus | null>(null);
@@ -272,8 +274,16 @@ const SettingsPage: React.FC<{
   sharedLibrary: SharedLibraryController;
   onNavigateSection: (section: SettingsSection) => void;
 }> = ({ active, activeSection, sharedLibrary, onNavigateSection }) => {
-  const { mode: themeMode, setMode: setThemeMode, saveFailed: themeSaveFailed, retrySave: retryThemeSave } = useTheme();
+  const { mode: themeMode, setMode: setThemeMode, saveFailed: themeSaveFailed, retrySave: retryThemeSave,
+    adoptPersistedSettings } = useTheme();
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const settingsEpoch = useRef(0);
+  const settingsLibraryId = useRef<string>();
+  const expectedSettingsLibraryId = useRef<string>();
+  const hydrateThemeOnLoad = useRef(false);
+  const localRestoreInFlight = useRef(false);
+  const [cachePolicyRevision, setCachePolicyRevision] = useState(0);
+  const [cachePolicySaving, setCachePolicySaving] = useState(false);
   const [strictnessInput, setStrictnessInput] = useState("0.50");
   const [filenameBlockSeparatorInput, setFilenameBlockSeparatorInput] =
     useState(" ");
@@ -300,6 +310,7 @@ const SettingsPage: React.FC<{
   const androidExportFeedback = ANDROID_EXPORT_STATUS[androidExportStatus];
   const shownBackupFeedback = backupFeedback ?? androidExportFeedback;
   const backupActionDisabled = isExporting || isImporting || isInspectingBackup
+    || isSaving || isSavingClustering || isAutoTuning || cachePolicySaving
     || Boolean(androidExportFeedback?.busy) || pendingRestore !== null;
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
   const [feedback, setFeedback] = useState<Partial<Record<FeedbackArea, { text: string; error: boolean }>>>({});
@@ -308,9 +319,9 @@ const SettingsPage: React.FC<{
   const focusSection = useRef<SettingsSection>();
   const strictnessSaveTimerRef = useRef<number | null>(null);
   const strictnessRevisionRef = useRef(0);
-  const pendingStrictnessRef = useRef<{ value: number; revision: number } | null>(null);
+  const pendingStrictnessRef = useRef<StrictnessSave | null>(null);
   const strictnessSaveInFlightRef = useRef(false);
-  const queuedStrictnessRef = useRef<{ value: number; revision: number } | null>(null);
+  const queuedStrictnessRef = useRef<StrictnessSave | null>(null);
   const suffixPreview = buildSuffixFormatPreview(
     filenameBlockSeparatorInput,
     personJoinerInput,
@@ -329,6 +340,30 @@ const SettingsPage: React.FC<{
   const sharedMaintenanceAvailable = sharedLibrary.resource?.available !== false
     && Boolean(sharedLibrary.resource || sharedLibrary.readError);
   const logLevelChanged = settings !== null && fileLogLevelInput !== settings.file_log_level;
+
+  const applyLoadedSettings = useCallback((data: AppSettings) => {
+    settingsLibraryId.current = data.library_id;
+    setSettings(data);
+    setStrictnessInput(data.clustering_strictness.toFixed(2));
+    setFilenameBlockSeparatorInput(data.filename_person_block_separator);
+    setPersonJoinerInput(data.filename_person_joiner);
+    setFileLogLevelInput(data.file_log_level);
+  }, []);
+
+  const invalidateSettingsDrafts = useCallback(() => {
+    settingsEpoch.current += 1;
+    strictnessRevisionRef.current += 1;
+    if (strictnessSaveTimerRef.current !== null) window.clearTimeout(strictnessSaveTimerRef.current);
+    strictnessSaveTimerRef.current = null;
+    pendingStrictnessRef.current = null;
+    queuedStrictnessRef.current = null;
+    setClusteringSaveState("saved");
+    setIsSavingClustering(false);
+    setIsSaving(false);
+    setIsAutoTuning(false);
+    setFeedback({});
+    setFilenameFeedback(null);
+  }, []);
 
   const goToSection = (section: SettingsSection, focusHeading: boolean) => {
     if (activeSection === section) {
@@ -375,20 +410,24 @@ const SettingsPage: React.FC<{
 
   useEffect(() => {
     let cancelled = false;
+    const epoch = settingsEpoch.current;
     setIsLoading(true);
     setSettingsLoadError(null);
 
     fetchSettings()
       .then((data) => {
-        if (cancelled) return;
-        setSettings(data);
-        setStrictnessInput(data.clustering_strictness.toFixed(2));
-        setFilenameBlockSeparatorInput(data.filename_person_block_separator);
-        setPersonJoinerInput(data.filename_person_joiner);
-        setFileLogLevelInput(data.file_log_level);
+        if (cancelled || epoch !== settingsEpoch.current) return;
+        if (expectedSettingsLibraryId.current && data.library_id !== expectedSettingsLibraryId.current) {
+          throw new Error("Die Bibliothek wurde erneut gewechselt. Lade die Einstellungen neu.");
+        }
+        applyLoadedSettings(data);
+        if (hydrateThemeOnLoad.current) {
+          hydrateThemeOnLoad.current = false;
+          adoptPersistedSettings(data);
+        }
       })
       .catch((loadError) => {
-        if (cancelled) return;
+        if (cancelled || epoch !== settingsEpoch.current) return;
         setSettingsLoadError(
           loadError instanceof Error
             ? loadError.message
@@ -396,7 +435,7 @@ const SettingsPage: React.FC<{
         );
       })
       .finally(() => {
-        if (!cancelled) setIsLoading(false);
+        if (!cancelled && epoch === settingsEpoch.current) setIsLoading(false);
       });
 
     return () => {
@@ -405,7 +444,19 @@ const SettingsPage: React.FC<{
         window.clearTimeout(strictnessSaveTimerRef.current);
       }
     };
-  }, [settingsLoadAttempt]);
+  }, [settingsLoadAttempt, applyLoadedSettings, adoptPersistedSettings]);
+
+  useEffect(() => subscribeToTopic<{ reason?: string; library_id?: string }>("clusters", (update) => {
+    if (update.reason !== "database_import" || localRestoreInFlight.current
+      || (update.library_id && update.library_id === settingsLibraryId.current)) return;
+    expectedSettingsLibraryId.current = update.library_id;
+    hydrateThemeOnLoad.current = true;
+    invalidateSettingsDrafts();
+    setPendingRestore(null);
+    setBackupFeedback(null);
+    setSettingsLoadAttempt((attempt) => attempt + 1);
+    void hasRestoreBackup().then(setRestoreBackupAvailable).catch(() => {});
+  }), [invalidateSettingsDrafts]);
 
   useEffect(() => {
     if (isLoading) return;
@@ -422,18 +473,19 @@ const SettingsPage: React.FC<{
     return () => window.cancelAnimationFrame(animationFrame);
   }, [activeSection, isLoading]);
 
-  const persistStrictness = async (value: number, revision: number) => {
+  const persistStrictness = async (save: StrictnessSave) => {
     if (strictnessSaveInFlightRef.current) {
-      queuedStrictnessRef.current = { value, revision };
+      queuedStrictnessRef.current = save;
       return;
     }
+    const { value, revision, libraryId } = save;
     strictnessSaveInFlightRef.current = true;
     setIsSavingClustering(true);
     setClusteringSaveState("pending");
     try {
       const next = await updateSettings({
         clustering_strictness: value,
-      });
+      }, libraryId);
       if (strictnessRevisionRef.current === revision) {
         setSettings(next);
         setClusteringSaveState("saved");
@@ -453,7 +505,7 @@ const SettingsPage: React.FC<{
       const queued = queuedStrictnessRef.current;
       queuedStrictnessRef.current = null;
       if (queued) {
-        void persistStrictness(queued.value, queued.revision);
+        void persistStrictness(queued);
       } else if (strictnessRevisionRef.current === revision) {
         setIsSavingClustering(false);
       }
@@ -461,19 +513,21 @@ const SettingsPage: React.FC<{
   };
 
   const scheduleStrictnessSave = (value: string) => {
+    if (localRestoreInFlight.current) return;
     setStrictnessInput(value);
     report("erkennung");
     setClusteringSaveState("pending");
     strictnessRevisionRef.current += 1;
     const revision = strictnessRevisionRef.current;
-    pendingStrictnessRef.current = { value: Number(value), revision };
+    const save = { value: Number(value), revision, libraryId: settingsLibraryId.current };
+    pendingStrictnessRef.current = save;
     if (strictnessSaveTimerRef.current !== null) {
       window.clearTimeout(strictnessSaveTimerRef.current);
     }
     strictnessSaveTimerRef.current = window.setTimeout(() => {
       strictnessSaveTimerRef.current = null;
       pendingStrictnessRef.current = null;
-      void persistStrictness(Number(value), revision);
+      void persistStrictness(save);
     }, 300);
   };
 
@@ -485,11 +539,11 @@ const SettingsPage: React.FC<{
       strictnessSaveTimerRef.current = null;
     }
     pendingStrictnessRef.current = null;
-    void persistStrictness(pending.value, pending.revision);
+    void persistStrictness(pending);
   };
 
   const handleResetStrictness = () => {
-    if (!settings) return;
+    if (!settings || localRestoreInFlight.current) return;
     const value = settings.clustering_strictness_default;
     if (strictnessSaveTimerRef.current !== null) {
       window.clearTimeout(strictnessSaveTimerRef.current);
@@ -500,10 +554,12 @@ const SettingsPage: React.FC<{
     const revision = strictnessRevisionRef.current;
     setStrictnessInput(value.toFixed(2));
     report("erkennung");
-    void persistStrictness(value, revision);
+    void persistStrictness({ value, revision, libraryId: settingsLibraryId.current });
   };
 
   const handleAutoTuneThreshold = async () => {
+    if (localRestoreInFlight.current) return;
+    const epoch = settingsEpoch.current;
     if (strictnessSaveTimerRef.current !== null) {
       window.clearTimeout(strictnessSaveTimerRef.current);
       strictnessSaveTimerRef.current = null;
@@ -513,7 +569,8 @@ const SettingsPage: React.FC<{
     setIsAutoTuning(true);
     report("erkennung");
     try {
-      const result = await autoTuneClusterThreshold();
+      const result = await autoTuneClusterThreshold(settingsLibraryId.current);
+      if (epoch !== settingsEpoch.current) return;
       setStrictnessInput(result.strictness.toFixed(2));
       setSettings((current) =>
         current
@@ -531,6 +588,7 @@ const SettingsPage: React.FC<{
           "Mit „Gesichtsgruppen jetzt neu ordnen“ wendest du sie auch auf vorhandene Gesichter an.",
       );
     } catch (tuneError) {
+      if (epoch !== settingsEpoch.current) return;
       report("erkennung",
         tuneError instanceof Error
           ? tuneError.message
@@ -538,7 +596,7 @@ const SettingsPage: React.FC<{
         true,
       );
     } finally {
-      setIsAutoTuning(false);
+      if (epoch === settingsEpoch.current) setIsAutoTuning(false);
     }
   };
 
@@ -567,19 +625,22 @@ const SettingsPage: React.FC<{
   };
 
   const handleSaveSuffixFormat = async () => {
-    if (!canSaveFilenameFormat) return;
+    if (!canSaveFilenameFormat || localRestoreInFlight.current) return;
+    const epoch = settingsEpoch.current;
     setIsSaving(true);
     setFilenameFeedback(null);
     try {
       const next = await updateSettings({
         filename_person_block_separator: filenameBlockSeparatorInput,
         filename_person_joiner: personJoinerInput,
-      });
+      }, settingsLibraryId.current);
+      if (epoch !== settingsEpoch.current) return;
       setSettings(next);
       setFilenameBlockSeparatorInput(next.filename_person_block_separator);
       setPersonJoinerInput(next.filename_person_joiner);
       setFilenameFeedback({ text: "Einstellungen für Personennamen im Dateinamen gespeichert.", error: false });
     } catch (saveError) {
+      if (epoch !== settingsEpoch.current) return;
       setFilenameFeedback({
         text: saveError instanceof Error
           ? saveError.message
@@ -587,21 +648,25 @@ const SettingsPage: React.FC<{
         error: true,
       });
     } finally {
-      setIsSaving(false);
+      if (epoch === settingsEpoch.current) setIsSaving(false);
     }
   };
 
   const handleSaveLogLevel = async () => {
+    if (localRestoreInFlight.current) return;
+    const epoch = settingsEpoch.current;
     setIsSaving(true);
     report("protokoll");
     try {
       const next = await updateSettings({
         file_log_level: fileLogLevelInput,
-      });
+      }, settingsLibraryId.current);
+      if (epoch !== settingsEpoch.current) return;
       setSettings(next);
       setFileLogLevelInput(next.file_log_level);
       report("protokoll", "Detailgrad des Fehlerprotokolls gespeichert.");
     } catch (saveError) {
+      if (epoch !== settingsEpoch.current) return;
       report("protokoll",
         saveError instanceof Error
           ? saveError.message
@@ -609,15 +674,18 @@ const SettingsPage: React.FC<{
         true,
       );
     } finally {
-      setIsSaving(false);
+      if (epoch === settingsEpoch.current) setIsSaving(false);
     }
   };
 
   const handleAutomaticUpdateChecks = async (enabled: boolean) => {
+    if (localRestoreInFlight.current) return;
+    const epoch = settingsEpoch.current;
     setIsSaving(true);
     report("updates");
     try {
-      const next = await updateSettings({ automatic_update_checks: enabled });
+      const next = await updateSettings({ automatic_update_checks: enabled }, settingsLibraryId.current);
+      if (epoch !== settingsEpoch.current) return;
       setSettings(next);
       window.dispatchEvent(
         new CustomEvent("face-manager:update-check-setting", { detail: enabled }),
@@ -628,9 +696,10 @@ const SettingsPage: React.FC<{
           : "Die automatische Update-Prüfung ist deaktiviert.",
       );
     } catch (saveError) {
+      if (epoch !== settingsEpoch.current) return;
       report("updates", saveError instanceof Error ? saveError.message : "Update-Einstellung konnte nicht gespeichert werden.", true);
     } finally {
-      setIsSaving(false);
+      if (epoch === settingsEpoch.current) setIsSaving(false);
     }
   };
 
@@ -714,6 +783,7 @@ const SettingsPage: React.FC<{
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file || backupInFlight.current || androidExportInFlight.current) return;
+    const epoch = settingsEpoch.current;
 
     backupInFlight.current = true;
     setAndroidExportStatus("IDLE");
@@ -721,9 +791,11 @@ const SettingsPage: React.FC<{
     setBackupFeedback({ text: "Die ausgewählte Sicherung wird geprüft …" });
     try {
       const preview = await previewDatabaseRestore(file);
+      if (epoch !== settingsEpoch.current) return;
       setPendingRestore({ file, preview });
       setBackupFeedback(null);
     } catch (previewError) {
+      if (epoch !== settingsEpoch.current) return;
       setBackupFeedback({
         error: true,
         text: previewError instanceof Error ? previewError.message : "Die Sicherung konnte nicht geprüft werden.",
@@ -738,22 +810,25 @@ const SettingsPage: React.FC<{
     if (!pendingRestore || backupInFlight.current || androidExportInFlight.current) return;
     const { file, preview } = pendingRestore;
     backupInFlight.current = true;
+    localRestoreInFlight.current = true;
     setPendingRestore(null);
     setIsImporting(true);
     setBackupFeedback({ text: "Die Bibliothek wird wiederhergestellt …" });
     try {
       await importDatabase(file, preview.checksum);
       setRestoreBackupAvailable(true);
+      invalidateSettingsDrafts();
+      expectedSettingsLibraryId.current = undefined;
       try {
         const next = await fetchSettings();
-        setSettings(next);
-        setStrictnessInput(next.clustering_strictness.toFixed(2));
-        setFilenameBlockSeparatorInput(next.filename_person_block_separator);
-        setPersonJoinerInput(next.filename_person_joiner);
-        setFileLogLevelInput(next.file_log_level);
+        applyLoadedSettings(next);
+        adoptPersistedSettings(next);
+        setCachePolicyRevision((value) => value + 1);
         setBackupFeedback({ text: "Die Sicherung wurde wiederhergestellt." });
       } catch {
-        setBackupFeedback({ text: "Die Sicherung wurde wiederhergestellt. Lade die Seite neu, um die Einstellungen anzuzeigen." });
+        setBackupFeedback({ text: "Die Sicherung wurde wiederhergestellt." });
+        hydrateThemeOnLoad.current = true;
+        setSettingsLoadAttempt((attempt) => attempt + 1);
       }
     } catch (importError) {
       setBackupFeedback({
@@ -763,6 +838,7 @@ const SettingsPage: React.FC<{
           : "Die Sicherung konnte nicht wiederhergestellt werden.",
       });
     } finally {
+      localRestoreInFlight.current = false;
       backupInFlight.current = false;
       setIsImporting(false);
     }
@@ -1277,7 +1353,8 @@ const SettingsPage: React.FC<{
             <div className="settings-maintenance-group">
               <h3 id="settings-storage" tabIndex={-1}>Speicherorte und Vorschauen</h3>
               <ImagePathCleanupCard active={active} />
-              {settings && <PreviewCacheSettings settings={settings} />}
+              {settings && <PreviewCacheSettings key={cachePolicyRevision} settings={settings}
+                disabled={isImporting || cachePolicySaving} onSavingChange={setCachePolicySaving} />}
             </div>
 
             <ArchiveRepair active={active} />

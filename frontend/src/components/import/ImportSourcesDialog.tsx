@@ -227,6 +227,8 @@ export default function ImportSourcesDialog({ onClose }: { onClose: () => void }
             const name = pathBasename(folder);
             const pending = scanPending(source);
             const preview = source.status === "preview_ready" ? source.pending_path : null;
+            const scanBlocked = pending || Boolean(source.pending_path);
+            const previewHintId = `import-source-preview-${source.id}`;
             const edit = editor && editor.type !== "add" && editor.id === source.id ? editor.type : undefined;
             return <li key={source.id} aria-label={folder}>
               <div className="managed-sources__identity">
@@ -277,15 +279,17 @@ export default function ImportSourcesDialog({ onClose }: { onClose: () => void }
                   aria-label={`Automatischen Import wieder aktivieren: ${folder}`} onClick={() =>
                     saveSource((libraryId) => configureImportSource(source.id, libraryId, { auto_import: true }),
                       "Automatischer Import wieder aktiviert.", { focusSource: source.id })}>Automatischen Import wieder aktivieren</button>}
-                <button type="button" className="secondary-button" aria-disabled={working || pending}
+                <button type="button" className="secondary-button" aria-disabled={working || scanBlocked}
                   ref={(button) => {
                     if (button) scanButtons.current.set(source.id, button);
                     else scanButtons.current.delete(source.id);
                   }}
-                  aria-label={`Jetzt prüfen: ${folder}`} onClick={() => {
-                    if (!pending) saveSource((libraryId) => scanImportSource(source.id, libraryId, false), "Ordnerprüfung eingereiht.");
+                  aria-label={`Jetzt prüfen: ${folder}`}
+                  aria-describedby={source.pending_path && !pending ? previewHintId : undefined}
+                  onClick={() => {
+                    if (!scanBlocked) saveSource((libraryId) => scanImportSource(source.id, libraryId, false), "Ordnerprüfung eingereiht.");
                   }}>Jetzt prüfen</button>
-                {source.status === "completed" && source.new_files > 0 && <button type="button" className="primary-button"
+                {source.status === "completed" && !source.pending_path && source.new_files > 0 && <button type="button" className="primary-button"
                   aria-disabled={working} aria-label={`Neue Fotos importieren: ${folder}`} onClick={() =>
                     saveSource((libraryId) => scanImportSource(source.id, libraryId, true), "Neue Fotos zum Import eingereiht.",
                       { focusSource: source.id })}>Neue Fotos importieren</button>}
@@ -301,6 +305,7 @@ export default function ImportSourcesDialog({ onClose }: { onClose: () => void }
               {source.pending_path && <div className="managed-sources__editor">
                 <h4>Neuer Speicherort</h4>
                 <p className="managed-sources__path">{source.pending_path}</p>
+                {!pending && <p id={previewHintId}>Übernimm oder verwirf den neuen Speicherort, bevor du den bisherigen Ordner erneut prüfst.</p>}
                 {preview && <p>{countWithLabel(source.relinked_files, "verifiziertes Foto", "verifizierte Fotos")}
                   {` · ${countWithLabel(source.unavailable_files, "nicht verifizierte Datei", "nicht verifizierte Dateien")}`}
                   {source.conflicts > 0 && ` · ${countWithLabel(source.conflicts, "unklarer Treffer", "unklare Treffer")}`}

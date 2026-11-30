@@ -157,6 +157,23 @@
   font-size: 12px;
 }
 
+.review-queue-row__recovery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 4px 9px 2px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.review-queue-row__recovery button {
+  min-block-size: 36px;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .review-page .review-inbox-bulk {
   flex-flow: row wrap;
   align-items: center;
@@ -409,5 +426,9 @@
   .review-person-face__select {
     min-width: 44px;
     min-height: 44px;
+  }
+
+  .review-queue-row__recovery button {
+    min-block-size: 44px;
   }
 }

@@ -11,6 +11,12 @@ const dateLabel = new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeSty
 export function describeFaceAction(action: FaceHistoryAction): string {
   const count = countWithLabel(action.face_count, "Gesicht", "Gesichter");
   if (action.action === "assign_person") return `${count} „${action.person_name ?? "Person"}“ zugeordnet`;
+  if (action.action === "accept_person_suggestions") return `${count} aus bestätigten Vorschlägen zugeordnet`;
+  if (action.action === "accept_review_suggestions") return `${count} aus bestätigten Vorschlägen aussortiert`;
+  if (action.action === "move_to_unnamed") return `${count} zu „Ohne Namen“ verschoben`;
+  if (action.action === "trust_example") return `${count} als Referenz bestätigt`;
+  if (action.action === "untrust_example") return `${count} als Referenz entfernt`;
+  if (action.action === "reject_person") return `${count} von Vorschlägen für diese Person ausgeschlossen`;
   return action.action === "mark_unknown_person"
     ? `${count} als unbekannt aussortiert`
     : `${count} als „Kein Gesicht“ aussortiert`;

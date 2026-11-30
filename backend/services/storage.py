@@ -14,7 +14,7 @@ import unicodedata
 from collections import defaultdict
 from contextlib import closing, contextmanager
 from functools import lru_cache
-from itertools import groupby
+from itertools import groupby, islice
 from threading import Lock
 from time import monotonic
 from typing import List, Tuple
@@ -44,7 +44,12 @@ from ..models.clustering import (
     split_heterogeneous_clusters,
     tune_distance_threshold,
 )
+from .assignment_review_metadata import (
+    assignment_metadata_available, clear_person_rejection, preserve_metadata_during_regrouping,
+    record_assignment_provenance, record_person_rejection, set_trusted_person,
+)
 from .cache import app_cache
+from .capture_evidence import capture_evidence, distinct_capture_indexes, same_capture
 from .filesystem_paths import filesystem_path, stored_path
 from .face_action_history import face_action_watch_available, pause_face_action_watch, record_face_action
 from .face_geometry import face_boxes_overlap
@@ -56,6 +61,10 @@ from .filename_format import (
 )
 from .geo_query import GeoPhotoSelection, photo_selection_sql
 from .photo_identity import RegisteredPhotoChanged, open_registered_photo
+
+_CAPTURE_FIELD_NAMES = ("content_hash", "visual_hash", "directory", "captured_at", "captured_at_utc", "capture_time_source")
+_CAPTURE_FIELDS = ", ".join(f"i.{field}" for field in _CAPTURE_FIELD_NAMES)
+_FACE_BOX_FIELDS = "f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h"
 
 configure_error_logging()
 logger = logging.getLogger("face_manager.storage")
@@ -1243,6 +1252,8 @@ def _recluster_active_faces_into_inbox(
     face_ids: list[int],
     excluded_cluster_ids: set[int] | None = None,
     progress_callback=None,
+    *,
+    fresh: bool = False,
 ) -> int:
     """Cluster active faces only against the inbox and unassigned clusters.
 
@@ -1260,14 +1271,21 @@ def _recluster_active_faces_into_inbox(
         _RECLUSTER_FACE_IDS_TABLE,
         normalized_face_ids,
     )
+    available_image_fields = {row["name"] for row in cur.execute("PRAGMA table_info(image)").fetchall()}
+    capture_fields = [
+        f"i.{field}" if field in available_image_fields else f"NULL AS {field}"
+        for field in _CAPTURE_FIELD_NAMES
+    ]
+    capture_projection = ", ".join(capture_fields)
+    image_join = "LEFT JOIN image i ON i.id = f.image_id" if available_image_fields else ""
     target_rows = cur.execute(
         f"""
-        SELECT face.id, face.embedding
-        FROM face
-        JOIN {_RECLUSTER_FACE_IDS_TABLE} target ON target.id = face.id
-        WHERE face.review_status = ?
-          AND face.cluster_id IS NULL
-        ORDER BY face.id ASC
+        SELECT f.id, f.embedding, f.image_id, {_FACE_BOX_FIELDS}, {capture_projection}
+        FROM face f
+        JOIN {_RECLUSTER_FACE_IDS_TABLE} target ON target.id = f.id
+        {image_join}
+        WHERE f.review_status = ? AND f.cluster_id IS NULL
+        ORDER BY f.id ASC
         """,
         (FACE_REVIEW_STATUS_ACTIVE,),
     ).fetchall()
@@ -1290,88 +1308,77 @@ def _recluster_active_faces_into_inbox(
           )
         """
 
-    candidate_rows = cur.execute(
+    candidate_rows = [] if fresh else cur.execute(
         f"""
-        SELECT f.embedding, f.cluster_id
+        SELECT f.embedding, f.cluster_id, f.image_id, {_FACE_BOX_FIELDS}, {capture_projection}
         FROM face f
         JOIN cluster c ON c.id = f.cluster_id
+        {image_join}
         WHERE f.review_status = ?
           AND f.cluster_id IS NOT NULL
           AND c.person_id IS NULL
           {candidate_exclusions}
+        ORDER BY f.id
         """,
         candidate_params,
     ).fetchall()
 
-    existing_embeddings = [
-        np.frombuffer(row["embedding"], dtype=np.float32)
-        for row in candidate_rows
-        if row["embedding"] is not None
-    ]
-    existing_cluster_ids = [
-        int(row["cluster_id"])
-        for row in candidate_rows
-        if row["embedding"] is not None
-    ]
-
-    clusterer = FaceClustering()
-    if existing_embeddings:
-        clusterer.load_existing(
-            np.vstack(existing_embeddings),
-            np.array(existing_cluster_ids, dtype=int),
-        )
-
     profile = get_clustering_profile()
     threshold = profile["neighbor_threshold"]
-    target_face_ids: list[int] = []
-    target_embeddings: list[np.ndarray] = []
-    target_logical_cluster_ids: list[int] = []
-    faces_without_embeddings: list[int] = []
+    existing_rows, existing_matrix = _valid_face_vectors(candidate_rows)
+    target_with_embeddings, target_matrix = _valid_face_vectors(target_rows)
+    existing_cluster_ids = [row["cluster_id"] for row in existing_rows]
+    target_face_ids = [row["id"] for row in target_with_embeddings]
+    usable_ids = set(target_face_ids)
+    faces_without_embeddings = [row["id"] for row in target_rows if row["id"] not in usable_ids]
+    existing_context = _clustering_capture_context(existing_rows)
+    target_context = _clustering_capture_context(target_with_embeddings)
+    target_logical_cluster_ids = []
 
-    total_targets = len(target_rows)
-    for index, row in enumerate(target_rows, start=1):
-        face_id = int(row["id"])
-        embedding_blob = row["embedding"]
-        if embedding_blob is None:
-            faces_without_embeddings.append(face_id)
-            if progress_callback is not None:
-                progress_callback(index, total_targets)
-            continue
+    def report_clustering_progress(processed, _total):
+        if progress_callback is not None and len(target_rows) > 1:
+            progress_callback(min(processed, len(target_rows) - 1), len(target_rows))
 
-        embedding = np.frombuffer(embedding_blob, dtype=np.float32)
-        logical_cluster_ids, _ = clusterer.add_and_assign(
-            np.expand_dims(embedding, axis=0),
-            distance_threshold=threshold,
+    if fresh and target_face_ids:
+        from ..models.clustering import cluster_inbox_faces
+
+        target_logical_cluster_ids = cluster_inbox_faces(
+            target_matrix, threshold, **target_context, stable_ids=target_face_ids,
+            cohesion_threshold=profile["cohesion_threshold"], outlier_threshold=profile["outlier_threshold"],
+            progress_callback=report_clustering_progress,
         )
-        target_face_ids.append(face_id)
-        target_embeddings.append(embedding)
-        target_logical_cluster_ids.append(int(logical_cluster_ids[0]))
-        if progress_callback is not None:
-            progress_callback(index, total_targets)
-
-    if target_embeddings:
-        combined_embeddings = existing_embeddings + target_embeddings
+    elif target_face_ids:
+        clusterer = FaceClustering()
+        if existing_cluster_ids:
+            clusterer.load_existing(existing_matrix, np.asarray(existing_cluster_ids, dtype=int), **existing_context)
+        target_logical_cluster_ids, _ = clusterer.add_and_assign(
+            target_matrix, threshold, **target_context, progress_callback=report_clustering_progress,
+        )
+        combined_embeddings = np.vstack((existing_matrix, target_matrix))
         combined_cluster_ids = np.asarray(
-            existing_cluster_ids + target_logical_cluster_ids,
+            [*existing_cluster_ids, *target_logical_cluster_ids],
             dtype=int,
         )
         movable_mask = np.zeros(len(combined_embeddings), dtype=bool)
-        movable_mask[len(existing_embeddings):] = True
+        movable_mask[len(existing_matrix):] = True
+        combined_context = {key: existing_context[key] + target_context[key] for key in target_context}
         consolidated_ids = consolidate_small_clusters(
-            np.vstack(combined_embeddings),
+            combined_embeddings,
             combined_cluster_ids,
             threshold,
             movable_mask=movable_mask,
+            **combined_context,
         )
         consolidated_ids = split_heterogeneous_clusters(
-            np.vstack(combined_embeddings),
+            combined_embeddings,
             consolidated_ids,
             profile["cohesion_threshold"],
             movable_mask=movable_mask,
             outlier_threshold=profile["outlier_threshold"],
+            **combined_context,
         )
         target_logical_cluster_ids = [
-            int(value) for value in consolidated_ids[len(existing_embeddings):]
+            int(value) for value in consolidated_ids[len(existing_matrix):]
         ]
 
     resolved_cluster_ids: dict[int, int] = {}
@@ -1404,6 +1411,8 @@ def _recluster_active_faces_into_inbox(
     for cluster_id, grouped_ids in grouped_face_ids.items():
         _assign_faces_to_cluster(cur, grouped_ids, cluster_id, only_unclaimed=True)
 
+    if progress_callback is not None:
+        progress_callback(len(target_rows), len(target_rows))
     return len(target_rows)
 
 
@@ -2136,6 +2145,7 @@ def create_manual_face(
         )
         face_id = int(cur.lastrowid)
         cluster_id = _create_cluster_for_faces(cur, [face_id], person_id=person_id)
+        record_assignment_provenance(cur, [face_id], "manual")
 
     invalidate_image_query_cache()
     return face_id, cluster_id
@@ -2536,6 +2546,13 @@ def get_person_suggestion_epoch() -> str:
         return _person_suggestion_epoch
 
 
+@contextmanager
+def person_suggestion_epoch_guard():
+    """Hold the library epoch stable before acquiring a SQLite writer slot."""
+    with _person_suggestion_epoch_lock:
+        yield _person_suggestion_epoch
+
+
 def is_person_suggestion_epoch_current(proposal_token: str) -> bool:
     """Check the library part of a token without asserting proposal validity."""
     if not isinstance(proposal_token, str):
@@ -2545,10 +2562,10 @@ def is_person_suggestion_epoch_current(proposal_token: str) -> bool:
         return bool(snapshot) and epoch == _person_suggestion_epoch
 
 
-def _proposal_vectors(rows, can_continue):
-    ids, image_ids, vectors = [], [], []
+def _valid_face_vectors(rows, can_continue=None):
+    usable_rows, vectors = [], []
     for index, row in enumerate(rows):
-        if index % 512 == 0 and not can_continue():
+        if can_continue is not None and index % 512 == 0 and not can_continue():
             return None
         blob = row["embedding"]
         if not isinstance(blob, bytes) or len(blob) != 512 * 4:
@@ -2557,42 +2574,103 @@ def _proposal_vectors(rows, can_continue):
         norm = np.linalg.norm(embedding)
         if not np.isfinite(norm) or norm <= 1e-12:
             continue
-        ids.append(int(row["id"]))
-        image_ids.append(int(row["image_id"]))
+        usable_rows.append(row)
         vectors.append(embedding / norm)
     matrix = np.vstack(vectors) if vectors else np.empty((0, 512), dtype=np.float32)
-    return ids, np.asarray(image_ids, dtype=np.int64), matrix
+    return usable_rows, matrix
+
+
+def _proposal_box(row):
+    box = tuple(row[key] for key in ("bbox_x", "bbox_y", "bbox_w", "bbox_h"))
+    return box if all(isinstance(value, (int, float)) and math.isfinite(value) for value in box) and min(box[2:]) > 0 else None
+
+
+def _clustering_capture_context(rows):
+    boxes = [_proposal_box(row) for row in rows]
+    return {
+        "capture_ids": [capture_evidence(row) for row in rows],
+        "photo_ids": [row["image_id"] if box is not None else None for row, box in zip(rows, boxes)],
+        "boxes": boxes,
+    }
+
+
+def _proposal_appearance_centers(vectors, captures, trusted):
+    center = FaceClustering._select_prototypes(vectors, max_prototypes=1)[0]
+    centers = [vectors[int(np.argmax(vectors @ center))]]
+    nearest = vectors @ centers[0]
+    # Keep substantial or confirmed modes even when a legacy cluster mixes
+    # appearances. Isolated, unconfirmed outliers do not become new anchors.
+    secondary = np.argsort(nearest, kind="stable")
+    candidates = dict.fromkeys([*secondary[trusted[secondary]], *secondary[:24]])
+    for index in candidates:
+        if len(centers) == 3:
+            break
+        if nearest[index] >= 0.68:
+            continue
+        close = vectors @ vectors[index]
+        supporting = [captures[position] for position in np.flatnonzero(close >= 0.78)]
+        if not trusted[index] and len(list(islice(distinct_capture_indexes(supporting), 2))) < 2:
+            continue
+        centers.append(vectors[index])
+        nearest = np.maximum(nearest, close)
+    return np.vstack(centers)
 
 
 def _load_person_proposal_references(conn, can_continue):
     modes = defaultdict(list)
     examples = defaultdict(dict)
+    photo_boxes = defaultdict(list)
+    with_metadata = assignment_metadata_available(conn)
+    trust_field = "m.trusted_person_id" if with_metadata else "NULL"
+    metadata_join = "LEFT JOIN face_assignment_metadata m ON m.face_id = f.id" if with_metadata else ""
     rows = conn.execute(
-        """SELECT f.id, f.image_id, f.embedding, f.cluster_id, c.person_id
+        f"""SELECT f.id, f.image_id, f.embedding, f.cluster_id, c.person_id, {trust_field} AS trusted_person_id,
+                   {_CAPTURE_FIELDS}, {_FACE_BOX_FIELDS}
            FROM face f JOIN cluster c ON c.id = f.cluster_id
-           WHERE f.review_status = ? AND c.person_id IS NOT NULL AND f.embedding IS NOT NULL
+           JOIN image i ON i.id = f.image_id
+           {metadata_join}
+           WHERE f.review_status = ? AND c.person_id IS NOT NULL
            ORDER BY c.person_id, f.cluster_id, f.id""",
         (FACE_REVIEW_STATUS_ACTIVE,),
     )
+
     for (person_id, _), group in groupby(rows, lambda row: (row["person_id"], row["cluster_id"])):
-        prepared = _proposal_vectors(group, can_continue)
+        group = list(group)
+        for row in group:
+            box = _proposal_box(row)
+            if box is not None:
+                photo_boxes[person_id, row["image_id"]].append(box)
+        prepared = _valid_face_vectors(group, can_continue)
         if prepared is None:
             return None
-        face_ids, image_ids, vectors = prepared
-        if not face_ids:
+        valid, vectors = prepared
+        if not valid:
             continue
-        centers = FaceClustering._select_prototypes(vectors, max_prototypes=3)
-        modes[person_id].append(centers)
-        for center in centers:
-            distances = 1.0 - vectors @ center
-            closest = int(np.argmin(distances))
-            selected = [closest]
-            other_images = image_ids != image_ids[closest]
-            if other_images.any():
-                selected.append(int(np.argmin(np.where(other_images, distances, np.inf))))
-            for position in selected:
-                examples[person_id][face_ids[position]] = (int(image_ids[position]), vectors[position].copy())
-    return {person_id: np.vstack(groups) for person_id, groups in modes.items()}, examples
+        captures = [capture_evidence(row) for row in valid]
+        trusted = np.asarray([row["trusted_person_id"] == person_id for row in valid])
+        ranked_positions = sorted(range(len(valid)), key=lambda index: not trusted[index])
+        unique_positions = [ranked_positions[index] for index in distinct_capture_indexes(
+            [captures[index] for index in ranked_positions],
+        )]
+        centers = _proposal_appearance_centers(
+            vectors[unique_positions], [captures[index] for index in unique_positions], trusted[unique_positions],
+        )
+        appearances = np.argmax(vectors @ centers.T, axis=1)
+        for mode, center in enumerate(centers):
+            positions = np.flatnonzero(appearances == mode)
+            if not len(positions):
+                continue
+            trusted_positions = positions[trusted[positions]]
+            evidence = trusted_positions if len(trusted_positions) else positions
+            representative = int(evidence[np.argmax(vectors[evidence] @ center)])
+            center = vectors[representative]
+            modes[person_id].append(center.copy())
+            ranked = sorted(positions, key=lambda index: (not trusted[index], -float(vectors[index] @ center)))
+            selected = distinct_capture_indexes([captures[index] for index in ranked])
+            for capture_index in islice(selected, 3):
+                position = ranked[capture_index]
+                examples[person_id][valid[position]["id"]] = (captures[position], vectors[position].copy(), trusted[position])
+    return {person_id: np.vstack(groups) for person_id, groups in modes.items()}, examples, photo_boxes
 
 
 def _best_proposal_matches(vectors, prototypes, can_continue):
@@ -2617,20 +2695,56 @@ def _best_proposal_matches(vectors, prototypes, can_continue):
     return winners, best, second
 
 
-def _reference_face_ids(examples, supported_vectors):
-    # Representative reference faces come from distinct indexed photos.
+def _reference_face_ids(examples, supported_vectors, *, hint_captures=None, limit=2):
     center = np.mean(supported_vectors, axis=0)
-    ranked = sorted(examples, key=lambda face_id: (-float(examples[face_id][1] @ center), face_id))
-    result = []
-    photos = set()
-    for face_id in ranked:
-        image_id, _ = examples[face_id]
-        if image_id not in photos:
-            result.append(face_id)
-            photos.add(image_id)
-        if len(result) == 2:
-            break
-    return result
+    nearby = (
+        face_id for face_id, (capture, vector, _) in examples.items()
+        if hint_captures is None or (
+            np.all(supported_vectors @ vector >= 1 - 0.22)
+            and not any(same_capture(capture, target) for target in hint_captures)
+        )
+    )
+    ranked = sorted(nearby, key=lambda face_id: (
+        -float(examples[face_id][1] @ center) - 0.02 * examples[face_id][2], face_id,
+    ))
+    return [ranked[index] for index in islice(
+        distinct_capture_indexes([examples[face_id][0] for face_id in ranked]), limit,
+    )]
+
+
+def _score_person_proposal_groups(rows, prototypes, can_continue):
+    pending = []
+    pending_count = 0
+
+    def score():
+        matrix = np.vstack([vectors for _, _, _, vectors in pending])
+        matches = _best_proposal_matches(matrix, prototypes, can_continue)
+        if matches is None:
+            yield None
+            return
+        start = 0
+        for cluster_id, group_size, valid, vectors in pending:
+            stop = start + len(vectors)
+            yield cluster_id, group_size, valid, vectors, tuple(values[start:stop] for values in matches)
+            start = stop
+
+    for cluster_id, group in groupby(rows, lambda row: row["cluster_id"]):
+        group_rows = list(group)
+        prepared = _valid_face_vectors(group_rows, can_continue)
+        if prepared is None:
+            yield None
+            return
+        valid, vectors = prepared
+        if not valid:
+            continue
+        pending.append((cluster_id, len(group_rows), valid, vectors))
+        pending_count += len(vectors)
+        if pending_count >= 512:
+            yield from score()
+            pending.clear()
+            pending_count = 0
+    if pending:
+        yield from score()
 
 
 def _collect_person_proposals(conn, can_continue):
@@ -2638,35 +2752,30 @@ def _collect_person_proposals(conn, can_continue):
     references = _load_person_proposal_references(conn, can_continue)
     if references is None:
         return None
-    prototypes, examples = references
+    prototypes, examples, named_photo_boxes = references
     if not prototypes:
         return []
     profile = get_clustering_profile(conn)
     anchor_limit = profile["person_anchor_threshold"]
     required_margin = profile["ambiguity_margin"]
+    rejected = {
+        (row["face_id"], row["person_id"]) for row in conn.execute("SELECT face_id, person_id FROM face_person_rejection")
+    } if assignment_metadata_available(conn) else set()
     rows = conn.execute(
-        """SELECT f.id, f.image_id, f.embedding, f.cluster_id
+        f"""SELECT f.id, f.image_id, f.embedding, f.cluster_id, {_CAPTURE_FIELDS}, {_FACE_BOX_FIELDS}
            FROM face f JOIN cluster c ON c.id = f.cluster_id
+           JOIN image i ON i.id = f.image_id
            WHERE f.review_status = ? AND c.person_id IS NULL
            ORDER BY f.cluster_id, f.id""",
         (FACE_REVIEW_STATUS_ACTIVE,),
     )
     proposals = []
-    for cluster_id, group in groupby(rows, lambda row: row["cluster_id"]):
-        if not can_continue():
+    for group in _score_person_proposal_groups(rows, prototypes, can_continue):
+        if group is None or not can_continue():
             return None
-        group_rows = list(group)
-        if len(group_rows) < 3:
-            continue
-        prepared = _proposal_vectors(group_rows, can_continue)
-        if prepared is None:
-            return None
-        face_ids, image_ids, vectors = prepared
-        if len(face_ids) < 3:
-            continue
-        matches = _best_proposal_matches(vectors, prototypes, can_continue)
-        if matches is None:
-            return None
+        cluster_id, group_size, valid, vectors, matches = group
+        face_ids = [row["id"] for row in valid]
+        captures = [capture_evidence(row) for row in valid]
         winners, distances, runner_distances = matches
         if len(prototypes) > 1:
             margins = runner_distances - distances
@@ -2674,20 +2783,48 @@ def _collect_person_proposals(conn, can_continue):
         else:
             margins = np.zeros(len(vectors), dtype=np.float32)
             anchor = distances <= min(anchor_limit, 0.34)
-        people, counts = np.unique(winners[anchor], return_counts=True)
-        qualified = []
-        for person_id, count in zip(people, counts):
-            if count < 3:
+        if rejected:
+            anchor &= np.asarray([(face_id, int(winner)) not in rejected for face_id, winner in zip(face_ids, winners)])
+        group_photo_boxes = defaultdict(list)
+        for index in sorted(np.flatnonzero(anchor), key=lambda position: (distances[position], face_ids[position])):
+            row = valid[index]
+            box = _proposal_box(row)
+            if box is None:
                 continue
-            distinct_photos = len(np.unique(image_ids[anchor & (winners == person_id)]))
-            if distinct_photos >= 3:
-                qualified.append((-distinct_photos, -int(count), int(person_id)))
-        if not qualified:
-            continue
-        _, _, winner = min(qualified)
+            identity = (int(winners[index]), row["image_id"])
+            if any(not face_boxes_overlap(box, other) for other in named_photo_boxes.get(identity, ())) or any(
+                not face_boxes_overlap(box, other) for other in group_photo_boxes[identity]
+            ):
+                anchor[index] = False
+                continue
+            group_photo_boxes[identity].append(box)
+
+        qualified = []
+        for person_id in np.unique(winners[anchor]):
+            positions = np.flatnonzero(anchor & (winners == person_id))
+            independent = sum(1 for _ in distinct_capture_indexes([captures[index] for index in positions]))
+            if independent >= 3:
+                qualified.append((-independent, -len(positions), int(person_id)))
+        if qualified:
+            negative_capture_count, _, winner = min(qualified)
+            kind, independent_captures = "group", -negative_capture_count
+        else:
+            # With less evidence, show only a detail-only hint for one or two crops
+            # that agree strongly, backed by two independent reference captures.
+            winner = int(winners[0])
+            strong = (distances <= min(anchor_limit, 0.22)) & (winners == winner)
+            if len(prototypes) > 1:
+                strong &= margins >= max(required_margin, 0.12)
+            if group_size > 2 or len(valid) != group_size or not np.all(anchor & strong):
+                continue
+            hint_references = _reference_face_ids(examples[winner], vectors, hint_captures=captures)
+            if len(hint_references) < 2:
+                continue
+            kind = "hint"
+            independent_captures = sum(1 for _ in distinct_capture_indexes(captures))
         supported = anchor & (winners == winner)
         eligible = [face_ids[index] for index in np.flatnonzero(supported)]
-        ratio = len(eligible) / len(group_rows)
+        ratio = len(eligible) / group_size
         distance = float(np.median(distances[supported]))
         margin = float(np.median(margins[supported]))
         distance_quality = np.clip((anchor_limit - distance) / max(0.12, anchor_limit - 0.18), 0, 1)
@@ -2696,9 +2833,9 @@ def _collect_person_proposals(conn, can_continue):
             score = float(0.40 * ratio + 0.25 * distance_quality + 0.35 * margin_quality)
         else:
             score = float(0.50 * ratio + 0.50 * distance_quality)
-        reference_ids = _reference_face_ids(examples[winner], vectors[supported])
-        proposals.append((cluster_id, winner, score, distance, margin, len(eligible), len(group_rows), ratio,
-                          json.dumps(eligible), json.dumps(reference_ids)))
+        reference_ids = hint_references if kind == "hint" else _reference_face_ids(examples[winner], vectors[supported])
+        proposals.append((cluster_id, winner, score, distance, margin, len(eligible), group_size, ratio,
+                          json.dumps(eligible), json.dumps(reference_ids), kind, independent_captures))
     return proposals
 
 
@@ -2752,8 +2889,9 @@ def refresh_pending_person_suggestions(can_publish=None) -> bool:
             write.executemany(
                 """INSERT OR REPLACE INTO cluster_person_suggestion(
                        cluster_id, person_id, confidence, best_distance, runner_up_margin, support_count,
-                       face_count, support_ratio, eligible_face_ids, reference_face_ids, generation, snapshot_token
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       face_count, support_ratio, eligible_face_ids, reference_face_ids,
+                       proposal_kind, independent_capture_count, generation, snapshot_token
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 ((*proposal, generation, uuid4().hex) for proposal in proposals
                  if dismissed.get(proposal[0]) != (proposal[1], proposal[8])),
             )
@@ -2986,12 +3124,14 @@ def accept_review_suggestions(
     cluster_ids: list[int],
     expected_statuses: dict[str, str] | None = None,
     expected_face_ids: dict[str, list[int]] | None = None,
-) -> int:
+    *, record_history: bool = False,
+):
     normalized_ids = sorted({int(value) for value in cluster_ids if int(value) > 0})
     if not normalized_ids:
         raise ValueError("No cluster_ids supplied")
     if expected_statuses is not None and (
-        expected_statuses.keys() != {str(cluster_id) for cluster_id in normalized_ids}
+        not isinstance(expected_statuses, dict)
+        or expected_statuses.keys() != {str(cluster_id) for cluster_id in normalized_ids}
         or any(
             status not in (FACE_REVIEW_STATUS_UNKNOWN_PERSON, FACE_REVIEW_STATUS_NOT_FACE)
             for status in expected_statuses.values()
@@ -3008,59 +3148,58 @@ def accept_review_suggestions(
         )
     ):
         raise ValueError("Die geprüfte Gesichtsauswahl ist ungültig.")
-    placeholders = ",".join("?" for _ in normalized_ids)
-    conn = get_conn()
-    cur = conn.cursor()
-    try:
+    selected_clusters = json.dumps(normalized_ids)
+    with closing(get_conn()) as conn, conn:
+        cur = conn.cursor()
         # Keep the eligibility check and the move in the same writer transaction.
         # A person assignment may have won since the archive proposal was shown.
         cur.execute("BEGIN IMMEDIATE")
         rows = cur.execute(
-            f"""
+            """
             SELECT s.cluster_id, s.review_status
             FROM cluster_review_suggestion s
             JOIN cluster c ON c.id = s.cluster_id AND c.person_id IS NULL
-            WHERE s.status = 'pending' AND s.cluster_id IN ({placeholders})
+            WHERE s.status = 'pending' AND s.cluster_id IN (SELECT value FROM json_each(?))
               AND EXISTS (
                   SELECT 1 FROM face f WHERE f.cluster_id = s.cluster_id AND f.review_status = ?
               )
             """,
-            (*normalized_ids, FACE_REVIEW_STATUS_ACTIVE),
+            (selected_clusters, FACE_REVIEW_STATUS_ACTIVE),
         ).fetchall()
         if len(rows) != len(normalized_ids) or (
             expected_statuses is not None
             and any(expected_statuses[str(row["cluster_id"])] != row["review_status"] for row in rows)
         ):
             raise ValueError("Mindestens ein Aussortiervorschlag hat sich geändert. Prüfe die aktualisierte Liste.")
-        if expected_face_ids is not None:
-            for cluster_id in normalized_ids:
-                current = [
-                    int(face["id"])
-                    for face in cur.execute(
-                        "SELECT id FROM face WHERE cluster_id = ? AND review_status = ? ORDER BY id",
-                        (cluster_id, FACE_REVIEW_STATUS_ACTIVE),
-                    )
-                ]
-                if current != sorted(expected_face_ids[str(cluster_id)]):
-                    raise ValueError("Mindestens ein Aussortiervorschlag hat sich geändert. Prüfe die aktualisierte Liste.")
-        for row in rows:
+        selected = defaultdict(list)
+        for face in cur.execute(
+            """SELECT id, cluster_id FROM face
+               WHERE cluster_id IN (SELECT value FROM json_each(?)) AND review_status = ? ORDER BY id""",
+            (selected_clusters, FACE_REVIEW_STATUS_ACTIVE),
+        ):
+            selected[face["cluster_id"]].append(face["id"])
+        if expected_face_ids is not None and any(
+            selected[cluster_id] != sorted(expected_face_ids[str(cluster_id)]) for cluster_id in normalized_ids
+        ):
+            raise ValueError("Mindestens ein Aussortiervorschlag hat sich geändert. Prüfe die aktualisierte Liste.")
+
+        def mutate():
+            for row in rows:
+                cur.execute(
+                    "UPDATE face SET cluster_id = NULL, review_status = ? WHERE cluster_id = ? AND review_status = ?",
+                    (row["review_status"], row["cluster_id"], FACE_REVIEW_STATUS_ACTIVE),
+                )
             cur.execute(
-                "UPDATE face SET cluster_id = NULL, review_status = ? WHERE cluster_id = ? AND review_status = ?",
-                (row["review_status"], row["cluster_id"], FACE_REVIEW_STATUS_ACTIVE),
+                "DELETE FROM cluster_review_suggestion WHERE cluster_id IN (SELECT value FROM json_each(?))",
+                (selected_clusters,),
             )
-        cur.execute(
-            f"DELETE FROM cluster_review_suggestion WHERE cluster_id IN ({placeholders})",
-            normalized_ids,
-        )
-        _delete_empty_clusters(cur)
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        conn.close()
-        raise
-    conn.close()
+            _delete_empty_clusters(cur)
+            return len(normalized_ids)
+
+        face_ids = [face_id for members in selected.values() for face_id in members]
+        result = record_face_action(cur, face_ids, "accept_review_suggestions", mutate) if record_history else mutate()
     invalidate_image_query_cache()
-    return len(normalized_ids)
+    return result
 
 
 _CURRENT_PERSON_SUGGESTIONS = """
@@ -3072,6 +3211,7 @@ _CURRENT_PERSON_SUGGESTIONS = """
         AND s.generation = state.generation AND s.generation = state.processed_generation
     WHERE s.status = 'pending' AND s.snapshot_token IS NOT NULL
         AND s.eligible_face_ids IS NOT NULL AND s.reference_face_ids IS NOT NULL
+        AND s.proposal_kind IS NOT NULL AND s.independent_capture_count IS NOT NULL
 """
 
 
@@ -3112,7 +3252,9 @@ def get_person_suggestion_snapshot() -> tuple[list[dict], bool, str]:
                 "support_count": int(row["support_count"]),
                 "face_count": int(row["face_count"]),
                 "support_ratio": float(row["support_ratio"]),
-                "recommended": float(row["confidence"]) >= 0.72,
+                "recommended": row["proposal_kind"] == "group" and float(row["confidence"]) >= 0.72,
+                "proposal_kind": row["proposal_kind"],
+                "independent_capture_count": int(row["independent_capture_count"]),
                 "proposal_token": _proposal_token(row),
                 "face_ids": face_ids,
                 "preview_face_ids": face_ids[:_PERSON_SUGGESTION_PREVIEW_LIMIT],
@@ -3154,7 +3296,7 @@ def _valid_proposal_id(value):
     return type(value) is int and 0 < value <= 2**63 - 1
 
 
-def accept_person_suggestion_assignments(assignments: list[dict]) -> int:
+def accept_person_suggestion_assignments(assignments: list[dict], *, record_history: bool = False):
     """Assign only the explicitly confirmed faces from current proposals."""
     if not isinstance(assignments, list) or not assignments:
         raise ValueError("Wähle mindestens einen Personenvorschlag aus.")
@@ -3185,8 +3327,16 @@ def accept_person_suggestion_assignments(assignments: list[dict]) -> int:
             row = _require_person_suggestion(cur, cluster_id, token)
             eligible = json.loads(row["eligible_face_ids"])
             if scope == "preview":
+                if row["proposal_kind"] == "hint":
+                    raise StalePersonSuggestionError()
                 eligible = eligible[:_PERSON_SUGGESTION_PREVIEW_LIMIT]
             if row["person_id"] != person_id or not set(face_ids).issubset(eligible):
+                raise StalePersonSuggestionError()
+            if assignment_metadata_available(cur) and cur.execute(
+                """SELECT 1 FROM face_person_rejection
+                   WHERE person_id = ? AND face_id IN (SELECT value FROM json_each(?)) LIMIT 1""",
+                (person_id, json.dumps(face_ids)),
+            ).fetchone() is not None:
                 raise StalePersonSuggestionError()
             current_count = cur.execute(
                 "SELECT COUNT(*) FROM face WHERE cluster_id = ? AND review_status = ?",
@@ -3204,15 +3354,20 @@ def accept_person_suggestion_assignments(assignments: list[dict]) -> int:
                 if count != len(batch):
                     raise StalePersonSuggestionError()
 
-        for person_id, cluster_id, _token, _scope, face_ids in normalized:
-            _create_cluster_for_faces(cur, face_ids, person_id=person_id)
-            cur.execute("DELETE FROM cluster_person_suggestion WHERE cluster_id = ?", (cluster_id,))
-            cur.execute("DELETE FROM cluster_review_suggestion WHERE cluster_id = ?", (cluster_id,))
-        _delete_empty_clusters(cur)
-        mark_persons_dirty_for_recluster(cur, [person_id for person_id, *_ in normalized])
+        def mutate():
+            for person_id, cluster_id, _token, _scope, face_ids in normalized:
+                _create_cluster_for_faces(cur, face_ids, person_id=person_id)
+                record_assignment_provenance(cur, face_ids, "accepted")
+                cur.execute("DELETE FROM cluster_person_suggestion WHERE cluster_id = ?", (cluster_id,))
+                cur.execute("DELETE FROM cluster_review_suggestion WHERE cluster_id = ?", (cluster_id,))
+            _delete_empty_clusters(cur)
+            mark_persons_dirty_for_recluster(cur, [person_id for person_id, *_ in normalized])
+            return len(normalized)
 
+        selected = [face_id for *_, face_ids in normalized for face_id in face_ids]
+        result = record_face_action(cur, selected, "accept_person_suggestions", mutate) if record_history else mutate()
     invalidate_image_query_cache()
-    return len(normalized)
+    return result
 
 
 def assign_cluster_to_person(cluster_id: int, person_name: str):
@@ -3298,7 +3453,7 @@ class StalePersonRenameTargetError(ValueError):
 _UNGUARDED_PERSON_RENAME = object()
 
 
-def rename_person(person_id: int, name: str, *, expected_target_person_id=_UNGUARDED_PERSON_RENAME):
+def rename_person(person_id: int, name: str, *, expected_target_person_id=_UNGUARDED_PERSON_RENAME, expected_source_name=None):
     """Rename or explicitly merge a person while keeping assigned clusters attached."""
     normalized_name = (name or "").strip()
     if not normalized_name:
@@ -3306,8 +3461,11 @@ def rename_person(person_id: int, name: str, *, expected_target_person_id=_UNGUA
     with closing(get_conn()) as conn, conn:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
-        if cur.execute("SELECT 1 FROM person WHERE id = ?", (person_id,)).fetchone() is None:
+        source = cur.execute("SELECT name FROM person WHERE id = ?", (person_id,)).fetchone()
+        if source is None:
             raise LookupError(f"Person {person_id} not found")
+        if expected_source_name is not None and source["name"] != expected_source_name:
+            raise StalePersonRenameTargetError("Die Person wurde inzwischen umbenannt. Lade das Profil neu.")
 
         if expected_target_person_id is _UNGUARDED_PERSON_RENAME:
             canonical_person_id = _resolve_person_id(cur, normalized_name)
@@ -3328,10 +3486,17 @@ def rename_person(person_id: int, name: str, *, expected_target_person_id=_UNGUA
                             (normalized_name, person_id, normalized_name))
 
         if canonical_person_id != person_id:
+            moved_faces = [row["id"] for row in cur.execute(
+                """SELECT f.id FROM face f JOIN cluster c ON c.id = f.cluster_id
+                   WHERE c.person_id = ? AND f.review_status = ?""",
+                (person_id, FACE_REVIEW_STATUS_ACTIVE),
+            )]
             cur.execute(
                 "UPDATE cluster SET person_id = ? WHERE person_id = ?",
                 (canonical_person_id, person_id),
             )
+            record_assignment_provenance(cur, moved_faces, "manual")
+            clear_person_rejection(cur, moved_faces, canonical_person_id)
             cur.execute("DELETE FROM person WHERE id = ?", (person_id,))
     invalidate_image_query_cache()
     return canonical_person_id
@@ -3632,7 +3797,12 @@ class StaleFaceAssignmentError(ValueError):
     """The selected faces have changed since the user inspected them."""
 
 
-def _face_assignment_rows(cur, face_ids, expected_faces):
+_UNGUARDED_ASSIGNMENT_TARGET = object()
+
+
+def _face_assignment_rows(
+    cur, face_ids, expected_faces, expected_source_person_id=None, *, expected_review_metadata=None,
+):
     face_rows = []
     for batch in _id_batches(face_ids):
         placeholders = ",".join("?" for _ in batch)
@@ -3650,19 +3820,59 @@ def _face_assignment_rows(cur, face_ids, expected_faces):
         raise StaleFaceAssignmentError("Die ausgewählten Gesichter wurden geändert. Bitte lade die Auswahl neu.")
     if len(face_rows) != len(face_ids):
         raise LookupError("One or more faces were not found")
+    if expected_source_person_id is not None and any(
+        row["person_id"] != expected_source_person_id or row["review_status"] != FACE_REVIEW_STATUS_ACTIVE
+        for row in face_rows
+    ):
+        raise StaleFaceAssignmentError("Die ausgewählten Gesichter gehören nicht mehr zu dieser Person.")
+    if expected_review_metadata is not None and expected_review_metadata != _face_review_metadata(cur, face_rows):
+        raise StaleFaceAssignmentError("Die Prüfinformationen wurden geändert. Bitte lade die Auswahl neu.")
     return face_rows
+
+
+def _face_review_metadata(cur, face_rows):
+    metadata = {}
+    if assignment_metadata_available(cur):
+        selected = json.dumps([face["id"] for face in face_rows])
+        metadata = {row["face_id"]: (row["provenance"], row["trusted_person_id"]) for row in cur.execute("""
+            SELECT face_id, provenance, trusted_person_id FROM face_assignment_metadata
+            WHERE face_id IN (SELECT value FROM json_each(?))
+        """, (selected,))}
+    result = {}
+    for face in face_rows:
+        provenance, trusted_person = metadata.get(face["id"], (None, None))
+        origin = "confirmed" if provenance == "accepted" else provenance or "unknown"
+        trusted = (trusted_person is not None and trusted_person == face["person_id"]
+                   and face["review_status"] == FACE_REVIEW_STATUS_ACTIVE)
+        result[face["id"]] = (origin, trusted)
+    return result
 
 
 def _assign_face_selection_to_person(
     cur, face_ids: list[int], person_name: str,
     expected_faces: dict[int, tuple[int | None, str, str | None]] | None = None,
+    *, expected_source_person_id=None, expected_target_person_id=_UNGUARDED_ASSIGNMENT_TARGET,
+    reject_source=False, expected_review_metadata=None,
 ) -> int:
     """Assign exactly the supplied IDs while holding the SQLite write slot."""
-    face_rows = _face_assignment_rows(cur, face_ids, expected_faces)
+    face_rows = _face_assignment_rows(
+        cur, face_ids, expected_faces, expected_source_person_id, expected_review_metadata=expected_review_metadata,
+    )
 
     source_cluster_id = face_rows[0]["existing_cluster_id"]
     previous_person_ids = {row["person_id"] for row in face_rows}
-    person_id = _resolve_person_id(cur, person_name)
+    if expected_target_person_id is _UNGUARDED_ASSIGNMENT_TARGET:
+        person_id = _resolve_person_id(cur, person_name)
+    else:
+        name = person_name.strip()
+        target = cur.execute("SELECT id, name FROM person WHERE person_name_key(name) = ?",
+                             (normalize_person_name_key(name),)).fetchone()
+        if target is None and expected_target_person_id is None:
+            person_id = _resolve_person_id(cur, name)
+        elif target is not None and target["id"] == expected_target_person_id and target["name"] == name:
+            person_id = target["id"]
+        else:
+            raise StaleFaceAssignmentError("Das Zuordnungsziel hat sich geändert. Prüfe den Namen und die Person erneut.")
     same_active_cluster = source_cluster_id is not None and all(
         row["cluster_id"] == source_cluster_id and row["review_status"] == FACE_REVIEW_STATUS_ACTIVE
         for row in face_rows
@@ -3675,13 +3885,19 @@ def _assign_face_selection_to_person(
     else:
         assigned_cluster_id = _create_cluster_for_faces(cur, face_ids, person_id=person_id)
 
+    record_assignment_provenance(cur, face_ids, "manual")
+    clear_person_rejection(cur, face_ids, person_id)
+    if reject_source and expected_source_person_id is not None and expected_source_person_id != person_id:
+        record_person_rejection(cur, face_ids, expected_source_person_id)
+
     mark_persons_dirty_for_recluster(cur, [*previous_person_ids, person_id])
     return assigned_cluster_id
 
 
 def assign_faces_to_person(
     face_ids, person_name: str, *, expected_faces: dict[int, tuple[int | None, str, str | None]] | None = None,
-    record_history: bool = False,
+    record_history: bool = False, expected_source_person_id=None,
+    expected_target_person_id=_UNGUARDED_ASSIGNMENT_TARGET, reject_source=False, expected_review_metadata=None,
 ):
     """Assign selected faces directly to a person via a dedicated cluster."""
     normalized_face_ids = _normalize_face_ids(face_ids)
@@ -3689,7 +3905,11 @@ def assign_faces_to_person(
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
         def mutate():
-            cluster_id = _assign_face_selection_to_person(cur, normalized_face_ids, person_name, expected_faces)
+            cluster_id = _assign_face_selection_to_person(
+                cur, normalized_face_ids, person_name, expected_faces, expected_source_person_id=expected_source_person_id,
+                expected_target_person_id=expected_target_person_id, reject_source=reject_source,
+                expected_review_metadata=expected_review_metadata,
+            )
             _delete_empty_clusters(cur)
             return cluster_id
 
@@ -3701,6 +3921,7 @@ def assign_faces_to_person(
 def mark_faces_with_review_status(
     face_ids, review_status: str, *,
     expected_faces: dict[int, tuple[int | None, str, str | None]] | None = None, record_history: bool = False,
+    expected_source_person_id=None, reject_source=False, expected_review_metadata=None,
 ):
     """Move selected faces into one explicit hidden review status."""
     normalized_face_ids = _normalize_face_ids(face_ids)
@@ -3712,10 +3933,15 @@ def mark_faces_with_review_status(
         cur.execute("BEGIN IMMEDIATE")
 
         def mutate():
-            if expected_faces is not None:
-                _face_assignment_rows(cur, normalized_face_ids, expected_faces)
+            if expected_faces is not None or expected_source_person_id is not None or expected_review_metadata is not None:
+                _face_assignment_rows(
+                    cur, normalized_face_ids, expected_faces, expected_source_person_id,
+                    expected_review_metadata=expected_review_metadata,
+                )
             affected_person_ids = _persons_of_faces(cur, normalized_face_ids)
             _move_faces_to_hidden_review_status(cur, normalized_face_ids, normalized_status)
+            if reject_source and expected_source_person_id is not None:
+                record_person_rejection(cur, normalized_face_ids, expected_source_person_id)
             count = cur.execute("""
                 SELECT COUNT(*) FROM face
                 WHERE id IN (SELECT value FROM json_each(?)) AND review_status = ?
@@ -3732,32 +3958,96 @@ def mark_faces_with_review_status(
     return result
 
 
-def restore_faces_to_manual_review(face_ids, *, expected_faces=None):
+def restore_faces_to_manual_review(
+    face_ids, *, expected_faces=None, expected_source_person_id=None, reject_source=False, record_history=False,
+    expected_review_metadata=None,
+):
     """Restore selected faces to the visible manual review queue."""
     normalized_face_ids = _normalize_face_ids(face_ids)
-    placeholders = ",".join("?" for _ in normalized_face_ids)
+    selected = json.dumps(normalized_face_ids)
     with closing(get_conn()) as conn, conn:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
-        if expected_faces is not None:
-            _face_assignment_rows(cur, normalized_face_ids, expected_faces)
-        affected_person_ids = _persons_of_faces(cur, normalized_face_ids)
-        cur.execute(
-            f"""
-            UPDATE face
-            SET cluster_id = NULL, review_status = ?
-            WHERE id IN ({placeholders})
-            """,
-            (FACE_REVIEW_STATUS_ACTIVE, *normalized_face_ids),
-        )
-        restored_count = int(cur.rowcount)
-        if restored_count == 0:
-            raise LookupError("No faces were updated")
-        _recluster_active_faces_into_inbox(cur, normalized_face_ids)
-        _delete_empty_clusters(cur)
-        mark_persons_dirty_for_recluster(cur, affected_person_ids)
+        def mutate():
+            if expected_faces is not None or expected_source_person_id is not None or expected_review_metadata is not None:
+                _face_assignment_rows(
+                    cur, normalized_face_ids, expected_faces, expected_source_person_id,
+                    expected_review_metadata=expected_review_metadata,
+                )
+            affected_person_ids = _persons_of_faces(cur, normalized_face_ids)
+            cur.execute(
+                """UPDATE face SET cluster_id = NULL, review_status = ?
+                   WHERE id IN (SELECT value FROM json_each(?))""",
+                (FACE_REVIEW_STATUS_ACTIVE, selected),
+            )
+            restored_count = int(cur.rowcount)
+            if restored_count == 0:
+                raise LookupError("No faces were updated")
+            if reject_source and expected_source_person_id is not None:
+                record_person_rejection(cur, normalized_face_ids, expected_source_person_id)
+            _recluster_active_faces_into_inbox(cur, normalized_face_ids)
+            _delete_empty_clusters(cur)
+            mark_persons_dirty_for_recluster(cur, affected_person_ids)
+            return restored_count
+
+        result = record_face_action(cur, normalized_face_ids, "move_to_unnamed", mutate) if record_history else mutate()
     invalidate_image_query_cache()
-    return restored_count
+    return result
+
+
+def move_faces_to_unnamed(
+    face_ids, person_id, *, expected_faces=None, reject_previous=False, record_history=True,
+    expected_review_metadata=None,
+):
+    """Move active faces in a single person's scope across any of their groups."""
+    if not _valid_proposal_id(person_id):
+        raise ValueError("Wähle eine gültige Person aus.")
+    result = restore_faces_to_manual_review(
+        face_ids, expected_faces=expected_faces, expected_source_person_id=person_id,
+        reject_source=reject_previous, record_history=record_history, expected_review_metadata=expected_review_metadata,
+    )
+    return result if record_history else (result, None)
+
+
+def set_trusted_assignment_examples(
+    face_ids, person_id, *, trusted=True, expected_faces=None, record_history=True, expected_review_metadata=None,
+):
+    """Confirm or remove trusted references among a person's current assignments."""
+    if not _valid_proposal_id(person_id):
+        raise ValueError("Wähle eine gültige Person aus.")
+    selected = _normalize_face_ids(face_ids)
+    with closing(get_conn()) as conn, conn:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        _face_assignment_rows(cur, selected, expected_faces, person_id, expected_review_metadata=expected_review_metadata)
+
+        def mutate():
+            set_trusted_person(cur, selected, person_id, trusted)
+            return len(selected)
+
+        action = "trust_example" if trusted else "untrust_example"
+        return record_face_action(cur, selected, action, mutate) if record_history else (mutate(), None)
+
+
+def reject_face_person_assignments(
+    face_ids, person_id, *, expected_faces=None, record_history=True, expected_review_metadata=None,
+):
+    """Exclude specific faces from future proposals for one existing person."""
+    if not _valid_proposal_id(person_id):
+        raise ValueError("Wähle eine gültige Person aus.")
+    selected = _normalize_face_ids(face_ids)
+    with closing(get_conn()) as conn, conn:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        _face_assignment_rows(cur, selected, expected_faces, expected_review_metadata=expected_review_metadata)
+        if cur.execute("SELECT 1 FROM person WHERE id = ?", (person_id,)).fetchone() is None:
+            raise LookupError(f"Person {person_id} not found")
+
+        def mutate():
+            record_person_rejection(cur, selected, person_id)
+            return len(selected)
+
+        return record_face_action(cur, selected, "reject_person", mutate) if record_history else (mutate(), None)
 
 
 def repair_active_inbox_faces(progress_callback=None) -> int:
@@ -3836,6 +4126,7 @@ def recluster_unassigned_faces(progress_callback=None) -> int:
         cur,
         face_ids,
         progress_callback=progress_callback,
+        fresh=True,
     )
     _delete_empty_clusters(cur)
     refresh_review_suggestions(cur)
@@ -3970,7 +4261,8 @@ def recluster_all_active_faces(
                     cur.execute("COMMIT")
                     continue
 
-                with pause_face_action_watch(cur, enabled=history_watch_enabled):
+                with (pause_face_action_watch(cur, enabled=history_watch_enabled),
+                      preserve_metadata_during_regrouping(cur)):
                     _replace_recluster_temp_ids(
                         cur,
                         _RECLUSTER_FACE_IDS_TABLE,
@@ -3983,13 +4275,6 @@ def recluster_all_active_faces(
                         WHERE id IN (SELECT id FROM {_RECLUSTER_FACE_IDS_TABLE})
                         """
                     )
-                    # Exclude every surviving cluster so the group is rebuilt from
-                    # scratch instead of merging back into stale groupings.
-                    protected_cluster_ids = {
-                        int(row["id"])
-                        for row in cur.execute("SELECT id FROM cluster").fetchall()
-                    }
-
                     group_offset = completed_faces
 
                     def group_progress(processed: int, _group_total: int) -> None:
@@ -3999,8 +4284,8 @@ def recluster_all_active_faces(
                     _recluster_active_faces_into_inbox(
                         cur,
                         face_ids,
-                        excluded_cluster_ids=protected_cluster_ids,
                         progress_callback=group_progress,
+                        fresh=True,
                     )
 
                     if person_id is not None:

@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState } from "react";
+import React, { useId, useMemo, useRef, useState } from "react";
 import { identityColor } from "../../utils/colors";
 import { countWithLabel } from "../../utils/germanFormatting";
 
@@ -107,6 +107,8 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
   const [expanded, setExpanded] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersId = useId();
+  const filtersToggle = useRef<HTMLButtonElement>(null);
+  const sortControl = useRef<HTMLSelectElement>(null);
 
   const selectedSet = useMemo(() => new Set(selectedPersons), [selectedPersons]);
 
@@ -168,7 +170,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
 
         <div className="filter-bar__actions">
           {actions}
-          <button type="button" className="filter-bar__control filter-bar__toggle"
+          <button ref={filtersToggle} type="button" className="filter-bar__control filter-bar__toggle"
             aria-expanded={filtersOpen} aria-controls={filtersId} onClick={() => setFiltersOpen((open) => !open)}>
             Filter und Sortierung{activeFilterCount > 0 && <b>{activeFilterCount}</b>}
           </button>
@@ -207,7 +209,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
 
           <div className="filter-bar__tool-group">
             <div className="filter-bar__tool-group-controls">
-              <select
+              <select ref={sortControl}
                 className="filter-bar__control filter-bar__select"
                 aria-label="Sortierung"
                 value={activeSortValue}
@@ -338,21 +340,27 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
         </div>
       </div>
       {(activeFilters || selectedPersons.length > 0 || activeStatuses.length > 0) && photoTools && (
-        <div className="library-active-filters" role="group" aria-label="Aktive Filter">
+        <div className="library-active-filters" role="group" aria-label="Aktive Filter" onClick={(event) => {
+          const trigger = (event.target as Element).closest("button[data-remove-filter]");
+          if (!trigger || document.activeElement !== trigger) return;
+          const toggle = filtersToggle.current;
+          const fallback = toggle?.getClientRects().length ? toggle : sortControl.current;
+          fallback?.focus({ preventScroll: true });
+        }}>
           {activeFilters}
           {selectedPersons.map((person) => {
             const label = person === UNASSIGNED_FILTER_VALUE ? UNASSIGNED_FILTER_LABEL : person;
-            return <button key={person} className="library-active-filters__panel-choice" type="button"
+            return <button key={person} className="library-active-filters__panel-choice" type="button" data-remove-filter
               onClick={() => togglePerson(person)} aria-label={`Personenfilter entfernen: ${label}`}>
               {label} <span aria-hidden="true">×</span>
             </button>;
           })}
-          {activeStatuses.map((status) => <button key={status.value} type="button"
+          {activeStatuses.map((status) => <button key={status.value} type="button" data-remove-filter
             aria-label={`Statusfilter entfernen: ${status.label}`}
             onClick={() => onFaceStatusesChange?.(faceStatuses?.filter((entry) => entry !== status.value) ?? [])}>
             {status.label} <span aria-hidden="true">×</span>
           </button>)}
-          {onResetFilters && <button type="button" className="library-active-filters__action"
+          {onResetFilters && <button type="button" data-remove-filter className="library-active-filters__action"
             onClick={onResetFilters}>Filter zurücksetzen</button>}
         </div>
       )}

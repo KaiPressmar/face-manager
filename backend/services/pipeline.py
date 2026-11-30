@@ -10,7 +10,7 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
@@ -39,11 +39,12 @@ from .filesystem_paths import (
     is_confirmed_missing,
     stored_path as _stored_filesystem_path,
 )
+from .assignment_review_metadata import record_assignment_provenance
+from .capture_evidence import capture_evidence
 from .storage import (
     FACE_REVIEW_STATUS_ACTIVE,
     get_cluster_distance_threshold,
     invalidate_image_query_cache,
-    load_all_embeddings,
 )
 
 configure_error_logging()
@@ -414,12 +415,24 @@ class ImportResources:
 
                 self._clusterer = FaceClustering()
             if not self._clusterer_loaded:
-                embeddings, cluster_ids, person_ids = load_all_embeddings()
-                if embeddings.size > 0:
+                with closing(get_conn()) as conn:
+                    rows = conn.execute("""
+                        SELECT f.embedding, f.cluster_id, f.image_id, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h,
+                               i.content_hash, i.visual_hash, i.directory, i.captured_at, i.captured_at_utc,
+                               i.capture_time_source
+                        FROM face f JOIN cluster c ON c.id = f.cluster_id JOIN image i ON i.id = f.image_id
+                        WHERE c.person_id IS NULL AND f.review_status = ? AND length(f.embedding) = 2048
+                        ORDER BY f.id
+                    """, (FACE_REVIEW_STATUS_ACTIVE,)).fetchall()
+                if rows:
+                    boxes = [tuple(row[key] for key in ("bbox_x", "bbox_y", "bbox_w", "bbox_h")) for row in rows]
                     self._clusterer.load_existing(
-                        embeddings,
-                        cluster_ids,
-                        person_ids,
+                        np.vstack([np.frombuffer(row["embedding"], dtype=np.float32) for row in rows]),
+                        np.array([row["cluster_id"] for row in rows]),
+                        capture_ids=[capture_evidence(row) for row in rows],
+                        photo_ids=[row["image_id"] if face_boxes_overlap(box, box) else None
+                                   for row, box in zip(rows, boxes)],
+                        boxes=boxes,
                     )
                 self._clusterer_loaded = True
             return self._clusterer
@@ -1003,6 +1016,7 @@ class ImportProcessor:
     ) -> tuple[int, list[int], list[tuple[int, tuple[int, int, int, int]]]] | None:
         """Persist prepared faces, or only attach the path for a raced duplicate."""
         index_dirty = False
+        index_stale = False
         try:
             if pending_source is not None:
                 pending_source.verify_current()
@@ -1031,6 +1045,18 @@ class ImportProcessor:
                 (image_id,),
             ).fetchall()
             cursor.execute("DELETE FROM face WHERE image_id = ? AND is_manual = 0", (image_id,))
+            photo = dict(cursor.execute("""
+                SELECT id AS image_id, content_hash, visual_hash, directory, captured_at, captured_at_utc, capture_time_source
+                FROM image WHERE id = ?
+            """, (image_id,)).fetchone())
+            if pending_source is not None and pending_source.visual_hash:
+                photo["visual_hash"] = pending_source.visual_hash
+            capture = capture_evidence(photo)
+            highest = cursor.execute("""
+                SELECT MAX(COALESCE((SELECT MAX(id) FROM cluster), 0),
+                           COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'cluster'), 0))
+            """).fetchone()[0]
+            clusterer.reserve_cluster_ids_through(highest)
             fallback_cluster_ids: dict[int, int] = {}
             thumbnail_faces = []
             for face in faces:
@@ -1043,10 +1069,14 @@ class ImportProcessor:
                     distance_threshold=distance_threshold,
                     # Confirmed person matches are surfaced as suggestions.
                     allow_person_matches=False,
+                    capture_ids=(capture,), photo_ids=(image_id,), boxes=(face["bbox"],),
                 )
                 cluster_id = self._resolve_import_cluster_id(
                     cursor, int(cluster_ids[0]), fallback_cluster_ids
                 )
+                if cluster_id != int(cluster_ids[0]):
+                    clusterer.reserve_cluster_ids_through(cluster_id)
+                    index_stale = True
                 x1, y1, width, height = face["bbox"]
                 cursor.execute(
                     """
@@ -1068,6 +1098,8 @@ class ImportProcessor:
                     ),
                 )
                 thumbnail_faces.append((int(cursor.lastrowid), tuple(map(int, face["bbox"]))))
+            if thumbnail_faces:
+                record_assignment_provenance(cursor, [face_id for face_id, _ in thumbnail_faces], "automatic")
             if pending_source is not None and pending_source.geometry is not None:
                 orientation, width, height = pending_source.geometry
                 cursor.execute(
@@ -1092,7 +1124,7 @@ class ImportProcessor:
                 if index_dirty:
                     self.resources.reset_clusterer(clusterer)
             raise
-        if existing_face_ids:
+        if existing_face_ids or index_stale:
             self.resources.reset_clusterer(clusterer)
         return int(image_id), existing_face_ids, thumbnail_faces
 

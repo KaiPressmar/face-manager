@@ -169,6 +169,20 @@ class AlbumsTest(unittest.TestCase):
             album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=large))
         self.assertEqual(too_big.exception.status_code, 422)
         self.assertEqual(album_api.get_album(album["id"])["layout_draft"], framed)
+
+        scoped = {**framed, "source": {
+            "bounds": {"west": 175, "east": -176, "south": -12, "north": 35},
+            "viewport": {"west": -180, "east": 180, "south": -90, "north": 90},
+            "hasSelection": True, "fromDate": "2024-02-29", "toDate": "2024-03-01",
+            "journey": {"detail": "city", "includeInferred": False, "fromDate": "2024-02-29"},
+            "trip": {"detail": "trip", "firstStopId": "4", "lastStopId": "18"},
+        }}
+        self.assertEqual(album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=scoped))["layout_draft"], scoped)
+        with self.assertRaises(ValidationError):
+            album_api._AlbumUpdateBody(layout_draft={**scoped, "source": {**scoped["source"], "toDate": "2024-02-28"}})
+        with self.assertRaises(ValidationError):
+            album_api._AlbumUpdateBody(layout_draft={**scoped, "source": {**scoped["source"], "fromDate": "2023-02-29"}})
+
         cleared = album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=None, journey=None))
         self.assertIsNone(cleared["layout_draft"])
         self.assertIsNone(cleared["journey"])

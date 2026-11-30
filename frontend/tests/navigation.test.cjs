@@ -21,6 +21,9 @@ test('review and settings deep links preserve their targets', () => {
     { page: 'review', reviewView: 'people' },
     { page: 'review', reviewView: 'archive' },
     { page: 'review', reviewView: 'shared' },
+    { page: 'review', reviewView: 'assignments' },
+    { page: 'review', reviewView: 'assignments', personId: 12 },
+    { page: 'review', reviewView: 'assignments', assignmentFaceId: 84 },
     { page: 'review', groupKey: 'unknown_person' },
     { page: 'review', groupKey: 'not_face' },
     { page: 'review', groupKey: 'not_face', archiveClusterId: 87 },
@@ -65,6 +68,7 @@ test('image selection survives browser history without putting photo IDs in the 
 test('malformed group IDs never silently navigate to another group', () => {
   for (const id of ['1oops', '1.5', '-1', '0', 'Infinity', '9007199254740992', '1e2', '']) {
     assert.deepEqual(parseNavigationHash(`#/gesichter-pruefen/gruppe/${id}`), { page: 'review' });
+    assert.deepEqual(parseNavigationHash(`#/gesichter-pruefen/zuordnungen/gesicht/${id}`), { page: 'review' });
   }
   assert.deepEqual(parseNavigationHash('#/unknown'), { page: 'people' });
 });

@@ -6,6 +6,7 @@ import { countWithLabel } from "../../utils/germanFormatting";
 import type { Journey, JourneyDetail } from "./mapData";
 import { describeJourneyPlaces, findNearbyPlace, loadJourneyPlaces, type JourneyPlace } from "./journeyPlaces";
 import { journeyStopLabel } from "./MapJourney";
+import { fetchMapDraftSource, readMapBounds, readMapDraftSource, type MapDraftSource } from "./mapDraftSource";
 import { suggestJourneyTransport } from "./journeyTransport";
 import {
   albumAccents, albumDensities, albumOutputSize, albumPaletteColors, albumPhotoQueryBounds, albumTransports, buildMapAlbumArtwork,
@@ -32,6 +33,8 @@ export interface MapAlbumOpening {
   journeyDetail?: JourneyDetail;
   albumId?: string;
   draft?: unknown;
+  source?: MapDraftSource;
+  replaySource?: boolean;
 }
 
 type AlbumPalette = "sand" | "coast";
@@ -52,6 +55,7 @@ export interface AlbumDraft {
   markerScale: number;
   useViewport: boolean;
   viewportSnapshot?: MapBounds;
+  source?: MapDraftSource;
   transports: Partial<Record<string, AlbumTransport>>;
   style: MapStyle;
   showNames: boolean;
@@ -86,14 +90,6 @@ const isChoice = <Choice extends string,>(choices: readonly Choice[], value: unk
   choices.some((choice) => choice === value);
 const frameValue = (value: unknown, minimum: number, maximum: number, fallback: number) =>
   typeof value === "number" && Number.isFinite(value) ? Math.min(maximum, Math.max(minimum, Math.round(value))) : fallback;
-
-function readViewportSnapshot(value?: MapBounds) {
-  if (!value) return undefined;
-  const { west, east, south, north } = value;
-  if (![west, east, south, north].every(Number.isFinite) || west === east || south >= north ||
-    Math.abs(west) > 180 || Math.abs(east) > 180 || south < -90 || north > 90) return undefined;
-  return { west, east, south, north };
-}
 
 function readAlbumDraft(value: unknown) {
   if (!value || typeof value !== "object" || !("version" in value) || value.version !== 1) return undefined;
@@ -130,7 +126,8 @@ function readAlbumDraft(value: unknown) {
     markerScale: typeof draft.markerScale === "number" && Number.isFinite(draft.markerScale)
       ? Math.max(70, Math.min(140, draft.markerScale)) : 100,
     useViewport: draft.useViewport === true,
-    viewportSnapshot: readViewportSnapshot(draft.viewportSnapshot),
+    viewportSnapshot: readMapBounds(draft.viewportSnapshot),
+    source: readMapDraftSource(draft.source),
     showNames: typeof draft.showNames === "boolean" ? draft.showNames : undefined,
     showPeriod: draft.showPeriod !== false,
     showStopsList: draft.showStopsList !== false,
@@ -184,14 +181,32 @@ function albumPeriod(opening: MapAlbumOpening) {
   return undefined;
 }
 
-export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
+export default function MapAlbumDialog({ opening: initialOpening, onClose, onSaveDraft }: {
   opening: MapAlbumOpening; onClose: () => void; onSaveDraft?: (draft: AlbumDraft) => Promise<void>;
 }) {
   const dialog = useRef<HTMLElement>(null);
   const previewArea = useRef<HTMLElement>(null);
   const layoutSelect = useRef<HTMLSelectElement>(null);
-  const defaultTitle = opening.scopeTitle?.trim().slice(0, 72) || (opening.journey ? "Meine Reise" : "Meine Fotokarte");
-  const draft = useMemo(() => readAlbumDraft(opening.draft), [opening.draft]);
+  const draft = useMemo(() => readAlbumDraft(initialOpening.draft), [initialOpening.draft]);
+  const restoredSource = draft?.source ?? (initialOpening.replaySource ? initialOpening.source : undefined);
+  const sourceNeedsFetch = Boolean(restoredSource?.journey || restoredSource?.trip);
+  const [retry, setRetry] = useState(0);
+  const [restored, setRestored] = useState<{
+    source: MapDraftSource; retry: number;
+    result?: Exclude<Awaited<ReturnType<typeof fetchMapDraftSource>>, { indexing: true }>;
+    indexing?: boolean;
+    error?: string;
+  }>();
+  const sourceResult = restored?.source === restoredSource && restored?.retry === retry ? restored : undefined;
+  const sourceReady = !sourceNeedsFetch || Boolean(sourceResult?.result);
+  const opening = useMemo(() => restoredSource ? {
+    ...initialOpening,
+    bounds: restoredSource.bounds, viewport: restoredSource.viewport, hasSelection: restoredSource.hasSelection,
+    fromDate: restoredSource.fromDate || "", toDate: restoredSource.toDate || "", journeyDetail: restoredSource.journey?.detail,
+    journey: sourceResult?.result?.journey, locationPhotoIds: sourceResult?.result?.imageIds,
+  } : initialOpening, [initialOpening, restoredSource, sourceResult]);
+  const hasJourney = Boolean(restoredSource ? restoredSource.journey : opening.journey);
+  const defaultTitle = opening.scopeTitle?.trim().slice(0, 72) || (hasJourney ? "Meine Reise" : "Meine Fotokarte");
   const [title, setTitle] = useState(draft?.title ?? defaultTitle);
   const [subtitle, setSubtitle] = useState(draft?.subtitle ?? "");
   const [format, setFormat] = useState<AlbumFormat>(draft?.format ?? "a4");
@@ -206,23 +221,22 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
   const [contextPercent, setContextPercent] = useState(draft?.contextPercent ?? 0);
   const [framing, setFraming] = useState(draft?.framing ?? defaultAlbumFraming);
   const [markerScale, setMarkerScale] = useState(draft?.markerScale ?? 100);
-  const canChangeArea = Boolean(opening.hasSelection || opening.journey);
+  const canChangeArea = opening.hasSelection || hasJourney;
   const [useViewport, setUseViewport] = useState(Boolean(canChangeArea && draft?.useViewport));
   const [viewportSnapshot, setViewportSnapshot] = useState(draft?.viewportSnapshot ?? opening.viewport);
   const [transports, setTransports] = useState<Partial<Record<string, AlbumTransport>>>(draft?.transports ?? {});
   const [style, setStyle] = useState(draft?.style ?? opening.style);
   const [showNames, setShowNames] = useState(draft?.showNames ?? opening.showCountryNames);
   const [showPeriod, setShowPeriod] = useState(draft?.showPeriod ?? true);
-  const [layout, setLayout] = useState<AlbumLayout>(draft?.fullBleed ? "bleed" : draft?.showStopsList && opening.journey ? "list" : "map");
+  const [layout, setLayout] = useState<AlbumLayout>(draft?.fullBleed ? "bleed" : draft?.showStopsList && hasJourney ? "list" : "map");
   const [markerStyle, setMarkerStyle] = useState<AlbumMarkerStyle>(draft?.markerStyle ?? "standard");
-  const [showPlaceNames, setShowPlaceNames] = useState(draft?.showPlaceNames ?? Boolean(opening.journey));
+  const [showPlaceNames, setShowPlaceNames] = useState(draft?.showPlaceNames ?? hasJourney);
   const [showRoute, setShowRoute] = useState(draft?.showRoute ?? true);
   const [placeNames, setPlaceNames] = useState(draft?.placeNames ?? {});
   const [nameStopId, setNameStopId] = useState("");
   const showStopsList = layout === "list";
   const fullBleed = layout === "bleed";
   const [data, setData] = useState<AlbumData | null>(null);
-  const [retry, setRetry] = useState(0);
   const [dataError, setDataError] = useState("");
   const [rendered, setRendered] = useState<{
     key: string; opening: MapAlbumOpening; data: AlbumData; pages: MapAlbumPage[];
@@ -256,10 +270,11 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
   const size = albumOutputSize(format, dpi, dimensions);
   const availableColorFields = colorFields.filter(([field]) => style !== "satellite" || field === "paper" || field === "accent");
   const invalidColor = availableColorFields.some(([field]) => Boolean(colors[field]?.trim() && !normalizeAlbumColor(colors[field])));
-  const canRender = Boolean(size && !invalidColor);
+  const canRender = Boolean(sourceReady && size && !invalidColor);
   const currentDesign: AlbumDraft = { version: 1, title, subtitle, format, dimensions, dpi, palette, accent, colors, formatting,
     contextPercent, markerScale, useViewport, transports, style, showNames, showPeriod, showStopsList, fullBleed, framing,
-    markerStyle, showPlaceNames, showRoute, placeNames, viewportSnapshot: useViewport ? viewportSnapshot : undefined };
+    markerStyle, showPlaceNames, showRoute, placeNames, viewportSnapshot: useViewport ? viewportSnapshot : undefined,
+    source: restoredSource ?? initialOpening.source };
   const designKey = JSON.stringify(currentDesign);
   const savedDesign = useRef({ design: currentDesign, key: designKey });
   const dirty = savedDesign.current.key !== designKey;
@@ -274,8 +289,8 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
   const previewCount = rendered?.pages.length ?? 0;
   const previewIndex = Math.min(pageIndex, Math.max(0, previewCount - 1));
   const previewPage = rendered?.pages[previewIndex];
-  const error = dataError || (renderError?.key === renderKey ? renderError.text : "");
-  const updatingPreview = canRender && !page && !error;
+  const error = sourceResult?.error || dataError || (renderError?.key === renderKey ? renderError.text : "");
+  const updatingPreview = (!sourceReady || canRender && !page) && !error;
   const stops = useMemo(() => {
     if (!opening.journey) return undefined;
     const places = describeJourneyPlaces(opening.journey.stops, data?.places);
@@ -311,6 +326,29 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
 
   useEffect(() => {
+    if (!restoredSource || !sourceNeedsFetch || !initialOpening.albumId) return;
+    const controller = new AbortController();
+    const albumId = initialOpening.albumId;
+    let poll: number | undefined;
+    const load = async () => {
+      try {
+        const result = await fetchMapDraftSource(restoredSource, albumId, controller.signal);
+        if (controller.signal.aborted) return;
+        if (result.indexing === true) {
+          setRestored({ source: restoredSource, retry, indexing: true });
+          poll = window.setTimeout(() => void load(), 2500);
+        } else setRestored({ source: restoredSource, retry, result });
+      } catch (failure) {
+        if (!controller.signal.aborted) setRestored({ source: restoredSource, retry,
+          error: failure instanceof Error ? failure.message : "Die gespeicherte Fotoauswahl konnte nicht geladen werden." });
+      }
+    };
+    void load();
+    return () => { controller.abort(); window.clearTimeout(poll); };
+  }, [initialOpening.albumId, restoredSource, retry, sourceNeedsFetch]);
+
+  useEffect(() => {
+    if (!sourceReady) return;
     const controller = new AbortController();
     setDataError("");
     setData(null);
@@ -329,7 +367,7 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
       });
     }, queryingCrop ? 180 : 0);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [opening, bounds, queryBounds, queryingCrop, retry]);
+  }, [opening, bounds, queryBounds, queryingCrop, retry, sourceReady]);
 
   useEffect(() => {
     if (!data || !canRender) return;
@@ -555,7 +593,9 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
           </div>}
           {size && <span className="gps-album-dialog__dimensions">{millimeters.format(size.width / dpi * MM_PER_INCH)} × {millimeters.format(size.height / dpi * MM_PER_INCH)} mm · {dpi} dpi · {size.width} × {size.height} px</span>}
         </div>
-        {updatingPreview && <p className="gps-album-dialog__feedback" role="status">{preview ? "Vorschau wird aktualisiert …" : "Vorschau wird erstellt …"}</p>}
+        {updatingPreview && <p className="gps-album-dialog__feedback" role="status">{sourceResult?.indexing
+          ? "Aufnahmeorte und -zeiten werden geprüft. Die Vorschau erscheint danach."
+          : preview ? "Vorschau wird aktualisiert …" : "Vorschau wird erstellt …"}</p>}
         {!size && <p className="gps-album-dialog__feedback">Prüfe die Bildgröße.</p>}
         {invalidColor && <p className="gps-album-dialog__feedback">Prüfe die Hexcodes unter „Eigene Farben“.</p>}
         {page && <div className="gps-album-dialog__coverage">
