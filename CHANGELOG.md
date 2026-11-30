@@ -9,12 +9,20 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+### Verbessert
+
+### Behoben
+
+## [0.23.0] - 2026-11-30
+
+### Neu
+
 - Zoome die Fotokarte mit zwei Fingern und speichere Fotobuchbilder und ZIP-Dateien unter Android am gewählten Speicherort.
 - Unter „Bilder → Ordner verwalten“ kannst du gespeicherte Ordner jederzeit prüfen und festlegen, ob neue Fotos automatisch importiert werden.
 - In „Bilder“ kannst du Fotos nach Aufnahmezeitraum filtern.
 - Auf dem Touchscreen kannst du ein Gesicht markieren, indem du zwei Ecken antippst.
 - „Gesichter prüfen“ bündelt Namensvorschläge, unbenannte Gesichter und die Prüfung bestehender Zuordnungen. Face Manager sucht im Hintergrund nach Auffälligkeiten. Du kannst Hinweise und frühere Sicherungen prüfen und mehrere ausgewählte Gesichter gemeinsam korrigieren.
-- Unter „Zuordnungen prüfen“ kannst du Zweiergruppen mit wenig Vergleichsmaterial gezielt einblenden, vergleichen und in zwei Einzelgesichter trennen.
+- Unter „Zuordnungen prüfen“ kannst du Zweiergruppen mit wenig Vergleichsmaterial einblenden, bestätigen oder in zwei Einzelgesichter trennen.
 - Bei unklaren Personenprofilen kannst du unterschiedlich aussehende Gruppen und ihre Originalfotos nebeneinander vergleichen.
 - Öffne vom Foto aus seinen Aufnahmeort, entdecke Reisen um den Aufnahmetag und kehre direkt zum Foto zurück.
 
@@ -54,6 +62,7 @@ Requests, nicht in diese Versionshinweise.
 - Eine Android-Sicherung zeigt den Speicherfortschritt und bestätigt den Export erst nach erfolgreichem Schreiben.
 - Du kannst leere Alben erstellen. Beim Abbrechen kehrst du in der Albenliste an dieselbe Stelle zurück.
 - Die Ergebnisse der Ortssuche bleiben sichtbar, während neue Fotos eingelesen werden.
+- Die Karte lässt eine Verbindung aus, wenn die Zeit zwischen den Aufnahmen für die Strecke zu kurz ist. Fotos ohne Standort werden einem Stopp nur zugeordnet, wenn auch die Aufnahmen außerhalb des gewählten Albums und Zeitraums dazu passen.
 - Beim Speichern eines Fotobuchentwurfs merkt sich Face Manager auch den Kartenausschnitt. Beim Wiederöffnen siehst du den letzten gespeicherten Stand.
 - Direkte Albumlinks auf der Karte bleiben auch erhalten, wenn die Albumliste noch lädt oder das Album kurzzeitig unerreichbar ist.
 - „Alle Standorte anzeigen“ bringt dich aus einem leeren Kartenausschnitt zur Weltkarte zurück.
@@ -61,6 +70,7 @@ Requests, nicht in diese Versionshinweise.
 - Nach dem Entfernen eines Filters bleibt die Tastaturbedienung an der Filterleiste. „Zurück“ schließt in der Galerie zuerst die Bilddetails.
 - Die geprüfte Vorschau eines neuen Ordners bleibt erhalten, bis du sie übernimmst oder verwirfst.
 - Nach einem fehlgeschlagenen Ordnerwechsel kannst du die Vorschau verwerfen und den bisherigen Ordner erneut prüfen.
+- Unter Windows funktioniert die Suche auch bei Ordnernamen mit Umlauten.
 - Unterbrochene Umbenennungen aus einer anderen Sicherung kannst du anhand ihrer Dateipfade prüfen und die Bibliothek dabei weiterverwenden.
 - Eigene Ortsnamen und Verkehrsmittel in Fotobuchentwürfen bleiben erhalten, wenn neue Fotos zu einem Stopp hinzukommen.
 - Beim Blättern durch Prüffälle bleiben Hinweise auch bei einer Aktualisierung auffindbar.
