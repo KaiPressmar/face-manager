@@ -60,6 +60,31 @@ class ClusteringEvidenceTest(unittest.TestCase):
         self.assertEqual(repeated.tolist(), [1, 1, 1, 2])
         self.assertEqual(independent.tolist(), [1, 1, 1, 1])
 
+    def test_consolidation_needs_two_independent_cross_group_links(self):
+        for angles, captures in (
+            ((0, 1, 2, 57, 63), ["a", "b", "c", "d", "e"]),
+            ((0, 6, 9, 67.5, 68.5), ["a", "b", "c", "d", "e"]),
+            ((0, 2, 8, 60.5, 61.5), ["a", "b", "c", "b", "c"]),
+        ):
+            with self.subTest(angles=angles):
+                values = np.vstack([vector(angle) for angle in angles])
+                result = consolidate_small_clusters(
+                    values, np.array([1, 1, 1, 2, 2]), 0.5, capture_ids=captures,
+                )
+                self.assertEqual(result.tolist(), [1, 1, 1, 2, 2])
+
+    def test_consolidation_keeps_independent_support_and_checks_distinct_boxes(self):
+        values = np.vstack([vector(angle) for angle in (0, 1, 2, 57, 58)])
+        labels = np.array([1, 1, 1, 2, 2])
+        captures = ["a", "b", "c", "d", "e"]
+        supported = consolidate_small_clusters(values, labels, 0.5, capture_ids=captures)
+        same_photo = consolidate_small_clusters(
+            values, labels, 0.5, capture_ids=captures,
+            photo_ids=[1, 2, 3, 4, 1], boxes=[(0, 0, 20, 20)] * 4 + [(50, 50, 20, 20)],
+        )
+        self.assertEqual(supported.tolist(), [1, 1, 1, 1, 1])
+        self.assertEqual(same_photo.tolist(), [1, 1, 1, 2, 2])
+
     def test_named_neighbors_do_not_consume_unknown_neighbor_budget(self):
         known = np.tile(vector(0), (64, 1))
         unknown = np.tile(vector(20), (3, 1))

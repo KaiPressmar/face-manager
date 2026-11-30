@@ -15,6 +15,11 @@ const hint = {
   id: 'a'.repeat(64), kind: 'outlier', person_id: person.id, person_name: person.name,
   faces: [first, second], reference_face_ids: [12], reason_code: 'unusual_cluster',
 };
+const weakPair = {
+  id: 'e'.repeat(64), kind: 'weak_pair', person_id: null, person_name: null, reason_code: 'weak_two_face_link',
+  faces: [first, second].map((item) => ({ ...item, cluster_id: 17, person_id: null, person_name: null, assignment_origin: 'automatic' })),
+  reference_face_ids: [],
+};
 const archiveCase = (item, id) => ({
   id, archive_token: id, kind: 'archive', person_id: person.id, person_name: person.name,
   faces: [item], reference_face_ids: [], restore_status: 'unknown_person', source_name: 'Bibliothek-alt.sqlite',
@@ -31,6 +36,8 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
   const archiveWrites = [];
   const faceWrites = [];
   const referenceWrites = [];
+  const weakWrites = [];
+  const weakReads = [];
   const scans = [];
   const undoAction = {
     id: 'face-action', action: 'move_to_unnamed', face_count: 1, person_name: null,
@@ -40,6 +47,9 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
   let archived = [];
   let remaining = hint.faces;
   let trusted = [];
+  let weakStatus = 'open';
+  let weakHistoryAvailable = true;
+  const splitAction = { ...undoAction, id: 'weak-split', action: 'split_weak_pair', face_count: 2 };
   let history = { library_id: libraryId, revision: 0, undo: null, redo: null, entries: [] };
 
   try {
@@ -47,23 +57,41 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
       const params = new URL(route.request().url()).searchParams;
       const focus = Number(params.get('face_id'));
       const scanAfter = Number(params.get('scan_after'));
+      const includeWeakPairs = params.get('include_weak_pairs') === 'true';
       scans.push(scanAfter);
-      const items = !scanAfter && remaining.length ? [{ ...hint, faces: remaining }] : [];
-      const backupItems = [...archiveCases, conflictingBackup]
+      weakReads.push(includeWeakPairs);
+      const items = includeWeakPairs ? (weakStatus === 'open' ? [weakPair] : [])
+        : !scanAfter && remaining.length ? [{ ...hint, faces: remaining }] : [];
+      const backupItems = includeWeakPairs ? [] : [...archiveCases, conflictingBackup]
         .filter((item) => !archived.includes(item.id) && (!focus || item.faces[0].face_id === focus));
       return route.fulfill({ json: {
         library_id: libraryId, items, total: items.length, has_more: false, scanned_count: 3,
-        complete: Boolean(focus), comparison_limited: Boolean(scanAfter), next_scan_after: scanAfter || focus ? null : 1000,
-        background_status: { pending: Boolean(focus), checked_faces: 0, suggestions: 0, complete: false },
+        complete: Boolean(focus) || includeWeakPairs, comparison_limited: Boolean(scanAfter),
+        next_scan_after: scanAfter || focus || includeWeakPairs ? null : 1000,
+        background_status: includeWeakPairs ? undefined : { pending: Boolean(focus), checked_faces: 0, suggestions: 0, complete: false },
         person: params.has('person_id') || focus ? person : null,
         face: [first, second, archiveOnly].find((item) => item.face_id === focus) ?? null,
-        history_available: true, history_blocked_reason: null,
+        history_available: !includeWeakPairs || weakHistoryAvailable,
+        history_blocked_reason: includeWeakPairs && !weakHistoryAvailable ? 'Rückgängig ist bei gemeinsamen Ordnern nicht verfügbar.' : null,
         archive: {
           items: backupItems, total: backupItems.length, has_more: false, checked_backups: 2, skipped_conflicts: 1,
           dismissed_count: 0, latest_batch: latestBatch,
           diagnostics: { available_backups: 1, skipped_backups: 0, scan_limited: false, backup_sources: [] },
         },
       } });
+    });
+    await page.route('**/api/assignment-review/weak-pair/split', (route) => {
+      const body = route.request().postDataJSON();
+      weakWrites.push(body);
+      if (weakWrites.length === 1) return route.fulfill({ status: 409, json: { detail: 'Die Zweiergruppe wurde inzwischen geändert.' } });
+      weakStatus = 'split';
+      history = { ...history, undo: splitAction, revision: 3, entries: [splitAction] };
+      return route.fulfill({ json: { updated_count: 2, history_action: splitAction } });
+    });
+    await page.route('**/api/assignment-review/dismiss', (route) => {
+      weakWrites.push(route.request().postDataJSON());
+      weakStatus = 'dismissed';
+      return route.fulfill({ json: { count: 1 } });
     });
     await page.route('**/api/assignment-review/archive/apply', (route) => {
       const body = route.request().postDataJSON();
@@ -99,7 +127,14 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     });
     await page.route('**/api/faces/action-history', (route) => route.fulfill({ json: history }));
     await page.route('**/api/faces/action-history/undo', (route) => {
-      assert.deepEqual(route.request().postDataJSON(), { action_id: undoAction.id, library_id: libraryId, revision: 1 });
+      const body = route.request().postDataJSON();
+      if (body.action_id === splitAction.id) {
+        assert.deepEqual(body, { action_id: splitAction.id, library_id: libraryId, revision: 3 });
+        weakStatus = 'open';
+        history = { ...history, undo: null, redo: splitAction, revision: 4 };
+        return route.fulfill({ json: { action: splitAction, history } });
+      }
+      assert.deepEqual(body, { action_id: undoAction.id, library_id: libraryId, revision: 1 });
       remaining = hint.faces;
       history = { ...history, undo: null, redo: undoAction, revision: 2 };
       return route.fulfill({ json: { action: undoAction, history } });
@@ -109,6 +144,7 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     await page.getByRole('button', { name: 'Auffällige Zuordnungen prüfen', exact: true }).press('Enter');
     await page.waitForURL(`**/${review}`);
     await page.getByRole('heading', { name: 'Zuordnungen prüfen' }).waitFor();
+    assert.equal(await page.getByRole('checkbox', { name: 'Unsichere Zweiergruppen prüfen' }).count(), 0);
     assert.equal(archiveWrites.length + faceWrites.length, 0, 'Opening the review wrote an assignment');
     const archiveTab = page.getByRole('button', { name: /^Frühere Aussortierung\s+3$/ });
     await archiveTab.click();
@@ -224,7 +260,63 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     assert.ok(await limitedNotice.isVisible(), 'Desktop review concealed the limited comparison');
     await page.getByRole('button', { name: 'Vorheriger Prüfbereich' }).click();
     await caseButton.waitFor();
-    console.log('PASS assignment review: profile selection, exact photo, conflicting backup, partial restore, stale move, undo, references and scan continuation');
+
+    assert.equal(weakReads.some(Boolean), false, 'Advisory pairs were requested without opting in');
+    const considerPairs = page.getByRole('checkbox', { name: 'Unsichere Zweiergruppen prüfen', exact: true });
+    const openPair = page.getByRole('button', { name: /^Zweiergruppe mit wenig Vergleichsmaterial/ });
+    assert.equal(await openPair.count(), 0);
+    await considerPairs.check();
+    await openPair.waitFor();
+    assert.ok(weakReads.at(-1));
+    assert.equal(await page.getByRole('button', { name: /^Frühere Aussortierung/ }).count(), 0);
+    await page.setViewportSize({ width: 320, height: 720 });
+    await openPair.press('Enter');
+    const split = page.getByRole('button', { name: 'In zwei Einzelgesichter trennen', exact: true });
+    await split.waitFor();
+    assert.ok(await split.isDisabled());
+    assert.equal(await page.getByRole('button', { name: 'Als Referenz bestätigen' }).count(), 0);
+    assert.equal(await page.getByRole('combobox', { name: 'Person suchen oder neuen Namen eingeben' }).count(), 0);
+    assert.equal(await page.getByText('Gesamtes Personenprofil bearbeiten').count(), 0);
+    await page.getByRole('button', { name: `Originalfoto für ${first.filename} öffnen` }).click();
+    await highlighted.locator(`[data-face-id="${first.face_id}"].hologram-overlay--highlighted .hologram-box`).waitFor();
+    await page.keyboard.press('Escape');
+    await highlighted.waitFor({ state: 'hidden' });
+    await firstCheck.check();
+    assert.ok(await split.isDisabled(), 'One selection enabled a split that affects both faces');
+    await secondCheck.check();
+    assert.ok(await page.locator('.assignment-review__detail').evaluate((detail) =>
+      detail.scrollWidth <= detail.clientWidth + 1), 'The selected pair overflows the narrow review');
+    const cropBoxes = await page.locator('.assignment-review__face-photo').evaluateAll((photos) =>
+      photos.map((photo) => photo.getBoundingClientRect().top));
+    assert.equal(cropBoxes.length, 2);
+    assert.equal(cropBoxes[0], cropBoxes[1], 'The narrow pair view placed the comparison images on separate rows');
+    await screenshot(page, 'assignment-review-weak-pair');
+    await split.click();
+    await page.getByRole('button', { name: 'Zuordnungen neu laden' }).click();
+    await firstCheck.and(page.locator('input:enabled')).waitFor();
+    assert.equal(await firstCheck.isChecked(), false, 'A stale pair preserved the prior action selection');
+    assert.equal(await secondCheck.isChecked(), false, 'A stale pair preserved the second selected face');
+    await firstCheck.check();
+    assert.ok(await split.isDisabled());
+    await secondCheck.check();
+    await split.click();
+    await page.getByText('Gruppe getrennt. Beide Gesichter findest du einzeln unter „Ohne Namen“.', { exact: true }).waitFor();
+    assert.deepEqual(weakWrites[1], { library_id: libraryId, case_id: weakPair.id, face_ids: [first.face_id, second.face_id] });
+    await page.locator('.assignment-review__feedback').getByRole('button', { name: 'Rückgängig', exact: true }).click();
+    await page.getByText('Rückgängig gemacht: 2 Gesichter aus einer unbenannten Gruppe getrennt.', { exact: true }).waitFor();
+    weakHistoryAvailable = false;
+    await page.getByRole('button', { name: 'Erneut prüfen' }).click();
+    await openPair.click();
+    await firstCheck.check();
+    await secondCheck.check();
+    assert.ok(await split.isDisabled(), 'An operation requiring Undo was enabled without history');
+    await page.getByRole('button', { name: 'Gruppe passt', exact: true }).click();
+    await page.getByText('Hinweis ausgeblendet. Die Gesichter bleiben in derselben Gruppe.', { exact: true }).waitFor();
+    assert.deepEqual(weakWrites[2], { library_id: libraryId, case_id: weakPair.id });
+    await considerPairs.uncheck();
+    await caseButton.waitFor();
+    assert.equal(weakReads.at(-1), false);
+    console.log('PASS assignment review: named corrections, archive, partial scan and opt-in weak pair with evidence, stale selection, undo and dismissal');
   } finally {
     await page.close();
   }

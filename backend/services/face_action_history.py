@@ -14,6 +14,7 @@ _ACTIONS = (
     "assign_person", "mark_unknown_person", "mark_not_face", "move_to_unnamed",
     "trust_example", "untrust_example", "reject_person",
     "accept_person_suggestions", "accept_review_suggestions",
+    "split_weak_pair",
 )
 _HISTORY_LIMIT = 50
 _PREVIEW_LIMIT = 10
@@ -225,6 +226,28 @@ def _cluster_identity(state):
     return state["cluster_label"], state["person_id"]
 
 
+def _check_weak_pair_replay(cur, actual, expected, desired, redo):
+    """Confirm the exact two-face partition even if a rebuild changed its IDs."""
+    ids = [row["id"] for row in actual]
+    if len(ids) != 2 or any(row["cluster_id"] is None or row["person_id"] is not None for row in actual):
+        raise FaceActionConflict(_CONFLICT)
+    if (actual[0]["cluster_id"] == actual[1]["cluster_id"]) != (expected[0]["cluster_id"] == expected[1]["cluster_id"]):
+        raise FaceActionConflict(_CONFLICT)
+    clusters = sorted({row["cluster_id"] for row in [*actual, *desired]})
+    outsiders = cur.execute("""
+        SELECT 1 FROM face WHERE cluster_id IN (SELECT value FROM json_each(?))
+          AND id NOT IN (SELECT value FROM json_each(?)) LIMIT 1
+    """, (_json(clusters), _json(ids))).fetchone()
+    previously_separated = cur.execute("""
+        SELECT 1 FROM face_pair_separation WHERE first_face_id = ? AND second_face_id = ?
+    """, ids).fetchone()
+    if outsiders or bool(previously_separated) != (not redo) or any(
+        row["cluster_label"] != snapshot["cluster_label"] for row, snapshot in zip(actual, expected)
+    ):
+        raise FaceActionConflict("Die frühere Gesichtsgruppe wurde inzwischen geändert.")
+    return ids
+
+
 def _restore_states(cur, actual, desired):
     active_clusters = {row["cluster_id"]: _cluster_identity(row) for row in actual if row["cluster_id"] is not None}
     target_clusters = {row["cluster_id"]: row for row in desired if row["cluster_id"] is not None}
@@ -298,8 +321,14 @@ def replay_face_action(action_id, revision, library_id, *, redo=False):
         actual = _selected_states(cur, [row["id"] for row in expected])
         if len(actual) != len(expected) or any(not _same_assignment(row, snapshot) for row, snapshot in zip(actual, expected)):
             raise FaceActionConflict(_CONFLICT)
+        split_pair_ids = _check_weak_pair_replay(cur, actual, expected, desired, redo) if entry["action"] == "split_weak_pair" else None
         with pause_face_action_watch(cur):
             _restore_states(cur, actual, desired)
+            if split_pair_ids is not None:
+                sql = "INSERT INTO face_pair_separation VALUES (?, ?)" if redo else """
+                    DELETE FROM face_pair_separation WHERE first_face_id = ? AND second_face_id = ?
+                """
+                cur.execute(sql, split_pair_ids)
         mark_persons_dirty_for_recluster(cur, {row["person_id"] for row in [*actual, *desired]})
         cur.execute("UPDATE face_action_history SET undone = ? WHERE id = ?", (not redo, action_id))
         cur.execute("UPDATE face_action_state SET revision = revision + 1 WHERE id = 1")

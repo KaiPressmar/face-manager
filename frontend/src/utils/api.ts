@@ -1219,7 +1219,7 @@ export async function dismissReviewSuggestion(item: ReviewSuggestion): Promise<v
 export interface FaceHistoryAction {
   id: string;
   action: "assign_person" | "mark_unknown_person" | "mark_not_face" | "move_to_unnamed"
-    | "trust_example" | "untrust_example" | "reject_person" | "accept_person_suggestions" | "accept_review_suggestions";
+    | "trust_example" | "untrust_example" | "reject_person" | "accept_person_suggestions" | "accept_review_suggestions" | "split_weak_pair";
   face_count: number;
   person_name: string | null;
   created_at: string;
@@ -1288,19 +1288,16 @@ export interface AssignmentReviewFace {
   face_id: number;
   image_id: number;
   cluster_id: number | null;
-  person_id: number;
-  person_name: string;
+  person_id: number | null;
+  person_name: string | null;
   review_status: ClusterFace["review_status"];
   assignment_origin: "unknown" | "manual" | "confirmed" | "automatic";
   filename?: string | null;
   is_trusted?: boolean;
 }
 
-export interface AssignmentReviewCase {
+interface AssignmentReviewEvidence {
   id: string;
-  kind: "archive" | "same_photo" | "similar_name" | "outlier" | "recurrence";
-  person_id: number;
-  person_name: string;
   faces: AssignmentReviewFace[];
   reference_face_ids: number[];
   comparison_face_ids?: number[];
@@ -1313,6 +1310,11 @@ export interface AssignmentReviewCase {
   source_date?: string;
   restore_status?: "unknown_person" | "not_face";
 }
+
+export type AssignmentReviewCase = AssignmentReviewEvidence & (
+  | { kind: "archive" | "same_photo" | "similar_name" | "outlier" | "recurrence"; person_id: number; person_name: string }
+  | { kind: "weak_pair"; person_id: null; person_name: null }
+);
 
 interface AssignmentReviewScope {
   personId?: number;
@@ -1377,12 +1379,13 @@ export function fetchAssignmentReviewStatus(signal?: AbortSignal) {
   return assignmentReviewRequest<AssignmentReviewStatus>("/status", signal);
 }
 
-export function fetchAssignmentReview({ personId, faceId, offset = 0, archiveOffset = 0, scanAfter, signal }:
-  AssignmentReviewScope & { offset?: number; archiveOffset?: number; scanAfter?: number; signal?: AbortSignal } = {}) {
+export function fetchAssignmentReview({ personId, faceId, offset = 0, archiveOffset = 0, scanAfter, includeWeakPairs, signal }:
+  AssignmentReviewScope & { offset?: number; archiveOffset?: number; scanAfter?: number; includeWeakPairs?: boolean; signal?: AbortSignal } = {}) {
   const params = new URLSearchParams({ offset: String(offset), archive_offset: String(archiveOffset) });
   if (personId !== undefined) params.set("person_id", String(personId));
   if (faceId !== undefined) params.set("face_id", String(faceId));
   if (scanAfter !== undefined) params.set("scan_after", String(scanAfter));
+  if (includeWeakPairs) params.set("include_weak_pairs", "true");
   return assignmentReviewRequest<AssignmentReviewSnapshot>(`?${params}`, signal);
 }
 
@@ -1408,8 +1411,14 @@ export function confirmAssignmentReviewReferences(faces: AssignmentReviewFace[],
 export function dismissAssignmentReview(item: AssignmentReviewCase, libraryId: string) {
   return assignmentReviewRequest<{ count: number }>("/dismiss", undefined, {
     library_id: libraryId, case_id: item.id, archive_token: item.archive_token,
-    person_id: item.person_id, face_id: item.archive_token ? item.faces[0]?.face_id : undefined,
+    person_id: item.person_id ?? undefined, face_id: item.archive_token ? item.faces[0]?.face_id : undefined,
   });
+}
+
+export function splitAssignmentReviewWeakPair(caseId: string, faceIds: number[], libraryId: string) {
+  return assignmentReviewRequest<{ updated_count: number; history_action?: FaceHistoryAction | null }>(
+    "/weak-pair/split", undefined, { library_id: libraryId, case_id: caseId, face_ids: faceIds },
+  );
 }
 
 export async function repairAssignmentReviewArchive(tokens: string[], libraryId: string, scope?: AssignmentReviewScope) {
@@ -1433,7 +1442,7 @@ export function applyAssignmentReviewFaces(
   faces: AssignmentReviewFace[], libraryId: string, target?: { id?: number; name: string },
 ) {
   const personId = faces[0]?.person_id;
-  if (personId === undefined || faces.some((face) => face.person_id !== personId)) {
+  if (personId == null || faces.some((face) => face.person_id !== personId)) {
     throw new Error("Wähle Gesichter aus dem Profil einer Person aus.");
   }
   return batchUpdateFaces({

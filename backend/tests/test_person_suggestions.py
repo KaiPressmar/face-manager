@@ -244,6 +244,90 @@ class PersonSuggestionTest(unittest.TestCase):
         self.assertEqual(proposal["face_ids"], faces[1:])
         self.assertEqual(proposal["independent_capture_count"], 3)
 
+    def test_bulk_accept_rejects_distinct_crops_on_exact_photo_copies_atomically(self):
+        person, confirmed = self._group("Anna")
+        _, first = self._group()
+        _, second = self._group()
+        self._faces(confirmed, [(1, 0)] * 2)
+        first_ids = self._faces(first, [(1, 0)] * 3)
+        second_ids = self._faces(second, [(1, 0)] * 3)
+        self._image_metadata(first_ids[0], visual_hash="same-pixels")
+        self._image_metadata(second_ids[0], visual_hash="same-pixels")
+        with closing(schema.get_conn()) as conn, conn:
+            conn.executemany("UPDATE face SET bbox_x = ?, bbox_y = 0, bbox_w = 40, bbox_h = 40 WHERE id = ?",
+                             ((0, first_ids[0]), (100, second_ids[0])))
+        initial = self._membership()
+        first_proposal, second_proposal = self._refresh()
+        first_choice = self._decision(first_proposal, [first_ids[0]])
+        second_choice = self._decision(second_proposal, [second_ids[0]])
+        with self.assertRaisesRegex(storage.StalePersonSuggestionError, "Prüfe die Vorschläge einzeln"):
+            storage.accept_person_suggestion_assignments([first_choice, second_choice], record_history=True)
+        self.assertEqual(self._membership(), initial)
+        self.assertIsNone(history.face_action_history(storage.get_person_suggestion_epoch())["undo"])
+        storage.accept_person_suggestion_assignments([first_choice], record_history=True)
+        self.assertEqual(self._membership()[first_ids[0]][1], person)
+        [remaining] = self._refresh()
+        self.assertEqual(remaining["face_ids"], first_ids[1:])
+
+    def test_exact_duplicate_inherits_negative_or_conflicting_trusted_crop_for_suggestions(self):
+        for evidence in ("negative", "trusted"):
+            with self.subTest(evidence=evidence):
+                person, confirmed = self._group("Anna " + evidence)
+                _, other = self._group("Ben " + evidence)
+                _, inbox = self._group()
+                point = (1, 0) if evidence == "negative" else (-1, 0)
+                self._faces(confirmed, [point] * 2)
+                [known] = self._faces(other, [(0, 1)] if evidence == "negative" else [(0, -1)])
+                proposed = self._faces(inbox, [point] * 4)
+                for face_id in (known, proposed[0]):
+                    self._image_metadata(face_id, visual_hash="copy-" + evidence)
+                with closing(schema.get_conn()) as conn, conn:
+                    conn.execute("UPDATE face SET bbox_x = 0, bbox_y = 0, bbox_w = 40, bbox_h = 40 WHERE id IN (?, ?)",
+                                 (known, proposed[0]))
+                if evidence == "negative":
+                    storage.reject_face_person_assignments([known], person)
+                else:
+                    other_person = self._membership()[known][1]
+                    storage.set_trusted_assignment_examples([known], other_person)
+                suggestion = next(choice for choice in self._refresh() if choice["cluster_id"] == inbox)
+                self.assertEqual(suggestion["face_ids"], proposed[1:])
+
+    def test_accept_rechecks_reference_membership_and_independent_proof_inside_batch(self):
+        _, confirmed = self._group("Anna")
+        _, inbox = self._group()
+        self._faces(confirmed, [(1, 0)] * 2)
+        self._faces(inbox, [(1, 0)] * 3)
+        [suggestion] = self._refresh()
+        before = self._membership()
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE cluster_person_suggestion SET reference_face_ids = '[99999]' WHERE cluster_id = ?",
+                         (inbox,))
+        with self.assertRaises(storage.StalePersonSuggestionError):
+            storage.accept_person_suggestion_assignments([self._decision(suggestion)], record_history=True)
+        self.assertEqual(self._membership(), before)
+
+    def test_automatic_grouping_respects_separations_and_manual_override_is_exact(self):
+        _, inbox = self._group()
+        first, second, third = self._faces(inbox, [(1, 0)] * 3)
+        with closing(schema.get_conn()) as conn, conn:
+            conn.executemany("INSERT INTO face_pair_separation(first_face_id, second_face_id) VALUES (?, ?)",
+                             ((first, second), (second, third)))
+        self.assertEqual(storage.recluster_all_active_faces(), 3)
+        groups = self._membership()
+        self.assertNotEqual(groups[first], groups[second])
+        self.assertNotEqual(groups[second], groups[third])
+
+        manual = storage.create_cluster_from_faces([first, second])
+        self.assertEqual(self._membership()[first], (manual, None))
+        self.assertEqual(self._membership()[second], (manual, None))
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual([tuple(row) for row in conn.execute("SELECT first_face_id, second_face_id FROM face_pair_separation")],
+                             [(second, third)])
+        storage.recluster_all_active_faces()
+        groups = self._membership()
+        self.assertEqual(groups[first], groups[second])
+        self.assertNotEqual(groups[second], groups[third])
+
     def test_multi_person_acceptance_is_one_exact_reversible_operation(self):
         anna, anna_group = self._group("Anna")
         bob, bob_group = self._group("Bob")

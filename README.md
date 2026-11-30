@@ -129,6 +129,10 @@ Die Übersicht zeigt, wenn weitere Prüfbereiche ausstehen oder nur ein Teil des
 
 ![Auffällige Zuordnung mit Vergleichsgesichtern und einem markierten Gesicht zur Korrektur](docs/screenshots/people-assignment-review.webp)
 
+Mit **Unsichere Zweiergruppen prüfen** kannst du unbenannte Gruppen mit wenig Vergleichsmaterial einblenden. Öffne bei Bedarf die Originalfotos. Wenn du die Gruppe trennen möchtest, wähle beide Gesichter aus. Sie bleiben einzeln unter **Ohne Namen**. **Gruppe passt** blendet den Hinweis aus.
+
+![Schmale Prüfungsansicht für eine unbenannte Zweiergruppe mit zwei Gesichtsausschnitten und der Aktion zum Trennen](docs/screenshots/people-weak-pair-review.webp)
+
 Direkt im Foto findest du in den **Bilddetails** neben der Person **Zuordnung prüfen**. Unter **Frühere Aussortierung** kannst du eine ältere Sicherung zum Vergleich hinzufügen. Wenn die Bibliothek den lokalen Änderungsverlauf unterstützt, kannst du bestätigte Gesichtskorrekturen rückgängig machen.
 
 ![Gesichter von Eileen Collins in der Korrekturansicht mit markiertem Gesicht](docs/screenshots/people-corrections.webp)
