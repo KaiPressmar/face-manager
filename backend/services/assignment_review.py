@@ -13,6 +13,7 @@ import unicodedata
 import numpy as np
 
 from ..db.schema import get_conn
+from .face_geometry import face_boxes_overlap
 from .storage import get_clustering_profile
 
 
@@ -130,12 +131,15 @@ class _Face:
         return values
 
 
-def _same_capture(first, second):
+def _same_photo(first, second):
     if first.image_id == second.image_id:
         return True
-    for key in ("content_hash", "visual_hash"):
-        if first.row[key] and first.row[key] == second.row[key]:
-            return True
+    return any(first.row[key] and first.row[key] == second.row[key] for key in ("content_hash", "visual_hash"))
+
+
+def _same_capture(first, second):
+    if _same_photo(first, second):
+        return True
     if first.time is None or second.time is None:
         return False
     if first.time.tzinfo is None or second.time.tzinfo is None:
@@ -210,6 +214,31 @@ def _distinct_boxes(faces):
 
 def _distance(first, second):
     return min(2.0, max(0.0, 1.0 - float(first.vector @ second.vector)))
+
+
+def _trusted_duplicate(face, references, threshold):
+    if face.box is None:
+        return False
+    keys = ("bbox_x", "bbox_y", "bbox_w", "bbox_h")
+    box = tuple(face.row[key] for key in keys)
+    return any(
+        ref.trusted and ref.id != face.id and ref.box is not None and _same_photo(face, ref)
+        and face_boxes_overlap(box, tuple(ref.row[key] for key in keys))
+        and _distance(face, ref) <= threshold
+        for ref in references
+    )
+
+
+def _other_person_in_photo(conn, face, person_id):
+    if face.box is None:
+        return False
+    rows = conn.execute("""
+        SELECT f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h
+        FROM cluster c JOIN face f ON f.cluster_id = c.id JOIN image i ON i.id = f.image_id
+        WHERE c.person_id = ? AND f.review_status = 'active'
+          AND (f.image_id = ? OR i.content_hash = ? OR i.visual_hash = ?)
+    """, (person_id, face.image_id, face.row["content_hash"] or None, face.row["visual_hash"] or None))
+    return any(box is not None and _overlap_smaller(face.box, box) < .20 for box in map(_box, rows))
 
 
 def _independent(faces, *, minimum=3, cohesion=None):
@@ -371,6 +400,8 @@ def _mixed_cluster_pair(face, own, ranked_own, cohesion, outlier):
     if partner is None:
         return None
     first, second = sorted((face, partner), key=lambda member: member.id)
+    if any(_trusted_duplicate(member, own, cohesion) for member in (first, second)):
+        return None
     outside = [ref for ref in own if all(not _same_capture(ref, member) for member in (first, second))]
     if any(_distance(second, ref) < outlier or _distance(first, ref) < outlier for ref in outside):
         return None
@@ -380,7 +411,7 @@ def _mixed_cluster_pair(face, own, ranked_own, cohesion, outlier):
     return _item("outlier", [first, second], cohort, reason="mixed_cluster_pair", profile=(cohesion, outlier))
 
 
-def _embedding_items(conn, query, targets, exclusions, reject_refs):
+def _embedding_items(conn, query, targets, exclusions, rejected, reject_refs):
     eligible = [face for face in targets if not face.trusted and face.id not in exclusions and face.vector is not None]
     if not eligible:
         return [], True
@@ -426,6 +457,8 @@ def _embedding_items(conn, query, targets, exclusions, reject_refs):
 
     for face in sorted(eligible, key=lambda target: (target.person_id, target.id)):
         own, own_complete = ref_pool(face.person_id)
+        if _trusted_duplicate(face, own, cohesion):
+            continue
         ranked_own = _ranked_matches(face, own)
         if not ranked_own:
             continue
@@ -439,9 +472,13 @@ def _embedding_items(conn, query, targets, exclusions, reject_refs):
             if exact_own is None or any(references is None for _, references in exact_others):
                 detected = None
             else:
-                confirmed = _name_match(face, _ranked_matches(face, exact_own), exact_others, threshold, margin)
+                confirmed = None if _trusted_duplicate(face, exact_own, cohesion) else _name_match(
+                    face, _ranked_matches(face, exact_own), exact_others, threshold, margin,
+                )
                 detected = confirmed if confirmed and confirmed[0] == detected[0] else None
-        if detected:
+        # Keep rejected and co-occurring people in the visual comparison. If
+        # they win, withholding the hint is safer than promoting a weaker name.
+        if detected and (face.id, detected[0]) not in rejected and not _other_person_in_photo(conn, face, detected[0]):
             person_id, examples, comparison = detected
             item = _item("similar_name", [face], examples, target=(person_id, names[person_id][0]),
                          comparison=comparison, reason="corroborated_similar_name", profile=(threshold, margin))
@@ -453,7 +490,9 @@ def _embedding_items(conn, query, targets, exclusions, reject_refs):
             if unusual:
                 members, cohort = unusual
                 full_profile = exact_references(face.person_id)
-                if full_profile is not None and (own_complete or all(
+                if full_profile is not None and not any(
+                    _trusted_duplicate(member, full_profile, cohesion) for member in members
+                ) and (own_complete or all(
                     _distance(member, ref) >= outlier
                     for member in members for ref in _cluster_comparisons(members, full_profile)
                 )):
@@ -466,7 +505,7 @@ def _embedding_items(conn, query, targets, exclusions, reject_refs):
         if ranked_own[0][1] < outlier and _pair_partner(face, ranked_own, cohesion, outlier) is None:
             continue
         full_profile = exact_references(face.person_id)
-        if full_profile is None:
+        if full_profile is None or _trusted_duplicate(face, full_profile, cohesion):
             continue
         ranked = ranked_own if own_complete else _ranked_matches(face, full_profile)
         if ranked[0][1] <= cohesion:
@@ -513,7 +552,9 @@ def assignment_review_window(*, person_id=None, face_id=None, scan_after=None, s
         recurrence = [face for face in targets if (face.id, face.person_id) in rejected]
         items = [_item("recurrence", [face], reason="explicit_rejection") for face in recurrence]
         photo_items, photos_complete = _photo_items(conn, query, targets, person_id)
-        embedding_items, names_complete = _embedding_items(conn, query, targets, {face.id for face in recurrence}, _TABLES[1] in tables)
+        embedding_items, names_complete = _embedding_items(
+            conn, query, targets, {face.id for face in recurrence}, rejected, _TABLES[1] in tables,
+        )
         items.extend(photo_items)
         items.extend(embedding_items)
         if items and not include_dismissed and _TABLES[2] in tables:
@@ -537,5 +578,5 @@ def list_assignment_review(*, person_id=None, face_id=None, offset=0, limit=40, 
     return {
         "items": items[offset:offset + limit], "total": len(items), "has_more": offset + limit < len(items),
         "scanned_count": window["scanned_count"], "complete": window["next_scan_after"] is None and not window["limited"],
-        "next_scan_after": window["next_scan_after"],
+        "next_scan_after": window["next_scan_after"], "comparison_limited": window["limited"],
     }

@@ -1338,6 +1338,7 @@ export interface AssignmentReviewSnapshot {
   has_more: boolean;
   scanned_count: number;
   complete: boolean;
+  comparison_limited?: boolean;
   next_scan_after?: number | null;
   background_status?: AssignmentReviewStatus;
   person: { id: number; name: string } | null;

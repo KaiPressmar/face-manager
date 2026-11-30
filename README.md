@@ -125,6 +125,8 @@ Unter **Auffällige Zuordnungen** siehst du mögliche Widersprüche, die Face Ma
 
 Referenzen mit Brille, aus verschiedenen Blickwinkeln oder aus unterschiedlichen Jahren helfen, das Profil bei späteren Prüfungen einzuordnen.
 
+Die Übersicht zeigt, wenn weitere Prüfbereiche ausstehen oder nur ein Teil des Vergleichs möglich war. Im Hinweis öffnet das Porträt das Originalfoto. Über das Auswahlfeld markierst du das Gesicht zur Korrektur. **Rückgängig** steht nach der Änderung direkt bei der Bestätigung.
+
 ![Auffällige Zuordnung mit Vergleichsgesichtern und einem markierten Gesicht zur Korrektur](docs/screenshots/people-assignment-review.webp)
 
 Direkt im Foto findest du in den **Bilddetails** neben der Person **Zuordnung prüfen**. Unter **Frühere Aussortierung** kannst du eine ältere Sicherung zum Vergleich hinzufügen. Wenn die Bibliothek den lokalen Änderungsverlauf unterstützt, kannst du bestätigte Gesichtskorrekturen rückgängig machen.

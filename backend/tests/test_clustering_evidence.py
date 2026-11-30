@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -73,6 +73,74 @@ class ClusteringEvidenceTest(unittest.TestCase):
             vector(0)[None, :], allow_person_matches=False
         )
         self.assertEqual(labels.tolist(), [7])
+
+    def test_inbox_retries_only_saturated_capture_neighborhoods_with_a_bounded_budget(self):
+        rng = np.random.default_rng(43)
+        for copies, expected_label, budgets in (
+            (63, 7, [64]), (64, 7, [64, 66]), (200, 7, [64, 202]), (300, 8, [64, 256]),
+        ):
+            captures = np.array(["burst"] * copies + ["first", "second"])
+            for shuffled in (False, True):
+                burst = np.linspace(-2, 2, copies) if shuffled else [0] * copies
+                values = np.vstack([vector(angle) for angle in burst] + [vector(20), vector(21)])
+                order = rng.permutation(len(values)) if shuffled else np.arange(len(values))
+                with self.subTest(copies=copies, shuffled=shuffled):
+                    model = FaceClustering(dim=2, capacity=len(values) + 1)
+                    model.load_existing(values[order], np.full(len(values), 7), capture_ids=captures[order])
+                    model.index = Mock(wraps=model.index)
+                    labels, _ = model.add_and_assign(vector(0)[None, :], allow_person_matches=False)
+                    self.assertEqual(labels.tolist(), [expected_label])
+                    self.assertEqual([call.kwargs["k"] for call in model.index.knn_query.call_args_list], budgets)
+
+    def test_burst_retry_keeps_ambiguity_and_same_photo_guards(self):
+        values = np.vstack([vector(0)] * 64 + [vector(20)] * 2 + [vector(8)])
+        labels = np.array([7] * 66 + [8])
+        captures = ["burst"] * 64 + ["first", "second", "rival"]
+        model = FaceClustering(dim=2, capacity=len(values) + 1)
+        model.load_existing(values, labels, capture_ids=captures)
+        model.index = Mock(wraps=model.index)
+        result, _ = model.add_and_assign(vector(0)[None, :], allow_person_matches=False)
+        self.assertEqual(result.tolist(), [9])
+        self.assertEqual([call.kwargs["k"] for call in model.index.knn_query.call_args_list], [64, 67])
+
+        photo_ids = [None] * 64 + [33, None]
+        boxes = [None] * 64 + [(0, 0, 20, 20), None]
+        model = FaceClustering(dim=2, capacity=len(values))
+        model.load_existing(values[:66], labels[:66], capture_ids=captures[:66], photo_ids=photo_ids, boxes=boxes)
+        model.index = Mock(wraps=model.index)
+        result, _ = model.add_and_assign(
+            vector(0)[None, :], allow_person_matches=False,
+            photo_ids=[33], boxes=[(50, 50, 20, 20)],
+        )
+        self.assertEqual(result.tolist(), [8])
+        self.assertEqual([call.kwargs["k"] for call in model.index.knn_query.call_args_list], [64])
+
+    def test_capped_burst_search_does_not_choose_an_unopposed_runner_up(self):
+        vectors = [vector(0)] * 251 + [vector(20)] * 4 + [vector(40)] * 2 + [vector(6)]
+        captures = ["burst"] * 255 + ["first", "second", "rival"]
+        model = FaceClustering(dim=2, capacity=len(vectors) + 1)
+        model.load_existing(np.vstack(vectors), np.array([7] * 257 + [8]), capture_ids=captures)
+        model.index = Mock(wraps=model.index)
+        result, _ = model.add_and_assign(vector(0)[None, :], allow_person_matches=False)
+        self.assertEqual(result.tolist(), [9])
+        self.assertEqual([call.kwargs["k"] for call in model.index.knn_query.call_args_list], [64, 256])
+
+    def test_incomplete_burst_index_search_leaves_face_unassigned(self):
+        values = np.vstack([vector(0)] * 64 + [vector(20), vector(21)])
+        model = FaceClustering(dim=2, capacity=len(values) + 1)
+        model.load_existing(values, np.full(len(values), 7), capture_ids=["burst"] * 64 + ["first", "second"])
+        native = model.index
+        model.index = Mock(wraps=native)
+
+        def query(row, *, k):
+            if k > 64:
+                raise RuntimeError("HNSW returned too few neighbors; increase ef")
+            return native.knn_query(row, k=k)
+
+        model.index.knn_query.side_effect = query
+        result, _ = model.add_and_assign(vector(0)[None, :], allow_person_matches=False)
+        self.assertEqual(result.tolist(), [8])
+        self.assertEqual([call.kwargs["k"] for call in model.index.knn_query.call_args_list], [64, 66])
 
     def test_clear_minor_appearance_group_requires_a_supported_core(self):
         values = np.vstack([vector(0)] * 24 + [vector(130)] * 2)

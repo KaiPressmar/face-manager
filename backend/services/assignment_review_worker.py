@@ -9,7 +9,7 @@ from ..db.schema import get_conn
 
 
 logger = logging.getLogger("face_manager.assignment_review")
-_REVISION = 2  # Bump when evidence selection or interpretation changes.
+_REVISION = 3  # Bump when evidence selection or interpretation changes.
 _WINDOW_SIZE = 256
 
 
@@ -148,6 +148,10 @@ def cached_assignment_review(*, person_id=None, offset=0, limit=40):
         status = _status(conn, generation, state)
         if status["pending"]:
             return None, status
+        if person_id is not None and state["limited"]:
+            # A library-wide limit may come from another profile. Let the
+            # foreground scan report coverage for the requested person.
+            return None, status
         sql, parameters = _visible_query(person_id)
         total = conn.execute(f"SELECT COUNT(*) {sql}", parameters).fetchone()[0]
         rows = conn.execute(f"""
@@ -156,5 +160,5 @@ def cached_assignment_review(*, person_id=None, offset=0, limit=40):
         return {
             "items": [json.loads(row[0]) for row in rows], "total": total,
             "has_more": offset + limit < total, "scanned_count": status["checked_faces"],
-            "complete": status["complete"], "next_scan_after": None,
+            "complete": status["complete"], "next_scan_after": None, "comparison_limited": bool(state["limited"]),
         }, status

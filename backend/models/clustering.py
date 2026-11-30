@@ -8,6 +8,10 @@ from ..services.capture_evidence import same_capture
 from ..services.face_geometry import face_boxes_overlap
 
 
+_INBOX_NEIGHBORS = 64
+_BURST_NEIGHBORS = 256
+
+
 def _metadata(values, count, name):
     if values is None:
         return (None,) * count
@@ -832,8 +836,8 @@ class FaceClustering:
         distance_threshold: float,
         photo=None,
         box=None,
-    ) -> int | None:
-        """Match an inbox cluster only when its local and global shape agree."""
+    ) -> tuple[int | None, bool]:
+        """Return a match and whether a burst may have hidden supporting captures."""
         by_cluster: dict[int, list[tuple[int, float]]] = {}
         close_rows: list[int] = []
         for neighbor_id, distance in zip(neighbor_ids, neighbor_distances):
@@ -848,6 +852,7 @@ class FaceClustering:
         close_clusters = [self._internal_to_cluster[row] for row in _independent_rows(close_rows, self._internal_capture, 5)]
 
         candidates: list[tuple[float, int]] = []
+        burst_blocked = False
         for cluster_id, neighbors in by_cluster.items():
             nearest = neighbors[0][1]
             if nearest > distance_threshold or self._photo_conflict(cluster_id, photo, box):
@@ -870,6 +875,8 @@ class FaceClustering:
 
             support = len(_independent_rows((row for row, distance in neighbors if distance <= distance_threshold), self._internal_capture, 2))
             if len(self._cluster_captures[cluster_id]) >= 3:
+                if support == 1 and len(neighbors) >= _INBOX_NEIGHBORS // 2 and neighbor_distances[-1] <= distance_threshold:
+                    burst_blocked = True
                 if support < 2 or not close_clusters:
                     continue
                 local_votes = close_clusters.count(cluster_id)
@@ -879,13 +886,48 @@ class FaceClustering:
             candidates.append((score, cluster_id))
 
         if not candidates:
-            return None
+            return None, burst_blocked
         candidates.sort()
         if len(candidates) > 1:
             required_margin = max(0.01, distance_threshold * 0.03)
             if candidates[1][0] - candidates[0][0] < required_margin:
-                return None
-        return candidates[0][1]
+                return None, False
+        return candidates[0][1], burst_blocked
+
+    def _query_inbox(self, row, distance_threshold, photo, box):
+        count = min(_INBOX_NEIGHBORS, self._inbox_count)
+        initial = self._inbox_neighbors(row, count)
+        if initial is None:
+            return None
+        neighbors, distances = initial
+        match, burst_blocked = self._unassigned_cluster_match(row[0], neighbors[0], distances[0], distance_threshold, photo, box)
+        if not burst_blocked or self._inbox_count <= count:
+            return match
+
+        expanded = self._inbox_neighbors(row, min(_BURST_NEIGHBORS, self._inbox_count))
+        if expanded is None:
+            return None
+        more_neighbors, more_distances = expanded
+        # HNSW approximates candidate retrieval. Returned cosine distances are
+        # exact for those candidates, including on Android. Keep candidates from
+        # both searches and rerank before applying the same ambiguity checks.
+        exact_distances = dict(zip(neighbors[0], distances[0]))
+        exact_distances.update(zip(more_neighbors[0], more_distances[0]))
+        ranked = sorted(exact_distances.items(), key=lambda item: (item[1], item[0]))
+        ids, distances = zip(*ranked)
+        match, burst_blocked = self._unassigned_cluster_match(row[0], ids, distances, distance_threshold, photo, box)
+        return None if burst_blocked and len(ids) < self._inbox_count else match
+
+    def _inbox_neighbors(self, row, count):
+        try:
+            return self.index.knn_query(row, k=count)
+        except Exception as error:
+            # Tied embeddings can leave too few reachable graph vertices for
+            # a fixed-size response. Desktop and JNI report this differently.
+            if ("Cannot return the results in a contiguous 2D array" not in str(error)
+                    and "HNSW returned too few neighbors" not in str(error)):
+                raise
+            return None
 
     def add_and_assign(
         self,
@@ -948,8 +990,7 @@ class FaceClustering:
             if person_match is not None:
                 cid, person_id = person_match
             elif self._inbox_count:
-                neighbors, distances = self.index.knn_query(row, k=min(64, self._inbox_count))
-                cid = self._unassigned_cluster_match(embedding, neighbors[0], distances[0], distance_threshold, photos[i], boxes[i])
+                cid = self._query_inbox(row, distance_threshold, photos[i], boxes[i])
 
             if cid is None:
                 cid = self._next_cluster_id

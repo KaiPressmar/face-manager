@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from backend.db import schema
+from backend.services import assignment_review as review
 from backend.services import assignment_review_worker as worker
 from backend.services.assignment_review_metadata import dismiss_evidence, record_person_rejection
 
@@ -79,3 +80,14 @@ class AssignmentReviewWorkerTest(unittest.TestCase):
         self.assertEqual(worker.assignment_review_status()["checked_faces"], 0)
         self.assertTrue(worker.refresh_assignment_review(lambda: True))
         self.assertEqual(worker.cached_assignment_review()[0]["items"], [])
+
+    def test_library_wide_limit_is_not_attributed_to_an_individual_profile(self):
+        with patch.object(review, "_MAX_PEERS", 1):
+            self.assertTrue(worker.refresh_assignment_review(lambda: True))
+            result, status = worker.cached_assignment_review()
+            self.assertTrue(result["comparison_limited"])
+            self.assertFalse(status["complete"])
+            self.assertIsNone(worker.cached_assignment_review(person_id=2)[0])
+            scoped = review.list_assignment_review(person_id=2)
+            self.assertFalse(scoped["comparison_limited"])
+            self.assertTrue(scoped["complete"])
