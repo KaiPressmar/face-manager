@@ -30,8 +30,6 @@ def _error(reason):
 
 def run_gpu_diagnostic():
     """Check the installed models with a fresh runtime and bounded wait."""
-    if os.environ.get("FACE_MANAGER_PLATFORM") == "android":
-        return _error("diagnostic_unsupported")
     if not _diagnostic_lock.acquire(blocking=False):
         return _error("diagnostic_busy")
     try:

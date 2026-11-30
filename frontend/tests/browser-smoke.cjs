@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const albumLibraryFlow = require('./album-library-flow.cjs');
-const androidDatabaseExportFlow = require('./android-database-export-flow.cjs');
 const archiveAssignmentFlow = require('./archive-assignment-flow.cjs');
 const assignmentReviewFlow = require('./assignment-review-flow.cjs');
 const clusterSafetyFlow = require('./cluster-safety-flow.cjs');
@@ -43,8 +42,6 @@ async function newPage(browser, width, height, errors, { persistentPreferences =
   const page = await browser.newPage({ viewport: { width, height }, ...options });
   page.setDefaultTimeout(12000);
   page.on('pageerror', (error) => errors.push(error.message));
-  // Android 12's system WebView in CI lacks Array.prototype.at.
-  await page.addInitScript(() => Reflect.deleteProperty(Array.prototype, 'at'));
   if (!persistentPreferences) {
     // Each flow starts with fresh presentation preferences unless it exercises
     // installation-wide persistence against the actual test backend.
@@ -226,6 +223,15 @@ async function localRecoveryFlow(browser, errors) {
     assert.equal(await storage.getAttribute('open'), null);
     await storage.getByText('Speicherort der Bibliothek', { exact: true }).press('Enter');
     assert.notEqual(await storage.getAttribute('open'), null);
+    const backupDownload = page.waitForEvent('download');
+    await backupCard.getByRole('button', { name: 'Sicherung erstellen', exact: true }).click();
+    const backup = await backupDownload;
+    assert.equal(backup.suggestedFilename(), 'face-manager-database.sqlite');
+    const backupBytes = fs.readFileSync(await backup.path());
+    assert.equal(backupBytes.subarray(0, 16).toString(), 'SQLite format 3\u0000');
+    await page.route('**/api/database/restore-backup/file', (route) => route.fulfill({
+      contentType: 'application/octet-stream', body: backupBytes,
+    }));
     const fileField = backupCard.locator('input[type="file"]');
     const upload = (body) => fileField.setInputFiles({ name: 'demo.sqlite', mimeType: 'application/octet-stream', buffer: Buffer.from(body) });
     await upload('invalid');
@@ -244,7 +250,11 @@ async function localRecoveryFlow(browser, errors) {
     await backupCard.getByRole('status').filter({
       hasText: 'Die Sicherung wurde wiederhergestellt. Unter Dateinamen findest du 2 offene Umbenennungen zur manuellen Prüfung.',
     }).waitFor();
-    await backupCard.getByRole('button', { name: 'Vorherige Bibliothek herunterladen' }).waitFor();
+    const previousDownload = page.waitForEvent('download');
+    await backupCard.getByRole('button', { name: 'Vorherige Bibliothek herunterladen' }).click();
+    const previous = await previousDownload;
+    assert.equal(previous.suggestedFilename(), 'face-manager-vorherige-bibliothek.sqlite');
+    assert.deepEqual(fs.readFileSync(await previous.path()), backupBytes);
     assert.equal(restores, 1);
 
     await page.evaluate(() => {
@@ -2045,7 +2055,6 @@ async function suggestionRefreshFlow(browser, errors) {
       firstAssignmentFlow,
       collectSourcesFlow,
       localRecoveryFlow,
-      androidDatabaseExport: (browser, errors) => androidDatabaseExportFlow(browser, errors, newPage, webBase),
       mapFlow,
       mapSelectionAndJourneyFlow,
       archiveAssignment: (browser, errors) => archiveAssignmentFlow(browser, errors, newPage, webBase),

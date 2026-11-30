@@ -8,17 +8,14 @@ from backend.app import configure_cors
 
 
 class CorsTest(unittest.IsolatedAsyncioTestCase):
-    async def request(self, *, origin=None, method="GET", allowed_origins="", platform=""):
+    async def request(self, *, origin=None, method="GET", allowed_origins=""):
         application = FastAPI()
 
         @application.get("/api/map/points")
         async def map_points():
             return {"points": []}
 
-        with patch.dict(os.environ, {
-            "FACE_MANAGER_PLATFORM": platform,
-            "FACE_MANAGER_ALLOWED_ORIGINS": allowed_origins,
-        }):
+        with patch.dict(os.environ, {"FACE_MANAGER_ALLOWED_ORIGINS": allowed_origins}):
             configure_cors(application)
 
         headers = [] if origin is None else [(b"origin", origin.encode())]
@@ -67,8 +64,3 @@ class CorsTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(origin=origin):
                 _, headers = await self.request(origin=origin, allowed_origins=configured)
                 self.assertNotIn(b"access-control-allow-origin", headers)
-
-    async def test_android_ignores_configured_cross_origin_access(self):
-        origin = "http://localhost:5173"
-        _, headers = await self.request(origin=origin, allowed_origins=origin, platform="android")
-        self.assertNotIn(b"access-control-allow-origin", headers)

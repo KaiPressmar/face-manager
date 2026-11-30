@@ -1,4 +1,4 @@
-"""Database restore keeps a consistent backup without copying Android file labels."""
+"""Database restore retains a consistent copy of the previous library."""
 
 from contextlib import ExitStack, closing
 from pathlib import Path

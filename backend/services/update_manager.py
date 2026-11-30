@@ -37,7 +37,6 @@ SHA256_PATTERN = re.compile(r"([a-fA-F0-9]{64}) [ *](\S+)")
 CACHE_PACKAGE_PATTERNS = (
     re.compile(r"FaceManager-Setup-(\d+\.\d+\.\d+)\.exe", re.ASCII),
     re.compile(r"FaceManager-Setup-GPU-(\d+\.\d+\.\d+)\.exe", re.ASCII),
-    re.compile(r"FaceManager-Android-(\d+\.\d+\.\d+)\.apk", re.ASCII),
     re.compile(r"face-manager_(\d+\.\d+\.\d+)_amd64\.deb", re.ASCII),
 )
 PARTIAL_SUFFIX = re.compile(r"(?:\.[a-z0-9_]{8})?\.part$")
@@ -78,8 +77,6 @@ def _release_sections(body: str) -> list[dict[str, object]]:
 
 
 def _asset_name(version: str, variant: str) -> str:
-    if variant == "android":
-        return f"FaceManager-Android-{version}.apk"
     if variant == "linux":
         return f"face-manager_{version}_amd64.deb"
     suffix = "-GPU" if variant == "gpu" else ""
@@ -484,8 +481,6 @@ class UpdateManager:
 
     @staticmethod
     def can_install() -> bool:
-        if os.environ.get("FACE_MANAGER_PLATFORM") == "android":
-            return True
         if sys.platform == "win32":
             return bool(getattr(sys, "frozen", False))
         return _ubuntu_terminal() is not None
@@ -530,11 +525,6 @@ class UpdateManager:
             except (OSError, UpdateError) as exc:
                 self._set_download_error(candidate, exc)
                 raise
-            if os.environ.get("FACE_MANAGER_PLATFORM") == "android":
-                from android_runtime import get_bridge
-                if not get_bridge().installApk(str(installer_path)):
-                    raise UpdateError("Der Android-Installer konnte nicht geöffnet werden.")
-                return
             if sys.platform == "win32":
                 subprocess.Popen([str(installer_path), "/CLOSEAPPLICATIONS"])
             else:
@@ -546,11 +536,7 @@ class UpdateManager:
 
     def open_release_page(self, version: str) -> None:
         release = self.get_cached_release(version)
-        if os.environ.get("FACE_MANAGER_PLATFORM") == "android":
-            from android_runtime import get_bridge
-            opened = get_bridge().openExternalUrl(str(release["release_url"]))
-        else:
-            opened = webbrowser.open(str(release["release_url"]), new=2)
+        opened = webbrowser.open(str(release["release_url"]), new=2)
         if not opened:
             raise UpdateError("Die GitHub-Release-Seite konnte nicht geöffnet werden.")
 

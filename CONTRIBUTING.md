@@ -100,6 +100,10 @@ Also test user-visible behavior manually where applicable. Update documentation
 in the same pull request when commands, configuration, UI behavior, or release
 outputs change.
 
+Face Manager targets Windows and Ubuntu PCs and laptops. Validate UI changes in
+a desktop window and a smaller laptop window with a mouse and keyboard. Include
+window resizing and text zoom where the change affects layout or navigation.
+
 The manually triggered **Windows and Ubuntu SMB interoperability proof** drives
 separate Windows UNC and Ubuntu 26.04 CIFS clients against a temporary Windows
 SMB share on one host. To run it directly, use elevated PowerShell on a Windows
