@@ -84,6 +84,17 @@ function skipLabel(reason: string) {
   }
 }
 
+function skippedReasonCounts(items: ReadonlyArray<{ reason: string | null }>) {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    if (item.reason) {
+      const label = skipLabel(item.reason);
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
 function isSelectable(item: ImageRenameCandidate) {
   return !item.validation_error && item.current_filename !== item.proposed_filename && !/[/\\\u0000]/.test(item.proposed_filename);
 }
@@ -370,6 +381,12 @@ const ImageRenamePage: React.FC<{
     }
     return selectedPaths.size;
   }, [excludedPaths.size, selectedPaths.size, selectionMode, total]);
+  const selectionLabel = selectionMode === "all" && total !== null
+    ? selectedCount === total
+      ? `Alle ${countWithLabel(total, "Filtertreffer", "Filtertreffer")} ausgewählt`
+      : `${number.format(selectedCount)} von ${countWithLabel(total, "Filtertreffer", "Filtertreffern")} ausgewählt`
+    : `${countWithLabel(selectedCount, "Datei", "Dateien")} ausgewählt`;
+  const reviewSkippedReasons = useMemo(() => skippedReasonCounts(reviewPreview?.items ?? []), [reviewPreview]);
 
   const isSelected = (path: string) =>
     selectionMode === "all"
@@ -795,11 +812,7 @@ const ImageRenamePage: React.FC<{
     const skipped = result.skipped ?? [];
     const errors = result.errors ?? [];
     const renamed = result.renamed ?? [];
-    const skippedByReason = new Map<string, number>();
-    for (const item of skipped) {
-      const label = skipLabel(item.reason);
-      skippedByReason.set(label, (skippedByReason.get(label) ?? 0) + 1);
-    }
+    const skippedByReason = skippedReasonCounts(skipped);
     if (result.skipped_count > skipped.length) {
       const label = "Übersprungen";
       skippedByReason.set(label, (skippedByReason.get(label) ?? 0) + result.skipped_count - skipped.length);
@@ -958,9 +971,9 @@ const ImageRenamePage: React.FC<{
       <section className="settings-card rename-toolbar" aria-label="Dateiauswahl">
         <div className="rename-toolbar__heading">
           <strong>Dateiauswahl</strong>
-          <span aria-hidden="true">{countWithLabel(selectedCount, "Datei", "Dateien")} ausgewählt</span>
+          <span aria-hidden="true">{selectionLabel}</span>
         </div>
-        <span className="rename-sr-status" role="status">{countWithLabel(selectedCount, "Datei", "Dateien")} ausgewählt</span>
+        <span className="rename-sr-status" role="status">{selectionLabel}</span>
         <div className="rename-toolbar__controls">
           <button type="button" className="secondary-button rename-toolbar__toggle" aria-expanded={bulkActionsOpen}
             aria-controls={bulkActionsId} onClick={() => setBulkActionsOpen((open) => !open)}>
@@ -1108,16 +1121,27 @@ const ImageRenamePage: React.FC<{
               {reviewPreview && (
                 <>
                   <p role="status">
-                    {reviewPreview.ready_count} bereit zum Umbenennen · {reviewPreview.skipped_count} werden übersprungen
+                    {number.format(reviewPreview.ready_count)} bereit zum Umbenennen · {number.format(reviewPreview.skipped_count)} übersprungen
                   </p>
+                  {reviewSkippedReasons.size > 0 && (
+                    <details className="rename-outcome__details">
+                      <summary>Gründe für übersprungene Dateien</summary>
+                      <ul>
+                        {Array.from(reviewSkippedReasons, ([label, count]) => (
+                          <li key={label}>{number.format(count)} · {label}</li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
                   <ul key={reviewPage} className="rename-review__targets" aria-label="Geprüfte Dateinamen" tabIndex={0}>
                     {reviewPreview.items.slice(reviewPage * REVIEW_PAGE_SIZE, (reviewPage + 1) * REVIEW_PAGE_SIZE).map((item) => (
                       <li key={item.path}>
                         <div className="rename-file-names">
-                          <div><small>Aktueller Pfad</small><code>{item.path}</code></div>
+                          <div><small>Aktueller Name</small><strong>{pathBasename(item.path)}</strong></div>
                           <span className="rename-file-names__arrow" aria-hidden="true">→</span>
-                          <div><small>Zielname</small><strong>{item.target_path ? pathBasename(item.target_path) : "Kein Vorschlag"}</strong></div>
+                          <div><small>Neuer Name</small><strong>{item.target_path ? pathBasename(item.target_path) : "Kein Vorschlag"}</strong></div>
                         </div>
+                        <small className="rename-review__path">{item.path}</small>
                         {item.reason && <p className="rename-review__reason">{skipLabel(item.reason)}</p>}
                       </li>
                     ))}
@@ -1137,7 +1161,9 @@ const ImageRenamePage: React.FC<{
                 Abbrechen
               </button>
               <button className="neon-button" type="button" onClick={() => void handleSubmit()} disabled={isSubmitting || !reviewPreview?.ready_count}>
-                {isSubmitting ? "Dateien werden umbenannt…" : "Dateien jetzt umbenennen"}
+                {isSubmitting ? "Dateien werden umbenannt…" : reviewPreview?.ready_count
+                  ? `${countWithLabel(reviewPreview.ready_count, "Datei", "Dateien")} umbenennen`
+                  : "Dateien umbenennen"}
               </button>
             </footer>
           </section>

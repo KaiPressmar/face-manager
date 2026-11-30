@@ -32,6 +32,7 @@ interface ImageGridProps {
   interactionsDisabled: boolean;
   isUpdating: boolean;
   hasMore: boolean;
+  hasUnloadedPhotos: boolean;
   isLoadingMore: boolean;
   faceOverlayMode: FaceOverlayMode;
   gridSize: ImageGridSize;
@@ -255,6 +256,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   interactionsDisabled,
   isUpdating,
   hasMore,
+  hasUnloadedPhotos,
   isLoadingMore,
   faceOverlayMode,
   gridSize,
@@ -570,6 +572,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
         <FullscreenImageGallery
           images={images}
           activeIndex={galleryIndex}
+          hasMorePhotos={hasUnloadedPhotos}
           onNavigateToCluster={onNavigateToCluster}
           onChange={(index) => setGalleryImageId(images[index]?.id ?? null)}
           onClose={closeGallery}

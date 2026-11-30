@@ -890,6 +890,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             resources.get_clusterer.return_value = Mock()
             processor = ImportProcessor(resources)
             db_path = root / "database.sqlite"
+            result = {}
 
             with (
                 patch.object(schema, "DB_PATH", str(db_path)),
@@ -906,15 +907,18 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 schema.init_db()
                 processor.process(
                     str(photo_dir),
-                    lambda changes: None,
+                    result.update,
                     threading.Event(),
                 )
+                self.assertEqual((result["added_images"], result["known_images"]), (3, 0))
                 first_inference_count = model.detect_and_embed.call_count
+                result.clear()
                 processor.process(
                     str(photo_dir),
-                    lambda changes: None,
+                    result.update,
                     threading.Event(),
                 )
+                self.assertEqual((result["added_images"], result["known_images"]), (0, 3))
 
             self.assertEqual(first_inference_count, 3)
             self.assertEqual(model.detect_and_embed.call_count, 3)
@@ -929,6 +933,8 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             duplicate = photo_dir / "duplicate.jpg"
             Image.new("RGB", (32, 32), color=(100, 20, 30)).save(first)
             duplicate.write_bytes(first.read_bytes())
+            (photo_dir / "damaged.jpg").write_bytes(b"not a JPEG")
+            result = {}
 
             model = Mock(compute_mode="gpu")
             model.detect_and_embed.return_value = []
@@ -947,7 +953,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 schema.init_db()
                 ImportProcessor(resources).process(
                     str(photo_dir),
-                    lambda changes: None,
+                    result.update,
                     threading.Event(),
                 )
                 conn = schema.get_conn()
@@ -960,6 +966,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             self.assertEqual(model.detect_and_embed.call_count, 1)
             self.assertEqual(image_count, 1)
             self.assertEqual(location_count, 2)
+            self.assertEqual((result["added_images"], result["known_images"], result["unreadable_images"]), (1, 1, 1))
 
     def test_moved_duplicate_is_registered_without_new_inference(self):
         with tempfile.TemporaryDirectory() as temp_dir:

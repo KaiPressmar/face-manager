@@ -15,6 +15,7 @@ type Gesture =
 
 const corners: Corner[] = ["nw", "ne", "sw", "se"];
 const minimumSpan = 0.001;
+const tapMovementLimit = 10;
 const centered = { x: .36, y: .32, width: .28, height: .36 };
 const arrowSteps: Record<string, Point> = {
   ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 },
@@ -54,14 +55,16 @@ function resizeRectangle(rectangle: NormalizedFaceRectangle, corner: Corner, del
   };
 }
 
+function rectangleBetween(start: Point, end: Point): NormalizedFaceRectangle {
+  return {
+    x: Math.min(start.x, end.x), y: Math.min(start.y, end.y),
+    width: Math.abs(end.x - start.x), height: Math.abs(end.y - start.y),
+  };
+}
+
 function rectangleForGesture(gesture: Gesture, point: Point): NormalizedFaceRectangle {
+  if (gesture.mode === "draw") return rectangleBetween(gesture.start, point);
   const delta = { x: point.x - gesture.start.x, y: point.y - gesture.start.y };
-  if (gesture.mode === "draw") {
-    return {
-      x: Math.min(gesture.start.x, point.x), y: Math.min(gesture.start.y, point.y),
-      width: Math.abs(delta.x), height: Math.abs(delta.y),
-    };
-  }
   return gesture.mode === "move" ? moveRectangle(gesture.original, delta) : resizeRectangle(gesture.original, gesture.mode, delta);
 }
 
@@ -90,6 +93,7 @@ export default function ManualFaceEditor({ source, onClose, onSaved }: {
   const dialogRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
+  const tapPointer = useRef<{ id: number; start: Point; moved: boolean } | null>(null);
   const savingRef = useRef(false);
   const suggestionRequest = useRef<AbortController | null>(null);
   const [photo, setPhoto] = useState<{ url: string; token: string; originalAvailable: boolean }>();
@@ -98,6 +102,9 @@ export default function ManualFaceEditor({ source, onClose, onSaved }: {
   const [photoRetry, setPhotoRetry] = useState(0);
   const [rectangle, setRectangle] = useState<NormalizedFaceRectangle | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [tapMode, setTapMode] = useState(false);
+  const [firstCorner, setFirstCorner] = useState<Point | null>(null);
+  const [cornerError, setCornerError] = useState("");
   const [people, setPeople] = useState<PersonOption[]>([]);
   const [peopleStatus, setPeopleStatus] = useState<"loading" | "ready" | "error">("loading");
   const [peopleRetry, setPeopleRetry] = useState(0);
@@ -108,10 +115,11 @@ export default function ManualFaceEditor({ source, onClose, onSaved }: {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const ready = photo !== undefined && dimensions !== null && !photoError;
-  const canAssign = ready && !dragging && validRectangle(rectangle);
+  const canAssign = ready && !dragging && !tapMode && validRectangle(rectangle);
   const allowSuggestions = source.allowSuggestions !== false && photo?.originalAvailable !== false;
   useModalFocus(dialogRef, onClose, !saving, true, (target) =>
-    target instanceof HTMLElement && target.matches('[role="combobox"][aria-expanded="true"]'));
+    target instanceof HTMLElement && (target.matches('[role="combobox"][aria-expanded="true"]') ||
+      (tapMode && target === canvasRef.current)));
 
   useEffect(() => {
     const request = new AbortController();
@@ -147,7 +155,15 @@ export default function ManualFaceEditor({ source, onClose, onSaved }: {
 
   useEffect(() => () => suggestionRequest.current?.abort(), []);
 
+  const finishTapping = () => {
+    tapPointer.current = null;
+    setTapMode(false);
+    setFirstCorner(null);
+    setCornerError("");
+  };
+
   const place = (candidate: NormalizedFaceRectangle) => {
+    finishTapping();
     setRectangle(candidate);
     setShowSuggestions(false);
     setSaveError("");
@@ -181,9 +197,15 @@ export default function ManualFaceEditor({ source, onClose, onSaved }: {
   };
 
   const startPointer = (event: PointerEvent<HTMLDivElement>) => {
-    if (!ready || saving || gesture.current || event.button !== 0 || (event.target as Element).closest("button")) return;
+    if (!ready || saving || gesture.current || tapPointer.current || !event.isPrimary || event.button !== 0 || (event.target as Element).closest("button")) return;
     event.preventDefault();
     const start = pointOnImage(event.currentTarget, event.clientX, event.clientY);
+    if (tapMode) {
+      tapPointer.current = { id: event.pointerId, start: { x: event.clientX, y: event.clientY }, moved: false };
+      event.currentTarget.focus({ preventScroll: true });
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
     const corner = (event.target as Element).closest<HTMLElement>("[data-corner]")?.dataset.corner as Corner | undefined;
     const inRectangle = (event.target as Element).closest(".manual-face-rectangle");
     gesture.current = rectangle && (corner || inRectangle)
@@ -197,12 +219,31 @@ export default function ManualFaceEditor({ source, onClose, onSaved }: {
   };
 
   const movePointer = (event: PointerEvent<HTMLDivElement>) => {
+    const tap = tapPointer.current;
+    if (tap?.id === event.pointerId) {
+      if (Math.hypot(event.clientX - tap.start.x, event.clientY - tap.start.y) > tapMovementLimit) tap.moved = true;
+      return;
+    }
     const active = gesture.current;
     if (active?.id !== event.pointerId) return;
     setRectangle(rectangleForGesture(active, pointOnImage(event.currentTarget, event.clientX, event.clientY)));
   };
 
   const endPointer = (event: PointerEvent<HTMLDivElement>, commit: boolean) => {
+    const tap = tapPointer.current;
+    if (tap?.id === event.pointerId) {
+      tapPointer.current = null;
+      if (!commit || tap.moved || Math.hypot(event.clientX - tap.start.x, event.clientY - tap.start.y) > tapMovementLimit) return;
+      const point = pointOnImage(event.currentTarget, event.clientX, event.clientY);
+      if (!firstCorner) {
+        setFirstCorner(point);
+        return;
+      }
+      const candidate = rectangleBetween(firstCorner, point);
+      if (validRectangle(candidate)) place(candidate);
+      else setCornerError("Tippe auf eine Ecke diagonal gegenüber dem ersten Punkt.");
+      return;
+    }
     const active = gesture.current;
     if (active?.id !== event.pointerId) return;
     gesture.current = null;
@@ -213,6 +254,12 @@ export default function ManualFaceEditor({ source, onClose, onSaved }: {
 
   const onCanvasKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!ready || saving || dragging || event.target !== event.currentTarget) return;
+    if (event.key === "Escape" && tapMode) {
+      event.preventDefault();
+      finishTapping();
+      return;
+    }
+    if (tapMode) return;
     if (!rectangle && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault();
       place(centered);
@@ -252,10 +299,24 @@ export default function ManualFaceEditor({ source, onClose, onSaved }: {
         <button type="button" onClick={onClose} disabled={saving}>Abbrechen</button>
       </header>
       <div className="manual-face-content">
-        <p id={instructionsId}>
-          Ziehe einen Rahmen um das Gesicht. Ziehe den Rahmen zum Verschieben oder eine Ecke zum Anpassen.
-          Mit den Pfeiltasten verschiebst du den Rahmen. Halte dabei Umschalt, um die Größe zu ändern.
-        </p>
+        <h3>1. Rahmen setzen</h3>
+        <p id={instructionsId}>Ziehe einen Rahmen um das Gesicht oder tippe zwei Ecken an.
+          Mit den Pfeiltasten verschiebst du den Rahmen. Halte dabei Umschalt, um die Größe zu ändern.</p>
+        <div className="manual-face-actions">
+          <button type="button" aria-pressed={tapMode} disabled={!ready || saving || dragging} onClick={() => {
+            if (tapMode) {
+              finishTapping();
+              return;
+            }
+            setTapMode(true);
+            setShowSuggestions(false);
+            setSaveError("");
+            canvasRef.current?.focus({ preventScroll: true });
+          }}>Zwei Ecken antippen</button>
+        </div>
+        {tapMode && <p id={coordinatesId} className="manual-face-coordinates" role="status">{cornerError || (firstCorner
+          ? "Tippe auf die diagonal gegenüberliegende Ecke."
+          : "Tippe auf die erste Ecke des Rahmens.")}</p>}
         {!ready && <p role={photoError ? "alert" : "status"}>{photoError || "Das Foto wird geladen …"}</p>}
         {photoError && <div className="manual-face-actions"><button type="button"
           onClick={() => setPhotoRetry((previous) => previous + 1)}>Foto erneut laden</button></div>}
@@ -264,7 +325,7 @@ export default function ManualFaceEditor({ source, onClose, onSaved }: {
           <div ref={canvasRef} role="group" tabIndex={ready ? 0 : -1} data-initial-focus={ready || undefined}
             aria-label="Foto zum Markieren" aria-describedby={`${instructionsId} ${coordinatesId}`}
             className="manual-face-canvas"
-            style={ready ? { width: `min(100%, ${dimensions.width}px, ${54 * dimensions.width / dimensions.height}vh)` } : undefined}
+            style={ready ? { width: `min(100%, ${dimensions.width}px, ${48 * dimensions.width / dimensions.height}vh)` } : undefined}
             onPointerDown={startPointer} onPointerMove={movePointer}
             onPointerUp={(event) => endPointer(event, true)}
             onPointerCancel={(event) => endPointer(event, false)}
@@ -283,14 +344,16 @@ export default function ManualFaceEditor({ source, onClose, onSaved }: {
                 <span aria-hidden="true">{index + 1}</span>
               </button>
             )}
-            {rectangle && <div className="manual-face-rectangle" style={rectangleStyle(rectangle)} aria-hidden="true">
+            {firstCorner && <span className="manual-face-anchor" aria-hidden="true"
+              style={{ left: `${firstCorner.x * 100}%`, top: `${firstCorner.y * 100}%` }} />}
+            {rectangle && !tapMode && <div className="manual-face-rectangle" style={rectangleStyle(rectangle)} aria-hidden="true">
               {corners.map((corner) => <span key={corner} data-corner={corner} />)}
             </div>}
           </div>
         </div>
-        <p id={coordinatesId} className="manual-face-coordinates">{validRectangle(rectangle)
+        {!tapMode && <p id={coordinatesId} className="manual-face-coordinates">{validRectangle(rectangle)
           ? `Position: ${percent(rectangle.x)} von links, ${percent(rectangle.y)} von oben. Größe: ${percent(rectangle.width)} × ${percent(rectangle.height)}.`
-          : "Mit Enter kannst du einen Rahmen auf dem Foto platzieren."}</p>
+          : "Mit Enter kannst du einen Rahmen auf dem Foto platzieren."}</p>}
         <div className="manual-face-actions">
           <button type="button" disabled={!ready || saving || dragging} onClick={() => place(centered)}>Rahmen platzieren</button>
           {allowSuggestions && <button type="button" disabled={!ready || saving || suggestionsLoading}
@@ -300,6 +363,7 @@ export default function ManualFaceEditor({ source, onClose, onSaved }: {
         </div>
         {showSuggestions && suggestions && !suggestions.length && <p role="status">Keine Vorschläge gefunden. Du kannst den Rahmen selbst ziehen.</p>}
         {suggestionError && <p role="status">{suggestionError} Du kannst den Rahmen selbst ziehen.</p>}
+        <h3>2. Person wählen</h3>
         <PersonAssignment people={people} peopleStatus={peopleStatus} faceCount={canAssign ? 1 : 0}
           busy={saving} wholeGroup={false} onRetry={() => setPeopleRetry((previous) => previous + 1)}
           onAssign={(name) => void assign(name)} />

@@ -64,7 +64,7 @@ async function assertFocusInDialog(page, dialog) {
 }
 
 async function assertTabTrap(page, dialog) {
-  const focusable = dialog.locator('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+  const focusable = dialog.locator(':is(a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])):visible');
   const first = focusable.first();
   const last = focusable.last();
   await first.focus();
@@ -367,7 +367,7 @@ async function mapFlow(browser, errors) {
     await waitForCount(85);
     await page.getByRole('button', { name: 'Zu den Fotos' }).press('Enter');
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'gps-map-results');
-    await page.getByRole('button', { name: 'Auswahl löschen', exact: true }).click();
+    await page.getByRole('button', { name: /^Bereichsfilter entfernen:/ }).click();
 
     const mapRequest = page.waitForRequest((request) => request.url().includes('/api/map/points?') && request.url().includes('from_date=2025'));
     await page.route('**/api/map/points?**', async (route) => {
@@ -380,8 +380,8 @@ async function mapFlow(browser, errors) {
     assert.equal(await markers.count(), 0, 'Markers from the previous filter stayed active during loading');
     await page.getByLabel('Bis', { exact: true }).fill('2024-12-31');
     await page.getByRole('alert').filter({ hasText: 'Enddatum' }).waitFor();
-    assert.equal(await page.getByText('Karte wird aktualisiert …').count(), 0, 'Invalid dates left the map in a loading state');
-    assert.equal(await markers.count(), 0);
+    await markers.first().waitFor();
+    await page.getByText('Karte wird aktualisiert …').waitFor({ state: 'hidden' });
     await page.unroute('**/api/map/points?**');
     await page.getByRole('button', { name: 'Filter zurücksetzen', exact: true }).click();
     await waitForCount(85);
@@ -398,10 +398,10 @@ async function mapFlow(browser, errors) {
     await waitForCount(14);
     await page.getByLabel('Bis', { exact: true }).fill('2024-12-31');
     await page.getByRole('alert').filter({ hasText: 'Enddatum' }).waitFor();
-    assert.equal(await page.locator('.gps-page__photo').count(), 0);
+    await waitForCount(14);
     await page.getByRole('button', { name: 'Filter zurücksetzen', exact: true }).click();
     await waitForCount(29);
-    await page.getByRole('button', { name: 'Ganze Karte zeigen', exact: true }).click();
+    await page.getByLabel('Kartenausschnitt', { exact: true }).selectOption('Welt');
     await waitForCount(85);
 
     await page.getByRole('button', { name: 'Bereich wählen', exact: true }).click();
@@ -412,7 +412,7 @@ async function mapFlow(browser, errors) {
     await page.mouse.move(box.x + box.width * 215 / 360, box.y + box.height * 55 / 180, { steps: 8 });
     await page.mouse.up();
     await waitForCount(29);
-    await page.getByRole('button', { name: 'Auswahl löschen', exact: true }).click();
+    await page.getByRole('button', { name: /^Bereichsfilter entfernen:/ }).click();
     await waitForCount(85);
 
     await markers.first().waitFor();
@@ -478,8 +478,8 @@ async function mapFlow(browser, errors) {
 
     const resetMapFilters = page.getByRole('button', { name: 'Filter zurücksetzen', exact: true });
     if (await resetMapFilters.count()) await resetMapFilters.click();
-    const showWorld = page.getByRole('button', { name: 'Ganze Karte zeigen', exact: true });
-    if (await showWorld.count()) await showWorld.click();
+    const viewportRegion = page.getByLabel('Kartenausschnitt', { exact: true });
+    await viewportRegion.selectOption('Welt');
     await waitForCount(85);
     await page.route('**/api/map/points?**', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Testfehler Karte"}' }));
     await page.getByLabel('Kartenausschnitt', { exact: true }).selectOption('Europa');
@@ -490,7 +490,7 @@ async function mapFlow(browser, errors) {
     await waitForCount(29);
     await page.getByRole('alert').waitFor({ state: 'hidden' });
 
-    await showWorld.click();
+    await viewportRegion.selectOption('Welt');
     await waitForCount(85);
     await page.route('**/api/map/images?**', (route) => {
       if (!new URL(route.request().url()).searchParams.has('before_id')) return route.continue();
@@ -583,7 +583,7 @@ async function existingFlow(browser, errors) {
     await page.getByRole('button', { name: /Benennungsschema ändern/ }).click();
     await page.waitForURL('**/einstellungen/dateinamen');
     await page.getByRole('navigation', { name: 'Hauptnavigation' }).getByRole('button', { name: 'Personen' }).click();
-    await page.getByRole('button', { name: 'Prüfen', exact: true }).click();
+    await page.getByRole('button', { name: 'Gesichter prüfen', exact: true }).click();
     await page.getByRole('button', { name: /^Ohne Namen / }).click();
     await page.getByRole('button', { name: /^Personen korrigieren/ }).click();
     const cards = page.locator('.page-pane--active button.cluster-person-browser__cluster-card');
@@ -688,8 +688,8 @@ async function onlineMapDetailsFlow(browser, errors) {
     await page.goto(`${webBase}/#/weltkarte`);
     const maps = page.getByRole('group', { name: 'Weltkarte mit Fotostandorten' });
     const online = page.getByRole('checkbox', { name: 'Kartendetails online', exact: true });
-    assert.equal(await online.isChecked(), false);
     await page.getByText('Kartendarstellung', { exact: true }).click();
+    assert.equal(await online.isChecked(), false);
     const style = page.getByLabel('Kartenstil', { exact: true });
     await style.selectOption('landscape');
     await online.check();
@@ -1271,7 +1271,7 @@ async function liveWorkflowFlow(browser, errors) {
     const confirmRename = page.getByRole('dialog', { name: 'Dateinamen prüfen' });
     await confirmRename.getByText('foto-26 Anna.jpg', { exact: true }).waitFor();
     await confirmRename.getByText('Zielname bereits belegt', { exact: true }).waitFor();
-    await confirmRename.getByRole('button', { name: 'Dateien jetzt umbenennen' }).click();
+    await confirmRename.getByRole('button', { name: /^\d+ (Datei|Dateien) umbenennen$/ }).click();
     await pagination.getByText('Seite 1 von 1').waitFor();
     assert.equal(await page.locator('.rename-row').count(), 25);
 
@@ -1705,7 +1705,7 @@ async function selectReviewFaces(dialog, proposal, selection) {
     await checkbox.and(dialog.locator('input:enabled')).waitFor();
     await checkbox.setChecked(selection.includes(number));
   }
-  await dialog.getByText(`${selection.length} von ${proposal.face_ids.length} ausgewählt`, { exact: true }).waitFor();
+  await dialog.getByText(`${proposal.face_ids.length} von ${proposal.face_ids.length} geladen · ${selection.length} ausgewählt`, { exact: true }).waitFor();
 }
 
 async function denseJourneyReview(browser, errors) {
@@ -1829,7 +1829,7 @@ async function denseJourneyReview(browser, errors) {
     await page.getByRole('searchbox', { name: 'Fotoorte suchen' }).fill('Berlin');
     await page.getByRole('button', { name: 'Berlin als Heimatort wählen' }).click();
     await page.getByText('Reisen entdecken', { exact: true }).click();
-    const discovery = page.locator('details').filter({ has: page.getByText('Reisen entdecken', { exact: true }) });
+    const discovery = page.locator('.gps-map-trips');
     await discovery.getByRole('button', { name: /5 Stopps/ }).click();
     await page.getByText('5 Stopps · 25 Fotos', { exact: true }).waitFor();
     await discovery.getByLabel('Anreise einbeziehen').check();
@@ -1839,10 +1839,11 @@ async function denseJourneyReview(browser, errors) {
     await discovery.getByLabel('Rückreise einbeziehen').uncheck();
     await discovery.getByLabel('Anreise einbeziehen').uncheck();
     await page.getByText('5 Stopps · 25 Fotos', { exact: true }).waitFor();
-    await discovery.getByRole('button', { name: 'Als Reisealbum speichern' }).click();
-    await page.getByLabel('Albumname', { exact: true }).fill('Wien zu Fuß');
-    await page.getByRole('button', { name: 'Album erstellen', exact: true }).click();
-    await page.getByLabel('Album', { exact: true }).selectOption({ label: 'Wien zu Fuß' });
+    await discovery.getByRole('button', { name: 'Reisealbum erstellen' }).click();
+    const travelPicker = page.getByRole('dialog', { name: 'Reisealbum erstellen' });
+    await travelPicker.getByLabel('Albumname', { exact: true }).fill('Wien zu Fuß');
+    await travelPicker.getByRole('button', { name: 'Reisealbum erstellen', exact: true }).click();
+    await page.getByRole('button', { name: 'Reisealbum öffnen', exact: true }).click();
     await page.getByText('5 Stopps · 25 Fotos', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Fotobuchbild gestalten' }).click();
     await album.getByLabel('Titel', { exact: true }).fill('Wiener Spaziergang');
@@ -1850,7 +1851,7 @@ async function denseJourneyReview(browser, errors) {
     await album.getByText('Entwurf im Album gespeichert.', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await album.waitFor({ state: 'hidden' });
-    await page.getByRole('button', { name: 'Fotobuchbild gestalten' }).click();
+    await page.getByRole('button', { name: 'Fotobuchentwurf öffnen' }).click();
     assert.equal(await album.getByLabel('Titel', { exact: true }).inputValue(), 'Wiener Spaziergang');
     console.log('PASS dense journey fixture: 9 trips, inferred photo, city and transport hints, separate transfers, journey album and draft reload');
   } finally {
@@ -1913,7 +1914,40 @@ async function freshInstallFlow(browser, errors) {
     await page.waitForFunction(() => !document.querySelector('[aria-labelledby="whats-new-title"]'));
     assert.equal(await page.getByRole('dialog', { name: /Neu in Face Manager/ }).count(), 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
-    console.log('PASS first start at 320px: opens the library and dismisses release notes');
+    await page.unroute('**/api/changelog/current');
+    await page.route('**/api/changelog/current', (route) => route.fulfill({
+      json: { seen: false, fresh_install: false, versions: [
+        { version: '0.17.1', date: null, sections: [{ title: 'Verbessert', items: ['Fotos einfacher finden.'] }] },
+      ] },
+    }));
+    await page.reload();
+    const news = page.getByRole('button', { name: 'Was ist neu?' });
+    await news.waitFor();
+    assert.equal(await page.getByRole('dialog', { name: /Neu in Face Manager/ }).count(), 0);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+    await news.click();
+    const release = page.getByRole('dialog', { name: /Neu in Face Manager/ });
+    await release.waitFor();
+    const dismissed = page.waitForResponse((response) => response.url().endsWith('/api/changelog/current/acknowledge') && response.ok());
+    await release.getByRole('button', { name: 'Gesamtes Änderungsprotokoll anzeigen' }).click();
+    await dismissed;
+    const changelog = page.getByRole('dialog', { name: 'Änderungsprotokoll' });
+    await changelog.waitFor();
+    await page.keyboard.press('Escape');
+    await changelog.waitFor({ state: 'hidden' });
+    await page.locator('#app-workspace:focus').waitFor();
+    await news.waitFor({ state: 'hidden' });
+    const activity = page.getByRole('button', { name: /^Aktivitäten(?: \(\d+ Aufgaben?\))?$/ });
+    await activity.click();
+    await page.getByRole('button', { name: /^Hardwarestatus:/ }).click();
+    const hardware = page.getByRole('region', { name: 'Hardwarestatus' });
+    await hardware.waitFor();
+    await page.keyboard.press('Escape');
+    await hardware.waitFor({ state: 'hidden' });
+    assert.equal(await activity.getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Escape');
+    assert.equal(await activity.getAttribute('aria-expanded'), 'false');
+    console.log('PASS startup at 320px: non-blocking release notes, activity diagnostics and nested Escape');
   } finally {
     await page.close();
   }

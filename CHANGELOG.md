@@ -11,13 +11,19 @@ Requests, nicht in diese Versionshinweise.
 
 - Zoome die Fotokarte mit zwei Fingern und speichere Fotobuchbilder und ZIP-Dateien unter Android am gewählten Speicherort.
 - Unter „Bilder → Ordner verwalten“ kannst du gespeicherte Ordner jederzeit prüfen und festlegen, ob neue Fotos automatisch importiert werden.
+- In „Bilder“ kannst du Fotos nach Aufnahmezeitraum filtern.
+- Auf dem Touchscreen kannst du ein Gesicht markieren, indem du zwei Ecken antippst.
 
 ### Verbessert
 
-- In den Aktivitäten siehst du übersprungene Fotos und Ordner mit Grund und kannst betroffene Pfade erneut prüfen.
+- In den Aktivitäten siehst du neue, bereits vorhandene und nicht lesbare Fotos getrennt. Von dort kannst du betroffene Pfade erneut prüfen oder zu neuen Gesichtern wechseln.
 - Große Fotolisten behalten die Auswahl und Scrollposition bei Aktualisierungen und beim Zurückkehren aus anderen Bereichen.
 - Wechsle direkt zwischen Hell, Dunkel und System und öffne Einstellungsbereiche auch in schmalen Fenstern schnell.
-- Prüfe fehlende Originale, bevor du Bibliothekseinträge entfernst. Die Dateinamenansicht zeigt deine Auswahl direkt neben der Vorschau.
+- Prüfe fehlende Originale, bevor du Bibliothekseinträge entfernst. Bei der Umbenennung siehst du beide Namen und die genaue Zahl der Dateien, die geändert werden.
+- Fotos, Filter und Auswahl sind in der Bibliothek übersichtlicher angeordnet. Die Galerie bündelt Dateiaktionen unter „Bilddetails“.
+- Die Karte zeigt, ob du Fotos im sichtbaren Ausschnitt oder aus einer festen Auswahl betrachtest. Erste Ortstreffer erscheinen schon während der Suche.
+- Öffne den Fotobuchentwurf direkt aus dem Reisealbum. In kleinen Fenstern erreichst du die Exportaktionen bei der Vorschau und kannst beim Schließen den Entwurf speichern.
+- Unter „Daten und Wartung“ findest du Sicherung, gemeinsame Ordner und Diagnose schneller. Versionshinweise lassen sich nach einem Update bei Bedarf öffnen.
 - Große Fotobibliotheken öffnen sich schneller und lange Fotolisten scrollen flüssiger.
 - Verschobene Fotos lassen sich mit ihren bisherigen Zuordnungen wiederfinden. Beim Wechsel eines ganzen Ordners siehst du vorab, welche Fotos Face Manager sicher zuordnen kann.
 
@@ -28,6 +34,7 @@ Requests, nicht in diese Versionshinweise.
 - Nach einer Wiederherstellung zeigt Face Manager die Aktivitäten und Gesichtsgruppen der gewählten Sicherung. Offene Importe kannst du bewusst fortsetzen.
 - Unterbrochene Umbenennungen lassen sich beim erneuten Start prüfen und wiederherstellen. Bestätigte Importabbrüche bleiben nach einem Neustart wirksam.
 - Wenn Gesichtsgruppen vorübergehend nicht geladen werden können, zeigt die Prüfung einen Fehler und bietet einen erneuten Versuch.
+- Beim Abwählen des letzten Gesichts bleibt die Auswahl leer. Nachgeladene Vorschlagsbilder werden nicht ungefragt mit ausgewählt.
 - Eine Android-Sicherung zeigt den Speicherfortschritt und bestätigt den Export erst nach erfolgreichem Schreiben.
 - Du kannst leere Alben erstellen. Beim Abbrechen kehrst du in der Albenliste an dieselbe Stelle zurück.
 - Die Ergebnisse der Ortssuche bleiben sichtbar, während neue Fotos eingelesen werden.

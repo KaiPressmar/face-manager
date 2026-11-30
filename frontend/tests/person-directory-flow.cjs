@@ -138,6 +138,21 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
 
     await forward.press('Enter');
     await page.waitForURL(`**/${profileHash}`);
+    await action(workspace, 'Person verwalten').click();
+    const management = page.getByRole('dialog', { name: 'Person verwalten' });
+    await action(management, 'Zusammenführen').click();
+    const mergeTarget = management.getByRole('combobox', { name: 'Zielperson suchen' });
+    await mergeTarget.fill('Ben');
+    await management.getByRole('option', { name: 'Ben Beispiel' }).waitFor();
+    await mergeTarget.press('Escape');
+    assert.ok(await management.isVisible(), 'Escape closed the person dialog before closing the picker');
+    await mergeTarget.press('ArrowDown');
+    await mergeTarget.press('Enter');
+    await action(management, 'Zusammenführung prüfen').click();
+    await page.getByRole('dialog', { name: 'Personen zusammenführen' })
+      .getByText(/Alle zugeordneten Gesichter wechseln zu „Ben Beispiel“/).waitFor();
+    await page.keyboard.press('Escape');
+    await management.waitFor({ state: 'hidden' });
     await page.setViewportSize({ width: 320, height: 568 });
     await page.reload();
     await profileName.waitFor();

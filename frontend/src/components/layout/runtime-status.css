@@ -1,9 +1,6 @@
-.runtime-status {
-  position: relative;
-}
-
 .runtime-status > .compute-mode-badge {
   display: inline-flex;
+  min-height: 44px;
   cursor: pointer;
   list-style: none;
 }
@@ -17,23 +14,16 @@
   font-family: inherit;
 }
 
-.runtime-status__badge-copy strong { color: var(--text); font-size: .6875rem; }
-.runtime-status__badge-copy small { color: var(--text-faint); font-size: .625rem; }
+.runtime-status__badge-copy strong { color: var(--text); font-size: .875rem; }
+.runtime-status__badge-copy small { color: var(--text-faint); font-size: .75rem; }
 
 .runtime-status__panel {
-  position: absolute;
-  z-index: 12;
-  inset-block-start: calc(100% + 8px);
-  inset-inline-end: 0;
-  width: min(19rem, calc(100vw - 4.5rem));
-  max-height: min(24rem, calc(100dvh - 5rem));
-  overflow: auto;
+  margin-top: 8px;
   padding: 13px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface-1);
   color: var(--text);
-  box-shadow: 0 12px 30px rgb(0 0 0 / 22%);
   text-align: start;
 }
 
@@ -60,21 +50,4 @@
 .runtime-status__timings dd {
   margin: 0;
   white-space: nowrap;
-}
-
-@media (max-width: 540px) {
-  .runtime-status__badge-copy small {
-    overflow: hidden;
-    max-width: 4.25rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .runtime-status__panel {
-    position: fixed;
-    inset-inline: 12px;
-    inset-block-start: var(--runtime-panel-top, 80px);
-    width: auto;
-    max-height: min(24rem, calc(100dvh - var(--runtime-panel-top, 80px) - 12px));
-  }
 }

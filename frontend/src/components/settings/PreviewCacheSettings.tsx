@@ -60,7 +60,7 @@ const PreviewCacheSettings: React.FC<{ settings: AppSettings }> = ({ settings })
 
   return (
     <section className="settings-card settings-preview-cache" aria-labelledby="preview-cache-heading">
-      <h2 id="preview-cache-heading" className="settings-card__title">Vorschau-Cache</h2>
+      <h4 id="preview-cache-heading" className="settings-card__title">Vorschau-Cache</h4>
       <p className="settings-card__copy">
         Face Manager speichert Foto- und Gesichtsvorschauen lokal. Die Einstellung betrifft nur diese
         Vorschauen. Originalbilder und die Bibliothek bleiben erhalten.
@@ -129,6 +129,7 @@ const PreviewCacheSettings: React.FC<{ settings: AppSettings }> = ({ settings })
         <div className="settings-actions">
           <button type="submit" className="neon-card" disabled={!canSave || saving}>Cache-Einstellung speichern</button>
         </div>
+        {canSave && !saving && !feedback && <p className="settings-card__copy">Die gewählte Größe gilt nach dem Speichern.</p>}
         {saving && <p className="settings-feedback" role="status">Cache-Einstellung wird gespeichert …</p>}
         {feedback && (
           <p className={feedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"} role={feedback.error ? "alert" : "status"}>

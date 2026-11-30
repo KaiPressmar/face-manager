@@ -385,3 +385,8 @@
   margin: 0;
   font-size: 1.2rem;
 }
+.cluster-archive-explanation {
+  margin: 0 0 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+}

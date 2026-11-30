@@ -331,23 +331,22 @@ const ClusterList: React.FC<ClusterListProps> = ({
         </div>
       </section>
 
-      {mode === "archive" && <section className="cluster-nav-overview cluster-nav-overview--archive">
-        {groupedReviewEntries.map((group) => (
-          <button
-            key={group.group_key}
-            type="button"
-            className={`cluster-nav-overview__item${openSectionKey === group.group_key ? " cluster-nav-overview__item--active" : ""}`}
-            aria-pressed={openSectionKey === group.group_key}
-            onClick={() => {
-              setOpenSectionKey(group.group_key);
-              onSelectReviewGroup(group.group_key);
-            }}
-        >
-          <span>{group.sectionLabel}</span>
-          <strong>{group.cluster_count}</strong>
-        </button>
-      ))}
-      </section>}
+      {mode === "archive" && <>
+        <p className="cluster-archive-explanation">„Unbekannte Personen“ enthält bewusst aussortierte Gesichter. „Keine Gesichter“ enthält Fehlerkennungen.</p>
+        <section className="cluster-nav-overview cluster-nav-overview--archive">
+          {groupedReviewEntries.map((group) => (
+            <button key={group.group_key} type="button" aria-pressed={openSectionKey === group.group_key}
+              className={`cluster-nav-overview__item${openSectionKey === group.group_key ? " cluster-nav-overview__item--active" : ""}`}
+              onClick={() => {
+                setOpenSectionKey(group.group_key);
+                onSelectReviewGroup(group.group_key);
+              }}>
+              <span>{group.sectionLabel}</span>
+              <strong>{group.cluster_count}</strong>
+            </button>
+          ))}
+        </section>
+      </>}
 
       {mode === "people" && (
         <section className="cluster-nav-section cluster-nav-section--detail">

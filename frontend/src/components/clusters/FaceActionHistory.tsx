@@ -16,11 +16,13 @@ export function describeFaceAction(action: FaceHistoryAction): string {
     : `${count} als „Kein Gesicht“ aussortiert`;
 }
 
-export default function FaceActionHistory({ active, busy, compact = false, revision, onBusy, onChanged }: {
+export default function FaceActionHistory({ active, busy, compact = false, revision, recentActionId, recentActionDescription, onBusy, onChanged }: {
   active: boolean;
   busy: boolean;
   compact?: boolean;
   revision: number;
+  recentActionId?: string;
+  recentActionDescription?: string;
   onBusy: (busy: boolean) => void;
   onChanged: () => Promise<void>;
 }) {
@@ -36,6 +38,7 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
   const replaying = useRef(false);
   const undoButton = useRef<HTMLButtonElement>(null);
   const redoButton = useRef<HTMLButtonElement>(null);
+  const historyButton = useRef<HTMLButtonElement>(null);
   const reload = useCallback(async () => {
     const request = new AbortController();
     requestRef.current?.abort();
@@ -88,7 +91,7 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
       setFeedback({ message: `${mode === "undo" ? "Rückgängig gemacht" : "Wiederholt"}: ${describeFaceAction(result.action)}.` });
       if (hadFocus) window.requestAnimationFrame(() => {
         if (!document.activeElement || document.activeElement === triggeredBy || document.activeElement === document.body) {
-          (mode === "undo" ? redoButton.current : undoButton.current)?.focus({ preventScroll: true });
+          ((mode === "undo" ? redoButton.current : undoButton.current) ?? historyButton.current)?.focus({ preventScroll: true });
         }
       });
     } catch (error) {
@@ -101,16 +104,21 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
   };
 
   if (!history && !loadError && !feedback) return null;
+  const recentUndo = history?.undo && history.undo.id === recentActionId ? history.undo : null;
+  const renderUndo = (described: boolean) => <button ref={undoButton} type="button" className="secondary-button"
+    disabled={busy || !history?.undo} aria-describedby={described ? recentActionDescription : undefined}
+    title={history?.undo ? describeFaceAction(history.undo) : undefined}
+    onClick={() => void replay("undo")}>Rückgängig</button>;
   const controls = (history?.undo || history?.redo) && <>
-    <button ref={undoButton} type="button" className="secondary-button" disabled={busy || !history.undo}
-      title={history.undo ? describeFaceAction(history.undo) : undefined} onClick={() => void replay("undo")}>Rückgängig</button>
+    {renderUndo(!open && Boolean(recentUndo))}
     <button ref={redoButton} type="button" className="secondary-button" disabled={busy || !history.redo}
       title={history.redo ? describeFaceAction(history.redo) : undefined} onClick={() => void replay("redo")}>Wiederholen</button>
   </>;
   return <section className="face-action-history" aria-label="Änderungsverlauf">
     <div className="face-action-history__tools">
+      {compact && !open && recentUndo && renderUndo(true)}
       {!compact && controls}
-      {history && <button type="button" className="secondary-button face-action-history__open" onClick={() => setOpen(true)}>
+      {history && <button ref={historyButton} type="button" className="secondary-button face-action-history__open" onClick={() => setOpen(true)}>
         Änderungsverlauf
       </button>}
     </div>

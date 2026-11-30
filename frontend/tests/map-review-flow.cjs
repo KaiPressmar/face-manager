@@ -50,7 +50,7 @@ async function checkLocations(page) {
   await placeSearch.fill('Marseille');
   const years = page.getByRole('group', { name: 'Aufnahmejahre in Marseille' });
   const yearChip = (year) => years.getByRole('button', { name: `Marseille im Jahr ${year} anzeigen` });
-  await yearChip(2021).waitFor();
+  await yearChip(2021).and(page.locator(':enabled')).waitFor();
   assert.deepEqual(await years.getByRole('button').allTextContents().then((labels) => labels.map((label) => label.slice(0, 4))),
     ['2026', '2025', '2023', '2021']);
   assert.ok(offsets.some((offset) => offset > 0), 'The search stopped at the first result page');
@@ -90,7 +90,7 @@ async function checkLocations(page) {
   await page.getByRole('button', { name: 'Filterbereich zeigen', exact: true }).click();
   await results.getByRole('button', { name: 'Verlauf dieser Auswahl', exact: true }).click();
   await page.getByText(/Stopps · 31 Fotos/).waitFor();
-  await results.getByRole('button', { name: 'Als Reisealbum speichern', exact: true }).waitFor();
+  await results.getByRole('button', { name: 'Reisealbum erstellen', exact: true }).waitFor();
   await page.getByRole('navigation', { name: 'Ansichtsverlauf' }).getByRole('button', { name: 'Zurück', exact: true }).click();
   await results.getByText('31 Fotos', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Filter zurücksetzen' }).click();
@@ -185,8 +185,8 @@ async function checkPhotobook(page) {
   await preview.waitFor();
   const cropped = await dialog.getByRole('status').filter({ hasText: /Stopps? im Kartenausschnitt/ }).textContent();
   assert.ok(Number(cropped.match(/^\d+/)[0]) < 37, 'The custom frame did not crop the route');
-  await dialog.getByRole('button', { name: 'Ausschnitt zurücksetzen', exact: true }).click();
-  await dialog.getByText('37 Stopps im Kartenausschnitt', { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Ganze Auswahl einrahmen', exact: true }).click();
+  await dialog.getByText('37 von 37 Stopps im Kartenausschnitt', { exact: true }).waitFor();
   await screenshot(page, 'fotobuch-randlos');
   const bleedDownload = page.waitForEvent('download');
   await dialog.getByRole('button', { name: 'PNG speichern', exact: true }).click();

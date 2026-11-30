@@ -31,11 +31,11 @@ const steps: HelpStep[] = [
     topic: "people",
     title: "Gesichtern Namen geben",
     actions: [
-      <>Öffne <strong>Personen</strong> und wähle <strong>Prüfen</strong>. Unter <strong>Vorschläge</strong> kannst du Gesichter mit bestätigten Fotos vergleichen.</>,
-      <>Für eine freie Zuordnung wähle <strong>Ohne Namen</strong> und öffne eine Gruppe. Wenn du mehrere Personen in der Gruppe siehst, markiere zuerst die passenden Gesichter.</>,
-      <>Tippe einen Namen in <strong>Person suchen oder neu anlegen…</strong>. Wähle den passenden Namen und bestätige mit <strong>zuweisen</strong> oder <strong>anlegen und zuweisen</strong>.</>,
+      <>Öffne <strong>Personen</strong> und wähle <strong>Gesichter prüfen</strong>. Unter <strong>Vorschläge</strong> kannst du Gesichter mit bestätigten Fotos vergleichen.</>,
+      <>Wähle unter <strong>Ohne Namen</strong> eine Gruppe. Markiere die passenden Gesichter oder wähle die ganze Gruppe ausdrücklich aus.</>,
+      <>Tippe einen Namen in <strong>Person suchen oder neu anlegen…</strong>. Prüfe die angezeigte Anzahl der ausgewählten Gesichter und bestätige die Zuordnung.</>,
     ],
-    note: <>Fehlt ein Gesicht? Öffne das Foto und wähle <strong>Gesicht markieren</strong>. Öffne im Verzeichnis ein Personenprofil, um den Namen zu bearbeiten oder Zuordnungen zu korrigieren. Mit <strong>Rückgängig</strong> nimmst du unterstützte Änderungen an der lokalen Bibliothek zurück.</>,
+    note: <>Fehlt ein Gesicht? Öffne das Foto und wähle <strong>Gesicht markieren</strong>. Ziehe einen Rahmen oder wähle <strong>Zwei Ecken antippen</strong>. Mit <strong>Rückgängig</strong> nimmst du unterstützte Änderungen an der lokalen Bibliothek zurück.</>,
     destination: "review",
     actionLabel: "Personen öffnen",
   },
@@ -44,7 +44,7 @@ const steps: HelpStep[] = [
     title: "Fotos auf der Karte finden",
     actions: [
       <>Öffne <strong>Karte</strong> und wähle <strong>Standorte</strong>. Wähle einen Punkt auf der Karte, um die Fotos dort zu sehen.</>,
-      <>Wähle unter <strong>Zeitraum</strong> ein Aufnahmejahr oder gib eigene Daten ein. Unter <strong>Orte aus meinen Fotos</strong> kannst du direkt ein Ziel und ein Aufnahmejahr wählen.</>,
+      <>Wähle unter <strong>Zeitraum</strong> ein Aufnahmejahr oder gib eigene Daten ein. Über <strong>Ort suchen</strong> kannst du direkt ein Ziel und ein Aufnahmejahr wählen.</>,
       <>Wähle <strong>Bereich wählen</strong> und ziehe ein Rechteck auf der Karte. Mit <strong>Sichtbaren Bereich wählen</strong> übernimmst du stattdessen den gesamten sichtbaren Ausschnitt.</>,
     ],
     note: <>Mit <strong>Fotoorte auf Karte zeigen</strong> wechselst du in kleinen Fenstern direkt zur Karte. Zoome auf dem Touchscreen mit zwei Fingern. <strong>Kartendetails online</strong> zeigt Straßen und feinere Kartenbilder. Kartenübersicht und Fotobuch-Export funktionieren offline.</>,
@@ -57,7 +57,7 @@ const steps: HelpStep[] = [
     actions: [
       <>Wähle in <strong>Karte</strong> deine Fotos und öffne <strong>Verlauf dieser Auswahl</strong>. Im Kartenmodus <strong>Verlauf</strong> kannst du den Zeitraum auch direkt eingrenzen.</>,
       <>Öffne <strong>Reisen entdecken</strong> und wähle einen Vorschlag. Unter <strong>Reisetag</strong> kannst du einen Tag auswählen. Eine Markierung mit × auf der Karte öffnet mehrere Stopps zur Auswahl.</>,
-      <>Wenn die Auswahl passt, wähle <strong>Als Reisealbum speichern</strong> und gib dem Album einen Namen.</>,
+      <>Wenn die Auswahl passt, wähle <strong>Reisealbum erstellen</strong> und gib dem Album einen Namen.</>,
     ],
     note: <>Über <strong>Album</strong> in <strong>Bilder</strong> oder <strong>Karte</strong> findest du das Reisealbum wieder.</>,
     destination: "map",
@@ -81,7 +81,7 @@ const steps: HelpStep[] = [
     actions: [
       <>Öffne <strong>Dateinamen</strong>. Vergleiche <strong>Aktueller Name</strong> und <strong>Vorgeschlagener Name</strong>.</>,
       <>Markiere die gewünschten Dateien. Mit <strong>Umbenennung prüfen</strong> siehst du die ausgewählten Dateien und ihre endgültigen Namen.</>,
-      <>Wenn alles passt, wähle <strong>Dateien jetzt umbenennen</strong>. Mit <strong>Abbrechen</strong> schließt du die Prüfung.</>,
+      <>Wenn alles passt, wähle die Schaltfläche mit der Anzahl der Dateien, etwa <strong>8 Dateien umbenennen</strong>. Mit <strong>Abbrechen</strong> schließt du die Prüfung.</>,
     ],
     destination: "renaming",
     actionLabel: "Dateinamen öffnen",
@@ -104,7 +104,7 @@ const steps: HelpStep[] = [
     actions: [
       <>Öffne oben <strong>Aktivitäten</strong>. Unter <strong>Aktuell</strong> siehst du laufende und wartende Aufgaben.</>,
       <>Unter <strong>Zuletzt beendet</strong> siehst du, wie ein Import ausgegangen ist. Wähle bei Hinweisen <strong>Betroffene Pfade ansehen</strong>. Wenn alle Pfade erfasst wurden, kannst du sie mit <strong>Ausgelassene Pfade erneut prüfen</strong> einreihen.</>,
-      <>Öffne oben <strong>Hardware</strong>. Dort steht zum Beispiel <strong>CPU</strong> für den Prozessor oder <strong>GPU</strong> für die Grafikkarte. Dort kannst du auch <strong>Hardware prüfen</strong> wählen.</>,
+      <>Unter <strong>Aktivitäten → Hardware</strong> siehst du, ob die Gesichtserkennung den Prozessor oder die Grafikkarte verwendet. Dort findest du auch <strong>Hardware prüfen</strong>.</>,
     ],
     note: <>Unter <strong>Hilfe</strong> findest du diese Schritte jederzeit.</>,
     destination: "activities",

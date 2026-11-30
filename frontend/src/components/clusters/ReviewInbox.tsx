@@ -29,7 +29,6 @@ type FaceStatus = "loaded" | "error";
 type FaceLoads = Partial<Record<number, FaceStatus>>;
 type OpenFace = (id: number, opener: HTMLButtonElement) => void;
 const EMPTY_LOADS: FaceLoads = {};
-const EMPTY_EXCLUSIONS: ReadonlySet<number> = new Set();
 
 const personKey = (item: PersonSuggestion) => item.cluster_id + ":" + item.proposal_token;
 const archiveKey = (item: ReviewSuggestion) =>
@@ -51,13 +50,14 @@ interface FaceSelectionProps {
   excluded: ReadonlySet<number>;
   blocked: boolean;
   eager?: boolean;
+  attempts?: Readonly<Record<number, number>>;
   onLoad: (id: number, status: FaceStatus) => void;
   onToggle?: (id: number) => void;
   onOpenFace?: OpenFace;
 }
 
 const FaceSelection: React.FC<FaceSelectionProps> = ({
-  ids, loads, excluded, blocked, eager, onLoad, onToggle, onOpenFace,
+  ids, loads, excluded, blocked, eager, attempts, onLoad, onToggle, onOpenFace,
 }) => (
   <div className="review-person-faces">
     {ids.map((id, index) => {
@@ -65,7 +65,7 @@ const FaceSelection: React.FC<FaceSelectionProps> = ({
         <span className="review-person-face__unavailable">Vorschau nicht verfügbar</span>
       ) : (
         <img
-          src={faceCropUrl(id)}
+          src={faceCropUrl(id) + (attempts?.[id] ? `&retry=${attempts[id]}` : "")}
           alt={"Gesicht " + (index + 1)}
           loading={eager ? "eager" : "lazy"}
           onLoad={(event) => onLoad(id, event.currentTarget.naturalWidth > 0 ? "loaded" : "error")}
@@ -163,17 +163,21 @@ const ProposalDetail: React.FC<DetailProps> = ({
   proposal, current, blocked, conflicting, onClose, onRefresh, onOpenCluster, onOpenFace,
   onAccept, onAcceptReview, onDismiss,
 }) => {
-  const titleRef = useRef<HTMLHeadingElement>(null);
-  const [visibleCount, setVisibleCount] = useState(FACE_BATCH_SIZE);
-  const [loads, setLoads] = useState<FaceLoads>({});
-  const [excluded, setExcluded] = useState<ReadonlySet<number>>(EMPTY_EXCLUSIONS);
-  const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
   const person = proposal.kind === "person" ? proposal.item : undefined;
   const archive = proposal.kind === "archive" ? proposal.item : undefined;
   const allIds = person?.face_ids ?? archive?.preview_face_ids ?? [];
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const candidatesHeadingRef = useRef<HTMLHeadingElement>(null);
+  const [visibleCount, setVisibleCount] = useState(FACE_BATCH_SIZE);
+  const [loads, setLoads] = useState<FaceLoads>({});
+  const [excluded, setExcluded] = useState<ReadonlySet<number>>(() => new Set(allIds.slice(FACE_BATCH_SIZE)));
+  const [attempts, setAttempts] = useState<Record<number, number>>({});
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
   const ids = allIds.slice(0, visibleCount);
   const selected = selectedFaces(ids, loads, excluded);
+  const loaded = ids.filter((id) => loads[id] === "loaded").length;
+  const unavailable = ids.filter((id) => loads[id] === "error");
   const waiting = ids.some((id) => !loads[id]);
   const completeArchive = !!archive && archive.face_count > 0 && archive.face_count === allIds.length;
   const stale = !current || itemKey(current) !== itemKey(proposal);
@@ -182,6 +186,21 @@ const ProposalDetail: React.FC<DetailProps> = ({
   const canFile = !disabled && completeArchive && allIds.every((id) => loads[id] === "loaded");
 
   useLayoutEffect(() => titleRef.current?.focus({ preventScroll: true }), []);
+
+  const retryPreviews = () => {
+    candidatesHeadingRef.current?.focus({ preventScroll: true });
+    setExcluded((previous) => new Set([...previous, ...unavailable]));
+    setLoads((previous) => {
+      const next = { ...previous };
+      unavailable.forEach((id) => delete next[id]);
+      return next;
+    });
+    setAttempts((previous) => {
+      const next = { ...previous };
+      unavailable.forEach((id) => { next[id] = (next[id] ?? 0) + 1; });
+      return next;
+    });
+  };
 
   const save = async (action: () => Promise<boolean>) => {
     if (disabled) return;
@@ -232,7 +251,7 @@ const ProposalDetail: React.FC<DetailProps> = ({
           <ComparisonFaces ids={person.reference_face_ids} busy={disabled} onOpenFace={onOpenFace} />
         )}
         <div>
-          <h3>{person ? "Gesichter zum Prüfen" : "Gesichter in der Gruppe"}</h3>
+          <h3 ref={candidatesHeadingRef} tabIndex={-1}>{person ? "Gesichter zum Prüfen" : "Gesichter in der Gruppe"}</h3>
           {person && <p className="review-person-detail__hint">Foto öffnet das Original. Das Häkchen wählt das Gesicht aus.</p>}
           {archive && !completeArchive && <p className="review-person-detail__hint">Öffne die Gesichtsgruppe, um alle Gesichter zu prüfen.</p>}
           <FaceSelection
@@ -241,6 +260,7 @@ const ProposalDetail: React.FC<DetailProps> = ({
             excluded={excluded}
             blocked={disabled}
             eager
+            attempts={attempts}
             onLoad={(id, status) => setLoads((currentLoads) =>
               currentLoads[id] === status ? currentLoads : { ...currentLoads, [id]: status })}
             onToggle={person ? (id) => setExcluded((before) => {
@@ -251,10 +271,17 @@ const ProposalDetail: React.FC<DetailProps> = ({
             }) : undefined}
             onOpenFace={onOpenFace}
           />
-          {visibleCount < allIds.length && (
-            <button type="button" className="secondary-button" disabled={saving}
-              onClick={() => setVisibleCount((count) => count + FACE_BATCH_SIZE)}>Weitere Gesichter anzeigen</button>
-          )}
+          <div className="review-person-detail__selection-tools">
+            {person && selected.length > 0 && <button type="button" className="secondary-button" disabled={disabled}
+              onClick={() => {
+                candidatesHeadingRef.current?.focus({ preventScroll: true });
+                setExcluded(new Set(allIds));
+              }}>Auswahl aufheben</button>}
+            {unavailable.length > 0 && <button type="button" className="secondary-button" disabled={disabled}
+              onClick={retryPreviews}>Fehlende Vorschauen erneut laden</button>}
+            {visibleCount < allIds.length && <button type="button" className="secondary-button" disabled={disabled}
+              onClick={() => setVisibleCount((count) => count + FACE_BATCH_SIZE)}>Weitere Gesichter anzeigen</button>}
+          </div>
         </div>
       </div>
       <footer className="review-person-detail__actions">
@@ -262,9 +289,11 @@ const ProposalDetail: React.FC<DetailProps> = ({
           <>
             <button type="button" className="primary-button" disabled={!canAssign}
               onClick={() => void save(() => onAccept(personDecision(person, selected, "detail")))}>
-              {selected.length > 0 ? `${facesLabel(selected.length)} zuordnen` : "Gesichter zuordnen"}
+              {selected.length === 1 ? "1 ausgewähltes Gesicht zuordnen" : selected.length > 1
+                ? `${selected.length} ausgewählte Gesichter zuordnen` : "Gesichter zuordnen"}
             </button>
-            <p role="status">{selected.length} von {allIds.length} ausgewählt</p>
+            <p role="status">{loaded} von {allIds.length} geladen · {selected.length} ausgewählt
+              {unavailable.length > 0 && ` · ${unavailable.length} nicht verfügbar`}</p>
           </>
         )}
         {archive && completeArchive && !conflicting && (

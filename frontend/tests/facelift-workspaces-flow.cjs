@@ -136,7 +136,7 @@ async function checkPeopleHistory(page, webBase) {
   const owner = page.getByRole('combobox', { name: 'Person suchen oder neuen Namen eingeben' });
   await owner.fill('Facelift Arbeitsprobe');
   const actionWritten = page.waitForResponse('**/api/faces/batch');
-  await page.getByRole('button', { name: '„Facelift Arbeitsprobe“ anlegen und zuweisen', exact: true }).click();
+  await page.getByRole('button', { name: '„Facelift Arbeitsprobe“ anlegen und 1 Gesicht zuordnen', exact: true }).click();
   const saved = await actionWritten;
   assert.equal(saved.status(), 200, await saved.text());
   const assignment = (await saved.json()).history_action;
@@ -156,7 +156,7 @@ async function checkPeopleHistory(page, webBase) {
   await page.getByText('1 Gesicht markiert', { exact: true }).waitFor();
   await page.getByText('Aussortieren oder lösen', { exact: true }).click();
   const archiveWritten = page.waitForResponse('**/api/faces/batch');
-  await page.getByRole('button', { name: 'Als unbekannt aussortieren', exact: true }).click();
+  await page.getByRole('button', { name: 'Als unbekannt aussortieren (1 Gesicht)', exact: true }).click();
   const archived = await archiveWritten;
   assert.equal(archived.status(), 200, await archived.text());
   assert.equal((await archived.json()).history_action.action, 'mark_unknown_person');

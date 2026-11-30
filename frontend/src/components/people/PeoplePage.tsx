@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FaceImage, fetchImageDetail, fetchImages, fetchImportQueue, ImagePage, type ImportQueueState } from "../../utils/api";
 import { pathBasename } from "../../utils/pathDisplay";
 import type { GeoPhotoSelection } from "../../utils/geoPhotoSelection";
@@ -84,7 +84,40 @@ interface PeoplePageProps {
   onOpenPeople: () => void;
   geoSelection?: GeoPhotoSelection;
   onChangeGeoSelection: (selection?: GeoPhotoSelection) => void;
-  onOpenAlbumMap?: (id: string) => void;
+  onOpenAlbumMap?: (id: string, openDraft?: boolean) => void;
+}
+
+function PhotoDateFilter({ from, to, onApply }: {
+  from?: string;
+  to?: string;
+  onApply: (from?: string, to?: string) => void;
+}) {
+  const details = useRef<HTMLDetailsElement>(null);
+  const [rangeError, setRangeError] = useState(false);
+  const errorId = useId();
+  return (
+    <details ref={details} className="filter-bar__view library-date-filter">
+      <summary className="filter-bar__control">Zeitraum</summary>
+      <form key={`${from ?? ""}/${to ?? ""}`} className="library-date-filter__form" onChange={() => setRangeError(false)} onSubmit={(event) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        const start = String(data.get("from") ?? "");
+        const end = String(data.get("to") ?? "");
+        if (start && end && start > end) {
+          setRangeError(true);
+          return;
+        }
+        onApply(start || undefined, end || undefined);
+        details.current?.querySelector("summary")?.focus();
+        if (details.current) details.current.open = false;
+      }}>
+        <label>Aufgenommen ab <input type="date" name="from" defaultValue={from} aria-invalid={rangeError || undefined} aria-describedby={rangeError ? errorId : undefined} /></label>
+        <label>Aufgenommen bis <input type="date" name="to" defaultValue={to} aria-invalid={rangeError || undefined} aria-describedby={rangeError ? errorId : undefined} /></label>
+        <button type="submit" className="secondary-button">Zeitraum anwenden</button>
+        {rangeError && <p role="alert" id={errorId}>Das Enddatum muss am oder nach dem Startdatum liegen.</p>}
+      </form>
+    </details>
+  );
 }
 
 const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, onOpenPeople, geoSelection, onChangeGeoSelection, onOpenAlbumMap }) => {
@@ -813,6 +846,47 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
     setAlbumStatus(undefined);
     setShowAlbumLibrary(true);
   };
+  const startDate = geoSelection?.from_date;
+  const endDate = geoSelection?.to_date;
+  const displayDate = (value: string) => new Date(`${value}T12:00:00`).toLocaleDateString("de-DE", { dateStyle: "medium" });
+  let dateRange = "";
+  if (startDate && endDate) {
+    dateRange = startDate === endDate ? displayDate(startDate) : `${displayDate(startDate)} – ${displayDate(endDate)}`;
+  } else if (startDate) {
+    dateRange = `Ab ${displayDate(startDate)}`;
+  } else if (endDate) {
+    dateRange = `Bis ${displayDate(endDate)}`;
+  }
+  const setDateRange = (from?: string, to?: string) => {
+    if (startDate === from && endDate === to) return;
+    checkpoint();
+    onChangeGeoSelection({ ...geoSelection, from_date: from, to_date: to });
+  };
+  const activeFilterChips = (albumId || geoSelection?.bounds || startDate || endDate ||
+    geoSelection?.image_ids || selectedFolders.length > 0) ? <>
+      {albumId && <button type="button" aria-label="Albumfilter entfernen" onClick={() => setAlbumFilter()}>
+        {activeAlbum?.name ?? "Album"} <b aria-hidden="true">×</b>
+      </button>}
+      {activeAlbum && onOpenAlbumMap && albumId && <button type="button" className="library-active-filters__action"
+        onClick={() => onOpenAlbumMap(albumId)}>Auf Karte zeigen</button>}
+      {geoSelection?.bounds && <button type="button" aria-label="Kartenausschnitt entfernen"
+        onClick={() => onChangeGeoSelection({ ...geoSelection, bounds: undefined })}>
+        Kartenausschnitt <b aria-hidden="true">×</b>
+      </button>}
+      {(startDate || endDate) && <button type="button" aria-label="Aufnahmezeitraum entfernen"
+        onClick={() => setDateRange()}>
+        {dateRange} <b aria-hidden="true">×</b>
+      </button>}
+      {geoSelection?.image_ids && <button type="button" aria-label="Reisestopp entfernen"
+        onClick={() => onChangeGeoSelection({ ...geoSelection, image_ids: undefined })}>
+        Reisestopp <b aria-hidden="true">×</b>
+      </button>}
+      {selectedFolders.map((folder) => <button key={folder} type="button" title={folder}
+        aria-label={`Ordnerfilter entfernen: ${pathBasename(folder)}`}
+        onClick={() => setSelectedFolders((current) => current.filter((entry) => entry !== folder))}>
+        {pathBasename(folder)} <b aria-hidden="true">×</b>
+      </button>)}
+    </> : undefined;
   const selectedCount = selectedAlbumImages?.size ?? 0;
   const toggleAlbumPhoto = useCallback((id: number) => {
     setSelectedAlbumImages((current) => {
@@ -855,6 +929,10 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
       albums={albums} loading={albumsLoading} error={albumsError} reload={reloadAlbums} activeAlbumId={albumId}
       onClose={() => setShowAlbumLibrary(false)} onSelect={(album) => setAlbumFilter(album, true)}
       onCreate={() => setAlbumPickerIds([])}
+      onOpenDraft={onOpenAlbumMap ? (album) => {
+        setShowAlbumLibrary(false);
+        onOpenAlbumMap(album.id, true);
+      } : undefined}
       onDeleted={(id) => { if (albumId === id) setAlbumFilter(); }}
     />}
     {albumPickerIds !== null && <AlbumPickerDialog imageIds={albumPickerIds}
@@ -926,6 +1004,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
         faceStatuses={faceStatuses}
         onFaceStatusesChange={setFaceStatuses}
         onResetFilters={hasActiveFilters ? resetFilters : undefined}
+        photoTools={<PhotoDateFilter from={startDate} to={endDate} onApply={setDateRange} />}
+        activeFilters={activeFilterChips}
         actions={<>
           <button type="button" className={`filter-bar__control${albumId ? " filter-bar__control--active" : ""}`}
             onClick={openAlbumLibrary}>Alben</button>
@@ -992,46 +1072,12 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
         </select>
       </LibraryFilterBar>
 
-      {albumId && <div className="active-folder-filters" aria-label="Albumfilter">
-        <span>Album</span>
-        <button type="button" aria-label="Albumfilter entfernen" onClick={() => setAlbumFilter()}>
-          {activeAlbum?.name ?? "Album"} <b aria-hidden="true">×</b>
-        </button>
-        {activeAlbum && onOpenAlbumMap && <button type="button" onClick={() => onOpenAlbumMap(albumId)}>Auf Karte zeigen</button>}
-      </div>}
-
-      {geoSelection && (geoSelection.bounds || geoSelection.from_date || geoSelection.to_date || geoSelection.image_ids) && (
-        <div className="active-folder-filters" aria-label="Auswahl aus der Fotokarte">
-          <span>Auswahl aus der Fotokarte</span>
-          {geoSelection.bounds && (
-            <button type="button" aria-label="Kartenausschnitt entfernen"
-              onClick={() => onChangeGeoSelection({ ...geoSelection, bounds: undefined })}>
-              Kartenausschnitt <b aria-hidden="true">×</b>
-            </button>
-          )}
-          {(geoSelection.from_date || geoSelection.to_date) && (
-            <button type="button" aria-label="Aufnahmezeitraum entfernen"
-              onClick={() => onChangeGeoSelection({ ...geoSelection, from_date: undefined, to_date: undefined })}>
-              {[geoSelection.from_date, geoSelection.to_date]
-                .map((date) => date ? new Date(`${date}T12:00:00`).toLocaleDateString("de-DE") : "offen")
-                .join(" – ")} <b aria-hidden="true">×</b>
-            </button>
-          )}
-          {geoSelection.image_ids && (
-            <button type="button" aria-label="Reisestopp entfernen"
-              onClick={() => onChangeGeoSelection({ ...geoSelection, image_ids: undefined })}>
-              Reisestopp <b aria-hidden="true">×</b>
-            </button>
-          )}
-        </div>
-      )}
-
       {selectedAlbumImages && <div className="photo-selection-toolbar" role="group" aria-label="Fotoauswahl für Alben">
         <span role="status">{selectedCount.toLocaleString("de-DE")} ausgewählt</span>
-        <button type="button" className="secondary-button" disabled={albumPending || staleResults || isLoading || loadError}
-          onClick={() => setSelectedAlbumImages(new Set(images.map((image) => image.id)))}>Geladene Fotos auswählen</button>
         <button type="button" className="neon-button" disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
           onClick={() => setAlbumPickerIds([...selectedAlbumImages])}>Zum Album hinzufügen</button>
+        <button type="button" className="secondary-button" disabled={albumPending || staleResults || isLoading || loadError}
+          onClick={() => setSelectedAlbumImages(new Set(images.map((image) => image.id)))}>Geladene Fotos auswählen</button>
         {albumId && <>
           {selectedCount === 1 && <button type="button" className="secondary-button" disabled={albumPending || staleResults || isLoading || loadError}
             onClick={() => void updateActiveAlbum("cover")}>Als Titelbild festlegen</button>}
@@ -1040,29 +1086,6 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
         </>}
       </div>}
       {albumStatus && <p className="image-grid-status" role={albumStatus.error ? "alert" : "status"}>{albumStatus.text}</p>}
-
-      {selectedFolders.length > 0 && (
-        <div className="active-folder-filters">
-          <span>Ausgewählte Ordner</span>
-          {selectedFolders.map((folder) => (
-            <button
-              key={folder}
-              title={folder}
-              onClick={() =>
-                setSelectedFolders((current) =>
-                  current.filter((path) => path !== folder),
-                )
-              }
-            >
-              {pathBasename(folder)}
-              <b>×</b>
-            </button>
-          ))}
-          <button className="clear-folder-filters" onClick={() => setSelectedFolders([])}>
-            Ordnerfilter entfernen
-          </button>
-        </div>
-      )}
 
       {loadError && (
         <div className="image-grid-status" role="alert">
@@ -1099,6 +1122,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
         interactionsDisabled={staleResults || isLoading || loadError}
         isUpdating={isLoading}
         hasMore={hasMore && !staleResults && !loadMoreError && !loadError}
+        hasUnloadedPhotos={totalImages > images.length}
         isLoadingMore={isLoadingMore}
         faceOverlayMode={faceOverlayMode}
         gridSize={imageGridSize}

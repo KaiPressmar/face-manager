@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { faceCropUrl, imageThumbnailUrl, type FaceImage } from "../../utils/api";
 import { subscribeToTopic } from "../../utils/events";
 import { countWithLabel } from "../../utils/germanFormatting";
+import { navigationHash } from "../../utils/navigation";
 import { pathBasename } from "../../utils/pathDisplay";
 import {
   fetchPersonDirectory, fetchPersonPhotos, fetchPersonProfile, type PersonDirectoryEntry,
@@ -250,8 +251,8 @@ export default function PersonDirectory({
 
   const review = (
     <button type="button" className="secondary-button person-directory__review" onClick={onReview}
-      aria-label={reviewCount ? `Prüfen, ${countWithLabel(reviewCount, "offener Vorgang", "offene Vorgänge")}` : undefined}>
-      Prüfen{Boolean(reviewCount) && <span aria-hidden="true">{reviewCount?.toLocaleString("de-DE")}</span>}
+      aria-label={reviewCount ? `Gesichter prüfen, ${countWithLabel(reviewCount, "offener Vorgang", "offene Vorgänge")}` : undefined}>
+      Gesichter prüfen{Boolean(reviewCount) && <span aria-hidden="true">{reviewCount?.toLocaleString("de-DE")}</span>}
     </button>
   );
 
@@ -307,7 +308,10 @@ export default function PersonDirectory({
                 ))}
               </ul>
             ) : people.page && query === search.trim() && !people.loading ? (
-              <p>{query ? `Keine Personen für „${query}“ gefunden.` : "Es sind noch keine Personen benannt."}</p>
+              query ? <p>Keine Personen für „{query}“ gefunden.</p> : <div className="person-directory__empty">
+                <p>Es sind noch keine Personen benannt. Wähle eine Gesichtsgruppe aus und gib passenden Gesichtern einen Namen.</p>
+                <a className="secondary-button" href={navigationHash({ page: "review", reviewView: "open" })}>Unbenannte Gesichter ansehen</a>
+              </div>
             ) : null}
             <PageControls loading={people.loading} error={people.error} hasMore={people.page?.has_more}
               loadMore={people.loadMore} itemLabel="Personen" />

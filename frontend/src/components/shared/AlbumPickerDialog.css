@@ -101,15 +101,38 @@
   border-radius: 5px;
 }
 
-.photo-album-library__item div {
+.photo-album-library__metadata {
   display: grid;
-  flex: 1 0 135px;
+  flex: 1 1 135px;
+  min-width: min(135px, 100%);
+  gap: 3px;
   overflow-wrap: anywhere;
 }
 
 .photo-album-library__item small,
 .photo-album-dialog p {
   color: var(--text-muted);
+}
+
+.photo-album-library__draft {
+  padding: 0 8px 8px;
+}
+
+.photo-album-dialog .photo-album-library__draft button {
+  color: var(--accent-text);
+}
+
+.photo-album-dialog :focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+@media (max-width: 540px) {
+  .photo-album-dialog button:not(.neon-button),
+  .photo-album-dialog input,
+  .photo-album-dialog select {
+    min-height: 44px;
+  }
 }
 
 .photo-album-library__editing {
