@@ -1100,8 +1100,10 @@ def _initialize_schema(conn, *, scan_sources: bool):
     from ..services.assignment_review_metadata import initialize_assignment_review_metadata
     from ..services.assignment_review_worker import initialize_assignment_review_worker
     from ..services.face_action_history import initialize_face_action_history
+    from ..services.face_calibration import initialize_face_calibration
 
     initialize_assignment_review_metadata(cur)
+    initialize_face_calibration(cur)
     initialize_assignment_review_worker(cur)
     initialize_face_action_history(cur)
     conn.commit()

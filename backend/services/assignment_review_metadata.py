@@ -22,6 +22,26 @@ def initialize_assignment_review_metadata(cur):
         )
     """)
     cur.execute("""
+        CREATE TABLE IF NOT EXISTS face_pair_separation (
+            first_face_id INTEGER NOT NULL REFERENCES face(id) ON DELETE CASCADE,
+            second_face_id INTEGER NOT NULL REFERENCES face(id) ON DELETE CASCADE,
+            PRIMARY KEY(first_face_id, second_face_id),
+            CHECK(first_face_id < second_face_id)
+        )
+    """)
+    cur.execute("""
+        CREATE INDEX IF NOT EXISTS idx_face_pair_separation_second ON face_pair_separation(second_face_id)
+    """)
+    cur.execute("""
+        CREATE TRIGGER IF NOT EXISTS face_pair_separation_changed_crop
+        AFTER UPDATE OF image_id, bbox_x, bbox_y, bbox_w, bbox_h ON face
+        WHEN OLD.image_id IS NOT NEW.image_id OR OLD.bbox_x IS NOT NEW.bbox_x OR OLD.bbox_y IS NOT NEW.bbox_y
+          OR OLD.bbox_w IS NOT NEW.bbox_w OR OLD.bbox_h IS NOT NEW.bbox_h
+        BEGIN
+            DELETE FROM face_pair_separation WHERE first_face_id = NEW.id OR second_face_id = NEW.id;
+        END
+    """)
+    cur.execute("""
         CREATE TABLE IF NOT EXISTS assignment_review_dismissal (
             fingerprint TEXT PRIMARY KEY
         )
@@ -140,6 +160,49 @@ def clear_person_rejection(cur, face_ids, person_id: int):
     cur.execute("""
         DELETE FROM face_person_rejection WHERE person_id = ? AND face_id IN (SELECT value FROM json_each(?))
     """, (person_id, json.dumps(face_ids)))
+
+
+def enforce_unnamed_pair_separations(cur, cluster_ids, *, movable_face_ids):
+    """Keep explicit separations during automated updates of unnamed groups."""
+    if not cluster_ids or not movable_face_ids or not _pair_separation_available(cur):
+        return
+    movable = set(movable_face_ids)
+    conflicts = cur.execute("""
+        SELECT a.id, b.id
+        FROM face_pair_separation s
+        JOIN face a ON a.id = s.first_face_id
+        JOIN face b ON b.id = s.second_face_id AND b.cluster_id = a.cluster_id
+        JOIN cluster c ON c.id = a.cluster_id
+        WHERE c.person_id IS NULL AND a.review_status = 'active' AND b.review_status = 'active'
+          AND c.id IN (SELECT value FROM json_each(?))
+        ORDER BY a.id, b.id
+    """, (json.dumps(list(cluster_ids)),)).fetchall()
+    isolated = set()
+    for first, second in conflicts:
+        if first in isolated or second in isolated:
+            continue
+        face_id = second if second in movable else first if first in movable else None
+        if face_id is not None:
+            cur.execute("INSERT INTO cluster DEFAULT VALUES")
+            cur.execute("UPDATE face SET cluster_id = ? WHERE id = ?", (cur.lastrowid, face_id))
+            isolated.add(face_id)
+
+
+def clear_unnamed_pair_separations(cur, face_ids):
+    if len(face_ids) < 2 or not _pair_separation_available(cur):
+        return
+    selection = json.dumps(list(face_ids))
+    cur.execute("""
+        DELETE FROM face_pair_separation
+        WHERE first_face_id IN (SELECT value FROM json_each(?))
+          AND second_face_id IN (SELECT value FROM json_each(?))
+    """, (selection, selection))
+
+
+def _pair_separation_available(cur):
+    return cur.execute("""
+        SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'face_pair_separation'
+    """).fetchone() is not None
 
 
 def dismiss_evidence(fingerprint: str) -> bool:

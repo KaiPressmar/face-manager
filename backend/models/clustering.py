@@ -37,6 +37,16 @@ def _independent_rows(rows, captures, limit):
     return selected
 
 
+def _has_independent_cross_links(links, captures):
+    """Require two close links supported by four distinct captures."""
+    return any(
+        len(_independent_rows((*first, *second), captures, 4)) == 4
+        for index, first in enumerate(links)
+        for second in links[index + 1:]
+        if first[0] != second[0] and first[1] != second[1]
+    )
+
+
 def _distinct_boxes(first, second):
     return first is None or second is None or not face_boxes_overlap(first, second, minimum_iou=0.55)
 
@@ -158,6 +168,8 @@ def consolidate_small_clusters(
     neighborhoods after the complete batch is available. A small cluster is
     merged only when every movable member selects the same larger cluster,
     multiple neighbors support it, and no similarly good runner-up exists.
+    A source spanning multiple captures also needs close links from distinct
+    captures on both sides at the configured threshold.
     """
     values = np.asarray(embeddings, dtype=np.float32)
     labels = np.asarray(cluster_ids, dtype=int)
@@ -222,6 +234,8 @@ def consolidate_small_clusters(
             continue
 
         member_choices = []
+        strict_links = []
+        needs_cross_links = len(source_rows) > 1 and len(_independent_rows(source_rows, captures, 2)) == 2
         for row_index in source_rows:
             candidate_neighbors: dict[int, list[tuple[int, float]]] = {}
             close_rows: list[int] = []
@@ -272,8 +286,15 @@ def consolidate_small_clusters(
                 member_choices = []
                 break
             member_choices.append(best_cluster_id)
+            if needs_cross_links:
+                strict_links.extend(
+                    (row_index, neighbor)
+                    for neighbor, distance in candidate_neighbors[best_cluster_id]
+                    if distance <= distance_threshold
+                )
 
-        if member_choices and len(set(member_choices)) == 1:
+        if (member_choices and len(set(member_choices)) == 1
+                and (not needs_cross_links or _has_independent_cross_links(strict_links, captures))):
             source_choices[source_cluster_id] = member_choices[0]
 
     consolidated = labels.copy()

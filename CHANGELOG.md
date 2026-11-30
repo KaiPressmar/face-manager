@@ -14,12 +14,14 @@ Requests, nicht in diese Versionshinweise.
 - In „Bilder“ kannst du Fotos nach Aufnahmezeitraum filtern.
 - Auf dem Touchscreen kannst du ein Gesicht markieren, indem du zwei Ecken antippst.
 - „Gesichter prüfen“ bündelt Namensvorschläge, unbenannte Gesichter und die Prüfung bestehender Zuordnungen. Face Manager sucht im Hintergrund nach Auffälligkeiten. Du kannst Hinweise und frühere Sicherungen prüfen und mehrere ausgewählte Gesichter gemeinsam korrigieren.
+- Unter „Zuordnungen prüfen“ kannst du Zweiergruppen mit wenig Vergleichsmaterial gezielt einblenden, vergleichen und in zwei Einzelgesichter trennen.
 
 ### Verbessert
 
 - Ähnliche Gesichter werden vorsichtiger gruppiert. Namensvorschläge berücksichtigen unterschiedliche Aufnahmen. Du kannst bestätigte Vorschläge im lokalen Verlauf rückgängig machen.
 - Die Prüfung berücksichtigt auch später bestätigte Vergleichsfotos, etwa wenn jemand eine Brille trägt oder auf älteren Bildern anders aussieht.
 - Bei vielen Serienbildern berücksichtigt die Gruppierung auch Vergleichsfotos aus anderen Aufnahmen. Die Zuordnungsprüfung zeigt, wenn ein Vergleich nur teilweise möglich war, und bietet „Rückgängig“ direkt nach einer Korrektur an.
+- Beim Verbinden von Gesichtsgruppen zählen mehrere unabhängige Aufnahmen. Face Manager prüft Namensvorschläge direkt vor dem Speichern erneut auf Widersprüche.
 - In den Aktivitäten siehst du neue, bereits vorhandene und nicht lesbare Fotos getrennt. Von dort kannst du betroffene Pfade erneut prüfen oder zu neuen Gesichtern wechseln.
 - Große Fotolisten behalten die Auswahl und Scrollposition bei Aktualisierungen und beim Zurückkehren aus anderen Bereichen.
 - Wechsle direkt zwischen Hell, Dunkel und System und öffne Einstellungsbereiche auch in schmalen Fenstern schnell.

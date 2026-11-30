@@ -14,6 +14,7 @@ export function describeFaceAction(action: FaceHistoryAction): string {
   if (action.action === "accept_person_suggestions") return `${count} aus bestätigten Vorschlägen zugeordnet`;
   if (action.action === "accept_review_suggestions") return `${count} aus bestätigten Vorschlägen aussortiert`;
   if (action.action === "move_to_unnamed") return `${count} zu „Ohne Namen“ verschoben`;
+  if (action.action === "split_weak_pair") return `${count} aus einer unbenannten Gruppe getrennt`;
   if (action.action === "trust_example") return `${count} als Referenz bestätigt`;
   if (action.action === "untrust_example") return `${count} als Referenz entfernt`;
   if (action.action === "reject_person") return `${count} von Vorschlägen für diese Person ausgeschlossen`;
@@ -70,7 +71,7 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
         setHistory(undefined);
         setFeedback(undefined);
       }
-      if (event?.reason === "database_import" || event?.reason?.startsWith("faces_batch:") ||
+      if (event?.reason === "database_import" || event?.reason?.startsWith("faces_batch:") || event?.reason === "split_weak_pair" ||
           event?.reason === "undo_face_action" || event?.reason === "redo_face_action") {
         void reload();
       }

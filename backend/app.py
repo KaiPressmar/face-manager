@@ -17,6 +17,7 @@ from datetime import date, datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from queue import Full, Queue
+from time import monotonic
 from typing import Annotated, List
 
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request
@@ -67,11 +68,14 @@ from .services.assignment_review import (
     get_assignment_review_face,
     list_assignment_review,
     list_assignment_review_references,
+    list_weak_pair_review,
+    split_weak_pair,
 )
 from .services.assignment_review_metadata import dismiss_evidence
 from .services.assignment_review_worker import (
     assignment_review_status, cached_assignment_review, refresh_assignment_review, reset_assignment_review_cache,
 )
+from .services.face_calibration import refresh_face_calibration
 from .services.desktop import (
     is_windows_host,
     is_wsl_host,
@@ -726,9 +730,23 @@ person_suggestion_worker = PersonSuggestionWorker(
     lambda: refresh_pending_person_suggestions(can_publish=_person_suggestion_work_ready),
     lambda: event_hub.publish("person-suggestions", {}),
 )
+_next_face_calibration_check = 0.0
+
+
+def _refresh_assignment_background() -> bool:
+    global _next_face_calibration_check
+    if refresh_assignment_review(_person_suggestion_work_ready):
+        return True
+    now = monotonic()
+    if now >= _next_face_calibration_check:
+        _next_face_calibration_check = now + 30.0
+        refresh_face_calibration(_person_suggestion_work_ready)
+    return False
+
+
 assignment_review_worker = PersonSuggestionWorker(
     _person_suggestion_work_ready,
-    lambda: refresh_assignment_review(_person_suggestion_work_ready),
+    _refresh_assignment_background,
     lambda: event_hub.publish("assignment-review", {}),
     interval_seconds=1.0,
     name="assignment-review",
@@ -2183,10 +2201,7 @@ def api_accept_person_suggestions(data: dict = Body(...)):
             else:
                 updated = accept_person_suggestion_assignments(assignments)
     except StalePersonSuggestionError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail="Der Vorschlag hat sich geändert. Lade ihn neu und prüfe die Auswahl erneut.",
-        ) from exc
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     reset_import_resources()
@@ -2595,6 +2610,11 @@ class _AssignmentReviewDismiss(_AssignmentReviewScope):
     archive_token: _AssignmentReviewFingerprint | None = None
 
 
+class _WeakPairSplit(_AssignmentReviewScope):
+    case_id: _AssignmentReviewFingerprint
+    face_ids: list[_AssignmentReviewId] = Field(min_length=2, max_length=2)
+
+
 class _AssignmentReviewReferences(BaseModel):
     library_id: str = Field(min_length=1, max_length=64)
     person_id: _AssignmentReviewId
@@ -2637,9 +2657,12 @@ def api_assignment_review(
     offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
     archive_offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
     scan_after: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
+    include_weak_pairs: bool = False,
 ):
     generation = library.get_generation()
     library_id = get_person_suggestion_epoch()
+    if include_weak_pairs and (person_id is not None or face_id is not None):
+        raise HTTPException(status_code=422, detail="Zweiergruppen können in der allgemeinen Prüfung geöffnet werden.")
     face = get_assignment_review_face(face_id) if face_id is not None else None
     if face is not None and person_id is not None and face["person_id"] != person_id:
         library.get_generation(generation)
@@ -2650,7 +2673,10 @@ def api_assignment_review(
     if person_id is not None and person is None:
         library.get_generation(generation)
         raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.")
-    if scan_after is None and face_id is None:
+    if include_weak_pairs:
+        hints = list_weak_pair_review(offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE, scan_after=scan_after)
+        review_status = None
+    elif scan_after is None and face_id is None:
         hints, review_status = cached_assignment_review(
             person_id=person_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE,
         )
@@ -2660,12 +2686,15 @@ def api_assignment_review(
         hints = list_assignment_review(
             person_id=person_id, face_id=face_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE, scan_after=scan_after,
         )
-    backups = preview_archive_repair(
+    backups = {
+        "candidates": [], "conflicts": [], "review_count": 0, "has_more": False,
+        "checked_backups": 0, "skipped_conflicts": 0, "dismissed_count": 0, "latest_batch": None,
+    } if include_weak_pairs else preview_archive_repair(
         person_id=person_id, face_id=face_id, offset=archive_offset, limit=_ASSIGNMENT_REVIEW_PAGE, include_conflicts=True,
     )
     with shared_library_preview.local_face_history_allowed() as history_available:
         result = {
-            **hints, "background_status": review_status, "library_id": library_id, "face": face,
+            **hints, "library_id": library_id, "face": face,
             "person": {"id": person["id"], "name": person["name"]} if person else None,
             "history_available": history_available,
             "history_blocked_reason": None if history_available else _SHARED_FACE_HISTORY_BLOCK,
@@ -2682,6 +2711,8 @@ def api_assignment_review(
                 },
             },
         }
+        if review_status is not None:
+            result["background_status"] = review_status
     library.get_generation(generation)
     return result
 
@@ -2742,6 +2773,24 @@ def api_apply_assignment_review_archive(selection: _AssignmentReviewArchive):
             raise HTTPException(status_code=409, detail=_SHARED_FACE_HISTORY_BLOCK)
         operation = partial(apply_archive_repair, person_id=selection.person_id, face_id=selection.face_id)
         return _finish_archive_repair(operation, selection.tokens)
+
+
+@app.post("/api/assignment-review/weak-pair/split")
+@safe_cluster_mutation
+def api_split_weak_pair(selection: _WeakPairSplit):
+    _require_assignment_review_library(selection.library_id)
+    with shared_library_preview.local_face_history_allowed() as history_available:
+        if not history_available:
+            raise HTTPException(status_code=409, detail=_SHARED_FACE_HISTORY_BLOCK)
+        try:
+            count, history_action = split_weak_pair(selection.case_id, selection.face_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+    reset_import_resources()
+    person_suggestion_worker.wake()
+    assignment_review_worker.wake()
+    notify_clusters_changed("split_weak_pair")
+    return {"updated_count": count, "history_action": history_action}
 
 
 @app.post("/api/assignment-review/archive/undo")
