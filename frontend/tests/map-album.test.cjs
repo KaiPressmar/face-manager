@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { albumOutputSize, albumPhotoQueryBounds, buildMapAlbumArtwork, fitAlbumJourney, normalizeAlbumColor, setMapAlbumPngDensity } =
+const { albumOutputSize, albumPhotoQueryBounds, albumStopAnchors, buildMapAlbumArtwork, fitAlbumJourney, normalizeAlbumColor,
+  readAlbumStopAnchors, resolveAlbumAnnotations, setMapAlbumPngDensity } =
   require('./load-typescript.cjs')('src/components/map/MapAlbumArtwork.ts');
 const { archiveMapAlbumPages } = require('./load-typescript.cjs')('src/components/map/mapAlbumArchive.ts');
 
@@ -8,6 +9,29 @@ const world = { west: -180, east: 180, south: -90, north: 90 };
 const artwork = { format: 'a4', title: 'Berlin & Paris <2026>', bounds: world, style: 'standard' };
 const markerNumbers = ({ svg }) => [...svg.matchAll(/data-album-marker="(\d+)"(?: data-album-visits="([\d,]+)")?/g)]
   .flatMap(([, number, visits]) => (visits || number).split(',').map(Number)).sort((a, b) => a - b);
+
+test('album annotations follow stop photo membership when an older representative is added', () => {
+  const from = { id: '10', image_ids: [10, 11, 12], inferred_image_ids: [12] };
+  assert.deepEqual(albumStopAnchors(from), ['10', '11']);
+  const stops = [{ id: '5', image_ids: [5, 10, 11] }, { id: '15', image_ids: [15, 20, 21] }];
+  const legIds = new Set(['5:15']);
+  for (const anchors of [{}, { 10: ['10', '11'], 20: ['20', '21'] }]) {
+    const result = resolveAlbumAnnotations(stops, legIds, { 10: 'Zum Hafen' }, { '10:20': 'train' }, anchors);
+    assert.deepEqual(result.places, { keys: { 5: '10' }, unresolved: [] });
+    assert.deepEqual(result.legs, { keys: { '5:15': '10:20' }, unresolved: [] });
+  }
+  assert.deepEqual(readAlbumStopAnchors({ 10: ['10', '10', '11', 'no'], nope: ['1'] }), { 10: ['10', '11'] });
+});
+
+test('split, merged, missing or nonadjacent anchors leave the original annotation for manual recovery', () => {
+  const stops = [{ id: '5', image_ids: [5, 10, 25] }, { id: '11', image_ids: [11] }, { id: '20', image_ids: [20] }];
+  const result = resolveAlbumAnnotations(stops, new Set(['5:11', '11:20']),
+    { 10: 'Ehemaliger Stopp', 99: 'Gelöscht' }, { '10:20': 'train', '25:20': 'boat' }, { 10: ['10', '11'] });
+  assert.deepEqual(result.places.unresolved, ['10', '99']);
+  assert.deepEqual(result.legs.unresolved, ['10:20', '25:20']);
+  const merged = resolveAlbumAnnotations(stops, new Set(), { 10: 'Hafen', 25: 'Bahnhof' }, {}, {});
+  assert.deepEqual(merged.places, { keys: {}, unresolved: ['10', '25'] });
+});
 
 test('unavailable satellite imagery falls back to attributed vector artwork', async () => {
   // No browser raster decoder is available in this runner.

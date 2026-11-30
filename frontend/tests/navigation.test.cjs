@@ -24,12 +24,23 @@ test('review and settings deep links preserve their targets', () => {
     { page: 'review', reviewView: 'assignments' },
     { page: 'review', reviewView: 'assignments', personId: 12 },
     { page: 'review', reviewView: 'assignments', assignmentFaceId: 84 },
+    { page: 'review', reviewView: 'assignments', assignmentMode: 'weak_pairs' },
+    { page: 'review', reviewView: 'assignments', assignmentMode: 'profile_comparisons', assignmentCaseId: 'case_test' },
+    { page: 'review', reviewView: 'assignments', personId: 12, assignmentMode: 'profile_comparisons' },
     { page: 'review', groupKey: 'unknown_person' },
     { page: 'review', groupKey: 'not_face' },
     { page: 'review', groupKey: 'not_face', archiveClusterId: 87 },
     { page: 'settings', settingsSection: 'dateinamen' },
     { page: 'settings', settingsSection: 'updates' },
   ]) assert.deepEqual(parseNavigationHash(navigationHash(target)), target);
+});
+
+test('photo map links restore one valid photo ID without embedding its metadata', () => {
+  const entry = { page: 'map', mapPhotoId: 107 };
+  assert.equal(navigationHash(entry), '#/weltkarte/foto/107');
+  assert.deepEqual(parseNavigationHash('#/weltkarte/foto/107'), entry);
+  assert.deepEqual(parseNavigationHash('#/weltkarte/foto/-1'), { page: 'map' });
+  assert.deepEqual(parseNavigationHash('#/weltkarte/foto/9007199254740999'), { page: 'map' });
 });
 
 test('browser metadata identifies each workspace and bounds durable selection size', () => {

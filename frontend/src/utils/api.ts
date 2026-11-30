@@ -822,7 +822,7 @@ export async function fetchThumbnailWarmupState(): Promise<ThumbnailWarmupState>
   return await res.json();
 }
 
-export async function importDatabase(file: File, checksum?: string): Promise<void> {
+export async function importDatabase(file: File, checksum?: string): Promise<{ status?: string; rename_quarantined_count?: number }> {
   const headers: Record<string, string> = { "Content-Type": "application/octet-stream" };
   if (checksum) headers["X-Restore-SHA256"] = checksum;
   const res = await apiFetch(`${API_BASE}/database/import`, {
@@ -833,6 +833,8 @@ export async function importDatabase(file: File, checksum?: string): Promise<voi
   if (!res.ok) {
     throw new Error(await readApiError(res, "Die Sicherung konnte nicht wiederhergestellt werden."));
   }
+  if (res.status === 204) return {};
+  return res.json();
 }
 
 /** Load one image with its faces, to show a face crop in its full context. */
@@ -1219,7 +1221,8 @@ export async function dismissReviewSuggestion(item: ReviewSuggestion): Promise<v
 export interface FaceHistoryAction {
   id: string;
   action: "assign_person" | "mark_unknown_person" | "mark_not_face" | "move_to_unnamed"
-    | "trust_example" | "untrust_example" | "reject_person" | "accept_person_suggestions" | "accept_review_suggestions" | "split_weak_pair";
+    | "trust_example" | "untrust_example" | "reject_person" | "accept_person_suggestions" | "accept_review_suggestions"
+    | "split_weak_pair" | "confirm_weak_pair";
   face_count: number;
   person_name: string | null;
   created_at: string;
@@ -1346,6 +1349,8 @@ export interface AssignmentReviewSnapshot {
   comparison_limited?: boolean;
   next_scan_after?: number | null;
   background_status?: AssignmentReviewStatus;
+  page_source?: "window" | "cache";
+  page_generation?: number;
   person: { id: number; name: string } | null;
   face: AssignmentReviewFace | null;
   history_available: boolean;
@@ -1383,14 +1388,19 @@ export function fetchAssignmentReviewStatus(signal?: AbortSignal) {
 }
 
 export function fetchAssignmentReview({ personId, faceId, offset = 0, archiveOffset = 0, scanAfter,
-  includeWeakPairs, includeProfileComparisons, signal }: AssignmentReviewScope & { offset?: number; archiveOffset?: number;
-  scanAfter?: number; includeWeakPairs?: boolean; includeProfileComparisons?: boolean; signal?: AbortSignal } = {}) {
+  includeWeakPairs, includeProfileComparisons, pageSource, pageGeneration, signal }: AssignmentReviewScope & {
+  offset?: number; archiveOffset?: number; scanAfter?: number; includeWeakPairs?: boolean; includeProfileComparisons?: boolean;
+  pageSource?: AssignmentReviewSnapshot["page_source"]; pageGeneration?: number; signal?: AbortSignal } = {}) {
   const params = new URLSearchParams({ offset: String(offset), archive_offset: String(archiveOffset) });
   if (personId !== undefined) params.set("person_id", String(personId));
   if (faceId !== undefined) params.set("face_id", String(faceId));
   if (scanAfter !== undefined) params.set("scan_after", String(scanAfter));
   if (includeWeakPairs) params.set("include_weak_pairs", "true");
   if (includeProfileComparisons) params.set("include_profile_comparisons", "true");
+  if (pageSource !== undefined && pageGeneration !== undefined) {
+    params.set("page_source", pageSource);
+    params.set("page_generation", String(pageGeneration));
+  }
   return assignmentReviewRequest<AssignmentReviewSnapshot>(`?${params}`, signal);
 }
 
@@ -1405,6 +1415,19 @@ const expectedAssignmentFaces = (faces: AssignmentReviewFace[]) => faces.map((fa
   id: face.face_id, cluster_id: face.cluster_id, review_status: face.review_status, person_name: face.person_name,
   assignment_origin: face.assignment_origin, is_trusted: face.is_trusted === true,
 }));
+
+export async function resolveAssignmentReview(item: AssignmentReviewCase, action: "confirm_references" | "confirm_group"
+  | "move_to_unnamed" | "mark_unknown_person" | "assign_person", faces: AssignmentReviewFace[], libraryId: string,
+  scope: AssignmentReviewScope, target?: { id?: number; name: string }) {
+  const result = await assignmentReviewRequest<{ updated_count: number; history_action?: FaceHistoryAction | null }>("/resolve", undefined, {
+    library_id: libraryId, case_id: item.id, kind: item.kind, action, person_id: item.person_id ?? undefined,
+    case_anchor_id: item.person_id === null ? undefined : item.faces[0]?.face_id,
+    face_id: scope.faceId, face_ids: faces.map((face) => face.face_id), expected_faces: expectedAssignmentFaces(faces),
+    target_person_id: target ? target.id ?? null : undefined, target_person_name: target?.name,
+  });
+  invalidatePersonsCache();
+  return result;
+}
 
 export function confirmAssignmentReviewReferences(faces: AssignmentReviewFace[], libraryId: string, trusted = true) {
   return assignmentReviewRequest<{ updated_count: number; history_action: FaceHistoryAction | null }>("/references", undefined, {

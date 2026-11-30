@@ -29,6 +29,7 @@ import {
   parseNavigationHash,
   workspaceHistoryMarker,
   type AppPage,
+  type AssignmentMode,
   type NavigationEntry,
   type ReviewView,
   type ReviewProposal,
@@ -44,6 +45,8 @@ export interface ClusterNavigationTarget {
   reviewView?: ReviewView;
   personId?: number;
   assignmentFaceId?: number;
+  assignmentMode?: AssignmentMode;
+  assignmentCaseId?: string;
   proposal?: ReviewProposal;
   /** Person of the clicked face, if known — lets the review page open the
    *  matching work area without waiting for its cluster list to load. */
@@ -88,6 +91,7 @@ function reviewTarget(entry: NavigationEntry, token: number): ClusterNavigationT
   if (entry.page !== "review" || (!entry.groupKey && entry.clusterId === undefined && !entry.reviewView && entry.personId === undefined && !entry.proposal)) return null;
   return { clusterId: entry.clusterId, groupKey: entry.groupKey, archiveClusterId: entry.archiveClusterId,
     personName: entry.personName, personId: entry.personId, assignmentFaceId: entry.assignmentFaceId,
+    assignmentMode: entry.assignmentMode, assignmentCaseId: entry.assignmentCaseId,
     proposal: entry.proposal, reviewView: entry.reviewView, token };
 }
 
@@ -123,6 +127,8 @@ const App: React.FC = () => {
   const [page, setPage] = useState<AppPage>(() => initialEntry.page);
   const [geoSelection, setGeoSelection] = useState(initialEntry.geoSelection);
   const [mapAlbumId, setMapAlbumId] = useState(initialEntry.mapAlbumId);
+  const [mapPhotoId, setMapPhotoId] = useState(initialEntry.mapPhotoId);
+  const [photoMapOrigin, setPhotoMapOrigin] = useState<{ id: number; selection?: GeoPhotoSelection }>();
   const [openAlbumDraft, setOpenAlbumDraft] = useState<{ id: string; sequence: number }>();
   const albumDraftSequence = useRef(0);
   const [clusterNavigationTarget, setClusterNavigationTarget] =
@@ -169,12 +175,17 @@ const App: React.FC = () => {
     if (entry.page === "review") setClusterNavigationTarget(reviewTarget(entry, ++reviewToken.current));
     if (entry.page === "settings") setSettingsSection(entry.settingsSection);
     if (entry.page === "people") setGeoSelection(entry.geoSelection);
-    if (entry.page === "map") setMapAlbumId(entry.mapAlbumId);
+    if (entry.page === "map") {
+      setMapAlbumId(entry.mapAlbumId);
+      setMapPhotoId(entry.mapPhotoId);
+    }
     setPage(entry.page);
   }, []);
   const clearLibraryTargets = useCallback(() => {
     setGeoSelection(undefined);
     setMapAlbumId(undefined);
+    setMapPhotoId(undefined);
+    setPhotoMapOrigin(undefined);
     setClusterNavigationTarget(null);
   }, []);
   const navigation = useAppNavigation(initialEntry, applyEntry, clearLibraryTargets);
@@ -315,6 +326,22 @@ const App: React.FC = () => {
     setOpenAlbumDraft(openDraft ? { id, sequence: ++albumDraftSequence.current } : undefined);
     navigate({ page: "map", mapAlbumId: id });
   }, [navigate]);
+  const handleOpenPhotoMap = useCallback((id: number) => {
+    setOpenAlbumDraft(undefined);
+    setPhotoMapOrigin({ id, selection: geoSelection });
+    navigate({ page: "map", mapPhotoId: id });
+  }, [geoSelection, navigate]);
+  const returnFromPhotoMap = useCallback(() => {
+    if (photoMapOrigin && photoMapOrigin.id === mapPhotoId) {
+      if (navigation.backPage === "people" && navigation.step(-1)) return;
+      navigate({ page: "people", geoSelection: photoMapOrigin.selection }, { preserveWorkspace: true });
+    } else navigate({ page: "people" });
+  }, [mapPhotoId, navigate, navigation.backPage, navigation.step, photoMapOrigin]);
+  const handleAssignmentRoute = useCallback((mode: AssignmentMode, caseId?: string) => {
+    navigate({ page: "review", reviewView: "assignments", personId: clusterNavigationTarget?.personId,
+      assignmentFaceId: clusterNavigationTarget?.assignmentFaceId, assignmentMode: mode, assignmentCaseId: caseId },
+    { replace: true, preserveWorkspace: true });
+  }, [navigate, clusterNavigationTarget?.assignmentFaceId, clusterNavigationTarget?.personId]);
   const handleLeaveSharedReview = useCallback(() => navigate({ page: "review" }), [navigate]);
 
   const openHelpDestination = (destination: HelpDestination) => {
@@ -346,12 +373,15 @@ const App: React.FC = () => {
             geoSelection={geoSelection}
             onChangeGeoSelection={handleChangeGeoSelection}
             onOpenAlbumMap={handleOpenAlbumMap}
+            onOpenPhotoMap={handleOpenPhotoMap}
           />
         );
       case "map":
         return (
           <Suspense fallback={<p role="status">Weltkarte wird geladen …</p>}>
             <MapPage active={active} openAlbumId={mapAlbumId} openAlbumDraft={openAlbumDraft} onAlbumChange={handleMapAlbumChange}
+              openPhotoId={mapPhotoId} onReturnToPhoto={returnFromPhotoMap}
+              returnToPhotoLabel={photoMapOrigin?.id === mapPhotoId ? "Zurück zum Foto" : "Zu den Bildern"}
               onNavigateToCluster={handleNavigateToCluster} onOpenImages={handleOpenImages} />
           </Suspense>
         );
@@ -376,6 +406,8 @@ const App: React.FC = () => {
             {active && assignments && <Suspense fallback={<p role="status">Zuordnungen werden geladen …</p>}>
               <AssignmentReview key={`${clusterNavigationTarget?.personId ?? "all"}/${clusterNavigationTarget?.assignmentFaceId ?? "all"}`}
                 personId={clusterNavigationTarget?.personId} faceId={clusterNavigationTarget?.assignmentFaceId}
+                routeMode={clusterNavigationTarget?.assignmentMode} routeCaseId={clusterNavigationTarget?.assignmentCaseId}
+                onRouteChange={handleAssignmentRoute}
                 onNavigateReview={handleNavigateReview} onNavigateToCluster={handleNavigateToCluster} />
             </Suspense>}
             {reviewWorkspaceVisited.current && <div hidden={directory || assignments} className="review-workspace-slot">

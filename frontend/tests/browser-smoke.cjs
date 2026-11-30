@@ -209,7 +209,7 @@ async function localRecoveryFlow(browser, errors) {
     await page.route('**/api/database/import', async (route) => {
       restores += 1;
       assert.equal(route.request().headers()['x-restore-sha256'], 'preview-checksum');
-      return route.fulfill({ status: 204 });
+      return route.fulfill({ json: { status: 'restored', rename_quarantined_count: 2 } });
     });
     await page.route('**/api/imports', async (route) => {
       if (route.request().method() !== 'POST') return route.continue();
@@ -241,7 +241,9 @@ async function localRecoveryFlow(browser, errors) {
     assert.equal(restores, 0);
     await upload('valid fixture');
     await restoreDialog.getByRole('button', { name: 'Bibliothek wiederherstellen' }).click();
-    await backupCard.getByRole('status').filter({ hasText: 'Die Sicherung wurde wiederhergestellt.' }).waitFor();
+    await backupCard.getByRole('status').filter({
+      hasText: 'Die Sicherung wurde wiederhergestellt. Unter Dateinamen findest du 2 offene Umbenennungen zur manuellen Prüfung.',
+    }).waitFor();
     await backupCard.getByRole('button', { name: 'Vorherige Bibliothek herunterladen' }).waitFor();
     assert.equal(restores, 1);
 
@@ -1839,6 +1841,9 @@ async function denseJourneyReview(browser, errors) {
     const discovery = page.locator('.gps-map-trips');
     await discovery.getByRole('button', { name: /5 Stopps/ }).click();
     await page.getByText('5 Stopps · 25 Fotos', { exact: true }).waitFor();
+    await page.getByRole('region', { name: 'Ausgewählte Reise' }).getByText(/5 Stopps/).waitFor();
+    await results.getByText(/Luftlinie/).first().waitFor();
+    await screenshot(page, 'ausgewaehlte-reiseroute');
     await discovery.getByLabel('Anreise einbeziehen').check();
     await page.getByText('6 Stopps · 30 Fotos', { exact: true }).waitFor();
     await discovery.getByLabel('Rückreise einbeziehen').check();

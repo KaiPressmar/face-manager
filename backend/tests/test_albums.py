@@ -164,11 +164,16 @@ class AlbumsTest(unittest.TestCase):
                   "useViewport": True, "viewportSnapshot": {"west": 178, "east": -177, "south": -4, "north": 3},
                   "markerStyle": "dots", "showPlaceNames": False, "showRoute": True, "placeNames": {"1": "Zum Hafen"}}
         self.assertEqual(album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=framed))["layout_draft"], framed)
+        anchored = {**framed, "stopAnchors": {"1": ["1", "3"], "2": ["2", "5"]}}
+        self.assertEqual(album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=anchored))["layout_draft"], anchored)
+        for invalid_anchors in ({"1": []}, {"1": ["1"] * 9}, {"1": [1]}, {"1": ["wrong"]}, {"wrong": ["1"]}):
+            with self.assertRaises(ValidationError):
+                album_api._AlbumUpdateBody(layout_draft={**anchored, "stopAnchors": invalid_anchors})
         large = {"version": 1, "transports": {f"{index:019}:{index:019}": "train" for index in range(800)}}
         with self.assertRaises(HTTPException) as too_big:
             album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=large))
         self.assertEqual(too_big.exception.status_code, 422)
-        self.assertEqual(album_api.get_album(album["id"])["layout_draft"], framed)
+        self.assertEqual(album_api.get_album(album["id"])["layout_draft"], anchored)
 
         scoped = {**framed, "source": {
             "bounds": {"west": 175, "east": -176, "south": -12, "north": 35},

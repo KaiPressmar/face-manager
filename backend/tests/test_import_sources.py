@@ -1,9 +1,11 @@
 import hashlib
+import ntpath
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
 from threading import RLock
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
@@ -11,6 +13,7 @@ from fastapi import HTTPException
 from backend.api.import_sources import _edit
 from backend.db import schema
 from backend.services.import_queue import ImportQueue
+from backend.services import import_sources
 from backend.services.import_sources import ImportSources
 from backend.services.photo_identity import file_identity
 
@@ -164,6 +167,57 @@ class ImportSourcesTest(unittest.TestCase):
         self.assertEqual(self.run_next()["status"], "preview_ready")
         result = self.sources.cancel_preview(self.source_id)
         self.assertEqual((result["pending_path"], result["folder_path"]), (None, str(self.root)))
+
+    def test_failed_confirmed_relink_can_be_discarded_after_worker_stops(self):
+        original = self.root / "known.jpg"
+        self.add_photo(original)
+        destination = self.directory / "Copy"
+        destination.mkdir()
+        (destination / original.name).write_bytes(original.read_bytes())
+        self.sources.relink(self.source_id, str(destination), confirm=False)
+        self.assertEqual(self.run_next()["status"], "preview_ready")
+        self.sources.relink(self.source_id, str(destination), confirm=True)
+
+        for expected in ("queued", "running"):
+            if expected == "running":
+                job = self.sources._next()
+            with self.subTest(status=expected):
+                with self.assertRaisesRegex(ValueError, "bestätigte Speicherort"):
+                    self.sources.cancel_preview(self.source_id)
+                self.assertEqual(self.sources.list()[0]["status"], expected)
+
+        destination.rename(self.directory / "Disconnected")
+        self.sources._scan(*job)
+        self.assertEqual(self.sources.list()[0]["status"], "offline")
+        result = self.sources.cancel_preview(self.source_id)
+        self.assertEqual((result["status"], result["folder_path"], result["pending_path"], result["error"]),
+                         ("idle", str(self.root), None, None))
+        self.sources.schedule(self.source_id)
+        self.assertEqual(self.run_next()["status"], "completed")
+        self.assertTrue(original.is_file())
+
+    def test_windows_inventory_uses_canonical_prefix_for_existing_locations(self):
+        paths = (
+            r"D:\Fotos\Übung\direct.jpg",
+            "d:/Fotos/old/../übung/subdir/photo.jpg",
+            r"D:\Fotos\Übungsarchiv\outside.jpg",
+            r"D:\Fotos\Kunst\folded.jpg",
+        )
+        with closing(schema.get_conn()) as conn, conn:
+            for path in paths:
+                directory, filename = ntpath.split(path)
+                image_id = conn.execute(
+                    "INSERT INTO image(path,directory,filename,processed_at) VALUES (?,?,?,'processed')",
+                    (path, directory, filename),
+                ).lastrowid
+                conn.execute("INSERT INTO image_location(image_id,path,directory,filename) VALUES (?,?,?,?)",
+                             (image_id, path, directory, filename))
+            with (patch.object(import_sources, "os", SimpleNamespace(name="nt", sep="\\")),
+                  patch.object(import_sources, "path_key", lambda path: ntpath.normcase(ntpath.normpath(path)))):
+                matches = import_sources._locations(conn, r"D:\fotos\übung")
+                self.assertEqual({item.path for item in matches}, set(paths[:2]))
+                matches = import_sources._locations(conn, r"D:\Fotos\kunst")
+                self.assertEqual([item.path for item in matches], [paths[3]])
 
     def test_cancelled_import_remains_blocked_when_history_is_cleared(self):
         new = self.root / "new.jpg"

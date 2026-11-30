@@ -280,6 +280,10 @@ class AssignmentReviewTest(unittest.TestCase):
         self.assertEqual(hint["cohort_face_count"], len(wrong))
         self.assertEqual(hint["comparison_face_count"], len(confirmed))
         self.assertEqual(len(hint["faces"]), review._COMPARISON_EXAMPLES)
+        [scoped] = review.list_profile_comparisons(face_id=wrong[-1])["items"]
+        self.assertEqual(scoped["id"], hint["id"])
+        self.assertIn(wrong[-1], {face["face_id"] for face in scoped["faces"]})
+        self.assertEqual(scoped["comparison_faces"], hint["comparison_faces"])
         self.assertTrue(dismiss_evidence(hint["id"]))
         regrouped = self.cluster(owner)
         self.conn.execute("UPDATE face SET cluster_id = ? WHERE id = ?", (regrouped, wrong[-1]))

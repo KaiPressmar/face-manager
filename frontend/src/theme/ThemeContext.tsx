@@ -30,6 +30,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
   const [saveFailed, setSaveFailed] = useState(false);
   const revision = useRef(0);
   const libraryId = useRef<string>();
+  const loadedThemeLibraryId = useRef<string>();
   const editedLibraryId = useRef<string>();
   const pendingRead = useRef<Promise<void>>();
   const pendingWrites = useRef(Promise.resolve());
@@ -39,6 +40,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
         && settings.library_id === libraryId.current) return;
     revision.current += 1;
     libraryId.current = settings.library_id;
+    loadedThemeLibraryId.current = settings.library_id;
     editedLibraryId.current = undefined;
     setModeState(settings.ui_theme);
     setSaveFailed(false);
@@ -47,21 +49,39 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
 
   useEffect(() => {
     let cancelled = false;
-    const reload = (expectedLibraryId?: string) => {
+    let readingLibraryId: string | undefined;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const reload = (expectedLibraryId?: string, retry = true) => {
+      if (expectedLibraryId && (loadedThemeLibraryId.current === expectedLibraryId
+          || editedLibraryId.current === expectedLibraryId
+          || (pendingRead.current && readingLibraryId === expectedLibraryId))) return;
+      clearTimeout(retryTimer);
       const readRevision = revision.current;
       const request = fetchSettings().then((settings) => {
-        if (cancelled || pendingRead.current !== request
-            || (expectedLibraryId && settings.library_id !== expectedLibraryId)) return;
+        if (cancelled || pendingRead.current !== request) return;
+        if (expectedLibraryId && settings.library_id !== expectedLibraryId) throw new Error("Bibliothek gewechselt.");
         if (readRevision === revision.current) adoptPersistedSettings(settings);
         else if (!libraryId.current) libraryId.current = settings.library_id;
       }).catch(() => {
-        // Keep using the current theme when settings are temporarily unavailable.
+        // A transient read failure must not mark a restored library as loaded.
+        if (retry && expectedLibraryId && !cancelled && pendingRead.current === request
+            && revision.current === readRevision) {
+          retryTimer = setTimeout(() => reload(expectedLibraryId, false), 800);
+        }
+      }).finally(() => {
+        if (pendingRead.current === request) pendingRead.current = undefined;
       });
+      readingLibraryId = expectedLibraryId;
       pendingRead.current = request;
     };
     reload();
     const unsubscribe = subscribeToTopic<{ reason?: string; library_id?: string }>("clusters", (update) => {
-      if (update.reason !== "database_import" || (update.library_id && update.library_id === libraryId.current)) return;
+      if (update.library_id && update.library_id === libraryId.current
+          && (update.reason === "database_import" || update.reason === "library_identity")) {
+        reload(update.library_id);
+        return;
+      }
+      if (update.reason !== "database_import") return;
       revision.current += 1;
       libraryId.current = update.library_id;
       editedLibraryId.current = undefined;
@@ -69,6 +89,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
     });
     return () => {
       cancelled = true;
+      clearTimeout(retryTimer);
       unsubscribe();
     };
   }, [adoptPersistedSettings]);

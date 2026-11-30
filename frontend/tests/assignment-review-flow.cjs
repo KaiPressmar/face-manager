@@ -56,6 +56,7 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
   const weakReads = [];
   const comparisonReads = [];
   const comparisonDismissals = [];
+  const resolutionWrites = [];
   const scans = [];
   const undoAction = {
     id: 'face-action', action: 'move_to_unnamed', face_count: 1, person_name: null,
@@ -70,7 +71,11 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
   let comparisonDismissed = false;
   let showExactCopy = false;
   let showUnnamedCopy = false;
+  let exercisePaging = false;
+  let pageInvalidated = false;
   const splitAction = { ...undoAction, id: 'weak-split', action: 'split_weak_pair', face_count: 2 };
+  const confirmAction = { ...splitAction, id: 'weak-confirm', action: 'confirm_weak_pair' };
+  const referenceAction = { ...undoAction, id: 'reference-from-case', action: 'trust_example' };
   let history = { library_id: libraryId, revision: 0, undo: null, redo: null, entries: [] };
 
   try {
@@ -84,14 +89,21 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
       scans.push(scanAfter);
       weakReads.push(includeWeakPairs);
       comparisonReads.push(includeComparisons);
+      if (exercisePaging && Number(params.get('offset')) > 0) {
+        assert.equal(params.get('page_source'), 'window');
+        assert.equal(params.get('page_generation'), '101');
+        pageInvalidated = true;
+        return route.fulfill({ status: 409, json: { detail: 'Die Prüfung hat sich geändert.' } });
+      }
       const items = includeComparisons ? (comparisonDismissed ? [] : [neutralComparison])
         : includeWeakPairs ? (showUnnamedCopy ? [unnamedCopy] : weakStatus === 'open' ? [weakPair] : [])
-        : showExactCopy ? [exactCopy, trustedConflict]
+        : showExactCopy ? (pageInvalidated ? [trustedConflict] : [exactCopy, trustedConflict])
         : !scanAfter && remaining.length ? [{ ...hint, faces: remaining }] : [];
       const backupItems = includeWeakPairs || includeComparisons ? [] : [...archiveCases, conflictingBackup]
         .filter((item) => !archived.includes(item.id) && (!focus || item.faces[0].face_id === focus));
       return route.fulfill({ json: {
-        library_id: libraryId, items, total: items.length, has_more: false, scanned_count: 3,
+        library_id: libraryId, items, total: items.length, has_more: exercisePaging && !pageInvalidated, scanned_count: 3,
+        page_source: pageInvalidated ? 'cache' : 'window', page_generation: pageInvalidated ? 102 : 101,
         complete: Boolean(focus) || includeWeakPairs || includeComparisons, comparison_limited: Boolean(scanAfter),
         next_scan_after: scanAfter || focus || includeWeakPairs || includeComparisons ? null : 1000,
         background_status: includeWeakPairs || includeComparisons ? undefined : { pending: Boolean(focus), checked_faces: 0, suggestions: 0, complete: false },
@@ -149,8 +161,18 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
       trusted = body.face_ids;
       return route.fulfill({ json: { updated_count: trusted.length, history_action: null } });
     });
-    await page.route('**/api/faces/batch', (route) => {
+    await page.route('**/api/assignment-review/resolve', (route) => {
       const body = route.request().postDataJSON();
+      resolutionWrites.push(body);
+      if (body.action === 'confirm_group') {
+        weakStatus = 'confirmed';
+        history = { ...history, undo: confirmAction, revision: 5, entries: [confirmAction] };
+        return route.fulfill({ json: { updated_count: 2, history_action: confirmAction } });
+      }
+      if (body.action === 'confirm_references') {
+        history = { ...history, undo: referenceAction, revision: 7, entries: [referenceAction] };
+        return route.fulfill({ json: { updated_count: body.face_ids.length, history_action: referenceAction } });
+      }
       faceWrites.push(body);
       if (faceWrites.length === 1) return route.fulfill({ status: 409, json: { detail: 'Die Gesichtsauswahl wurde geändert.' } });
       remaining = remaining.filter((item) => !body.face_ids.includes(item.face_id));
@@ -160,6 +182,17 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     await page.route('**/api/faces/action-history', (route) => route.fulfill({ json: history }));
     await page.route('**/api/faces/action-history/undo', (route) => {
       const body = route.request().postDataJSON();
+      if (body.action_id === referenceAction.id) {
+        assert.deepEqual(body, { action_id: referenceAction.id, library_id: libraryId, revision: 7 });
+        history = { ...history, undo: null, redo: referenceAction, revision: 8 };
+        return route.fulfill({ json: { action: referenceAction, history } });
+      }
+      if (body.action_id === confirmAction.id) {
+        assert.deepEqual(body, { action_id: confirmAction.id, library_id: libraryId, revision: 5 });
+        weakStatus = 'open';
+        history = { ...history, undo: null, redo: confirmAction, revision: 6 };
+        return route.fulfill({ json: { action: confirmAction, history } });
+      }
       if (body.action_id === splitAction.id) {
         assert.deepEqual(body, { action_id: splitAction.id, library_id: libraryId, revision: 3 });
         weakStatus = 'open';
@@ -245,7 +278,8 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     await page.getByText(/Rückgängig gemacht: 1 Gesicht zu „Ohne Namen“/).waitFor();
     assert.equal(faceWrites.length, 2);
     assert.deepEqual(faceWrites[1], {
-      action: 'move_to_unnamed', face_ids: [first.face_id], review_source_person_id: person.id, expected_library_id: libraryId,
+      action: 'move_to_unnamed', face_ids: [first.face_id], person_id: person.id, library_id: libraryId,
+      case_id: hint.id, case_anchor_id: first.face_id, kind: 'outlier',
       expected_faces: [{ id: first.face_id, cluster_id: first.cluster_id, review_status: 'active', person_name: person.name,
         assignment_origin: 'unknown', is_trusted: false }],
     });
@@ -336,13 +370,25 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     assert.deepEqual(weakWrites[1], { library_id: libraryId, case_id: weakPair.id, face_ids: [first.face_id, second.face_id] });
     await page.locator('.assignment-review__feedback').getByRole('button', { name: 'Rückgängig', exact: true }).click();
     await page.getByText('Rückgängig gemacht: 2 Gesichter aus einer unbenannten Gruppe getrennt.', { exact: true }).waitFor();
+    await openPair.click();
+    const confirmGroup = page.getByRole('button', { name: 'Gruppe bestätigen', exact: true });
+    assert.ok(await confirmGroup.isDisabled());
+    await firstCheck.check();
+    assert.ok(await confirmGroup.isDisabled());
+    await secondCheck.check();
+    await confirmGroup.click();
+    await page.getByText('Die Zweiergruppe wurde bestätigt.', { exact: true }).waitFor();
+    assert.deepEqual(resolutionWrites.at(-1).face_ids, [first.face_id, second.face_id]);
+    assert.equal(resolutionWrites.at(-1).action, 'confirm_group');
+    await page.locator('.assignment-review__feedback').getByRole('button', { name: 'Rückgängig', exact: true }).click();
+    await page.getByText('Rückgängig gemacht: 2 Gesichter als gemeinsame Gruppe bestätigt.', { exact: true }).waitFor();
     weakHistoryAvailable = false;
     await page.getByRole('button', { name: 'Erneut prüfen' }).click();
     await openPair.click();
     await firstCheck.check();
     await secondCheck.check();
     assert.ok(await split.isDisabled(), 'An operation requiring Undo was enabled without history');
-    await page.getByRole('button', { name: 'Gruppe passt', exact: true }).click();
+    await page.getByRole('button', { name: 'Hinweis ausblenden', exact: true }).click();
     await page.getByText('Hinweis ausgeblendet. Die Gesichter bleiben in derselben Gruppe.', { exact: true }).waitFor();
     assert.deepEqual(weakWrites[2], { library_id: libraryId, case_id: weakPair.id });
     await considerPairs.uncheck();
@@ -366,6 +412,23 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     assert.equal(await detail.getByRole('checkbox').count(), 0);
     assert.equal(await detail.getByRole('button', { name: /zuordnen|verschieben|aussortieren|Referenz bestätigen|Zusammenführung/i }).count(), 0);
     assert.equal(await detail.getByRole('button', { name: 'Personenprofil öffnen' }).count(), 1);
+    const chooseCompared = detail.getByRole('button', { name: 'Gesichter auswählen', exact: true });
+    await chooseCompared.press('Enter');
+    assert.equal(await detail.getByRole('checkbox', { checked: true }).count(), 0);
+    await evidenceGroups.nth(1).getByRole('checkbox', { name: `Gesicht ${second.face_id} auswählen` }).check();
+    assert.equal(await evidenceGroups.nth(0).getByRole('checkbox', { checked: true }).count(), 0);
+    await detail.getByRole('button', { name: 'Zuordnung als Referenz bestätigen' }).click();
+    await page.locator('.assignment-review__feedback').getByRole('button', { name: 'Rückgängig', exact: true }).click();
+    await page.getByText('Rückgängig gemacht: 1 Gesicht als Referenz bestätigt.', { exact: true }).waitFor();
+    assert.equal(resolutionWrites.at(-1).case_id, neutralComparison.id);
+    assert.deepEqual(resolutionWrites.at(-1).face_ids, [second.face_id]);
+    await chooseCompared.press('Enter');
+    const profileLink = detail.getByRole('button', { name: 'Personenprofil öffnen' });
+    await profileLink.press('Enter');
+    await page.waitForURL(`**/${profile}`);
+    await page.goBack();
+    await profileLink.and(page.locator(':focus')).waitFor();
+    assert.equal(await evidenceGroups.count(), 2, 'Browser Back lost the comparison evidence');
     const sizes = await evidenceGroups.evaluateAll((groups) => groups.map((group) => group.getBoundingClientRect().width));
     assert.ok(Math.abs(sizes[0] - sizes[1]) < 1, 'The two comparison groups have different widths');
     assert.ok(await detail.evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
@@ -392,6 +455,10 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     await page.getByRole('button', { name: /^Getrennte Gesichter auf Kopien desselben Fotos/ }).press('Enter');
     await detail.getByText('Mehrere Dateien zeigen dasselbe Foto. Die getrennten Ausschnitte sind derselben Person zugeordnet.').waitFor();
     assert.equal(await qualityNote.count(), 0, 'An exact-copy conflict was weakened by an unrelated quality hint');
+    await detail.getByRole('checkbox', { name: `Gesicht ${first.face_id} auswählen` }).check();
+    await detail.getByRole('checkbox', { name: `Gesicht ${second.face_id} auswählen` }).check();
+    assert.ok(await detail.getByRole('button', { name: 'Zuordnung als Referenz bestätigen' }).isDisabled());
+    assert.equal(await detail.getByRole('combobox').count(), 0, 'Multiple known co-photo faces could be assigned to one name');
     await detail.getByRole('button', { name: /Zu den Hinweisen/ }).press('Enter');
     await page.getByRole('button', { name: /^Möglicher Widerspruch zu bestätigten Referenzen/ }).press('Enter');
     await detail.getByText('Vergleichsprofil', { exact: false }).first().waitFor();
@@ -406,6 +473,27 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     assert.equal(await detail.getByRole('checkbox').count(), 0);
     assert.equal(await detail.getByRole('button', { name: /trennen|Zu „Ohne Namen“ verschieben/i }).count(), 0);
     assert.equal(await detail.getByRole('button', { name: 'Gesichtsgruppe öffnen' }).count(), 1);
+    await page.goto(`${webBase}/#/gesichter-pruefen/zuordnungen/gesicht/${second.face_id}`);
+    await page.getByRole('button', { name: /^Getrennte Gesichter auf Kopien desselben Fotos/ }).press('Enter');
+    await detail.getByRole('button', { name: `Originalfoto für ${first.filename} öffnen` }).waitFor();
+    assert.equal(await detail.getByRole('checkbox', { name: `Gesicht ${first.face_id} auswählen` }).count(), 0);
+    await detail.getByRole('checkbox', { name: `Gesicht ${second.face_id} auswählen` }).check();
+    await detail.getByRole('button', { name: 'Zuordnung als Referenz bestätigen' }).click();
+    const referenceFeedback = page.locator('.assignment-review__feedback')
+      .filter({ hasText: `1 Gesicht als Referenz für „${person.name}“ bestätigt.` });
+    await referenceFeedback.getByRole('button', { name: 'Rückgängig', exact: true }).click();
+    await page.getByText('Rückgängig gemacht: 1 Gesicht als Referenz bestätigt.', { exact: true }).waitFor();
+    assert.deepEqual(resolutionWrites.at(-1).face_ids, [second.face_id]);
+    assert.equal(resolutionWrites.at(-1).face_id, second.face_id);
+    assert.equal(resolutionWrites.at(-1).case_anchor_id, first.face_id);
+
+    exercisePaging = true;
+    await page.goto(`${webBase}/#/gesichter-pruefen/zuordnungen`);
+    await currentTab.click();
+    const more = page.getByRole('button', { name: 'Weitere Hinweise laden' });
+    await more.click();
+    await page.getByText('Die Hinweise wurden aktualisiert. Die Liste beginnt wieder auf der ersten Seite.').waitFor();
+    assert.equal(await page.getByRole('button', { name: /^Getrennte Gesichter auf Kopien desselben Fotos/ }).count(), 0);
     console.log('PASS assignment review: named correction, archive, partial scan, weak pair, neutral comparison and exact copy warnings');
   } finally {
     await page.close();

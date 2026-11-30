@@ -653,8 +653,8 @@ def _profile_comparison_items(faces, cohesion, outlier, face_id):
             continue
         item = _item("profile_comparison", group, comparison=baseline_faces,
                      reason="conflicting_profile_appearances", profile=(cohesion, outlier))
-        item.update(faces=item["faces"][:_COMPARISON_EXAMPLES],
-                    comparison_faces=[face.public() for face in baseline_faces[:_COMPARISON_EXAMPLES]],
+        item.update(faces=_comparison_examples(item["faces"], face_id),
+                    comparison_faces=_comparison_examples([face.public() for face in baseline_faces], face_id),
                     cohort_face_count=len(group), comparison_face_count=len(baseline_faces))
         if any(face.row["comparison_quality"] == LIMITED_COMPARISON_QUALITY for face in (*group, *baseline_faces)):
             item["has_limited_quality"] = True
@@ -662,6 +662,13 @@ def _profile_comparison_items(faces, cohesion, outlier, face_id):
         if len(items) > _MAX_COMPARISONS_PER_PROFILE:
             break
     return items
+
+
+def _comparison_examples(faces, focus):
+    examples = faces[:_COMPARISON_EXAMPLES]
+    if focus is not None and any(face["face_id"] == focus for face in faces[_COMPARISON_EXAMPLES:]):
+        examples[-1] = next(face for face in faces if face["face_id"] == focus)
+    return examples
 
 
 def profile_comparison_window(*, person_id=None, face_id=None, scan_after=None, include_dismissed=False, connection=None):
@@ -708,12 +715,16 @@ def profile_comparison_window(*, person_id=None, face_id=None, scan_after=None, 
                 "next_scan_after": people[_PROFILE_COMPARISON_SCAN - 1] if len(people) > _PROFILE_COMPARISON_SCAN else None}
 
 
-def _undismissed(conn, items):
+def _undismissed(conn, items, *, hide_confirmed_pairs=False):
     if not items:
         return items
     dismissed = {row[0] for row in conn.execute("""
         SELECT fingerprint FROM assignment_review_dismissal WHERE fingerprint IN (SELECT value FROM json_each(?))
     """, (json.dumps([item["id"] for item in items]),))}
+    if hide_confirmed_pairs:
+        dismissed.update(row[0] for row in conn.execute("""
+            SELECT fingerprint FROM face_pair_confirmation WHERE fingerprint IN (SELECT value FROM json_each(?))
+        """, (json.dumps([item["id"] for item in items if item["kind"] == "weak_pair"]),)))
     return [item for item in items if item["id"] not in dismissed]
 
 
@@ -770,7 +781,7 @@ def list_weak_pair_review(*, offset=0, limit=40, scan_after=None, connection=Non
                 limited |= any(face.vector is None for face in faces)
                 if item := _weak_pair(faces, profile):
                     candidates.append(item)
-        items = _undismissed(conn, candidates)
+        items = _undismissed(conn, candidates, hide_confirmed_pairs=True)
         complete = len(clusters) <= _WEAK_PAIR_SCAN
         return {
             "items": items[offset:offset + limit], "total": len(items), "has_more": offset + limit < len(items),
@@ -779,29 +790,89 @@ def list_weak_pair_review(*, offset=0, limit=40, scan_after=None, connection=Non
         }
 
 
-def split_weak_pair(case_id, face_ids):
-    """Revalidate the requested group and separate both faces atomically."""
+def require_weak_pair(cur, case_id, face_ids):
+    """Find the exact two-face case in the caller's current transaction."""
     if len(face_ids) != 2 or len(set(face_ids)) != 2:
         raise ValueError("Wähle beide Gesichter der Gruppe aus.")
+    row = cur.execute("SELECT cluster_id FROM face WHERE id = ?", (face_ids[0],)).fetchone()
+    if row is None or row["cluster_id"] is None:
+        raise ValueError("Die Gesichtsgruppe wurde inzwischen geändert.")
+    cluster_id = row["cluster_id"]
+    query = _face_query(_table_names(cur), unnamed=True)
+    faces = [_Face(row) for row in cur.execute(
+        query + " AND c.person_id IS NULL AND c.id = ? ORDER BY f.id LIMIT 3", (cluster_id,),
+    )]
+    current = _weak_pair(faces, get_clustering_profile(cur.connection))
+    if (
+        current is None or current["id"] != case_id or set(face_ids) != {face.id for face in faces}
+        or cur.execute("SELECT COUNT(*) FROM face WHERE cluster_id = ?", (cluster_id,)).fetchone()[0] != 2
+        or cur.execute("SELECT 1 FROM assignment_review_dismissal WHERE fingerprint = ?", (case_id,)).fetchone()
+        or cur.execute("SELECT 1 FROM face_pair_confirmation WHERE fingerprint = ?", (case_id,)).fetchone()
+    ):
+        raise ValueError("Die Gesichtsgruppe wurde inzwischen geändert.")
+    return cluster_id
+
+
+def confirm_weak_pair(case_id, face_ids):
+    """Record affirmative review evidence without forcing a future merge."""
     with closing(get_conn()) as conn, conn:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
-        row = cur.execute("SELECT cluster_id FROM face WHERE id = ?", (face_ids[0],)).fetchone()
-        if row is None or row["cluster_id"] is None:
-            raise ValueError("Die Gesichtsgruppe wurde inzwischen geändert.")
-        cluster_id = row["cluster_id"]
-        query = _face_query(_table_names(conn), unnamed=True)
-        faces = [_Face(row) for row in cur.execute(
-            query + " AND c.person_id IS NULL AND c.id = ? ORDER BY f.id LIMIT 3", (cluster_id,),
-        )]
-        face_ids_in_group = [face.id for face in faces]
-        current = _weak_pair(faces, get_clustering_profile(conn))
-        if (
-            current is None or current["id"] != case_id or not set(face_ids).issubset(face_ids_in_group)
-            or cur.execute("SELECT COUNT(*) FROM face WHERE cluster_id = ?", (cluster_id,)).fetchone()[0] != 2
-            or cur.execute("SELECT 1 FROM assignment_review_dismissal WHERE fingerprint = ?", (case_id,)).fetchone()
-        ):
-            raise ValueError("Die Gesichtsgruppe wurde inzwischen geändert.")
+        require_weak_pair(cur, case_id, face_ids)
+        ids = sorted(face_ids)
+
+        def mutate():
+            cur.execute("INSERT INTO face_pair_confirmation VALUES (?, ?, ?)", (case_id, *ids))
+            return len(ids)
+
+        return record_face_action(cur, ids, "confirm_weak_pair", mutate, case_id=case_id)
+
+
+def require_named_review_selection(cur, *, case_id, kind, person_id, face_id, case_anchor_id, face_ids, action,
+                                   expected_faces, target_person_id=None):
+    """Recompute a named case and check the exact requested crops under the write slot."""
+    selected = set(face_ids)
+    if not selected or len(selected) != len(face_ids) or (face_id is not None and selected != {face_id}):
+        raise ValueError("Wähle nur die Gesichter aus, die du gerade geprüft hast.")
+    if action in ("confirm_references", "assign_person") and kind == "same_photo" and len(selected) != 1:
+        raise ValueError("Wähle bei einem Fotowiderspruch dafür ein Gesicht nach dem anderen.")
+
+    if kind == "profile_comparison":
+        candidates = profile_comparison_window(
+            person_id=person_id, face_id=face_id or case_anchor_id or face_ids[0], connection=cur.connection,
+        )["items"]
+    else:
+        candidates = []
+        for anchor in dict.fromkeys((case_anchor_id or face_ids[0], face_ids[0])):
+            candidates.extend(assignment_review_window(
+                person_id=person_id, face_id=anchor, connection=cur.connection,
+            )["items"])
+    for item in candidates:
+        if item["id"] != case_id or item["kind"] != kind or item["person_id"] != person_id:
+            continue
+        available = {face["face_id"]: face for face in (*item["faces"], *item.get("comparison_faces", ()))}
+        if selected.issubset(available) and (face_id is None or face_id in available):
+            # Background grouping can recreate clusters without changing a named
+            # assignment. The recomputed fingerprint covers the actual evidence.
+            if any(expected_faces[face_id][1:] != (available[face_id]["review_status"], available[face_id]["person_name"])
+                   for face_id in selected):
+                break
+            if action == "assign_person" and target_person_id is not None:
+                query = _face_query(_table_names(cur)) + " AND f.id IN (SELECT value FROM json_each(?))"
+                current = (_Face(row) for row in cur.execute(query, (json.dumps(face_ids),)).fetchall())
+                if any(_other_person_in_photo(cur.connection, face, target_person_id) for face in current):
+                    raise ValueError("Die Zielperson ist auf demselben Foto bereits einem anderen Ausschnitt zugeordnet.")
+            return
+    raise ValueError("Der Hinweis oder die ausgewählten Gesichter haben sich geändert. Prüfe die Zuordnung erneut.")
+
+
+def split_weak_pair(case_id, face_ids):
+    """Revalidate the requested group and separate both faces atomically."""
+    with closing(get_conn()) as conn, conn:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        cluster_id = require_weak_pair(cur, case_id, face_ids)
+        face_ids_in_group = sorted(face_ids)
 
         def mutate():
             for face_id in face_ids_in_group:

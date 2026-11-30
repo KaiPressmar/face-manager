@@ -1038,6 +1038,22 @@ def _initialize_schema(conn, *, scan_sources: bool):
     )
     if "source_hash" not in {row["name"] for row in cur.execute("PRAGMA table_info(image_rename_intent)")}:
         cur.execute("ALTER TABLE image_rename_intent ADD COLUMN source_hash TEXT")
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS image_rename_quarantine (
+            id INTEGER PRIMARY KEY,
+            location_id INTEGER NOT NULL,
+            image_id INTEGER NOT NULL,
+            source_path TEXT NOT NULL,
+            target_path TEXT NOT NULL,
+            staging_path TEXT NOT NULL,
+            file_identity TEXT NOT NULL,
+            source_hash TEXT,
+            proof BLOB NOT NULL,
+            quarantined_at TEXT NOT NULL
+        )
+        """
+    )
     _create_import_job_table(cur)
     create_import_source_tables(cur)
     _create_app_settings_table(cur)
@@ -1063,6 +1079,8 @@ def _initialize_schema(conn, *, scan_sources: bool):
         "CREATE INDEX IF NOT EXISTS idx_image_capture_date "
         "ON image(captured_at) WHERE captured_at IS NOT NULL"
     )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_image_capture_utc_day "
+                "ON image(substr(captured_at_utc, 1, 10)) WHERE captured_at_utc IS NOT NULL")
     cur.execute(
         "CREATE INDEX IF NOT EXISTS idx_image_location_image_id "
         "ON image_location(image_id)"

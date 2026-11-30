@@ -83,6 +83,20 @@ class JourneyTest(unittest.TestCase):
         self.assertEqual(result["uncertain_count"], 3)
         self.assertEqual([edge["from"]["longitude"] for edge in result["connections"]], [1, 6])
 
+    def test_implausible_long_jump_keeps_both_stops_in_separate_sections(self):
+        start = datetime(2025, 7, 14, 10)
+        observations = [
+            Observation(1, 52.52, 13.405, start, start.replace(tzinfo=timezone.utc)),
+            Observation(2, 48.2082, 16.3738, start + timedelta(minutes=20),
+                        start.replace(tzinfo=timezone.utc) + timedelta(minutes=20)),
+            Observation(3, 48.250, 16.400, start + timedelta(hours=2),
+                        start.replace(tzinfo=timezone.utc) + timedelta(hours=2)),
+        ]
+        result = build_journey(observations)
+        self.assertEqual([stop["image_ids"] for stop in result["stops"]], [[1], [2], [3]])
+        self.assertEqual([stop["section"] for stop in result["stops"]], [1, 2, 2])
+        self.assertEqual([(leg["from_stop_id"], leg["to_stop_id"]) for leg in result["connections"]], [("2", "3")])
+
     def test_camera_date_filters_utc_order_and_keeps_exact_stop_ids_for_large_groups(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(schema, "DB_PATH", str(Path(folder) / "journey.sqlite")):
             schema.init_db(scan_sources=False)

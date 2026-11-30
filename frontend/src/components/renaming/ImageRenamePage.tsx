@@ -44,9 +44,17 @@ interface RenameReport {
   unreported: number;
 }
 
+interface RenameRecoveryPaths {
+  source_path: string;
+  target_path: string;
+  staging_path: string;
+}
+
 interface RenameRecovery {
   pending_count: number;
-  pending: { source_path: string; target_path: string; staging_path: string }[];
+  pending: RenameRecoveryPaths[];
+  quarantined_count?: number;
+  quarantined?: RenameRecoveryPaths[];
   resolved_count?: number;
 }
 
@@ -644,6 +652,25 @@ const ImageRenamePage: React.FC<{
     }
   };
 
+  const showRecoveryPaths = (paths: RenameRecoveryPaths[], total: number) => (
+    <details className="rename-outcome__details">
+      <summary>Betroffene Dateipfade anzeigen</summary>
+      {total > paths.length && <p>Die Liste zeigt die ersten {number.format(paths.length)} betroffenen Dateien.</p>}
+      <ul>
+        {paths.map((item) => (
+          <li key={`${item.source_path}\0${item.target_path}\0${item.staging_path}`}>
+            <span>Ursprünglicher Pfad</span><code>{item.source_path}</code>
+            <span>Zielpfad</span><code>{item.target_path}</code>
+            <span>Möglicher Pfad im Zwischenordner</span><code>{item.staging_path}</code>
+            <button type="button" className="secondary-button" onClick={(event) => void copyCandidatePath(event, item.staging_path)}>
+              Pfad im Zwischenordner kopieren
+            </button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+
   const revealCandidate = async (
     event: React.MouseEvent<HTMLButtonElement>,
     item: ImageRenameCandidate,
@@ -947,24 +974,15 @@ const ImageRenamePage: React.FC<{
           <button type="button" className="secondary-button" disabled={isCheckingRecovery} onClick={() => void checkRenameRecovery()}>
             {isCheckingRecovery ? "Speicherorte werden geprüft …" : "Speicherorte erneut prüfen"}
           </button>
-          <details className="rename-outcome__details">
-            <summary>Betroffene Dateipfade anzeigen</summary>
-            {renameRecovery.pending_count > renameRecovery.pending.length && (
-              <p>Die Liste zeigt die ersten {number.format(renameRecovery.pending.length)} betroffenen Dateien.</p>
-            )}
-            <ul>
-              {renameRecovery.pending.map((item) => (
-                <li key={item.source_path}>
-                  <span>Ursprünglicher Pfad</span><code>{item.source_path}</code>
-                  <span>Zielpfad</span><code>{item.target_path}</code>
-                  <span>Möglicher Pfad im Zwischenordner</span><code>{item.staging_path}</code>
-                  <button type="button" className="secondary-button" onClick={(event) => void copyCandidatePath(event, item.staging_path)}>
-                    Pfad im Zwischenordner kopieren
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </details>
+          {showRecoveryPaths(renameRecovery.pending, renameRecovery.pending_count)}
+        </section>
+      )}
+
+      {!!renameRecovery?.quarantined_count && (
+        <section className="settings-card rename-recovery" aria-labelledby="rename-restored-title">
+          <h2 id="rename-restored-title">Umbenennungen aus einer Sicherung</h2>
+          <p>{countWithLabel(renameRecovery.quarantined_count, "Datei", "Dateien")} zur manuellen Prüfung. Vergleiche den ursprünglichen und den geplanten Speicherort.</p>
+          {showRecoveryPaths(renameRecovery.quarantined ?? [], renameRecovery.quarantined_count)}
         </section>
       )}
 

@@ -1,6 +1,8 @@
 # Bildnachweise der README-Screenshots
 
-Der Profilvergleich zeigt Ausschnitte aus einem gemeinfreien NASA-Porträt von Eileen Collins. Die Teilgruppen dienen als Beispiel für die Ansicht. [NASA-Porträt in scikit-image](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/astronaut.png)
+Die Screenshots zur Zuordnungsprüfung, zum Profilvergleich und zur Zweiergruppe zeigen Varianten eines gemeinfreien NASA-Porträts von Eileen Collins. Die Zuordnungen und Gruppen dienen als Beispiel für die Ansichten. [NASA-Porträt in scikit-image](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/astronaut.png)
+
+Die Kartenansichten zum geöffneten Galeriefoto und zur ausgewählten Reise verwenden generierte Testbilder und beispielhafte Orts- und Zeitangaben.
 
 Die gezeigten Nationalparkfotos stammen aus der NPGallery des U.S. National Park Service. Die unten verlinkten Bilder sind dort als gemeinfrei ausgewiesen. Für die Screenshots wurden verkleinerte und zugeschnittene Kopien aus Vistarium verwendet. Die Datumsangaben und Standorte in der App dienen als Beispieldaten. [Vistarium](https://github.com/joshkaspar/vistarium)
 

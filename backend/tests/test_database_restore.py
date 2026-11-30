@@ -101,6 +101,33 @@ class DatabaseRestoreTest(unittest.TestCase):
             budget._policies.pop(root / "thumbnails")
             self.assertEqual(budget.get_preview_cache_policy(), (None, False))
 
+    def test_restore_reports_quarantined_rename_paths_without_scheduling_them(self):
+        with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:
+            root = Path(folder)
+            current, incoming = root / "database.sqlite", root / "incoming.sqlite"
+            make_database(current, "old")
+            make_database(incoming, "new")
+            self._isolate_restore(patches, current)
+            initialize = patches.enter_context(patch.object(app, "init_db"))
+            quarantine = patches.enter_context(patch.object(
+                app, "quarantine_restored_rename_intents",
+                side_effect=lambda: initialize.assert_called_once_with(recover=False, scan_sources=False),
+            ))
+            paths = [{"source_path": "/mnt/c/Trip.jpg", "target_path": "/mnt/c/Trip 2.jpg", "staging_path": "/mnt/c/Stage.jpg"}]
+            patches.enter_context(patch.object(app, "list_interrupted_image_renames", return_value={
+                "pending_count": 0, "pending": [], "quarantined_count": 1, "quarantined": paths,
+            }))
+            schedule = patches.enter_context(patch.object(app.image_path_cleanup, "schedule"))
+            reply = app.api_import_database(incoming.read_bytes())
+            self.assertEqual(reply, {"status": "imported", "rename_quarantined_count": 1})
+            quarantine.assert_called_once_with()
+            schedule.assert_not_called()
+
+            with (patch.object(app, "get_display_platform", return_value="windows"),
+                  patch.object(app, "to_display_path", side_effect=lambda path: "converted:" + path)):
+                recovery = app.api_list_interrupted_image_renames(None)
+            self.assertEqual(recovery["quarantined"][0]["source_path"], "converted:/mnt/c/Trip.jpg")
+
     def test_restore_preview_checks_schema_and_checksum_before_replacement(self):
         with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:
             root = Path(folder)
@@ -154,6 +181,10 @@ class DatabaseRestoreTest(unittest.TestCase):
     def _isolate_restore(self, patches, current):
         patches.enter_context(patch.object(app, "DB_PATH", str(current)))
         patches.enter_context(patch.object(app, "get_conn", side_effect=lambda: sqlite3.connect(current)))
+        patches.enter_context(patch.object(app, "quarantine_restored_rename_intents", return_value=0))
+        patches.enter_context(patch.object(app, "list_interrupted_image_renames", return_value={
+            "pending_count": 0, "pending": [], "quarantined_count": 0, "quarantined": [],
+        }))
         patches.enter_context(patch.object(app, "ensure_database_is_idle"))
         patches.enter_context(patch.object(app.auto_cluster_queue, "request_cancel", return_value=True))
         patches.enter_context(patch.object(app.auto_cluster_queue, "snapshot", return_value={"task": None}))

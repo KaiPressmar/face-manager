@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -23,6 +23,8 @@ _STOP_THRESHOLDS = {
     "city": (0.1, timedelta(minutes=45)),
 }
 JOURNEY_GAP = timedelta(hours=24)
+_LONG_LEG_KM = 200
+_MAX_LONG_LEG_SPEED_KMH = 1100
 _INFERENCE_WINDOW = timedelta(minutes=15)
 _INFERENCE_RADIUS_KM = 0.1
 _INFERENCE_TIME_SOURCES = ("gps_utc", "exif_original_offset")
@@ -132,7 +134,12 @@ def build_journey(observations: list[Observation], detail: JourneyDetail = "trip
         duration = None
         if previous and not starts_run and bool(previous.utc_time) == bool(first.utc_time):
             duration = first.order_time - previous.order_time
-        if previous and (starts_run or (duration and duration > JOURNEY_GAP)):
+        implausible = False
+        if (previous_anchor and previous_anchor.utc_time and first.utc_time and not previous_uncertain and not stop_uncertain
+                and duration and timedelta(0) < duration <= JOURNEY_GAP):
+            distance = _distance_km(previous_anchor, first)
+            implausible = distance > _LONG_LEG_KM and distance > _MAX_LONG_LEG_SPEED_KMH * (duration.total_seconds() / 3600)
+        if previous and (starts_run or implausible or (duration and duration > JOURNEY_GAP)):
             section += 1
         stops.append({
             "id": str(first.image_id),
@@ -147,7 +154,7 @@ def build_journey(observations: list[Observation], detail: JourneyDetail = "trip
             "inferred_image_ids": [],
             "uncertain": stop_uncertain,
         })
-        if (previous_anchor and not previous_uncertain and not stop_uncertain and duration
+        if (previous_anchor and not previous_uncertain and not stop_uncertain and not implausible and duration
                 and timedelta(0) < duration <= JOURNEY_GAP and first.location() != previous_anchor.location()):
             connections.append({
                 "from": previous_anchor.location(), "to": first.location(),
@@ -163,7 +170,10 @@ def build_journey(observations: list[Observation], detail: JourneyDetail = "trip
     }
 
 
-def _infer_stop_membership(journey: dict, observations: list[Observation], unlocated: list[_UnlocatedCapture]) -> None:
+def _infer_stop_membership(
+    journey: dict, observations: list[Observation], unlocated: list[_UnlocatedCapture],
+    *, has_hidden_observation: Callable[[datetime, datetime], bool] | None = None,
+) -> None:
     if not any(photo.eligible for photo in unlocated):
         return
     chronology = _ordered_observations([*observations, *unlocated])
@@ -189,6 +199,8 @@ def _infer_stop_membership(journey: dict, observations: list[Observation], unloc
         if (timedelta(0) < photo.utc_time - before.utc_time <= _INFERENCE_WINDOW
                 and timedelta(0) < after.utc_time - photo.utc_time <= _INFERENCE_WINDOW
                 and _distance_km(before, after) <= _INFERENCE_RADIUS_KM):
+            if has_hidden_observation and has_hidden_observation(before.utc_time, after.utc_time):
+                continue
             after_image[before.image_id] = photo.image_id
 
     if not after_image:
@@ -290,8 +302,24 @@ def list_journey(
                 if display_time is not None:
                     eligible = wall is not None and verified and row["latitude"] is None and row["longitude"] is None
                     unlocated.append(_UnlocatedCapture(row["id"], display_time.replace(tzinfo=None), utc, eligible))
-    journey = build_journey(observations, detail)
-    _infer_stop_membership(journey, observations, unlocated)
+        def has_hidden_observation(start, end):
+            # Album and date filters can hide a genuine intervening observation.
+            start_text, end_text = start.isoformat(), end.isoformat()
+            return connection.execute(
+                f"""SELECT 1 FROM image i
+                    WHERE captured_at_utc IS NOT NULL AND {_VALID_LOCATION}
+                    AND substr(captured_at_utc, 1, 10) BETWEEN COALESCE(date(?, '-1 day'), '0000-01-01')
+                        AND COALESCE(date(?, '+1 day'), '9999-12-31')
+                    AND julianday(captured_at_utc) BETWEEN julianday(?) AND julianday(?)
+                    AND NOT COALESCE(({scope_filter}), 0) LIMIT 1""",
+                [start_text, end_text, start_text, end_text, *parameters],
+            ).fetchone() is not None
+
+        journey = build_journey(observations, detail)
+        _infer_stop_membership(
+            journey, observations, unlocated,
+            has_hidden_observation=has_hidden_observation if from_date or to_date or album_id else None,
+        )
     return {
         **journey,
         "missing_location_count": missing_location - journey["inferred_location_count"],

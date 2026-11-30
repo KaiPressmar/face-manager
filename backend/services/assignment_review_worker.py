@@ -2,7 +2,7 @@
 
 import json
 import logging
-from contextlib import closing
+from contextlib import closing, nullcontext
 from time import monotonic
 
 from ..db.schema import get_conn
@@ -19,6 +19,23 @@ def _worker_tables(profile_comparisons):
 
 
 def initialize_assignment_review_worker(cur):
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS assignment_review_page_state (
+            id INTEGER PRIMARY KEY CHECK(id = 1), generation INTEGER NOT NULL
+        )
+    """)
+    cur.execute("INSERT OR IGNORE INTO assignment_review_page_state VALUES (1, 1)")
+    for table, events in (
+        ("person_suggestion_state", ("UPDATE OF generation",)),
+        ("assignment_review_dismissal", ("INSERT", "DELETE")),
+        ("face_pair_confirmation", ("INSERT", "DELETE")),
+    ):
+        for event in events:
+            cur.execute(f"""
+                CREATE TRIGGER IF NOT EXISTS assignment_review_page_{table}_{event.split()[0].lower()}
+                AFTER {event} ON {table}
+                BEGIN UPDATE assignment_review_page_state SET generation = generation + 1 WHERE id = 1; END
+            """)
     for profile_comparisons in (False, True):
         scan, hints = _worker_tables(profile_comparisons)
         cur.execute(f"""
@@ -148,18 +165,24 @@ def _status(conn, generation, state, hints):
     }
 
 
-def assignment_review_status():
+def assignment_review_page_generation(conn):
+    return conn.execute("SELECT generation FROM assignment_review_page_state WHERE id = 1").fetchone()[0]
+
+
+def assignment_review_status(*, connection=None):
     scan, hints = _worker_tables(False)
-    with closing(get_conn()) as conn:
-        conn.execute("BEGIN")
+    with (closing(get_conn()) if connection is None else nullcontext(connection)) as conn:
+        if connection is None:
+            conn.execute("BEGIN")
         return _status(conn, *_read_state(conn, scan), hints)
 
 
-def cached_assignment_review(*, person_id=None, offset=0, limit=40, profile_comparisons=False):
+def cached_assignment_review(*, person_id=None, offset=0, limit=40, profile_comparisons=False, connection=None):
     """Return the completed generation or defer to the current foreground scan."""
     scan, hints = _worker_tables(profile_comparisons)
-    with closing(get_conn()) as conn:
-        conn.execute("BEGIN")
+    with (closing(get_conn()) if connection is None else nullcontext(connection)) as conn:
+        if connection is None:
+            conn.execute("BEGIN")
         generation, state = _read_state(conn, scan)
         status = _status(conn, generation, state, hints)
         if status["pending"]:

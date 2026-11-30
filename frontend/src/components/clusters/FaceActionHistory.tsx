@@ -15,6 +15,7 @@ export function describeFaceAction(action: FaceHistoryAction): string {
   if (action.action === "accept_review_suggestions") return `${count} aus bestätigten Vorschlägen aussortiert`;
   if (action.action === "move_to_unnamed") return `${count} zu „Ohne Namen“ verschoben`;
   if (action.action === "split_weak_pair") return `${count} aus einer unbenannten Gruppe getrennt`;
+  if (action.action === "confirm_weak_pair") return `${count} als gemeinsame Gruppe bestätigt`;
   if (action.action === "trust_example") return `${count} als Referenz bestätigt`;
   if (action.action === "untrust_example") return `${count} als Referenz entfernt`;
   if (action.action === "reject_person") return `${count} von Vorschlägen für diese Person ausgeschlossen`;

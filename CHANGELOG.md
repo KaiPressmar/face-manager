@@ -16,6 +16,7 @@ Requests, nicht in diese Versionshinweise.
 - „Gesichter prüfen“ bündelt Namensvorschläge, unbenannte Gesichter und die Prüfung bestehender Zuordnungen. Face Manager sucht im Hintergrund nach Auffälligkeiten. Du kannst Hinweise und frühere Sicherungen prüfen und mehrere ausgewählte Gesichter gemeinsam korrigieren.
 - Unter „Zuordnungen prüfen“ kannst du Zweiergruppen mit wenig Vergleichsmaterial gezielt einblenden, vergleichen und in zwei Einzelgesichter trennen.
 - Bei unklaren Personenprofilen kannst du unterschiedlich aussehende Gruppen und ihre Originalfotos nebeneinander vergleichen.
+- Öffne vom Foto aus seinen Aufnahmeort, entdecke Reisen um den Aufnahmetag und kehre direkt zum Foto zurück.
 
 ### Verbessert
 
@@ -31,6 +32,8 @@ Requests, nicht in diese Versionshinweise.
 - Prüfe fehlende Originale, bevor du Bibliothekseinträge entfernst. Bei der Umbenennung siehst du beide Namen und die genaue Zahl der Dateien, die geändert werden.
 - Fotos, Filter und Auswahl sind in der Bibliothek übersichtlicher angeordnet. Die Galerie bündelt Dateiaktionen unter „Bilddetails“.
 - Die Karte zeigt, ob du Fotos im sichtbaren Ausschnitt oder aus einer festen Auswahl betrachtest. Erste Ortstreffer erscheinen schon während der Suche.
+- Eine ausgewählte Reise zeigt ihren Zeitraum, die Reihenfolge der Stopps und die Luftlinie zwischen verbundenen Stopps.
+- Auffällige Gesichter kannst du direkt im Vergleich bestätigen oder korrigieren und die Entscheidung rückgängig machen.
 - Öffne den Fotobuchentwurf direkt aus dem Reisealbum. In kleinen Fenstern erreichst du die Exportaktionen bei der Vorschau und kannst beim Schließen den Entwurf speichern.
 - Unter „Daten und Wartung“ findest du Sicherung, gemeinsame Ordner und Diagnose schneller. Versionshinweise lassen sich nach einem Update bei Bedarf öffnen.
 - Große Fotobibliotheken öffnen sich schneller und lange Fotolisten scrollen flüssiger.
@@ -57,6 +60,10 @@ Requests, nicht in diese Versionshinweise.
 - Bei der Album-Auswahl bleiben nur verfügbare Fotos markiert. Die Dateiauswahl bleibt beim Sortieren und Ändern der Seitengröße erhalten.
 - Nach dem Entfernen eines Filters bleibt die Tastaturbedienung an der Filterleiste. „Zurück“ schließt in der Galerie zuerst die Bilddetails.
 - Die geprüfte Vorschau eines neuen Ordners bleibt erhalten, bis du sie übernimmst oder verwirfst.
+- Nach einem fehlgeschlagenen Ordnerwechsel kannst du die Vorschau verwerfen und den bisherigen Ordner erneut prüfen.
+- Unterbrochene Umbenennungen aus einer anderen Sicherung kannst du anhand ihrer Dateipfade prüfen und die Bibliothek dabei weiterverwenden.
+- Eigene Ortsnamen und Verkehrsmittel in Fotobuchentwürfen bleiben erhalten, wenn neue Fotos zu einem Stopp hinzukommen.
+- Beim Blättern durch Prüffälle bleiben Hinweise auch bei einer Aktualisierung auffindbar.
 - Nach dem Ausschalten der automatischen Update-Prüfung erscheint kein Hinweis mehr aus einer noch laufenden Prüfung.
 - In schmalen Fenstern bleibt die Karte nach „Fotoorte auf Karte zeigen“ oder „Stopp auf Karte zeigen“ direkt mit der Tastatur bedienbar.
 - Beim Schließen der Galerie kehrt der Tastaturfokus auch in langen Fotolisten zum ursprünglich geöffneten Foto zurück.

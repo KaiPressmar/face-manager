@@ -4,7 +4,7 @@ import os
 import stat
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 from backend.db import schema
 from backend.services import storage
 from backend.services.filename_format import filename_validation_error
+from backend.services.pipeline import ImportProcessor
 
 
 RENAME_FILE_INFO = SimpleNamespace(
@@ -327,7 +328,7 @@ class RenameCandidateQueryTest(unittest.TestCase):
         self.assertEqual(staging.read_bytes(), b"original bytes")
 
         self.assertEqual(storage.recover_interrupted_image_renames(), {
-            "pending_count": 0, "pending": [], "resolved_count": 1,
+            "pending_count": 0, "pending": [], "quarantined_count": 0, "quarantined": [], "resolved_count": 1,
         })
         self.assertEqual(source.read_bytes(), b"original bytes")
         self.assertFalse(target.exists())
@@ -368,6 +369,47 @@ class RenameCandidateQueryTest(unittest.TestCase):
         self.assertEqual(storage.recover_interrupted_image_renames()["resolved_count"], 1)
         self.assertFalse(staging.exists())
         self.assertEqual(source.read_bytes(), b"original bytes")
+
+    def test_restored_foreign_rename_is_archived_without_touching_files_or_locking_paths(self):
+        image_id, source, target, staging = self._interrupt_rename(after_move=1)
+        source.write_bytes(b"replacement source")
+        target.write_bytes(b"independent target")
+        with patch.object(storage, "_rename_operation_lock", return_value=nullcontext(b"foreign installation key")):
+            self.assertEqual(storage.quarantine_restored_rename_intents(), 1)
+            self.assertEqual(storage.quarantine_restored_rename_intents(), 0)
+            self.assertEqual(storage.recover_interrupted_image_renames()["resolved_count"], 0)
+
+        schema.init_db(scan_sources=False)
+        report = storage.list_interrupted_image_renames()
+        self.assertEqual(report["pending_count"], 0)
+        self.assertEqual(report["quarantined_count"], 1)
+        self.assertEqual(report["quarantined"], [{
+            "source_path": str(source), "target_path": str(target), "staging_path": str(staging),
+        }])
+        with closing(schema.get_conn()) as conn:
+            for path in (source, target):
+                ImportProcessor._check_rename_intent(conn.cursor(), str(path))
+        self.assertTrue(storage.delete_image(image_id))
+        self.assertEqual(storage.list_interrupted_image_renames()["quarantined_count"], 1)
+        self.assertEqual(source.read_bytes(), b"replacement source")
+        self.assertEqual(target.read_bytes(), b"independent target")
+        self.assertEqual(staging.read_bytes(), b"original bytes")
+
+    def test_restored_local_and_legacy_signed_renames_stay_guarded_and_recoverable(self):
+        image_id, source, _, staging = self._interrupt_rename(after_move=1)
+        self.assertEqual(storage.quarantine_restored_rename_intents(), 0)
+        with storage._rename_operation_lock() as key, closing(schema.get_conn()) as conn, conn:
+            intent = dict(conn.execute("SELECT * FROM image_rename_intent").fetchone())
+            conn.execute("UPDATE image SET content_hash = ? WHERE id = ?", (intent["source_hash"], image_id))
+            intent["source_hash"] = None
+            conn.execute("UPDATE image_rename_intent SET source_hash = NULL, proof = ?",
+                         (storage._rename_intent_proof(intent, key),))
+        self.assertEqual(storage.quarantine_restored_rename_intents(), 0)
+        with self.assertRaises(storage.PendingImageRenameError):
+            storage.delete_image(image_id)
+        self.assertEqual(storage.recover_interrupted_image_renames()["resolved_count"], 1)
+        self.assertEqual(source.read_bytes(), b"original bytes")
+        self.assertFalse(staging.exists())
 
     def test_interrupted_move_does_not_clobber_replacement_or_trust_tampered_intent(self):
         _, source, _, staging = self._interrupt_rename(after_move=1)

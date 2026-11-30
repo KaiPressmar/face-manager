@@ -14,7 +14,7 @@ _ACTIONS = (
     "assign_person", "mark_unknown_person", "mark_not_face", "move_to_unnamed",
     "trust_example", "untrust_example", "reject_person",
     "accept_person_suggestions", "accept_review_suggestions",
-    "split_weak_pair",
+    "split_weak_pair", "confirm_weak_pair",
 )
 _HISTORY_LIMIT = 50
 _PREVIEW_LIMIT = 10
@@ -148,16 +148,29 @@ def _summary(row) -> dict:
     }
 
 
-def record_face_action(cur, face_ids, action, mutation):
+def _include_pair_confirmation(cur, rows, case_id):
+    confirmed = cur.execute(
+        "SELECT 1 FROM face_pair_confirmation WHERE fingerprint = ?",
+        (case_id,),
+    ).fetchone() is not None
+    for row in rows:
+        row["weak_case_confirmation"] = [case_id, confirmed]
+
+
+def record_face_action(cur, face_ids, action, mutation, *, case_id=None):
     """Run a normal assignment/archive mutation with a journal in its SQLite transaction."""
     if not cur.connection.in_transaction or action not in _ACTIONS:
         raise RuntimeError("A face action must have a write transaction and a reversible operation")
     before = _selected_states(cur, face_ids)
     if len(before) != len(face_ids):
         raise LookupError("Mindestens ein ausgewähltes Gesicht wurde nicht gefunden.")
+    if case_id is not None:
+        _include_pair_confirmation(cur, before, case_id)
     with pause_face_action_watch(cur):
         result = mutation()
     after = _selected_states(cur, face_ids)
+    if case_id is not None:
+        _include_pair_confirmation(cur, after, case_id)
     changed = [(previous, current) for previous, current in zip(before, after) if previous != current]
     if not changed:
         return result, None
@@ -303,6 +316,19 @@ def _restore_states(cur, actual, desired):
     """, ((cluster_id,) for cluster_id in active_clusters.keys() - target_clusters.keys()))
 
 
+def _replay_pair_confirmation(cur, case_id, face_ids, redo):
+    if redo:
+        from .assignment_review import require_weak_pair
+
+        try:
+            require_weak_pair(cur, case_id, face_ids)
+        except ValueError as exc:
+            raise FaceActionConflict(_CONFLICT) from exc
+        cur.execute("INSERT INTO face_pair_confirmation VALUES (?, ?, ?)", (case_id, *face_ids))
+    else:
+        cur.execute("DELETE FROM face_pair_confirmation WHERE fingerprint = ?", (case_id,))
+
+
 def replay_face_action(action_id, revision, library_id, *, redo=False):
     """Apply one matching head once, returning the new history snapshot."""
     from .storage import invalidate_image_query_cache, mark_persons_dirty_for_recluster, person_suggestion_epoch_guard
@@ -319,11 +345,17 @@ def replay_face_action(action_id, revision, library_id, *, redo=False):
         before, after = (json.loads(entry[key]) for key in ("before_state", "after_state"))
         expected, desired = (before, after) if redo else (after, before)
         actual = _selected_states(cur, [row["id"] for row in expected])
+        confirmation = expected[0]["weak_case_confirmation"][0] if entry["action"] == "confirm_weak_pair" else None
+        if confirmation is not None:
+            _include_pair_confirmation(cur, actual, confirmation)
         if len(actual) != len(expected) or any(not _same_assignment(row, snapshot) for row, snapshot in zip(actual, expected)):
             raise FaceActionConflict(_CONFLICT)
         split_pair_ids = _check_weak_pair_replay(cur, actual, expected, desired, redo) if entry["action"] == "split_weak_pair" else None
         with pause_face_action_watch(cur):
-            _restore_states(cur, actual, desired)
+            if confirmation is None:
+                _restore_states(cur, actual, desired)
+            else:
+                _replay_pair_confirmation(cur, confirmation, [row["id"] for row in actual], redo)
             if split_pair_ids is not None:
                 sql = "INSERT INTO face_pair_separation VALUES (?, ?)" if redo else """
                     DELETE FROM face_pair_separation WHERE first_face_id = ? AND second_face_id = ?

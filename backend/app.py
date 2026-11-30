@@ -18,7 +18,7 @@ from io import BytesIO
 from pathlib import Path
 from queue import Full, Queue
 from time import monotonic
-from typing import Annotated, List
+from typing import Annotated, List, Literal
 
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request
 from fastapi import Path as ApiPath
@@ -65,16 +65,19 @@ from .services.archive_repair import (
     undo_archive_repair,
 )
 from .services.assignment_review import (
+    confirm_weak_pair,
     get_assignment_review_face,
     list_assignment_review,
     list_assignment_review_references,
     list_profile_comparisons,
     list_weak_pair_review,
+    require_named_review_selection,
     split_weak_pair,
 )
 from .services.assignment_review_metadata import dismiss_evidence
 from .services.assignment_review_worker import (
-    assignment_review_status, cached_assignment_review, refresh_assignment_review, reset_assignment_review_cache,
+    assignment_review_page_generation, assignment_review_status, cached_assignment_review,
+    refresh_assignment_review, reset_assignment_review_cache,
 )
 from .services.face_calibration import refresh_face_calibration
 from .services.desktop import (
@@ -216,6 +219,7 @@ from .services.storage import (
     normalize_face_status_filters,
     preview_image_location_renames,
     list_interrupted_image_renames,
+    quarantine_restored_rename_intents,
     recover_interrupted_image_renames,
     rename_cluster,
     rename_person,
@@ -1701,8 +1705,12 @@ def api_undo_archive_repair(selection: _ArchiveRepairUndo):
     return _finish_archive_repair(undo_archive_repair, selection.batch_id)
 
 
-def _initialize_restored_library(*, from_backup: bool = True) -> None:
+def _initialize_restored_library(*, from_backup: bool = True) -> int:
     init_db(recover=False, scan_sources=False)
+    rename_quarantined_count = 0
+    if from_backup:
+        quarantine_restored_rename_intents()
+        rename_quarantined_count = list_interrupted_image_renames()["quarantined_count"]
     reset_assignment_review_cache()
     import_queue.reload_from_library()
     if from_backup:
@@ -1711,6 +1719,7 @@ def _initialize_restored_library(*, from_backup: bool = True) -> None:
     reset_import_resources()
     invalidate_image_query_cache()
     app_cache.clear()
+    return rename_quarantined_count
 
 
 @app.post("/api/database/import")
@@ -1733,6 +1742,7 @@ def api_import_database(
     upload = backup = rollback_copy = None
     backup_ready = replaced = library_ready = False
     restore_gate = drain_started = geo_stopped = suggestion_worker_stopped = review_worker_stopped = False
+    rename_quarantined_count = 0
 
     try:
         current.parent.mkdir(parents=True, exist_ok=True)
@@ -1775,7 +1785,7 @@ def api_import_database(
         os.replace(upload, current)
         replaced = True
         remove_database_sidecars(current)
-        _initialize_restored_library()
+        rename_quarantined_count = _initialize_restored_library()
         if backup_ready:
             recovery_folder = current.parent / "restore-backups"
             recovery_folder.mkdir(exist_ok=True)
@@ -1859,7 +1869,10 @@ def api_import_database(
             except Exception:
                 logger.exception("Could not schedule post-restore clustering")
 
-    return {"status": "imported"}
+    result = {"status": "imported"}
+    if rename_quarantined_count:
+        result["rename_quarantined_count"] = rename_quarantined_count
+    return result
 
 
 @app.post("/api/process-folder")
@@ -2616,6 +2629,17 @@ class _WeakPairSplit(_AssignmentReviewScope):
     face_ids: list[_AssignmentReviewId] = Field(min_length=2, max_length=2)
 
 
+class _AssignmentReviewResolve(_AssignmentReviewScope):
+    case_id: _AssignmentReviewFingerprint
+    case_anchor_id: _AssignmentReviewId | None = None
+    kind: Literal["recurrence", "same_photo", "similar_name", "outlier", "profile_comparison", "weak_pair"]
+    action: Literal["confirm_references", "move_to_unnamed", "mark_unknown_person", "assign_person", "confirm_group"]
+    face_ids: list[_AssignmentReviewId] = Field(min_length=1, max_length=32)
+    expected_faces: list[dict] = Field(default_factory=list, max_length=32)
+    target_person_id: _AssignmentReviewId | None = None
+    target_person_name: str | None = Field(default=None, max_length=256)
+
+
 class _AssignmentReviewReferences(BaseModel):
     library_id: str = Field(min_length=1, max_length=64)
     person_id: _AssignmentReviewId
@@ -2651,6 +2675,38 @@ def _archive_assignment_review_item(candidate: dict) -> dict:
     return item
 
 
+def _assignment_review_page(person_id, face_id, offset, scan_after, include_weak_pairs, include_profile_comparisons,
+                            page_source, page_generation):
+    with closing(get_conn()) as conn:
+        conn.execute("BEGIN")
+        generation = assignment_review_page_generation(conn)
+        if page_generation is not None and page_generation != generation:
+            raise HTTPException(status_code=409, detail="Die Prüfung hat sich geändert. Lade die Hinweise ab Seite eins.")
+        can_use_cache = scan_after is None and face_id is None and not include_weak_pairs
+        hints, status = None, None
+        if page_source != "window" and can_use_cache:
+            hints, status = cached_assignment_review(
+                person_id=person_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE,
+                profile_comparisons=include_profile_comparisons, connection=conn,
+            )
+        if page_source == "cache" and hints is None:
+            raise HTTPException(status_code=409, detail="Die Prüfung hat sich geändert. Lade die Hinweise ab Seite eins.")
+        source = "cache" if hints is not None else "window"
+        if hints is None:
+            parameters = dict(offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE, scan_after=scan_after, connection=conn)
+            if include_weak_pairs:
+                hints = list_weak_pair_review(**parameters)
+            elif include_profile_comparisons:
+                hints = list_profile_comparisons(person_id=person_id, face_id=face_id, **parameters)
+            else:
+                hints = list_assignment_review(person_id=person_id, face_id=face_id, **parameters)
+                if status is None:
+                    status = assignment_review_status(connection=conn)
+        if include_weak_pairs or include_profile_comparisons:
+            status = None
+        return {**hints, "page_source": source, "page_generation": generation}, status
+
+
 @app.get("/api/assignment-review")
 def api_assignment_review(
     person_id: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
@@ -2660,6 +2716,8 @@ def api_assignment_review(
     scan_after: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
     include_weak_pairs: bool = False,
     include_profile_comparisons: bool = False,
+    page_source: Literal["window", "cache"] | None = None,
+    page_generation: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
 ):
     generation = library.get_generation()
     library_id = get_person_suggestion_epoch()
@@ -2677,30 +2735,9 @@ def api_assignment_review(
     if person_id is not None and person is None:
         library.get_generation(generation)
         raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.")
-    if include_weak_pairs:
-        hints = list_weak_pair_review(offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE, scan_after=scan_after)
-        review_status = None
-    elif include_profile_comparisons:
-        review_status = None
-        hints = None
-        if scan_after is None and face_id is None:
-            hints, _ = cached_assignment_review(
-                person_id=person_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE, profile_comparisons=True,
-            )
-        if hints is None:
-            hints = list_profile_comparisons(
-                person_id=person_id, face_id=face_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE, scan_after=scan_after,
-            )
-    elif scan_after is None and face_id is None:
-        hints, review_status = cached_assignment_review(
-            person_id=person_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE,
-        )
-    else:
-        hints, review_status = None, assignment_review_status()
-    if hints is None:
-        hints = list_assignment_review(
-            person_id=person_id, face_id=face_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE, scan_after=scan_after,
-        )
+    hints, review_status = _assignment_review_page(
+        person_id, face_id, offset, scan_after, include_weak_pairs, include_profile_comparisons, page_source, page_generation,
+    )
     backups = {
         "candidates": [], "conflicts": [], "review_count": 0, "has_more": False,
         "checked_backups": 0, "skipped_conflicts": 0, "dismissed_count": 0, "latest_batch": None,
@@ -2806,6 +2843,67 @@ def api_split_weak_pair(selection: _WeakPairSplit):
     assignment_review_worker.wake()
     notify_clusters_changed("split_weak_pair")
     return {"updated_count": count, "history_action": history_action}
+
+
+@app.post("/api/assignment-review/resolve")
+@safe_cluster_mutation
+def api_resolve_assignment_review(selection: _AssignmentReviewResolve):
+    _require_assignment_review_library(selection.library_id)
+    action = selection.action
+    face_ids = selection.face_ids
+    try:
+        with shared_library_preview.local_face_history_allowed() as history_available:
+            if not history_available:
+                raise HTTPException(status_code=409, detail=_SHARED_FACE_HISTORY_BLOCK)
+            if action == "confirm_group":
+                if selection.kind != "weak_pair" or selection.person_id is not None or selection.face_id is not None:
+                    raise HTTPException(status_code=422, detail="Wähle eine unbenannte Zweiergruppe.")
+                count, history = confirm_weak_pair(selection.case_id, face_ids)
+            else:
+                if selection.kind == "weak_pair" or selection.person_id is None:
+                    raise HTTPException(status_code=422, detail="Wähle Gesichter in einem benannten Profil.")
+                count, history = _resolve_named_review(selection)
+    except (LookupError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    if action in ("move_to_unnamed", "mark_unknown_person", "assign_person"):
+        reset_import_resources()
+        mark_cluster_assignments_dirty("resolve_assignment_review")
+    else:
+        person_suggestion_worker.wake()
+        assignment_review_worker.wake()
+    notify_clusters_changed("resolve_assignment_review")
+    return {"updated_count": count, "history_action": history}
+
+
+def _resolve_named_review(selection):
+    face_ids, person_id = selection.face_ids, selection.person_id
+    expected_faces = _expected_face_assignments(selection.expected_faces)
+    if expected_faces is None or set(expected_faces) != set(face_ids):
+        raise HTTPException(status_code=422, detail="Lade die ausgewählten Gesichter erneut.")
+    validate = partial(
+        require_named_review_selection, case_id=selection.case_id, kind=selection.kind, person_id=person_id,
+        face_id=selection.face_id, case_anchor_id=selection.case_anchor_id, face_ids=face_ids, action=selection.action,
+        expected_faces=expected_faces, target_person_id=selection.target_person_id,
+    )
+    options = dict(record_history=True,
+                   expected_review_metadata=_expected_review_face_metadata(selection.expected_faces), validate=validate)
+    if selection.action == "confirm_references":
+        return set_trusted_assignment_examples(face_ids, person_id, **options)
+    if selection.action == "move_to_unnamed":
+        return move_faces_to_unnamed(face_ids, person_id, reject_previous=True, **options)
+    if selection.action == "mark_unknown_person":
+        return mark_faces_with_review_status(
+            face_ids, "unknown_person", expected_source_person_id=person_id, reject_source=True, **options,
+        )
+    target = selection.target_person_name
+    if not target or not target.strip() or selection.target_person_id == person_id:
+        raise HTTPException(status_code=422, detail="Wähle eine andere Person als Ziel.")
+    result = assign_faces_to_person(
+        face_ids, target, expected_source_person_id=person_id, reject_source=True,
+        expected_target_person_id=selection.target_person_id, **options,
+    )
+    return len(face_ids), result[1]
 
 
 @app.post("/api/assignment-review/archive/undo")
@@ -3949,10 +4047,12 @@ def api_preview_image_rename_candidates(request: Request, data: dict = Body(...)
 
 def _display_rename_recovery(request: Request, result: dict) -> dict:
     if get_display_platform(request) == "windows":
-        result["pending"] = [
-            {key: to_display_path(value) for key, value in item.items()}
-            for item in result["pending"]
-        ]
+        for group in ("pending", "quarantined"):
+            if group in result:
+                result[group] = [
+                    {key: to_display_path(value) for key, value in item.items()}
+                    for item in result[group]
+                ]
     return result
 
 

@@ -70,6 +70,14 @@
 .gps-page__selection-count { color: var(--text-strong); font-weight: 700; }
 .gps-page__selection .gps-page__filters { margin: 0; max-width: 100%; }
 .gps-page__selection .gps-page__filters button { max-width: 100%; overflow-wrap: anywhere; }
+.gps-page__selection .gps-page__scope-actions { margin: 0; }
+.gps-page__scope-actions:empty { display: none; }
+.gps-page__trip-context { justify-content: space-between; border-color: var(--accent-border); }
+.gps-page__trip-context h2 { margin: 0; font-size: .9375rem; }
+.gps-page__trip-context p { margin: 4px 0 0; color: var(--text-muted); font-size: .8125rem; }
+.gps-page__trip-context button, .gps-page__photo-context button { min-height: 40px; padding: 6px 10px; }
+.gps-page__photo-context { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.gps-page__photo-context p { margin: 0; overflow-wrap: anywhere; }
 .gps-page__selection .gps-page__reset {
   margin: 0;
   border-color: var(--border-strong);
@@ -207,6 +215,7 @@
 .gps-journey__number-label { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 .gps-journey__notes { padding-left: 18px; color: var(--text-muted); font-size: 11px; line-height: 1.5; }
 .gps-journey__gap { margin: 12px 0 5px; color: var(--text-muted); font-size: 11px; }
+.gps-journey__leg { margin: 3px 0 3px 12px; }
 .gps-journey-inference { margin: 10px 0; color: var(--text-muted); font-size: 12px; }
 .gps-journey-inference label { display: flex; align-items: center; gap: 8px; min-height: 34px; color: var(--text-strong); }
 .gps-journey-inference input { flex-shrink: 0; width: 17px; height: 17px; accent-color: var(--accent); }

@@ -154,6 +154,7 @@ class _AlbumLayoutDraftBody(_AlbumDraftOptions):
         Annotated[str, Field(pattern=r"^[0-9]{1,19}$")],
         Annotated[str, Field(max_length=60)],
     ] | None = None
+    stopAnchors: dict[_AlbumDraftStopId, Annotated[list[_AlbumDraftStopId], Field(min_length=1, max_length=8)]] | None = None
 
 
 _AlbumImageId = Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]

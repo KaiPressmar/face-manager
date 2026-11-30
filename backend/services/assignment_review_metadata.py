@@ -33,6 +33,14 @@ def initialize_assignment_review_metadata(cur):
         CREATE INDEX IF NOT EXISTS idx_face_pair_separation_second ON face_pair_separation(second_face_id)
     """)
     cur.execute("""
+        CREATE TABLE IF NOT EXISTS face_pair_confirmation (
+            fingerprint TEXT PRIMARY KEY,
+            first_face_id INTEGER NOT NULL REFERENCES face(id) ON DELETE CASCADE,
+            second_face_id INTEGER NOT NULL REFERENCES face(id) ON DELETE CASCADE,
+            CHECK(first_face_id < second_face_id)
+        )
+    """)
+    cur.execute("""
         CREATE TRIGGER IF NOT EXISTS face_pair_separation_changed_crop
         AFTER UPDATE OF image_id, bbox_x, bbox_y, bbox_w, bbox_h ON face
         WHEN OLD.image_id IS NOT NEW.image_id OR OLD.bbox_x IS NOT NEW.bbox_x OR OLD.bbox_y IS NOT NEW.bbox_y
