@@ -174,8 +174,20 @@ async function verifyPhotoMapRoute(page, webBase, photo, screenshot) {
   await page.getByRole('button', { name: 'In Bilder öffnen', exact: true }).click();
   await page.locator(`[data-image-id="${photo.id}"] .image-gallery-card__open`).click();
   const gallery = page.getByRole('dialog');
-  await gallery.getByRole('button', { name: 'Auf Karte zeigen', exact: true }).click();
-  await page.waitForFunction((hash) => location.hash === hash, route);
+  let allowPhotoLocation;
+  const photoLocationReady = new Promise((resolve) => { allowPhotoLocation = resolve; });
+  await page.route('**/api/map/images/selection?limit=1', async (request) => {
+    await photoLocationReady;
+    await request.continue();
+  }, { times: 1 });
+  try {
+    await gallery.getByRole('button', { name: 'Auf Karte zeigen', exact: true }).click();
+    await page.waitForFunction((hash) => location.hash === hash, route);
+    await page.getByText('Aufnahmeort wird geladen …', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Reisen um den Aufnahmetag', exact: true }).count(), 0);
+  } finally {
+    allowPhotoLocation();
+  }
   await page.getByText(`Aufnahmeort von ${photo.filename}`, { exact: true }).waitFor();
   const map = page.getByRole('group', { name: 'Weltkarte mit Fotostandorten' });
   const view = await map.getAttribute('viewBox');

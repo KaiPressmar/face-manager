@@ -255,6 +255,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
       setJourneyOrigin(saved?.journeyOrigin);
       setDiscoverTrips(saved?.discoverTrips ?? 0);
       appliedPhotoRoute.current = saved?.photoContextId;
+      setPhotoRouteResult((result) => result?.id === saved?.photoContextId ? result : undefined);
       setSelectMode(false);
       setRouteNotice("");
       setSavedTrip(undefined);
