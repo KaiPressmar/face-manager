@@ -28,16 +28,17 @@ const Topbar: React.FC<{
   // Adding pictures is the one setup action that stays relevant forever, so it
   // lives here and is reachable from every view instead of behind a page.
   const [showImport, setShowImport] = useState(false);
-  const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [importNotice, setImportNotice] = useState(0);
+  const [activitiesRequest, setActivitiesRequest] = useState(0);
   const importButton = useRef<HTMLButtonElement | null>(null);
-  const importNoticeTimer = useRef<number>();
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
 
-  useEffect(() => () => window.clearTimeout(importNoticeTimer.current), []);
   useEffect(() => {
     if (action?.destination === "import") {
       importButton.current?.focus();
       setShowImport(true);
+    } else if (action?.destination === "activities") {
+      setActivitiesRequest((value) => value + 1);
     }
   }, [action]);
 
@@ -120,16 +121,24 @@ const Topbar: React.FC<{
             </span>
           </button>
           <BackgroundTasksStatus sharedLibrary={sharedLibrary} sharedLibraryReadError={sharedLibraryReadError}
-            openRequest={action?.destination === "activities" ? action.sequence : undefined} />
-          {importNotice && (
-            <span className="topbar-import-notice" role="status">
-              {importNotice}
-            </span>
+            openRequest={activitiesRequest}
+            diagnostics={<RuntimeStatus runtime={runtime} unavailable={runtimeUnavailable} route={route} />} />
+          {importNotice > 0 && (
+            <div className="topbar-import-notice">
+              <span role="status">{importNotice === 1 ? "1 Ordner eingereiht" : `${importNotice} Ordner eingereiht`}</span>
+              <button type="button" className="secondary-button" onClick={() => {
+                setImportNotice(0);
+                setActivitiesRequest((value) => value + 1);
+              }}>Aktivitäten öffnen</button>
+              <button type="button" className="modal-close-button" aria-label="Importhinweis schließen" onClick={() => {
+                setImportNotice(0);
+                importButton.current?.focus();
+              }}>×</button>
+            </div>
           )}
         </div>
 
         <div className="topbar__utilities" role="group" aria-label="Anwendung">
-          <RuntimeStatus runtime={runtime} unavailable={runtimeUnavailable} route={route} />
           <button id="app-help-trigger" className="theme-toggle" type="button" onClick={onShowHelp}>Hilfe</button>
           <label className="topbar-theme" title={`Darstellung: ${themeMeta.label}`}>
             <span className="topbar-theme__icon" aria-hidden="true">{themeMeta.icon}</span>
@@ -146,14 +155,10 @@ const Topbar: React.FC<{
 
       {showImport && (
         <FolderPickerModal
-          onClose={(started) => {
+          onClose={(queuedCount) => {
             setShowImport(false);
             onImportStateChange(false);
-            if (started) {
-              setImportNotice("Import eingereiht");
-              window.clearTimeout(importNoticeTimer.current);
-              importNoticeTimer.current = window.setTimeout(() => setImportNotice(null), 6000);
-            }
+            if (queuedCount) setImportNotice(queuedCount);
           }}
         />
       )}

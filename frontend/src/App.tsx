@@ -120,6 +120,8 @@ const App: React.FC = () => {
   const [page, setPage] = useState<AppPage>(() => initialEntry.page);
   const [geoSelection, setGeoSelection] = useState(initialEntry.geoSelection);
   const [mapAlbumId, setMapAlbumId] = useState(initialEntry.mapAlbumId);
+  const [openAlbumDraft, setOpenAlbumDraft] = useState<{ id: string; sequence: number }>();
+  const albumDraftSequence = useRef(0);
   const [clusterNavigationTarget, setClusterNavigationTarget] =
     useState<ClusterNavigationTarget | null>(() => reviewTarget(initialEntry, 0));
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(
@@ -129,6 +131,7 @@ const App: React.FC = () => {
   const [showReleaseNotes, setShowReleaseNotes] = useState(false);
   const [changelog, setChangelog] = useState<Changelog>({ status: "idle" });
   const changelogInFlight = useRef(false);
+  const changelogFromRelease = useRef(false);
   const [showChangelog, setShowChangelog] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null);
   const [showUpdate, setShowUpdate] = useState(false);
@@ -233,11 +236,10 @@ const App: React.FC = () => {
         const versions = result.versions.filter((release) =>
           release.sections.some((section) => section.items.length > 0),
         );
-        setUnseenReleases(versions);
         if (result.fresh_install) {
           void acknowledgeCurrentReleaseNotes().catch(() => undefined);
-        } else if (!result.seen && versions.length > 0) {
-          setShowReleaseNotes(true);
+        } else if (!result.seen) {
+          setUnseenReleases(versions);
         }
       })
       .catch(() => {
@@ -251,13 +253,17 @@ const App: React.FC = () => {
     };
   }, []);
 
-  const closeReleaseNotes = useCallback(() => {
+  const closeReleaseNotes = useCallback((restoreFocus = true) => {
     if (unseenReleases.length > 0) {
       void acknowledgeCurrentReleaseNotes().catch(() => {
         // If persistence fails, the notes reappear next time instead of being lost.
       });
     }
     setShowReleaseNotes(false);
+    setUnseenReleases([]);
+    if (restoreFocus) {
+      window.requestAnimationFrame(() => document.getElementById("app-workspace")?.focus({ preventScroll: true }));
+    }
   }, [unseenReleases.length]);
 
   const loadFullChangelog = useCallback(() => {
@@ -311,7 +317,10 @@ const App: React.FC = () => {
     navigate({ page: "map", mapAlbumId: id }, { replace: options?.replace, preserveWorkspace: true });
   }, [navigate]);
 
-  const handleOpenAlbumMap = useCallback((id: string) => navigate({ page: "map", mapAlbumId: id }), [navigate]);
+  const handleOpenAlbumMap = useCallback((id: string, openDraft = false) => {
+    setOpenAlbumDraft(openDraft ? { id, sequence: ++albumDraftSequence.current } : undefined);
+    navigate({ page: "map", mapAlbumId: id });
+  }, [navigate]);
   const handleLeaveSharedReview = useCallback(() => navigate({ page: "review" }), [navigate]);
 
   const openHelpDestination = (destination: HelpDestination) => {
@@ -348,7 +357,7 @@ const App: React.FC = () => {
       case "map":
         return (
           <Suspense fallback={<p role="status">Weltkarte wird geladen …</p>}>
-            <MapPage active={active} openAlbumId={mapAlbumId} onAlbumChange={handleMapAlbumChange}
+            <MapPage active={active} openAlbumId={mapAlbumId} openAlbumDraft={openAlbumDraft} onAlbumChange={handleMapAlbumChange}
               onNavigateToCluster={handleNavigateToCluster} onOpenImages={handleOpenImages} />
           </Suspense>
         );
@@ -415,6 +424,13 @@ const App: React.FC = () => {
           availableUpdate ? () => setShowUpdate(true) : undefined
         }
         preferenceNotice={<>
+          {navigation.ready && unseenReleases.length > 0 && !showReleaseNotes && !helpTopic && !importDialogOpen && !showChangelog && !showUpdate && (
+            <aside className="release-notice" aria-label="Neue Version">
+              <span role="status">Face Manager wurde aktualisiert.</span>
+              <button type="button" className="secondary-button" onClick={() => setShowReleaseNotes(true)}>Was ist neu?</button>
+              <button type="button" className="release-notice__dismiss" aria-label="Versionshinweis schließen" onClick={() => closeReleaseNotes()}>×</button>
+            </aside>
+          )}
           {preferenceFailure && <div className="workspace-history__notice" role="alert">
             {preferenceFailure === "load" ? "Die Ansichts- und Hilfeeinstellungen konnten nicht geladen werden."
               : "Die Ansichts- und Hilfeeinstellungen konnten nicht gespeichert werden."}{" "}
@@ -457,9 +473,10 @@ const App: React.FC = () => {
         <WhatsNewModal
           releases={unseenReleases}
           variant="whats-new"
-          onClose={closeReleaseNotes}
+          onClose={() => closeReleaseNotes()}
           onShowFullChangelog={() => {
-            closeReleaseNotes();
+            changelogFromRelease.current = true;
+            closeReleaseNotes(false);
             openFullChangelog();
           }}
         />
@@ -471,7 +488,13 @@ const App: React.FC = () => {
           loading={changelog.status === "idle" || changelog.status === "loading"}
           error={changelog.status === "error" ? changelog.message : undefined}
           onRetry={loadFullChangelog}
-          onClose={() => setShowChangelog(false)}
+          onClose={() => {
+            setShowChangelog(false);
+            if (changelogFromRelease.current) {
+              changelogFromRelease.current = false;
+              window.requestAnimationFrame(() => document.getElementById("app-workspace")?.focus({ preventScroll: true }));
+            }
+          }}
         />
       )}
       {!helpTopic && !importDialogOpen && showUpdate && availableUpdate && !showReleaseNotes && !showChangelog && (

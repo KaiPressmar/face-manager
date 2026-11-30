@@ -10,6 +10,11 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     id: index + 1001, filename: `Foto ${index + 1}`, directory: '/fixture', image_path: `/fixture/${index + 1}.jpg`,
     content_hash: null, created_at: null, image_width: 100, image_height: 100, location_count: 1, locations: [], faces: [],
   }));
+  photos[1].locations = [
+    { path: '/fixture/2.jpg', filename: '2.jpg', directory: '/fixture' },
+    { path: '/backup/2.jpg', filename: '2.jpg', directory: '/backup' },
+  ];
+  photos[1].location_count = 2;
   try {
     await page.route('**/api/images?**', (route) => {
       const params = new URL(route.request().url()).searchParams;
@@ -22,6 +27,41 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     await page.route(/\/api\/images\/\d+\/(thumbnail|file)(\?.*)?$/, (route) =>
       route.fulfill({ contentType: 'image/svg+xml', body: thumbnail }));
     await page.goto(`${webBase}/#/bilder`);
+
+    const first = page.getByRole('button', { name: 'Foto 1 in Galerie öffnen', exact: true });
+    await first.click();
+    const gallery = page.getByRole('dialog', { name: 'Bildansicht' });
+    await gallery.getByText(/^Foto 1 von \d+ geladenen Fotos$/).waitFor();
+    const details = gallery.getByRole('button', { name: 'Bilddetails', exact: true });
+    assert.equal(await gallery.getByRole('button', { name: /^Speicherort öffnen/ }).count(), 0);
+    await details.click();
+    const openLocation = gallery.getByRole('button', { name: 'Speicherort öffnen: /fixture/1.jpg', exact: true });
+    await page.route('**/api/images/1001/open-location', (route) => {
+      assert.deepEqual(route.request().postDataJSON(), { image_path: '/fixture/1.jpg' });
+      return route.fulfill({ status: 204 });
+    });
+    await openLocation.click();
+    await gallery.getByRole('status').filter({ hasText: 'Dateispeicherort geöffnet' }).waitFor();
+    await page.keyboard.press('Escape');
+    await details.and(page.locator(':focus')).waitFor();
+    await openLocation.waitFor({ state: 'hidden' });
+    await page.keyboard.press('Escape');
+    await gallery.waitFor({ state: 'hidden' });
+    await first.and(page.locator(':focus')).waitFor();
+
+    const second = page.getByRole('button', { name: 'Foto 2 in Galerie öffnen', exact: true });
+    await second.click();
+    await details.click();
+    assert.equal(await gallery.getByRole('button', { name: /^Speicherort öffnen:/ }).count(), 2);
+    assert.equal(await gallery.getByRole('button', { name: /^Pfad kopieren:/ }).count(), 2);
+    await page.route('**/api/images/1002/open-location', (route) => {
+      assert.deepEqual(route.request().postDataJSON(), { image_path: '/backup/2.jpg' });
+      return route.fulfill({ status: 204 });
+    });
+    await gallery.getByRole('button', { name: 'Speicherort öffnen: /backup/2.jpg', exact: true }).click();
+    await gallery.getByRole('status').filter({ hasText: 'Dateispeicherort geöffnet' }).waitFor();
+    await gallery.getByRole('button', { name: 'Galerie schließen' }).click();
+    await second.and(page.locator(':focus')).waitFor();
 
     // Reach the last page through the regular scroll-driven load-more path.
     await page.waitForFunction(({ paneSelector, last }) => {
@@ -83,7 +123,6 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     }, paneSelector);
     await hasVisibleCard();
     await page.keyboard.press('Enter');
-    const gallery = page.getByRole('dialog', { name: 'Bildansicht' });
     await gallery.waitFor();
     await page.keyboard.press('Escape');
     await gallery.waitFor({ state: 'hidden' });
@@ -107,7 +146,27 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     await scroll(0);
     await hasVisibleCard();
     await page.locator('.image-window__card [data-image-id="1001"]').waitFor();
-    console.log('PASS windowed gallery: scroll bands, pagination, resize, and pinned keyboard focus');
+    const filters = page.getByRole('button', { name: 'Filter und Sortierung', exact: true });
+    await filters.click();
+    await page.getByText('Zeitraum', { exact: true }).click();
+    await page.getByLabel('Aufgenommen ab').fill('2025-12-25');
+    await page.getByLabel('Aufgenommen bis').fill('2025-12-01');
+    await page.getByRole('button', { name: 'Zeitraum anwenden' }).click();
+    await page.getByRole('alert').filter({ hasText: 'Das Enddatum muss am oder nach dem Startdatum liegen.' }).waitFor();
+    await page.getByLabel('Aufgenommen bis').fill('');
+    const applied = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return url.pathname === '/api/images' && url.searchParams.get('from_date') === '2025-12-25' && !url.searchParams.has('to_date');
+    });
+    await page.getByRole('button', { name: 'Zeitraum anwenden' }).click();
+    await applied;
+    await filters.click();
+    const activeFilters = page.getByRole('group', { name: 'Aktive Filter', exact: true });
+    const dateChip = activeFilters.getByRole('button', { name: 'Aufnahmezeitraum entfernen', exact: true });
+    await dateChip.waitFor();
+    await dateChip.click();
+    await dateChip.waitFor({ state: 'hidden' });
+    console.log('PASS windowed gallery: details, pagination, resize, pinned keyboard focus and compact date filters');
   } finally {
     await page.close();
   }

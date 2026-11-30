@@ -30,6 +30,14 @@
   text-decoration: none;
 }
 
+.shared-library__review {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  text-decoration: none;
+}
+
 .shared-library__path {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -131,6 +139,25 @@
   padding: 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
+}
+
+.shared-library__overview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0;
+}
+
+.shared-library__overview dt,
+.shared-library__source-path {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.shared-library__overview dd {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .shared-library__alias-list {

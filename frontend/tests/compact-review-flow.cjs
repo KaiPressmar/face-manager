@@ -90,7 +90,9 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await page.getByRole('checkbox', { name: 'Gesicht 3001 auswählen' }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Als unbekannt aussortieren' }).count(), 0);
     await page.getByText('Aussortieren oder lösen', { exact: true }).click();
-    await page.getByRole('button', { name: 'Als unbekannt aussortieren' }).waitFor();
+    const archiveUnselected = page.getByRole('button', { name: 'Als unbekannt aussortieren', exact: true });
+    await archiveUnselected.waitFor();
+    assert.ok(await archiveUnselected.isDisabled());
     await page.getByText('Aussortieren oder lösen', { exact: true }).click();
     await ensureReflow();
 
@@ -152,12 +154,13 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await ungrouped.getByRole('button', { name: 'Alle auswählen', exact: true }).click();
     await assignment.fill('Andrea Beispiel');
     const archiveWrite = page.waitForResponse('**/api/faces/batch');
-    await page.getByRole('button', { name: '„Andrea Beispiel“ zuweisen', exact: true }).click();
+    await page.getByRole('button', { name: '1 Gesicht „Andrea Beispiel“ zuordnen', exact: true }).click();
     await archiveWrite;
     assert.deepEqual(writes.at(-1)?.face_ids, [6101]);
     assert.equal(writes.at(-1)?.expected_library_id, libraryId);
     await back.click();
     await list.getByRole('button', { name: /^Gruppe 200/ }).click();
+    await page.getByRole('button', { name: 'Ganze Gruppe auswählen (1 Gesicht)', exact: true }).click();
     await page.getByText('Ganze Gruppe · 1 Gesicht', { exact: true }).waitFor();
 
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -171,4 +174,58 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
   } finally {
     await page.close();
   }
+  await suggestionPaginationFlow(browser, errors, newPage, webBase);
 };
+
+async function suggestionPaginationFlow(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 390, 740, errors);
+  const faceIds = Array.from({ length: 26 }, (_, index) => 16001 + index);
+  const proposal = {
+    cluster_id: 3, person_id: 1, person_name: 'Andrea Beispiel', confidence: 0.9,
+    best_distance: 0.15, runner_up_margin: 0.35, support_count: faceIds.length,
+    face_count: faceIds.length, support_ratio: 1, recommended: true,
+    proposal_token: 'paged-candidates', face_ids: faceIds, preview_face_ids: faceIds.slice(0, 2),
+    reference_face_ids: [16101],
+  };
+  let saved = false;
+  let writes;
+  try {
+    await page.route('**/api/person-suggestions', (route) => route.fulfill({ json: saved ? [] : [proposal] }));
+    await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
+    await page.route(/\/api\/faces\/16\d{3}\/crop\?/, (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/16002/crop') && !url.searchParams.has('retry')) {
+        return route.fulfill({ status: 503, body: '' });
+      }
+      return route.fulfill({ contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#456"/></svg>' });
+    });
+    await page.route('**/api/person-suggestions/accept', (route) => {
+      writes = route.request().postDataJSON();
+      saved = true;
+      return route.fulfill({ json: { status: 'ok', accepted_count: 1 } });
+    });
+    await page.goto(`${webBase}/#/gesichter-pruefen/vorschlaege/person/3`);
+    const detail = page.getByRole('region', { name: 'Gruppe prüfen' });
+    const status = detail.getByRole('status');
+    await status.filter({ hasText: '23 von 26 geladen · 23 ausgewählt · 1 nicht verfügbar' }).waitFor();
+    const face = (index) => detail.getByRole('checkbox', { name: `Gesicht ${index} auswählen`, exact: true });
+    await face(1).press('Space');
+    await detail.getByRole('button', { name: 'Weitere Gesichter anzeigen' }).click();
+    await status.filter({ hasText: '25 von 26 geladen · 22 ausgewählt · 1 nicht verfügbar' }).waitFor();
+    assert.equal(await face(25).isChecked(), false, 'Pagination preselected an unseen candidate');
+    await detail.getByRole('button', { name: 'Fehlende Vorschauen erneut laden' }).click();
+    await status.filter({ hasText: '26 von 26 geladen · 22 ausgewählt' }).waitFor();
+    assert.equal(await face(1).isChecked(), false, 'A previously excluded candidate was selected again');
+    assert.equal(await face(2).isChecked(), false, 'A recovered candidate was preselected');
+    await detail.getByRole('button', { name: 'Auswahl aufheben' }).click();
+    assert.ok(await detail.getByRole('button', { name: 'Gesichter zuordnen', exact: true }).isDisabled());
+    await face(26).press('Space');
+    await detail.getByRole('button', { name: '1 ausgewähltes Gesicht zuordnen', exact: true }).click();
+    await detail.waitFor({ state: 'hidden' });
+    assert.deepEqual(writes?.assignments[0].face_ids, [faceIds[25]]);
+    console.log('PASS proposal pagination: new and recovered candidates require an explicit selection');
+  } finally {
+    await page.close();
+  }
+}

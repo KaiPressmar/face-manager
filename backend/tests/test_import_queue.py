@@ -133,10 +133,14 @@ class ImportQueueTest(unittest.TestCase):
         reconnect = threading.Event()
         self.addCleanup(reconnect.set)
 
-        def process(folder, _update, _control):
+        def process(folder, update, _control):
             self.processor.started.append(folder)
             if folder == "/photos/offline" and not reconnect.is_set():
+                update({"total_images": 3, "processed_images": 2, "added_images": 2, "known_images": 0,
+                        "processed_faces_increment": 1})
                 raise ImportSourceUnavailable(folder)
+            if folder == "/photos/offline":
+                update({"total_images": 2, "processed_images": 2, "added_images": 0, "known_images": 2})
 
         def check(folder):
             attempted_probes.append(folder)
@@ -167,6 +171,12 @@ class ImportQueueTest(unittest.TestCase):
             ))
         self.assertEqual(self.processor.started, ["/photos/offline", "/photos/online", "/photos/offline"])
         self.assertEqual(attempted_probes, ["/photos/offline", "/photos/offline"])
+        self.queue.stop()
+        self.queue = ImportQueue(self.processor, repository=self.repository, auto_start=False)
+        completed = next(job for job in self.queue.snapshot()["jobs"] if job["id"] == waiting["id"])
+        self.assertTrue(completed["has_earlier_run"])
+        self.assertEqual((completed["earlier_runs_added_images"], completed["earlier_runs_processed_faces"]), (2, 1))
+        self.assertEqual((completed["added_images"], completed["known_images"], completed["processed_faces"]), (0, 2, 0))
 
     def test_parked_job_survives_restart_and_pauses_after_restore(self):
         self.queue.stop()
@@ -830,6 +840,34 @@ class ImportQueueTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.queue.retry_issues(job["id"])
 
+    def test_import_outcome_counts_survive_restart(self):
+        def report_result(_folder, update, _cancel):
+            update({"total_images": 3, "processed_images": 3, "added_images": 2, "known_images": 1})
+
+        with patch.object(self.processor, "process", side_effect=report_result):
+            job = self.queue.enqueue("/photos/outcomes")
+            self.wait_for(lambda: self.queue.snapshot()["jobs"][0]["status"] == "completed")
+
+        self.queue.stop()
+        self.queue = ImportQueue(self.processor, repository=self.repository, auto_start=False)
+        stored = next(item for item in self.queue.snapshot()["jobs"] if item["id"] == job["id"])
+        self.assertEqual((stored["added_images"], stored["known_images"]), (2, 1))
+
+    def test_running_import_outcomes_are_retained_once_on_recovery(self):
+        self.queue.stop()
+        self.repository.insert(ImportJob(
+            id="interrupted-outcomes", folder_path="/photos/outcomes", status="running",
+            started_at="2026-01-01T00:00:00+00:00", added_images=2, known_images=1, processed_faces=4,
+        ))
+
+        for _ in range(2):
+            jobs, pending = self.repository.load()
+            job = jobs[0]
+            self.assertEqual(pending, [job.id])
+            self.assertTrue(job.has_earlier_run)
+            self.assertEqual((job.earlier_runs_added_images, job.earlier_runs_processed_faces), (2, 4))
+            self.assertEqual((job.added_images, job.known_images, job.processed_faces), (None, None, 0))
+
     def test_repository_migrates_existing_import_job_table(self):
         self.queue.stop()
         legacy_path = Path(self.temp_dir.name) / "legacy.sqlite"
@@ -850,6 +888,8 @@ class ImportQueueTest(unittest.TestCase):
                 last_error TEXT,
                 queue_order INTEGER NOT NULL
             );
+            INSERT INTO import_job(id, folder_path, status, created_at, processed_images, queue_order)
+            VALUES ('legacy', '/photos/legacy', 'completed', '', 9, 1);
             """
         )
         connection.close()
@@ -859,7 +899,11 @@ class ImportQueueTest(unittest.TestCase):
             legacy_connection.row_factory = sqlite3.Row
             return legacy_connection
 
-        ImportJobRepository(legacy_connection_factory)
+        repo = ImportJobRepository(legacy_connection_factory)
+        jobs, _ = repo.load()
+        self.assertEqual(jobs[0].processed_images, 9)
+        self.assertIsNone(jobs[0].added_images)
+        self.assertIsNone(jobs[0].known_images)
         connection = legacy_connection_factory()
         columns = {
             row["name"]

@@ -38,13 +38,19 @@ module.exports = async function archiveAssignmentFlow(browser, errors, newPage, 
     assert.ok(await page.getByRole('button', { name: 'Erneut prüfen', exact: true }).isDisabled());
 
     await page.getByRole('button', { name: /^Gruppe 4102\b/ }).click();
+    const selectGroup = page.getByRole('button', { name: 'Ganze Gruppe auswählen (1 Gesicht)', exact: true });
+    await selectGroup.waitFor();
+    assert.equal(await assignment.count(), 0, 'Opening a group is not an action selection');
+    await page.getByRole('checkbox', { name: 'Gesicht 41103 auswählen' }).press('Space');
     await assignment.waitFor();
-    assert.equal(await assignment.inputValue(), '');
-    assert.ok(await page.getByRole('button', { name: 'Person zuweisen', exact: true }).isDisabled());
+    await page.getByRole('checkbox', { name: 'Gesicht 41103 auswählen' }).press('Space');
+    await assignment.waitFor({ state: 'hidden' });
+    assert.ok(await page.getByRole('button', { name: 'Erneut prüfen', exact: true }).isDisabled());
+    await selectGroup.click();
     await page.getByText('Ganze Gruppe · 1 Gesicht', { exact: true }).waitFor();
     await assignment.fill('Andrea');
     const groupAssigned = page.waitForResponse('**/api/faces/batch');
-    await page.getByRole('button', { name: '„Andrea“ zuweisen', exact: true }).click();
+    await page.getByRole('button', { name: '1 Gesicht „Andrea“ zuordnen', exact: true }).click();
     await groupAssigned;
     assert.deepEqual(postBodies[0], {
       action: 'assign_person', face_ids: [41103], person_name: 'Andrea',
@@ -60,7 +66,7 @@ module.exports = async function archiveAssignmentFlow(browser, errors, newPage, 
     await ungrouped.getByRole('button', { name: 'Alle auswählen', exact: true }).click();
     await assignment.fill('Zoe');
     const selectionAssigned = page.waitForResponse('**/api/faces/batch');
-    await page.getByRole('button', { name: '„Zoe“ zuweisen', exact: true }).click();
+    await page.getByRole('button', { name: '1 Gesicht „Zoe“ zuordnen', exact: true }).click();
     await selectionAssigned;
     assert.deepEqual(postBodies[1], {
       action: 'assign_person', face_ids: [41104], person_name: 'Zoe',
@@ -69,13 +75,16 @@ module.exports = async function archiveAssignmentFlow(browser, errors, newPage, 
     });
     assert.deepEqual(faces.map((face) => face.id), [41101, 41102]);
     await page.getByRole('button', { name: /^Gruppe 4101\b/ }).click();
+    await page.getByRole('button', { name: 'Ganze Gruppe auswählen (2 Gesichter)', exact: true }).click();
     const groupRestored = page.waitForResponse('**/api/faces/batch');
-    await page.getByRole('button', { name: 'Erneut prüfen', exact: true }).click();
+    await page.getByRole('button', { name: 'Erneut prüfen (2 Gesichter)', exact: true }).click();
     await groupRestored;
     assert.deepEqual(postBodies[2], {
       action: 'restore_to_manual_review', face_ids: [41101, 41102], expected_library_id: libraryId,
       expected_faces: [41101, 41102].map((id) => ({ id, cluster_id: 4101, review_status: 'unknown_person', person_name: null })),
     });
+    await page.getByRole('button', { name: 'Ohne Namen öffnen', exact: true }).click();
+    await page.waitForURL('**/#/gesichter-pruefen/ohne-namen');
     console.log('PASS archive assignment and restore: explicit group scope and exact guarded selections');
   } finally {
     await page.close();
@@ -119,7 +128,7 @@ async function mixedLibraryAssignment(browser, errors, newPage, webBase) {
     }
     await page.getByText('2 Gesichter markiert', { exact: true }).waitFor();
     await page.getByRole('combobox', { name: 'Person suchen oder neuen Namen eingeben' }).fill('Andrea');
-    await page.getByRole('button', { name: '„Andrea“ zuweisen', exact: true }).click();
+    await page.getByRole('button', { name: '2 Gesichter „Andrea“ zuordnen', exact: true }).click();
     await page.getByRole('alert').filter({ hasText: 'unterschiedlichen Bibliotheksständen' }).waitFor();
     assert.equal(writes, 0, 'A mixed-library selection reached the mutation endpoint');
     console.log('PASS assignment epochs: a mixed-library selection cannot be submitted');
@@ -209,7 +218,7 @@ async function reviewRecoveryFlow(browser, errors, newPage, webBase) {
     assert.equal(await page.getByRole('checkbox', { name: 'Gesicht 4302 auswählen' }).count(), 0);
     await page.getByText('Aussortieren oder lösen', { exact: true }).click();
     const removed = page.waitForResponse('**/api/faces/batch');
-    await page.getByRole('button', { name: 'Aus Gesichtsgruppe lösen', exact: true }).click();
+    await page.getByRole('button', { name: 'Aus Gesichtsgruppe lösen (1 Gesicht)', exact: true }).click();
     await removed;
     assert.deepEqual(actualWrite, {
       action: 'remove_from_cluster', cluster_id: 4301, face_ids: [4303], expected_library_id: library,

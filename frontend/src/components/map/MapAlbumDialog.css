@@ -1,0 +1,280 @@
+.gps-album-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1001;
+  display: grid;
+  place-items: center;
+  padding: clamp(8px, 2vw, 22px);
+  background: rgb(7 15 24 / .74);
+}
+.gps-album-dialog {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "header" "body" "footer";
+  align-items: stretch;
+  gap: 0;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - clamp(16px, 4vw, 44px));
+  width: min(1080px, 100%);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  background: var(--surface-1);
+  color: var(--text);
+  box-shadow: 0 22px 80px rgb(0 0 0 / .26);
+  --photobook-padding: clamp(12px, 2.4vw, 24px);
+}
+
+.gps-album-dialog__header {
+  grid-area: header;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+  padding: 10px var(--photobook-padding);
+  border-bottom: 1px solid var(--border);
+}
+
+.gps-album-dialog__header h2 { margin: 0; font-size: clamp(1rem, 2.8vw, 1.4375rem); }
+
+.gps-album-dialog__body {
+  grid-area: body;
+  display: grid;
+  gap: 20px;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--photobook-padding);
+  scroll-padding-block: 6px;
+}
+
+.gps-album-dialog__preview-area {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gps-album-dialog__editor {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.gps-album-dialog__footer {
+  grid-area: footer;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 9px var(--photobook-padding);
+  border-top: 1px solid var(--border);
+}
+
+.gps-album-dialog__jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gps-album-dialog__footer > .gps-album-dialog__feedback {
+  flex-basis: 100%;
+}
+
+.gps-album-dialog__option-group,
+.gps-album-dialog__draft {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 11px;
+  border-top: 1px solid var(--border);
+}
+
+.gps-album-dialog__option-group h3 {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: .9375rem;
+}
+
+.gps-album-dialog__options.gps-album-dialog__options--context {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.gps-album-dialog__option-group summary {
+  min-height: 32px;
+  font-size: .875rem;
+}
+
+.gps-album-dialog__draft {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+}
+
+.gps-album-dialog__draft p {
+  grid-column: 1 / -1;
+}
+
+.gps-album-dialog__coverage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.gps-album-dialog :focus-visible,
+.gps-album-confirm :focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.gps-album-dialog fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.gps-album-dialog__options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+.gps-album-dialog__options label { display: grid; min-width: 0; gap: 5px; color: var(--text-muted); font-size: .875rem; }
+.gps-album-dialog__options input, .gps-album-dialog__options select { width: 100%; min-width: 0; }
+.gps-album-dialog__title-field { grid-column: 1 / -1; }
+.gps-album-dialog button, .gps-album-dialog input:not([type="checkbox"]):not([type="range"]), .gps-album-dialog select {
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-strong);
+  font: inherit;
+}
+.gps-album-dialog__pages { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; font-size: .8125rem; }
+.gps-album-dialog__exports {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 9px;
+}
+.gps-album-dialog__usage { margin: 0; color: var(--text-muted); font-size: .8125rem; }
+.gps-album-dialog .gps-album-dialog__save { border-color: var(--accent-border); background: var(--accent-soft); font-weight: 700; }
+.gps-album-dialog button:disabled { opacity: .55; cursor: default; }
+.gps-album-dialog__details { color: var(--text-muted); font-size: 13px; }
+.gps-album-dialog__details summary { padding-block: 7px; cursor: pointer; }
+.gps-album-dialog__details fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 16px; margin-top: 8px; }
+.gps-album-dialog__details label { display: inline-flex; align-items: center; max-width: 100%; min-width: 0; gap: 6px; }
+.gps-album-dialog__details label select, .gps-album-dialog__details label input { min-width: 0; }
+.gps-album-dialog__details input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+.gps-album-dialog__swatch { width: 14px; height: 14px; flex: none; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--accent); }
+.gps-album-dialog__dimensions { font-variant-numeric: tabular-nums; }
+.gps-album-dialog__scope { font-weight: 650; overflow-wrap: anywhere; }
+.gps-album-dialog__pan { display: flex; gap: 6px; }
+.gps-album-dialog__pan button { min-width: 40px; padding-inline: 8px; }
+.gps-album-dialog .gps-album-dialog__stop-names { display: grid; }
+.gps-album-dialog__stop-names label { display: grid; }
+.gps-album-dialog__stop-names select, .gps-album-dialog__stop-names input { width: 100%; }
+.gps-album-dialog__field-error { grid-column: 1 / -1; width: 100%; margin: 3px 0; color: var(--danger-text, var(--text-strong)); font-size: 13px; }
+.gps-album-dialog__slider { width: 100%; min-height: 32px; }
+.gps-album-dialog__slider input[type="range"] { width: 145px; min-width: 60px; accent-color: var(--accent); }
+.gps-album-dialog__slider span:last-child { min-width: 3em; font-variant-numeric: tabular-nums; }
+.gps-album-dialog__colors fieldset { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.gps-album-dialog__colors button { justify-self: start; grid-column: 1 / -1; }
+.gps-album-dialog__color { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 5px 7px; min-width: 0; }
+.gps-album-dialog__color span { grid-column: 1 / -1; }
+.gps-album-dialog__color input { width: 100%; min-width: 0; }
+.gps-album-dialog__color input[type="text"] { font: 12px ui-monospace, monospace; }
+.gps-album-dialog__color input[type="color"] { padding: 3px; cursor: pointer; }
+.gps-album-dialog input[aria-invalid="true"] { border-color: var(--danger); }
+.gps-album-dialog__route fieldset { display: grid; gap: 6px; max-height: 220px; overflow-y: auto; }
+.gps-album-dialog__route label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(125px, 190px); padding: 5px; }
+.gps-album-dialog__route label span { overflow-wrap: anywhere; }
+.gps-album-dialog__transport-hint { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 0 5px 5px; }
+.gps-album-dialog__transport-hint button { font-size: 12px; }
+.gps-album-dialog__preview {
+  display: grid;
+  place-items: center;
+  min-height: 180px;
+  padding: clamp(10px, 2vw, 18px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.gps-album-dialog__preview-context { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; color: var(--text-muted); font-size: .8125rem; }
+.gps-album-dialog__feedback { margin: 0; color: var(--text-muted); font-size: .875rem; }
+.gps-album-dialog__feedback[role="alert"] { color: var(--danger-soft-text, var(--text-strong)); }
+.gps-album-dialog__feedback button { margin-block: 4px; }
+
+.gps-album-confirm-overlay { background: rgb(7 15 24 / .55); }
+.gps-album-confirm { width: min(460px, 100%); max-height: calc(100dvh - 24px); overflow: auto; padding: clamp(14px, 3vw, 22px); border: 1px solid var(--border-strong); border-radius: 16px; background: var(--surface-1); color: var(--text); }
+.gps-album-confirm h2 { margin: 0; font-size: 1.125rem; }
+.gps-album-confirm p { color: var(--text-muted); line-height: 1.5; }
+.gps-album-confirm > div { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.gps-album-confirm button { min-height: 40px; }
+.gps-album-dialog__preview img {
+  display: block;
+  max-width: 100%;
+  max-height: min(43vh, 500px);
+  border-radius: 2px;
+  box-shadow: 0 8px 30px rgb(0 0 0 / .18);
+}
+
+@media (min-width: 960px) {
+  .gps-album-dialog__body {
+    grid-template-columns: minmax(0, 1fr) minmax(340px, .86fr);
+    align-items: start;
+  }
+  .gps-album-dialog__preview-area {
+    position: sticky;
+    top: 6px;
+  }
+  .gps-album-dialog__jump {
+    display: none;
+  }
+  .gps-album-dialog__footer {
+    justify-content: flex-end;
+  }
+  .gps-album-dialog__footer > .gps-album-dialog__feedback {
+    order: -1;
+    flex: 1 1 15rem;
+  }
+  .gps-album-dialog__preview img {
+    max-height: min(54vh, 560px);
+  }
+}
+
+@media (max-width: 540px) {
+  .gps-album-dialog__header { flex-wrap: nowrap; }
+  .gps-album-dialog__header button { flex-shrink: 0; }
+  .gps-album-dialog__options { grid-template-columns: 1fr; }
+  .gps-album-dialog button, .gps-album-dialog input:not([type="checkbox"]):not([type="range"]), .gps-album-dialog select { min-height: 44px; max-width: 100%; }
+  .gps-album-dialog__slider { min-height: 44px; }
+  .gps-album-dialog__slider input[type="range"] { height: 44px; flex: 1; }
+  .gps-album-dialog__preview { min-height: 130px; padding: 8px; }
+  .gps-album-dialog__preview img { max-height: min(37vh, 330px); }
+  .gps-album-dialog__route label { grid-template-columns: 1fr; }
+  .gps-album-dialog__header h2 {
+    font-size: 1rem;
+    overflow-wrap: anywhere;
+  }
+  .gps-album-dialog__footer {
+    align-items: flex-start;
+  }
+  .gps-album-dialog__footer .gps-album-dialog__exports {
+    flex: 1 0 100%;
+  }
+  .gps-album-dialog__footer .gps-album-dialog__exports button {
+    flex: 1 1 auto;
+  }
+  .gps-album-dialog__option-group summary {
+    min-height: 44px;
+    align-content: center;
+  }
+}
+
+@media (max-height: 420px) {
+  .gps-album-dialog {
+    grid-template-rows: auto auto auto;
+    overflow: auto;
+  }
+  .gps-album-dialog__body {
+    overflow: visible;
+  }
+  .gps-album-dialog__preview-area {
+    position: static;
+  }
+}

@@ -49,7 +49,7 @@ button:disabled {
 
 /* Keep the focus treatment readable on light and dark work surfaces. */
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-color);
   outline-offset: 3px;
 }
 

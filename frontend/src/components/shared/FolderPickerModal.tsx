@@ -5,7 +5,7 @@ import { pathBasename } from "../../utils/pathDisplay";
 import "../import/import-sources.css";
 
 interface FolderPickerModalProps {
-  onClose: (started?: boolean) => void;
+  onClose: (queuedCount: number) => void;
 }
 
 interface ImportSource {
@@ -29,7 +29,7 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose }) => {
   const busyRef = useRef(false);
   const busy = isBrowsing || isStarting;
   const dialogRef = useRef<HTMLElement>(null);
-  const close = () => onClose(queuedPaths.current.size > 0);
+  const close = () => onClose(queuedPaths.current.size);
   useModalFocus(dialogRef, close, !busy);
   useEffect(() => {
     if (IS_DEVELOPMENT) return;

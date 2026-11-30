@@ -66,9 +66,24 @@
   flex-wrap: wrap;
 }
 
-.activity-center .activity-task__actions button:not(.task-icon-button) {
+.activity-center .activity-task__actions button:not(.task-icon-button),
+.activity-center .activity-task__actions > a {
   min-height: 36px;
   font-size: 13px;
+}
+
+.activity-center .activity-task__actions > a {
+  display: inline-flex;
+  align-items: center;
+  padding-inline: 8px;
+  color: var(--accent-text);
+  font-weight: 650;
+  text-underline-offset: 3px;
+}
+
+.activity-center__diagnostics {
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--border);
 }
 
 .activity-task__issues {
@@ -113,7 +128,8 @@
 
 @media (max-width: 650px) {
   .activity-center__close,
-  .activity-center .activity-task__actions button:not(.task-icon-button) {
+  .activity-center .activity-task__actions button:not(.task-icon-button),
+  .activity-center .activity-task__actions > a {
     min-height: 44px;
   }
 }

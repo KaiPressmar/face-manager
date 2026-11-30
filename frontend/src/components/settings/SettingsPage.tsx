@@ -23,6 +23,7 @@ import { countWithLabel } from "../../utils/germanFormatting";
 import { downloadRestoreBackup, hasRestoreBackup, previewDatabaseRestore, type RestorePreview } from "../../utils/libraryMaintenance";
 import RestoreConfirmation from "./RestoreConfirmation";
 import ArchiveRepair from "./ArchiveRepair";
+import "./settings-maintenance-navigation.css";
 
 const THEME_OPTIONS: { value: ThemeMode; label: string; description: string }[] = [
   {
@@ -145,6 +146,14 @@ const SETTINGS_NAV_ITEMS: { section: SettingsSection; label: string }[] = [
   { section: "daten", label: "Daten und Wartung" },
 ];
 
+const MAINTENANCE_DESTINATIONS = [
+  { id: "settings-backup", label: "Sicherung" },
+  { id: "shared-library-title", label: "Gemeinsame Ordner" },
+  { id: "settings-storage", label: "Speicherorte und Vorschauen" },
+  { id: "settings-archive", label: "Aussortierte Gesichter" },
+  { id: "settings-diagnostics", label: "Diagnose" },
+];
+
 type FeedbackArea = "erkennung" | "updates" | "protokoll";
 
 const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({ active }: { active: boolean }) {
@@ -224,7 +233,7 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({ active }
 
   return (
     <section className="settings-card">
-      <h2 className="settings-card__title">Bildspeicherorte prüfen</h2>
+      <h4 className="settings-card__title">Bildspeicherorte prüfen</h4>
       <p className="settings-card__copy">Prüfe, ob deine Originalfotos erreichbar sind. Verbinde dafür auch externe Laufwerke und gemeinsame Ordner.</p>
       <div className="settings-maintenance-status" aria-live="polite">{summary}</div>
       <div className="settings-actions">
@@ -263,7 +272,7 @@ const SettingsPage: React.FC<{
   sharedLibrary: SharedLibraryController;
   onNavigateSection: (section: SettingsSection) => void;
 }> = ({ active, activeSection, sharedLibrary, onNavigateSection }) => {
-  const { mode: themeMode, setMode: setThemeMode } = useTheme();
+  const { mode: themeMode, setMode: setThemeMode, saveFailed: themeSaveFailed, retrySave: retryThemeSave } = useTheme();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [strictnessInput, setStrictnessInput] = useState("0.50");
   const [filenameBlockSeparatorInput, setFilenameBlockSeparatorInput] =
@@ -317,6 +326,9 @@ const SettingsPage: React.FC<{
   const [settingsLoadError, setSettingsLoadError] = useState<string | null>(null);
   const [settingsLoadAttempt, setSettingsLoadAttempt] = useState(0);
   const selectedSection = activeSection ?? "erkennung";
+  const sharedMaintenanceAvailable = sharedLibrary.resource?.available !== false
+    && Boolean(sharedLibrary.resource || sharedLibrary.readError);
+  const logLevelChanged = settings !== null && fileLogLevelInput !== settings.file_log_level;
 
   const goToSection = (section: SettingsSection, focusHeading: boolean) => {
     if (activeSection === section) {
@@ -870,7 +882,7 @@ const SettingsPage: React.FC<{
                     ? "Änderung wird gespeichert…"
                     : clusteringSaveState === "error"
                       ? "Speichern fehlgeschlagen"
-                      : "Änderungen werden automatisch gespeichert"}
+                      : "Gespeichert · Änderungen werden automatisch übernommen"}
                 </span>
               </div>
 
@@ -1121,8 +1133,7 @@ const SettingsPage: React.FC<{
               <h2 className="settings-card__title">Darstellung auswählen</h2>
               <p className="settings-card__copy">
                 Wähle das Erscheinungsbild. Im Modus „System“ übernimmt Face
-                Manager automatisch die Einstellung des Betriebssystems. Deine
-                Auswahl bleibt gespeichert.
+                Manager automatisch die Einstellung des Betriebssystems.
               </p>
 
               <div
@@ -1147,6 +1158,12 @@ const SettingsPage: React.FC<{
                   </label>
                 ))}
               </div>
+              {themeSaveFailed ? (
+                <div className="settings-feedback settings-feedback--error">
+                  <p role="alert">Die Darstellung wurde geändert. Die Auswahl konnte nicht gespeichert werden.</p>
+                  <button className="secondary-button" type="button" onClick={retryThemeSave}>Erneut speichern</button>
+                </div>
+              ) : <p className="settings-card__copy">Die Auswahl gilt sofort und wird automatisch gespeichert.</p>}
             </section>
               </div>
             </section>
@@ -1188,11 +1205,20 @@ const SettingsPage: React.FC<{
             <section className="settings-group" id="settings-daten">
               <header className="settings-group__header">
                 <h2 tabIndex={-1}>Daten und Wartung</h2>
-                <p>Datensicherung und hilfreiche Informationen für die Fehlersuche.</p>
               </header>
+              <nav className="settings-maintenance-nav" aria-label="Daten und Wartung">
+                {MAINTENANCE_DESTINATIONS.filter(({ id }) => id !== "shared-library-title" || sharedMaintenanceAvailable)
+                  .map(({ id, label }) => (
+                    <button className="settings-nav__link" key={id} type="button" onClick={() => {
+                      const heading = document.getElementById(id);
+                      heading?.scrollIntoView({ block: "start" });
+                      heading?.focus({ preventScroll: true });
+                    }}>{label}</button>
+                  ))}
+              </nav>
               <div className="settings-group__cards">
             <section className="settings-card">
-              <h2 className="settings-card__title">Daten sichern und wiederherstellen</h2>
+              <h3 id="settings-backup" tabIndex={-1} className="settings-card__title">Daten sichern und wiederherstellen</h3>
               <p className="settings-card__copy">
                 Erstelle eine Sicherung deiner Face-Manager-Daten oder stelle eine
                 zuvor gespeicherte Sicherung wieder her.
@@ -1246,10 +1272,18 @@ const SettingsPage: React.FC<{
                 onClose={() => setPendingRestore(null)} onConfirm={() => void confirmRestore()} />}
             </section>
 
+            <SharedLibrarySettings controller={sharedLibrary} />
+
+            <div className="settings-maintenance-group">
+              <h3 id="settings-storage" tabIndex={-1}>Speicherorte und Vorschauen</h3>
+              <ImagePathCleanupCard active={active} />
+              {settings && <PreviewCacheSettings settings={settings} />}
+            </div>
+
             <ArchiveRepair active={active} />
 
             <section className="settings-card">
-              <h2 className="settings-card__title">Fehlerprotokoll</h2>
+              <h3 id="settings-diagnostics" tabIndex={-1} className="settings-card__title">Fehlerprotokoll</h3>
               <p className="settings-card__copy">
                 Lege fest, wie ausführlich Face Manager technische Ereignisse
                 protokolliert. Für die normale Nutzung reicht „Nur Fehler“. Bei
@@ -1261,11 +1295,12 @@ const SettingsPage: React.FC<{
                 <select
                   className="app-select settings-select-input"
                   value={fileLogLevelInput}
-                  onChange={(event) =>
-                    setFileLogLevelInput(
-                      event.target.value as AppSettings["file_log_level"],
-                    )
-                  }
+                  disabled={isSaving}
+                  aria-describedby="settings-log-save-policy"
+                  onChange={(event) => {
+                    setFileLogLevelInput(event.target.value as AppSettings["file_log_level"]);
+                    report("protokoll");
+                  }}
                 >
                   {LOG_LEVEL_OPTIONS.map((option) => (
                     <option key={option.value} value={option.value}>
@@ -1293,25 +1328,27 @@ const SettingsPage: React.FC<{
                 <button
                   className="neon-card"
                   onClick={handleSaveLogLevel}
-                  disabled={isSaving}
+                  disabled={isSaving || !logLevelChanged}
                 >
                   {isSaving ? "Speichern…" : "Detailgrad speichern"}
                 </button>
                 <button
                   className="neon-card"
+                  disabled={isSaving || fileLogLevelInput === settings?.file_log_level_default}
                   onClick={() => {
                     if (!settings) return;
                     setFileLogLevelInput(settings.file_log_level_default);
+                    report("protokoll");
                   }}
                 >
                   Auf Standard zurücksetzen
                 </button>
               </div>
+              <p id="settings-log-save-policy" className="settings-card__copy">
+                {logLevelChanged ? "Ungespeicherte Änderung. Wähle „Detailgrad speichern“, um sie zu übernehmen." : "Änderungen gelten nach dem Speichern."}
+              </p>
               {sectionFeedback("protokoll")}
             </section>
-            {settings && <PreviewCacheSettings settings={settings} />}
-            <SharedLibrarySettings controller={sharedLibrary} />
-            <ImagePathCleanupCard active={active} />
               </div>
             </section>
           </div>

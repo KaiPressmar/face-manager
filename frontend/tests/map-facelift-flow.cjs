@@ -57,6 +57,16 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     await locations.and(page.locator('[aria-pressed=true]')).waitFor();
     assert.equal(new URL(page.url()).hash, '#/weltkarte');
     await page.locator('.gps-map__marker').first().waitFor();
+    const mapMarks = map.locator('[data-map-marker]');
+    const firstMarker = mapMarks.first();
+    await firstMarker.focus();
+    assert.equal(await mapMarks.and(page.locator('[tabindex="0"]')).count(), 1, 'Map markers all entered the Tab order');
+    if (await mapMarks.count() > 1) {
+      await firstMarker.press('End');
+      assert.ok(await mapMarks.last().evaluate((element) => document.activeElement === element));
+      await mapMarks.last().press('Home');
+      assert.ok(await firstMarker.evaluate((element) => document.activeElement === element));
+    }
     await screenshot(page, 'kompakte-fotokarte');
     const mapTop = await map.evaluate((element) => Math.round(element.getBoundingClientRect().top));
     assert.ok(mapTop < 540, `The compact map starts at ${mapTop}px`);
@@ -109,6 +119,15 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
       const editor = element.querySelector('.gps-album-dialog__editor').getBoundingClientRect();
       return preview.top < editor.top && preview.bottom <= element.getBoundingClientRect().bottom && element.clientWidth === element.scrollWidth;
     }), 'The print preview does not fit in the initial narrow dialog');
+    const exportPng = book.getByRole('button', { name: 'PNG speichern', exact: true });
+    await book.getByRole('button', { name: 'Zur Gestaltung', exact: true }).click();
+    await book.getByLabel('Layout', { exact: true }).and(page.locator(':focus')).waitFor();
+    assert.ok(await exportPng.evaluate((button) => {
+      const bounds = button.getBoundingClientRect();
+      return document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2) === button;
+    }), 'The compact export action should remain reachable while editing');
+    await book.getByRole('button', { name: 'Zur Vorschau', exact: true }).click();
+    await book.getByRole('region', { name: 'Druckvorschau' }).and(page.locator(':focus')).waitFor();
     await screenshot(page, 'druckvorschau-schmal');
     assert.equal(await book.getByLabel('Layout', { exact: true }).inputValue(), 'map');
     await book.getByLabel('Layout', { exact: true }).selectOption('list');
@@ -132,12 +151,54 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     await page.getByRole('button', { name: 'Fotobuchbild gestalten', exact: true }).and(page.locator(':focus')).waitFor();
     assert.equal(new URL(page.url()).hash, '#/weltkarte');
     await journey.and(page.locator('[aria-pressed=true]')).waitFor();
+    await verifyDraftSaveAndClose(page, webBase, apiBase, route, albumId);
     console.log('PASS compact map, album history and reset, stable map refresh, visible provenance, narrow print preview and draft Back');
   } finally {
     if (albumId) await page.request.delete(`${apiBase}/albums/${albumId}`);
     await page.close();
   }
 };
+
+async function verifyDraftSaveAndClose(page, webBase, apiBase, albumRoute, albumId) {
+  await page.goto(`${webBase}/${albumRoute}`);
+  await page.getByRole('button', { name: 'Fotobuchbild gestalten', exact: true }).click();
+  const book = page.getByRole('dialog', { name: 'Fotobuchbild erstellen' });
+  await page.evaluate(() => {
+    window.pywebview = { api: { save_album_png: async () => ({ status: 'saved' }) } };
+  });
+  const title = 'Gespeichertes Reisebuch';
+  await book.getByLabel('Titel', { exact: true }).fill(title);
+  await book.getByRole('button', { name: 'PNG speichern', exact: true }).click();
+  await book.getByText('PNG gespeichert.', { exact: true }).waitFor();
+  await book.getByText('Änderungen am Entwurf sind noch nicht gespeichert.', { exact: true }).waitFor();
+  await book.getByRole('button', { name: 'Schließen', exact: true }).click();
+  const unsaved = page.getByRole('dialog', { name: 'Ungespeicherte Änderungen am Fotobuch' });
+  const save = unsaved.getByRole('button', { name: 'Entwurf speichern und schließen' });
+  await unsaved.getByText('Bereits exportierte Dateien bleiben erhalten.', { exact: true }).waitFor();
+
+  const pattern = `**/api/albums/${albumId}`;
+  const rejectSave = (route) => route.fulfill({ status: 409, json: { detail: 'Speichern im Test fehlgeschlagen.' } });
+  await page.route(pattern, rejectSave, { times: 1 });
+  await save.click();
+  await unsaved.getByRole('alert').getByText('Speichern im Test fehlgeschlagen.', { exact: true }).waitFor();
+  await save.click();
+  await unsaved.waitFor({ state: 'hidden' });
+  await book.waitFor({ state: 'hidden' });
+  const response = await page.request.get(`${apiBase}/albums/${albumId}`);
+  assert.ok(response.ok());
+  const album = await response.json();
+  assert.equal(album.layout_draft.title, title);
+
+  await page.getByRole('button', { name: 'Bilder', exact: true }).click();
+  await page.getByRole('button', { name: 'Alben', exact: true }).click();
+  const library = page.getByRole('dialog', { name: 'Fotoalben' });
+  await library.getByText('Reisealbum · 12 Fotos · 01.01.2025 – 31.12.2025', { exact: true }).waitFor();
+  await library.getByRole('button', { name: `Fotobuchentwurf öffnen · ${album.name}`, exact: true }).click();
+  await book.waitFor();
+  assert.equal(await book.getByLabel('Titel', { exact: true }).inputValue(), title);
+  await book.getByRole('button', { name: 'Schließen', exact: true }).click();
+  await book.waitFor({ state: 'hidden' });
+}
 
 async function verifyAndroidExports(page, book) {
   const staged = [];
@@ -235,6 +296,13 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     assert.ok(await filters.evaluate((element) => document.activeElement === element));
     await filters.click();
     assert.ok(await from.isVisible(), 'Custom dates were lost after collapsing the filters');
+    await from.fill('31.02.2025');
+    await from.press('Enter');
+    await from.press('Escape');
+    await page.getByText('Bis zur Korrektur gilt der letzte gültige Zeitraum.', { exact: false }).waitFor();
+    assert.ok(await map.locator('[data-map-marker]').first().isVisible(), 'An invalid draft removed the last valid map results');
+    await page.getByRole('button', { name: 'Zeitraum korrigieren', exact: true }).click();
+    await from.and(page.locator(':focus')).waitFor();
     await period.selectOption('all');
     await filters.click();
 
@@ -302,12 +370,14 @@ async function checkMapRefresh(page) {
   const observedPlaces = (url) => url.pathname === '/api/map/observed-places';
   const secondPlacePage = (url) => observedPlaces(url) && url.searchParams.get('offset') === '300';
   let refreshing = false;
+  let releaseInitialPlaces;
+  const initialPlacesGate = new Promise((resolve) => { releaseInitialPlaces = resolve; });
   let releasePlaces;
   const placesGate = new Promise((resolve) => { releasePlaces = resolve; });
   const servePlaces = async (route) => {
     const url = new URL(route.request().url());
     if (url.searchParams.has('from_date')) return route.fulfill({ json: { places: [], next_offset: null } });
-    if (refreshing && secondPlacePage(url)) await placesGate;
+    if (secondPlacePage(url)) await (refreshing ? placesGate : initialPlacesGate);
     const count = secondPlacePage(url) ? 2 : refreshing ? 5 : 3;
     return route.fulfill({ json: {
       places: [{ latitude: 52.52, longitude: 13.405, photo_count: count, year_counts: { 2025: count } }],
@@ -319,8 +389,14 @@ async function checkMapRefresh(page) {
   await places.click();
   const placeSearch = page.getByRole('searchbox', { name: 'Fotoorte suchen' });
   await placeSearch.fill('Berlin');
+  const partialBerlin = page.getByRole('button', { name: /Berlin .*Fotoanzahl wird ermittelt/ });
+  await partialBerlin.waitFor();
+  assert.equal(await partialBerlin.isEnabled(), false, 'An incomplete place could apply incomplete photo bounds');
+  await partialBerlin.focus();
+  releaseInitialPlaces();
   const berlin = page.getByRole('button', { name: /Berlin .*Fotos/ });
   await berlin.getByText(/5 Fotos/).waitFor();
+  assert.ok(await berlin.evaluate((element) => document.activeElement === element), 'Finishing place search lost keyboard focus');
   const tiles = page.locator('.gps-page__photo');
   const results = page.locator('#gps-map-results');
   const more = results.getByRole('button', { name: 'Weitere Fotos laden', exact: true });

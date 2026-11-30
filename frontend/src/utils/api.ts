@@ -415,6 +415,11 @@ export interface ImportJob {
   processed_images: number;
   unavailable_images?: number;
   unreadable_images?: number;
+  added_images?: number | null;
+  known_images?: number | null;
+  has_earlier_run?: boolean;
+  earlier_runs_added_images?: number;
+  earlier_runs_processed_faces?: number;
   issue_counts?: Partial<Record<ImportIssueKind, number>>;
   issues?: ImportIssue[];
   can_retry_issues?: boolean;

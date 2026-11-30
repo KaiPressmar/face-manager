@@ -505,6 +505,8 @@ class ImportProcessor:
                 "current_file": None,
                 "total_images": len(image_paths),
                 "processed_images": 0,
+                "added_images": 0,
+                "known_images": 0,
                 "total_faces": 0,
                 "processed_faces": 0,
             }
@@ -527,6 +529,8 @@ class ImportProcessor:
             hashed_images = len(unchanged_paths)
             processing_started = False
             successful_images = len(unchanged_paths)
+            added_images = 0
+            known_images = len(unchanged_paths)
             unavailable_images = 0
             unreadable_images = 0
             last_error = None
@@ -534,6 +538,7 @@ class ImportProcessor:
                 progress_callback(
                     {
                         "processed_images": completed_images,
+                        "known_images": known_images,
                         "hashed_images": hashed_images,
                         "stage_current": hashed_images,
                         "current_file": str(unchanged_paths[-1]),
@@ -563,6 +568,7 @@ class ImportProcessor:
                     if future is not None:
                         with _source_access():
                             hashed = future.result()
+                    added = False
                     if not self._attach_processed_content(cursor, conn, hashed):
                         shared = expiry is not None or (
                             self.shared_analysis is not None and self.shared_analysis.available_for(hashed.normalized_path)
@@ -636,7 +642,7 @@ class ImportProcessor:
                             if postponed:
                                 continue
                             self._raise_if_cancelled(cancel_event)
-                        self._process_image(
+                        added = self._process_image(
                             cursor,
                             conn,
                             None,
@@ -650,6 +656,10 @@ class ImportProcessor:
                         )
                     content_groups.setdefault(hashed.content_hash, set()).add(hashed.normalized_path)
                     successful_images += 1
+                    if added:
+                        added_images += 1
+                    else:
+                        known_images += 1
                 except (ImportCancelled, ImportFailed):
                     raise
                 except ImageDecodeError as exc:
@@ -684,6 +694,8 @@ class ImportProcessor:
                             "current_file": str(image_path),
                             "hashed_images": hashed_images,
                             "processed_images": completed_images,
+                            "added_images": added_images,
+                            "known_images": known_images,
                             "stage_current": completed_images if processing_started else hashed_images,
                         }
                     )
@@ -931,8 +943,8 @@ class ImportProcessor:
         pending_source: HashedImage | None = None,
         on_index_ready: Callable[[], None] | None = None,
         shared_faces: list[dict] | None = None,
-    ) -> None:
-        """Run inference, then serialize index and database changes together."""
+    ) -> bool:
+        """Persist inference results. Return false when a parallel import already processed the photo."""
         if shared_faces is None:
             faces = model.detect_and_embed(image_np)
         else:
@@ -954,7 +966,7 @@ class ImportProcessor:
 
         invalidate_image_query_cache()
         if committed is None:
-            return
+            return False
         committed_image_id, existing_face_ids, thumbnail_faces = committed
         for face_id in existing_face_ids:
             delete_face_thumbnail(face_id)
@@ -977,6 +989,7 @@ class ImportProcessor:
                 "processed_faces_increment": len(thumbnail_faces),
             }
         )
+        return True
 
     def _commit_faces(
         self,

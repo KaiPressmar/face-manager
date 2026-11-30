@@ -243,6 +243,8 @@ class ImportJob:
         processed_images: Number of completed or skipped images.
         unavailable_images: Image files that could not be accessed.
         unreadable_images: Accessible files that could not be decoded as images.
+        added_images: Newly processed photos, or ``None`` for older jobs.
+        known_images: Files whose contents were already processed, or ``None`` for older jobs.
         total_faces: Number of faces discovered so far.
         processed_faces: Number of persisted faces.
         last_error: Most recent recoverable or terminal error.
@@ -259,6 +261,8 @@ class ImportJob:
     processed_images: int = 0
     unavailable_images: int = 0
     unreadable_images: int = 0
+    added_images: Optional[int] = None
+    known_images: Optional[int] = None
     total_faces: int = 0
     processed_faces: int = 0
     stage: Optional[str] = None
@@ -270,6 +274,9 @@ class ImportJob:
     issue_counts: dict[str, int] = field(default_factory=dict)
     issues: list[dict[str, str]] = field(default_factory=list)
     retry_paths: list[dict[str, str]] = field(default_factory=list, repr=False)
+    has_earlier_run: bool = False
+    earlier_runs_added_images: int = 0
+    earlier_runs_processed_faces: int = 0
 
     def can_retry_issues(self) -> bool:
         return (
@@ -279,10 +286,16 @@ class ImportJob:
         )
 
     def reset_progress(self) -> None:
+        # A restarted scan sees committed photos as already known. Keep the
+        # completed work from earlier passes separate from the new scan's totals.
+        self.has_earlier_run |= self.started_at is not None
+        self.earlier_runs_added_images += self.added_images or 0
+        self.earlier_runs_processed_faces += self.processed_faces
         self.started_at = self.finished_at = self.stage_started_at = None
         self.stage = self.current_file = self.last_error = None
         self.total_images = self.hashed_images = self.processed_images = 0
         self.unavailable_images = self.unreadable_images = 0
+        self.added_images = self.known_images = None
         self.total_faces = self.processed_faces = 0
         self.stage_current = self.stage_total = 0
         self.issue_counts.clear()
@@ -695,7 +708,15 @@ class ImportJobRepository:
 
     @staticmethod
     def _serialize_issues(job: ImportJob) -> str:
-        return json.dumps({"counts": job.issue_counts, "entries": job.issues}, ensure_ascii=True)
+        return json.dumps({
+            "counts": job.issue_counts,
+            "entries": job.issues,
+            "added_images": job.added_images,
+            "known_images": job.known_images,
+            "has_earlier_run": job.has_earlier_run,
+            "earlier_runs_added_images": job.earlier_runs_added_images,
+            "earlier_runs_processed_faces": job.earlier_runs_processed_faces,
+        }, ensure_ascii=True)
 
     @staticmethod
     def _row_to_job(row) -> ImportJob:
@@ -709,6 +730,11 @@ class ImportJobRepository:
         """
         report = _load_json(row["issue_report"], {})
         counts = report.get("counts")
+
+        def count(key: str) -> Optional[int]:
+            value = report.get(key)
+            return value if type(value) is int and value >= 0 else None
+
         return ImportJob(
             id=row["id"],
             folder_path=row["folder_path"],
@@ -721,6 +747,8 @@ class ImportJobRepository:
             processed_images=row["processed_images"],
             unavailable_images=row["unavailable_images"],
             unreadable_images=row["unreadable_images"],
+            added_images=count("added_images"),
+            known_images=count("known_images"),
             total_faces=row["total_faces"],
             processed_faces=row["processed_faces"],
             stage=row["stage"],
@@ -736,6 +764,9 @@ class ImportJobRepository:
             } if isinstance(counts, dict) else {},
             issues=_issue_entries(report.get("entries")),
             retry_paths=_issue_entries(_load_json(row["retry_paths"], []), limit=None),
+            has_earlier_run=report.get("has_earlier_run") is True,
+            earlier_runs_added_images=count("earlier_runs_added_images") or 0,
+            earlier_runs_processed_faces=count("earlier_runs_processed_faces") or 0,
         )
 
 

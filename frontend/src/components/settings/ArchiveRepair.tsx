@@ -107,7 +107,7 @@ export default function ArchiveRepair({ active }: { active: boolean }) {
   };
 
   return <section className="settings-card">
-    <h2 className="settings-card__title">Aussortierte Gesichter prüfen</h2>
+    <h3 id="settings-archive" tabIndex={-1} className="settings-card__title">Aussortierte Gesichter prüfen</h3>
     <p className="settings-card__copy">
       Face Manager korrigiert eindeutige Widersprüche beim Öffnen der Bibliothek.
       Eine frühere Sicherung kann zeigen, welche weiteren Gesichter damals aussortiert waren.

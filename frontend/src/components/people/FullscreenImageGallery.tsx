@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
 } from "react";
@@ -67,6 +68,7 @@ export interface GalleryImage {
 interface FullscreenImageGalleryProps {
   images: GalleryImage[];
   activeIndex: number;
+  hasMorePhotos?: boolean;
   onNavigateToCluster: NavigateToFaceGroup;
   onChange: (index: number) => void;
   onClose: () => void;
@@ -116,6 +118,7 @@ async function imageBlobAsPng(source: Blob) {
 const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   images,
   activeIndex,
+  hasMorePhotos = false,
   onNavigateToCluster,
   onChange,
   onClose,
@@ -135,8 +138,13 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const [manualFaces, setManualFaces] = useState<GalleryManualFace[]>([]);
   const stageRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
-  useModalFocus(dialogRef, onClose, !isDeleting);
+  const detailsToggle = useRef<HTMLButtonElement>(null);
+  const detailsId = useId();
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  useModalFocus(dialogRef, onClose, !isDeleting, true, () => detailsOpen);
   const image = images[activeIndex];
+  const locationPaths = image.locations.length > 0
+    ? image.locations.map((location) => location.path) : [image.image_path].filter(Boolean);
   const { image_width: imageWidth, image_height: imageHeight } = image;
   const originalUrl = imageFileUrl(image.id);
   const activeMedia = media?.url === originalUrl ? media : null;
@@ -160,6 +168,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const measureImage = (element: HTMLImageElement) => {
     setMeasuredImage({ url: originalUrl, width: element.naturalWidth, height: element.naturalHeight });
   };
+  const faceContext = Boolean(sequence?.groupLabel);
   const navigationIndex = sequence?.activeIndex ?? activeIndex;
   const navigationLength = sequence?.length ?? images.length;
 
@@ -228,16 +237,16 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     }
   };
 
-  const revealImage = async () => {
+  const revealImage = async (path: string) => {
     try {
-      await openImageLocation(image.id, image.image_path);
+      await openImageLocation(image.id, path);
       setMessage("Dateispeicherort geöffnet");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Öffnen fehlgeschlagen");
     }
   };
 
-  const copyImagePath = async (path = image.image_path) => {
+  const copyImagePath = async (path: string) => {
     try {
       await copyTextToClipboard(path);
       setMessage("Dateipfad kopiert");
@@ -249,10 +258,10 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   };
 
   const removeCurrentImage = async () => {
-    if (!onDelete || isDeleting) return;
+    if (!onDelete || isDeleting) return false;
     setIsDeleting(true);
     try {
-      await onDelete(image);
+      return await onDelete(image);
     } finally {
       setIsDeleting(false);
     }
@@ -318,7 +327,14 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
       aria-hidden={nestedDialogOpen || undefined}
       aria-busy={isDeleting}
       onKeyDown={(event) => {
-        if (event.defaultPrevented || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+        if (event.key === "Escape" && detailsOpen) {
+          event.preventDefault();
+          setDetailsOpen(false);
+          detailsToggle.current?.focus();
+          return;
+        }
+        if (event.defaultPrevented || (event.key !== "ArrowLeft" && event.key !== "ArrowRight") ||
+            (event.target as HTMLElement).closest(".gallery-details")) return;
         event.preventDefault();
         move(event.key === "ArrowLeft" ? -1 : 1);
       }}
@@ -340,58 +356,59 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
           <span>
             {sequence
               ? `${sequence.itemLabel || "Eintrag"} ${navigationIndex + 1} von ${navigationLength}`
-              : `${navigationIndex + 1} / ${navigationLength}`}
+              : hasMorePhotos
+                ? `Foto ${navigationIndex + 1} von ${navigationLength} geladenen Fotos`
+                : `Foto ${navigationIndex + 1} von ${navigationLength}`}
             {image.location_count > 1 && ` · ${image.location_count} Speicherorte`}
           </span>
         </div>
         <div className="gallery-actions">
-          <button
-            type="button"
-            className={showFaces ? "gallery-action--active" : ""}
-            onClick={() => setShowFaces((current) => !current)}
-            aria-pressed={showFaces}
-            title={
-              showFaces
-                ? "Gesichtsmarkierungen ausblenden"
-                : "Gesichtsmarkierungen anzeigen"
-            }
-          >
-            <span aria-hidden="true">⌗</span>
-            Gesichtsrahmen
-          </button>
-          <button type="button" disabled={!canMarkFace || nestedDialogOpen} onClick={markFace}
+          <button type="button" className={faceContext ? "gallery-action--primary" : undefined}
+            disabled={!canMarkFace || nestedDialogOpen} onClick={markFace}
             title="Ein Gesicht auf diesem Foto markieren">
             <span aria-hidden="true">⊞</span>
             Gesicht markieren
           </button>
-          <button type="button" onClick={copyImage} disabled={originalUnavailable} title="Bildinhalt in die Zwischenablage kopieren">
-            <span aria-hidden="true">⧉</span>
-            Bild kopieren
-          </button>
-          <button type="button" disabled={isDeleting || sequence?.loading} onClick={() => setAlbumPhotoId(image.id)}>
+          <button className={faceContext ? undefined : "gallery-action--primary"} type="button"
+            disabled={isDeleting || sequence?.loading} onClick={() => setAlbumPhotoId(image.id)}>
             <span aria-hidden="true">＋</span>
             Zum Album
           </button>
-          <button type="button" className={image.locations.length ? "gallery-action--in-locations" : undefined} onClick={() => void copyImagePath()} title="Vollständigen Dateipfad kopieren">
-            <span aria-hidden="true">⌘</span>
-            Pfad kopieren
+          <button ref={detailsToggle} type="button" aria-expanded={detailsOpen}
+            aria-controls={detailsId} onClick={() => setDetailsOpen((open) => !open)}>
+            <span aria-hidden="true">⋯</span>
+            Bilddetails
           </button>
-          <button type="button" className={image.locations.length ? "gallery-action--in-locations" : undefined} onClick={revealImage} title="Datei im Explorer oder Dateimanager anzeigen">
-            <span aria-hidden="true">↗</span>
-            Speicherort öffnen
-          </button>
-          {onDelete && !sequence && (
-            <button
-              type="button"
-              className="gallery-delete-action"
-              onClick={removeCurrentImage}
-              disabled={isDeleting}
-              title="Bild aus Face Manager entfernen"
-            >
-              <span aria-hidden="true">×</span>
-              {isDeleting ? "Wird entfernt…" : "Entfernen"}
-            </button>
-          )}
+          <section id={detailsId} className="gallery-details" aria-label="Bilddetails" hidden={!detailsOpen}>
+            <div className="gallery-actions">
+              <button type="button" className={showFaces ? "gallery-action--active" : ""}
+                aria-pressed={showFaces} onClick={() => setShowFaces((current) => !current)}>
+                Gesichtsrahmen
+              </button>
+              <button type="button" onClick={copyImage} disabled={originalUnavailable}>Bild kopieren</button>
+              {onDelete && !sequence && (
+                <button type="button" className="gallery-delete-action" onClick={async () => {
+                  if (!await removeCurrentImage()) return;
+                  setDetailsOpen(false);
+                  detailsToggle.current?.focus();
+                }} disabled={isDeleting}>
+                  {isDeleting ? "Wird entfernt …" : "Aus Bibliothek entfernen"}
+                </button>
+              )}
+            </div>
+            {locationPaths.length > 0 && <div className="gallery-locations">
+              <strong>Speicherorte</strong>
+              {locationPaths.map((path) => (
+                <div className="gallery-location-row" key={path}>
+                  <code>{path}</code>
+                  <div>
+                    <button type="button" aria-label={`Pfad kopieren: ${path}`} onClick={() => void copyImagePath(path)}>Pfad kopieren</button>
+                    <button type="button" aria-label={`Speicherort öffnen: ${path}`} onClick={() => void revealImage(path)}>Speicherort öffnen</button>
+                  </div>
+                </div>
+              ))}
+            </div>}
+          </section>
           <button
             type="button"
             className="gallery-close"
@@ -514,38 +531,6 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             )}
           </div>
         )}
-        <div className="gallery-locations">
-          {image.locations.map((location) => (
-            <div className="gallery-location-row" key={location.path}>
-              <code title={location.path}>{location.path}</code>
-              <div>
-                <button
-                  type="button"
-                  title="Diesen Dateipfad kopieren"
-                  onClick={() => void copyImagePath(location.path)}
-                >
-                  Pfad kopieren
-                </button>
-                <button
-                  type="button"
-                  title="Diese Datei im Explorer oder Dateimanager anzeigen"
-                  onClick={async () => {
-                    try {
-                      await openImageLocation(image.id, location.path);
-                      setMessage("Dateispeicherort geöffnet");
-                    } catch (error) {
-                      setMessage(
-                        error instanceof Error ? error.message : "Öffnen fehlgeschlagen",
-                      );
-                    }
-                  }}
-                >
-                  Speicherort öffnen
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
         <small>
           ← → {sequence && sequence.itemLabel !== "Foto" ? "durch die Gruppe navigieren" : "navigieren"} · Esc schließen
         </small>
