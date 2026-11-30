@@ -30,10 +30,12 @@ export function useModalFocus(
   canClose = true,
   active = true,
   deferEscape?: (target: EventTarget | null) => boolean,
+  dismissInnerLayer?: () => boolean,
 ) {
   const onCloseRef = useRef(onClose);
   const canCloseRef = useRef(canClose);
   const deferEscapeRef = useRef(deferEscape);
+  const dismissInnerLayerRef = useRef(dismissInnerLayer);
   const openerRef = useRef<HTMLElement | null>(null);
   const presentedDialogRef = useRef<HTMLElement | null>(null);
   const wasActiveRef = useRef(false);
@@ -46,12 +48,14 @@ export function useModalFocus(
   onCloseRef.current = onClose;
   canCloseRef.current = canClose;
   deferEscapeRef.current = deferEscape;
+  dismissInnerLayerRef.current = dismissInnerLayer;
 
   useEffect(() => {
     if (!active) return;
-    const unregister = registerNavigationDialog(dialogRef, () => {
-      if (canCloseRef.current) onCloseRef.current();
-    });
+    const dismiss = () => {
+      if (canCloseRef.current && !dismissInnerLayerRef.current?.()) onCloseRef.current();
+    };
+    const unregister = registerNavigationDialog(dialogRef, dismiss);
     // A page can request a dialog before its async data has arrived. Read the
     // live ref for every event rather than capturing a missing or replaced node.
     const onKeyDown = (event: KeyboardEvent) => {
@@ -62,7 +66,7 @@ export function useModalFocus(
         if (deferEscapeRef.current?.(event.target)) return;
         event.preventDefault();
         event.stopPropagation();
-        if (canCloseRef.current) onCloseRef.current();
+        dismiss();
       } else if (event.key === "Tab") {
         const items = tabStops(dialog);
         if (items.length === 0) {

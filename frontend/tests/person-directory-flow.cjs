@@ -112,7 +112,7 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     await gallery.waitFor({ state: 'hidden' });
     await original.and(page.locator(':focus')).waitFor();
 
-    const correct = action(workspace, 'Zuordnungen korrigieren');
+    const correct = action(workspace, 'Alle Gesichter korrigieren');
     await correct.press('Enter');
     await page.waitForURL(`**/${profileHash}/korrigieren`);
     await workspace.getByRole('heading', { name: `Zuordnungen von ${personName}` }).waitFor();

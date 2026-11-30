@@ -135,6 +135,10 @@ class ImportSourcesTest(unittest.TestCase):
         self.sources.relink(self.source_id, str(destination), confirm=False)
         preview = self.run_next()
         self.assertEqual((preview["status"], preview["folder_path"], preview["relinked_files"]), ("preview_ready", str(self.root), 1))
+        for import_new in (False, True):
+            with self.assertRaisesRegex(ValueError, "Vorschau des neuen Speicherorts"):
+                self.sources.schedule(self.source_id, import_new=import_new)
+            self.assertEqual(self.sources.list()[0], preview)
         with self.assertRaises(ValueError):
             self.sources.relink(self.source_id, str(self.directory / "wrong"), confirm=True)
         self.sources.relink(self.source_id, str(destination), confirm=True)

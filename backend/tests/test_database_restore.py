@@ -49,6 +49,7 @@ class DatabaseRestoreTest(unittest.TestCase):
             patch.object(app.auto_cluster_queue, "request_cancel"),
             patch.object(app, "delete_image") as delete_image,
             patch.object(app.import_queue, "clear_history") as clear_history,
+            patch.object(app, "set_ui_theme") as set_ui_theme,
         ):
             with self.assertRaises(HTTPException) as deletion:
                 app.remove_image(1)
@@ -56,8 +57,27 @@ class DatabaseRestoreTest(unittest.TestCase):
             with self.assertRaises(HTTPException) as history:
                 app.api_delete_import_history()
             self.assertEqual(history.exception.status_code, 409)
+            with self.assertRaises(HTTPException) as settings:
+                app.api_update_settings({"ui_theme": "light"})
+            self.assertEqual(settings.exception.status_code, 409)
             delete_image.assert_not_called()
             clear_history.assert_not_called()
+            set_ui_theme.assert_not_called()
+
+    def test_stale_theme_save_does_not_overwrite_restored_library(self):
+        with (
+            patch.object(app, "get_person_suggestion_epoch", return_value="new-library"),
+            patch.object(app.auto_cluster_queue, "request_cancel"),
+            patch.object(app, "set_ui_theme", return_value="dark") as set_ui_theme,
+        ):
+            with self.assertRaises(HTTPException) as stale:
+                app.api_update_settings({"ui_theme": "light"}, expected_library_id="old-library")
+            self.assertEqual(stale.exception.status_code, 409)
+            set_ui_theme.assert_not_called()
+
+            result = app.api_update_settings({"ui_theme": "dark"}, expected_library_id="new-library")
+            self.assertEqual((result["ui_theme"], result["library_id"]), ("dark", "new-library"))
+            set_ui_theme.assert_called_once_with("dark")
 
     def test_database_restore_keeps_device_preview_policy(self):
         with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:

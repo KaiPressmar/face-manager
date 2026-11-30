@@ -9,6 +9,7 @@ type Person = Pick<PersonDirectoryEntry, "id" | "name" | "photo_count" | "assign
 
 interface Props {
   person: Person;
+  reviewScope?: { sourceName: string; mergeTarget?: PersonOption };
   onClose: () => void;
   onChanged: (personId?: number) => void;
 }
@@ -25,18 +26,18 @@ const DESTINATIONS: Record<ArchiveDestination, string> = {
   not_face: "Keine Gesichter",
 };
 
-export default function PersonManagement({ person, onClose, onChanged }: Props) {
+export default function PersonManagement({ person, reviewScope, onClose, onChanged }: Props) {
   const { current: expectedLibraryId } = useRef(person.assignment_library_id);
   const dialogRef = useRef<HTMLElement>(null);
   const mounted = useRef(false);
   const saving = useRef(false);
   const titleId = useId();
   const mergeHelpId = useId();
-  const [mode, setMode] = useState<Mode>("rename");
+  const [mode, setMode] = useState<Mode>(reviewScope?.mergeTarget ? "merge" : "rename");
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [name, setName] = useState(person.name);
-  const [query, setQuery] = useState("");
-  const [targetId, setTargetId] = useState<number | null>(null);
+  const [query, setQuery] = useState(reviewScope?.mergeTarget?.name ?? "");
+  const [targetId, setTargetId] = useState<number | null>(reviewScope?.mergeTarget?.id ?? null);
   const [destination, setDestination] = useState<ArchiveDestination | "">("");
   const [people, setPeople] = useState<PersonOption[] | null>(null);
   const [listError, setListError] = useState(false);
@@ -112,7 +113,7 @@ export default function PersonManagement({ person, onClose, onChanged }: Props) 
     setError(null);
     if (confirmation?.kind === "merge") {
       const { target } = confirmation;
-      void write(async () => (await renamePerson(person.id, target.name, target.id, expectedLibraryId)).person_id);
+      void write(async () => (await renamePerson(person.id, target.name, target.id, expectedLibraryId, reviewScope?.sourceName ?? person.name)).person_id);
     } else if (confirmation?.kind === "remove") {
       const { destination } = confirmation;
       void write(async () => {
@@ -121,7 +122,7 @@ export default function PersonManagement({ person, onClose, onChanged }: Props) 
       });
     } else if (mode === "rename" && people && proposedName && proposedName !== person.name) {
       if (match) setConfirmation({ kind: "merge", target: match });
-      else void write(async () => (await renamePerson(person.id, proposedName, null, expectedLibraryId)).person_id);
+      else void write(async () => (await renamePerson(person.id, proposedName, null, expectedLibraryId, reviewScope?.sourceName ?? person.name)).person_id);
     } else if (mode === "merge" && target) {
       setConfirmation({ kind: "merge", target });
     } else if (mode === "remove" && destination) {
@@ -154,7 +155,7 @@ export default function PersonManagement({ person, onClose, onChanged }: Props) 
           <button type="button" className="modal-close-button" onClick={onClose} disabled={busy} aria-label="Schließen">×</button>
         </header>
 
-        {!confirmation && <nav className="person-management__modes" aria-label="Personenaktionen">
+        {!confirmation && !reviewScope && <nav className="person-management__modes" aria-label="Personenaktionen">
           {([
             ["rename", "Name ändern"],
             ["merge", "Zusammenführen"],
@@ -178,6 +179,7 @@ export default function PersonManagement({ person, onClose, onChanged }: Props) 
             </div>
           ) : mode === "rename" ? (
             <>
+              {reviewScope && <p>Der neue Name gilt für die gesamte Person und alle zugeordneten Gesichter.</p>}
               <label className="person-management__field">
                 Personenname
                 <input type="text" className="cluster-assignment-form__input" value={name}

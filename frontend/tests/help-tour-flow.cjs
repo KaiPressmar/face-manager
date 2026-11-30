@@ -173,10 +173,62 @@ async function checkTouchTour(browser, errors, newPage, webBase) {
   }
 }
 
+async function checkPendingUpdate(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1280, 900, errors);
+  let enabled = false;
+  let releaseAutomatic;
+  const automaticPending = new Promise((resolve) => { releaseAutomatic = resolve; });
+  let settings;
+  try {
+    await page.route('**/api/settings', async (route) => {
+      if (route.request().method() === 'GET') settings = await (await route.fetch()).json();
+      if (route.request().method() === 'PUT') {
+        enabled = route.request().postDataJSON().automatic_update_checks;
+      }
+      await route.fulfill({ json: { ...settings, automatic_update_checks: enabled } });
+    });
+    await page.route('**/api/updates/check?**', async (route) => {
+      if (new URL(route.request().url()).searchParams.get('force') !== 'true') {
+        return route.fulfill({ json: { enabled: false, current_version: '0.22.0', update_available: false } });
+      }
+      const automatic = enabled;
+      if (automatic) await automaticPending;
+      await route.fulfill({ json: {
+        enabled: automatic, current_version: '0.22.0',
+        latest_version: automatic ? '99.0.0' : '99.1.0', update_available: true,
+        skipped: false, can_install: false, download_available: false,
+      } });
+    });
+    await page.goto(`${webBase}/#/einstellungen/updates`);
+    const toggle = page.getByRole('checkbox', { name: /Stündliche Prüfung/ });
+    const automaticRequested = page.waitForRequest((item) => item.url().includes('/api/updates/check?force=true'));
+    await toggle.click();
+    await page.getByText('Die stündliche Update-Prüfung ist aktiviert.', { exact: true }).waitFor();
+    await automaticRequested;
+    await toggle.click();
+    await page.getByText('Die automatische Update-Prüfung ist deaktiviert.', { exact: true }).waitFor();
+    assert.equal(await toggle.isChecked(), false);
+    const response = page.waitForResponse((item) => item.url().includes('/api/updates/check?force=true'));
+    releaseAutomatic();
+    await (await response).finished();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.getByRole('dialog', { name: 'Face Manager 99.0.0', exact: true }).count(), 0);
+    assert.equal(await page.getByTitle('Verfügbares Update anzeigen', { exact: true }).count(), 0);
+
+    await page.getByRole('button', { name: 'Jetzt nach Updates suchen', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Face Manager 99.1.0', exact: true }).waitFor();
+  } finally {
+    releaseAutomatic();
+    await page.close();
+  }
+}
+
 async function helpTourFlow(browser, errors, newPage, webBase) {
   await checkDesktopTour(browser, errors, newPage, webBase);
   await checkTouchTour(browser, errors, newPage, webBase);
   console.log('PASS help tour: invitation, keyboard focus, explicit actions, 320px layout and 200% text');
+  await checkPendingUpdate(browser, errors, newPage, webBase);
+  console.log('PASS updates: disabling automatic checks ignores pending results and keeps manual checks available');
 }
 
 module.exports = helpTourFlow;

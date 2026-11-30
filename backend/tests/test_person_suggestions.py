@@ -7,6 +7,8 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from backend.db import schema
+from backend.services.capture_evidence import capture_evidence, same_capture
+from backend.services import face_action_history as history
 from backend.services import storage
 
 
@@ -67,6 +69,14 @@ class PersonSuggestionTest(unittest.TestCase):
     def _state(self):
         with closing(schema.get_conn()) as conn:
             return tuple(conn.execute("SELECT generation, processed_generation FROM person_suggestion_state").fetchone())
+
+    def _image_metadata(self, face_id, **fields):
+        values = ", ".join(f"{key} = ?" for key in fields)
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute(
+                f"UPDATE image SET {values} WHERE id = (SELECT image_id FROM face WHERE id = ?)",
+                (*fields.values(), face_id),
+            )
 
     @staticmethod
     def _decision(proposal, face_ids=None, scope="preview"):
@@ -157,6 +167,108 @@ class PersonSuggestionTest(unittest.TestCase):
         [proposal] = self._refresh()
         self.assertEqual(proposal["face_ids"], supported)
         self.assertEqual(len(proposal["reference_face_ids"]), 1)
+
+    def test_group_evidence_deduplicates_visual_hashes_and_burst_and_invalidates_old_token(self):
+        _, confirmed = self._group("Anna")
+        _, inbox = self._group()
+        self._faces(confirmed, [(1, 0)] * 2)
+        faces = self._faces(inbox, [(1, 0)] * 5)
+        [baseline] = self._refresh()
+        self.assertEqual(baseline["independent_capture_count"], 5)
+        self._image_metadata(faces[0], visual_hash="duplicate", captured_at="2026-11-27T11:15:30")
+        self._image_metadata(faces[1], visual_hash="duplicate")
+        self._image_metadata(faces[2], captured_at="2026-11-27T11:15:32")
+        self._image_metadata(faces[4], visual_hash="other-duplicate")
+        self._image_metadata(faces[3], visual_hash="other-duplicate")
+        with self.assertRaises(storage.StalePersonSuggestionError):
+            storage.accept_person_suggestion_assignments([self._decision(baseline)])
+        self.assertEqual(self._refresh(), [])
+        self._image_metadata(faces[4], visual_hash="independent")
+        [proposal] = self._refresh()
+        self.assertEqual((proposal["proposal_kind"], proposal["independent_capture_count"]), ("group", 3))
+        self.assertEqual(proposal["face_ids"], faces)
+
+    def test_capture_copies_and_time_comparability(self):
+        first = capture_evidence({"image_id": 1, "content_hash": "bytes", "directory": "/pics",
+                                  "captured_at_utc": "2026-11-27T11:15:30+00:00"})
+        self.assertTrue(same_capture(first, capture_evidence({"image_id": 2, "content_hash": "bytes"})))
+        self.assertTrue(same_capture(first, capture_evidence({"image_id": 3, "directory": "/pics",
+                                                            "captured_at_utc": "2026-11-27T12:15:33+01:00"})))
+        self.assertFalse(same_capture(first, capture_evidence({"image_id": 4, "directory": "/pics",
+                                                             "captured_at": "2026-11-27T11:15:30"})))
+        self.assertFalse(same_capture(first, capture_evidence({"image_id": 5, "directory": "/elsewhere",
+                                                             "captured_at_utc": "2026-11-27T11:15:30+00:00"})))
+
+    def test_hint_needs_independent_matching_references_and_explicit_detail_selection(self):
+        person, confirmed = self._group("Anna")
+        _, other = self._group("Bob")
+        _, inbox = self._group()
+        refs = self._faces(confirmed, [(1, 0)] * 2, single_photo=True)
+        self._faces(other, [(0, 1)] * 2)
+        selected = self._faces(inbox, [(1, 0)])
+        self.assertEqual(self._refresh(), [])
+        refs += self._faces(confirmed, [(1, 0)])
+        [hint] = self._refresh()
+        self.assertEqual((hint["proposal_kind"], hint["independent_capture_count"], hint["recommended"]),
+                         ("hint", 1, False))
+        self.assertEqual((hint["face_ids"], len(hint["reference_face_ids"])), (selected, 2))
+        self.assertTrue(set(hint["reference_face_ids"]).issubset(refs))
+        with self.assertRaises(storage.StalePersonSuggestionError):
+            storage.accept_person_suggestion_assignments([self._decision(hint)])
+        storage.accept_person_suggestion_assignments([self._decision(hint, scope="detail")])
+        self.assertEqual(self._membership()[selected[0]][1], person)
+
+    def test_trust_in_one_appearance_does_not_remove_other_mode(self):
+        person, confirmed = self._group("Anna")
+        _, inbox = self._group()
+        trusted, _ = self._faces(confirmed, [(1, 0)] * 2)
+        other_appearance = self._faces(confirmed, [(0, 1)] * 2)
+        storage.set_trusted_assignment_examples([trusted], person)
+        match = self._faces(inbox, [(0, 1)] * 3)
+        [proposal] = self._refresh()
+        self.assertEqual(proposal["face_ids"], match)
+        self.assertEqual(set(proposal["reference_face_ids"]), set(other_appearance))
+
+    def test_distinct_crop_already_on_named_photo_is_excluded_from_proposal(self):
+        _, confirmed = self._group("Anna")
+        _, inbox = self._group()
+        references = self._faces(confirmed, [(1, 0)] * 2)
+        faces = self._faces(inbox, [(1, 0)] * 4)
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE face SET bbox_x = 0, bbox_y = 0, bbox_w = 40, bbox_h = 40 WHERE id = ?",
+                         (references[0],))
+            conn.execute("""UPDATE face SET bbox_x = 100, bbox_y = 0, bbox_w = 40, bbox_h = 40,
+                            image_id = (SELECT image_id FROM face WHERE id = ?) WHERE id = ?""",
+                         (references[0], faces[0]))
+        [proposal] = self._refresh()
+        self.assertEqual(proposal["face_ids"], faces[1:])
+        self.assertEqual(proposal["independent_capture_count"], 3)
+
+    def test_multi_person_acceptance_is_one_exact_reversible_operation(self):
+        anna, anna_group = self._group("Anna")
+        bob, bob_group = self._group("Bob")
+        _, first = self._group()
+        _, second = self._group()
+        self._faces(anna_group, [(1, 0)] * 2)
+        self._faces(bob_group, [(0, 1)] * 2)
+        first_ids = self._faces(first, [(1, 0)] * 3)
+        second_ids = self._faces(second, [(0, 1)] * 3)
+        initial = self._membership()
+        proposals = self._refresh()
+        selected = [first_ids[0], second_ids[0]]
+        choices = [self._decision(proposal, [face_id]) for proposal, face_id in zip(proposals, selected)]
+        count, action = storage.accept_person_suggestion_assignments(choices, record_history=True)
+        self.assertEqual((count, action["action"], action["face_count"], action["person_name"]),
+                         (2, "accept_person_suggestions", 2, None))
+        assigned = self._membership()
+        self.assertEqual([assigned[face_id][1] for face_id in selected], [anna, bob])
+        self.assertEqual({face_id for face_id in assigned if assigned[face_id] != initial[face_id]}, set(selected))
+        library = storage.get_person_suggestion_epoch()
+        snapshot = history.face_action_history(library)
+        undo = history.replay_face_action(action["id"], snapshot["revision"], library)
+        self.assertEqual(self._membership(), initial)
+        history.replay_face_action(action["id"], undo["history"]["revision"], library, redo=True)
+        self.assertEqual(self._membership(), assigned)
 
     def test_preview_cannot_confirm_a_face_only_shown_in_detail(self):
         anna, confirmed = self._group("Anna")

@@ -134,6 +134,7 @@ interface PersonDirectoryProps {
   onOpenPerson: (id: number) => void;
   onBack: () => void;
   onReview: () => void;
+  onReviewAssignments: (personId?: number) => void;
   reviewCount?: number;
   onCorrect: (person: PersonDirectoryEntry) => void;
   onNavigateToCluster: NavigateToFaceGroup;
@@ -142,7 +143,7 @@ interface PersonDirectoryProps {
 }
 
 export default function PersonDirectory({
-  personId, active, onOpenPerson, onBack, onReview, reviewCount, onCorrect,
+  personId, active, onOpenPerson, onBack, onReview, onReviewAssignments, reviewCount, onCorrect,
   onNavigateToCluster, onManualFaceSaved, revision = 0,
 }: PersonDirectoryProps) {
   const [search, setSearch] = useState("");
@@ -250,7 +251,7 @@ export default function PersonDirectory({
   }, [nextPhotoId]);
 
   const review = (
-    <button type="button" className="secondary-button person-directory__review" onClick={onReview}
+    <button type="button" className="primary-button person-directory__review" onClick={onReview}
       aria-label={reviewCount ? `Gesichter prüfen, ${countWithLabel(reviewCount, "offener Vorgang", "offene Vorgänge")}` : undefined}>
       Gesichter prüfen{Boolean(reviewCount) && <span aria-hidden="true">{reviewCount?.toLocaleString("de-DE")}</span>}
     </button>
@@ -339,7 +340,8 @@ export default function PersonDirectory({
             : !person ? <p role="status">Personenprofil wird geladen …</p> : (
             <>
               <div className="person-directory__actions">
-                <button type="button" className="secondary-button" onClick={() => onCorrect(person)}>Zuordnungen korrigieren</button>
+                <button type="button" className="secondary-button" onClick={() => onReviewAssignments(person.id)}>Auffällige Zuordnungen prüfen</button>
+                <button type="button" className="secondary-button" onClick={() => onCorrect(person)}>Alle Gesichter korrigieren</button>
                 <button type="button" className="secondary-button" onClick={() => setManaging(true)}>Person verwalten</button>
               </div>
               <div className="person-directory__photos" aria-busy={photos.loading}>

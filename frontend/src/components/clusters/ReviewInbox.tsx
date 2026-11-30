@@ -12,7 +12,7 @@ interface Props {
   busy: boolean;
   loading: boolean;
   error: string | null;
-  onRetry: () => void;
+  onRetry: () => Promise<void>;
   onOpenCluster: (clusterId: number) => void;
   onOpenFace?: (faceId: number, proposalToken: string, opener: HTMLButtonElement) => void;
   onAcceptPerson: (decision: PersonSuggestionDecision) => Promise<boolean>;
@@ -27,8 +27,12 @@ const CARD_BATCH_SIZE = 18;
 const FACE_BATCH_SIZE = 24;
 type FaceStatus = "loaded" | "error";
 type FaceLoads = Partial<Record<number, FaceStatus>>;
+type FaceAttempts = Partial<Record<number, number>>;
+type QueuePreviews = { loads: FaceLoads; attempts?: FaceAttempts };
 type OpenFace = (id: number, opener: HTMLButtonElement) => void;
 const EMPTY_LOADS: FaceLoads = {};
+
+const previewCropUrl = (id: number, attempt?: number) => faceCropUrl(id) + (attempt ? `&retry=${attempt}` : "");
 
 const personKey = (item: PersonSuggestion) => item.cluster_id + ":" + item.proposal_token;
 const archiveKey = (item: ReviewSuggestion) =>
@@ -50,7 +54,7 @@ interface FaceSelectionProps {
   excluded: ReadonlySet<number>;
   blocked: boolean;
   eager?: boolean;
-  attempts?: Readonly<Record<number, number>>;
+  attempts?: FaceAttempts;
   onLoad: (id: number, status: FaceStatus) => void;
   onToggle?: (id: number) => void;
   onOpenFace?: OpenFace;
@@ -65,7 +69,7 @@ const FaceSelection: React.FC<FaceSelectionProps> = ({
         <span className="review-person-face__unavailable">Vorschau nicht verfügbar</span>
       ) : (
         <img
-          src={faceCropUrl(id) + (attempts?.[id] ? `&retry=${attempts[id]}` : "")}
+          src={previewCropUrl(id, attempts?.[id])}
           alt={"Gesicht " + (index + 1)}
           loading={eager ? "eager" : "lazy"}
           onLoad={(event) => onLoad(id, event.currentTarget.naturalWidth > 0 ? "loaded" : "error")}
@@ -73,7 +77,8 @@ const FaceSelection: React.FC<FaceSelectionProps> = ({
         />
       );
       return (
-        <div className="review-person-face" key={id} data-selected={Boolean(onToggle && loads[id] === "loaded" && !excluded.has(id)) || undefined}>
+        <div className="review-person-face" key={id} data-review-face={id} tabIndex={-1}
+          data-selected={Boolean(onToggle && loads[id] === "loaded" && !excluded.has(id)) || undefined}>
           {onOpenFace ? (
             <button
               type="button"
@@ -149,8 +154,11 @@ interface DetailProps {
   proposal: Proposal;
   current: Proposal | undefined;
   blocked: boolean;
+  busy: boolean;
+  loadError: string | null;
   conflicting: boolean;
   onClose: () => void;
+  onRetry: Props["onRetry"];
   onRefresh: () => void;
   onOpenCluster: () => void;
   onOpenFace?: OpenFace;
@@ -160,13 +168,14 @@ interface DetailProps {
 }
 
 const ProposalDetail: React.FC<DetailProps> = ({
-  proposal, current, blocked, conflicting, onClose, onRefresh, onOpenCluster, onOpenFace,
+  proposal, current, blocked, busy, loadError, conflicting, onClose, onRetry, onRefresh, onOpenCluster, onOpenFace,
   onAccept, onAcceptReview, onDismiss,
 }) => {
   const person = proposal.kind === "person" ? proposal.item : undefined;
   const archive = proposal.kind === "archive" ? proposal.item : undefined;
   const allIds = person?.face_ids ?? archive?.preview_face_ids ?? [];
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const detailRef = useRef<HTMLElement>(null);
   const candidatesHeadingRef = useRef<HTMLHeadingElement>(null);
   const [visibleCount, setVisibleCount] = useState(FACE_BATCH_SIZE);
   const [loads, setLoads] = useState<FaceLoads>({});
@@ -174,6 +183,7 @@ const ProposalDetail: React.FC<DetailProps> = ({
   const [attempts, setAttempts] = useState<Record<number, number>>({});
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const ids = allIds.slice(0, visibleCount);
   const selected = selectedFaces(ids, loads, excluded);
   const loaded = ids.filter((id) => loads[id] === "loaded").length;
@@ -181,11 +191,25 @@ const ProposalDetail: React.FC<DetailProps> = ({
   const waiting = ids.some((id) => !loads[id]);
   const completeArchive = !!archive && archive.face_count > 0 && archive.face_count === allIds.length;
   const stale = !current || itemKey(current) !== itemKey(proposal);
-  const disabled = blocked || saving || stale || conflicting;
+  const disabled = blocked || saving || stale || conflicting || retrying;
   const canAssign = !disabled && !!person?.proposal_token && !waiting && selected.length > 0;
   const canFile = !disabled && completeArchive && allIds.every((id) => loads[id] === "loaded");
 
   useLayoutEffect(() => titleRef.current?.focus({ preventScroll: true }), []);
+
+  const retryList = async (trigger: HTMLButtonElement) => {
+    setRetrying(true);
+    try {
+      await onRetry();
+    } finally {
+      setRetrying(false);
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body || document.activeElement === trigger) {
+          (trigger.isConnected ? trigger : titleRef.current)?.focus({ preventScroll: true });
+        }
+      });
+    }
+  };
 
   const retryPreviews = () => {
     candidatesHeadingRef.current?.focus({ preventScroll: true });
@@ -199,6 +223,15 @@ const ProposalDetail: React.FC<DetailProps> = ({
       const next = { ...previous };
       unavailable.forEach((id) => { next[id] = (next[id] ?? 0) + 1; });
       return next;
+    });
+  };
+
+  const showMoreFaces = () => {
+    const next = allIds[visibleCount];
+    setVisibleCount((count) => count + FACE_BATCH_SIZE);
+    requestAnimationFrame(() => {
+      const tile = detailRef.current?.querySelector<HTMLElement>(`[data-review-face="${next}"]`);
+      (tile?.querySelector<HTMLElement>("button:not(:disabled)") ?? tile)?.focus();
     });
   };
 
@@ -217,7 +250,7 @@ const ProposalDetail: React.FC<DetailProps> = ({
   };
 
   return (
-    <section className="review-person-detail" aria-label={person ? "Gruppe prüfen" : "Ablagevorschlag prüfen"}
+    <section ref={detailRef} className="review-person-detail" aria-label={person ? "Gruppe prüfen" : "Ablagevorschlag prüfen"}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || saving) return;
         event.preventDefault();
@@ -233,7 +266,16 @@ const ProposalDetail: React.FC<DetailProps> = ({
         </h2>
         <p>{person ? `${person.face_count} in der Gruppe · ${allIds.length} im Vorschlag` : facesLabel(archive!.face_count)}</p>
       </header>
-      {(stale || failed || conflicting) && (
+      {(loadError || retrying) && (
+        <div className="review-workflow-feedback">
+          <span role={retrying ? "status" : "alert"}>
+            {retrying ? "Vorschläge werden neu geladen …" : loadError}
+          </span>
+          <button type="button" className="secondary-button" disabled={busy || saving || retrying}
+            onClick={(event) => void retryList(event.currentTarget)}>Erneut laden</button>
+        </div>
+      )}
+      {!loadError && !retrying && (stale || failed || conflicting) && (
         <div className="review-workflow-feedback" role="alert">
           <span>{stale ? "Der Vorschlag hat sich geändert." : conflicting
             ? "Widersprüchliche Vorschläge. Prüfe die Gesichtsgruppe einzeln."
@@ -277,10 +319,15 @@ const ProposalDetail: React.FC<DetailProps> = ({
                 candidatesHeadingRef.current?.focus({ preventScroll: true });
                 setExcluded(new Set(allIds));
               }}>Auswahl aufheben</button>}
+            {person && selected.length < loaded && <button type="button" className="secondary-button" disabled={disabled}
+              onClick={() => {
+                candidatesHeadingRef.current?.focus({ preventScroll: true });
+                setExcluded(new Set(allIds.filter((id) => loads[id] !== "loaded")));
+              }}>Geladene Gesichter auswählen</button>}
             {unavailable.length > 0 && <button type="button" className="secondary-button" disabled={disabled}
               onClick={retryPreviews}>Fehlende Vorschauen erneut laden</button>}
             {visibleCount < allIds.length && <button type="button" className="secondary-button" disabled={disabled}
-              onClick={() => setVisibleCount((count) => count + FACE_BATCH_SIZE)}>Weitere Gesichter anzeigen</button>}
+              onClick={showMoreFaces}>Weitere Gesichter anzeigen</button>}
           </div>
         </div>
       </div>
@@ -320,9 +367,10 @@ const ProposalDetail: React.FC<DetailProps> = ({
   );
 };
 
-function QueuePhotos({ ids, loads, onLoad }: {
+function QueuePhotos({ ids, loads, attempts, onLoad }: {
   ids: number[];
   loads: FaceLoads;
+  attempts?: FaceAttempts;
   onLoad: (id: number, status: FaceStatus) => void;
 }) {
   return (
@@ -330,7 +378,7 @@ function QueuePhotos({ ids, loads, onLoad }: {
       {Array.from(new Set(ids)).map((id) => loads[id] === "error" ? (
         <span className="review-queue-row__placeholder" key={id}>–</span>
       ) : (
-        <img key={id} alt="" loading="lazy" src={faceCropUrl(id)}
+        <img key={id} alt="" loading="lazy" src={previewCropUrl(id, attempts?.[id])}
           onLoad={(event) => onLoad(id, event.currentTarget.naturalWidth > 0 ? "loaded" : "error")}
           onError={() => onLoad(id, "error")} />
       ))}
@@ -346,7 +394,7 @@ const ReviewInbox: React.FC<Props> = ({
 }) => {
   const [visiblePersonCount, setVisiblePersonCount] = useState(CARD_BATCH_SIZE);
   const [visibleReviewCount, setVisibleReviewCount] = useState(CARD_BATCH_SIZE);
-  const [loadsByKey, setLoadsByKey] = useState<Record<string, FaceLoads>>({});
+  const [previewsByKey, setPreviewsByKey] = useState<Record<string, QueuePreviews>>({});
   const [batch, setBatch] = useState<ReviewProposal["kind"] | null>(null);
   const [marks, setMarks] = useState<ReadonlySet<string>>(new Set());
   const [detailSnapshot, setDetailSnapshot] = useState<Proposal | undefined>();
@@ -403,9 +451,9 @@ const ReviewInbox: React.FC<Props> = ({
 
   useEffect(() => {
     const keys = new Set(proposals.map(itemKey));
-    setLoadsByKey((currentLoads) => {
-      const kept = Object.entries(currentLoads).filter(([key]) => keys.has(key));
-      return kept.length === Object.keys(currentLoads).length ? currentLoads : Object.fromEntries(kept);
+    setPreviewsByKey((current) => {
+      const kept = Object.entries(current).filter(([key]) => keys.has(key));
+      return kept.length === Object.keys(current).length ? current : Object.fromEntries(kept);
     });
     setMarks((currentMarks) => {
       const kept = [...currentMarks].filter((key) => keys.has(key));
@@ -414,8 +462,27 @@ const ReviewInbox: React.FC<Props> = ({
   }, [proposals]);
 
   const faceLoaded = (key: string, id: number, status: FaceStatus) => {
-    setLoadsByKey((currentLoads) => currentLoads[key]?.[id] === status ? currentLoads
-      : { ...currentLoads, [key]: { ...currentLoads[key], [id]: status } });
+    setPreviewsByKey((current) => current[key]?.loads[id] === status ? current : {
+      ...current, [key]: { ...current[key], loads: { ...current[key]?.loads, [id]: status } },
+    });
+  };
+
+  const retryBatchPreviews = (key: string, failedIds: number[]) => {
+    setPreviewsByKey((current) => {
+      const loads = { ...current[key]?.loads };
+      const attempts = { ...current[key]?.attempts };
+      failedIds.forEach((id) => {
+        delete loads[id];
+        attempts[id] = (attempts[id] ?? 0) + 1;
+      });
+      return { ...current, [key]: { loads, attempts } };
+    });
+    setMarks((current) => {
+      if (!current.has(key)) return current;
+      const next = new Set(current);
+      next.delete(key);
+      return next;
+    });
   };
 
   const personIds = (item: PersonSuggestion) => {
@@ -430,7 +497,7 @@ const ReviewInbox: React.FC<Props> = ({
       : item.face_count > 0 && item.face_count === item.preview_face_ids.length;
   };
   const markable = (proposal: Proposal, ids: number[]) => {
-    const loads = loadsByKey[itemKey(proposal)];
+    const loads = previewsByKey[itemKey(proposal)]?.loads;
     return ids.length > 0 && batchEligible(proposal) && ids.every((id) => loads?.[id] === "loaded");
   };
 
@@ -463,6 +530,11 @@ const ReviewInbox: React.FC<Props> = ({
     setBatch((currentBatch) => currentBatch === kind ? null : kind);
   };
 
+  const focusQueueRow = (anchor: string) => requestAnimationFrame(() => {
+    const next = queueRef.current?.querySelector<HTMLElement>(`[data-suggestion-anchor="${anchor}"]`);
+    (next?.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled)") ?? next)?.focus();
+  });
+
   const row = (proposal: Proposal) => {
     const { item } = proposal;
     const person = proposal.kind === "person" ? proposal.item : undefined;
@@ -470,27 +542,33 @@ const ReviewInbox: React.FC<Props> = ({
     const key = itemKey(proposal);
     const inBatch = batch === proposal.kind && batchEligible(proposal);
     const ids = person ? personIds(person) : item.preview_face_ids;
+    const previews = previewsByKey[key];
+    const loads = previews?.loads ?? EMPTY_LOADS;
+    const failedIds = inBatch ? ids.filter((id) => loads[id] === "error") : [];
+    const pending = inBatch && ids.some((id) => !loads[id]);
     const previewIds = inBatch ? ids : person
       ? [...person.reference_face_ids.slice(0, 1), ...ids.slice(0, 2)] : ids.slice(0, 3);
     const label = person?.person_name ?? archiveLabel(archive!);
     const anchor = person ? `person:${item.cluster_id}:${person.person_id}` : `archive:${item.cluster_id}`;
+    const previewStatusId = `review-preview-${anchor}`;
     const summary = conflictingIds.has(item.cluster_id) ? "Widersprüchliche Vorschläge"
       : inBatch && person ? `${facesLabel(ids.length)} in der Vorschau` : facesLabel(item.face_count);
     const contents = (
       <>
-        <QueuePhotos ids={previewIds} loads={loadsByKey[key] ?? EMPTY_LOADS}
+        <QueuePhotos ids={previewIds} loads={loads} attempts={previews?.attempts}
           onLoad={(id, status) => faceLoaded(key, id, status)} />
         <span className="review-queue-row__text"><strong>{label}</strong><small>{summary}</small></span>
       </>
     );
     return (
       <article key={key} aria-label={person ? `Personenvorschlag für ${label}` : `Ablagevorschlag: ${label}`}
-        data-suggestion-anchor={anchor} className="review-queue-row">
+        tabIndex={-1} data-suggestion-anchor={anchor} className="review-queue-row">
         {inBatch ? (
           <label className="review-queue-row__control" data-marked={marks.has(key) || undefined}>
             {contents}
             <input type="checkbox" checked={marks.has(key) && markable(proposal, ids)}
               aria-label={`${label} für die Sammelbestätigung markieren`}
+              aria-describedby={failedIds.length || pending ? previewStatusId : undefined}
               disabled={blocked || !markable(proposal, ids)}
               onChange={(event) => {
                 const checked = event.currentTarget.checked;
@@ -509,12 +587,21 @@ const ReviewInbox: React.FC<Props> = ({
             {contents}<span aria-hidden="true">›</span>
           </button>
         )}
+        {(failedIds.length > 0 || pending) && <div className="review-queue-row__recovery">
+          <span id={previewStatusId} role="status">{failedIds.length === 1 ? "1 Vorschau nicht verfügbar"
+            : failedIds.length > 1 ? `${failedIds.length} Vorschauen nicht verfügbar` : "Vorschauen werden geladen …"}</span>
+          {failedIds.length > 0 && <button type="button" className="secondary-button" disabled={busy}
+            onClick={(event) => {
+              event.currentTarget.closest("article")?.focus({ preventScroll: true });
+              retryBatchPreviews(key, failedIds);
+            }}>Fehlende Vorschauen erneut laden</button>}
+        </div>}
       </article>
     );
   };
 
   return (
-    <div ref={rootRef} className="review-inbox" aria-busy={loading || busy}>
+    <div ref={rootRef} className="review-inbox" aria-busy={busy || (loading && !error)}>
       <div ref={queueRef} hidden={!!openProposal} className="review-queue">
         {error && <div className="review-workflow-feedback" role="alert">
           <span>{error}</span>
@@ -565,7 +652,11 @@ const ReviewInbox: React.FC<Props> = ({
             <div className="review-queue__items">{shownPeople.map((item) => row({ kind: "person", item }))}</div>
             {visiblePersonCount < personSuggestions.length && (
               <button className="review-inbox-load-more" type="button"
-                onClick={() => setVisiblePersonCount((count) => count + CARD_BATCH_SIZE)}>Weitere Personenvorschläge anzeigen</button>
+                onClick={() => {
+                  const next = personSuggestions[visiblePersonCount];
+                  setVisiblePersonCount((count) => count + CARD_BATCH_SIZE);
+                  focusQueueRow(`person:${next.cluster_id}:${next.person_id}`);
+                }}>Weitere Personenvorschläge anzeigen</button>
             )}
           </section>
         )}
@@ -582,13 +673,18 @@ const ReviewInbox: React.FC<Props> = ({
             <div className="review-queue__items">{shownArchive.map((item) => row({ kind: "archive", item }))}</div>
             {visibleReviewCount < reviewSuggestions.length && (
               <button className="review-inbox-load-more" type="button"
-                onClick={() => setVisibleReviewCount((count) => count + CARD_BATCH_SIZE)}>Weitere Ablagevorschläge anzeigen</button>
+                onClick={() => {
+                  const next = reviewSuggestions[visibleReviewCount];
+                  setVisibleReviewCount((count) => count + CARD_BATCH_SIZE);
+                  focusQueueRow(`archive:${next.cluster_id}`);
+                }}>Weitere Ablagevorschläge anzeigen</button>
             )}
           </section>
         )}
       </div>
       {openProposal && (detail ? (
-        <ProposalDetail key={itemKey(detail)} proposal={detail} current={current} blocked={blocked}
+        <ProposalDetail key={itemKey(detail)} proposal={detail} current={current} blocked={blocked} busy={busy}
+          loadError={error} onRetry={onRetry}
           conflicting={conflictingIds.has(detail.item.cluster_id)}
           onClose={() => onNavigateProposal()}
           onRefresh={() => current && itemKey(current) !== itemKey(detail) ? setDetailSnapshot(current) : onRetry()}

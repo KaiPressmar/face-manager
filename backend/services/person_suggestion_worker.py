@@ -20,11 +20,13 @@ class PersonSuggestionWorker:
         on_publish: Callable[[], None],
         *,
         interval_seconds: float = 5.0,
+        name: str = "person-suggestions",
     ) -> None:
         self._is_ready = is_ready
         self._refresh = refresh
         self._on_publish = on_publish
         self._interval = max(0.01, interval_seconds)
+        self._name = name
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._stop = threading.Event()
@@ -37,7 +39,7 @@ class PersonSuggestionWorker:
                 return
             self._stop.clear()
             thread = threading.Thread(
-                target=self._run, name="person-suggestion-worker", daemon=True
+                target=self._run, name=f"{self._name}-worker", daemon=True
             )
             thread.start()
             self._thread = thread
@@ -73,7 +75,7 @@ class PersonSuggestionWorker:
                             self._on_publish()
                             publish_pending = False
                 except Exception:
-                    logger.exception("Could not refresh person suggestions")
+                    logger.exception("Could not refresh %s", self._name)
                 self._wake.wait(self._interval)
         finally:
             with self._lock:

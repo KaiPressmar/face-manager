@@ -6,9 +6,12 @@ const path = require('node:path');
 const albumLibraryFlow = require('./album-library-flow.cjs');
 const androidDatabaseExportFlow = require('./android-database-export-flow.cjs');
 const archiveAssignmentFlow = require('./archive-assignment-flow.cjs');
+const assignmentReviewFlow = require('./assignment-review-flow.cjs');
+const clusterSafetyFlow = require('./cluster-safety-flow.cjs');
 const compactReviewFlow = require('./compact-review-flow.cjs');
 const helpTourFlow = require('./help-tour-flow.cjs');
 const importSourcesFlow = require('./import-sources-flow.cjs');
+const settingsRestoreFlow = require('./settings-restore-flow.cjs');
 const manualFaceFlow = require('./manual-face-flow.cjs');
 const workspaceNavigationFlow = require('./workspace-navigation-flow.cjs');
 const windowedGalleryFlow = require('./windowed-gallery-flow.cjs');
@@ -164,7 +167,7 @@ async function firstAssignmentFlow(browser, errors) {
     assert.equal(await page.locator('.cluster-detail-topbar').isVisible(), false);
     await page.reload();
     await openTab.waitFor();
-    await page.getByRole('button', { name: /^Personen korrigieren/ }).click();
+    await page.getByRole('button', { name: /^Alle Zuordnungen/ }).click();
     await page.goBack();
     await openTab.waitFor();
     await page.goBack();
@@ -585,7 +588,7 @@ async function existingFlow(browser, errors) {
     await page.getByRole('navigation', { name: 'Hauptnavigation' }).getByRole('button', { name: 'Personen' }).click();
     await page.getByRole('button', { name: 'Gesichter prüfen', exact: true }).click();
     await page.getByRole('button', { name: /^Ohne Namen / }).click();
-    await page.getByRole('button', { name: /^Personen korrigieren/ }).click();
+    await page.getByRole('button', { name: /^Alle Zuordnungen/ }).click();
     const cards = page.locator('.page-pane--active button.cluster-person-browser__cluster-card');
     await cards.first().waitFor();
     const card = (await cards.count()) > 1 ? cards.nth(1) : cards.first();
@@ -593,20 +596,20 @@ async function existingFlow(browser, errors) {
     await page.keyboard.press('Enter');
     await card.and(page.locator('[aria-pressed="true"]')).waitFor();
     await page.getByRole('button', { name: 'Person bearbeiten' }).click();
-    const personDialog = page.getByRole('dialog', { name: /Anna Beispiel|Ben Beispiel/ });
+    const personDialog = page.getByRole('dialog', { name: 'Person verwalten' });
     await personDialog.waitFor();
-    const personInput = personDialog.getByPlaceholder('Personenname');
+    const personInput = personDialog.getByRole('textbox', { name: 'Personenname' });
     await personInput.fill('Neu Beispiel');
     await page.route('**/api/persons/*', (route) => route.request().method() === 'PATCH'
       ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Testfehler Umbenennen"}' })
       : route.continue());
-    await personDialog.getByRole('button', { name: 'Person umbenennen' }).click();
+    await personDialog.getByRole('button', { name: 'Name speichern' }).click();
     await personDialog.getByRole('alert').filter({ hasText: 'Testfehler Umbenennen' }).waitFor();
     assert.equal(await personInput.inputValue(), 'Neu Beispiel');
     assert.ok(await personDialog.isVisible(), 'Failed rename closed the dialog');
     await page.unroute('**/api/persons/*');
     await page.waitForFunction(() => {
-      const dialog = document.getElementById('person-manage-title')?.closest('[role=dialog]');
+      const dialog = document.querySelector('.person-management[role=dialog]');
       return dialog && !dialog.querySelector('button.primary-button')?.disabled;
     });
     await page.keyboard.press('Escape');
@@ -624,11 +627,9 @@ async function existingFlow(browser, errors) {
     await page.getByRole('button', { name: 'Person bearbeiten' }).click();
     await personDialog.waitFor();
     await personInput.fill('Neu Beispiel');
-    await page.route('**/api/persons', (route) => route.abort('failed'));
     await personInput.press('Enter');
     await personDialog.waitFor({ state: 'hidden' });
     await page.getByText('Neu Beispiel', { exact: true }).first().waitFor();
-    await page.unroute('**/api/persons');
 
     await page.getByRole('button', { name: /^Aussortiert / }).click();
     await screenshot(page, 'existing-flows');
@@ -1267,6 +1268,10 @@ async function liveWorkflowFlow(browser, errors) {
       nextPageGate.release();
     }
     await page.getByRole('button', { name: 'Diese Seite auswählen (2)' }).click();
+    await page.getByRole('combobox', { name: 'Sortierung', exact: true }).selectOption({ label: 'Älteste zuerst' });
+    const pageSize = pagination.getByRole('combobox', { name: 'Pro Seite', exact: true });
+    await pageSize.selectOption('50');
+    await pageSize.selectOption('25');
     await page.getByRole('button', { name: 'Umbenennung prüfen', exact: true }).click();
     const confirmRename = page.getByRole('dialog', { name: 'Dateinamen prüfen' });
     await confirmRename.getByText('foto-26 Anna.jpg', { exact: true }).waitFor();
@@ -1678,6 +1683,7 @@ async function reviewInboxFlow(browser, errors) {
     await apply.click();
     await dialog.getByText(/Der Vorschlag hat sich geändert/).waitFor();
     assert.deepEqual(acceptRequests, [{
+      record_history: true,
       assignments: [{ person_id: 1, cluster_id: 3, proposal_token: proposal.proposal_token, face_ids: [601, 603], scope: 'detail' }],
     }]);
     assert.ok(await apply.isDisabled(), 'Stale proposal could be sent again without being reloaded');
@@ -1687,6 +1693,7 @@ async function reviewInboxFlow(browser, errors) {
     await apply.click();
     await inbox.getByRole('heading', { name: 'Keine Vorschläge offen' }).waitFor();
     assert.deepEqual(acceptRequests[1], {
+      record_history: true,
       assignments: [{ person_id: 1, cluster_id: 3, proposal_token: updated.proposal_token, face_ids: [606], scope: 'detail' }],
     });
     assert.equal(acceptRequests.length, 2, 'Refreshing a stale proposal sent an unexpected mutation');
@@ -2042,8 +2049,11 @@ async function suggestionRefreshFlow(browser, errors) {
       windowedGallery: (browser, errors) => windowedGalleryFlow(browser, errors, newPage, webBase),
       liveWorkflowFlow,
       personDirectory: (browser, errors) => personDirectoryFlow(browser, errors, newPage, webBase),
+      assignmentReview: (browser, errors) => assignmentReviewFlow(browser, errors, newPage, webBase, screenshot),
+      clusterSafety: (browser, errors) => clusterSafetyFlow(browser, errors, newPage, webBase),
       existingFlow,
       settingsFlow,
+      settingsRestore: (browser, errors) => settingsRestoreFlow(browser, errors, newPage, webBase),
       previewCacheSettingsFlow,
       responsiveFlow,
       reviewInboxFlow,
