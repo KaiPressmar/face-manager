@@ -1,0 +1,217 @@
+const assert = require('node:assert/strict');
+
+const paneSelector = '[data-workspace-page="people"] > .page-content';
+const bandHeight = 128;
+
+module.exports = async function windowedGalleryFlow(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1024, 650, errors);
+  const thumbnail = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="blue"/></svg>';
+  const photos = Array.from({ length: 320 }, (_, index) => ({
+    id: index + 1001, filename: `Foto ${index + 1}`, directory: '/fixture', image_path: `/fixture/${index + 1}.jpg`,
+    content_hash: null, created_at: null, image_width: 100, image_height: 100, location_count: 1, locations: [], faces: [],
+  }));
+  photos[1].locations = [
+    { path: '/fixture/2.jpg', filename: '2.jpg', directory: '/fixture' },
+    { path: '/backup/2.jpg', filename: '2.jpg', directory: '/backup' },
+  ];
+  photos[1].location_count = 2;
+  const outOfWindow = new Set();
+  const deleted = new Set();
+  try {
+    await page.addInitScript(() => {
+      window.EventSource = class extends EventTarget {
+        static CONNECTING = 0;
+        constructor() { super(); window.galleryEvents = this; }
+        close() {}
+      };
+    });
+    await page.route('**/api/images?**', (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const offset = Number(params.get('offset'));
+      const limit = Number(params.get('limit'));
+      const visible = photos.filter((photo) => !outOfWindow.has(photo.id));
+      const items = visible.slice(offset, offset + limit);
+      return route.fulfill({ json: { items, offset, limit, total: visible.length,
+        has_more: offset + items.length < visible.length, available_persons: [] } });
+    });
+    const checked = [];
+    await page.route('**/api/images/search?**', (route) => {
+      const ids = route.request().postDataJSON().selection.image_ids;
+      checked.push(ids);
+      const items = photos.filter((photo) => ids.includes(photo.id) && !deleted.has(photo.id));
+      return route.fulfill({ json: { items, offset: 0, limit: ids.length, total: items.length,
+        has_more: false, available_persons: [] } });
+    });
+    await page.route(/\/api\/images\/\d+\/(thumbnail|file)(\?.*)?$/, (route) =>
+      route.fulfill({ contentType: 'image/svg+xml', body: thumbnail }));
+    await page.goto(`${webBase}/#/bilder`);
+
+    const first = page.getByRole('button', { name: 'Foto 1 in Galerie öffnen', exact: true });
+    await first.click();
+    const gallery = page.getByRole('dialog', { name: 'Bildansicht' });
+    await gallery.getByText(/^Foto 1 von \d+ geladenen Fotos$/).waitFor();
+    const details = gallery.getByRole('button', { name: 'Bilddetails', exact: true });
+    assert.equal(await gallery.getByRole('button', { name: /^Speicherort öffnen/ }).count(), 0);
+    await details.click();
+    const openLocation = gallery.getByRole('button', { name: 'Speicherort öffnen: /fixture/1.jpg', exact: true });
+    await page.route('**/api/images/1001/open-location', (route) => {
+      assert.deepEqual(route.request().postDataJSON(), { image_path: '/fixture/1.jpg' });
+      return route.fulfill({ status: 204 });
+    });
+    await openLocation.click();
+    await gallery.getByRole('status').filter({ hasText: 'Dateispeicherort geöffnet' }).waitFor();
+    await page.keyboard.press('Escape');
+    await details.and(page.locator(':focus')).waitFor();
+    await openLocation.waitFor({ state: 'hidden' });
+    await page.keyboard.press('Escape');
+    await gallery.waitFor({ state: 'hidden' });
+    await first.and(page.locator(':focus')).waitFor();
+
+    const second = page.getByRole('button', { name: 'Foto 2 in Galerie öffnen', exact: true });
+    await second.click();
+    await details.click();
+    assert.equal(await gallery.getByRole('button', { name: /^Speicherort öffnen:/ }).count(), 2);
+    assert.equal(await gallery.getByRole('button', { name: /^Pfad kopieren:/ }).count(), 2);
+    await page.route('**/api/images/1002/open-location', (route) => {
+      assert.deepEqual(route.request().postDataJSON(), { image_path: '/backup/2.jpg' });
+      return route.fulfill({ status: 204 });
+    });
+    await gallery.getByRole('button', { name: 'Speicherort öffnen: /backup/2.jpg', exact: true }).click();
+    await gallery.getByRole('status').filter({ hasText: 'Dateispeicherort geöffnet' }).waitFor();
+    assert.equal(await page.evaluate(() => window.faceManagerBack()), true);
+    await details.and(page.locator(':focus')).waitFor();
+    assert.equal(await details.getAttribute('aria-expanded'), 'false', 'Native Back closed the gallery before its details');
+    assert.equal(await page.evaluate(() => window.faceManagerBack()), true);
+    await gallery.waitFor({ state: 'hidden' });
+    await second.and(page.locator(':focus')).waitFor();
+
+    // Reach the last page through the regular scroll-driven load-more path.
+    await page.waitForFunction(({ paneSelector, last }) => {
+      const pane = document.querySelector(paneSelector);
+      if (!pane) return false;
+      if (pane.querySelector(`.image-window__card [data-image-id="${last}"]`)) return true;
+      if (pane.querySelector('[data-image-id]')) pane.scrollTop = pane.scrollHeight;
+      return false;
+    }, { paneSelector, last: photos[photos.length - 1].id }, { polling: 150 });
+    const pane = page.locator(paneSelector);
+    const scroll = (top) => pane.evaluate(async (element, value) => {
+      element.scrollTop = value;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return Array.from(element.querySelectorAll('[data-image-id]'), (card) => card.dataset.imageId);
+    }, top);
+    await scroll(0);
+
+    // Cross an exact overscan boundary that sits inside a single render band.
+    // Pixel-based updates would unmount that card, even though both viewports fit in the band.
+    const insideBand = await pane.evaluate((element, band) => {
+      const grid = element.querySelector('.image-window');
+      const gridTop = grid.getBoundingClientRect().top;
+      const rawTop = element.getBoundingClientRect().top - gridTop;
+      const overscan = Math.max(650, element.clientHeight);
+      for (const card of grid.querySelectorAll('[data-image-id]')) {
+        const edge = card.getBoundingClientRect().bottom - gridTop + overscan;
+        if (Math.floor((edge - 8) / band) === Math.floor((edge + 8) / band)) {
+          return Math.round(element.scrollTop + edge - rawTop);
+        }
+      }
+      return null;
+    }, bandHeight);
+    assert.notEqual(insideBand, null, 'Fixture needs a card boundary inside the scroll band');
+    const before = await scroll(insideBand - 6);
+    assert.deepEqual(await scroll(insideBand + 6), before, 'A nearby scroll rebuilt the mounted image window');
+
+    const firstVisible = await pane.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      return Array.from(element.querySelectorAll('[data-image-id]')).find((card) => {
+        const rect = card.getBoundingClientRect();
+        return rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+      })?.dataset.imageId;
+    });
+    assert.ok(firstVisible, 'The window needs a fully visible card to focus');
+    const opener = page.locator(`[data-image-id="${firstVisible}"] .image-gallery-card__open`);
+    await opener.focus();
+    const deepScroll = await pane.evaluate((element) => Math.floor(element.scrollHeight * 0.7));
+    const deepCards = await scroll(deepScroll);
+    assert.ok(deepCards.length > 1 && deepCards.length < photos.length / 2);
+    await opener.and(page.locator(':focus')).waitFor();
+
+    const hasVisibleCard = () => page.waitForFunction((selector) => {
+      const element = document.querySelector(selector);
+      const bounds = element.getBoundingClientRect();
+      return Array.from(element.querySelectorAll('[data-image-id]')).some((card) => {
+        const rect = card.getBoundingClientRect();
+        return rect.width > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom;
+      });
+    }, paneSelector);
+    await hasVisibleCard();
+    await page.keyboard.press('Enter');
+    await gallery.waitFor();
+    await page.keyboard.press('Escape');
+    await gallery.waitFor({ state: 'hidden' });
+    await opener.and(page.locator(':focus')).waitFor();
+    const headingAction = page.getByRole('button', { name: 'Ordner verwalten', exact: true });
+    await headingAction.evaluate((button) => button.focus({ preventScroll: true }));
+    await opener.waitFor({ state: 'detached' });
+
+    // Some platforms activate a button by pointer without making it the focus target.
+    await scroll(insideBand);
+    await opener.evaluate((button) => button.click());
+    await gallery.waitFor();
+    await scroll(deepScroll);
+    await page.keyboard.press('Escape');
+    await gallery.waitFor({ state: 'hidden' });
+    await headingAction.and(page.locator(':focus')).waitFor();
+    await opener.waitFor({ state: 'detached' });
+
+    await page.setViewportSize({ width: 375, height: 650 });
+    await hasVisibleCard();
+    await scroll(0);
+    await hasVisibleCard();
+    await page.locator('.image-window__card [data-image-id="1001"]').waitFor();
+    const filters = page.getByRole('button', { name: 'Filter und Sortierung', exact: true });
+    await filters.click();
+    await page.getByText('Zeitraum', { exact: true }).click();
+    await page.getByLabel('Aufgenommen ab').fill('2025-12-25');
+    await page.getByLabel('Aufgenommen bis').fill('2025-12-01');
+    await page.getByRole('button', { name: 'Zeitraum anwenden' }).click();
+    await page.getByRole('alert').filter({ hasText: 'Das Enddatum muss am oder nach dem Startdatum liegen.' }).waitFor();
+    await page.getByLabel('Aufgenommen bis').fill('');
+    const applied = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return url.pathname === '/api/images' && url.searchParams.get('from_date') === '2025-12-25' && !url.searchParams.has('to_date');
+    });
+    await page.getByRole('button', { name: 'Zeitraum anwenden' }).click();
+    await applied;
+    await first.click();
+    await details.click();
+    await page.evaluate(() => window.history.back());
+    await details.and(page.locator(':focus')).waitFor();
+    assert.equal(await details.getAttribute('aria-expanded'), 'false', 'Browser Back closed the gallery before its details');
+    await page.keyboard.press('Escape');
+    await gallery.waitFor({ state: 'hidden' });
+    await filters.click();
+    const activeFilters = page.getByRole('group', { name: 'Aktive Filter', exact: true });
+    const dateChip = activeFilters.getByRole('button', { name: 'Aufnahmezeitraum entfernen', exact: true });
+    await dateChip.waitFor();
+    await dateChip.press('Enter');
+    await dateChip.waitFor({ state: 'hidden' });
+    await filters.and(page.locator(':focus')).waitFor();
+
+    await page.getByRole('button', { name: 'Fotos auswählen', exact: true }).click();
+    await page.getByRole('button', { name: 'Foto 1 auswählen', exact: true }).click();
+    await page.getByRole('button', { name: 'Foto 2 auswählen', exact: true }).click();
+    await page.getByText('2 ausgewählt', { exact: true }).waitFor();
+    outOfWindow.add(1001);
+    outOfWindow.add(1002);
+    deleted.add(1001);
+    await page.evaluate(() => window.galleryEvents.dispatchEvent(
+      new MessageEvent('clusters', { data: JSON.stringify({ reason: 'image_deleted' }) }),
+    ));
+    await page.locator('[data-image-id="1001"]').waitFor({ state: 'detached' });
+    await page.getByText('1 ausgewählt', { exact: true }).waitFor();
+    assert.deepEqual(checked, [[1001, 1002]], 'Lookup should confirm missing IDs outside the currently loaded window');
+    console.log('PASS windowed gallery: details Back, pagination, resize, compact filter focus and authoritative deletion');
+  } finally {
+    await page.close();
+  }
+};

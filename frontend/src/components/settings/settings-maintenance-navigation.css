@@ -1,0 +1,33 @@
+.settings-maintenance-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.settings-maintenance-nav .settings-nav__link {
+  width: auto;
+  min-height: 44px;
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.settings-maintenance-group {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.settings-maintenance-group > h3 {
+  margin: 0;
+  font-size: 17px;
+}
+
+#settings-daten :is(h3, h4)[id] {
+  scroll-margin-block-start: 16px;
+}
+
+@media (max-width: 640px) {
+  #settings-daten :is(h3, h4)[id] {
+    scroll-margin-block-start: calc(76px + 1.5rem);
+  }
+}

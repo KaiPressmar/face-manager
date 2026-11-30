@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AppSettings,
   ImagePathCleanupStatus,
@@ -18,10 +18,13 @@ import type { SettingsSection } from "../../utils/navigation";
 import PreviewCacheSettings from "./PreviewCacheSettings";
 import SharedLibrarySettings from "./SharedLibrarySettings";
 import type { SharedLibraryController } from "../../hooks/useSharedLibrary";
+import { useModalFocus } from "../../hooks/useModalFocus";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { downloadRestoreBackup, hasRestoreBackup, previewDatabaseRestore, type RestorePreview } from "../../utils/libraryMaintenance";
 import RestoreConfirmation from "./RestoreConfirmation";
 import ArchiveRepair from "./ArchiveRepair";
+import { subscribeToTopic } from "../../utils/events";
+import "./settings-maintenance-navigation.css";
 
 const THEME_OPTIONS: { value: ThemeMode; label: string; description: string }[] = [
   {
@@ -79,6 +82,30 @@ const LOG_LEVEL_OPTIONS = [
   },
 ] as const;
 
+const ANDROID_EXPORT_STATUS: Record<string, { text: string; busy?: boolean; error?: boolean }> = {
+  PREPARING: { text: "Die Sicherung wird vorbereitet …", busy: true },
+  READY: { text: "Die Sicherung wird vorbereitet …", busy: true },
+  CHOOSING: { text: "Wähle auf deinem Gerät den Speicherort für die Sicherung.", busy: true },
+  WRITING: { text: "Die Sicherung wird am gewählten Ort gespeichert …", busy: true },
+  FILE_BUSY: { text: "Eine Datei wird gespeichert …", busy: true },
+  SAVED: { text: "Die Sicherung wurde gespeichert." },
+  CANCELLED: { text: "Sicherung abgebrochen." },
+  SNAPSHOT_ERROR: { text: "Die Sicherung konnte nicht vorbereitet werden. Versuche es erneut.", error: true },
+  PICKER_ERROR: { text: "Die Dateiauswahl konnte nicht geöffnet werden. Versuche es erneut.", error: true },
+  WRITE_ERROR: { text: "Die Sicherung konnte nicht gespeichert werden. Wähle einen anderen Speicherort.", error: true },
+  PARTIAL_FILE: { text: "Die Sicherung ist unvollständig. Lösche die Datei am gewählten Speicherort und versuche es erneut.", error: true },
+  INTERRUPTED: { text: "Die Sicherung wurde unterbrochen. Versuche es erneut.", error: true },
+  INTERRUPTED_WRITE: { text: "Das Speichern wurde unterbrochen. Prüfe die Zieldatei oder erstelle eine neue Sicherung.", error: true },
+};
+
+function readAndroidExportStatus(): string {
+  try {
+    return window.AndroidExport?.getDatabaseExportStatus?.() ?? "IDLE";
+  } catch {
+    return "IDLE";
+  }
+}
+
 function saveDatabaseBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -120,12 +147,26 @@ const SETTINGS_NAV_ITEMS: { section: SettingsSection; label: string }[] = [
   { section: "daten", label: "Daten und Wartung" },
 ];
 
+const MAINTENANCE_DESTINATIONS = [
+  { id: "settings-backup", label: "Sicherung" },
+  { id: "shared-library-title", label: "Gemeinsame Ordner" },
+  { id: "settings-storage", label: "Speicherorte und Vorschauen" },
+  { id: "settings-archive", label: "Aussortierte Gesichter" },
+  { id: "settings-diagnostics", label: "Diagnose" },
+];
+
 type FeedbackArea = "erkennung" | "updates" | "protokoll";
+type StrictnessSave = { value: number; revision: number; libraryId?: string };
 
 const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({ active }: { active: boolean }) {
   const [pathCleanup, setPathCleanup] = useState<ImagePathCleanupStatus | null>(null);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [statusUnavailable, setStatusUnavailable] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [confirmRemoval, setConfirmRemoval] = useState(false);
+  const confirmation = useRef<HTMLElement>(null);
+  useModalFocus(confirmation, () => setConfirmRemoval(false), true, active && confirmRemoval);
 
   useEffect(() => {
     if (!active) return;
@@ -136,11 +177,15 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({ active }
         const next = await fetchImagePathCleanup();
         if (cancelled) return;
         setPathCleanup(next);
+        setStatusUnavailable(false);
         if (next.status === "queued" || next.status === "running") {
           timer = window.setTimeout(refresh, 1000);
         }
       } catch {
-        if (!cancelled) timer = window.setTimeout(refresh, 5000);
+        if (!cancelled) {
+          setStatusUnavailable(true);
+          timer = window.setTimeout(refresh, 5000);
+        }
       }
     };
     void refresh();
@@ -150,17 +195,19 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({ active }
     };
   }, [active, revision]);
 
-  const running = pathCleanup?.status === "queued" || pathCleanup?.status === "running";
-  const start = async () => {
-    if (!window.confirm(
-      "Fehlende Dateien aus der Bibliothek entfernen? Wenn ein Bild keinen weiteren Speicherort hat, gehen auch seine Gesichtszuordnungen verloren. Schließe vorher alle Fotolaufwerke an.",
-    )) return;
+  const running = starting || pathCleanup?.status === "queued" || pathCleanup?.status === "running";
+  const start = async (removeMissing: boolean) => {
+    setConfirmRemoval(false);
+    setStarting(true);
     setError(null);
     try {
-      setPathCleanup(await startImagePathCleanup());
+      setPathCleanup(await startImagePathCleanup(removeMissing));
+      setStatusUnavailable(false);
       setRevision((current) => current + 1);
     } catch (cleanupError) {
       setError(cleanupError instanceof Error ? cleanupError.message : "Die Pfadprüfung konnte nicht gestartet werden.");
+    } finally {
+      setStarting(false);
     }
   };
 
@@ -173,7 +220,10 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({ active }
       summary = `${countWithLabel(pathCleanup.scanned_paths, "Speicherort", "Speicherorte")} geprüft…`;
       break;
     case "completed":
-      summary = `${countWithLabel(pathCleanup.scanned_paths, "Speicherort", "Speicherorte")} geprüft, ${pathCleanup.unavailable_paths.toLocaleString("de-DE")} nicht erreichbar. ${countWithLabel(pathCleanup.removed_paths, "Speicherort", "Speicherorte")} und ${countWithLabel(pathCleanup.removed_images, "Bild", "Bilder")} entfernt.`;
+      summary = `${countWithLabel(pathCleanup.scanned_paths, "Speicherort", "Speicherorte")} geprüft, ${pathCleanup.unavailable_paths.toLocaleString("de-DE")} nicht erreichbar.`;
+      if (pathCleanup.reason === "manual") {
+        summary += ` ${countWithLabel(pathCleanup.removed_paths, "Speicherort", "Speicherorte")} und ${countWithLabel(pathCleanup.removed_images, "Bild", "Bilder")} entfernt.`;
+      }
       break;
     case "failed":
       summary = "Die letzte Pfadprüfung konnte nicht abgeschlossen werden.";
@@ -185,19 +235,35 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({ active }
 
   return (
     <section className="settings-card">
-      <h2 className="settings-card__title">Bildspeicherorte prüfen</h2>
-      <p className="settings-card__copy">
-        Die automatische Prüfung meldet fehlende Bilder. Bei einer manuellen
-        Bereinigung lassen sich Einträge für fehlende Dateien an erreichbaren
-        Speicherorten entfernen.
-      </p>
+      <h4 className="settings-card__title">Bildspeicherorte prüfen</h4>
+      <p className="settings-card__copy">Prüfe, ob deine Originalfotos erreichbar sind. Verbinde dafür auch externe Laufwerke und gemeinsame Ordner.</p>
       <div className="settings-maintenance-status" aria-live="polite">{summary}</div>
       <div className="settings-actions">
-        <button className="neon-card" type="button" onClick={() => void start()} disabled={running}>
-          {running ? "Pfadprüfung läuft…" : "Fehlende Bildpfade bereinigen"}
+        <button className="neon-card" type="button" onClick={() => void start(false)} disabled={running}>
+          {running ? "Pfadprüfung läuft…" : "Speicherorte prüfen"}
         </button>
+        {pathCleanup?.status === "completed" && pathCleanup.unavailable_paths > 0 && (
+          <button className="secondary-button" type="button" onClick={() => setConfirmRemoval(true)} disabled={running}>
+            Fehlende Einträge bereinigen
+          </button>
+        )}
       </div>
       {error && <p className="settings-feedback settings-feedback--error" role="alert">{error}</p>}
+      {statusUnavailable && !error && <p className="settings-feedback settings-feedback--error" role="alert">
+        Der Stand der Pfadprüfung konnte nicht geladen werden.
+      </p>}
+      {active && confirmRemoval && <div className="modal-backdrop">
+        <section ref={confirmation} className="settings-card library-maintenance-dialog"
+          role="dialog" aria-modal="true" aria-labelledby="remove-missing-photos-title">
+          <h2 id="remove-missing-photos-title">Fehlende Einträge entfernen?</h2>
+          <p>Face Manager entfernt fehlende Dateien aus der Bibliothek, wenn ihr Ordner erreichbar ist. Fehlt der letzte Speicherort eines Fotos, gehen dessen Zuordnungen und Albumzugehörigkeiten verloren.</p>
+          <div className="settings-actions">
+            <button type="button" className="secondary-button" data-initial-focus
+              onClick={() => setConfirmRemoval(false)}>Abbrechen</button>
+            <button type="button" className="primary-button" onClick={() => void start(true)}>Fehlende Einträge entfernen</button>
+          </div>
+        </section>
+      </div>}
     </section>
   );
 });
@@ -208,8 +274,16 @@ const SettingsPage: React.FC<{
   sharedLibrary: SharedLibraryController;
   onNavigateSection: (section: SettingsSection) => void;
 }> = ({ active, activeSection, sharedLibrary, onNavigateSection }) => {
-  const { mode: themeMode, setMode: setThemeMode } = useTheme();
+  const { mode: themeMode, setMode: setThemeMode, saveFailed: themeSaveFailed, retrySave: retryThemeSave,
+    adoptPersistedSettings } = useTheme();
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const settingsEpoch = useRef(0);
+  const settingsLibraryId = useRef<string>();
+  const expectedSettingsLibraryId = useRef<string>();
+  const hydrateThemeOnLoad = useRef(false);
+  const localRestoreInFlight = useRef(false);
+  const [cachePolicyRevision, setCachePolicyRevision] = useState(0);
+  const [cachePolicySaving, setCachePolicySaving] = useState(false);
   const [strictnessInput, setStrictnessInput] = useState("0.50");
   const [filenameBlockSeparatorInput, setFilenameBlockSeparatorInput] =
     useState(" ");
@@ -229,7 +303,15 @@ const SettingsPage: React.FC<{
   const [pendingRestore, setPendingRestore] = useState<{ file: File; preview: RestorePreview } | null>(null);
   const [restoreBackupAvailable, setRestoreBackupAvailable] = useState(false);
   const [backupFeedback, setBackupFeedback] = useState<{ text: string; error?: boolean } | null>(null);
+  const [androidExportStatus, setAndroidExportStatus] = useState(readAndroidExportStatus);
+  const lastAndroidExportStatus = useRef(androidExportStatus);
+  const androidExportInFlight = useRef(Boolean(ANDROID_EXPORT_STATUS[androidExportStatus]?.busy));
   const backupInFlight = useRef(false);
+  const androidExportFeedback = ANDROID_EXPORT_STATUS[androidExportStatus];
+  const shownBackupFeedback = backupFeedback ?? androidExportFeedback;
+  const backupActionDisabled = isExporting || isImporting || isInspectingBackup
+    || isSaving || isSavingClustering || isAutoTuning || cachePolicySaving
+    || Boolean(androidExportFeedback?.busy) || pendingRestore !== null;
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
   const [feedback, setFeedback] = useState<Partial<Record<FeedbackArea, { text: string; error: boolean }>>>({});
   const [filenameFeedback, setFilenameFeedback] = useState<{ text: string; error: boolean } | null>(null);
@@ -237,9 +319,9 @@ const SettingsPage: React.FC<{
   const focusSection = useRef<SettingsSection>();
   const strictnessSaveTimerRef = useRef<number | null>(null);
   const strictnessRevisionRef = useRef(0);
-  const pendingStrictnessRef = useRef<{ value: number; revision: number } | null>(null);
+  const pendingStrictnessRef = useRef<StrictnessSave | null>(null);
   const strictnessSaveInFlightRef = useRef(false);
-  const queuedStrictnessRef = useRef<{ value: number; revision: number } | null>(null);
+  const queuedStrictnessRef = useRef<StrictnessSave | null>(null);
   const suffixPreview = buildSuffixFormatPreview(
     filenameBlockSeparatorInput,
     personJoinerInput,
@@ -254,6 +336,45 @@ const SettingsPage: React.FC<{
   const canSaveFilenameFormat = filenameFormatChanged && !invalidBlockSeparator && !invalidPersonJoiner && !isSaving;
   const [settingsLoadError, setSettingsLoadError] = useState<string | null>(null);
   const [settingsLoadAttempt, setSettingsLoadAttempt] = useState(0);
+  const selectedSection = activeSection ?? "erkennung";
+  const sharedMaintenanceAvailable = sharedLibrary.resource?.available !== false
+    && Boolean(sharedLibrary.resource || sharedLibrary.readError);
+  const logLevelChanged = settings !== null && fileLogLevelInput !== settings.file_log_level;
+
+  const applyLoadedSettings = useCallback((data: AppSettings) => {
+    settingsLibraryId.current = data.library_id;
+    setSettings(data);
+    setStrictnessInput(data.clustering_strictness.toFixed(2));
+    setFilenameBlockSeparatorInput(data.filename_person_block_separator);
+    setPersonJoinerInput(data.filename_person_joiner);
+    setFileLogLevelInput(data.file_log_level);
+  }, []);
+
+  const invalidateSettingsDrafts = useCallback(() => {
+    settingsEpoch.current += 1;
+    strictnessRevisionRef.current += 1;
+    if (strictnessSaveTimerRef.current !== null) window.clearTimeout(strictnessSaveTimerRef.current);
+    strictnessSaveTimerRef.current = null;
+    pendingStrictnessRef.current = null;
+    queuedStrictnessRef.current = null;
+    setClusteringSaveState("saved");
+    setIsSavingClustering(false);
+    setIsSaving(false);
+    setIsAutoTuning(false);
+    setFeedback({});
+    setFilenameFeedback(null);
+  }, []);
+
+  const goToSection = (section: SettingsSection, focusHeading: boolean) => {
+    if (activeSection === section) {
+      const group = document.getElementById(`settings-${section}`);
+      group?.scrollIntoView({ block: "start" });
+      if (focusHeading) group?.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
+      return;
+    }
+    focusSection.current = focusHeading ? section : undefined;
+    onNavigateSection(section);
+  };
 
   const report = (area: FeedbackArea, text?: string, error = false) => {
     setFeedback((current) => ({ ...current, [area]: text ? { text, error } : undefined }));
@@ -266,6 +387,20 @@ const SettingsPage: React.FC<{
   };
 
   useEffect(() => {
+    const syncAndroidExport = () => {
+      const status = readAndroidExportStatus();
+      if (status === lastAndroidExportStatus.current) return;
+      lastAndroidExportStatus.current = status;
+      androidExportInFlight.current = Boolean(ANDROID_EXPORT_STATUS[status]?.busy);
+      setAndroidExportStatus(status);
+      setBackupFeedback(null);
+    };
+    window.addEventListener("face-manager:android-export", syncAndroidExport);
+    syncAndroidExport();
+    return () => window.removeEventListener("face-manager:android-export", syncAndroidExport);
+  }, []);
+
+  useEffect(() => {
     let active = true;
     void hasRestoreBackup().then((available) => {
       if (active) setRestoreBackupAvailable(available);
@@ -275,20 +410,24 @@ const SettingsPage: React.FC<{
 
   useEffect(() => {
     let cancelled = false;
+    const epoch = settingsEpoch.current;
     setIsLoading(true);
     setSettingsLoadError(null);
 
     fetchSettings()
       .then((data) => {
-        if (cancelled) return;
-        setSettings(data);
-        setStrictnessInput(data.clustering_strictness.toFixed(2));
-        setFilenameBlockSeparatorInput(data.filename_person_block_separator);
-        setPersonJoinerInput(data.filename_person_joiner);
-        setFileLogLevelInput(data.file_log_level);
+        if (cancelled || epoch !== settingsEpoch.current) return;
+        if (expectedSettingsLibraryId.current && data.library_id !== expectedSettingsLibraryId.current) {
+          throw new Error("Die Bibliothek wurde erneut gewechselt. Lade die Einstellungen neu.");
+        }
+        applyLoadedSettings(data);
+        if (hydrateThemeOnLoad.current) {
+          hydrateThemeOnLoad.current = false;
+          adoptPersistedSettings(data);
+        }
       })
       .catch((loadError) => {
-        if (cancelled) return;
+        if (cancelled || epoch !== settingsEpoch.current) return;
         setSettingsLoadError(
           loadError instanceof Error
             ? loadError.message
@@ -296,7 +435,7 @@ const SettingsPage: React.FC<{
         );
       })
       .finally(() => {
-        if (!cancelled) setIsLoading(false);
+        if (!cancelled && epoch === settingsEpoch.current) setIsLoading(false);
       });
 
     return () => {
@@ -305,7 +444,19 @@ const SettingsPage: React.FC<{
         window.clearTimeout(strictnessSaveTimerRef.current);
       }
     };
-  }, [settingsLoadAttempt]);
+  }, [settingsLoadAttempt, applyLoadedSettings, adoptPersistedSettings]);
+
+  useEffect(() => subscribeToTopic<{ reason?: string; library_id?: string }>("clusters", (update) => {
+    if (update.reason !== "database_import" || localRestoreInFlight.current
+      || (update.library_id && update.library_id === settingsLibraryId.current)) return;
+    expectedSettingsLibraryId.current = update.library_id;
+    hydrateThemeOnLoad.current = true;
+    invalidateSettingsDrafts();
+    setPendingRestore(null);
+    setBackupFeedback(null);
+    setSettingsLoadAttempt((attempt) => attempt + 1);
+    void hasRestoreBackup().then(setRestoreBackupAvailable).catch(() => {});
+  }), [invalidateSettingsDrafts]);
 
   useEffect(() => {
     if (isLoading) return;
@@ -322,18 +473,19 @@ const SettingsPage: React.FC<{
     return () => window.cancelAnimationFrame(animationFrame);
   }, [activeSection, isLoading]);
 
-  const persistStrictness = async (value: number, revision: number) => {
+  const persistStrictness = async (save: StrictnessSave) => {
     if (strictnessSaveInFlightRef.current) {
-      queuedStrictnessRef.current = { value, revision };
+      queuedStrictnessRef.current = save;
       return;
     }
+    const { value, revision, libraryId } = save;
     strictnessSaveInFlightRef.current = true;
     setIsSavingClustering(true);
     setClusteringSaveState("pending");
     try {
       const next = await updateSettings({
         clustering_strictness: value,
-      });
+      }, libraryId);
       if (strictnessRevisionRef.current === revision) {
         setSettings(next);
         setClusteringSaveState("saved");
@@ -353,7 +505,7 @@ const SettingsPage: React.FC<{
       const queued = queuedStrictnessRef.current;
       queuedStrictnessRef.current = null;
       if (queued) {
-        void persistStrictness(queued.value, queued.revision);
+        void persistStrictness(queued);
       } else if (strictnessRevisionRef.current === revision) {
         setIsSavingClustering(false);
       }
@@ -361,19 +513,21 @@ const SettingsPage: React.FC<{
   };
 
   const scheduleStrictnessSave = (value: string) => {
+    if (localRestoreInFlight.current) return;
     setStrictnessInput(value);
     report("erkennung");
     setClusteringSaveState("pending");
     strictnessRevisionRef.current += 1;
     const revision = strictnessRevisionRef.current;
-    pendingStrictnessRef.current = { value: Number(value), revision };
+    const save = { value: Number(value), revision, libraryId: settingsLibraryId.current };
+    pendingStrictnessRef.current = save;
     if (strictnessSaveTimerRef.current !== null) {
       window.clearTimeout(strictnessSaveTimerRef.current);
     }
     strictnessSaveTimerRef.current = window.setTimeout(() => {
       strictnessSaveTimerRef.current = null;
       pendingStrictnessRef.current = null;
-      void persistStrictness(Number(value), revision);
+      void persistStrictness(save);
     }, 300);
   };
 
@@ -385,11 +539,11 @@ const SettingsPage: React.FC<{
       strictnessSaveTimerRef.current = null;
     }
     pendingStrictnessRef.current = null;
-    void persistStrictness(pending.value, pending.revision);
+    void persistStrictness(pending);
   };
 
   const handleResetStrictness = () => {
-    if (!settings) return;
+    if (!settings || localRestoreInFlight.current) return;
     const value = settings.clustering_strictness_default;
     if (strictnessSaveTimerRef.current !== null) {
       window.clearTimeout(strictnessSaveTimerRef.current);
@@ -400,10 +554,12 @@ const SettingsPage: React.FC<{
     const revision = strictnessRevisionRef.current;
     setStrictnessInput(value.toFixed(2));
     report("erkennung");
-    void persistStrictness(value, revision);
+    void persistStrictness({ value, revision, libraryId: settingsLibraryId.current });
   };
 
   const handleAutoTuneThreshold = async () => {
+    if (localRestoreInFlight.current) return;
+    const epoch = settingsEpoch.current;
     if (strictnessSaveTimerRef.current !== null) {
       window.clearTimeout(strictnessSaveTimerRef.current);
       strictnessSaveTimerRef.current = null;
@@ -413,7 +569,8 @@ const SettingsPage: React.FC<{
     setIsAutoTuning(true);
     report("erkennung");
     try {
-      const result = await autoTuneClusterThreshold();
+      const result = await autoTuneClusterThreshold(settingsLibraryId.current);
+      if (epoch !== settingsEpoch.current) return;
       setStrictnessInput(result.strictness.toFixed(2));
       setSettings((current) =>
         current
@@ -431,6 +588,7 @@ const SettingsPage: React.FC<{
           "Mit „Gesichtsgruppen jetzt neu ordnen“ wendest du sie auch auf vorhandene Gesichter an.",
       );
     } catch (tuneError) {
+      if (epoch !== settingsEpoch.current) return;
       report("erkennung",
         tuneError instanceof Error
           ? tuneError.message
@@ -438,7 +596,7 @@ const SettingsPage: React.FC<{
         true,
       );
     } finally {
-      setIsAutoTuning(false);
+      if (epoch === settingsEpoch.current) setIsAutoTuning(false);
     }
   };
 
@@ -467,19 +625,22 @@ const SettingsPage: React.FC<{
   };
 
   const handleSaveSuffixFormat = async () => {
-    if (!canSaveFilenameFormat) return;
+    if (!canSaveFilenameFormat || localRestoreInFlight.current) return;
+    const epoch = settingsEpoch.current;
     setIsSaving(true);
     setFilenameFeedback(null);
     try {
       const next = await updateSettings({
         filename_person_block_separator: filenameBlockSeparatorInput,
         filename_person_joiner: personJoinerInput,
-      });
+      }, settingsLibraryId.current);
+      if (epoch !== settingsEpoch.current) return;
       setSettings(next);
       setFilenameBlockSeparatorInput(next.filename_person_block_separator);
       setPersonJoinerInput(next.filename_person_joiner);
       setFilenameFeedback({ text: "Einstellungen für Personennamen im Dateinamen gespeichert.", error: false });
     } catch (saveError) {
+      if (epoch !== settingsEpoch.current) return;
       setFilenameFeedback({
         text: saveError instanceof Error
           ? saveError.message
@@ -487,21 +648,25 @@ const SettingsPage: React.FC<{
         error: true,
       });
     } finally {
-      setIsSaving(false);
+      if (epoch === settingsEpoch.current) setIsSaving(false);
     }
   };
 
   const handleSaveLogLevel = async () => {
+    if (localRestoreInFlight.current) return;
+    const epoch = settingsEpoch.current;
     setIsSaving(true);
     report("protokoll");
     try {
       const next = await updateSettings({
         file_log_level: fileLogLevelInput,
-      });
+      }, settingsLibraryId.current);
+      if (epoch !== settingsEpoch.current) return;
       setSettings(next);
       setFileLogLevelInput(next.file_log_level);
       report("protokoll", "Detailgrad des Fehlerprotokolls gespeichert.");
     } catch (saveError) {
+      if (epoch !== settingsEpoch.current) return;
       report("protokoll",
         saveError instanceof Error
           ? saveError.message
@@ -509,15 +674,18 @@ const SettingsPage: React.FC<{
         true,
       );
     } finally {
-      setIsSaving(false);
+      if (epoch === settingsEpoch.current) setIsSaving(false);
     }
   };
 
   const handleAutomaticUpdateChecks = async (enabled: boolean) => {
+    if (localRestoreInFlight.current) return;
+    const epoch = settingsEpoch.current;
     setIsSaving(true);
     report("updates");
     try {
-      const next = await updateSettings({ automatic_update_checks: enabled });
+      const next = await updateSettings({ automatic_update_checks: enabled }, settingsLibraryId.current);
+      if (epoch !== settingsEpoch.current) return;
       setSettings(next);
       window.dispatchEvent(
         new CustomEvent("face-manager:update-check-setting", { detail: enabled }),
@@ -528,9 +696,10 @@ const SettingsPage: React.FC<{
           : "Die automatische Update-Prüfung ist deaktiviert.",
       );
     } catch (saveError) {
+      if (epoch !== settingsEpoch.current) return;
       report("updates", saveError instanceof Error ? saveError.message : "Update-Einstellung konnte nicht gespeichert werden.", true);
     } finally {
-      setIsSaving(false);
+      if (epoch === settingsEpoch.current) setIsSaving(false);
     }
   };
 
@@ -556,25 +725,47 @@ const SettingsPage: React.FC<{
     }
   };
 
-  const handleExport = async () => {
-    if (backupInFlight.current) return;
+  const handleExport = async (previous = false) => {
+    if (backupInFlight.current || androidExportInFlight.current || pendingRestore) return;
+    const native = window.AndroidExport;
+    if (native?.getDatabaseExportStatus && (!previous || native.requestPreviousDatabaseExport)) {
+      androidExportInFlight.current = true;
+      lastAndroidExportStatus.current = "IDLE";
+      setBackupFeedback(null);
+      setAndroidExportStatus("PREPARING");
+      try {
+        if (previous) native.requestPreviousDatabaseExport?.();
+        else native.requestDatabaseExport();
+      } catch {
+        androidExportInFlight.current = false;
+        setAndroidExportStatus("PICKER_ERROR");
+      }
+      return;
+    }
     backupInFlight.current = true;
     setIsExporting(true);
-    setBackupFeedback({ text: "Die Sicherung wird vorbereitet …" });
+    setAndroidExportStatus("IDLE");
+    setBackupFeedback({ text: previous ? "Die vorherige Bibliothek wird vorbereitet …" : "Die Sicherung wird vorbereitet …" });
     try {
-      if (window.AndroidExport) {
-        window.AndroidExport.requestDatabaseExport();
+      if (native && !previous) {
+        native.requestDatabaseExport();
         setBackupFeedback({ text: "Wähle auf deinem Gerät den Speicherort für die Sicherung." });
         return;
       }
-      saveDatabaseBlob(await exportDatabase(), "face-manager-database.sqlite");
-      setBackupFeedback({ text: "Die Sicherung wurde erstellt." });
+      if (previous) {
+        saveDatabaseBlob(await downloadRestoreBackup(), "face-manager-vorherige-bibliothek.sqlite");
+        setBackupFeedback({ text: "Die Sicherung der vorherigen Bibliothek ist heruntergeladen." });
+      } else {
+        saveDatabaseBlob(await exportDatabase(), "face-manager-database.sqlite");
+        setBackupFeedback({ text: "Die Sicherung wurde erstellt." });
+      }
     } catch (exportError) {
       setBackupFeedback({
         error: true,
         text: exportError instanceof Error
           ? exportError.message
-          : "Die Sicherung konnte nicht erstellt werden.",
+          : previous ? "Die vorherige Bibliothek konnte nicht heruntergeladen werden."
+            : "Die Sicherung konnte nicht erstellt werden.",
       });
     } finally {
       backupInFlight.current = false;
@@ -583,7 +774,7 @@ const SettingsPage: React.FC<{
   };
 
   const handleImportClick = () => {
-    if (!backupInFlight.current) fileInputRef.current?.click();
+    if (!backupInFlight.current && !androidExportInFlight.current) fileInputRef.current?.click();
   };
 
   const handleImportChange = async (
@@ -591,16 +782,20 @@ const SettingsPage: React.FC<{
   ) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || backupInFlight.current) return;
+    if (!file || backupInFlight.current || androidExportInFlight.current) return;
+    const epoch = settingsEpoch.current;
 
     backupInFlight.current = true;
+    setAndroidExportStatus("IDLE");
     setIsInspectingBackup(true);
     setBackupFeedback({ text: "Die ausgewählte Sicherung wird geprüft …" });
     try {
       const preview = await previewDatabaseRestore(file);
+      if (epoch !== settingsEpoch.current) return;
       setPendingRestore({ file, preview });
       setBackupFeedback(null);
     } catch (previewError) {
+      if (epoch !== settingsEpoch.current) return;
       setBackupFeedback({
         error: true,
         text: previewError instanceof Error ? previewError.message : "Die Sicherung konnte nicht geprüft werden.",
@@ -612,25 +807,32 @@ const SettingsPage: React.FC<{
   };
 
   const confirmRestore = async () => {
-    if (!pendingRestore || backupInFlight.current) return;
+    if (!pendingRestore || backupInFlight.current || androidExportInFlight.current) return;
     const { file, preview } = pendingRestore;
     backupInFlight.current = true;
+    localRestoreInFlight.current = true;
     setPendingRestore(null);
     setIsImporting(true);
     setBackupFeedback({ text: "Die Bibliothek wird wiederhergestellt …" });
     try {
-      await importDatabase(file, preview.checksum);
+      const result = await importDatabase(file, preview.checksum);
+      const renameCount = result.rename_quarantined_count ?? 0;
+      const restoredFeedback = renameCount > 0
+        ? `Die Sicherung wurde wiederhergestellt. Unter Dateinamen findest du ${countWithLabel(renameCount, "offene Umbenennung", "offene Umbenennungen")} zur manuellen Prüfung.`
+        : "Die Sicherung wurde wiederhergestellt.";
       setRestoreBackupAvailable(true);
+      invalidateSettingsDrafts();
+      expectedSettingsLibraryId.current = undefined;
       try {
         const next = await fetchSettings();
-        setSettings(next);
-        setStrictnessInput(next.clustering_strictness.toFixed(2));
-        setFilenameBlockSeparatorInput(next.filename_person_block_separator);
-        setPersonJoinerInput(next.filename_person_joiner);
-        setFileLogLevelInput(next.file_log_level);
-        setBackupFeedback({ text: "Die Sicherung wurde wiederhergestellt." });
+        applyLoadedSettings(next);
+        adoptPersistedSettings(next);
+        setCachePolicyRevision((value) => value + 1);
+        setBackupFeedback({ text: restoredFeedback });
       } catch {
-        setBackupFeedback({ text: "Die Sicherung wurde wiederhergestellt. Lade die Seite neu, um die Einstellungen anzuzeigen." });
+        setBackupFeedback({ text: restoredFeedback });
+        hydrateThemeOnLoad.current = true;
+        setSettingsLoadAttempt((attempt) => attempt + 1);
       }
     } catch (importError) {
       setBackupFeedback({
@@ -640,27 +842,9 @@ const SettingsPage: React.FC<{
           : "Die Sicherung konnte nicht wiederhergestellt werden.",
       });
     } finally {
+      localRestoreInFlight.current = false;
       backupInFlight.current = false;
       setIsImporting(false);
-    }
-  };
-
-  const handleDownloadRestoreBackup = async () => {
-    if (backupInFlight.current) return;
-    backupInFlight.current = true;
-    setIsExporting(true);
-    setBackupFeedback({ text: "Die vorherige Bibliothek wird vorbereitet …" });
-    try {
-      saveDatabaseBlob(await downloadRestoreBackup(), "face-manager-vorherige-bibliothek.sqlite");
-      setBackupFeedback({ text: "Die Sicherung der vorherigen Bibliothek ist heruntergeladen." });
-    } catch (downloadError) {
-      setBackupFeedback({
-        error: true,
-        text: downloadError instanceof Error ? downloadError.message : "Die vorherige Bibliothek konnte nicht heruntergeladen werden.",
-      });
-    } finally {
-      backupInFlight.current = false;
-      setIsExporting(false);
     }
   };
 
@@ -683,23 +867,26 @@ const SettingsPage: React.FC<{
         </div>
       ) : (
         <div className="settings-layout">
+          <label className="settings-compact-navigation">
+            <span>Einstellungsbereich</span>
+            <select className="app-select settings-select-input" value={selectedSection}
+              onChange={(event) => {
+                const item = SETTINGS_NAV_ITEMS.find(({ section }) => section === event.target.value);
+                if (item) goToSection(item.section, false);
+              }}>
+              {SETTINGS_NAV_ITEMS.map(({ section, label }) => (
+                <option key={section} value={section}>{label}</option>
+              ))}
+            </select>
+          </label>
           <nav className="settings-nav" aria-label="Bereiche">
             {SETTINGS_NAV_ITEMS.map((item) => (
               <button
                 key={item.section}
                 type="button"
                 className="settings-nav__link"
-                aria-current={activeSection === item.section ? "location" : undefined}
-                onClick={() => {
-                  if (activeSection === item.section) {
-                    const group = document.getElementById(`settings-${item.section}`);
-                    group?.scrollIntoView({ block: "start" });
-                    group?.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
-                    return;
-                  }
-                  focusSection.current = item.section;
-                  onNavigateSection(item.section);
-                }}
+                aria-current={selectedSection === item.section ? "location" : undefined}
+                onClick={() => goToSection(item.section, true)}
               >
                 {item.label}
               </button>
@@ -775,7 +962,7 @@ const SettingsPage: React.FC<{
                     ? "Änderung wird gespeichert…"
                     : clusteringSaveState === "error"
                       ? "Speichern fehlgeschlagen"
-                      : "Änderungen werden automatisch gespeichert"}
+                      : "Gespeichert · Änderungen werden automatisch übernommen"}
                 </span>
               </div>
 
@@ -1020,15 +1207,13 @@ const SettingsPage: React.FC<{
             <section className="settings-group" id="settings-darstellung">
               <header className="settings-group__header">
                 <h2 tabIndex={-1}>Darstellung</h2>
-                <p>Erscheinungsbild der Anwendung.</p>
               </header>
               <div className="settings-group__cards">
             <section className="settings-card">
               <h2 className="settings-card__title">Darstellung auswählen</h2>
               <p className="settings-card__copy">
                 Wähle das Erscheinungsbild. Im Modus „System“ übernimmt Face
-                Manager automatisch die Einstellung des Betriebssystems. Deine
-                Auswahl bleibt gespeichert.
+                Manager automatisch die Einstellung des Betriebssystems.
               </p>
 
               <div
@@ -1037,34 +1222,28 @@ const SettingsPage: React.FC<{
                 aria-label="Darstellung"
               >
                 {THEME_OPTIONS.map((option) => (
-                  <button
+                  <label
                     key={option.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={themeMode === option.value}
                     className={
                       themeMode === option.value
                         ? "settings-theme-option settings-theme-option--active"
                         : "settings-theme-option"
                     }
-                    onClick={() => setThemeMode(option.value)}
                   >
+                    <input type="radio" name="settings-theme" checked={themeMode === option.value}
+                      aria-label={option.label} aria-describedby={`settings-theme-${option.value}-description`}
+                      onChange={() => setThemeMode(option.value)} />
                     <strong>{option.label}</strong>
-                    <span>{option.description}</span>
-                  </button>
+                    <span id={`settings-theme-${option.value}-description`}>{option.description}</span>
+                  </label>
                 ))}
               </div>
-
-              <div className="settings-actions">
-                <button
-                  className="settings-text-button"
-                  type="button"
-                  onClick={() => setThemeMode("system")}
-                  disabled={themeMode === "system"}
-                >
-                  Auf System-Standard zurücksetzen
-                </button>
-              </div>
+              {themeSaveFailed ? (
+                <div className="settings-feedback settings-feedback--error">
+                  <p role="alert">Die Darstellung wurde geändert. Die Auswahl konnte nicht gespeichert werden.</p>
+                  <button className="secondary-button" type="button" onClick={retryThemeSave}>Erneut speichern</button>
+                </div>
+              ) : <p className="settings-card__copy">Die Auswahl gilt sofort und wird automatisch gespeichert.</p>}
             </section>
               </div>
             </section>
@@ -1072,7 +1251,6 @@ const SettingsPage: React.FC<{
             <section className="settings-group" id="settings-updates">
               <header className="settings-group__header">
                 <h2 tabIndex={-1}>Updates</h2>
-                <p>Neue veröffentlichte Versionen von Face Manager.</p>
               </header>
               <div className="settings-group__cards">
                 <section className="settings-card">
@@ -1107,11 +1285,20 @@ const SettingsPage: React.FC<{
             <section className="settings-group" id="settings-daten">
               <header className="settings-group__header">
                 <h2 tabIndex={-1}>Daten und Wartung</h2>
-                <p>Datensicherung und hilfreiche Informationen für die Fehlersuche.</p>
               </header>
+              <nav className="settings-maintenance-nav" aria-label="Daten und Wartung">
+                {MAINTENANCE_DESTINATIONS.filter(({ id }) => id !== "shared-library-title" || sharedMaintenanceAvailable)
+                  .map(({ id, label }) => (
+                    <button className="settings-nav__link" key={id} type="button" onClick={() => {
+                      const heading = document.getElementById(id);
+                      heading?.scrollIntoView({ block: "start" });
+                      heading?.focus({ preventScroll: true });
+                    }}>{label}</button>
+                  ))}
+              </nav>
               <div className="settings-group__cards">
             <section className="settings-card">
-              <h2 className="settings-card__title">Daten sichern und wiederherstellen</h2>
+              <h3 id="settings-backup" tabIndex={-1} className="settings-card__title">Daten sichern und wiederherstellen</h3>
               <p className="settings-card__copy">
                 Erstelle eine Sicherung deiner Face-Manager-Daten oder stelle eine
                 zuvor gespeicherte Sicherung wieder her.
@@ -1126,8 +1313,8 @@ const SettingsPage: React.FC<{
                 <button
                   className="neon-card"
                   type="button"
-                  onClick={handleExport}
-                  disabled={isExporting || isImporting || isInspectingBackup}
+                  onClick={() => void handleExport()}
+                  disabled={backupActionDisabled}
                 >
                   {isExporting ? "Sicherung wird erstellt…" : "Sicherung erstellen"}
                 </button>
@@ -1135,21 +1322,22 @@ const SettingsPage: React.FC<{
                   className="neon-card"
                   type="button"
                   onClick={handleImportClick}
-                  disabled={isExporting || isImporting || isInspectingBackup}
+                  disabled={backupActionDisabled}
                 >
                   {isImporting ? "Wird wiederhergestellt…" : "Sicherung wiederherstellen"}
                 </button>
                 {restoreBackupAvailable && <button className="neon-card" type="button"
-                  onClick={handleDownloadRestoreBackup} disabled={isExporting || isImporting || isInspectingBackup}>
-                  Vorherige Bibliothek herunterladen
+                  onClick={() => void handleExport(true)} disabled={backupActionDisabled}>
+                  {window.AndroidExport?.requestPreviousDatabaseExport
+                    ? "Vorherige Bibliothek speichern" : "Vorherige Bibliothek herunterladen"}
                 </button>}
               </div>
-              {backupFeedback && (
+              {shownBackupFeedback && (
                 <p
-                  className={backupFeedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"}
-                  role={backupFeedback.error ? "alert" : "status"}
+                  className={shownBackupFeedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"}
+                  role={shownBackupFeedback.error ? "alert" : "status"}
                 >
-                  {backupFeedback.text}
+                  {shownBackupFeedback.text}
                 </p>
               )}
 
@@ -1164,10 +1352,19 @@ const SettingsPage: React.FC<{
                 onClose={() => setPendingRestore(null)} onConfirm={() => void confirmRestore()} />}
             </section>
 
+            <SharedLibrarySettings controller={sharedLibrary} />
+
+            <div className="settings-maintenance-group">
+              <h3 id="settings-storage" tabIndex={-1}>Speicherorte und Vorschauen</h3>
+              <ImagePathCleanupCard active={active} />
+              {settings && <PreviewCacheSettings key={cachePolicyRevision} settings={settings}
+                disabled={isImporting || cachePolicySaving} onSavingChange={setCachePolicySaving} />}
+            </div>
+
             <ArchiveRepair active={active} />
 
             <section className="settings-card">
-              <h2 className="settings-card__title">Fehlerprotokoll</h2>
+              <h3 id="settings-diagnostics" tabIndex={-1} className="settings-card__title">Fehlerprotokoll</h3>
               <p className="settings-card__copy">
                 Lege fest, wie ausführlich Face Manager technische Ereignisse
                 protokolliert. Für die normale Nutzung reicht „Nur Fehler“. Bei
@@ -1179,11 +1376,12 @@ const SettingsPage: React.FC<{
                 <select
                   className="app-select settings-select-input"
                   value={fileLogLevelInput}
-                  onChange={(event) =>
-                    setFileLogLevelInput(
-                      event.target.value as AppSettings["file_log_level"],
-                    )
-                  }
+                  disabled={isSaving}
+                  aria-describedby="settings-log-save-policy"
+                  onChange={(event) => {
+                    setFileLogLevelInput(event.target.value as AppSettings["file_log_level"]);
+                    report("protokoll");
+                  }}
                 >
                   {LOG_LEVEL_OPTIONS.map((option) => (
                     <option key={option.value} value={option.value}>
@@ -1211,25 +1409,27 @@ const SettingsPage: React.FC<{
                 <button
                   className="neon-card"
                   onClick={handleSaveLogLevel}
-                  disabled={isSaving}
+                  disabled={isSaving || !logLevelChanged}
                 >
                   {isSaving ? "Speichern…" : "Detailgrad speichern"}
                 </button>
                 <button
                   className="neon-card"
+                  disabled={isSaving || fileLogLevelInput === settings?.file_log_level_default}
                   onClick={() => {
                     if (!settings) return;
                     setFileLogLevelInput(settings.file_log_level_default);
+                    report("protokoll");
                   }}
                 >
                   Auf Standard zurücksetzen
                 </button>
               </div>
+              <p id="settings-log-save-policy" className="settings-card__copy">
+                {logLevelChanged ? "Ungespeicherte Änderung. Wähle „Detailgrad speichern“, um sie zu übernehmen." : "Änderungen gelten nach dem Speichern."}
+              </p>
               {sectionFeedback("protokoll")}
             </section>
-            {settings && <PreviewCacheSettings settings={settings} />}
-            <SharedLibrarySettings controller={sharedLibrary} />
-            <ImagePathCleanupCard active={active} />
               </div>
             </section>
           </div>

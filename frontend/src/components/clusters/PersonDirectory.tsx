@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { faceCropUrl, imageThumbnailUrl, type FaceImage } from "../../utils/api";
 import { subscribeToTopic } from "../../utils/events";
 import { countWithLabel } from "../../utils/germanFormatting";
+import { navigationHash } from "../../utils/navigation";
 import { pathBasename } from "../../utils/pathDisplay";
 import {
   fetchPersonDirectory, fetchPersonPhotos, fetchPersonProfile, type PersonDirectoryEntry,
@@ -133,6 +134,7 @@ interface PersonDirectoryProps {
   onOpenPerson: (id: number) => void;
   onBack: () => void;
   onReview: () => void;
+  onReviewAssignments: (personId?: number) => void;
   reviewCount?: number;
   onCorrect: (person: PersonDirectoryEntry) => void;
   onNavigateToCluster: NavigateToFaceGroup;
@@ -141,7 +143,7 @@ interface PersonDirectoryProps {
 }
 
 export default function PersonDirectory({
-  personId, active, onOpenPerson, onBack, onReview, reviewCount, onCorrect,
+  personId, active, onOpenPerson, onBack, onReview, onReviewAssignments, reviewCount, onCorrect,
   onNavigateToCluster, onManualFaceSaved, revision = 0,
 }: PersonDirectoryProps) {
   const [search, setSearch] = useState("");
@@ -152,6 +154,7 @@ export default function PersonDirectory({
   const searchField = useRef<HTMLInputElement>(null);
   const lastPerson = useRef<{ id: number; top: number; query: string }>();
   const previousPerson = useRef(personId);
+  const [libraryRevision, setLibraryRevision] = useState(0);
   const [localRevision, setLocalRevision] = useState(0);
   const [manualRevision, setManualRevision] = useState(0);
   const [managing, setManaging] = useState(false);
@@ -170,14 +173,22 @@ export default function PersonDirectory({
     fetchPersonDirectory({ search: query, offset, limit: PAGE_SIZE, signal }), [query]);
   const loadPhotos = useCallback((offset: number, signal: AbortSignal) =>
     fetchPersonPhotos(personId!, { offset, limit: PAGE_SIZE, signal }), [personId]);
-  const people = usePagedResults(query, version + manualRevision, active && !profileOpen, loadPeople);
-  const photos = usePagedResults(String(personId), version, active && profileOpen, loadPhotos);
+  const people = usePagedResults(`${libraryRevision}:${query}`, version + manualRevision, active && !profileOpen, loadPeople);
+  const photos = usePagedResults(`${libraryRevision}:${personId}`, version, active && profileOpen, loadPhotos);
 
   useEffect(() => {
     let refreshTimer: number | undefined;
     const unsubscribe = subscribeToTopic<{ reason?: string }>("clusters", (event) => {
       if (event?.reason === "library_identity") return;
       window.clearTimeout(refreshTimer);
+      if (event?.reason === "database_import") {
+        lastPerson.current = undefined;
+        setLibraryRevision((value) => value + 1);
+        setProfile(undefined);
+        setManaging(false);
+        setGallery(undefined);
+        return;
+      }
       refreshTimer = window.setTimeout(() => setLocalRevision((value) => value + 1),
         event?.reason === "background_progress" ? 1800 : 300);
     });
@@ -197,7 +208,7 @@ export default function PersonDirectory({
         ? error.message : "Das Personenprofil konnte nicht geladen werden." });
     });
     return () => controller.abort();
-  }, [active, personId, profileRetry, version]);
+  }, [active, libraryRevision, personId, profileRetry, version]);
 
   useLayoutEffect(() => {
     if (!active || previousPerson.current === personId) return;
@@ -240,9 +251,9 @@ export default function PersonDirectory({
   }, [nextPhotoId]);
 
   const review = (
-    <button type="button" className="secondary-button person-directory__review" onClick={onReview}
-      aria-label={reviewCount ? `Prüfen, ${countWithLabel(reviewCount, "offener Vorgang", "offene Vorgänge")}` : undefined}>
-      Prüfen{Boolean(reviewCount) && <span aria-hidden="true">{reviewCount?.toLocaleString("de-DE")}</span>}
+    <button type="button" className="primary-button person-directory__review" onClick={onReview}
+      aria-label={reviewCount ? `Gesichter prüfen, ${countWithLabel(reviewCount, "offener Vorgang", "offene Vorgänge")}` : undefined}>
+      Gesichter prüfen{Boolean(reviewCount) && <span aria-hidden="true">{reviewCount?.toLocaleString("de-DE")}</span>}
     </button>
   );
 
@@ -298,7 +309,10 @@ export default function PersonDirectory({
                 ))}
               </ul>
             ) : people.page && query === search.trim() && !people.loading ? (
-              <p>{query ? `Keine Personen für „${query}“ gefunden.` : "Es sind noch keine Personen benannt."}</p>
+              query ? <p>Keine Personen für „{query}“ gefunden.</p> : <div className="person-directory__empty">
+                <p>Es sind noch keine Personen benannt. Wähle eine Gesichtsgruppe aus und gib passenden Gesichtern einen Namen.</p>
+                <a className="secondary-button" href={navigationHash({ page: "review", reviewView: "open" })}>Unbenannte Gesichter ansehen</a>
+              </div>
             ) : null}
             <PageControls loading={people.loading} error={people.error} hasMore={people.page?.has_more}
               loadMore={people.loadMore} itemLabel="Personen" />
@@ -326,7 +340,8 @@ export default function PersonDirectory({
             : !person ? <p role="status">Personenprofil wird geladen …</p> : (
             <>
               <div className="person-directory__actions">
-                <button type="button" className="secondary-button" onClick={() => onCorrect(person)}>Zuordnungen korrigieren</button>
+                <button type="button" className="secondary-button" onClick={() => onReviewAssignments(person.id)}>Auffällige Zuordnungen prüfen</button>
+                <button type="button" className="secondary-button" onClick={() => onCorrect(person)}>Alle Gesichter korrigieren</button>
                 <button type="button" className="secondary-button" onClick={() => setManaging(true)}>Person verwalten</button>
               </div>
               <div className="person-directory__photos" aria-busy={photos.loading}>

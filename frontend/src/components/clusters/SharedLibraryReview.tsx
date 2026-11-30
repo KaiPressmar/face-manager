@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import type { SharedLibraryController } from "../../hooks/useSharedLibrary";
 import { fetchSharedConflictEvidence, resolveSharedLibrary, sharedLibraryConflictFolder, type SharedLibraryConflict, type SharedLibraryDecision } from "../../utils/api";
 import { navigationHash } from "../../utils/navigation";
+import { pathBasename } from "../../utils/pathDisplay";
 import "../settings/shared-library.css";
 
 const CONFLICT_REASON: Record<string, string> = {
@@ -223,7 +224,8 @@ export default function SharedLibraryReview({ controller }: { controller: Shared
               <span aria-hidden="true">← </span>Zur Fallliste
             </button>
             <div>
-              <h3 id="shared-library-case" tabIndex={-1} ref={caseHeading}>{selectedCase.relative_path}</h3>
+              <h3 id="shared-library-case" tabIndex={-1} ref={caseHeading}>{pathBasename(selectedCase.relative_path)}</h3>
+              {selectedCase.relative_path !== pathBasename(selectedCase.relative_path) && <p>{selectedCase.relative_path}</p>}
               {selectedCase.source_path && <p>Gemeinsamer Ordner: {selectedCase.source_path}</p>}
             </div>
           </header>
@@ -240,13 +242,15 @@ export default function SharedLibraryReview({ controller }: { controller: Shared
                 const label = concurrent
                   ? (side === "local" ? "Erste Entscheidung" : "Zweite Entscheidung")
                   : (side === "local" ? "Auf diesem Gerät" : "Auf der Freigabe");
+                const actionLabel = concurrent ? `${label} übernehmen`
+                  : side === "local" ? "Entscheidung dieses Geräts übernehmen" : "Entscheidung der Freigabe übernehmen";
                 return (
                   <DecisionPreview key={`${side}-${previewKey}`} label={label} decision={decision} image={images?.[side]}
                     loading={previewLoading} onDecoded={(valid) => markCrop(side, valid)}>
                     {editable && choices.includes(side) && (
                       <button type="button" className="secondary-button" disabled={working || !cropsDecoded}
-                        aria-label={`Übernehmen: ${label} · ${decisionLabel(decision)}`}
-                        onClick={() => void resolve(side)}>Übernehmen</button>
+                        aria-label={`${actionLabel} · ${decisionLabel(decision)}`}
+                        onClick={() => void resolve(side)}>{actionLabel}</button>
                     )}
                   </DecisionPreview>
                 );

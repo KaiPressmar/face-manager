@@ -9,10 +9,27 @@
 
 .workflow-sidebar__additional {
   display: grid;
-  gap: 10px;
+  gap: 4px;
 }
 
 .workflow-sidebar__compact-info { display: none; }
+
+.workflow-sidebar .sidebar__nav { gap: 4px; }
+
+.workflow-sidebar .sidebar__nav .neon-card {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.workflow-sidebar .sidebar__nav .neon-card:hover { background: var(--surface-2); transform: none; }
+
+.workflow-sidebar .sidebar__nav .neon-card--active,
+.workflow-sidebar .sidebar__nav .neon-card--active:hover { background: var(--accent-soft); }
+
+.workflow-sidebar .sidebar__nav .neon-card::before { background: var(--focus-color); }
+.workflow-sidebar .sidebar__nav .neon-card strong { font-size: .875rem; }
+.workflow-sidebar .sidebar__nav .neon-card small { font-size: .75rem; }
 
 .people-page-heading {
   margin-bottom: 14px;
@@ -214,10 +231,6 @@
     text-align: center;
   }
 
-  .workflow-sidebar__nav .neon-card strong {
-    font-size: 12px;
-  }
-
   .workflow-sidebar__nav .neon-card small {
     display: none;
   }
@@ -306,6 +319,8 @@
     font-size: 12px;
     line-height: 1;
   }
+
+  .workflow-sidebar .sidebar__nav .neon-card strong { font-size: .8125rem; }
 
   .filter-bar__tools .filter-bar__control { padding-inline: 8px; }
   .filter-bar__tools .folder-icon { display: none; }

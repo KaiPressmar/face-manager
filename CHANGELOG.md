@@ -13,6 +13,72 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
+## [0.23.0] - 2026-11-30
+
+### Neu
+
+- Zoome die Fotokarte mit zwei Fingern und speichere Fotobuchbilder und ZIP-Dateien unter Android am gewählten Speicherort.
+- Unter „Bilder → Ordner verwalten“ kannst du gespeicherte Ordner jederzeit prüfen und festlegen, ob neue Fotos automatisch importiert werden.
+- In „Bilder“ kannst du Fotos nach Aufnahmezeitraum filtern.
+- Auf dem Touchscreen kannst du ein Gesicht markieren, indem du zwei Ecken antippst.
+- „Gesichter prüfen“ bündelt Namensvorschläge, unbenannte Gesichter und die Prüfung bestehender Zuordnungen. Face Manager sucht im Hintergrund nach Auffälligkeiten. Du kannst Hinweise und frühere Sicherungen prüfen und mehrere ausgewählte Gesichter gemeinsam korrigieren.
+- Unter „Zuordnungen prüfen“ kannst du Zweiergruppen mit wenig Vergleichsmaterial einblenden, bestätigen oder in zwei Einzelgesichter trennen.
+- Bei unklaren Personenprofilen kannst du unterschiedlich aussehende Gruppen und ihre Originalfotos nebeneinander vergleichen.
+- Öffne vom Foto aus seinen Aufnahmeort, entdecke Reisen um den Aufnahmetag und kehre direkt zum Foto zurück.
+
+### Verbessert
+
+- Ähnliche Gesichter werden vorsichtiger gruppiert. Namensvorschläge berücksichtigen unterschiedliche Aufnahmen. Du kannst bestätigte Vorschläge im lokalen Verlauf rückgängig machen.
+- Die Prüfung berücksichtigt auch später bestätigte Vergleichsfotos, etwa wenn jemand eine Brille trägt oder auf älteren Bildern anders aussieht.
+- Bei schwer vergleichbaren Gesichtsausschnitten zeigt Face Manager weniger vorschnelle Korrekturhinweise.
+- Bei vielen Serienbildern berücksichtigt die Gruppierung auch Vergleichsfotos aus anderen Aufnahmen. Die Zuordnungsprüfung zeigt, wenn ein Vergleich nur teilweise möglich war, und bietet „Rückgängig“ direkt nach einer Korrektur an.
+- Beim Verbinden von Gesichtsgruppen zählen mehrere unabhängige Aufnahmen. Face Manager prüft Namensvorschläge direkt vor dem Speichern erneut auf Widersprüche.
+- Auf unterstützten Desktop-Systemen erkennt Face Manager Gesichter in kleinen, eng zugeschnittenen Porträts zuverlässiger.
+- In den Aktivitäten siehst du neue, bereits vorhandene und nicht lesbare Fotos getrennt. Von dort kannst du betroffene Pfade erneut prüfen oder zu neuen Gesichtern wechseln.
+- Große Fotolisten behalten die Auswahl und Scrollposition bei Aktualisierungen und beim Zurückkehren aus anderen Bereichen.
+- Wechsle direkt zwischen Hell, Dunkel und System und öffne Einstellungsbereiche auch in schmalen Fenstern schnell.
+- Prüfe fehlende Originale, bevor du Bibliothekseinträge entfernst. Bei der Umbenennung siehst du beide Namen und die genaue Zahl der Dateien, die geändert werden.
+- Fotos, Filter und Auswahl sind in der Bibliothek übersichtlicher angeordnet. Die Galerie bündelt Dateiaktionen unter „Bilddetails“.
+- Die Karte zeigt, ob du Fotos im sichtbaren Ausschnitt oder aus einer festen Auswahl betrachtest. Erste Ortstreffer erscheinen schon während der Suche.
+- Eine ausgewählte Reise zeigt ihren Zeitraum, die Reihenfolge der Stopps und die Luftlinie zwischen verbundenen Stopps.
+- Auffällige Gesichter kannst du direkt im Vergleich bestätigen oder korrigieren und die Entscheidung rückgängig machen.
+- Öffne den Fotobuchentwurf direkt aus dem Reisealbum. In kleinen Fenstern erreichst du die Exportaktionen bei der Vorschau und kannst beim Schließen den Entwurf speichern.
+- Unter „Daten und Wartung“ findest du Sicherung, gemeinsame Ordner und Diagnose schneller. Versionshinweise lassen sich nach einem Update bei Bedarf öffnen.
+- Große Fotobibliotheken öffnen sich schneller und lange Fotolisten scrollen flüssiger.
+- Verschobene Fotos lassen sich mit ihren bisherigen Zuordnungen wiederfinden. Beim Wechsel eines ganzen Ordners siehst du vorab, welche Fotos Face Manager sicher zuordnen kann.
+
+### Behoben
+
+- Die Zuordnungsprüfung berücksichtigt bereits abgelehnte Personen und doppelt erfasste Gesichtsausschnitte zuverlässiger.
+- Verschiedene Gesichter auf exakten Fotokopien bleiben beim automatischen Gruppieren getrennt.
+- Bei unvollständigen Vergleichen zeigt Face Manager keinen konkreten Namensvorschlag.
+- Face Manager hat ein neues App-Symbol und zeigt es unter Ubuntu auch bei geöffnetem Fenster im Dock an.
+- Beim erneuten Import bleiben Zuordnungen und Alben bei nachweislich unveränderten Fotos erhalten. Geänderte Originale werden gemeldet.
+- Nach einer Wiederherstellung zeigt Face Manager die Aktivitäten, Gesichtsgruppen und Darstellung der gewählten Sicherung. Offene Importe kannst du bewusst fortsetzen.
+- Unterbrochene Umbenennungen lassen sich beim erneuten Start prüfen und wiederherstellen. Bestätigte Importabbrüche bleiben nach einem Neustart wirksam.
+- Wenn Gesichtsgruppen vorübergehend nicht geladen werden können, zeigt die Prüfung einen Fehler und bietet einen erneuten Versuch.
+- Bei Ladefehlern kannst du einen geöffneten Vorschlag oder fehlende Vorschaubilder in der Sammelprüfung direkt erneut laden.
+- Beim Abwählen des letzten Gesichts bleibt die Auswahl leer. Nachgeladene Vorschlagsbilder werden nicht ungefragt mit ausgewählt.
+- Eine Android-Sicherung zeigt den Speicherfortschritt und bestätigt den Export erst nach erfolgreichem Schreiben.
+- Du kannst leere Alben erstellen. Beim Abbrechen kehrst du in der Albenliste an dieselbe Stelle zurück.
+- Die Ergebnisse der Ortssuche bleiben sichtbar, während neue Fotos eingelesen werden.
+- Die Karte lässt eine Verbindung aus, wenn die Zeit zwischen den Aufnahmen für die Strecke zu kurz ist. Fotos ohne Standort werden einem Stopp nur zugeordnet, wenn auch die Aufnahmen außerhalb des gewählten Albums und Zeitraums dazu passen.
+- Beim Speichern eines Fotobuchentwurfs merkt sich Face Manager auch den Kartenausschnitt. Beim Wiederöffnen siehst du den letzten gespeicherten Stand.
+- Direkte Albumlinks auf der Karte bleiben auch erhalten, wenn die Albumliste noch lädt oder das Album kurzzeitig unerreichbar ist.
+- „Alle Standorte anzeigen“ bringt dich aus einem leeren Kartenausschnitt zur Weltkarte zurück.
+- Bei der Album-Auswahl bleiben nur verfügbare Fotos markiert. Die Dateiauswahl bleibt beim Sortieren und Ändern der Seitengröße erhalten.
+- Nach dem Entfernen eines Filters bleibt die Tastaturbedienung an der Filterleiste. „Zurück“ schließt in der Galerie zuerst die Bilddetails.
+- Die geprüfte Vorschau eines neuen Ordners bleibt erhalten, bis du sie übernimmst oder verwirfst.
+- Nach einem fehlgeschlagenen Ordnerwechsel kannst du die Vorschau verwerfen und den bisherigen Ordner erneut prüfen.
+- Unter Windows funktioniert die Suche auch bei Ordnernamen mit Umlauten.
+- Unterbrochene Umbenennungen aus einer anderen Sicherung kannst du anhand ihrer Dateipfade prüfen und die Bibliothek dabei weiterverwenden.
+- Eigene Ortsnamen und Verkehrsmittel in Fotobuchentwürfen bleiben erhalten, wenn neue Fotos zu einem Stopp hinzukommen.
+- Beim Blättern durch Prüffälle bleiben Hinweise auch bei einer Aktualisierung auffindbar.
+- Nach dem Ausschalten der automatischen Update-Prüfung erscheint kein Hinweis mehr aus einer noch laufenden Prüfung.
+- In schmalen Fenstern bleibt die Karte nach „Fotoorte auf Karte zeigen“ oder „Stopp auf Karte zeigen“ direkt mit der Tastatur bedienbar.
+- Beim Schließen der Galerie kehrt der Tastaturfokus auch in langen Fotolisten zum ursprünglich geöffneten Foto zurück.
+- Beim Schließen unterbrochene Importe laufen beim nächsten Öffnen weiter. Ist ein Ordner nicht erreichbar, wartet sein Import, bis die Quelle wieder verfügbar ist.
+
 ## [0.22.0] - 2026-11-27
 
 ### Verbessert

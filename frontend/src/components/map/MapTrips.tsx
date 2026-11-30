@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { findNearbyPlace, loadJourneyPlaces, type JourneyPlace } from "./journeyPlaces";
 import { kilometers, selectedTripDays, suggestTrips, type TravelHome, type TripSelection } from "./journeyTrips";
 import type { Journey } from "./mapData";
@@ -42,8 +42,12 @@ function tripTitle(trip: TripSelection["trip"], places: JourneyPlace[]) {
   return representative ? `${start} – ${representative[0]} – ${end}` : start;
 }
 
-export default function MapTrips({ journey, home, onClearHome, selection, canSave, onChange, onSave }: Props) {
-  const [open, setOpen] = useState(Boolean(selection));
+export default function MapTrips({ journey, home, onClearHome, selection, canSave, onChange, onSave, initiallyOpen, compact }: Props & {
+  initiallyOpen?: boolean;
+  compact?: boolean;
+}) {
+  const [open, setOpen] = useState(Boolean(selection || initiallyOpen));
+  const summary = useRef<HTMLElement>(null);
   const [places, setPlaces] = useState<JourneyPlace[]>([]);
   const [search, setSearch] = useState("");
   const candidates = useMemo(() => open && !selection && journey ? suggestTrips(journey, home) : [], [journey, home, open, selection]);
@@ -54,25 +58,33 @@ export default function MapTrips({ journey, home, onClearHome, selection, canSav
   }), [candidates, places]);
   const words = searchKey(search.trim()).split(/\s+/).filter(Boolean);
   const matching = indexed.filter((entry) => words.every((word) => entry.search.includes(word)));
+  const days = selection ? selectedTripDays(selection) : [];
+  const currentPeriod = selection?.day ? labelDay(selection.day) : days.length > 0
+    ? days.length === 1 ? labelDay(days[0]) : `${labelDay(days[0])} – ${labelDay(days[days.length - 1])}`
+    : undefined;
+  const selectedTripId = selection?.trip.id;
+  useEffect(() => { if (compact && selectedTripId) setOpen(false); }, [compact, selectedTripId]);
   useEffect(() => {
     if (!open || places.length) return;
     let mounted = true;
     void loadJourneyPlaces().then((data) => { if (mounted) setPlaces(data); }).catch(() => {});
     return () => { mounted = false; };
   }, [open, places.length]);
-  return <details className="gps-map-discovery" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary>Reisen entdecken</summary>
+  return <details className="gps-map-discovery gps-map-trips" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary ref={summary}>{selection
+      ? compact ? <strong>Reiseoptionen</strong>
+        : <><strong>{selection.title || tripTitle(selection.trip, places)}</strong><span>{currentPeriod}</span></>
+      : <strong>Reisen entdecken</strong>}</summary>
     <div className="gps-map-discovery__content">
       {home ? <div className="gps-map-discovery__actions">
         <span>Heimatort für diese Sitzung: {home.name}</span>
         <button type="button" onClick={onClearHome}>Heimatort entfernen</button>
-      </div> : <p>Über „Orte aus meinen Fotos“ kannst du freiwillig einen Heimatort für An- und Rückreise festlegen.</p>}
+      </div> : <p>Unter „Ort suchen“ kannst du einen Heimatort für An- und Rückreise festlegen.</p>}
       {selection ? <>
-        <strong>{selection.title || tripTitle(selection.trip, places)}</strong>
         <div className="gps-map-discovery__actions">
           <label>Reisetag<select aria-label="Reisetag" value={selection.day} onChange={(event) => onChange({ ...selection, day: event.target.value })}>
             <option value="">Alle Reisetage</option>
-            {selectedTripDays(selection).map((date) => <option key={date} value={date}>{labelDay(date)}</option>)}
+            {days.map((date) => <option key={date} value={date}>{labelDay(date)}</option>)}
           </select></label>
           {selection.trip.arrival && <label><input type="checkbox" checked={selection.includeArrival}
             onChange={(event) => onChange({ ...selection, includeArrival: event.target.checked })} />Anreise einbeziehen</label>}
@@ -80,8 +92,11 @@ export default function MapTrips({ journey, home, onClearHome, selection, canSav
             onChange={(event) => onChange({ ...selection, includeDeparture: event.target.checked })} />Rückreise einbeziehen</label>}
         </div>
         <div className="gps-map-discovery__actions">
-          <button type="button" disabled={!canSave} onClick={(event) => onSave(event.currentTarget)}>Als Reisealbum speichern</button>
-          <button type="button" onClick={() => onChange(undefined)}>Reiseauswahl aufheben</button>
+          <button type="button" disabled={!canSave} onClick={(event) => onSave(event.currentTarget)}>Reisealbum erstellen</button>
+          <button type="button" onClick={() => {
+            onChange(undefined);
+            summary.current?.focus();
+          }}>Reiseauswahl aufheben</button>
         </div>
       </> : <>
         {!journey ? <p role="status">Reiseverlauf wird geladen …</p> : candidates.length === 0 && <p>In der aktuellen Auswahl liegen keine zusammenhängenden Reisetage.</p>}
@@ -93,9 +108,10 @@ export default function MapTrips({ journey, home, onClearHome, selection, canSav
           {matching.map(({ trip, title }) => {
             const startDay = trip.days[0];
             const endDay = trip.days[trip.days.length - 1];
-            return <button type="button" key={trip.id} onClick={() => onChange({
-              trip, title: title === "Reisevorschlag" ? undefined : title, includeArrival: false, includeDeparture: false, day: "",
-            })}>{title} <small>{labelDay(startDay)}{startDay !== endDay && ` – ${labelDay(endDay)}`} · {trip.core.length} {trip.core.length === 1 ? "Stopp" : "Stopps"}</small></button>;
+            return <button type="button" key={trip.id} onClick={() => {
+              onChange({ trip, title: title === "Reisevorschlag" ? undefined : title, includeArrival: false, includeDeparture: false, day: "" });
+              summary.current?.focus();
+            }}>{title} <small>{labelDay(startDay)}{startDay !== endDay && ` – ${labelDay(endDay)}`} · {trip.core.length} {trip.core.length === 1 ? "Stopp" : "Stopps"}</small></button>;
           })}
         </div>
       </>}

@@ -16,11 +16,11 @@ function tabStops(dialog: HTMLElement) {
     .filter((element) => canFocus(element) && element.tabIndex >= 0);
 }
 
-function focusDialog(dialog: HTMLElement) {
+function focusDialog(dialog: HTMLElement, preventScroll = false) {
   if (!dialog.hasAttribute("tabindex")) dialog.tabIndex = -1;
   const preferred = dialog.querySelector<HTMLElement>("[data-initial-focus], [autofocus]");
   const target = preferred && canFocus(preferred) ? preferred : tabStops(dialog)[0] ?? dialog;
-  target.focus();
+  target.focus({ preventScroll });
 }
 
 /** Keep keyboard focus inside an open dialog and return it to its opener. */
@@ -30,11 +30,14 @@ export function useModalFocus(
   canClose = true,
   active = true,
   deferEscape?: (target: EventTarget | null) => boolean,
+  dismissInnerLayer?: () => boolean,
 ) {
   const onCloseRef = useRef(onClose);
   const canCloseRef = useRef(canClose);
   const deferEscapeRef = useRef(deferEscape);
+  const dismissInnerLayerRef = useRef(dismissInnerLayer);
   const openerRef = useRef<HTMLElement | null>(null);
+  const presentedDialogRef = useRef<HTMLElement | null>(null);
   const wasActiveRef = useRef(false);
   if (active && !wasActiveRef.current) {
     openerRef.current = document.activeElement instanceof HTMLElement
@@ -45,12 +48,14 @@ export function useModalFocus(
   onCloseRef.current = onClose;
   canCloseRef.current = canClose;
   deferEscapeRef.current = deferEscape;
+  dismissInnerLayerRef.current = dismissInnerLayer;
 
   useEffect(() => {
     if (!active) return;
-    const unregister = registerNavigationDialog(dialogRef, () => {
-      if (canCloseRef.current) onCloseRef.current();
-    });
+    const dismiss = () => {
+      if (canCloseRef.current && !dismissInnerLayerRef.current?.()) onCloseRef.current();
+    };
+    const unregister = registerNavigationDialog(dialogRef, dismiss);
     // A page can request a dialog before its async data has arrived. Read the
     // live ref for every event rather than capturing a missing or replaced node.
     const onKeyDown = (event: KeyboardEvent) => {
@@ -61,7 +66,7 @@ export function useModalFocus(
         if (deferEscapeRef.current?.(event.target)) return;
         event.preventDefault();
         event.stopPropagation();
-        if (canCloseRef.current) onCloseRef.current();
+        dismiss();
       } else if (event.key === "Tab") {
         const items = tabStops(dialog);
         if (items.length === 0) {
@@ -102,9 +107,15 @@ export function useModalFocus(
   // lost when a save temporarily disables the focused input.
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
-    if (!active || !dialog || activeModal() !== dialog) return;
+    if (!active || !dialog) {
+      presentedDialogRef.current = null;
+      return;
+    }
+    if (activeModal() !== dialog) return;
+    const preserveScroll = presentedDialogRef.current === dialog;
+    presentedDialogRef.current = dialog;
     const focused = document.activeElement;
     if (focused && dialog.contains(focused) && !focused.matches(":disabled")) return;
-    focusDialog(dialog);
+    focusDialog(dialog, preserveScroll);
   });
 }

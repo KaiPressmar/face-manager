@@ -151,6 +151,66 @@ export function normalizeAlbumColor(value?: string) {
   return undefined;
 }
 
+export type AlbumStopAnchors = Record<string, string[]>;
+type AlbumAnchorStop = { id: string; image_ids: number[]; inferred_image_ids?: number[] };
+const albumStopId = /^\d{1,19}$/;
+const albumLegId = /^\d{1,19}:\d{1,19}$/;
+const anchorLimit = 8;
+
+export function readAlbumStopAnchors(value?: AlbumStopAnchors): AlbumStopAnchors {
+  return Object.fromEntries(Object.entries(value ?? {}).flatMap(([stopId, ids]) => {
+    if (!albumStopId.test(stopId) || !Array.isArray(ids)) return [];
+    const anchors = [...new Set(ids.filter((id) => typeof id === "string" && albumStopId.test(id)))].slice(0, anchorLimit);
+    return anchors.length ? [[stopId, anchors]] : [];
+  }));
+}
+
+export function albumStopAnchors(stop: AlbumAnchorStop) {
+  const inferred = new Set(stop.inferred_image_ids);
+  const images = stop.image_ids.filter((id) => Number.isSafeInteger(id) && id > 0 && !inferred.has(id))
+    .sort((left, right) => left - right).map(String);
+  return [...new Set([stop.id, ...images])].filter((id) => albumStopId.test(id)).slice(0, anchorLimit);
+}
+
+export function resolveAlbumAnnotations(
+  stops: ReadonlyArray<AlbumAnchorStop>, legIds: ReadonlySet<string>,
+  names: Record<string, string>, transports: Partial<Record<string, AlbumTransport>>, anchors: AlbumStopAnchors,
+) {
+  const memberships = new Map<string, Set<string>>();
+  for (const stop of stops) {
+    const members = new Set([stop.id, ...stop.image_ids.filter(Number.isSafeInteger).map(String)]);
+    for (const image of members) {
+      if (!memberships.has(image)) memberships.set(image, new Set());
+      memberships.get(image)!.add(stop.id);
+    }
+  }
+  const resolveStop = (id: string) => {
+    const matches = new Set((anchors[id] ?? [id]).flatMap((image) => [...(memberships.get(image) ?? [])]));
+    return matches.size === 1 ? matches.values().next().value : undefined;
+  };
+  const resolve = (ids: string[], destination: (key: string) => string | undefined) => {
+    const claims = new Map<string, string[]>();
+    for (const id of ids) {
+      const target = destination(id);
+      if (target === undefined) continue;
+      const sources = claims.get(target) ?? [];
+      sources.push(id);
+      claims.set(target, sources);
+    }
+    const keys = Object.fromEntries([...claims].flatMap(([target, sources]) => sources.length === 1 ? [[target, sources[0]]] : []));
+    const mapped = new Set(Object.values(keys));
+    return { keys, unresolved: ids.filter((id) => !mapped.has(id)) };
+  };
+  const places = resolve(Object.keys(names).filter((id) => names[id].trim()), resolveStop);
+  const legs = resolve(Object.keys(transports).filter((id) => albumLegId.test(id) && transports[id]), (id) => {
+    const [from, to] = id.split(":").map(resolveStop);
+    const key = `${from}:${to}`;
+    return legIds.has(key) ? key : undefined;
+  });
+  const conflictingAnchors = new Set(Object.keys(anchors).filter((id) => resolveStop(id) !== id));
+  return { places, legs, conflictingAnchors };
+}
+
 function luminance(color: string) {
   return [.2126, .7152, .0722].reduce((total, factor, index) => {
     const channel = parseInt(color.slice(1 + index * 2, 3 + index * 2), 16) / 255;
@@ -451,7 +511,12 @@ function albumPageSvg(size: AlbumDimensions, layout: Layout, title: string, cont
     <title>${xml(title.trim() || "Meine Fotokarte")}</title>${content}</svg>`;
 }
 
-type Detail = typeof import("./world-detail.json");
+interface Detail {
+  land: typeof import("./world-detail-land.json");
+  borders: typeof import("./world-detail-borders.json");
+  lakes: typeof import("./world-detail-lakes.json");
+  rivers: typeof import("./world-detail-rivers.json");
+}
 
 function baseMap(detail: Detail, frame: Frame, bounds: MapBounds, style: MapStyle, raster: string, palette: Palette) {
   const scale = 360 / (bounds.east - bounds.west);
@@ -740,11 +805,15 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
   };
   const stops = cropJourney ? allStops.filter(withinSubject) : allStops;
   const points = adjusted ? input.points?.filter(withinSubject) : input.points;
-  const [{ default: detail }, raster] = await Promise.all([
-    import("./world-detail.json"),
+  const [{ default: land }, { default: borders }, { default: lakes }, { default: rivers }, raster] = await Promise.all([
+    import("./world-detail-land.json"),
+    import("./world-detail-borders.json"),
+    import("./world-detail-lakes.json"),
+    import("./world-detail-rivers.json"),
     input.style === "satellite" ? readMapRaster("satellite").catch(() => "")
       : input.style === "landscape" ? readMapRaster("landscape") : Promise.resolve(""),
   ]);
+  const detail: Detail = { land, borders, lakes, rivers };
   const satelliteFallback = input.style === "satellite" && !raster;
   const style = satelliteFallback ? "standard" : input.style;
   const mapPalette = style === "satellite" ? { ...palette, labelInk: "#f4f0de", labelHalo: "#17211b" } : palette;
@@ -868,13 +937,13 @@ function densityChunk(dpi: AlbumDpi) {
 export async function setMapAlbumPngDensity(png: Blob, dpi: AlbumDpi = 300): Promise<Blob> {
   const data = await png.arrayBuffer();
   const view = new DataView(data);
-  const chunks: BlobPart[] = [data.slice(0, 8)];
+  const chunks: BlobPart[] = [png.slice(0, 8)];
   for (let offset = 8; offset + 12 <= data.byteLength;) {
     const length = view.getUint32(offset);
     const type = view.getUint32(offset + 4);
     const end = offset + 12 + length;
     if (end > data.byteLength) throw new Error("Die PNG-Datei ist unvollständig.");
-    if (type !== 0x70485973) chunks.push(data.slice(offset, end)); // pHYs
+    if (type !== 0x70485973) chunks.push(png.slice(offset, end)); // pHYs
     if (type === 0x49484452) chunks.push(densityChunk(dpi)); // IHDR
     offset = end;
   }
@@ -886,6 +955,7 @@ export async function mapAlbumPageToPng(page: MapAlbumPage): Promise<Blob> {
   const canvas = document.createElement("canvas");
   canvas.width = page.width;
   canvas.height = page.height;
+  let png: Blob;
   try {
     const image = new Image();
     image.src = url;
@@ -893,14 +963,14 @@ export async function mapAlbumPageToPng(page: MapAlbumPage): Promise<Blob> {
     const context = canvas.getContext("2d");
     if (!context) throw new Error("Das Bild konnte nicht gerendert werden.");
     context.drawImage(image, 0, 0);
-    const png = await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => {
+    png = await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => {
       if (blob) resolve(blob);
       else reject(new Error("Die PNG-Datei konnte nicht erstellt werden."));
     }, "image/png"));
-    return await setMapAlbumPngDensity(png, page.dpi);
   } finally {
     URL.revokeObjectURL(url);
     canvas.width = 0;
     canvas.height = 0;
   }
+  return setMapAlbumPngDensity(png, page.dpi);
 }

@@ -11,6 +11,7 @@ import type { FaceReviewGroupKey } from "./utils/api";
 import { useSharedLibrary } from "./hooks/useSharedLibrary";
 import { useAppNavigation } from "./hooks/useAppNavigation";
 import { useUiPreferences } from "./hooks/useUiPreferences";
+import { useTheme } from "./theme/ThemeContext";
 import { WorkspaceNavigationContext } from "./hooks/useWorkspaceNavigation";
 import ErrorBoundary from "./components/shared/ErrorBoundary";
 import { hasGeoPhotoSelection, type GeoPhotoSelection } from "./utils/geoPhotoSelection";
@@ -28,6 +29,7 @@ import {
   parseNavigationHash,
   workspaceHistoryMarker,
   type AppPage,
+  type AssignmentMode,
   type NavigationEntry,
   type ReviewView,
   type ReviewProposal,
@@ -42,6 +44,9 @@ export interface ClusterNavigationTarget {
   archiveClusterId?: number;
   reviewView?: ReviewView;
   personId?: number;
+  assignmentFaceId?: number;
+  assignmentMode?: AssignmentMode;
+  assignmentCaseId?: string;
   proposal?: ReviewProposal;
   /** Person of the clicked face, if known — lets the review page open the
    *  matching work area without waiting for its cluster list to load. */
@@ -54,6 +59,7 @@ const ClusterPage = memo(ReviewWorkspace);
 const ImageRenamePage = memo(RenameWorkspace);
 const SettingsPage = memo(SettingsWorkspace);
 const MapPage = memo(lazy(() => import("./components/map/MapPage")));
+const AssignmentReview = lazy(() => import("./components/clusters/AssignmentReview"));
 const HelpTour = lazy(() => import("./components/shared/HelpTour"));
 
 const PAGE_ORDER: AppPage[] = ["people", "map", "renaming", "review", "settings"];
@@ -84,7 +90,9 @@ function readNavigationEntry(): NavigationEntry {
 function reviewTarget(entry: NavigationEntry, token: number): ClusterNavigationTarget | null {
   if (entry.page !== "review" || (!entry.groupKey && entry.clusterId === undefined && !entry.reviewView && entry.personId === undefined && !entry.proposal)) return null;
   return { clusterId: entry.clusterId, groupKey: entry.groupKey, archiveClusterId: entry.archiveClusterId,
-    personName: entry.personName, personId: entry.personId, proposal: entry.proposal, reviewView: entry.reviewView, token };
+    personName: entry.personName, personId: entry.personId, assignmentFaceId: entry.assignmentFaceId,
+    assignmentMode: entry.assignmentMode, assignmentCaseId: entry.assignmentCaseId,
+    proposal: entry.proposal, reviewView: entry.reviewView, token };
 }
 
 type Changelog =
@@ -114,10 +122,15 @@ const PagePane: React.FC<{ active: boolean; page: AppPage; children: React.React
 
 const App: React.FC = () => {
   const sharedLibrary = useSharedLibrary();
+  const { saveFailed: themeSaveFailed, retrySave: retryThemeSave } = useTheme();
   const [initialEntry] = useState(readNavigationEntry);
   const [page, setPage] = useState<AppPage>(() => initialEntry.page);
   const [geoSelection, setGeoSelection] = useState(initialEntry.geoSelection);
   const [mapAlbumId, setMapAlbumId] = useState(initialEntry.mapAlbumId);
+  const [mapPhotoId, setMapPhotoId] = useState(initialEntry.mapPhotoId);
+  const [photoMapOrigin, setPhotoMapOrigin] = useState<{ id: number; selection?: GeoPhotoSelection }>();
+  const [openAlbumDraft, setOpenAlbumDraft] = useState<{ id: string; sequence: number }>();
+  const albumDraftSequence = useRef(0);
   const [clusterNavigationTarget, setClusterNavigationTarget] =
     useState<ClusterNavigationTarget | null>(() => reviewTarget(initialEntry, 0));
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(
@@ -127,9 +140,11 @@ const App: React.FC = () => {
   const [showReleaseNotes, setShowReleaseNotes] = useState(false);
   const [changelog, setChangelog] = useState<Changelog>({ status: "idle" });
   const changelogInFlight = useRef(false);
+  const changelogFromRelease = useRef(false);
   const [showChangelog, setShowChangelog] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null);
   const [showUpdate, setShowUpdate] = useState(false);
+  const updateRequest = useRef(0);
   const [initialNotesChecked, setInitialNotesChecked] = useState(false);
   const { values: { help_introduction_seen: introSeen }, loading: preferencesLoading,
     failure: preferenceFailure, setPreference, retry: retryPreferences } = useUiPreferences();
@@ -160,54 +175,28 @@ const App: React.FC = () => {
     if (entry.page === "review") setClusterNavigationTarget(reviewTarget(entry, ++reviewToken.current));
     if (entry.page === "settings") setSettingsSection(entry.settingsSection);
     if (entry.page === "people") setGeoSelection(entry.geoSelection);
-    if (entry.page === "map") setMapAlbumId(entry.mapAlbumId);
+    if (entry.page === "map") {
+      setMapAlbumId(entry.mapAlbumId);
+      setMapPhotoId(entry.mapPhotoId);
+    }
     setPage(entry.page);
   }, []);
   const clearLibraryTargets = useCallback(() => {
     setGeoSelection(undefined);
     setMapAlbumId(undefined);
+    setMapPhotoId(undefined);
+    setPhotoMapOrigin(undefined);
     setClusterNavigationTarget(null);
   }, []);
   const navigation = useAppNavigation(initialEntry, applyEntry, clearLibraryTargets);
   const { navigate } = navigation;
 
   useEffect(() => {
-    const handleSetting = (event: Event) => {
-      const enabled = (event as CustomEvent<boolean>).detail;
-      if (!enabled) {
-        setAvailableUpdate(null);
-        setShowUpdate(false);
-        return;
-      }
-      void checkForUpdates(true)
+    const check = (force = false) => {
+      const request = ++updateRequest.current;
+      void checkForUpdates(force)
         .then((update) => {
-          if (!update.update_available || update.skipped) return;
-          setAvailableUpdate(update);
-          setShowUpdate(true);
-        })
-        .catch(() => undefined);
-    };
-    window.addEventListener("face-manager:update-check-setting", handleSetting);
-    return () => window.removeEventListener("face-manager:update-check-setting", handleSetting);
-  }, []);
-
-  useEffect(() => {
-    const handleAvailableUpdate = (event: Event) => {
-      const update = (event as CustomEvent<AvailableUpdate>).detail;
-      if (!update?.update_available) return;
-      setAvailableUpdate(update);
-      setShowUpdate(true);
-    };
-    window.addEventListener("face-manager:update-available", handleAvailableUpdate);
-    return () => window.removeEventListener("face-manager:update-available", handleAvailableUpdate);
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    const check = () => {
-      void checkForUpdates()
-        .then((update) => {
-          if (cancelled || !update.update_available || update.skipped) return;
+          if (request !== updateRequest.current || !update.update_available || update.skipped) return;
           setAvailableUpdate(update);
           setShowUpdate(true);
         })
@@ -215,11 +204,31 @@ const App: React.FC = () => {
           // An offline or rate-limited check must never interrupt local work.
         });
     };
+    const handleSetting = (event: Event) => {
+      if ((event as CustomEvent<boolean>).detail) {
+        check(true);
+      } else {
+        updateRequest.current += 1;
+        setAvailableUpdate(null);
+        setShowUpdate(false);
+      }
+    };
+    const handleAvailableUpdate = (event: Event) => {
+      const update = (event as CustomEvent<AvailableUpdate>).detail;
+      if (!update?.update_available) return;
+      updateRequest.current += 1;
+      setAvailableUpdate(update);
+      setShowUpdate(true);
+    };
+    window.addEventListener("face-manager:update-check-setting", handleSetting);
+    window.addEventListener("face-manager:update-available", handleAvailableUpdate);
     check();
-    const timer = window.setInterval(check, UPDATE_CHECK_INTERVAL_MS);
+    const timer = window.setInterval(() => check(), UPDATE_CHECK_INTERVAL_MS);
     return () => {
-      cancelled = true;
+      updateRequest.current += 1;
       window.clearInterval(timer);
+      window.removeEventListener("face-manager:update-check-setting", handleSetting);
+      window.removeEventListener("face-manager:update-available", handleAvailableUpdate);
     };
   }, []);
 
@@ -231,11 +240,10 @@ const App: React.FC = () => {
         const versions = result.versions.filter((release) =>
           release.sections.some((section) => section.items.length > 0),
         );
-        setUnseenReleases(versions);
         if (result.fresh_install) {
           void acknowledgeCurrentReleaseNotes().catch(() => undefined);
-        } else if (!result.seen && versions.length > 0) {
-          setShowReleaseNotes(true);
+        } else if (!result.seen) {
+          setUnseenReleases(versions);
         }
       })
       .catch(() => {
@@ -249,13 +257,17 @@ const App: React.FC = () => {
     };
   }, []);
 
-  const closeReleaseNotes = useCallback(() => {
+  const closeReleaseNotes = useCallback((restoreFocus = true) => {
     if (unseenReleases.length > 0) {
       void acknowledgeCurrentReleaseNotes().catch(() => {
         // If persistence fails, the notes reappear next time instead of being lost.
       });
     }
     setShowReleaseNotes(false);
+    setUnseenReleases([]);
+    if (restoreFocus) {
+      window.requestAnimationFrame(() => document.getElementById("app-workspace")?.focus({ preventScroll: true }));
+    }
   }, [unseenReleases.length]);
 
   const loadFullChangelog = useCallback(() => {
@@ -287,8 +299,9 @@ const App: React.FC = () => {
   }, [navigate]);
 
   const handleNavigateToCluster = useCallback(
-    (clusterId: number, personName?: string | null, groupKey?: FaceReviewGroupKey) =>
-      navigate(groupKey ? { page: "review", groupKey, archiveClusterId: clusterId } : { page: "review", clusterId, personName }),
+    (clusterId: number, personName?: string | null, groupKey?: FaceReviewGroupKey, assignmentFaceId?: number) =>
+      navigate(assignmentFaceId !== undefined ? { page: "review", reviewView: "assignments", assignmentFaceId }
+        : groupKey ? { page: "review", groupKey, archiveClusterId: clusterId } : { page: "review", clusterId, personName }),
     [navigate],
   );
 
@@ -309,7 +322,26 @@ const App: React.FC = () => {
     navigate({ page: "map", mapAlbumId: id }, { replace: options?.replace, preserveWorkspace: true });
   }, [navigate]);
 
-  const handleOpenAlbumMap = useCallback((id: string) => navigate({ page: "map", mapAlbumId: id }), [navigate]);
+  const handleOpenAlbumMap = useCallback((id: string, openDraft = false) => {
+    setOpenAlbumDraft(openDraft ? { id, sequence: ++albumDraftSequence.current } : undefined);
+    navigate({ page: "map", mapAlbumId: id });
+  }, [navigate]);
+  const handleOpenPhotoMap = useCallback((id: number) => {
+    setOpenAlbumDraft(undefined);
+    setPhotoMapOrigin({ id, selection: geoSelection });
+    navigate({ page: "map", mapPhotoId: id });
+  }, [geoSelection, navigate]);
+  const returnFromPhotoMap = useCallback(() => {
+    if (photoMapOrigin && photoMapOrigin.id === mapPhotoId) {
+      if (navigation.backPage === "people" && navigation.step(-1)) return;
+      navigate({ page: "people", geoSelection: photoMapOrigin.selection }, { preserveWorkspace: true });
+    } else navigate({ page: "people" });
+  }, [mapPhotoId, navigate, navigation.backPage, navigation.step, photoMapOrigin]);
+  const handleAssignmentRoute = useCallback((mode: AssignmentMode, caseId?: string) => {
+    navigate({ page: "review", reviewView: "assignments", personId: clusterNavigationTarget?.personId,
+      assignmentFaceId: clusterNavigationTarget?.assignmentFaceId, assignmentMode: mode, assignmentCaseId: caseId },
+    { replace: true, preserveWorkspace: true });
+  }, [navigate, clusterNavigationTarget?.assignmentFaceId, clusterNavigationTarget?.personId]);
   const handleLeaveSharedReview = useCallback(() => navigate({ page: "review" }), [navigate]);
 
   const openHelpDestination = (destination: HelpDestination) => {
@@ -341,18 +373,22 @@ const App: React.FC = () => {
             geoSelection={geoSelection}
             onChangeGeoSelection={handleChangeGeoSelection}
             onOpenAlbumMap={handleOpenAlbumMap}
+            onOpenPhotoMap={handleOpenPhotoMap}
           />
         );
       case "map":
         return (
           <Suspense fallback={<p role="status">Weltkarte wird geladen …</p>}>
-            <MapPage active={active} openAlbumId={mapAlbumId} onAlbumChange={handleMapAlbumChange}
+            <MapPage active={active} openAlbumId={mapAlbumId} openAlbumDraft={openAlbumDraft} onAlbumChange={handleMapAlbumChange}
+              openPhotoId={mapPhotoId} onReturnToPhoto={returnFromPhotoMap}
+              returnToPhotoLabel={photoMapOrigin?.id === mapPhotoId ? "Zurück zum Foto" : "Zu den Bildern"}
               onNavigateToCluster={handleNavigateToCluster} onOpenImages={handleOpenImages} />
           </Suspense>
         );
       case "review": {
         const directory = clusterNavigationTarget?.reviewView === "directory";
-        if (active && !directory) reviewWorkspaceVisited.current = true;
+        const assignments = clusterNavigationTarget?.reviewView === "assignments";
+        if (active && !directory && !assignments) reviewWorkspaceVisited.current = true;
         return (
           <>
             <div hidden={!directory}>
@@ -362,14 +398,22 @@ const App: React.FC = () => {
                 onOpenPerson={(personId) => handleNavigateReview({ reviewView: "directory", personId })}
                 onBack={() => handleNavigateReview({ reviewView: "directory" })}
                 onReview={() => handleNavigateReview({ reviewView: "suggestions" })}
+                onReviewAssignments={(personId) => handleNavigateReview({ reviewView: "assignments", personId })}
                 onCorrect={(person) => handleNavigateReview({ reviewView: "people", personId: person.id, personName: person.name })}
                 onNavigateToCluster={handleNavigateToCluster}
               />
             </div>
-            {reviewWorkspaceVisited.current && <div hidden={directory} className="review-workspace-slot">
+            {active && assignments && <Suspense fallback={<p role="status">Zuordnungen werden geladen …</p>}>
+              <AssignmentReview key={`${clusterNavigationTarget?.personId ?? "all"}/${clusterNavigationTarget?.assignmentFaceId ?? "all"}`}
+                personId={clusterNavigationTarget?.personId} faceId={clusterNavigationTarget?.assignmentFaceId}
+                routeMode={clusterNavigationTarget?.assignmentMode} routeCaseId={clusterNavigationTarget?.assignmentCaseId}
+                onRouteChange={handleAssignmentRoute}
+                onNavigateReview={handleNavigateReview} onNavigateToCluster={handleNavigateToCluster} />
+            </Suspense>}
+            {reviewWorkspaceVisited.current && <div hidden={directory || assignments} className="review-workspace-slot">
               <ClusterPage
                 navigationTarget={clusterNavigationTarget}
-                active={active && !directory}
+                active={active && !directory && !assignments}
                 sharedLibrary={sharedLibrary}
                 onNavigateReview={handleNavigateReview}
                 onLeaveSharedReview={handleLeaveSharedReview}
@@ -412,11 +456,24 @@ const App: React.FC = () => {
         onShowUpdate={
           availableUpdate ? () => setShowUpdate(true) : undefined
         }
-        preferenceNotice={preferenceFailure && <div className="workspace-history__notice" role="alert">
-          {preferenceFailure === "load" ? "Die Ansichts- und Hilfeeinstellungen konnten nicht geladen werden."
-            : "Die Ansichts- und Hilfeeinstellungen konnten nicht gespeichert werden."}{" "}
-          <button type="button" className="secondary-button" onClick={retryPreferences}>Erneut versuchen</button>
-        </div>}
+        preferenceNotice={<>
+          {navigation.ready && unseenReleases.length > 0 && !showReleaseNotes && !helpTopic && !importDialogOpen && !showChangelog && !showUpdate && (
+            <aside className="release-notice" aria-label="Neue Version">
+              <span role="status">Face Manager wurde aktualisiert.</span>
+              <button type="button" className="secondary-button" onClick={() => setShowReleaseNotes(true)}>Was ist neu?</button>
+              <button type="button" className="release-notice__dismiss" aria-label="Versionshinweis schließen" onClick={() => closeReleaseNotes()}>×</button>
+            </aside>
+          )}
+          {preferenceFailure && <div className="workspace-history__notice" role="alert">
+            {preferenceFailure === "load" ? "Die Ansichts- und Hilfeeinstellungen konnten nicht geladen werden."
+              : "Die Ansichts- und Hilfeeinstellungen konnten nicht gespeichert werden."}{" "}
+            <button type="button" className="secondary-button" onClick={retryPreferences}>Erneut versuchen</button>
+          </div>}
+          {themeSaveFailed && <div className="workspace-history__notice" role="alert">
+            Die Darstellung wurde geändert. Die Auswahl konnte nicht gespeichert werden.{" "}
+            <button type="button" className="secondary-button" onClick={retryThemeSave}>Darstellung erneut speichern</button>
+          </div>}
+        </>}
       >
         {!navigation.ready && <p className="workspace-history__notice" role="status">Bibliothek wird geprüft …</p>}
         {navigation.ready && PAGE_ORDER.filter((target) => visitedRef.current.has(target)).map(
@@ -449,9 +506,10 @@ const App: React.FC = () => {
         <WhatsNewModal
           releases={unseenReleases}
           variant="whats-new"
-          onClose={closeReleaseNotes}
+          onClose={() => closeReleaseNotes()}
           onShowFullChangelog={() => {
-            closeReleaseNotes();
+            changelogFromRelease.current = true;
+            closeReleaseNotes(false);
             openFullChangelog();
           }}
         />
@@ -463,7 +521,13 @@ const App: React.FC = () => {
           loading={changelog.status === "idle" || changelog.status === "loading"}
           error={changelog.status === "error" ? changelog.message : undefined}
           onRetry={loadFullChangelog}
-          onClose={() => setShowChangelog(false)}
+          onClose={() => {
+            setShowChangelog(false);
+            if (changelogFromRelease.current) {
+              changelogFromRelease.current = false;
+              window.requestAnimationFrame(() => document.getElementById("app-workspace")?.focus({ preventScroll: true }));
+            }
+          }}
         />
       )}
       {!helpTopic && !importDialogOpen && showUpdate && availableUpdate && !showReleaseNotes && !showChangelog && (
@@ -472,6 +536,7 @@ const App: React.FC = () => {
           update={availableUpdate}
           onClose={() => setShowUpdate(false)}
           onSkip={() => {
+            updateRequest.current += 1;
             setShowUpdate(false);
             setAvailableUpdate(null);
           }}

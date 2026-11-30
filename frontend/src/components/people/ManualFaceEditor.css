@@ -208,3 +208,26 @@
 @media (max-width: 600px) {
   .manual-face-dialog .cluster-assign-bar { display: grid; grid-template-columns: minmax(0, 1fr); }
 }
+
+.manual-face-content > h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.manual-face-anchor {
+  position: absolute;
+  z-index: 2;
+  inline-size: 12px;
+  block-size: 12px;
+  transform: translate(-50%, -50%);
+  border: 2px solid #13202a;
+  border-radius: 50%;
+  background: #ffd975;
+  pointer-events: none;
+}
+
+.manual-face-actions > button[aria-pressed="true"] {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}

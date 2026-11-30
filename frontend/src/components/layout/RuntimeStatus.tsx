@@ -79,7 +79,9 @@ function Timings({ details }: { details?: ProviderDetails | null }) {
   </details>;
 }
 
-export default function RuntimeStatus({ runtime, unavailable, route }: { runtime: RuntimeStatusInfo | null; unavailable: boolean; route: string }) {
+export default function RuntimeStatus({ runtime, unavailable, route }: {
+  runtime: RuntimeStatusInfo | null; unavailable: boolean; route: string;
+}) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -99,15 +101,7 @@ export default function RuntimeStatus({ runtime, unavailable, route }: { runtime
   useEffect(() => setOpen(false), [route]);
 
   useLayoutEffect(() => {
-    if (!open) return;
-    const position = () => {
-      const anchor = trigger.current?.getBoundingClientRect();
-      if (anchor) panel.current?.style.setProperty("--runtime-panel-top", `${anchor.bottom + 8}px`);
-    };
-    position();
-    panel.current?.focus({ preventScroll: true });
-    window.addEventListener("resize", position);
-    return () => window.removeEventListener("resize", position);
+    if (open) panel.current?.focus();
   }, [open]);
 
   useEffect(() => {
@@ -115,22 +109,14 @@ export default function RuntimeStatus({ runtime, unavailable, route }: { runtime
     const outside = (event: Event) => {
       if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
     };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || !root.current?.contains(document.activeElement)) return;
-      event.preventDefault();
-      setOpen(false);
-      trigger.current?.focus();
-    };
     const navigation = () => setOpen(false);
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("focusin", outside);
-    document.addEventListener("keydown", escape);
     window.addEventListener("popstate", navigation);
     window.addEventListener("hashchange", navigation);
     return () => {
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("focusin", outside);
-      document.removeEventListener("keydown", escape);
       window.removeEventListener("popstate", navigation);
       window.removeEventListener("hashchange", navigation);
     };
@@ -152,11 +138,16 @@ export default function RuntimeStatus({ runtime, unavailable, route }: { runtime
   };
 
   const outcome = REASONS[diagnostic?.provider_reason ?? ""];
-  return <div className="runtime-status" ref={root}>
+  return <div className="runtime-status" ref={root} onKeyDown={(event) => {
+    if (event.key !== "Escape" || !open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setOpen(false);
+    trigger.current?.focus();
+  }}>
     <button type="button" ref={trigger} className={`compute-mode-badge compute-mode-badge--${mode ?? "unknown"}`}
       aria-label={`Hardwarestatus: ${label}`} title={`Hardwarestatus: ${label}`} aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((value) => !value)}>
       <span className="compute-mode-badge__indicator" aria-hidden="true" />
-      <span className="runtime-status__compact-symbol" aria-hidden="true">⚙</span>
       <span className="runtime-status__badge-copy">
         <strong>Hardware</strong>
         <small>{label}</small>

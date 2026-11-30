@@ -12,7 +12,7 @@
   font-size: 13px;
 }
 
-.review-workflow-feedback[role="alert"] {
+.review-workflow-feedback:is([role="alert"], :has(> [role="alert"])) {
   border-color: var(--warning);
 }
 
@@ -28,7 +28,7 @@
   margin: 0;
 }
 
-.cluster-assignment-workflow .cluster-person-combobox__option[aria-selected="true"] {
+.cluster-person-combobox__option[aria-selected="true"] {
   color: var(--text-strong);
   background: var(--accent-soft);
   box-shadow: inset 2px 0 var(--accent);
@@ -157,6 +157,23 @@
   font-size: 12px;
 }
 
+.review-queue-row__recovery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 4px 9px 2px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.review-queue-row__recovery button {
+  min-block-size: 36px;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .review-page .review-inbox-bulk {
   flex-flow: row wrap;
   align-items: center;
@@ -232,6 +249,17 @@
 
 .review-person-detail__evidence > div {
   min-width: 0;
+}
+
+.review-person-detail__selection-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-start: 8px;
+}
+
+.review-person-detail__selection-tools:empty {
+  display: none;
 }
 
 .review-person-detail__evidence h3,
@@ -389,17 +417,8 @@
 
 @media (min-width: 800px) {
   .review-person-detail__evidence:has(.review-person-reference) {
-    grid-template-columns: minmax(0, 1fr) minmax(150px, 184px);
-  }
-
-  .review-person-detail__evidence:has(.review-person-reference) .review-person-reference {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
-  .review-person-detail__evidence:has(.review-person-reference) > div:not(.review-person-reference) {
-    grid-column: 1;
-    grid-row: 1;
+    grid-template-columns: 10rem minmax(0, 1fr);
+    column-gap: 16px;
   }
 }
 
@@ -407,5 +426,9 @@
   .review-person-face__select {
     min-width: 44px;
     min-height: 44px;
+  }
+
+  .review-queue-row__recovery button {
+    min-block-size: 44px;
   }
 }

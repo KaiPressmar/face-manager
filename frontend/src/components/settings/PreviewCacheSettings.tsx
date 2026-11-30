@@ -9,7 +9,11 @@ const MAX_MIB = 1_048_576;
 const LARGER_PRESETS = [2048, 8192, 32768];
 const formatNumber = new Intl.NumberFormat("de-DE");
 
-const PreviewCacheSettings: React.FC<{ settings: AppSettings }> = ({ settings }) => {
+const PreviewCacheSettings: React.FC<{
+  settings: AppSettings;
+  disabled: boolean;
+  onSavingChange: (saving: boolean) => void;
+}> = ({ settings, disabled, onSavingChange }) => {
   const standard = settings.preview_cache_limit_mib_default ?? FALLBACK_DEFAULT_MIB;
   const presets = [...new Set([standard, ...LARGER_PRESETS])];
   const initialLimit = settings.preview_cache_limit_mib === undefined
@@ -35,9 +39,10 @@ const PreviewCacheSettings: React.FC<{ settings: AppSettings }> = ({ settings })
 
   const save = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!canSave || saveInFlight.current) return;
+    if (!canSave || disabled || saveInFlight.current) return;
     saveInFlight.current = true;
     setSaving(true);
+    onSavingChange(true);
     setFeedback(null);
     try {
       const next = await updateSettings({ preview_cache_limit_mib: limit });
@@ -55,15 +60,16 @@ const PreviewCacheSettings: React.FC<{ settings: AppSettings }> = ({ settings })
     } finally {
       saveInFlight.current = false;
       setSaving(false);
+      onSavingChange(false);
     }
   };
 
   return (
     <section className="settings-card settings-preview-cache" aria-labelledby="preview-cache-heading">
-      <h2 id="preview-cache-heading" className="settings-card__title">Vorschau-Cache</h2>
+      <h4 id="preview-cache-heading" className="settings-card__title">Vorschau-Cache</h4>
       <p className="settings-card__copy">
         Face Manager speichert Foto- und Gesichtsvorschauen lokal. Die Einstellung betrifft nur diese
-        Vorschauen. Originalbilder und die Bibliothek bleiben erhalten.
+        Vorschauen auf diesem Gerät und gilt unabhängig von Bibliothekssicherungen.
       </p>
       {needsRepair && (
         <p className="settings-feedback settings-feedback--error" role="alert">
@@ -78,7 +84,7 @@ const PreviewCacheSettings: React.FC<{ settings: AppSettings }> = ({ settings })
             className="app-select settings-select-input"
             value={choice}
             aria-describedby="preview-cache-policy"
-            disabled={saving}
+            disabled={saving || disabled}
             onChange={(event) => {
               setChoice(event.target.value);
               setFeedback(null);
@@ -108,7 +114,7 @@ const PreviewCacheSettings: React.FC<{ settings: AppSettings }> = ({ settings })
               value={customSize}
               aria-invalid={invalid}
               aria-describedby="preview-cache-range"
-              disabled={saving}
+              disabled={saving || disabled}
               onChange={(event) => {
                 setCustomSize(event.target.value);
                 setFeedback(null);
@@ -127,8 +133,9 @@ const PreviewCacheSettings: React.FC<{ settings: AppSettings }> = ({ settings })
             : "Bei einer Begrenzung entfernt Face Manager Vorschauen nach 90 Tagen ohne Nutzung, auch wenn noch Platz ist. Wird die Größe überschritten, räumt die App zuerst die am längsten ungenutzten Vorschauen auf."}
         </p>
         <div className="settings-actions">
-          <button type="submit" className="neon-card" disabled={!canSave || saving}>Cache-Einstellung speichern</button>
+          <button type="submit" className="neon-card" disabled={!canSave || saving || disabled}>Cache-Einstellung speichern</button>
         </div>
+        {canSave && !saving && !feedback && <p className="settings-card__copy">Die gewählte Größe gilt nach dem Speichern.</p>}
         {saving && <p className="settings-feedback" role="status">Cache-Einstellung wird gespeichert …</p>}
         {feedback && (
           <p className={feedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"} role={feedback.error ? "alert" : "status"}>

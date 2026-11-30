@@ -83,6 +83,20 @@ class JourneyTest(unittest.TestCase):
         self.assertEqual(result["uncertain_count"], 3)
         self.assertEqual([edge["from"]["longitude"] for edge in result["connections"]], [1, 6])
 
+    def test_implausible_long_jump_keeps_both_stops_in_separate_sections(self):
+        start = datetime(2025, 7, 14, 10)
+        observations = [
+            Observation(1, 52.52, 13.405, start, start.replace(tzinfo=timezone.utc)),
+            Observation(2, 48.2082, 16.3738, start + timedelta(minutes=20),
+                        start.replace(tzinfo=timezone.utc) + timedelta(minutes=20)),
+            Observation(3, 48.250, 16.400, start + timedelta(hours=2),
+                        start.replace(tzinfo=timezone.utc) + timedelta(hours=2)),
+        ]
+        result = build_journey(observations)
+        self.assertEqual([stop["image_ids"] for stop in result["stops"]], [[1], [2], [3]])
+        self.assertEqual([stop["section"] for stop in result["stops"]], [1, 2, 2])
+        self.assertEqual([(leg["from_stop_id"], leg["to_stop_id"]) for leg in result["connections"]], [("2", "3")])
+
     def test_camera_date_filters_utc_order_and_keeps_exact_stop_ids_for_large_groups(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(schema, "DB_PATH", str(Path(folder) / "journey.sqlite")):
             schema.init_db(scan_sources=False)
@@ -161,7 +175,7 @@ class JourneyTest(unittest.TestCase):
             )
 
     def test_journey_endpoint_rejects_partial_or_invalid_bounds(self):
-        from backend.app import get_map_journey
+        from backend.api.map import get_map_journey
 
         for query in ({"west": 0}, {"west": 170, "east": -170, "south": 10, "north": 0}):
             with self.subTest(query=query), self.assertRaises(HTTPException) as raised:
@@ -169,7 +183,8 @@ class JourneyTest(unittest.TestCase):
             self.assertEqual(raised.exception.status_code, 422)
 
     def test_journey_detail_query_defaults_to_trip_and_respects_area_and_dates(self):
-        from backend.app import app, get_map_journey
+        from backend.api.map import get_map_journey
+        from backend.app import app
 
         parameters = app.openapi()["paths"]["/api/map/journey"]["get"]["parameters"]
         detail = next(parameter["schema"] for parameter in parameters if parameter["name"] == "detail")

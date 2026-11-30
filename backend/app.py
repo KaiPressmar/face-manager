@@ -12,11 +12,12 @@ import threading
 from collections import OrderedDict
 from concurrent.futures import Future
 from functools import partial, wraps
-from contextlib import asynccontextmanager, closing, nullcontext
+from contextlib import asynccontextmanager, closing
 from datetime import date, datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from queue import Full, Queue
+from time import monotonic
 from typing import Annotated, List, Literal
 
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request
@@ -30,9 +31,14 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from .api import library
+from .api.albums import router as albums_router
+from .api.import_sources import create_import_sources_router, normalized_source_path
+from .api.map import router as map_router
+from .api.photo_selection import _GeoSelectionBody, optional_map_bounds, validated_photo_selection
 from .changelog import ChangelogError, find_release, load_changelog, released_versions
 from .config import (
     APP_VERSION,
@@ -51,13 +57,29 @@ from .error_logging import (
     install_global_exception_hooks,
 )
 from .models.face_model import get_runtime_provider_details
-from .services import albums
 from .services.archive_repair import (
     apply_archive_repair,
+    dismiss_archive_repair,
     preview_archive_repair,
     register_archive_repair_snapshot,
     undo_archive_repair,
 )
+from .services.assignment_review import (
+    confirm_weak_pair,
+    get_assignment_review_face,
+    list_assignment_review,
+    list_assignment_review_references,
+    list_profile_comparisons,
+    list_weak_pair_review,
+    require_named_review_selection,
+    split_weak_pair,
+)
+from .services.assignment_review_metadata import dismiss_evidence
+from .services.assignment_review_worker import (
+    assignment_review_page_generation, assignment_review_status, cached_assignment_review,
+    refresh_assignment_review, reset_assignment_review_cache,
+)
+from .services.face_calibration import refresh_face_calibration
 from .services.desktop import (
     is_windows_host,
     is_wsl_host,
@@ -94,7 +116,13 @@ from .services.preview_cache_budget import (
     set_preview_cache_limit_mib,
     validate_preview_cache_limit_mib,
 )
+from .services.filename_format import (
+    DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR,
+    DEFAULT_FILENAME_PERSON_JOINER,
+    build_filename_person_format_summary,
+)
 from .services.filesystem_paths import filesystem_path
+from .services.photo_identity import RegisteredPhotoChanged, file_identity
 from .services.face_thumbnail_warmup import FaceThumbnailWarmupQueue
 from .services.face_action_history import FaceActionConflict, face_action_history, replay_face_action
 from .services.cache import app_cache
@@ -105,20 +133,18 @@ from .services.autocluster_queue import (
     PRIORITY_STARTUP_REPAIR,
     PRIORITY_VERSION_UPGRADE,
 )
-from .services.events import TrailingThrottle, event_hub, publish_cluster_change
+from .services.events import TrailingThrottle, event_hub
 from .services.import_queue import ImportQueue
+from .services.import_sources import ImportSources
 from .services.idle_recluster import IdleReclusterScheduler
 from .services.shared_libraries import shared_library_preview
 from .services.shared_sync_import import SharedImportAnalysis
 from .services.pipeline import ImportCancelled, ImportProcessor
 from .services.image_path_cleanup import ImagePathCleanup
 from .services.person_suggestion_worker import PersonSuggestionWorker
-from .services.background_activities import background_activities
-from .services.geo import MAP_GRID_SIZE, PHOTO_METADATA_ACTIVITY, geo_backfill, list_map_images, list_map_points, list_map_years, list_selected_map_images
-from .services.geo_query import GeoBounds, GeoPhotoSelection, validate_photo_selection
-from .services.journey import JourneyDetail, get_journey
-from .services.map_detail_tiles import MapDetailBusy, MapDetailSource, MapDetailUnavailable, fetch_map_detail_tile
-from .services.observed_places import list_observed_places
+from .services.background_activities import BackgroundActivity, background_activities
+from .services.geo import PHOTO_METADATA_ACTIVITY, geo_backfill
+from .services.geo_query import GeoPhotoSelection
 from .services.ui_preferences import load_ui_preferences, update_ui_preferences, validate_ui_preferences
 from .services.update_manager import (
     UpdateError,
@@ -130,8 +156,6 @@ from .services.storage import (
     DEFAULT_AUTOMATIC_UPDATE_CHECKS,
     DEFAULT_CLUSTER_DISTANCE_THRESHOLD,
     DEFAULT_CLUSTER_STRICTNESS,
-    DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR,
-    DEFAULT_FILENAME_PERSON_JOINER,
     DEFAULT_UI_THEME,
     ManualFaceConflictError,
     StaleFaceAssignmentError,
@@ -139,7 +163,6 @@ from .services.storage import (
     _safe_float,
     assign_cluster_to_person,
     accept_person_suggestion_assignments,
-    build_filename_person_format_summary,
     build_folder_tree,
     count_filename_rename_candidates,
     delete_image,
@@ -153,6 +176,7 @@ from .services.storage import (
     get_image_preview_source,
     get_recorded_face_boxes,
     get_available_image_path,
+    open_available_image_file,
     invalidate_image_query_cache,
     invalidate_person_suggestion_epoch,
     get_person_suggestion_epoch,
@@ -176,6 +200,7 @@ from .services.storage import (
     list_available_image_persons,
     list_filename_rename_candidates,
     MAX_PERSON_DIRECTORY_PAGE_SIZE,
+    PendingImageRenameError,
     StalePersonRenameTargetError,
     get_person_directory_entry,
     get_person_faces,
@@ -186,12 +211,16 @@ from .services.storage import (
     get_person_suggestion_snapshot,
     list_review_suggestions,
     mark_faces_with_review_status,
+    move_faces_to_unnamed,
     dismiss_person_suggestion,
     dismiss_review_suggestion,
     accept_review_suggestions,
     normalize_face_review_group,
     normalize_face_status_filters,
     preview_image_location_renames,
+    list_interrupted_image_renames,
+    quarantine_restored_rename_intents,
+    recover_interrupted_image_renames,
     rename_cluster,
     rename_person,
     delete_person,
@@ -204,6 +233,7 @@ from .services.storage import (
     recluster_all_active_faces,
     refresh_pending_person_suggestions,
     set_cluster_distance_threshold,
+    set_trusted_assignment_examples,
     set_clustering_strictness,
     set_applied_clustering_version,
     set_automatic_update_checks,
@@ -227,11 +257,7 @@ _import_was_busy = False
 _last_import_progress: dict[str, tuple[int, int]] = {}
 _version_clustering_lock = threading.Lock()
 _version_clustering_pending = False
-_cluster_operation_lock = threading.RLock()
 _imports_finalizing = 0
-_database_restore_in_progress = False
-_media_library_lock = threading.Lock()
-_media_library_generation = 0
 _pending_image_geometry: OrderedDict[tuple[int, str], tuple[int, int, int]] = OrderedDict()
 _image_geometry_timer: threading.Timer | None = None
 _IMAGE_GEOMETRY_RETRY_SECONDS = 1.0
@@ -248,12 +274,7 @@ def _describe_background_activity() -> str | None:
             "Der Bildimport wird gerade sicher abgeschlossen und die Ansichten "
             "werden aktualisiert. Bitte warten Sie einen kurzen Moment."
         )
-    import_snapshot = import_queue.snapshot()
-    if isinstance(import_snapshot, dict) and (
-        import_snapshot.get("running_count")
-        or import_snapshot.get("queued_count")
-        or import_snapshot.get("paused_count")
-    ):
+    if import_queue.has_work():
         return (
             "Ein Bildimport läuft oder wartet. Diese Änderung ist vorübergehend "
             "gesperrt, damit keine Zuordnungen verloren gehen. Bitte warten Sie, "
@@ -289,25 +310,28 @@ def safe_cluster_mutation(function):
     """
     @wraps(function)
     def guarded(*args, **kwargs):
+        generation = library.get_generation()
         auto_cluster_queue.request_cancel(timeout=CLUSTER_YIELD_TIMEOUT_SECONDS)
-        with _cluster_operation_lock:
+        with library.write_lock:
+            library.get_generation(generation)
             return function(*args, **kwargs)
 
     return guarded
 
 
-def safe_import_enqueue(function):
-    """Queue an import without waiting for background clustering to finish."""
+def guard_import_library_change(function):
+    """Keep import controls out of the database replacement transaction."""
     @wraps(function)
     def guarded(*args, **kwargs):
-        auto_cluster_queue.request_cancel(timeout=CLUSTER_YIELD_TIMEOUT_SECONDS)
-        with _cluster_operation_lock:
+        generation = library.get_generation()
+        with library.write_lock:
+            library.get_generation(generation)
             return function(*args, **kwargs)
 
     return guarded
 
 
-def _publish_imports() -> None:
+def _publish_imports(*, library_replaced: bool = False) -> None:
     """Push the current import-queue snapshot to subscribed clients."""
     global _import_was_busy, _last_import_progress
     snapshot = import_queue.snapshot()
@@ -326,8 +350,8 @@ def _publish_imports() -> None:
         if isinstance(job, dict) and job.get("id") is not None
     }
     with _import_activity_lock:
-        became_idle = _import_was_busy and not busy
-        library_grew = any(
+        became_idle = not library_replaced and _import_was_busy and not busy
+        library_grew = not library_replaced and any(
             progress > _last_import_progress.get(job_id, (0, 0))
             for job_id, progress in current_progress.items()
         )
@@ -360,14 +384,14 @@ def _publish_thumbnail_warmup() -> None:
 def _begin_import_finalization() -> None:
     """Block interactive writes before an import stops reporting as active."""
     global _imports_finalizing
-    with _cluster_operation_lock:
+    with library.write_lock:
         _imports_finalizing += 1
 
 
 def _end_import_finalization() -> None:
     """Release writes only after import and cluster events were published."""
     global _imports_finalizing
-    with _cluster_operation_lock:
+    with library.write_lock:
         _imports_finalizing = max(0, _imports_finalizing - 1)
     # Finalization no longer blocks the writer; start any deferred clustering.
     auto_cluster_queue.notify_ready()
@@ -382,13 +406,7 @@ def notify_clusters_changed(reason: str) -> None:
     """
     if reason != "background_progress":
         shared_library_preview.library_changed()
-    _publish_active_cluster_change(reason)
-
-
-def _publish_active_cluster_change(reason: str) -> None:
-    with _media_library_lock:
-        if not _database_restore_in_progress:
-            publish_cluster_change(reason)
+    library.publish_active_cluster_change(reason)
 
 
 def _publish_background_cluster_progress() -> None:
@@ -428,7 +446,39 @@ import_queue = ImportQueue(
     on_change=_publish_imports_throttled,
     on_before_terminal=_begin_import_finalization,
     on_after_terminal=_end_import_finalization,
+    source_resume_lock=library.write_lock,
 )
+
+
+def _source_scan_idle() -> bool:
+    if library.restoring or _imports_finalizing:
+        return False
+    return not import_queue.has_work(include_paused=False)
+
+
+def _publish_import_source_scan(source_id, status, processed, unavailable=0) -> None:
+    event_hub.publish("import_sources", {"id": source_id})
+    background_activities.update(BackgroundActivity(
+        id=source_id, kind="import_source_scan", status=status, processed=processed,
+        total=0, unavailable=unavailable,
+        finished_at=datetime.now(timezone.utc).isoformat() if status != "running" else None,
+    ))
+
+
+def _source_locations_changed() -> None:
+    invalidate_image_query_cache()
+    app_cache.clear()
+    notify_clusters_changed("image_path_cleanup")
+
+
+import_sources = ImportSources(
+    library_lock=library.write_lock, generation=library.get_generation, is_idle=_source_scan_idle,
+    enqueue=lambda path, **options: import_queue.enqueue(path, **options),
+    relocate=lambda old, new, **options: import_queue.relocate_source(old, new, **options),
+    suffixes=ImportProcessor.IMAGE_SUFFIXES, publish=_publish_import_source_scan, changed=_source_locations_changed,
+)
+
+
 def _handle_autocluster_success(_repaired_faces: int) -> None:
     """Refresh resources and continue a version migration waiting for idleness."""
     reset_import_resources()
@@ -444,17 +494,12 @@ def _reclustering_writer_available() -> bool:
     """Return whether the single SQLite writer is free for a clustering pass.
 
     Reclustering shares the writer with imports, so a queued clustering task
-    must wait while an import is running, queued, or finalizing. It does not
+    must wait while an import is running, queued, paused, or finalizing. It does not
     consult the auto-cluster queue itself, which serialises its own tasks.
     """
-    if _imports_finalizing > 0 or _database_restore_in_progress:
+    if _imports_finalizing > 0 or library.restoring:
         return False
-    import_snapshot = import_queue.snapshot()
-    return not (
-        import_snapshot.get("running_count")
-        or import_snapshot.get("queued_count")
-        or import_snapshot.get("paused_count")
-    )
+    return not import_queue.has_work()
 
 
 auto_cluster_queue = AutoClusterQueue(
@@ -466,14 +511,7 @@ auto_cluster_queue = AutoClusterQueue(
 
 def is_backend_idle_for_thumbnail_warmup() -> bool:
     """Return whether low-priority thumbnail warming may run."""
-    if _database_restore_in_progress:
-        return False
-    import_snapshot = import_queue.snapshot()
-    if import_snapshot.get("running_count", 0) > 0:
-        return False
-    if import_snapshot.get("queued_count", 0) > 0:
-        return False
-    if import_snapshot.get("paused_count", 0) > 0:
+    if library.restoring or import_queue.has_work():
         return False
 
     auto_cluster_snapshot = auto_cluster_queue.snapshot()
@@ -507,10 +545,20 @@ def _publish_image_path_cleanup(snapshot: dict) -> None:
         reset_import_resources()
         notify_clusters_changed("image_path_cleanup")
 
+def _recover_renames_before_path_cleanup() -> None:
+    try:
+        result = recover_interrupted_image_renames()
+    except (OSError, sqlite3.DatabaseError):
+        logger.warning("Could not recover interrupted file renames", exc_info=True)
+        return
+    if result["resolved_count"]:
+        notify_clusters_changed("image_rename_recovery")
+
 
 image_path_cleanup = ImagePathCleanup(
     is_idle=is_backend_idle_for_path_cleanup,
     on_change=_publish_image_path_cleanup,
+    before_scan=_recover_renames_before_path_cleanup,
 )
 
 
@@ -610,17 +658,12 @@ def schedule_version_clustering_upgrade() -> bool:
     was already applied.
     """
     global _version_clustering_pending
-    with _cluster_operation_lock, _version_clustering_lock:
+    with library.write_lock, _version_clustering_lock:
         if get_applied_clustering_version() == APP_VERSION:
             _version_clustering_pending = False
             return False
 
-        import_snapshot = import_queue.snapshot()
-        if (
-            import_snapshot.get("running_count")
-            or import_snapshot.get("queued_count")
-            or import_snapshot.get("paused_count")
-        ):
+        if import_queue.has_work():
             _version_clustering_pending = True
             logger.info(
                 "Deferred clustering upgrade for version %s until imports are idle",
@@ -659,12 +702,7 @@ def schedule_version_clustering_upgrade() -> bool:
 
 def is_backend_idle_for_reclustering() -> bool:
     """Return whether low-priority assignment-triggered clustering may start."""
-    import_snapshot = import_queue.snapshot()
-    if (
-        import_snapshot.get("running_count")
-        or import_snapshot.get("queued_count")
-        or import_snapshot.get("paused_count")
-    ):
+    if import_queue.has_work():
         return False
     task = auto_cluster_queue.snapshot().get("task")
     return not (
@@ -686,7 +724,7 @@ idle_recluster_scheduler = IdleReclusterScheduler(
 
 def _person_suggestion_work_ready() -> bool:
     return (
-        not _database_restore_in_progress
+        not library.restoring
         and not _imports_finalizing
         and is_backend_idle_for_reclustering()
     )
@@ -697,12 +735,34 @@ person_suggestion_worker = PersonSuggestionWorker(
     lambda: refresh_pending_person_suggestions(can_publish=_person_suggestion_work_ready),
     lambda: event_hub.publish("person-suggestions", {}),
 )
+_next_face_calibration_check = 0.0
+
+
+def _refresh_assignment_background() -> bool:
+    global _next_face_calibration_check
+    if refresh_assignment_review(_person_suggestion_work_ready):
+        return True
+    now = monotonic()
+    if now >= _next_face_calibration_check:
+        _next_face_calibration_check = now + 30.0
+        refresh_face_calibration(_person_suggestion_work_ready)
+    return refresh_assignment_review(_person_suggestion_work_ready, profile_comparisons=True)
+
+
+assignment_review_worker = PersonSuggestionWorker(
+    _person_suggestion_work_ready,
+    _refresh_assignment_background,
+    lambda: event_hub.publish("assignment-review", {}),
+    interval_seconds=1.0,
+    name="assignment-review",
+)
 
 
 def mark_cluster_assignments_dirty(reason: str) -> None:
     """Request one debounced reclustering run after assignment mutations."""
     idle_recluster_scheduler.mark_dirty(reason)
     person_suggestion_worker.wake()
+    assignment_review_worker.wake()
 
 
 def _assist_shared_imports(stop: threading.Event) -> None:
@@ -750,11 +810,14 @@ async def lifespan(_app: FastAPI):
             update_manager.cleanup_cache(get_data_root() / "updates", APP_VERSION)
             auto_cluster_queue.resume_after_shutdown()
             idle_recluster_scheduler.start()
+            _publish_imports(library_replaced=True)
             import_queue.start()
+            import_sources.start()
             if not schedule_version_clustering_upgrade():
                 run_startup_repairs()
             face_thumbnail_warmup_queue.start()
             person_suggestion_worker.start()
+            assignment_review_worker.start()
             shared_library_preview.start()
             if shared_library_preview.analysis_available():
                 assist_thread = threading.Thread(
@@ -763,17 +826,20 @@ async def lifespan(_app: FastAPI):
                 assist_thread.start()
             geo_backfill.start()
             image_path_cleanup.resume()
-            image_path_cleanup.schedule("startup", delay_seconds=60.0)
+            pending_renames = list_interrupted_image_renames()["pending_count"]
+            image_path_cleanup.schedule("startup", delay_seconds=0.0 if pending_renames else 60.0)
         except Exception:
             logger.exception("Could not start import queue during application startup")
             raise
         yield
     finally:
         assist_stop.set()
+        import_sources.stop()
         shared_library_preview.stop()
         if assist_thread is not None:
             assist_thread.join(timeout=1)
         person_suggestion_worker.stop()
+        assignment_review_worker.stop()
         idle_recluster_scheduler.stop()
         clustering_shutdown_error = None
         try:
@@ -945,7 +1011,7 @@ def api_full_changelog():
 @app.post("/api/changelog/current/acknowledge")
 def api_acknowledge_current_changelog():
     """Remember that the running version's notes were dismissed."""
-    with _cluster_operation_lock:
+    with library.write_lock:
         set_last_seen_changelog_version(APP_VERSION)
     return {"version": APP_VERSION, "seen": True}
 
@@ -986,7 +1052,7 @@ def api_skip_update(data: dict = Body(...)):
         update_manager.get_cached_release(version)
     except UpdateError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    with _cluster_operation_lock:
+    with library.write_lock:
         set_skipped_update_version(version)
     return {"version": version, "skipped": True}
 
@@ -1125,6 +1191,9 @@ def serialize_import_snapshot(snapshot, display_platform: str):
         if job.get("current_file"):
             if display_platform == "windows":
                 job["current_file"] = to_display_path(job["current_file"])
+        if display_platform == "windows":
+            for issue in job.get("issues", []):
+                issue["path"] = to_display_path(issue["path"])
         for station in job.get("stations", []):
             if station.get("current_file"):
                 if display_platform == "windows":
@@ -1133,9 +1202,8 @@ def serialize_import_snapshot(snapshot, display_platform: str):
 
 
 def ensure_database_is_idle() -> None:
-    """Reject database mutation while imports are queued or running."""
-    snapshot = import_queue.snapshot()
-    if snapshot["running_count"] or snapshot["queued_count"] or snapshot.get("paused_count"):
+    """Reject database mutation while imports are active, queued, or paused."""
+    if import_queue.has_work():
         raise HTTPException(
             status_code=409,
             detail="Eine Datensicherung ist erst möglich, wenn alle Bilder hinzugefügt wurden.",
@@ -1297,6 +1365,9 @@ def api_update_ui_preferences(payload: object = Body(...)) -> dict:
 @app.get("/api/settings")
 def api_get_settings():
     """Return persisted application settings used by the frontend."""
+    generation = library.get_generation()
+    identity = get_person_suggestion_epoch()
+
     def load_settings():
         block_separator = get_filename_person_block_separator()
         joiner = get_filename_person_joiner()
@@ -1335,11 +1406,16 @@ def api_get_settings():
         ttl_seconds=5.0,
         tags={"settings"},
     )
-    return {**settings, **_preview_cache_settings()}
+    result = {**settings, **_preview_cache_settings(), "library_id": identity}
+    library.get_generation(generation)
+    return result
 
 
 @app.put("/api/settings")
-def api_update_settings(data: dict = Body(...)):
+def api_update_settings(
+    data: dict = Body(...),
+    expected_library_id: Annotated[str | None, Header(alias="X-Library-ID")] = None,
+):
     """Persist mutable application settings."""
     if "preview_cache_limit_mib" in data:
         if len(data) != 1:
@@ -1353,7 +1429,7 @@ def api_update_settings(data: dict = Body(...)):
         settings = api_get_settings()
         limit = _save_preview_cache_limit(limit)
         return {**settings, **_preview_cache_fields(limit, False)}
-    return _update_library_settings(data)
+    return _update_library_settings(data, expected_library_id)
 
 
 def _save_preview_cache_limit(value: object) -> int | None:
@@ -1371,7 +1447,10 @@ def _save_preview_cache_limit(value: object) -> int | None:
 
 
 @safe_cluster_mutation
-def _update_library_settings(data: dict):
+def _update_library_settings(data: dict, expected_library_id: str | None = None):
+    identity = get_person_suggestion_epoch()
+    if expected_library_id is not None and expected_library_id != identity:
+        raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Einstellungen neu.")
     threshold = get_cluster_distance_threshold()
     clustering_profile = get_clustering_profile()
     block_separator = get_filename_person_block_separator()
@@ -1436,6 +1515,7 @@ def _update_library_settings(data: dict):
         )
 
     return {
+        "library_id": identity,
         "cluster_distance_threshold": threshold,
         "cluster_distance_threshold_default": DEFAULT_CLUSTER_DISTANCE_THRESHOLD,
         "clustering_strictness": clustering_profile["strictness"],
@@ -1467,8 +1547,12 @@ def _update_library_settings(data: dict):
 
 @app.post("/api/settings/cluster-threshold/auto-tune")
 @safe_cluster_mutation
-def api_auto_tune_cluster_threshold():
+def api_auto_tune_cluster_threshold(
+    expected_library_id: Annotated[str | None, Header(alias="X-Library-ID")] = None,
+):
     """Calibrate and persist the threshold without starting reclustering."""
+    if expected_library_id is not None and expected_library_id != get_person_suggestion_epoch():
+        raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Einstellungen neu.")
     try:
         result = auto_tune_cluster_distance_threshold()
     except ValueError as exc:
@@ -1567,16 +1651,16 @@ class _ArchiveRepairUndo(BaseModel):
 
 @app.get("/api/database/archive-repair")
 def api_preview_archive_repair():
-    generation = _get_media_library_generation()
+    generation = library.get_generation()
     result = preview_archive_repair()
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     return result
 
 
 @app.post("/api/database/archive-repair/snapshots")
 @safe_cluster_mutation
 def api_register_archive_repair_snapshot(payload: bytes = Body(..., media_type="application/octet-stream")):
-    _get_media_library_generation()
+    library.get_generation()
     try:
         return register_archive_repair_snapshot(payload)
     except ValueError as exc:
@@ -1589,7 +1673,7 @@ def api_register_archive_repair_snapshot(payload: bytes = Body(..., media_type="
 
 
 def _finish_archive_repair(operation, argument):
-    _get_media_library_generation()
+    library.get_generation()
     try:
         result = operation(argument)
     except LookupError as exc:
@@ -1621,11 +1705,21 @@ def api_undo_archive_repair(selection: _ArchiveRepairUndo):
     return _finish_archive_repair(undo_archive_repair, selection.batch_id)
 
 
-def _initialize_restored_library() -> None:
+def _initialize_restored_library(*, from_backup: bool = True) -> int:
     init_db(recover=False, scan_sources=False)
+    rename_quarantined_count = 0
+    if from_backup:
+        quarantine_restored_rename_intents()
+        rename_quarantined_count = list_interrupted_image_renames()["quarantined_count"]
+    reset_assignment_review_cache()
+    import_queue.reload_from_library()
+    if from_backup:
+        import_sources.reset_restored_work()
+    background_activities.discard("import_source_scan")
     reset_import_resources()
     invalidate_image_query_cache()
     app_cache.clear()
+    return rename_quarantined_count
 
 
 @app.post("/api/database/import")
@@ -1635,7 +1729,6 @@ def api_import_database(
     preview_checksum: Annotated[str | None, Header(alias="X-Restore-SHA256")] = None,
 ):
     """Replace the active library, keeping its snapshot until recovery is verified."""
-    global _database_restore_in_progress, _media_library_generation
     ensure_database_is_idle()
     if not payload:
         raise HTTPException(status_code=400, detail="Es wurde keine Sicherungsdatei ausgewählt.")
@@ -1648,7 +1741,8 @@ def api_import_database(
     current = Path(DB_PATH)
     upload = backup = rollback_copy = None
     backup_ready = replaced = library_ready = False
-    restore_gate = drain_started = geo_stopped = suggestion_worker_stopped = False
+    restore_gate = drain_started = geo_stopped = suggestion_worker_stopped = review_worker_stopped = False
+    rename_quarantined_count = 0
 
     try:
         current.parent.mkdir(parents=True, exist_ok=True)
@@ -1656,9 +1750,9 @@ def api_import_database(
         upload.write_bytes(payload)
         validate_database_file(upload)
 
-        with _media_library_lock:
-            _database_restore_in_progress = restore_gate = True
-            _media_library_generation += 1
+        with library.state_lock:
+            library.restoring = restore_gate = True
+            library.generation += 1
             _pending_image_geometry.clear()
         if not shared_library_preview.begin_restore():
             raise HTTPException(
@@ -1673,6 +1767,7 @@ def api_import_database(
                 status_code=409, detail="Hintergrundarbeiten werden noch beendet. Bitte versuche es erneut."
             )
         suggestion_worker_stopped = person_suggestion_worker.stop()
+        review_worker_stopped = assignment_review_worker.stop()
         drain_started = True
         if not image_path_cleanup.stop():
             raise HTTPException(status_code=409, detail="Die Pfadprüfung läuft noch. Bitte versuche es erneut.")
@@ -1690,7 +1785,7 @@ def api_import_database(
         os.replace(upload, current)
         replaced = True
         remove_database_sidecars(current)
-        _initialize_restored_library()
+        rename_quarantined_count = _initialize_restored_library()
         if backup_ready:
             recovery_folder = current.parent / "restore-backups"
             recovery_folder.mkdir(exist_ok=True)
@@ -1715,7 +1810,7 @@ def api_import_database(
                 else:
                     current.unlink(missing_ok=True)
                 remove_database_sidecars(current)
-                _initialize_restored_library()
+                _initialize_restored_library(from_backup=False)
                 library_ready = True
             except Exception:
                 logger.exception("Database rollback failed; previous snapshot retained at %s", backup)
@@ -1731,9 +1826,9 @@ def api_import_database(
                 invalidate_person_suggestion_epoch()
                 background_activities.discard(PHOTO_METADATA_ACTIVITY)
             face_thumbnail_warmup_queue.invalidate_library()
-            with _media_library_lock:
-                _database_restore_in_progress = False
-                _media_library_generation += 1
+            with library.state_lock:
+                library.restoring = False
+                library.generation += 1
             shared_library_preview.library_changed(restoring=False)
             face_thumbnail_warmup_queue.wake()
         disposable_backup = backup if not (replaced and backup_ready and not library_ready) else None
@@ -1746,25 +1841,38 @@ def api_import_database(
         if not replaced or library_ready:
             if suggestion_worker_stopped:
                 person_suggestion_worker.start()
+            if review_worker_stopped:
+                assignment_review_worker.start()
             if drain_started:
                 image_path_cleanup.resume()
+                if library_ready and list_interrupted_image_renames()["pending_count"]:
+                    image_path_cleanup.schedule("database_restore", delay_seconds=0.0)
             if geo_stopped:
                 try:
                     geo_backfill.start()
                 except Exception:
                     logger.exception("Could not restart photo metadata indexing after database import")
             if restore_gate:
+                try:
+                    import_sources.recover_interrupted_scans()
+                except sqlite3.Error:
+                    logger.exception("Could not resume source checks after database import")
                 auto_cluster_queue.notify_ready()
         if library_ready:
+            _publish_imports(library_replaced=True)
             notify_clusters_changed("database_import")
             person_suggestion_worker.wake()
+            assignment_review_worker.wake()
             try:
                 if not schedule_version_clustering_upgrade():
                     run_startup_repairs("database_import")
             except Exception:
                 logger.exception("Could not schedule post-restore clustering")
 
-    return {"status": "imported"}
+    result = {"status": "imported"}
+    if rename_quarantined_count:
+        result["rename_quarantined_count"] = rename_quarantined_count
+    return result
 
 
 @app.post("/api/process-folder")
@@ -1824,9 +1932,11 @@ def api_create_import(request: Request, data: dict = Body(...)):
     return payload
 
 
-@safe_import_enqueue
+@safe_cluster_mutation
 def _enqueue_import(folder_path: str):
-    return import_queue.enqueue(folder_path)
+    path = normalized_source_path(folder_path)
+    import_sources.register(path)
+    return import_queue.enqueue(path)
 
 
 @app.get("/api/imports")
@@ -1836,10 +1946,10 @@ def api_imports(request: Request):
     Returns:
         Queue summary with active, queued, and recent terminal jobs.
     """
-    return serialize_import_snapshot(
-        import_queue.snapshot(),
-        get_display_platform(request),
-    )
+    generation = library.get_generation()
+    snapshot = import_queue.snapshot()
+    library.get_generation(generation)
+    return serialize_import_snapshot(snapshot, get_display_platform(request))
 
 
 @app.get("/api/shared-library")
@@ -1963,19 +2073,21 @@ async def api_events():
 @app.get("/api/library-identity")
 def api_library_identity(response: Response):
     """Return the current library epoch even when the latest event was coalesced."""
-    generation = _get_media_library_generation()
+    generation = library.get_generation()
     identity = get_person_suggestion_epoch()
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     response.headers["Cache-Control"] = "no-store"
     return {"library_id": identity}
 
 
 @app.delete("/api/imports/history")
+@guard_import_library_change
 def api_delete_import_history():
     return {"removed_count": import_queue.clear_history()}
 
 
 @app.post("/api/imports/{job_id}/pause")
+@guard_import_library_change
 def api_pause_import(job_id: str):
     result = import_queue.pause(job_id)
     if result is None:
@@ -1984,6 +2096,7 @@ def api_pause_import(job_id: str):
 
 
 @app.post("/api/imports/{job_id}/resume")
+@guard_import_library_change
 def api_resume_import(job_id: str):
     result = import_queue.resume(job_id)
     if result is None:
@@ -1991,15 +2104,29 @@ def api_resume_import(job_id: str):
     return result
 
 
+@app.post("/api/imports/{job_id}/retry", status_code=202)
+@safe_cluster_mutation
+def api_retry_import_issues(request: Request, job_id: str):
+    """Queue the recorded skipped paths from a finished import."""
+    try:
+        job = import_queue.retry_issues(job_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return serialize_import_snapshot({"jobs": [job]}, get_display_platform(request))["jobs"][0]
+
+
 @app.post("/api/imports/{job_id}/cancel")
+@guard_import_library_change
 def api_cancel_import(job_id: str):
     result = import_queue.cancel(job_id)
     if result is None:
         raise HTTPException(status_code=409, detail="Die Aufgabe kann nicht abgebrochen werden.")
+    import_sources.block_automatic_import(job_id)
     return result
 
 
 @app.delete("/api/imports/{job_id}/history")
+@guard_import_library_change
 def api_delete_import_history_entry(job_id: str):
     result = import_queue.delete_terminal(job_id)
     if result is None:
@@ -2008,6 +2135,7 @@ def api_delete_import_history_entry(job_id: str):
 
 
 @app.delete("/api/imports/{job_id}")
+@guard_import_library_change
 def api_cancel_or_remove_import(job_id: str):
     """Cancel a running import or remove another queue entry.
 
@@ -2023,6 +2151,8 @@ def api_cancel_or_remove_import(job_id: str):
     result = import_queue.cancel_or_remove(job_id)
     if result is None:
         raise HTTPException(status_code=404, detail="Die Aufgabe wurde nicht gefunden.")
+    if result.get("status") in {"cancelling", "cancelled"}:
+        import_sources.block_automatic_import(job_id)
     return result
 
 
@@ -2044,20 +2174,20 @@ def api_clusters_overview():
 
 
 def _assignment_snapshot(read):
-    generation = _get_media_library_generation()
+    generation = library.get_generation()
     library_id = get_person_suggestion_epoch()
     result = read()
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     return {**result, "assignment_library_id": library_id}
 
 
 @app.get("/api/person-suggestions")
 def api_person_suggestions(response: Response):
     """List conservative, reviewable matches for existing people."""
-    generation = _get_media_library_generation()
-    with _cluster_operation_lock:
+    generation = library.get_generation()
+    with library.write_lock:
         suggestions, pending, library_id = get_person_suggestion_snapshot()
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     response.headers[PERSON_SUGGESTIONS_PENDING_HEADER] = "1" if pending else "0"
     response.headers[ASSIGNMENT_LIBRARY_ID_HEADER] = library_id
     response.headers["Cache-Control"] = "no-store"
@@ -2078,18 +2208,20 @@ def api_accept_person_suggestions(data: dict = Body(...)):
             detail="Lade die Vorschläge neu und wähle die Gesichter erneut aus.",
         )
     try:
-        updated = accept_person_suggestion_assignments(assignments)
+        history_action = None
+        with shared_library_preview.local_face_history_allowed() as history_available:
+            if data.get("record_history") is True and history_available:
+                updated, history_action = accept_person_suggestion_assignments(assignments, record_history=True)
+            else:
+                updated = accept_person_suggestion_assignments(assignments)
     except StalePersonSuggestionError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail="Der Vorschlag hat sich geändert. Lade ihn neu und prüfe die Auswahl erneut.",
-        ) from exc
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     reset_import_resources()
     mark_cluster_assignments_dirty("accept_person_suggestions")
     notify_clusters_changed("accept_person_suggestions")
-    return {"status": "ok", "accepted_count": updated}
+    return {"status": "ok", "accepted_count": updated, "history_action": history_action}
 
 
 @app.post("/api/person-suggestions/{cluster_id}/dismiss")
@@ -2110,7 +2242,7 @@ def api_dismiss_person_suggestion(cluster_id: int, data: dict | None = Body(defa
 @app.get("/api/review-suggestions")
 def api_review_suggestions():
     """List conservative proposals learned from explicit review decisions."""
-    with _cluster_operation_lock:
+    with library.write_lock:
         library_id = get_person_suggestion_epoch()
         return [dict(item, library_id=library_id) for item in list_review_suggestions()]
 
@@ -2128,13 +2260,20 @@ def api_accept_review_suggestions(data: dict = Body(...)):
     ):
         raise HTTPException(status_code=409, detail="Lade die Vorschläge neu und prüfe die Gesichter erneut.")
     try:
-        updated = accept_review_suggestions(cluster_ids, expected_statuses, expected_face_ids)
+        history_action = None
+        with shared_library_preview.local_face_history_allowed() as history_available:
+            if data.get("record_history") is True and history_available:
+                updated, history_action = accept_review_suggestions(
+                    cluster_ids, expected_statuses, expected_face_ids, record_history=True,
+                )
+            else:
+                updated = accept_review_suggestions(cluster_ids, expected_statuses, expected_face_ids)
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     reset_import_resources()
     mark_cluster_assignments_dirty("accept_review_suggestions")
     notify_clusters_changed("accept_review_suggestions")
-    return {"status": "ok", "accepted_count": updated}
+    return {"status": "ok", "accepted_count": updated, "history_action": history_action}
 
 
 @app.post("/api/review-suggestions/{cluster_id}/dismiss")
@@ -2303,11 +2442,11 @@ _SHARED_FACE_HISTORY_BLOCK = "Rückgängig und Wiederholen sind bei schreibend a
 
 @app.get("/api/faces/action-history")
 def api_face_action_history():
-    generation = _get_media_library_generation()
+    generation = library.get_generation()
     library_id = get_person_suggestion_epoch()
     with shared_library_preview.local_face_history_allowed() as allowed:
         result = face_action_history(library_id, blocked_reason=None if allowed else _SHARED_FACE_HISTORY_BLOCK)
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     return result
 
 
@@ -2318,7 +2457,7 @@ class _FaceActionReplay(BaseModel):
 
 
 def _replay_face_action(selection: _FaceActionReplay, *, redo: bool):
-    _get_media_library_generation()
+    library.get_generation()
     if selection.library_id != get_person_suggestion_epoch():
         raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade den Änderungsverlauf neu.")
     with shared_library_preview.local_face_history_allowed() as allowed:
@@ -2347,6 +2486,23 @@ def api_redo_face_action(selection: _FaceActionReplay):
     return _replay_face_action(selection, redo=True)
 
 
+def _review_person_id(value: object) -> int:
+    if type(value) is not int or not 0 < value <= 2**63 - 1:
+        raise HTTPException(status_code=400, detail="Wähle eine gültige Person aus.")
+    return value
+
+
+def _expected_review_face_metadata(rows: list[dict]) -> dict[int, tuple[str, bool]]:
+    expected = {}
+    for row in rows:
+        origin = row.get("assignment_origin")
+        trusted = row.get("is_trusted")
+        if origin not in ("unknown", "manual", "confirmed", "automatic") or type(trusted) is not bool:
+            raise HTTPException(status_code=400, detail="Lade die Zuordnung und den Referenzstatus erneut.")
+        expected[row["id"]] = (origin, trusted)
+    return expected
+
+
 @app.post("/api/faces/batch")
 @safe_cluster_mutation
 def api_batch_update_faces(data: dict = Body(...)):
@@ -2354,32 +2510,63 @@ def api_batch_update_faces(data: dict = Body(...)):
     action = str(data.get("action") or "").strip()
     face_ids = data.get("face_ids") or data.get("faceIds") or []
     try:
+        library.get_generation()
+        expected_library_id = data.get("expected_library_id")
+        if expected_library_id is not None and expected_library_id != get_person_suggestion_epoch():
+            raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Gesichtsauswahl neu.")
+        expected_faces = _expected_face_assignments(data.get("expected_faces"))
+        review_person = None
+        review_metadata = None
+        if "review_source_person_id" in data or action == "move_to_unnamed":
+            review_person = _review_person_id(data.get("review_source_person_id"))
+            if not expected_library_id or not expected_faces or len(expected_faces) > 200:
+                raise HTTPException(status_code=400, detail="Lade und markiere die zu prüfenden Gesichter erneut.")
+            if action not in {"assign_person", "mark_unknown_person", "move_to_unnamed"}:
+                raise HTTPException(status_code=400, detail="Diese Aktion ist in der Zuordnungsprüfung nicht verfügbar.")
+            review_metadata = _expected_review_face_metadata(data["expected_faces"])
         if action == "remove_from_cluster":
             cluster_id = int(data.get("cluster_id") or data.get("clusterId"))
-            updated = remove_faces_from_cluster(cluster_id, face_ids)
+            updated = remove_faces_from_cluster(cluster_id, face_ids, expected_faces=expected_faces)
             response = {"status": "ok", "updated_count": updated}
         elif action == "create_cluster":
-            cluster_id = create_cluster_from_faces(face_ids)
+            cluster_id = create_cluster_from_faces(face_ids, expected_faces=expected_faces)
             response = {"status": "ok", "cluster_id": cluster_id}
+        elif action == "move_to_unnamed":
+            with shared_library_preview.local_face_history_allowed() as record_history:
+                updated_count, history_action = move_faces_to_unnamed(
+                    face_ids, review_person, expected_faces=expected_faces, reject_previous=True,
+                    record_history=record_history, expected_review_metadata=review_metadata,
+                )
+            response = {"status": "ok", "updated_count": updated_count, "history_action": history_action}
         elif action in {"assign_person", "mark_unknown_person", "mark_not_face"}:
-            _get_media_library_generation()
-            expected_library_id = data.get("expected_library_id")
-            if expected_library_id is not None and expected_library_id != get_person_suggestion_epoch():
-                raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Gesichtsauswahl neu.")
-            expected_faces = _expected_face_assignments(data.get("expected_faces"))
+            review_options = {
+                "expected_source_person_id": review_person, "reject_source": True,
+                "expected_review_metadata": review_metadata,
+            } if review_person else {}
             with shared_library_preview.local_face_history_allowed() as record_history:
                 if action == "assign_person":
                     person_name = data.get("person_name") or data.get("personName")
                     if not person_name or not str(person_name).strip():
                         raise HTTPException(status_code=400, detail="Gib einen Namen ein.")
+                    if review_person:
+                        if "expected_target_person_id" not in data:
+                            raise HTTPException(status_code=400, detail="Wähle die Zielperson erneut aus.")
+                        target = data["expected_target_person_id"]
+                        if target is not None:
+                            target = _review_person_id(target)
+                            if target == review_person:
+                                raise HTTPException(status_code=400, detail="Wähle eine andere Person aus.")
+                        review_options["expected_target_person_id"] = target
                     result = assign_faces_to_person(
                         face_ids, str(person_name), expected_faces=expected_faces, record_history=record_history,
+                        **review_options,
                     )
                     response_field = "cluster_id"
                 else:
                     status = "unknown_person" if action == "mark_unknown_person" else "not_face"
                     result = mark_faces_with_review_status(
                         face_ids, status, expected_faces=expected_faces, record_history=record_history,
+                        **review_options,
                     )
                     response_field = "updated_count"
             if record_history:
@@ -2388,11 +2575,11 @@ def api_batch_update_faces(data: dict = Body(...)):
             else:
                 response = {"status": "ok", response_field: result}
         elif action == "restore_to_manual_review":
-            updated = restore_faces_to_manual_review(face_ids)
+            updated = restore_faces_to_manual_review(face_ids, expected_faces=expected_faces)
             response = {"status": "ok", "updated_count": updated}
         else:
             raise HTTPException(status_code=400, detail="Diese Aktion ist nicht verfügbar.")
-    except StaleFaceAssignmentError as exc:
+    except (StaleFaceAssignmentError, StalePersonRenameTargetError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -2402,6 +2589,331 @@ def api_batch_update_faces(data: dict = Body(...)):
     mark_cluster_assignments_dirty(f"faces_batch:{action}")
     notify_clusters_changed(f"faces_batch:{action}")
     return response
+
+
+_ASSIGNMENT_REVIEW_PAGE = 24
+_AssignmentReviewId = Annotated[int, Field(gt=0, le=2**63 - 1)]
+_AssignmentReviewFingerprint = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+@app.get("/api/assignment-review/status")
+def api_assignment_review_status():
+    generation = library.get_generation()
+    status = assignment_review_status()
+    library.get_generation(generation)
+    return status
+
+
+class _AssignmentReviewScope(BaseModel):
+    library_id: str = Field(min_length=1, max_length=64)
+    person_id: _AssignmentReviewId | None = None
+    face_id: _AssignmentReviewId | None = None
+
+
+class _AssignmentReviewArchive(_AssignmentReviewScope):
+    tokens: list[_AssignmentReviewFingerprint] = Field(min_length=1, max_length=200)
+
+
+class _AssignmentReviewArchiveUndo(BaseModel):
+    library_id: str = Field(min_length=1, max_length=64)
+    batch_id: str = Field(min_length=1, max_length=64)
+
+
+class _AssignmentReviewDismiss(_AssignmentReviewScope):
+    case_id: _AssignmentReviewFingerprint
+    archive_token: _AssignmentReviewFingerprint | None = None
+
+
+class _WeakPairSplit(_AssignmentReviewScope):
+    case_id: _AssignmentReviewFingerprint
+    face_ids: list[_AssignmentReviewId] = Field(min_length=2, max_length=2)
+
+
+class _AssignmentReviewResolve(_AssignmentReviewScope):
+    case_id: _AssignmentReviewFingerprint
+    case_anchor_id: _AssignmentReviewId | None = None
+    kind: Literal["recurrence", "same_photo", "similar_name", "outlier", "profile_comparison", "weak_pair"]
+    action: Literal["confirm_references", "move_to_unnamed", "mark_unknown_person", "assign_person", "confirm_group"]
+    face_ids: list[_AssignmentReviewId] = Field(min_length=1, max_length=32)
+    expected_faces: list[dict] = Field(default_factory=list, max_length=32)
+    target_person_id: _AssignmentReviewId | None = None
+    target_person_name: str | None = Field(default=None, max_length=256)
+
+
+class _AssignmentReviewReferences(BaseModel):
+    library_id: str = Field(min_length=1, max_length=64)
+    person_id: _AssignmentReviewId
+    face_ids: list[_AssignmentReviewId] = Field(min_length=1, max_length=32)
+    expected_faces: list[dict] = Field(min_length=1, max_length=32)
+    trusted: bool = True
+
+
+def _require_assignment_review_library(library_id: str) -> None:
+    if library_id != get_person_suggestion_epoch():
+        raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Zuordnungsprüfung neu.")
+
+
+def _archive_assignment_review_item(candidate: dict) -> dict:
+    person_id = candidate["person_id"]
+    person_name = candidate["person_name"]
+    token = candidate.get("token")
+    item = {
+        "id": token or candidate["id"], "kind": "archive", "person_id": person_id, "person_name": person_name,
+        "reference_face_ids": [],
+        "faces": [{
+            "face_id": candidate["face_id"], "image_id": candidate["image_id"],
+            "person_id": person_id, "person_name": person_name, "cluster_id": candidate["cluster_id"],
+            "review_status": "active", "assignment_origin": candidate.get("assignment_origin", "unknown"),
+            "filename": candidate["photo_filename"], "is_trusted": candidate.get("is_trusted", False),
+        }],
+    }
+    if token:
+        item.update(archive_token=token, restore_status=candidate["restore_status"],
+                    source_name=candidate["source_name"], source_date=candidate["source_date"])
+    else:
+        item["reason_code"] = candidate["reason"]
+    return item
+
+
+def _assignment_review_page(person_id, face_id, offset, scan_after, include_weak_pairs, include_profile_comparisons,
+                            page_source, page_generation):
+    with closing(get_conn()) as conn:
+        conn.execute("BEGIN")
+        generation = assignment_review_page_generation(conn)
+        if page_generation is not None and page_generation != generation:
+            raise HTTPException(status_code=409, detail="Die Prüfung hat sich geändert. Lade die Hinweise ab Seite eins.")
+        can_use_cache = scan_after is None and face_id is None and not include_weak_pairs
+        hints, status = None, None
+        if page_source != "window" and can_use_cache:
+            hints, status = cached_assignment_review(
+                person_id=person_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE,
+                profile_comparisons=include_profile_comparisons, connection=conn,
+            )
+        if page_source == "cache" and hints is None:
+            raise HTTPException(status_code=409, detail="Die Prüfung hat sich geändert. Lade die Hinweise ab Seite eins.")
+        source = "cache" if hints is not None else "window"
+        if hints is None:
+            parameters = dict(offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE, scan_after=scan_after, connection=conn)
+            if include_weak_pairs:
+                hints = list_weak_pair_review(**parameters)
+            elif include_profile_comparisons:
+                hints = list_profile_comparisons(person_id=person_id, face_id=face_id, **parameters)
+            else:
+                hints = list_assignment_review(person_id=person_id, face_id=face_id, **parameters)
+                if status is None:
+                    status = assignment_review_status(connection=conn)
+        if include_weak_pairs or include_profile_comparisons:
+            status = None
+        return {**hints, "page_source": source, "page_generation": generation}, status
+
+
+@app.get("/api/assignment-review")
+def api_assignment_review(
+    person_id: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
+    face_id: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
+    offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+    archive_offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+    scan_after: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
+    include_weak_pairs: bool = False,
+    include_profile_comparisons: bool = False,
+    page_source: Literal["window", "cache"] | None = None,
+    page_generation: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
+):
+    generation = library.get_generation()
+    library_id = get_person_suggestion_epoch()
+    if include_weak_pairs and (person_id is not None or face_id is not None):
+        raise HTTPException(status_code=422, detail="Zweiergruppen können in der allgemeinen Prüfung geöffnet werden.")
+    if include_weak_pairs and include_profile_comparisons:
+        raise HTTPException(status_code=422, detail="Wähle nur eine Vergleichsansicht aus.")
+    face = get_assignment_review_face(face_id) if face_id is not None else None
+    if face is not None and person_id is not None and face["person_id"] != person_id:
+        library.get_generation(generation)
+        raise HTTPException(status_code=404, detail="Das Gesicht hat keine aktuelle Personenzuordnung.")
+    if face is not None:
+        person_id = face["person_id"]
+    person = get_person_directory_entry(person_id) if person_id is not None else None
+    if person_id is not None and person is None:
+        library.get_generation(generation)
+        raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.")
+    hints, review_status = _assignment_review_page(
+        person_id, face_id, offset, scan_after, include_weak_pairs, include_profile_comparisons, page_source, page_generation,
+    )
+    backups = {
+        "candidates": [], "conflicts": [], "review_count": 0, "has_more": False,
+        "checked_backups": 0, "skipped_conflicts": 0, "dismissed_count": 0, "latest_batch": None,
+    } if include_weak_pairs or include_profile_comparisons else preview_archive_repair(
+        person_id=person_id, face_id=face_id, offset=archive_offset, limit=_ASSIGNMENT_REVIEW_PAGE, include_conflicts=True,
+    )
+    with shared_library_preview.local_face_history_allowed() as history_available:
+        result = {
+            **hints, "library_id": library_id, "face": face,
+            "person": {"id": person["id"], "name": person["name"]} if person else None,
+            "history_available": history_available,
+            "history_blocked_reason": None if history_available else _SHARED_FACE_HISTORY_BLOCK,
+            "archive": {
+                "items": [_archive_assignment_review_item(item) for item in backups["candidates"] + backups["conflicts"]],
+                "total": backups["review_count"], "has_more": backups["has_more"],
+                "checked_backups": backups["checked_backups"], "skipped_conflicts": backups["skipped_conflicts"],
+                "dismissed_count": backups["dismissed_count"], "latest_batch": backups["latest_batch"],
+                "diagnostics": {
+                    "available_backups": backups.get("available_backups", 0),
+                    "skipped_backups": backups.get("skipped_backups", 0),
+                    "scan_limited": backups.get("scan_limited", False),
+                    "backup_sources": backups.get("backup_sources", []),
+                },
+            },
+        }
+        if review_status is not None:
+            result["background_status"] = review_status
+    library.get_generation(generation)
+    return result
+
+
+@app.get("/api/assignment-review/references/{person_id}")
+def api_assignment_review_references(
+    person_id: Annotated[int, ApiPath(gt=0, le=2**63 - 1)],
+    offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+):
+    generation = library.get_generation()
+    result = list_assignment_review_references(person_id=person_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE)
+    library.get_generation(generation)
+    return result
+
+
+@app.post("/api/assignment-review/references")
+@safe_cluster_mutation
+def api_confirm_assignment_review_references(selection: _AssignmentReviewReferences):
+    _require_assignment_review_library(selection.library_id)
+    expected = _expected_face_assignments(selection.expected_faces)
+    review_metadata = _expected_review_face_metadata(selection.expected_faces)
+    try:
+        with shared_library_preview.local_face_history_allowed() as record_history:
+            count, history_action = set_trusted_assignment_examples(
+                selection.face_ids, selection.person_id, trusted=selection.trusted, expected_faces=expected,
+                record_history=record_history, expected_review_metadata=review_metadata,
+            )
+    except (LookupError, StaleFaceAssignmentError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    person_suggestion_worker.wake()
+    assignment_review_worker.wake()
+    notify_clusters_changed("assignment_review_references")
+    return {"updated_count": count, "history_action": history_action}
+
+
+@app.post("/api/assignment-review/dismiss")
+@safe_cluster_mutation
+def api_dismiss_assignment_review(selection: _AssignmentReviewDismiss):
+    _require_assignment_review_library(selection.library_id)
+    if selection.archive_token:
+        try:
+            return dismiss_archive_repair([selection.archive_token], person_id=selection.person_id, face_id=selection.face_id)
+        except (LookupError, ValueError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+    dismiss_evidence(selection.case_id)
+    event_hub.publish("assignment-review", {})
+    return {"count": 1}
+
+
+@app.post("/api/assignment-review/archive/apply")
+@safe_cluster_mutation
+def api_apply_assignment_review_archive(selection: _AssignmentReviewArchive):
+    _require_assignment_review_library(selection.library_id)
+    with shared_library_preview.local_face_history_allowed() as history_available:
+        if not history_available:
+            raise HTTPException(status_code=409, detail=_SHARED_FACE_HISTORY_BLOCK)
+        operation = partial(apply_archive_repair, person_id=selection.person_id, face_id=selection.face_id)
+        return _finish_archive_repair(operation, selection.tokens)
+
+
+@app.post("/api/assignment-review/weak-pair/split")
+@safe_cluster_mutation
+def api_split_weak_pair(selection: _WeakPairSplit):
+    _require_assignment_review_library(selection.library_id)
+    with shared_library_preview.local_face_history_allowed() as history_available:
+        if not history_available:
+            raise HTTPException(status_code=409, detail=_SHARED_FACE_HISTORY_BLOCK)
+        try:
+            count, history_action = split_weak_pair(selection.case_id, selection.face_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+    reset_import_resources()
+    person_suggestion_worker.wake()
+    assignment_review_worker.wake()
+    notify_clusters_changed("split_weak_pair")
+    return {"updated_count": count, "history_action": history_action}
+
+
+@app.post("/api/assignment-review/resolve")
+@safe_cluster_mutation
+def api_resolve_assignment_review(selection: _AssignmentReviewResolve):
+    _require_assignment_review_library(selection.library_id)
+    action = selection.action
+    face_ids = selection.face_ids
+    try:
+        with shared_library_preview.local_face_history_allowed() as history_available:
+            if not history_available:
+                raise HTTPException(status_code=409, detail=_SHARED_FACE_HISTORY_BLOCK)
+            if action == "confirm_group":
+                if selection.kind != "weak_pair" or selection.person_id is not None or selection.face_id is not None:
+                    raise HTTPException(status_code=422, detail="Wähle eine unbenannte Zweiergruppe.")
+                count, history = confirm_weak_pair(selection.case_id, face_ids)
+            else:
+                if selection.kind == "weak_pair" or selection.person_id is None:
+                    raise HTTPException(status_code=422, detail="Wähle Gesichter in einem benannten Profil.")
+                count, history = _resolve_named_review(selection)
+    except (LookupError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    if action in ("move_to_unnamed", "mark_unknown_person", "assign_person"):
+        reset_import_resources()
+        mark_cluster_assignments_dirty("resolve_assignment_review")
+    else:
+        person_suggestion_worker.wake()
+        assignment_review_worker.wake()
+    notify_clusters_changed("resolve_assignment_review")
+    return {"updated_count": count, "history_action": history}
+
+
+def _resolve_named_review(selection):
+    face_ids, person_id = selection.face_ids, selection.person_id
+    expected_faces = _expected_face_assignments(selection.expected_faces)
+    if expected_faces is None or set(expected_faces) != set(face_ids):
+        raise HTTPException(status_code=422, detail="Lade die ausgewählten Gesichter erneut.")
+    validate = partial(
+        require_named_review_selection, case_id=selection.case_id, kind=selection.kind, person_id=person_id,
+        face_id=selection.face_id, case_anchor_id=selection.case_anchor_id, face_ids=face_ids, action=selection.action,
+        expected_faces=expected_faces, target_person_id=selection.target_person_id,
+    )
+    options = dict(record_history=True,
+                   expected_review_metadata=_expected_review_face_metadata(selection.expected_faces), validate=validate)
+    if selection.action == "confirm_references":
+        return set_trusted_assignment_examples(face_ids, person_id, **options)
+    if selection.action == "move_to_unnamed":
+        return move_faces_to_unnamed(face_ids, person_id, reject_previous=True, **options)
+    if selection.action == "mark_unknown_person":
+        return mark_faces_with_review_status(
+            face_ids, "unknown_person", expected_source_person_id=person_id, reject_source=True, **options,
+        )
+    target = selection.target_person_name
+    if not target or not target.strip() or selection.target_person_id == person_id:
+        raise HTTPException(status_code=422, detail="Wähle eine andere Person als Ziel.")
+    result = assign_faces_to_person(
+        face_ids, target, expected_source_person_id=person_id, reject_source=True,
+        expected_target_person_id=selection.target_person_id, **options,
+    )
+    return len(face_ids), result[1]
+
+
+@app.post("/api/assignment-review/archive/undo")
+@safe_cluster_mutation
+def api_undo_assignment_review_archive(selection: _AssignmentReviewArchiveUndo):
+    _require_assignment_review_library(selection.library_id)
+    with shared_library_preview.local_face_history_allowed() as history_available:
+        if not history_available:
+            raise HTTPException(status_code=409, detail=_SHARED_FACE_HISTORY_BLOCK)
+        return _finish_archive_repair(undo_archive_repair, selection.batch_id)
 
 
 # -----------------------------
@@ -2425,18 +2937,18 @@ def api_person_directory(
     limit: Annotated[int, Query(ge=1, le=MAX_PERSON_DIRECTORY_PAGE_SIZE)] = 24,
     offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
 ):
-    generation = _get_media_library_generation()
+    generation = library.get_generation()
     result = list_person_directory(search, limit, offset)
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     return result
 
 
 @app.get("/api/person-directory/{person_id}")
 def api_person_profile(person_id: Annotated[int, ApiPath(ge=1, le=2**63 - 1)]):
-    generation = _get_media_library_generation()
+    generation = library.get_generation()
     library_id = get_person_suggestion_epoch()
     profile = get_person_directory_entry(person_id)
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     if profile is None:
         raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.")
     return {**profile, "assignment_library_id": library_id}
@@ -2449,13 +2961,13 @@ def api_person_photos(
     limit: Annotated[int, Query(ge=1, le=MAX_PERSON_DIRECTORY_PAGE_SIZE)] = 24,
     offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
 ):
-    generation = _get_media_library_generation()
+    generation = library.get_generation()
     if get_person_directory_entry(person_id) is None:
-        _get_media_library_generation(generation)
+        library.get_generation(generation)
         raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.")
     rows, total = list_images_page(limit=limit, offset=offset, person_id=person_id)
     items = _group_image_rows(rows, get_display_platform(request))
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     return {
         "items": items, "total": total, "offset": offset, "limit": limit,
         "has_more": offset + len(items) < total, "available_persons": [],
@@ -2490,6 +3002,10 @@ def api_rename_person(person_id: int, data: dict = Body(...)):
         if target_id is not None and (type(target_id) is not int or not 0 < target_id <= 2**63 - 1):
             raise HTTPException(status_code=400, detail="Wähle eine gültige Zielperson aus.")
         options["expected_target_person_id"] = target_id
+    if "expected_source_name" in data:
+        if not isinstance(data["expected_source_name"], str) or not data["expected_source_name"].strip():
+            raise HTTPException(status_code=400, detail="Lade die Person erneut.")
+        options["expected_source_name"] = data["expected_source_name"]
     try:
         next_person_id = rename_person(person_id, str(name), **options)
     except StalePersonRenameTargetError as exc:
@@ -2559,7 +3075,7 @@ def _source_worker() -> None:
             future.set_exception(exc)
 
 
-async def _run_source_work(operation):
+async def _run_source_work(operation, *, discard=None):
     global _source_workers_started
     with _source_work_lock:
         if not _source_workers_started:
@@ -2586,6 +3102,11 @@ async def _run_source_work(operation):
         # retain their worker; queued requests are skipped when dequeued.
         future.cancel()
         pending.add_done_callback(lambda result: None if result.cancelled() else result.exception())
+        if discard is not None:
+            def discard_abandoned(result):
+                if not result.cancelled() and result.exception() is None:
+                    discard(result.result())
+            future.add_done_callback(discard_abandoned)
         if isinstance(exc, asyncio.CancelledError):
             raise
         raise HTTPException(
@@ -2595,37 +3116,100 @@ async def _run_source_work(operation):
         ) from exc
 
 
-def _get_media_library_generation(expected: int | None = None) -> int:
-    with _media_library_lock:
-        if _database_restore_in_progress or (
-            expected is not None and expected != _media_library_generation
-        ):
-            raise HTTPException(
-                status_code=409,
-                detail="Die Bibliothek wird gewechselt. Bitte versuche es erneut.",
-            )
-        return _media_library_generation
+def _original_photo_range(value: str, size: int) -> tuple[int, int] | None:
+    # A single range covers progressive image reads and resumed downloads.
+    # For multiple ranges, the HTTP server can send the complete resource.
+    if "," in value:
+        return None
+    match = re.fullmatch(r"bytes\s*=\s*([0-9]*)\s*-\s*([0-9]*)", value.strip())
+    if match is None or not any(match.groups()):
+        raise HTTPException(status_code=400, detail="Der angeforderte Dateibereich ist ungültig.")
+    first, last = match.groups()
+    try:
+        start = int(first) if first else max(0, size - int(last))
+        stop = min(size, int(last) + 1) if first and last else size
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Der angeforderte Dateibereich ist ungültig.") from exc
+    if start >= size:
+        raise HTTPException(
+            status_code=416,
+            detail="Der angeforderte Dateibereich liegt außerhalb des Fotos.",
+            headers={"Content-Range": f"bytes */{size}"},
+        )
+    if stop <= start:
+        raise HTTPException(status_code=400, detail="Der angeforderte Dateibereich ist ungültig.")
+    return start, stop
+
+
+class _OriginalPhotoResponse(StreamingResponse):
+    def __init__(self, path, source, info, request):
+        self._source = source
+        self._identity = file_identity(info)
+        headers = dict(FileResponse(path, stat_result=info).headers)
+        headers["cache-control"] = "private, no-store"
+        headers["accept-ranges"] = "bytes"
+        start, stop = 0, info.st_size
+        status_code = 200
+        if request is not None and (range_header := request.headers.get("range")):
+            if_range = request.headers.get("if-range")
+            if if_range is None or if_range in (headers["etag"], headers["last-modified"]):
+                requested = _original_photo_range(range_header, info.st_size)
+                if requested is not None:
+                    start, stop = requested
+                    status_code = 206
+                    headers["content-range"] = f"bytes {start}-{stop - 1}/{info.st_size}"
+                    headers["content-length"] = str(stop - start)
+        super().__init__(
+            self._chunks(start, stop), status_code=status_code, headers=headers,
+        )
+
+    def _chunks(self, start: int, stop: int):
+        if start:
+            self._source.seek(start)
+        while start < stop:
+            chunk = self._source.read(min(256 * 1024, stop - start))
+            if not chunk or not self._unchanged():
+                raise OSError("Die Originaldatei wurde während der Übertragung geändert.")
+            start += len(chunk)
+            yield chunk
+
+    def _unchanged(self) -> bool:
+        return file_identity(os.fstat(self._source.fileno())) == self._identity
+
+    async def __call__(self, scope, receive, send):
+        try:
+            if await run_in_threadpool(self._unchanged):
+                await super().__call__(scope, receive, send)
+            else:
+                await JSONResponse(
+                    {"detail": "Die Originaldatei wurde während der Prüfung geändert."}, status_code=409,
+                )(scope, receive, send)
+        finally:
+            self._source.close()
+
+
+def _close_open_photo(available):
+    if available is not None:
+        available[1].close()
 
 
 @app.get("/api/images/{image_id}/file")
-async def get_image(image_id: int):
-    """Serve an image from an available filesystem location.
-
-    Args:
-        image_id: Canonical image identifier.
-
-    Returns:
-        Streaming file response.
-
-    Raises:
-        HTTPException: If no image location exists.
-    """
-    generation = _get_media_library_generation()
-    path = await _run_source_work(partial(get_available_image_path, image_id))
-    _get_media_library_generation(generation)
-    if not path:
-        raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
-    return FileResponse(filesystem_path(path))
+async def get_image(image_id: int, request: Request = None):
+    """Stream the same open file that was verified against the library."""
+    generation = library.get_generation()
+    try:
+        available = await _run_source_work(partial(open_available_image_file, image_id), discard=_close_open_photo)
+    except RegisteredPhotoChanged as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if available is None:
+        library.get_generation(generation)
+        raise HTTPException(status_code=404, detail="Das Originalfoto ist nicht erreichbar.")
+    try:
+        library.get_generation(generation)
+        return _OriginalPhotoResponse(*available, request)
+    except BaseException:
+        _close_open_photo(available)
+        raise
 
 
 def _thumbnail_response(thumbnail_path: str | Path, request: Request) -> Response:
@@ -2684,9 +3268,9 @@ def _schedule_image_geometry_retry() -> None:
 
 def _retry_image_geometry() -> None:
     global _image_geometry_timer
-    with _media_library_lock:
+    with library.state_lock:
         _image_geometry_timer = None
-        if _database_restore_in_progress:
+        if library.restoring:
             return
         for key in list(_pending_image_geometry)[:_IMAGE_GEOMETRY_RETRY_BATCH]:
             if not _try_save_image_geometry(key, _pending_image_geometry[key]):
@@ -2700,8 +3284,8 @@ def _remember_image_geometry(
     image_id: int, content_hash: str, geometry: tuple[int, int, int], generation: int,
 ) -> None:
     key = (image_id, content_hash)
-    with _media_library_lock:
-        if _database_restore_in_progress or generation != _media_library_generation:
+    with library.state_lock:
+        if library.restoring or generation != library.generation:
             return
         if not _pending_image_geometry and _try_save_image_geometry(key, geometry):
             return
@@ -2715,15 +3299,15 @@ def _render_registered_preview(
     preview_id: int, image_id: int, content_hash: str | None,
     bbox: tuple[int, int, int, int] | None, generation: int, needs_geometry: bool,
 ) -> Path:
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     if content_hash:
         cached = _cached_registered_preview(preview_id, content_hash, bbox)
         if cached is not None:
             return cached
-    locations = list_image_locations([image_id]).get(image_id, ())
+    locations = list_image_locations([image_id], include_source_hash=True).get(image_id, ())
     failed = False
     for location in locations:
-        _get_media_library_generation(generation)
+        library.get_generation(generation)
         source = location["path"]
         try:
             if not content_hash:
@@ -2732,7 +3316,7 @@ def _render_registered_preview(
                     ensure_face_thumbnail(preview_id, source, bbox)
                     if bbox is not None else Path(ensure_image_thumbnail(preview_id, source))
                 )
-            image, geometry = decode_verified_preview(source, content_hash)
+            image, geometry = decode_verified_preview(source, location.get("source_hash", content_hash))
         except FileNotFoundError:
             continue
         except (OSError, ValueError, Image.DecompressionBombError):
@@ -2740,7 +3324,7 @@ def _render_registered_preview(
             continue
 
         with image:
-            _get_media_library_generation(generation)
+            library.get_generation(generation)
             try:
                 thumbnail = (
                     write_face_thumbnail(preview_id, content_hash, bbox, image, geometry[0])
@@ -2760,11 +3344,11 @@ def _render_registered_preview(
 
 
 async def _serve_thumbnail(preview_id: int, request: Request, *, face: bool = False) -> Response:
-    generation = _get_media_library_generation()
+    generation = library.get_generation()
     image_id, content_hash, bbox, thumbnail, needs_geometry = await run_in_threadpool(
         _registered_preview, preview_id, face,
     )
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     if thumbnail is not None:
         try:
             response = await run_in_threadpool(_thumbnail_response, thumbnail, request)
@@ -2772,12 +3356,12 @@ async def _serve_thumbnail(preview_id: int, request: Request, *, face: bool = Fa
             # It may have been evicted between the cached lookup and read.
             pass
         else:
-            _get_media_library_generation(generation)
+            library.get_generation(generation)
             return response
     thumbnail = await _run_source_work(
         partial(_render_registered_preview, preview_id, image_id, content_hash, bbox, generation, needs_geometry),
     )
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     try:
         response = await run_in_threadpool(_thumbnail_response, thumbnail, request)
     except OSError as exc:
@@ -2787,7 +3371,7 @@ async def _serve_thumbnail(preview_id: int, request: Request, *, face: bool = Fa
             headers={"Retry-After": "2"},
         ) from exc
     else:
-        _get_media_library_generation(generation)
+        library.get_generation(generation)
         return response
 
 
@@ -2811,7 +3395,11 @@ def remove_image(image_id: int):
     Raises:
         HTTPException: If the image does not exist.
     """
-    if not delete_image(image_id):
+    try:
+        deleted = delete_image(image_id)
+    except PendingImageRenameError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not deleted:
         raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
     reset_import_resources()
     mark_cluster_assignments_dirty("delete_image")
@@ -2836,11 +3424,14 @@ def open_image_location(image_id: int, data: dict = Body(default=None)):
     preferred_path = data.get("image_path") if data else None
     if preferred_path:
         preferred_path = normalize_import_folder_path(preferred_path)
-    path = get_available_image_path(
-        image_id,
-        preferred_path,
-        require_preferred=bool(preferred_path),
-    )
+    try:
+        path = get_available_image_path(
+            image_id,
+            preferred_path,
+            require_preferred=bool(preferred_path),
+        )
+    except RegisteredPhotoChanged as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not path:
         raise HTTPException(
             status_code=404,
@@ -2879,10 +3470,10 @@ def api_get_image_path_cleanup():
 
 
 @app.post("/api/maintenance/image-paths")
-def api_start_image_path_cleanup():
+def api_start_image_path_cleanup(remove_missing: bool = True):
     """Queue a low-priority validation of every stored image location."""
-    with _cluster_operation_lock:
-        return image_path_cleanup.start("manual")
+    with library.write_lock:
+        return image_path_cleanup.start("manual" if remove_missing else "manual_check")
 
 
 def _stored_image_geometry(row) -> tuple[int, int, int] | None:
@@ -2979,23 +3570,23 @@ def _image_detail_rows(image_id: int, *, include_archived: bool = False):
 
 def api_image_detail(request: Request, image_id: int):
     """Return one image with its active faces without consulting the original."""
-    generation = _get_media_library_generation()
+    generation = library.get_generation()
     image = _group_image_rows(_image_detail_rows(image_id), get_display_platform(request))[0]
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     return image
 
 
 def _resolve_image_geometry(image_id: int, content_hash: str | None, generation: int):
-    _get_media_library_generation(generation)
-    for location in list_image_locations([image_id]).get(image_id, ()):
-        _get_media_library_generation(generation)
+    library.get_generation(generation)
+    for location in list_image_locations([image_id], include_source_hash=True).get(image_id, ()):
+        library.get_generation(generation)
         path = location["path"]
         try:
             if not content_hash:
                 # With no hash, use the same source and version checks as the
                 # thumbnail. Keep the result ephemeral for this response.
                 return read_legacy_preview_geometry(image_id, path), path
-            geometry = read_verified_preview_geometry(path, content_hash)
+            geometry = read_verified_preview_geometry(path, location.get("source_hash", content_hash))
         except (OSError, ValueError, Image.DecompressionBombError):
             continue
         _remember_image_geometry(image_id, content_hash, geometry, generation)
@@ -3008,13 +3599,13 @@ async def get_image_detail(request: Request, image_id: int, resolve_geometry: bo
     if not resolve_geometry:
         return await run_in_threadpool(api_image_detail, request, image_id)
 
-    generation = _get_media_library_generation()
+    generation = library.get_generation()
     load_rows = partial(_image_detail_rows, image_id, include_archived=True)
     rows = await run_in_threadpool(load_rows)
     geometry = _stored_image_geometry(rows[0])
     content_hash = rows[0]["content_hash"]
     if geometry is None:
-        with _media_library_lock:
+        with library.state_lock:
             geometry = _pending_image_geometry.get((image_id, content_hash))
     if geometry is None and any(row["face_id"] is not None for row in rows):
         geometry, path = await _run_source_work(
@@ -3031,7 +3622,7 @@ async def get_image_detail(request: Request, image_id: int, resolve_geometry: bo
     images = await run_in_threadpool(
         partial(_group_image_rows, rows, get_display_platform(request), geometry_override=geometry),
     )
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     return images[0]
 
 
@@ -3041,7 +3632,7 @@ def _registered_face_preview(image_id: int, source) -> FacePreview | None:
         return None
     geometry = _stored_image_geometry(source)
     if geometry is None:
-        with _media_library_lock:
+        with library.state_lock:
             geometry = _pending_image_geometry.get((image_id, content_hash))
     if geometry is None:
         return None
@@ -3063,19 +3654,22 @@ def _registered_face_preview(image_id: int, source) -> FacePreview | None:
     return FacePreview(body, geometry, content_hash)
 
 
-async def _face_preview_paths(image_id: int) -> list[str]:
-    locations = await run_in_threadpool(list_image_locations, [image_id])
-    return [location["path"] for location in locations.get(image_id, ())]
+async def _face_preview_paths(image_id: int, *, include_source_hash: bool = False):
+    locations = await run_in_threadpool(list_image_locations, [image_id], include_source_hash=include_source_hash)
+    return [
+        (location["path"], location["source_hash"]) if "source_hash" in location else location["path"]
+        for location in locations.get(image_id, ())
+    ]
 
 
 @app.get("/api/images/{image_id}/manual-face-preview")
 async def api_manual_face_preview(image_id: int):
-    generation = _get_media_library_generation()
+    generation = library.get_generation()
     source = await run_in_threadpool(get_image_preview_source, image_id)
     if source is None:
         raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
     content_hash = source["content_hash"]
-    paths = await _face_preview_paths(image_id)
+    paths = await _face_preview_paths(image_id, include_source_hash=True)
 
     try:
         preview = await _run_source_work(partial(render_face_preview, paths, content_hash))
@@ -3094,7 +3688,7 @@ async def api_manual_face_preview(image_id: int):
         raise HTTPException(status_code=422, detail="Für dieses Foto ist keine passende Vorschau verfügbar. Prüfe das verknüpfte Original.")
 
     current = await run_in_threadpool(get_image_preview_source, image_id)
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     if current is None or current["content_hash"] != content_hash:
         raise HTTPException(status_code=409, detail="Das Bild wurde geändert. Bitte lade es erneut.")
     registered_geometry = _stored_image_geometry(current)
@@ -3131,7 +3725,7 @@ def _raw_manual_face_box(geometry, normalized_box):
 
 @safe_cluster_mutation
 def _commit_manual_face(image_id, content_hash, geometry, box, person_name, generation, source_path):
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     try:
         face_id, cluster_id = create_manual_face(
             image_id, content_hash, geometry, box, person_name, source_path=source_path,
@@ -3166,7 +3760,7 @@ async def api_create_manual_face(image_id: int, data: dict = Body(...)):
     ):
         raise HTTPException(status_code=422, detail="Gib einen gültigen Personennamen mit höchstens 255 Zeichen ein.")
 
-    generation = _get_media_library_generation()
+    generation = library.get_generation()
     source = await run_in_threadpool(get_image_preview_source, image_id)
     if source is None:
         raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
@@ -3193,11 +3787,11 @@ async def api_create_manual_face(image_id: int, data: dict = Body(...)):
 async def api_face_box_suggestions(
     image_id: int, preview_token: Annotated[str | None, Header(alias=PREVIEW_PROOF_HEADER)] = None,
 ):
-    generation = _get_media_library_generation()
+    generation = library.get_generation()
     source = await run_in_threadpool(get_image_preview_source, image_id)
     if source is None:
         raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
-    paths = await _face_preview_paths(image_id)
+    paths = await _face_preview_paths(image_id, include_source_hash=True)
     content_hash = source["content_hash"]
     source_hash = content_hash
     if preview_token is not None:
@@ -3219,7 +3813,7 @@ async def api_face_box_suggestions(
         current_paths = await _face_preview_paths(image_id)
     else:
         current_paths = paths
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     if current_source is None or current_source["content_hash"] != content_hash or boxes != current_boxes or paths != current_paths:
         raise HTTPException(status_code=409, detail="Das Bild oder seine Markierungen wurden geändert. Bitte lade es erneut.")
     return {"items": items}
@@ -3228,7 +3822,7 @@ async def api_face_box_suggestions(
 @app.get("/api/faces/{face_id}/image")
 def api_face_image(request: Request, face_id: int, proposal_token: str | None = None):
     """Resolve a face used in a proposal to its original photo context."""
-    with _cluster_operation_lock:
+    with library.write_lock:
         if proposal_token is not None and not is_person_suggestion_epoch_current(proposal_token):
             raise HTTPException(status_code=409, detail="Die Bibliothek hat sich geändert. Lade den Vorschlag neu.")
         conn = get_conn()
@@ -3244,413 +3838,9 @@ def api_face_image(request: Request, face_id: int, proposal_token: str | None = 
         return image
 
 
-def _validated_photo_selection(selection: GeoPhotoSelection) -> GeoPhotoSelection:
-    try:
-        validate_photo_selection(selection)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return selection
-
-
-class _GeoBoundsBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    west: float
-    east: float
-    south: float
-    north: float
-
-
-class _GeoSelectionBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    bounds: _GeoBoundsBody | None = None
-    from_date: date | None = None
-    to_date: date | None = None
-    image_ids: list[Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]] | None = None
-    album_id: str | None = None
-
-    def to_selection(self) -> GeoPhotoSelection:
-        return _validated_photo_selection(GeoPhotoSelection(
-            bounds=GeoBounds(**self.bounds.model_dump()) if self.bounds else None,
-            from_date=self.from_date,
-            to_date=self.to_date,
-            image_ids=tuple(dict.fromkeys(self.image_ids)) if self.image_ids is not None else None,
-            album_id=self.album_id,
-        ))
-
-
-class _AlbumJourneyBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    from_date: date | None = None
-    to_date: date | None = None
-    detail: JourneyDetail = "trip"
-    title: Annotated[str, Field(max_length=albums.MAX_ALBUM_NAME)] | None = None
-    arrival_included: bool | None = None
-    departure_included: bool | None = None
-
-    def metadata(self) -> dict:
-        _validated_photo_selection(GeoPhotoSelection(from_date=self.from_date, to_date=self.to_date))
-        result = self.model_dump(mode="json", exclude_none=True)
-        if self.title:
-            result["title"] = self.title.strip()
-        return result
-
-
-class _AlbumDraftOptions(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-
-class _AlbumDraftDimensions(_AlbumDraftOptions):
-    width: Annotated[int, Field(ge=0, le=99_999)]
-    height: Annotated[int, Field(ge=0, le=99_999)]
-
-
-_AlbumColor = Annotated[str, Field(max_length=7, pattern=r"^(?:#?[0-9a-fA-F]{3}|#?[0-9a-fA-F]{6})?$")]
-
-
-class _AlbumDraftColors(_AlbumDraftOptions):
-    paper: _AlbumColor | None = None
-    accent: _AlbumColor | None = None
-    land: _AlbumColor | None = None
-    water: _AlbumColor | None = None
-
-
-class _AlbumDraftFormatting(_AlbumDraftOptions):
-    typeface: Literal["serif", "sans"] | None = None
-    alignment: Literal["left", "center"] | None = None
-    titleScale: Annotated[int, Field(ge=75, le=130)] | None = None
-    margins: Literal["narrow", "normal", "wide"] | None = None
-    listColumns: Literal[1, 2] | None = None
-
-
-class _AlbumDraftFraming(_AlbumDraftOptions):
-    zoom: Annotated[int, Field(ge=50, le=400)]
-    horizontal: Annotated[int, Field(ge=-200, le=200)]
-    vertical: Annotated[int, Field(ge=-200, le=200)]
-
-
-class _AlbumDraftViewport(_AlbumDraftOptions):
-    west: Annotated[float, Field(ge=-180, le=180)]
-    east: Annotated[float, Field(ge=-180, le=180)]
-    south: Annotated[float, Field(ge=-90, le=90)]
-    north: Annotated[float, Field(ge=-90, le=90)]
-
-
-class _AlbumLayoutDraftBody(_AlbumDraftOptions):
-    version: Literal[1]
-    title: Annotated[str, Field(max_length=72)] | None = None
-    subtitle: Annotated[str, Field(max_length=100)] | None = None
-    format: Literal["a4", "portrait", "square", "square-210", "square-300", "custom"] | None = None
-    dimensions: _AlbumDraftDimensions | None = None
-    dpi: Literal[150, 240, 300, 400] | None = None
-    palette: Literal["sand", "coast"] | None = None
-    accent: Literal["automatic", "rust", "ocean", "pine", "plum"] | None = None
-    colors: _AlbumDraftColors | None = None
-    formatting: _AlbumDraftFormatting | None = None
-    contextPercent: Annotated[int, Field(ge=0, le=100)] | None = None
-    markerScale: Annotated[int, Field(ge=70, le=140)] | None = None
-    useViewport: bool | None = None
-    viewportSnapshot: _AlbumDraftViewport | None = None
-    transports: dict[
-        Annotated[str, Field(pattern=r"^[0-9]{1,19}:[0-9]{1,19}$")],
-        Literal["car", "train", "plane", "walk", "bike", "boat"],
-    ] | None = None
-    style: Literal["standard", "landscape", "satellite"] | None = None
-    showNames: bool | None = None
-    showPeriod: bool | None = None
-    showStopsList: bool | None = None
-    fullBleed: bool | None = None
-    framing: _AlbumDraftFraming | None = None
-    markerStyle: Literal["standard", "dots", "none"] | None = None
-    showPlaceNames: bool | None = None
-    showRoute: bool | None = None
-    placeNames: dict[
-        Annotated[str, Field(pattern=r"^[0-9]{1,19}$")],
-        Annotated[str, Field(max_length=60)],
-    ] | None = None
-
-
-_AlbumImageId = Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]
-
-
-class _AlbumPhotoSelectionBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    image_ids: list[_AlbumImageId] | None = None
-    selection: _GeoSelectionBody | None = None
-
-    def photo_kwargs(self):
-        return {
-            "image_ids": self.image_ids,
-            "selection": self.selection.to_selection() if self.selection is not None else None,
-        }
-
-
-class _AlbumCreateBody(_AlbumPhotoSelectionBody):
-    name: str
-    journey: _AlbumJourneyBody | None = None
-    layout_draft: _AlbumLayoutDraftBody | None = None
-
-
-class _AlbumUpdateBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    name: str | None = None
-    cover_image_id: _AlbumImageId | None = None
-    journey: _AlbumJourneyBody | None = None
-    layout_draft: _AlbumLayoutDraftBody | None = None
-
-
-class _AlbumRemovePhotosBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    image_ids: list[_AlbumImageId]
-
-
-def _album_call(operation, *args, write=False, **kwargs):
-    generation = _get_media_library_generation()
-    # The database restore takes the same operation lock before it replaces
-    # the library. A write cannot commit into a newly imported database.
-    with (_cluster_operation_lock if write else nullcontext()):
-        _get_media_library_generation(generation)
-        try:
-            result = operation(*args, **kwargs)
-        except albums.AlbumPhotosMissingError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except LookupError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        _get_media_library_generation(generation)
-        if write:
-            _publish_active_cluster_change("albums_changed")
-        return result
-
-
-def _validate_album_id(album_id: str) -> None:
-    _validated_photo_selection(GeoPhotoSelection(album_id=album_id))
-
-
-@app.get("/api/albums")
-def get_albums():
-    return {"albums": _album_call(albums.list_albums)}
-
-
-@app.get("/api/albums/{album_id}")
-def get_album(album_id: str):
-    _validate_album_id(album_id)
-    return _album_call(albums.get_album, album_id)
-
-
-@app.post("/api/albums", status_code=201)
-def create_album(data: _AlbumCreateBody):
-    return _album_call(
-        albums.create_album, data.name, write=True, **data.photo_kwargs(),
-        journey=data.journey.metadata() if data.journey is not None else None,
-        layout_draft=data.layout_draft.model_dump(exclude_none=True) if data.layout_draft is not None else None,
-    )
-
-
-@app.patch("/api/albums/{album_id}")
-def update_album(album_id: str, data: _AlbumUpdateBody):
-    _validate_album_id(album_id)
-    changes = data.model_dump(exclude_unset=True)
-    if "name" in changes and data.name is None:
-        raise HTTPException(status_code=422, detail="Gib einen Albumname an.")
-    if data.journey is not None:
-        changes["journey"] = data.journey.metadata()
-    if data.layout_draft is not None:
-        changes["layout_draft"] = data.layout_draft.model_dump(exclude_none=True)
-    return _album_call(albums.update_album, album_id, changes, write=True)
-
-
-@app.delete("/api/albums/{album_id}")
-def delete_album(album_id: str):
-    _validate_album_id(album_id)
-    _album_call(albums.delete_album, album_id, write=True)
-    return {"status": "deleted"}
-
-
-@app.post("/api/albums/{album_id}/photos")
-def add_album_photos(album_id: str, data: _AlbumPhotoSelectionBody):
-    _validate_album_id(album_id)
-    return _album_call(albums.add_album_photos, album_id, write=True, **data.photo_kwargs())
-
-
-@app.delete("/api/albums/{album_id}/photos")
-def remove_album_photos(album_id: str, data: _AlbumRemovePhotosBody):
-    _validate_album_id(album_id)
-    return _album_call(albums.remove_album_photos, album_id, data.image_ids, write=True)
-
-
-def _validate_map_bounds(west, east, south, north, from_date, to_date, album_id=None):
-    _validated_photo_selection(GeoPhotoSelection(GeoBounds(west, east, south, north), from_date, to_date, album_id=album_id))
-
-
-def _optional_map_bounds(west, east, south, north) -> GeoBounds | None:
-    if all(value is None for value in (west, east, south, north)):
-        return None
-    if west is None or east is None or south is None or north is None:
-        raise HTTPException(status_code=422, detail="Der Kartenausschnitt benötigt vier Grenzen.")
-    return GeoBounds(west, east, south, north)
-
-
-def _validate_map_cursor(offset, before_id, before_captured_at):
-    if before_id is None and before_captured_at is not None:
-        raise HTTPException(status_code=422, detail="before_captured_at requires before_id")
-    if before_id is not None and offset:
-        raise HTTPException(status_code=422, detail="offset must be zero with before_id")
-
-
-@app.get("/api/map/years")
-def get_map_years(album_id: str | None = None):
-    generation = _get_media_library_generation()
-    _validated_photo_selection(GeoPhotoSelection(album_id=album_id))
-    result = {"years": list_map_years(album_id)}
-    _get_media_library_generation(generation)
-    return result
-
-
-@app.get("/api/map/points")
-def get_map_points(
-    west: float = Query(default=-180, ge=-180, le=180),
-    east: float = Query(default=180, ge=-180, le=180),
-    south: float = Query(default=-90, ge=-90, le=90),
-    north: float = Query(default=90, ge=-90, le=90),
-    from_date: date | None = None,
-    to_date: date | None = None,
-    zoom: int = Query(default=2, ge=0, le=20),
-    grid_columns: int = Query(default=MAP_GRID_SIZE, ge=1, le=MAP_GRID_SIZE),
-    grid_rows: int = Query(default=MAP_GRID_SIZE, ge=1, le=MAP_GRID_SIZE),
-    album_id: str | None = None,
-):
-    """Return bounded photo aggregates for a map viewport."""
-    generation = _get_media_library_generation()
-    _validate_map_bounds(west, east, south, north, from_date, to_date, album_id)
-    result = list_map_points(west, east, south, north, from_date, to_date, zoom, grid_columns, grid_rows, album_id=album_id)
-    _get_media_library_generation(generation)
-    return result
-
-
-@app.post("/api/map/points/selection")
-def get_selected_map_points(
-    selection: Annotated[_GeoSelectionBody, Body(embed=True)],
-    west: Annotated[float, Query(ge=-180, le=180)] = -180,
-    east: Annotated[float, Query(ge=-180, le=180)] = 180,
-    south: Annotated[float, Query(ge=-90, le=90)] = -90,
-    north: Annotated[float, Query(ge=-90, le=90)] = 90,
-    grid_columns: Annotated[int, Query(ge=1, le=MAP_GRID_SIZE)] = MAP_GRID_SIZE,
-    grid_rows: Annotated[int, Query(ge=1, le=MAP_GRID_SIZE)] = MAP_GRID_SIZE,
-):
-    """Aggregate selected photos on the grid of the visible viewport."""
-    generation = _get_media_library_generation()
-    _validate_map_bounds(west, east, south, north, None, None)
-    result = list_map_points(
-        west, east, south, north, grid_columns=grid_columns, grid_rows=grid_rows,
-        selection=selection.to_selection(),
-    )
-    _get_media_library_generation(generation)
-    return result
-
-
-@app.get("/api/map/detail-tiles/{source}/{z}/{x}/{y}")
-def get_map_detail_tile(
-    source: MapDetailSource,
-    z: Annotated[int, ApiPath(ge=0, le=14)],
-    x: Annotated[int, ApiPath(ge=0, le=32767)],
-    y: Annotated[int, ApiPath(ge=0, le=16383)],
-):
-    """Relay one requested detail tile without sending library data."""
-    try:
-        tile = fetch_map_detail_tile(source, z, x, y)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except MapDetailBusy as exc:
-        raise HTTPException(status_code=503, detail="Kartendetails sind vorübergehend ausgelastet.") from exc
-    except MapDetailUnavailable as exc:
-        raise HTTPException(status_code=502, detail="Diese Kartenkachel ist gerade nicht verfügbar.") from exc
-    return Response(content=tile.data, media_type=tile.media_type, headers={
-        "Cache-Control": tile.cache_control, "X-Content-Type-Options": "nosniff",
-    })
-
-
-@app.get("/api/map/images")
-def get_map_images(
-    west: float = Query(default=-180, ge=-180, le=180),
-    east: float = Query(default=180, ge=-180, le=180),
-    south: float = Query(default=-90, ge=-90, le=90),
-    north: float = Query(default=90, ge=-90, le=90),
-    from_date: date | None = None,
-    to_date: date | None = None,
-    limit: int = Query(default=40, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-    before_id: int | None = Query(default=None, ge=1, le=2**63 - 1),
-    before_captured_at: str | None = Query(default=None, min_length=1, max_length=64),
-    album_id: str | None = None,
-):
-    """Return a stable page of geotagged photos in a viewport."""
-    generation = _get_media_library_generation()
-    _validate_map_bounds(west, east, south, north, from_date, to_date, album_id)
-    _validate_map_cursor(offset, before_id, before_captured_at)
-    page = list_map_images(
-        west, east, south, north, from_date, to_date, limit, offset,
-        before_id=before_id, before_captured_at=before_captured_at, album_id=album_id,
-    )
-    _get_media_library_generation(generation)
-    return page
-
-
-@app.post("/api/map/images/selection")
-def get_selected_map_images(
-    selection: Annotated[_GeoSelectionBody, Body(embed=True)],
-    limit: Annotated[int, Query(ge=1, le=200)] = 40,
-    offset: Annotated[int, Query(ge=0)] = 0,
-    before_id: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
-    before_captured_at: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
-):
-    """Return one map photo page for an explicit selection."""
-    generation = _get_media_library_generation()
-    _validate_map_cursor(offset, before_id, before_captured_at)
-    page = list_selected_map_images(selection.to_selection(), limit, offset, before_id, before_captured_at)
-    _get_media_library_generation(generation)
-    return page
-
-
-@app.get("/api/map/journey")
-def get_map_journey(
-    from_date: date | None = None,
-    to_date: date | None = None,
-    west: Annotated[float | None, Query(ge=-180, le=180)] = None,
-    east: Annotated[float | None, Query(ge=-180, le=180)] = None,
-    south: Annotated[float | None, Query(ge=-90, le=90)] = None,
-    north: Annotated[float | None, Query(ge=-90, le=90)] = None,
-    detail: JourneyDetail = "trip",
-    album_id: str | None = None,
-):
-    """Return observed journey groups for the specified capture period."""
-    generation = _get_media_library_generation()
-    result = get_journey(from_date, to_date, _optional_map_bounds(west, east, south, north), detail, album_id=album_id)
-    _get_media_library_generation(generation)
-    return result
-
-
-@app.get("/api/map/observed-places")
-def get_observed_places(
-    from_date: date | None = None,
-    to_date: date | None = None,
-    album_id: str | None = None,
-    limit: Annotated[int, Query(ge=1, le=300)] = 150,
-    offset: Annotated[int, Query(ge=0)] = 0,
-):
-    generation = _get_media_library_generation()
-    selection = _validated_photo_selection(GeoPhotoSelection(
-        from_date=from_date, to_date=to_date, album_id=album_id,
-    ))
-    result = list_observed_places(selection, limit, offset)
-    _get_media_library_generation(generation)
-    return result
+app.include_router(albums_router)
+app.include_router(map_router)
+app.include_router(create_import_sources_router(import_sources, get_display_platform))
 
 
 @app.get("/api/images")
@@ -3685,10 +3875,10 @@ def get_images(
     Returns:
         Paginated image dictionaries containing nested face data.
     """
-    bounds = _optional_map_bounds(west, east, south, north)
+    bounds = optional_map_bounds(west, east, south, north)
     selection = None
     if bounds or from_date or to_date or album_id is not None:
-        selection = _validated_photo_selection(GeoPhotoSelection(bounds, from_date, to_date, album_id=album_id))
+        selection = validated_photo_selection(GeoPhotoSelection(bounds, from_date, to_date, album_id=album_id))
     return _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
                             face_statuses, all_photos, selection)
 
@@ -3713,7 +3903,7 @@ def search_selected_images(
 
 def _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
                      face_statuses, all_photos, selection):
-    generation = _get_media_library_generation()
+    generation = library.get_generation()
     display_platform = get_display_platform(request)
     normalized_folders = [normalize_import_folder_path(folder) for folder in folders]
     rows, total = list_images_page(
@@ -3729,7 +3919,7 @@ def _get_images_page(request, folders, persons, sort_by, sort_direction, limit, 
     )
     items = _group_image_rows(rows, display_platform)
     available_persons = list_available_image_persons(normalized_folders)
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     return {
         "items": items,
         "total": total,
@@ -3843,21 +4033,57 @@ def _image_rename_selection(data):
 
 @app.post("/api/image-renames/preview")
 def api_preview_image_rename_candidates(request: Request, data: dict = Body(...)):
-    generation = _get_media_library_generation()
+    generation = library.get_generation()
+    library_id = get_person_suggestion_epoch()
     preview = preview_image_location_renames(**_image_rename_selection(data))
-    _get_media_library_generation(generation)
+    library.get_generation(generation)
     if get_display_platform(request) == "windows":
         for item in preview["items"]:
             item["path"] = to_display_path(item["path"])
             if item["target_path"]:
                 item["target_path"] = to_display_path(item["target_path"])
-    return preview
+    return {**preview, "library_id": library_id}
+
+
+def _display_rename_recovery(request: Request, result: dict) -> dict:
+    if get_display_platform(request) == "windows":
+        for group in ("pending", "quarantined"):
+            if group in result:
+                result[group] = [
+                    {key: to_display_path(value) for key, value in item.items()}
+                    for item in result[group]
+                ]
+    return result
+
+
+@app.get("/api/image-renames/recovery")
+def api_list_interrupted_image_renames(request: Request):
+    generation = library.get_generation()
+    report = list_interrupted_image_renames()
+    library.get_generation(generation)
+    return _display_rename_recovery(request, report)
+
+
+@app.post("/api/image-renames/recovery")
+@safe_cluster_mutation
+def api_recover_interrupted_image_renames(request: Request):
+    library.get_generation()
+    try:
+        report = recover_interrupted_image_renames()
+    except OSError as exc:
+        raise HTTPException(status_code=409, detail="Umbenennungen werden bereits geprüft. Versuche es erneut.") from exc
+    if report["resolved_count"]:
+        notify_clusters_changed("image_rename_recovery")
+    return _display_rename_recovery(request, report)
 
 
 @app.post("/api/image-renames/apply")
 @safe_cluster_mutation
 def api_apply_image_rename_candidates(data: dict = Body(...)):
     """Rename selected image paths and update the database."""
+    library.get_generation()
+    if "expected_library_id" in data and data["expected_library_id"] != get_person_suggestion_epoch():
+        raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Prüfe die Dateinamenvorschläge erneut.")
     selection = _image_rename_selection(data)
     targets = data.get("confirmed_targets")
     if targets is not None:
@@ -3902,6 +4128,12 @@ async def api_face_crop(face_id: int, request: Request):
     """
     return await _serve_thumbnail(face_id, request, face=True)
 
+
+if os.environ.get("FACE_MANAGER_PLATFORM") == "android":
+    from android_exports import router as android_export_router
+
+    # Register API routes before the catch-all static frontend mount.
+    app.include_router(android_export_router)
 
 frontend_dist_dir = get_frontend_dist_dir()
 if frontend_dist_dir.is_dir():

@@ -3,7 +3,9 @@ import { identityColor } from "../../utils/colors";
 import { faceLabelText } from "../../utils/faceLabels";
 import type { FaceReviewGroupKey } from "../../utils/api";
 
-export type NavigateToFaceGroup = (clusterId: number, personName?: string | null, groupKey?: FaceReviewGroupKey) => void;
+export type NavigateToFaceGroup = (
+  clusterId: number, personName?: string | null, groupKey?: FaceReviewGroupKey, assignmentFaceId?: number,
+) => void;
 
 interface Face {
   id: number;

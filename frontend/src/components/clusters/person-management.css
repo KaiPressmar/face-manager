@@ -39,6 +39,10 @@
   font: inherit;
 }
 
+.person-management .cluster-person-combobox__input {
+  min-block-size: 44px;
+}
+
 .person-management__confirmation p,
 .person-management__form > p {
   margin: 0;

@@ -17,7 +17,7 @@ type PlaceYear = { count: number; bounds: MapBounds };
 export type ObservedPlace = TravelHome & { count: number; bounds: MapBounds };
 export type ObservedPlacePeriod = { from: string; to: string };
 type PlaceGroup = ObservedPlace & { years: Record<string, PlaceYear> };
-type PlacePage = { scope: string; groups: ReadonlyMap<string, PlaceGroup>; nextOffset: number | null };
+type PlacePage = { scope: string; revision: number; groups: ReadonlyMap<string, PlaceGroup>; nextOffset: number | null };
 
 const PAGE_SIZE = 300;
 const RESULTS_PER_PAGE = 30;
@@ -79,21 +79,29 @@ interface Props {
 export default function MapObservedPlaces({ active, revision, from, to, albumId, onSelect, onSetHome }: Props) {
   const panel = useRef<HTMLDetailsElement>(null);
   const summary = useRef<HTMLElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [page, setPage] = useState<PlacePage>();
-  const [manualRequest, setManualRequest] = useState<{ scope: string; offset: number }>();
-  const [failure, setFailure] = useState<{ scope: string; offset: number; message: string }>();
+  const [pages, setPages] = useState<{ latest?: PlacePage; complete?: PlacePage }>({});
+  const [manualRequest, setManualRequest] = useState<{ key: string; offset: number }>();
+  const [failure, setFailure] = useState<{ key: string; offset: number; message: string }>();
   const [visibleLimit, setVisibleLimit] = useState(RESULTS_PER_PAGE);
-  const scope = JSON.stringify([from, to, albumId, revision]);
-  const current = page?.scope === scope ? page : undefined;
+  const [focusedPlace, setFocusedPlace] = useState<string>();
+  const scope = JSON.stringify([from, to, albumId]);
+  const requestKey = JSON.stringify([scope, revision]);
+  const latest = pages.latest?.scope === scope ? pages.latest : undefined;
+  const current = latest?.revision === revision ? latest : undefined;
   const searchTerm = nameKey(query.trim());
   const searchAll = Boolean(searchTerm);
+  // Keep exact previous results during refresh, or show partial matches on the first search.
+  const complete = pages.complete?.scope === scope ? pages.complete : undefined;
+  const displayed = searchAll ? complete ?? current : latest;
+  const partialSearch = Boolean(searchAll && displayed && displayed.nextOffset !== null);
   const nextOffset = current?.nextOffset;
-  const moreRequested = manualRequest?.scope === scope && manualRequest.offset === nextOffset;
+  const moreRequested = manualRequest?.key === requestKey && manualRequest.offset === nextOffset;
   const wantsPage = !current || searchAll || moreRequested;
   const offset = current ? current.nextOffset : 0;
-  const error = wantsPage && failure?.scope === scope && failure.offset === offset ? failure.message : "";
+  const error = wantsPage && failure?.key === requestKey && failure.offset === offset ? failure.message : "";
   const loading = active && open && wantsPage && offset !== null && !error;
 
   useEffect(() => {
@@ -109,25 +117,27 @@ export default function MapObservedPlaces({ active, revision, from, to, albumId,
     });
     void Promise.all([request, loadJourneyPlaces().catch(() => [])]).then(([data, locations]) => {
       if (controller.signal.aborted) return;
-      setPage((previous) => ({
-        scope, groups: groupCells(data.places, locations, offset && previous?.scope === scope ? previous.groups : undefined),
-        nextOffset: data.next_offset,
-      }));
+      setPages(({ latest, complete }) => {
+        const priorGroups = offset > 0 && latest?.scope === scope && latest.revision === revision ? latest.groups : undefined;
+        const page = { scope, revision, groups: groupCells(data.places, locations, priorGroups), nextOffset: data.next_offset };
+        return { latest: page, complete: page.nextOffset === null ? page : complete };
+      });
     }).catch((reason) => {
-      if (!controller.signal.aborted) setFailure({ scope, offset, message: reason instanceof Error ? reason.message : "Fotoorte konnten nicht geladen werden." });
+      if (!controller.signal.aborted) setFailure({ key: requestKey, offset, message: reason instanceof Error ? reason.message : "Fotoorte konnten nicht geladen werden." });
     });
     return () => controller.abort();
-  }, [loading, from, to, albumId, offset, scope]);
+  }, [loading, from, to, albumId, offset, scope, requestKey, revision]);
 
   const visible = useMemo(() => {
-    if (!open || !current || (searchAll && current.nextOffset !== null)) return [];
-    return [...current.groups].filter(([, place]) => {
+    if (!open || !displayed) return [];
+    return [...displayed.groups].filter(([, place]) => {
       const transliterated = place.name.toLocaleLowerCase("de").replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue");
       return nameKey(place.name).includes(searchTerm) || nameKey(transliterated).includes(searchTerm);
     }).sort(([, a], [, b]) => b.count - a.count || a.name.localeCompare(b.name, "de"));
-  }, [current, open, searchAll, searchTerm]);
+  }, [displayed, open, searchTerm]);
 
   const choose = (place: PlaceGroup, year?: string) => {
+    if (partialSearch) return;
     const selectedYear = year ? place.years[year] : undefined;
     const bounds = selectedYear?.bounds ?? place.bounds;
     let period: ObservedPlacePeriod | undefined;
@@ -147,40 +157,65 @@ export default function MapObservedPlaces({ active, revision, from, to, albumId,
 
   const visibleMore = visible.length > visibleLimit;
   const moreAvailable = !searchAll && nextOffset != null && !loading && !error;
+  const visiblePlaces = visible.slice(0, visibleLimit);
+  const focusedResult = visible.find(([key]) => key === focusedPlace);
+  if (focusedResult && !visiblePlaces.some(([key]) => key === focusedPlace)) visiblePlaces.push(focusedResult);
 
-  return <details ref={panel} className="gps-map-discovery gps-observed-places" onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary ref={summary}>Orte aus meinen Fotos</summary>
+  return <details ref={panel} className="gps-map-discovery gps-observed-places" onToggle={(event) => {
+    const expanded = event.currentTarget.open;
+    setOpen(expanded);
+    if (expanded && document.activeElement === summary.current) {
+      requestAnimationFrame(() => searchField.current?.focus());
+    }
+  }} onKeyDown={(event) => {
+    if (event.key !== "Escape" || !open || !panel.current) return;
+    event.preventDefault();
+    panel.current.open = false;
+    summary.current?.focus();
+  }}>
+    <summary ref={summary} aria-label="Ort suchen"><strong>Ort suchen</strong><span>Orte aus meinen Fotos</span></summary>
     {open && <div className="gps-map-discovery__content">
-      <label>Fotoorte suchen<input type="search" value={query} onChange={(event) => {
+      <label>Fotoorte suchen<input ref={searchField} type="search" placeholder="Ortsname eingeben" value={query} onChange={(event) => {
         setQuery(event.target.value);
         setVisibleLimit(RESULTS_PER_PAGE);
       }} /></label>
-      <div className="gps-map-discovery__places" aria-busy={loading}>
-        {visible.slice(0, visibleLimit).map(([key, place]) => {
+      {loading && <p role="status">{partialSearch && visible.length
+        ? "Erste Treffer gefunden. Die Auswahl ist verfügbar, sobald alle Fotoorte geprüft sind."
+        : searchAll ? "Alle passenden Fotoorte werden gesucht …" : "Fotoorte werden geladen …"}</p>}
+      <div className="gps-map-discovery__places">
+        {visiblePlaces.map(([key, place]) => {
           const years = Object.keys(place.years).sort().reverse();
           const hasYearChoice = years.length > 1 || (years.length === 1 && place.years[years[0]].count < place.count);
-          return <div key={key} className="gps-observed-places__place">
+          return <div key={key} className="gps-observed-places__place" onFocus={() => setFocusedPlace(key)} onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setFocusedPlace(undefined);
+          }}>
             <div className="gps-observed-places__actions">
-              <button type="button" className="gps-observed-places__main" onClick={() => choose(place)}>
-                <strong>{place.name}</strong> <small>{photoCount(place.count)}{years.length === 1 ? ` · ${years[0]}` : ""}</small>
+              <button type="button" className="gps-observed-places__main" aria-disabled={partialSearch || undefined} onClick={() => choose(place)}>
+                <strong>{place.name}</strong> <small>{partialSearch ? "Fotoanzahl wird ermittelt" : photoCount(place.count)}{years.length === 1 ? ` · ${years[0]}` : ""}</small>
               </button>
               {onSetHome && <button type="button" onClick={() => onSetHome(place)} aria-label={`${place.name} als Heimatort wählen`}>Als Heimatort</button>}
             </div>
             {hasYearChoice && <div className="gps-observed-places__years" role="group" aria-label={`Aufnahmejahre in ${place.name}`}>
               <span>Aufnahmejahre</span>
               {years.map((year) => <button type="button" key={year} aria-label={`${place.name} im Jahr ${year} anzeigen`}
-                onClick={() => choose(place, year)}>{year} · {photoCount(place.years[year].count)}</button>)}
+                aria-disabled={partialSearch || undefined} onClick={() => choose(place, year)}>{year}{!partialSearch && ` · ${photoCount(place.years[year].count)}`}</button>)}
             </div>}
           </div>;
         })}
       </div>
-      {loading && <p role="status">{searchAll ? "Alle passenden Fotoorte werden gesucht …" : "Fotoorte werden geladen …"}</p>}
       {error && <p role="alert">{error} <button type="button" onClick={() => setFailure(undefined)}>Erneut versuchen</button></p>}
-      {!loading && !error && current && visible.length === 0 && <p>Für diese Auswahl wurden keine passenden Orte gefunden.</p>}
+      {!loading && !error && current?.nextOffset === null && visible.length === 0 && <div>
+        <p>Für diese Auswahl wurden keine passenden Orte gefunden.</p>
+        {searchAll && <button type="button" onClick={() => {
+          setQuery("");
+          setVisibleLimit(RESULTS_PER_PAGE);
+          searchField.current?.focus();
+        }}>Suche zurücksetzen</button>}
+      </div>}
       {(visibleMore || moreAvailable) && <button type="button" onClick={() => {
         if (visibleMore) setVisibleLimit((limit) => limit + RESULTS_PER_PAGE);
         else if (nextOffset != null) {
-          setManualRequest({ scope, offset: nextOffset });
+          setManualRequest({ key: requestKey, offset: nextOffset });
           setVisibleLimit((limit) => limit + RESULTS_PER_PAGE);
         }
       }}>Weitere Orte anzeigen</button>}

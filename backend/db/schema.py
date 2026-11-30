@@ -12,11 +12,16 @@ from pathlib import Path
 from ..config import DB_PATH
 from ..error_logging import configure_error_logging
 from ..services.face_geometry import face_boxes_overlap
+from .import_sources import create_import_source_tables
 
 configure_error_logging()
 logger = logging.getLogger("face_manager.db")
 
 HASH_CHUNK_SIZE = 1024 * 1024
+_IMAGE_CONTENT_HASH_INDEX_SQL = (
+    "CREATE UNIQUE INDEX idx_image_content_hash "
+    "ON image(content_hash) WHERE content_hash IS NOT NULL"
+)
 DATABASE_RECOVERY_LOCK = threading.Lock()
 FACE_REVIEW_STATUS_ACTIVE = "active"
 FACE_REVIEW_STATUS_UNKNOWN_PERSON = "unknown_person"
@@ -323,6 +328,7 @@ def _create_image_table(cur):
             directory TEXT NOT NULL,
             filename TEXT NOT NULL,
             content_hash TEXT,
+            visual_hash TEXT,
             processed_at TEXT,
             raw_width INTEGER,
             raw_height INTEGER,
@@ -352,6 +358,7 @@ def _create_image_location_table(cur):
             file_device INTEGER,
             file_inode INTEGER,
             file_changed_at_ns INTEGER,
+            content_hash TEXT,
             FOREIGN KEY(image_id) REFERENCES image(id) ON DELETE CASCADE
         )
         """
@@ -562,6 +569,7 @@ def _migrate_image_locations(conn, *, scan_sources: bool):
 
     Args:
         conn: SQLite connection to migrate.
+        scan_sources: Whether to backfill metadata from original files.
     """
     cur = conn.cursor()
     _ensure_content_hash_column(cur)
@@ -578,7 +586,8 @@ def _migrate_image_locations(conn, *, scan_sources: bool):
     for name in ("file_device", "file_inode", "file_changed_at_ns"):
         if name not in location_columns:
             cur.execute(f"ALTER TABLE image_location ADD COLUMN {name} INTEGER")
-    cur.execute("DROP INDEX IF EXISTS idx_image_content_hash")
+    if "content_hash" not in location_columns:
+        cur.execute("ALTER TABLE image_location ADD COLUMN content_hash TEXT")
     cur.execute(
         """
         INSERT OR IGNORE INTO image_location(
@@ -588,6 +597,17 @@ def _migrate_image_locations(conn, *, scan_sources: bool):
         """
     )
 
+    # A current unique index already rules out duplicate hashes unless we add new ones.
+    if not scan_sources:
+        index = cur.execute(
+            "SELECT sql FROM sqlite_master "
+            "WHERE type = 'index' AND tbl_name = 'image' AND name = 'idx_image_content_hash'"
+        ).fetchone()
+        if index is not None and " ".join(index["sql"].split()) == _IMAGE_CONTENT_HASH_INDEX_SQL:
+            return
+
+    # Backfilling file hashes may reveal duplicates even when the index is current.
+    cur.execute("DROP INDEX IF EXISTS idx_image_content_hash")
     if scan_sources:
         unhashed = cur.execute(
             "SELECT id, path FROM image WHERE content_hash IS NULL"
@@ -637,6 +657,8 @@ def _migrate_image_locations(conn, *, scan_sources: bool):
             )
             cur.execute("DELETE FROM image WHERE id = ?", (duplicate_id,))
 
+    cur.execute(_IMAGE_CONTENT_HASH_INDEX_SQL)
+
     if scan_sources:
         missing_created_at = cur.execute(
             "SELECT id, path FROM image_location WHERE created_at IS NULL"
@@ -667,6 +689,7 @@ def _create_face_table(cur, table_name="face"):
             cluster_id INTEGER,
             review_status TEXT NOT NULL DEFAULT '{FACE_REVIEW_STATUS_ACTIVE}',
             embedding BLOB,
+            comparison_quality TEXT,
             is_manual INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY(image_id) REFERENCES image(id) ON DELETE CASCADE,
             FOREIGN KEY(cluster_id) REFERENCES cluster(id)
@@ -690,6 +713,8 @@ def _ensure_face_review_columns(cur):
         )
     if "is_manual" not in columns:
         cur.execute("ALTER TABLE face ADD COLUMN is_manual INTEGER NOT NULL DEFAULT 0")
+    if "comparison_quality" not in columns:
+        cur.execute("ALTER TABLE face ADD COLUMN comparison_quality TEXT")
     placeholders = ",".join("?" for _ in VALID_FACE_REVIEW_STATUSES)
     cur.execute(
         f"""
@@ -730,6 +755,8 @@ def _create_import_job_table(cur):
             stage_total INTEGER NOT NULL DEFAULT 0,
             current_file TEXT,
             last_error TEXT,
+            issue_report TEXT NOT NULL DEFAULT '{}',
+            retry_paths TEXT NOT NULL DEFAULT '[]',
             queue_order INTEGER NOT NULL
         )
         """
@@ -746,6 +773,8 @@ def _create_import_job_table(cur):
         "current_file": "TEXT",
         "unavailable_images": "INTEGER NOT NULL DEFAULT 0",
         "unreadable_images": "INTEGER NOT NULL DEFAULT 0",
+        "issue_report": "TEXT NOT NULL DEFAULT '{}'",
+        "retry_paths": "TEXT NOT NULL DEFAULT '[]'",
     }
     for column, definition in additions.items():
         if column not in columns:
@@ -791,11 +820,14 @@ def _create_recluster_dirty_person_table(cur):
 def _create_person_suggestion_generation(cur):
     """Invalidate proposal snapshots in the same transaction as evidence changes."""
     columns = {row["name"] for row in cur.execute("PRAGMA table_info(cluster_person_suggestion)")}
+    capture_evidence_migration = "independent_capture_count" not in columns
     for name, kind in (
         ("generation", "INTEGER"),
         ("snapshot_token", "TEXT"),
         ("eligible_face_ids", "TEXT"),
         ("reference_face_ids", "TEXT"),
+        ("proposal_kind", "TEXT"),
+        ("independent_capture_count", "INTEGER"),
     ):
         if name not in columns:
             cur.execute(f"ALTER TABLE cluster_person_suggestion ADD COLUMN {name} {kind}")
@@ -808,6 +840,9 @@ def _create_person_suggestion_generation(cur):
            )"""
     )
     cur.execute("INSERT OR IGNORE INTO person_suggestion_state VALUES (1, 1, 0)")
+    if capture_evidence_migration:
+        cur.execute("DELETE FROM cluster_person_suggestion WHERE status = 'pending'")
+        cur.execute("UPDATE person_suggestion_state SET generation = generation + 1 WHERE id = 1")
     settings_keys = """
         ('cluster_distance_threshold', 'cluster_person_anchor_threshold',
          'cluster_ambiguity_margin', 'cluster_support_ratio')
@@ -825,9 +860,26 @@ def _create_person_suggestion_generation(cur):
                            OR OLD.bbox_w IS NOT NEW.bbox_w OR OLD.bbox_h IS NOT NEW.bbox_h"""),
         ("cluster_person", """AFTER UPDATE OF person_id ON cluster
                                WHEN OLD.person_id IS NOT NEW.person_id"""),
+        ("person_insert", "AFTER INSERT ON person"),
         ("person_rename", """AFTER UPDATE OF name ON person
                               WHEN OLD.name IS NOT NEW.name"""),
         ("person_delete", "AFTER DELETE ON person"),
+        ("face_comparison_quality", """AFTER UPDATE OF comparison_quality ON face
+                                        WHEN OLD.comparison_quality IS NOT NEW.comparison_quality"""),
+        ("image_capture_evidence", """AFTER UPDATE OF content_hash, visual_hash, captured_at,
+                                      captured_at_utc, capture_time_source, directory ON image
+                                      WHEN OLD.content_hash IS NOT NEW.content_hash
+                                        OR OLD.visual_hash IS NOT NEW.visual_hash
+                                        OR OLD.captured_at IS NOT NEW.captured_at
+                                        OR OLD.captured_at_utc IS NOT NEW.captured_at_utc
+                                        OR OLD.capture_time_source IS NOT NEW.capture_time_source
+                                        OR OLD.directory IS NOT NEW.directory"""),
+        ("image_review_filename", """AFTER UPDATE OF filename ON image
+                                      WHEN OLD.filename IS NOT NEW.filename AND EXISTS (
+                                          SELECT 1 FROM face f JOIN cluster c ON c.id = f.cluster_id
+                                          WHERE f.image_id = NEW.id AND f.review_status = 'active'
+                                            AND c.person_id IS NOT NULL
+                                      )"""),
         ("settings_insert", f"AFTER INSERT ON app_settings WHEN NEW.key IN {settings_keys}"),
         ("settings_delete", f"AFTER DELETE ON app_settings WHEN OLD.key IN {settings_keys}"),
         ("settings_update", f"""AFTER UPDATE OF key, value ON app_settings
@@ -954,6 +1006,7 @@ def _initialize_schema(conn, *, scan_sources: bool):
         ("raw_width", "INTEGER"),
         ("raw_height", "INTEGER"),
         ("exif_orientation", "INTEGER"),
+        ("visual_hash", "TEXT"),
     ):
         if name not in image_columns:
             cur.execute(f"ALTER TABLE image ADD COLUMN {name} {column_type}")
@@ -969,19 +1022,46 @@ def _initialize_schema(conn, *, scan_sources: bool):
 
     _create_album_tables(cur)
     _migrate_image_locations(conn, scan_sources=scan_sources)
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS image_rename_intent (
+            location_id INTEGER PRIMARY KEY,
+            image_id INTEGER NOT NULL,
+            source_path TEXT NOT NULL,
+            target_path TEXT NOT NULL,
+            staging_path TEXT NOT NULL,
+            file_identity TEXT NOT NULL,
+            source_hash TEXT,
+            proof BLOB NOT NULL
+        )
+        """
+    )
+    if "source_hash" not in {row["name"] for row in cur.execute("PRAGMA table_info(image_rename_intent)")}:
+        cur.execute("ALTER TABLE image_rename_intent ADD COLUMN source_hash TEXT")
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS image_rename_quarantine (
+            id INTEGER PRIMARY KEY,
+            location_id INTEGER NOT NULL,
+            image_id INTEGER NOT NULL,
+            source_path TEXT NOT NULL,
+            target_path TEXT NOT NULL,
+            staging_path TEXT NOT NULL,
+            file_identity TEXT NOT NULL,
+            source_hash TEXT,
+            proof BLOB NOT NULL,
+            quarantined_at TEXT NOT NULL
+        )
+        """
+    )
     _create_import_job_table(cur)
+    create_import_source_tables(cur)
     _create_app_settings_table(cur)
     _create_recluster_dirty_person_table(cur)
     _create_person_suggestion_generation(cur)
 
-    cur.execute(
-        """
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_image_content_hash
-        ON image(content_hash)
-        WHERE content_hash IS NOT NULL
-        """
-    )
     cur.execute("CREATE INDEX IF NOT EXISTS idx_image_directory ON image(directory)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_image_visual_hash ON image(visual_hash) WHERE visual_hash IS NOT NULL")
     cur.execute(
         "CREATE INDEX IF NOT EXISTS idx_image_geo_date "
         "ON image(latitude, longitude, captured_at) "
@@ -999,6 +1079,8 @@ def _initialize_schema(conn, *, scan_sources: bool):
         "CREATE INDEX IF NOT EXISTS idx_image_capture_date "
         "ON image(captured_at) WHERE captured_at IS NOT NULL"
     )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_image_capture_utc_day "
+                "ON image(substr(captured_at_utc, 1, 10)) WHERE captured_at_utc IS NOT NULL")
     cur.execute(
         "CREATE INDEX IF NOT EXISTS idx_image_location_image_id "
         "ON image_location(image_id)"
@@ -1010,6 +1092,10 @@ def _initialize_schema(conn, *, scan_sources: bool):
     cur.execute(
         "CREATE INDEX IF NOT EXISTS idx_image_location_image_path "
         "ON image_location(image_id, path)"
+    )
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS idx_image_location_content_hash "
+        "ON image_location(content_hash) WHERE content_hash IS NOT NULL"
     )
     cur.execute(
         "CREATE INDEX IF NOT EXISTS idx_image_location_created_at "
@@ -1036,8 +1122,14 @@ def _initialize_schema(conn, *, scan_sources: bool):
     _repair_cluster_integrity(cur)
     _ensure_person_name_indexes(cur)
 
+    from ..services.assignment_review_metadata import initialize_assignment_review_metadata
+    from ..services.assignment_review_worker import initialize_assignment_review_worker
     from ..services.face_action_history import initialize_face_action_history
+    from ..services.face_calibration import initialize_face_calibration
 
+    initialize_assignment_review_metadata(cur)
+    initialize_face_calibration(cur)
+    initialize_assignment_review_worker(cur)
     initialize_face_action_history(cur)
     conn.commit()
     # This repair snapshots the last committed library from a separate

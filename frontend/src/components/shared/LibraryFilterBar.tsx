@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState } from "react";
+import React, { useId, useMemo, useRef, useState } from "react";
 import { identityColor } from "../../utils/colors";
 import { countWithLabel } from "../../utils/germanFormatting";
 
@@ -74,6 +74,8 @@ interface LibraryFilterBarProps {
   onFaceStatusesChange?: (statuses: string[]) => void;
   onResetFilters?: () => void;
   actions?: React.ReactNode;
+  photoTools?: React.ReactNode;
+  activeFilters?: React.ReactNode;
 
   /** Optional extra compact control, e.g. the face-overlay toggle. */
   children?: React.ReactNode;
@@ -97,12 +99,16 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
   onFaceStatusesChange,
   onResetFilters,
   actions,
+  photoTools,
+  activeFilters,
   children,
 }) => {
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersId = useId();
+  const filtersToggle = useRef<HTMLButtonElement>(null);
+  const sortControl = useRef<HTMLSelectElement>(null);
 
   const selectedSet = useMemo(() => new Set(selectedPersons), [selectedPersons]);
 
@@ -149,9 +155,11 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
 
   const activeSortValue = `${sortBy}:${sortDirection}`;
   const activeFilterCount = selectedFolderCount + selectedPersons.length + (faceStatuses?.length ?? 0);
+  const activeStatuses = STATUS_FILTERS.filter((status) => faceStatuses?.includes(status.value));
 
   return (
-    <section className="filter-bar" aria-label="Filter und Sortierung">
+    <section className={photoTools ? "filter-bar filter-bar--photos" : "filter-bar"}
+      aria-label="Filter und Sortierung" data-filters-open={filtersOpen}>
       <div className="filter-bar__controls">
         <div className="filter-bar__result" aria-live="polite">
           {resultsUnavailable ? <span>Treffer nicht geladen</span> : resultCount === null ? <span>Treffer werden ermittelt …</span> :
@@ -162,7 +170,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
 
         <div className="filter-bar__actions">
           {actions}
-          <button type="button" className="filter-bar__control filter-bar__toggle"
+          <button ref={filtersToggle} type="button" className="filter-bar__control filter-bar__toggle"
             aria-expanded={filtersOpen} aria-controls={filtersId} onClick={() => setFiltersOpen((open) => !open)}>
             Filter und Sortierung{activeFilterCount > 0 && <b>{activeFilterCount}</b>}
           </button>
@@ -201,7 +209,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
 
           <div className="filter-bar__tool-group">
             <div className="filter-bar__tool-group-controls">
-              <select
+              <select ref={sortControl}
                 className="filter-bar__control filter-bar__select"
                 aria-label="Sortierung"
                 value={activeSortValue}
@@ -221,113 +229,141 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
             </div>
           </div>
 
+          {photoTools}
           {children && (
             <details className="filter-bar__view">
               <summary className="filter-bar__control">Ansicht</summary>
               <div className="filter-bar__tool-group-controls">{children}</div>
             </details>
           )}
-          {onResetFilters && <button type="button" className="filter-bar__control" onClick={onResetFilters}>Filter zurücksetzen</button>}
+          {onResetFilters && !photoTools && <button type="button" className="filter-bar__control" onClick={onResetFilters}>Filter zurücksetzen</button>}
         </div>
-        <div className="filter-bar__chips" role="group" aria-label="Nach Personen filtern">
-          <span className="filter-bar__row-label">Personen</span>
-          <button
-            className={
-              selectedPersons.length === 0
-                ? "person-filter__chip person-filter__chip--active"
-                : "person-filter__chip"
-            }
-            onClick={() => onPersonsChange([])}
-            aria-pressed={selectedPersons.length === 0}
-            aria-label="Alle Personen"
-            type="button"
-          >
-            Alle
-          </button>
-
-          {visiblePersons.map((person) => (
+        <div className="filter-bar__person-options">
+          <div className="filter-bar__chips" role="group" aria-label="Nach Personen filtern">
+            <span className="filter-bar__row-label">Personen</span>
             <button
-              key={person}
-              onClick={() => togglePerson(person)}
-              aria-pressed={selectedSet.has(person)}
+              className={
+                selectedPersons.length === 0
+                  ? "person-filter__chip person-filter__chip--active"
+                  : "person-filter__chip"
+              }
+              onClick={() => onPersonsChange([])}
+              aria-pressed={selectedPersons.length === 0}
+              aria-label="Alle Personen"
+              type="button"
+            >
+              Alle
+            </button>
+
+            {visiblePersons.map((person) => (
+              <button
+                key={person}
+                onClick={() => togglePerson(person)}
+                aria-pressed={selectedSet.has(person)}
+                className={`person-filter__chip${
+                  selectedSet.has(person) ? " person-filter__chip--active" : ""
+                }`}
+                style={{ "--person-color": identityColor(person) } as React.CSSProperties}
+                title={person}
+                type="button"
+              >
+                {person}
+              </button>
+            ))}
+
+            {hiddenCount > 0 && (
+              <button
+                className="person-filter__chip person-filter__chip--more"
+                onClick={() => setExpanded(true)}
+                type="button"
+              >
+                ＋ {hiddenCount} weitere
+              </button>
+            )}
+
+            {expanded && !query && filteredPersons.length > COLLAPSED_LIMIT && (
+              <button
+                className="person-filter__chip person-filter__chip--more"
+                onClick={() => setExpanded(false)}
+                type="button"
+              >
+                Weniger
+              </button>
+            )}
+
+            {query && filteredPersons.length === 0 && (
+              <span className="filter-bar__hint">Keine Person passt zu „{search}“.</span>
+            )}
+            {(persons.includes(UNASSIGNED_FILTER_VALUE) || selectedSet.has(UNASSIGNED_FILTER_VALUE)) && <button
               className={`person-filter__chip${
-                selectedSet.has(person) ? " person-filter__chip--active" : ""
+                selectedSet.has(UNASSIGNED_FILTER_VALUE) ? " person-filter__chip--active" : ""
               }`}
-              style={{ "--person-color": identityColor(person) } as React.CSSProperties}
-              title={person}
+              onClick={() => togglePerson(UNASSIGNED_FILTER_VALUE)}
+              aria-pressed={selectedSet.has(UNASSIGNED_FILTER_VALUE)}
+              title="Gesichter, die noch keiner Person zugeordnet sind"
               type="button"
             >
-              {person}
-            </button>
-          ))}
+              {UNASSIGNED_FILTER_LABEL}
+            </button>}
+          </div>
 
-          {hiddenCount > 0 && (
-            <button
-              className="person-filter__chip person-filter__chip--more"
-              onClick={() => setExpanded(true)}
-              type="button"
-            >
-              ＋ {hiddenCount} weitere
-            </button>
+          {faceStatuses && onFaceStatusesChange && (
+            <details className="filter-bar__archive">
+              <summary>Ausgesonderte Gesichter{faceStatuses.length > 0 && ` (${faceStatuses.length})`}</summary>
+              <div className="filter-bar__categories" role="group" aria-label="Ausgesonderte Gesichter filtern">
+                {STATUS_FILTERS.map((status) => {
+                  const isActive = faceStatuses.includes(status.value);
+                  return (
+                    <button
+                      key={status.value}
+                      className={`person-filter__chip${
+                        isActive ? " person-filter__chip--active" : ""
+                      }`}
+                      onClick={() =>
+                        onFaceStatusesChange(
+                          isActive
+                            ? faceStatuses.filter((entry) => entry !== status.value)
+                            : [...faceStatuses, status.value],
+                        )
+                      }
+                      title={status.hint}
+                      aria-pressed={isActive}
+                      type="button"
+                    >
+                      {status.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </details>
           )}
-
-          {expanded && !query && filteredPersons.length > COLLAPSED_LIMIT && (
-            <button
-              className="person-filter__chip person-filter__chip--more"
-              onClick={() => setExpanded(false)}
-              type="button"
-            >
-              Weniger
-            </button>
-          )}
-
-          {query && filteredPersons.length === 0 && (
-            <span className="filter-bar__hint">Keine Person passt zu „{search}“.</span>
-          )}
-          {(persons.includes(UNASSIGNED_FILTER_VALUE) || selectedSet.has(UNASSIGNED_FILTER_VALUE)) && <button
-            className={`person-filter__chip${
-              selectedSet.has(UNASSIGNED_FILTER_VALUE) ? " person-filter__chip--active" : ""
-            }`}
-            onClick={() => togglePerson(UNASSIGNED_FILTER_VALUE)}
-            aria-pressed={selectedSet.has(UNASSIGNED_FILTER_VALUE)}
-            title="Gesichter, die noch keiner Person zugeordnet sind"
-            type="button"
-          >
-            {UNASSIGNED_FILTER_LABEL}
-          </button>}
         </div>
-
-        {faceStatuses && onFaceStatusesChange && (
-          <details className="filter-bar__archive">
-            <summary>Ausgesonderte Gesichter{faceStatuses.length > 0 && ` (${faceStatuses.length})`}</summary>
-            <div className="filter-bar__categories" role="group" aria-label="Ausgesonderte Gesichter filtern">
-              {STATUS_FILTERS.map((status) => {
-                const isActive = faceStatuses.includes(status.value);
-                return (
-                  <button
-                    key={status.value}
-                    className={`person-filter__chip${
-                      isActive ? " person-filter__chip--active" : ""
-                    }`}
-                    onClick={() =>
-                      onFaceStatusesChange(
-                        isActive
-                          ? faceStatuses.filter((entry) => entry !== status.value)
-                          : [...faceStatuses, status.value],
-                      )
-                    }
-                    title={status.hint}
-                    aria-pressed={isActive}
-                    type="button"
-                  >
-                    {status.label}
-                  </button>
-                );
-              })}
-            </div>
-          </details>
-        )}
       </div>
+      {(activeFilters || selectedPersons.length > 0 || activeStatuses.length > 0) && photoTools && (
+        <div className="library-active-filters" role="group" aria-label="Aktive Filter" onClick={(event) => {
+          const trigger = (event.target as Element).closest("button[data-remove-filter]");
+          if (!trigger || document.activeElement !== trigger) return;
+          const toggle = filtersToggle.current;
+          const fallback = toggle?.getClientRects().length ? toggle : sortControl.current;
+          fallback?.focus({ preventScroll: true });
+        }}>
+          {activeFilters}
+          {selectedPersons.map((person) => {
+            const label = person === UNASSIGNED_FILTER_VALUE ? UNASSIGNED_FILTER_LABEL : person;
+            return <button key={person} className="library-active-filters__panel-choice" type="button" data-remove-filter
+              onClick={() => togglePerson(person)} aria-label={`Personenfilter entfernen: ${label}`}>
+              {label} <span aria-hidden="true">×</span>
+            </button>;
+          })}
+          {activeStatuses.map((status) => <button key={status.value} type="button" data-remove-filter
+            aria-label={`Statusfilter entfernen: ${status.label}`}
+            onClick={() => onFaceStatusesChange?.(faceStatuses?.filter((entry) => entry !== status.value) ?? [])}>
+            {status.label} <span aria-hidden="true">×</span>
+          </button>)}
+          {onResetFilters && <button type="button" data-remove-filter className="library-active-filters__action"
+            onClick={onResetFilters}>Filter zurücksetzen</button>}
+        </div>
+      )}
     </section>
   );
 };

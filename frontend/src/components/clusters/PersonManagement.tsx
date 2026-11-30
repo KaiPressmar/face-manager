@@ -2,17 +2,18 @@ import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "reac
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { deletePerson, invalidatePersonsCache, listPersons, renamePerson } from "../../utils/api";
 import type { PersonDirectoryEntry } from "../../utils/personDirectoryApi";
+import PersonCombobox, { personKey, type PersonOption } from "./PersonCombobox";
 import "./person-management.css";
 
 type Person = Pick<PersonDirectoryEntry, "id" | "name" | "photo_count" | "assignment_library_id">;
 
 interface Props {
   person: Person;
+  reviewScope?: { sourceName: string; mergeTarget?: PersonOption };
   onClose: () => void;
   onChanged: (personId?: number) => void;
 }
 
-type PersonOption = Pick<Person, "id" | "name">;
 type Mode = "rename" | "merge" | "remove";
 type ArchiveDestination = Parameters<typeof deletePerson>[1];
 type Confirmation =
@@ -25,19 +26,18 @@ const DESTINATIONS: Record<ArchiveDestination, string> = {
   not_face: "Keine Gesichter",
 };
 
-const matchName = (name: string) => name.trim().toLocaleLowerCase("de");
-
-export default function PersonManagement({ person, onClose, onChanged }: Props) {
+export default function PersonManagement({ person, reviewScope, onClose, onChanged }: Props) {
   const { current: expectedLibraryId } = useRef(person.assignment_library_id);
   const dialogRef = useRef<HTMLElement>(null);
   const mounted = useRef(false);
   const saving = useRef(false);
   const titleId = useId();
-  const [mode, setMode] = useState<Mode>("rename");
+  const mergeHelpId = useId();
+  const [mode, setMode] = useState<Mode>(reviewScope?.mergeTarget ? "merge" : "rename");
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [name, setName] = useState(person.name);
-  const [query, setQuery] = useState("");
-  const [targetId, setTargetId] = useState<number | null>(null);
+  const [query, setQuery] = useState(reviewScope?.mergeTarget?.name ?? "");
+  const [targetId, setTargetId] = useState<number | null>(reviewScope?.mergeTarget?.id ?? null);
   const [destination, setDestination] = useState<ArchiveDestination | "">("");
   const [people, setPeople] = useState<PersonOption[] | null>(null);
   const [listError, setListError] = useState(false);
@@ -45,7 +45,8 @@ export default function PersonManagement({ person, onClose, onChanged }: Props) 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useModalFocus(dialogRef, onClose, !busy);
+  useModalFocus(dialogRef, onClose, !busy, true, (target) =>
+    target instanceof HTMLElement && target.matches('[role="combobox"][aria-expanded="true"]'));
   useLayoutEffect(() => {
     dialogRef.current?.querySelector<HTMLElement>("[data-initial-focus]")?.focus({ preventScroll: true });
   }, [mode, confirmation]);
@@ -66,10 +67,10 @@ export default function PersonManagement({ person, onClose, onChanged }: Props) 
   }, [person.id, listRevision]);
 
   const proposedName = name.trim();
-  const match = people?.find((item) => matchName(item.name) === matchName(proposedName));
+  const match = people?.find((item) => personKey(item.name) === personKey(proposedName));
   const target = people?.find(({ id }) => id === targetId);
-  const searching = matchName(query);
-  const matches = people?.filter((item) => item.id === targetId || matchName(item.name).includes(searching));
+  const searching = personKey(query);
+  const hasMatches = people?.some((item) => personKey(item.name).includes(searching));
   const photoCount = person.photo_count.toLocaleString("de-DE");
   const photoScope = photoCount + (person.photo_count === 1 ? " Foto im Profil" : " Fotos im Profil");
 
@@ -112,7 +113,7 @@ export default function PersonManagement({ person, onClose, onChanged }: Props) 
     setError(null);
     if (confirmation?.kind === "merge") {
       const { target } = confirmation;
-      void write(async () => (await renamePerson(person.id, target.name, target.id, expectedLibraryId)).person_id);
+      void write(async () => (await renamePerson(person.id, target.name, target.id, expectedLibraryId, reviewScope?.sourceName ?? person.name)).person_id);
     } else if (confirmation?.kind === "remove") {
       const { destination } = confirmation;
       void write(async () => {
@@ -121,7 +122,7 @@ export default function PersonManagement({ person, onClose, onChanged }: Props) 
       });
     } else if (mode === "rename" && people && proposedName && proposedName !== person.name) {
       if (match) setConfirmation({ kind: "merge", target: match });
-      else void write(async () => (await renamePerson(person.id, proposedName, null, expectedLibraryId)).person_id);
+      else void write(async () => (await renamePerson(person.id, proposedName, null, expectedLibraryId, reviewScope?.sourceName ?? person.name)).person_id);
     } else if (mode === "merge" && target) {
       setConfirmation({ kind: "merge", target });
     } else if (mode === "remove" && destination) {
@@ -154,7 +155,7 @@ export default function PersonManagement({ person, onClose, onChanged }: Props) 
           <button type="button" className="modal-close-button" onClick={onClose} disabled={busy} aria-label="Schließen">×</button>
         </header>
 
-        {!confirmation && <nav className="person-management__modes" aria-label="Personenaktionen">
+        {!confirmation && !reviewScope && <nav className="person-management__modes" aria-label="Personenaktionen">
           {([
             ["rename", "Name ändern"],
             ["merge", "Zusammenführen"],
@@ -178,6 +179,7 @@ export default function PersonManagement({ person, onClose, onChanged }: Props) 
             </div>
           ) : mode === "rename" ? (
             <>
+              {reviewScope && <p>Der neue Name gilt für die gesamte Person und alle zugeordneten Gesichter.</p>}
               <label className="person-management__field">
                 Personenname
                 <input type="text" className="cluster-assignment-form__input" value={name}
@@ -187,21 +189,12 @@ export default function PersonManagement({ person, onClose, onChanged }: Props) 
             </>
           ) : mode === "merge" ? (
             <>
-              <p>Wähle die Person, deren Name erhalten bleiben soll.</p>
-              {(people?.length ?? 0) > 15 && <label className="person-management__field">
-                Personen finden
-                <input type="search" className="cluster-assignment-form__input" value={query}
-                  onChange={(event) => setQuery(event.target.value)} disabled={busy} />
-              </label>}
-              <label className="person-management__field">
-                Zielperson
-                <select className="app-select" value={targetId ?? ""} disabled={busy || !matches?.length}
-                  onChange={(event) => setTargetId(event.target.value ? Number(event.target.value) : null)} data-initial-focus>
-                  <option value="">Person auswählen</option>
-                  {matches?.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-                </select>
-              </label>
-              {people && matches?.length === 0 && <p role="status">{query.trim() ? "Keine passende Person gefunden." : "Es gibt keine weitere Person zum Zusammenführen."}</p>}
+              <p id={mergeHelpId}>Wähle die Person, deren Name erhalten bleiben soll.</p>
+              <PersonCombobox people={people ?? []} label="Zielperson suchen" placeholder="Nach einer Person suchen"
+                value={query} disabled={busy} describedBy={mergeHelpId} initialFocus
+                onChange={(value) => { setQuery(value); setTargetId(null); }}
+                onSelect={(option) => { setQuery(option.name); setTargetId(option.id); }} />
+              {people && !hasMatches && <p role="status">{searching ? "Keine passende Person gefunden." : "Es gibt keine weitere Person zum Zusammenführen."}</p>}
             </>
           ) : (
             <label className="person-management__field">

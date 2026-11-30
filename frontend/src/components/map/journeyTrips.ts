@@ -1,4 +1,5 @@
 import type { Journey, JourneyStop } from "./mapData";
+import type { JourneyQuery } from "./mapDraftSource";
 
 type Position = Pick<JourneyStop, "latitude" | "longitude">;
 export type TravelHome = Position & { name: string };
@@ -15,6 +16,7 @@ export type TripSelection = {
   includeArrival: boolean;
   includeDeparture: boolean;
   day: string;
+  source?: JourneyQuery;
 };
 
 const dayStart = (value: string) => value.slice(0, 10);

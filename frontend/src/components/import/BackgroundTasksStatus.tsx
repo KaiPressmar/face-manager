@@ -13,12 +13,15 @@ import {
   fetchImagePathCleanup,
   fetchUpdateDownloadState,
   ImagePathCleanupStatus,
+  ImportIssue,
+  ImportIssueKind,
   ImportJob,
   ImportQueueState,
   pauseAutoClusterTask,
   pauseImportJob,
   pauseThumbnailWarmup,
   processFolder,
+  retryImportIssues,
   resumeAutoClusterTask,
   resumeImportJob,
   resumeThumbnailWarmup,
@@ -30,16 +33,19 @@ import {
 } from "../../utils/api";
 import { subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
 import { navigationHash } from "../../utils/navigation";
+import { pathBasename } from "../../utils/pathDisplay";
+import { countWithLabel } from "../../utils/germanFormatting";
 import TaskActionIcon from "./TaskActionIcon";
 import { importSkippedImages } from "./importSkippedImages";
+import "./activities.css";
 
-type TaskTone = "active" | "waiting" | "completed" | "failed" | "cancelled";
+type TaskTone = "active" | "waiting" | "completed" | "attention" | "failed" | "cancelled";
 type TaskKind = "import" | "groups" | "previews" | "library";
-type TaskControlState = "queued" | "running" | "paused" | "cancelling" | "terminal";
+type TaskControlState = "queued" | "waiting_for_source" | "running" | "paused" | "cancelling" | "terminal";
 
 interface LibraryActivity {
   id: string;
-  kind: "photo-metadata";
+  kind: "photo-metadata" | "import_source_scan";
   status: "running" | "completed" | "failed" | "cancelled";
   processed: number;
   total: number;
@@ -55,8 +61,12 @@ export type BackgroundTaskView = {
   title: string;
   status: string;
   summary: string;
+  earlierResult?: string;
   error?: string | null;
   retryFolder?: string;
+  retryScope?: "issues" | "folder";
+  issues?: ImportIssue[];
+  issueCount?: number;
   tone: TaskTone;
   progress: number | null;
   etaSeconds: number | null;
@@ -70,6 +80,14 @@ const TERMINAL_IMPORT_STATUSES = new Set<ImportJob["status"]>([
   "failed",
   "cancelled",
 ]);
+
+const issueLabels: Record<ImportIssueKind, string> = {
+  directory_unavailable: "Ordner nicht erreichbar",
+  image_unavailable: "Datei nicht erreichbar",
+  image_unreadable: "Datei kann nicht als Bild gelesen werden",
+  image_changed: "Datei wurde geändert",
+  image_failed: "Datei konnte nicht verarbeitet werden",
+};
 
 function finiteDuration(value: number | null | undefined): number | null {
   return value != null && Number.isFinite(value) ? Math.max(0, value) : null;
@@ -159,11 +177,18 @@ function importProgress(job: ImportJob): number | null {
 
 function importSummary(job: ImportJob): string {
   if (job.status === "queued") return "Der Ordner wartet auf einen freien Platz.";
-  if (job.status === "paused") return "Pausiert und kann jederzeit fortgesetzt werden";
+  if (job.status === "waiting_for_source") return "Der Import wird fortgesetzt, sobald der Ordner wieder erreichbar ist.";
+  if (job.status === "paused") return "Der gespeicherte Stand bleibt erhalten.";
   if (job.status === "cancelling") return "Wird sicher beendet";
   if (job.status === "completed") {
     if (job.total_images === 0) return "Keine JPG-, JPEG- oder PNG-Dateien gefunden.";
-    return job.processed_images === 1 ? "1 Bilddatei geprüft" : `${job.processed_images} Bilddateien geprüft`;
+    if (job.added_images != null && job.known_images != null) {
+      return [
+        job.added_images > 0 && countWithLabel(job.added_images, "neues Foto", "neue Fotos"),
+        job.known_images > 0 && `${activityNumber.format(job.known_images)} bereits vorhanden`,
+      ].filter(Boolean).join(" · ");
+    }
+    return `${countWithLabel(job.processed_images, "Bilddatei", "Bilddateien")} geprüft`;
   }
   if (job.status === "failed") {
     return "Konnte nicht vollständig abgeschlossen werden";
@@ -187,21 +212,29 @@ function importSummary(job: ImportJob): string {
 
 function importTask(job: ImportJob): BackgroundTaskView {
   const skipped = importSkippedImages(job);
+  const lastRunSummary = [importSummary(job), skipped].filter(Boolean).join(" · ");
+  const isCompleted = job.status === "completed";
+  const earlierAdded = job.earlier_runs_added_images ?? 0;
+  const hasFacesToReview = job.processed_faces > 0 || (job.earlier_runs_processed_faces ?? 0) > 0;
+  const issueCount = Object.values(job.issue_counts ?? {}).reduce((sum, count) => sum + count, 0);
+  const hasWarnings = Boolean(issueCount || skipped || job.last_error);
   const status: Record<ImportJob["status"], string> = {
     queued: "Wartet",
+    waiting_for_source: "Ordner nicht erreichbar",
     running: "In Arbeit",
     paused: "Pausiert",
     cancelling: "Wird beendet",
-    completed: job.last_error ? "Abgeschlossen mit Hinweisen" : "Abgeschlossen",
+    completed: hasWarnings ? "Abgeschlossen mit Hinweisen" : "Abgeschlossen",
     failed: "Nicht abgeschlossen",
     cancelled: "Abgebrochen",
   };
   const tone: Record<ImportJob["status"], TaskTone> = {
     queued: "waiting",
+    waiting_for_source: "attention",
     running: "active",
     paused: "waiting",
     cancelling: "waiting",
-    completed: "completed",
+    completed: hasWarnings ? "attention" : "completed",
     failed: "failed",
     cancelled: "cancelled",
   };
@@ -209,21 +242,30 @@ function importTask(job: ImportJob): BackgroundTaskView {
     id: `import:${job.id}`,
     sourceId: job.id,
     kind: "import",
-    controlState: ["completed", "failed", "cancelled"].includes(job.status)
-      ? "terminal"
-      : job.status as "queued" | "running" | "paused" | "cancelling",
+    controlState: job.status === "completed" || job.status === "failed" || job.status === "cancelled" ? "terminal" : job.status,
     title: `Bilder aus „${folderName(job.folder_path)}“ hinzufügen`,
     status: status[job.status],
-    summary: skipped ? `${importSummary(job)} · ${skipped}` : importSummary(job),
-    error: readableImportError(job.last_error),
-    retryFolder: job.status === "failed" || job.status === "cancelled" || (job.status === "completed" && job.last_error)
+    summary: isCompleted && job.has_earlier_run ? `Letzter Durchlauf · ${lastRunSummary}` : lastRunSummary,
+    earlierResult: TERMINAL_IMPORT_STATUSES.has(job.status) && earlierAdded > 0
+      ? `${countWithLabel(earlierAdded, "Foto", "Fotos")} in früheren Durchläufen hinzugefügt.`
+      : undefined,
+    error: issueCount && job.status !== "failed" ? null : readableImportError(job.last_error),
+    retryFolder: job.status === "failed" || job.status === "cancelled" || (job.status === "completed" && hasWarnings)
       ? job.folder_path
       : undefined,
+    retryScope: job.can_retry_issues ? "issues" : "folder",
+    issues: job.issues,
+    issueCount,
     tone: tone[job.status],
     progress: importProgress(job),
     etaSeconds: finiteDuration(job.eta_seconds),
     elapsedSeconds: finiteDuration(job.elapsed_seconds),
     finishedAt: job.finished_at,
+    details: !isCompleted ? undefined : hasFacesToReview
+      ? { href: navigationHash({ page: "review", reviewView: "open" }), label: "Neue Gesichter prüfen" }
+      : (job.added_images ?? 0) > 0 || earlierAdded > 0
+        ? { href: navigationHash({ page: "people" }), label: "Fotos ansehen" }
+        : undefined,
   };
 }
 
@@ -315,6 +357,9 @@ function autoClusterTask(task: AutoClusterTask): BackgroundTaskView {
     etaSeconds: isTerminal ? null : estimateAutoClusterEta(task),
     elapsedSeconds: finiteDuration(task.elapsed_seconds),
     finishedAt: task.finished_at,
+    details: task.status === "completed"
+      ? { href: navigationHash({ page: "review", reviewView: "open" }), label: "Gesichter prüfen" }
+      : undefined,
   };
 }
 
@@ -364,22 +409,23 @@ function thumbnailTask(task: ThumbnailWarmupTask): BackgroundTaskView {
 
 const activityCount = new Intl.NumberFormat("de-DE");
 
-function photoMetadataTask(activity: LibraryActivity): BackgroundTaskView {
+function libraryActivityTask(activity: LibraryActivity): BackgroundTaskView {
   const running = activity.status === "running";
+  const sourceScan = activity.kind === "import_source_scan";
   const tone: TaskTone = activity.status === "running" ? "active" : activity.status;
   const status = { running: "In Arbeit", completed: "Abgeschlossen", failed: "Nicht abgeschlossen", cancelled: "Unterbrochen" };
   const checked = activityCount.format(activity.processed);
-  const summary = running
-    ? `${checked} von ${activityCount.format(activity.total)} Fotos geprüft`
-    : `${checked} geprüfte Fotos`;
+  const summary = sourceScan ? `${checked} ${activity.processed === 1 ? "Datei geprüft" : "Dateien geprüft"}`
+    : running ? `${checked} von ${activityCount.format(activity.total)} Fotos geprüft` : `${checked} geprüfte Fotos`;
   return {
     id: `library:${activity.id}`, sourceId: activity.id, kind: "library",
     controlState: running ? "running" : "terminal",
-    title: "Fotostandorte und Aufnahmezeiten prüfen", status: status[activity.status], tone,
+    title: sourceScan ? "Bilderordner prüfen" : "Fotostandorte und Aufnahmezeiten prüfen", status: status[activity.status], tone,
     summary: activity.unavailable ? `${summary} · ${activityCount.format(activity.unavailable)} Dateien nicht erreichbar` : summary,
     error: activity.status === "failed" ? "Die Prüfung konnte nicht abgeschlossen werden." : null,
     progress: running ? boundedProgress(activity.processed, activity.total) : null,
     etaSeconds: null, elapsedSeconds: null, finishedAt: activity.finished_at,
+    details: sourceScan ? { href: navigationHash({ page: "people" }), label: "Bilder öffnen" } : undefined,
   };
 }
 
@@ -395,6 +441,7 @@ export function calculateOverallEta(
   clustering: AutoClusterTask | null,
   thumbnails: ThumbnailWarmupTask | null,
 ): number | null {
+  if (queue?.waiting_for_source_count) return null;
   const durations: number[] = [];
   const importsPending = Boolean(
     queue &&
@@ -452,10 +499,11 @@ const SHARED_ACTIVITY_STATUS = {
 };
 
 const BackgroundTasksStatus: React.FC<{
+  diagnostics?: React.ReactNode;
   openRequest?: number;
   sharedLibrary?: SharedLibraryState | null;
   sharedLibraryReadError?: string | null;
-}> = ({ sharedLibrary, sharedLibraryReadError, openRequest }) => {
+}> = ({ diagnostics, sharedLibrary, sharedLibraryReadError, openRequest }) => {
   const [queue, setQueue] = useState<ImportQueueState | null>(null);
   const [clustering, setClustering] = useState<AutoClusterTask | null>(null);
   const [thumbnails, setThumbnails] = useState<ThumbnailWarmupTask | null>(null);
@@ -533,7 +581,8 @@ const BackgroundTasksStatus: React.FC<{
       setConnectionError(status === "closed");
     });
     const unsubscribeLibrary = subscribeToTopic<{ activities: LibraryActivity[] }>("background-activities", ({ activities }) => {
-      const views = activities.filter((activity) => activity.kind === "photo-metadata").map(photoMetadataTask);
+      const views = activities.filter((activity) => activity.kind === "photo-metadata" || activity.kind === "import_source_scan")
+        .map(libraryActivityTask);
       const active = views.filter((task) => task.controlState !== "terminal");
       const finished = views.filter((task) => task.controlState === "terminal" && !dismissedLibraryIds.current.has(task.id));
       const newlyFinished = finished.filter((task) => activeLibraryIds.current.has(task.id)).length;
@@ -649,9 +698,15 @@ const BackgroundTasksStatus: React.FC<{
     setActionError(null);
     setActionNotice(null);
     try {
-      await processFolder(task.retryFolder);
+      if (task.retryScope === "issues") {
+        await retryImportIssues(task.sourceId);
+      } else {
+        await processFolder(task.retryFolder);
+      }
       setRetriedImports((current) => new Set(current).add(task.id));
-      setActionNotice("Ordner erneut zur Prüfung eingereiht.");
+      setActionNotice(task.retryScope === "issues"
+        ? "Ausgelassene Pfade erneut zur Prüfung eingereiht."
+        : "Ordner erneut zur Prüfung eingereiht.");
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Der Ordner konnte nicht erneut eingereiht werden.");
     } finally {
@@ -790,6 +845,15 @@ const BackgroundTasksStatus: React.FC<{
       ? formatFriendlyDuration(totalEta) ?? "Im Hintergrund"
       : sharedCount ? sharedStatus : "Bereit";
 
+  const openTaskDetails = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (event.currentTarget.getAttribute("href") === window.location.hash) {
+      event.preventDefault();
+      triggerRef.current?.focus();
+    }
+    setIsPinned(false);
+  };
+
   return (
     <div
       ref={rootRef}
@@ -818,17 +882,28 @@ const BackgroundTasksStatus: React.FC<{
         <section id="activity-center-popover" className="activity-center__popover" aria-label="Aktivitäten">
           <header className="activity-center__header">
             <div>
-              <strong>Aktivitäten</strong>
-              <p>
-                {activeTasks.length > 0
-                  ? "Während dieser Arbeiten kann Face Manager vorübergehend langsamer reagieren."
-                  : sharedCount ? "Hier findest du den Stand der gemeinsamen Ordner." : "Aktuell ist keine Aufgabe offen."}
-              </p>
+              <h2>Aktivitäten</h2>
+              {activeTasks.length > 0 && totalEta !== null && <p>Noch ca. {formatFriendlyDuration(totalEta)}</p>}
+              {!activeTasks.length && !connectionError && (
+                <p>{queue ? "Aktuell ist keine Aufgabe offen." : "Aufgaben werden geladen …"}</p>
+              )}
             </div>
-            {totalEta !== null && activeTasks.length > 0 && (
-              <span>Noch ca. {formatFriendlyDuration(totalEta)}</span>
-            )}
+            <button
+              type="button"
+              className="activity-center__close"
+              aria-label="Aktivitäten schließen"
+              onClick={() => {
+                setIsPinned(false);
+                triggerRef.current?.focus();
+              }}
+            >Schließen</button>
           </header>
+
+          {connectionError && (
+            <p className="activity-center__connection" role="status">Der Aufgabenstatus wird gerade neu verbunden.</p>
+          )}
+          {actionError && <p className="activity-center__connection" role="alert">{actionError}</p>}
+          {actionNotice && <p className="activity-center__connection" role="status">{actionNotice}</p>}
 
           {activeTasks.length > 0 && (
             <div className="activity-center__section">
@@ -849,7 +924,7 @@ const BackgroundTasksStatus: React.FC<{
                     onPause={task.kind === "library" ? undefined : () => void controlTask(task, "pause")}
                     onResume={task.kind === "library" ? undefined : () => void controlTask(task, "resume")}
                     onCancel={task.kind === "library" ? undefined : () => void controlTask(task, "cancel")}
-                    onOpenDetails={() => setIsPinned(false)}
+                    onOpenDetails={openTaskDetails}
                   />
                 ))}
               </div>
@@ -865,7 +940,7 @@ const BackgroundTasksStatus: React.FC<{
             <section className="activity-center__section" aria-label="Wartung und Updates">
               <div className="activity-center__section-title">Wartung und Updates</div>
               <div className="activity-center__tasks">
-                {passiveNotes.map((task) => <TaskRow key={task.id} task={task} onOpenDetails={() => setIsPinned(false)} />)}
+                {passiveNotes.map((task) => <TaskRow key={task.id} task={task} onOpenDetails={openTaskDetails} />)}
               </div>
             </section>
           )}
@@ -884,7 +959,7 @@ const BackgroundTasksStatus: React.FC<{
                   {!sharedLibraryReadError && (folder.conflict_count ?? 0) > 0 && <small>{folder.conflict_count} zu prüfen</small>}
                 </div>
               ))}
-              <a href="#/gesichter-pruefen/abgleich" onClick={() => setIsPinned(false)}>
+              <a href="#/gesichter-pruefen/abgleich" onClick={openTaskDetails}>
                 {sharedConflicts > 0 ? `${sharedConflicts} beim Abgleich prüfen` : "Abgleich ansehen"}
               </a>
             </div>
@@ -921,19 +996,13 @@ const BackgroundTasksStatus: React.FC<{
                       job.folder_path === task.retryFolder && !TERMINAL_IMPORT_STATUSES.has(job.status)
                     ) ? () => void retryImport(task) : undefined}
                     onDelete={() => void deleteHistoryTask(task)}
+                    onOpenDetails={openTaskDetails}
                   />
                 ))}
               </div>
-            ) : (
-              <p className="activity-center__empty">In dieser Sitzung wurde noch nichts abgeschlossen.</p>
-            )}
+            ) : queue ? <p className="activity-center__empty">Keine abgeschlossenen Aufgaben.</p> : null}
           </div>
-
-          {connectionError && (
-            <p className="activity-center__connection">Der Aufgabenstatus wird gerade neu verbunden.</p>
-          )}
-          {actionError && <p className="activity-center__connection" role="alert">{actionError}</p>}
-          {actionNotice && <p className="activity-center__connection" role="status">{actionNotice}</p>}
+          {diagnostics && <footer className="activity-center__diagnostics">{diagnostics}</footer>}
         </section>
       )}
     </div>
@@ -949,7 +1018,7 @@ const TaskRow: React.FC<{
   onCancel?: () => void;
   onRetry?: () => void;
   onDelete?: () => void;
-  onOpenDetails?: () => void;
+  onOpenDetails?: (event: React.MouseEvent<HTMLAnchorElement>) => void;
 }> = ({
   task,
   history = false,
@@ -968,8 +1037,26 @@ const TaskRow: React.FC<{
         <strong>{task.title}</strong>
         <span>{task.status}</span>
       </div>
-      <p>{task.summary}</p>
+      {task.summary && <p>{task.summary}</p>}
+      {task.earlierResult && <p>{task.earlierResult}</p>}
       {task.error && <p className="import-job__error">{task.error}</p>}
+      {!!task.issues?.length && (
+        <details className="activity-task__issues">
+          <summary>Betroffene Pfade ansehen</summary>
+          <ul>
+            {task.issues.map((issue, index) => (
+              <li key={`${issue.kind}:${issue.path}:${index}`}>
+                <strong>{pathBasename(issue.path)}</strong>
+                <span>{issueLabels[issue.kind]}</span>
+                <small>{issue.path}</small>
+              </li>
+            ))}
+          </ul>
+          {(task.issueCount ?? 0) > task.issues.length && (
+            <p>{task.issues.length} von {task.issueCount} betroffenen Pfaden werden angezeigt.</p>
+          )}
+        </details>
+      )}
       {!history && task.progress != null && (
         <div
           className="activity-task__progress"
@@ -982,29 +1069,31 @@ const TaskRow: React.FC<{
           <div style={{ width: `${task.progress}%` }} />
         </div>
       )}
-      <div className="activity-task__meta">
-        <span>{history ? finishedLabel(task.finishedAt) : duration ? `Fertig in ca. ${duration}` : task.kind === "library" ? "" : "Zeit wird berechnet"}</span>
-        {history && duration && <span>Dauer: {duration}</span>}
-      </div>
+      {(history || (duration && task.controlState === "running")) && (
+        <div className="activity-task__meta">
+          <span>{history ? finishedLabel(task.finishedAt) : `Fertig in ca. ${duration}`}</span>
+          {history && duration && <span>Dauer: {duration}</span>}
+        </div>
+      )}
       <div className="activity-task__actions">
         {task.details && <a href={task.details.href} onClick={onOpenDetails}>{task.details.label}</a>}
         {history && onRetry && (
           <button type="button" disabled={busy} onClick={onRetry}>
-            Ordner erneut prüfen
+            {task.retryScope === "issues" ? "Ausgelassene Pfade erneut prüfen" : "Ordner erneut prüfen"}
           </button>
         )}
-        {!history && task.controlState === "paused" && onResume && (
+        {!history && (task.controlState === "paused" || task.controlState === "waiting_for_source") && onResume && (
           <button
             type="button"
             className="activity-task__action"
             disabled={busy}
             onClick={onResume}
-            aria-label={`${task.title} fortsetzen`}
+            aria-label={`${task.title} ${task.controlState === "waiting_for_source" ? "jetzt erneut versuchen" : "fortsetzen"}`}
           >
-            Fortsetzen
+            {task.controlState === "waiting_for_source" ? "Jetzt erneut versuchen" : "Fortsetzen"}
           </button>
         )}
-        {!history && ["queued", "running"].includes(task.controlState) && onPause && (
+        {!history && ["queued", "waiting_for_source", "running"].includes(task.controlState) && onPause && (
           <button
             type="button"
             className="activity-task__action"

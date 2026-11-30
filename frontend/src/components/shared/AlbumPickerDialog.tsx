@@ -10,18 +10,35 @@ import "./AlbumPickerDialog.css";
 
 const albumNameLimit = 120;
 const numbers = new Intl.NumberFormat("de-DE");
+const journeyDates = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeZone: "UTC" });
 const photoCountLabel = (count: number) => `${numbers.format(count)} ${count === 1 ? "Foto" : "Fotos"}`;
 
+function journeyPeriod(journey: AlbumJourney) {
+  const dates = [journey.from_date, journey.to_date].flatMap((value) => {
+    if (!value) return [];
+    const date = new Date(value);
+    return Number.isFinite(date.getTime()) ? [journeyDates.format(date)] : [];
+  });
+  return [...new Set(dates)].join(" – ");
+}
+
 function AlbumDialog({
-  title, onClose, pending, children,
-}: { title: string; onClose: () => void; pending: boolean; children: ReactNode }) {
+  title, onClose, pending, suspended = false, focusClose = true, children,
+}: {
+  title: string;
+  onClose: () => void;
+  pending: boolean;
+  suspended?: boolean;
+  focusClose?: boolean;
+  children: ReactNode;
+}) {
   const ref = useRef<HTMLElement>(null);
   useModalFocus(ref, onClose, !pending);
-  return <div className="photo-album-overlay">
+  return <div className="photo-album-overlay" {...(suspended ? { inert: "" } : {})}>
     <section ref={ref} role="dialog" aria-modal="true" aria-label={title} className="photo-album-dialog">
       <header>
         <h2>{title}</h2>
-        <button type="button" data-initial-focus disabled={pending} onClick={onClose}>Schließen</button>
+        <button type="button" data-initial-focus={focusClose ? true : undefined} disabled={pending} onClick={onClose}>Schließen</button>
       </header>
       {children}
     </section>
@@ -53,8 +70,10 @@ export default function AlbumPickerDialog({
   const request = useRef(false);
   const destination = existingAlbumPicker ? choice ?? (albums.length ? albums[0].id : "") : "";
   const creating = destination === "";
-  const canSave = !pending && (creating ? Boolean(name.trim()) : albums.some((album) => album.id === destination)) && count !== 0;
-  const title = photos ? "Zum Album hinzufügen" : "Album erstellen";
+  const validDestination = creating ? Boolean(name.trim()) : albums.some((album) => album.id === destination);
+  const canSave = !pending && validDestination && (!photos || count !== 0);
+  const createLabel = journey ? "Reisealbum erstellen" : "Album erstellen";
+  const title = existingAlbumPicker ? "Zum Album hinzufügen" : createLabel;
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -76,7 +95,7 @@ export default function AlbumPickerDialog({
     }
   };
 
-  return <AlbumDialog title={title} onClose={onClose} pending={pending}>
+  return <AlbumDialog title={title} onClose={onClose} pending={pending} focusClose={existingAlbumPicker}>
     <form className="photo-album-form" onSubmit={(event) => void save(event)}>
       {photos && <p>{count == null ? "Fotos aus der aktuellen Auswahl" : photoCountLabel(count)}</p>}
       {selection && selection.image_ids === undefined && <p>
@@ -92,13 +111,13 @@ export default function AlbumPickerDialog({
         </select>
       </label>}
       {creating && <label>Albumname
-        <input disabled={pending} required maxLength={albumNameLimit} value={name}
+        <input data-initial-focus={existingAlbumPicker ? undefined : true} disabled={pending} required maxLength={albumNameLimit} value={name}
           onChange={(event) => setName(event.target.value)} />
       </label>}
       {saveError && <p role="alert">{saveError}</p>}
       <footer>
         <button type="submit" className="neon-button" disabled={!canSave}>
-          {pending ? "Wird gespeichert …" : creating ? "Album erstellen" : "Fotos hinzufügen"}
+          {pending ? "Wird gespeichert …" : creating ? createLabel : "Fotos hinzufügen"}
         </button>
       </footer>
     </form>
@@ -111,14 +130,16 @@ interface AlbumLibraryProps {
   error: string;
   reload: () => void;
   activeAlbumId?: string;
+  suspended?: boolean;
   onClose: () => void;
   onSelect: (album?: PhotoAlbum) => void;
+  onOpenDraft?: (album: PhotoAlbum) => void;
   onCreate: () => void;
   onDeleted: (id: string) => void;
 }
 
 export function AlbumLibraryDialog({
-  albums, loading, error, reload, activeAlbumId, onClose, onSelect, onCreate, onDeleted,
+  albums, loading, error, reload, activeAlbumId, suspended, onClose, onSelect, onOpenDraft, onCreate, onDeleted,
 }: AlbumLibraryProps) {
   const [editing, setEditing] = useState<string>();
   const [name, setName] = useState("");
@@ -145,7 +166,7 @@ export function AlbumLibraryDialog({
     }
   };
 
-  return <AlbumDialog title="Fotoalben" onClose={onClose} pending={pending}>
+  return <AlbumDialog title="Fotoalben" onClose={onClose} pending={pending} suspended={suspended}>
     <div className="photo-album-library">
       <div className="photo-album-library__toolbar">
         {activeAlbumId && <button type="button" disabled={pending} onClick={() => onSelect()}>Alle Fotos anzeigen</button>}
@@ -158,7 +179,11 @@ export function AlbumLibraryDialog({
         {albums.map((album) => <li key={album.id}>
           <div className="photo-album-library__item">
             {album.cover_image_id && <img src={imageThumbnailUrl(album.cover_image_id)} alt="" loading="lazy" />}
-            <div><strong>{album.name}</strong><small>{photoCountLabel(album.photo_count)}</small></div>
+            <div className="photo-album-library__metadata">
+              <strong>{album.name}</strong>
+              <small>{[album.journey && "Reisealbum", photoCountLabel(album.photo_count),
+                album.journey && journeyPeriod(album.journey)].filter(Boolean).join(" · ")}</small>
+            </div>
             <button type="button" onClick={() => onSelect(album)} disabled={pending} aria-label={`Album ${album.name} anzeigen`}>Anzeigen</button>
             <button type="button" disabled={pending} aria-expanded={editing === album.id} aria-label={`Album ${album.name} bearbeiten`}
               onClick={() => {
@@ -168,6 +193,10 @@ export function AlbumLibraryDialog({
                 setSaveError("");
               }}>Bearbeiten</button>
           </div>
+          {album.layout_draft && onOpenDraft && <div className="photo-album-library__draft">
+            <button type="button" onClick={() => onOpenDraft(album)} disabled={pending}
+              aria-label={`Fotobuchentwurf öffnen · ${album.name}`}>Fotobuchentwurf öffnen</button>
+          </div>}
           {editing === album.id && <div className="photo-album-library__editing">
             {confirmDelete ? <>
               <p>„{album.name}“ und seine Auswahl löschen? Die Fotos bleiben in der Bibliothek.</p>

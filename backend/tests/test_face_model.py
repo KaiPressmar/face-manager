@@ -2,13 +2,136 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from threading import Lock
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import numpy as np
+from insightface.model_zoo.scrfd import SCRFD
+
 from backend.models.face_model import (
-    FaceModel, _check_accelerated_sessions, get_compute_mode, get_execution_provider,
+    CPU_PROVIDER, CUDA_PROVIDER, SMALL_PHOTO_MAX_CANDIDATES, FaceModel,
+    _check_accelerated_sessions, _weight_identity, get_compute_mode, get_execution_provider,
     get_runtime_provider_details, preload_gpu_runtime_dlls,
 )
+
+
+class SmallPhotoDetectionRetryTest(unittest.TestCase):
+    def setUp(self):
+        self.detector = SCRFD.__new__(SCRFD)
+        self.detector.input_shape = [1, 3, None, None]
+        self.points = np.array([[24, 36], [56, 36], [40, 49], [28, 64], [52, 64]], dtype=np.float32)
+        self.face = SimpleNamespace(bbox=np.array([10, 20, 70, 80]), embedding=np.ones(512, dtype=np.float32))
+        self.detector.detect = Mock(return_value=(np.array([[-2, 20, 92, 80, .91]]), self.points[None]))
+        self.recognizer = Mock()
+        self.recognizer.get.side_effect = lambda _image, face: setattr(face, "embedding", self.face.embedding)
+        self.app = SimpleNamespace(det_model=self.detector, models={"recognition": self.recognizer}, get=Mock(return_value=[]))
+        self.model = FaceModel.__new__(FaceModel)
+        self.model._active = (self.app, CPU_PROVIDER)
+        self.model._status = ("active", "cpu_only", CPU_PROVIDER)
+        self.model._lock = Lock()
+        self.image = np.zeros((100, 90, 3), dtype=np.uint8)
+
+    def test_empty_primary_reuses_rgb_for_detection_and_recognition(self):
+        result = self.model.detect_and_embed(self.image)
+        self.app.get.assert_called_once()
+        self.detector.detect.assert_called_once()
+        self.assertIs(self.detector.detect.call_args.args[0], self.image)
+        self.assertEqual(self.detector.detect.call_args.kwargs,
+                         {"input_size": (320, 320), "max_num": SMALL_PHOTO_MAX_CANDIDATES + 1})
+        self.assertIs(self.recognizer.get.call_args.args[0], self.image)
+        np.testing.assert_array_equal(self.recognizer.get.call_args.args[1].kps, self.points)
+        self.assertEqual(result[0]["bbox"], (0, 20, 90, 60))
+        self.assertAlmostEqual(float(np.linalg.norm(result[0]["embedding"])), 1, places=6)
+
+    def test_usable_primary_results_skip_retry(self):
+        self.app.get.return_value = [self.face, self.face]
+        self.assertEqual(len(self.model.detect_and_embed(self.image)), 2)
+        self.detector.detect.assert_not_called()
+        self.recognizer.get.assert_not_called()
+
+    def test_retry_is_limited_to_small_rgb_cpu_dynamic_photos(self):
+        sample_images = ((321, 250, 3), (320, 47, 3), (90, 100, 1))
+        for shape in sample_images:
+            with self.subTest(shape=shape):
+                self.assertEqual(self.model.detect_and_embed(np.zeros(shape, dtype=np.uint8)), [])
+        self.assertEqual(self.model.detect_and_embed(self.image.astype(np.float32)), [])
+        self.model._active = (self.app, CUDA_PROVIDER)
+        self.assertEqual(self.model.detect_and_embed(self.image), [])
+        self.model._active = (self.app, CPU_PROVIDER)
+        self.detector.input_shape = [1, 3, 1024, 1024]
+        self.assertEqual(self.model.detect_and_embed(self.image), [])
+        self.detector.detect.assert_not_called()
+
+    def test_retry_ignores_unusable_detections_and_recognizes_only_one_face(self):
+        self.app.get.return_value = [SimpleNamespace(bbox=self.face.bbox, embedding=np.zeros(512))]
+        boxes = np.repeat(np.array([[10, 20, 70, 80, .91]]), 3, axis=0)
+        boxes[0] = (20, 10, 10, 20, .91)
+        marks = np.repeat(self.points[None], len(boxes), axis=0)
+        marks[1] = np.nan
+        self.detector.detect.return_value = (boxes, marks)
+        self.assertEqual(len(self.model.detect_and_embed(self.image)), 1)
+        self.recognizer.get.assert_called_once()
+
+    def test_ambiguous_or_overflowing_retry_does_not_run_recognition(self):
+        for count in (2, SMALL_PHOTO_MAX_CANDIDATES + 1):
+            with self.subTest(count=count):
+                boxes = np.repeat(np.array([[10, 20, 70, 80, .91]]), count, axis=0)
+                if count > 2:
+                    boxes[1:, :4] = 0
+                marks = np.repeat(self.points[None], count, axis=0)
+                self.detector.detect.return_value = (boxes, marks)
+                self.assertEqual(self.model.detect_and_embed(self.image), [])
+        self.recognizer.get.assert_not_called()
+
+    def test_retry_error_leaves_healthy_primary_session_active(self):
+        self.detector.detect.side_effect = RuntimeError("optional shape unavailable")
+        with self.assertLogs("face_manager.face_model", level="WARNING"):
+            self.assertEqual(self.model.detect_and_embed(self.image), [])
+        self.assertEqual(self.model.execution_provider, CPU_PROVIDER)
+        self.assertEqual(self.model._status[0], "active")
+
+    def test_manual_suggestions_retry_on_the_isolated_detector(self):
+        self.detector.det_thresh = .5
+        self.detector.center_cache = {"existing": object()}
+        suggestion = Mock(det_thresh=.5, center_cache=self.detector.center_cache)
+        candidate_boxes = np.array([[1, 2, 85, 95, .93]], dtype=np.float32)
+        suggestion.detect.side_effect = [(np.empty((0, 5)), None), (candidate_boxes, self.points[None])]
+        with patch("backend.models.face_model.copy", return_value=suggestion):
+            np.testing.assert_array_equal(self.model.suggest_face_detections(self.image), candidate_boxes)
+        self.assertEqual(suggestion.det_thresh, .36)
+        self.assertEqual(suggestion.center_cache, {})
+        self.assertEqual(self.detector.det_thresh, .5)
+        self.assertIn("existing", self.detector.center_cache)
+        self.detector.detect.assert_not_called()
+        self.recognizer.get.assert_not_called()
+        self.assertEqual(suggestion.detect.call_count, 2)
+        self.assertIs(suggestion.detect.call_args_list[0].args[0], self.image)
+        self.assertIs(suggestion.detect.call_args_list[1].args[0], self.image)
+        self.assertEqual(suggestion.detect.call_args.kwargs,
+                         {"input_size": (320, 320), "max_num": SMALL_PHOTO_MAX_CANDIDATES + 1})
+
+    def test_shared_signature_distinguishes_retry_capability_for_same_weights(self):
+        self.model._shared_signature_cache = None
+        self.detector.input_size = (1024, 1024)
+        self.detector.det_thresh = .5
+        self.detector.nms_thresh = .4
+        self.detector.input_mean = self.recognizer.input_mean = 127.5
+        self.detector.input_std = self.recognizer.input_std = 128.0
+        self.recognizer.input_size = (112, 112)
+        self.app.models["detection"] = self.detector
+        with tempfile.TemporaryDirectory() as folder:
+            assets = []
+            for task in ("detection", "recognition"):
+                path = Path(folder) / task
+                path.write_bytes(task.encode())
+                assets.append((task, path, _weight_identity(path.stat())))
+            self.app._face_manager_weight_assets = tuple(assets)
+            cpu_signature = self.model.shared_pipeline_signature()
+            self.model._active = (self.app, CUDA_PROVIDER)
+            self.assertNotEqual(cpu_signature, self.model.shared_pipeline_signature())
+            self.model._active = (self.app, CPU_PROVIDER)
+            self.assertEqual(cpu_signature, self.model.shared_pipeline_signature())
 
 
 class ExecutionProviderTest(unittest.TestCase):

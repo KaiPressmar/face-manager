@@ -42,3 +42,8 @@
   border-color: var(--accent-border);
   background: var(--accent-soft);
 }
+
+.gps-observed-places button[aria-disabled="true"] {
+  color: var(--text-muted);
+  cursor: default;
+}

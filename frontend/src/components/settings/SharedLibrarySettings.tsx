@@ -1,6 +1,8 @@
 import React, { useId, useRef, useState } from "react";
 import type { SharedLibraryController } from "../../hooks/useSharedLibrary";
 import { navigationHash } from "../../utils/navigation";
+import { pathBasename } from "../../utils/pathDisplay";
+import { countWithLabel } from "../../utils/germanFormatting";
 import {
   selectImportFolder,
   updateSharedLibrary,
@@ -134,15 +136,23 @@ function SharedFolderEditor({ folder, resource, controller, browsing, setBrowsin
   return (
     <div className="shared-library__folder">
       {folder && <div className="shared-library__status">
-        <h3>{folder.source_path}</h3>
-        <p><strong>{readError ? "Letzter bekannter Stand" : STATUS_LABEL[folder.status]}</strong></p>
-        {!readError && folder.preview && folder.proposed_count !== undefined &&
-          <p>{folder.proposed_count} eindeutig zuordenbar · {conflictCount} zu prüfen</p>}
-        {!readError && !folder.preview && (folder.imported_decisions !== undefined || conflictCount > 0) &&
-          <p>{folder.imported_decisions ?? 0} Zuordnungen übernommen · {conflictCount} zu prüfen</p>}
+        <h4>{pathBasename(folder.source_path ?? "") || "Fotoordner"}</h4>
+        <dl className="shared-library__overview">
+          <div><dt>Verbindung</dt><dd>{readError ? "Letzter bekannter Stand" : STATUS_LABEL[folder.status]}</dd></div>
+          {!readError && (folder.status === "online" || folder.status === "read_only") && (
+            <div><dt>Zugriff</dt><dd>{folder.status === "online" ? "Lesen und schreiben" : "Nur lesen"}</dd></div>
+          )}
+          {!readError && (
+            <div><dt>Offene Fälle</dt><dd>{countWithLabel(conflictCount, "Fall", "Fälle")} zu prüfen</dd></div>
+          )}
+        </dl>
+        {!readError && folder.preview && folder.proposed_count !== undefined && <p>{folder.proposed_count} eindeutig zuordenbar</p>}
+        {!readError && !folder.preview && folder.imported_decisions !== undefined &&
+          <p>{countWithLabel(folder.imported_decisions, "Zuordnung", "Zuordnungen")} übernommen</p>}
         {!readError && folder.status === "offline" && <p>Die lokale Bibliothek bleibt verfügbar. Der Abgleich läuft weiter, sobald der Ordner erreichbar ist.</p>}
         {!readError && folder.status === "read_only" && <p>Dieses Gerät kann den gemeinsamen Stand lesen. Änderungen benötigen Schreibzugriff.</p>}
         {!readError && folder.error && <p className="settings-feedback settings-feedback--error" role="alert">{folder.error}</p>}
+        {folder.source_path && <small className="shared-library__source-path">{folder.source_path}</small>}
         {parentPath && parentPath !== inputs.source_path && <>
           <p id={`${scope}-parent`}>{parentPath}</p>
           <button type="button" className="secondary-button" disabled={disabled}
@@ -285,7 +295,7 @@ export default function SharedLibrarySettings({ controller }: { controller: Shar
 
   return (
     <section className="settings-card shared-library" aria-labelledby="shared-library-title">
-      <h2 id="shared-library-title" className="settings-card__title" tabIndex={-1} ref={heading}>Gemeinsame Ordner</h2>
+      <h3 id="shared-library-title" className="settings-card__title" tabIndex={-1} ref={heading}>Gemeinsame Ordner</h3>
       <p className="settings-card__copy">{resource?.preview
         ? "Die Vorschau prüft vorhandene Zuordnungen zu freigegebenen Fotoordnern. Sie speichert keine Änderungen an der Freigabe oder an der Fotobibliothek."
         : "Face Manager gleicht bestätigte Zuordnungen für freigegebene Fotoordner ab. Die Originaldateien bleiben an ihrem Speicherort."}</p>
@@ -295,7 +305,8 @@ export default function SharedLibrarySettings({ controller }: { controller: Shar
       </div>}
       {resource && <>
         {folders.length > 0 && resource.device_name && <p>Dieses Gerät: {resource.device_name}</p>}
-        {conflictCount > 0 && <a href={navigationHash({ page: "review", reviewView: "shared" })}>Abgleich prüfen ({conflictCount})</a>}
+        {conflictCount > 0 && <a className="secondary-button shared-library__review"
+          href={navigationHash({ page: "review", reviewView: "shared" })}>Abgleich prüfen ({conflictCount})</a>}
         {!folders.length && resource.error && <p className="settings-feedback settings-feedback--error" role="alert">{resource.error}</p>}
         <div className="shared-library__folders">
           {folders.map((folder) => <SharedFolderEditor key={folder.folder_id ?? "legacy"} folder={folder} resource={resource}

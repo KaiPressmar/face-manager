@@ -1,5 +1,6 @@
 """Adaptive import queue with request-level cancellation and staged ETA."""
 
+import json
 import logging
 import math
 import os
@@ -8,19 +9,56 @@ import time
 import uuid
 from collections import OrderedDict, deque
 from concurrent.futures import Future, ThreadPoolExecutor, wait
-from dataclasses import asdict, dataclass, field
+from contextlib import nullcontext
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timezone
+from pathlib import Path
+from sqlite3 import Connection
 from statistics import median
-from typing import Callable, Optional, Protocol
+from typing import Callable, ContextManager, Optional, Protocol
 
 from ..models.face_model import get_compute_mode
 from ..db.schema import get_conn
 from ..error_logging import configure_error_logging
-from .pipeline import ImportCancelled, ImportProcessor, configure_processing_slots
+from .pipeline import (
+    IMPORT_ISSUE_MESSAGES,
+    ImportCancelled,
+    ImportProcessor,
+    ImportSourceUnavailable,
+    check_import_source,
+    configure_processing_slots,
+)
 from .task_control import BackgroundTaskControl
 
 configure_error_logging()
 logger = logging.getLogger("face_manager.import_queue")
+MAX_IMPORT_ISSUES = 40
+WAITING_FOR_SOURCE = "waiting_for_source"
+
+
+def _issue_entries(value, *, limit: int | None = MAX_IMPORT_ISSUES) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        return []
+    if limit is not None:
+        value = value[:limit]
+    return [
+        {"path": item["path"], "kind": item["kind"]}
+        for item in value
+        if isinstance(item, dict)
+        and isinstance(item.get("path"), str)
+        and item["path"]
+        and "\0" not in item["path"]
+        and isinstance(item.get("kind"), str)
+        and item["kind"] in IMPORT_ISSUE_MESSAGES
+    ]
+
+
+def _load_json(value, default):
+    try:
+        result = json.loads(value)
+    except (TypeError, ValueError):
+        return default
+    return result if isinstance(result, type(default)) else default
 
 
 def _utc_now() -> str:
@@ -205,6 +243,8 @@ class ImportJob:
         processed_images: Number of completed or skipped images.
         unavailable_images: Image files that could not be accessed.
         unreadable_images: Accessible files that could not be decoded as images.
+        added_images: Newly processed photos, or ``None`` for older jobs.
+        known_images: Files whose contents were already processed, or ``None`` for older jobs.
         total_faces: Number of faces discovered so far.
         processed_faces: Number of persisted faces.
         last_error: Most recent recoverable or terminal error.
@@ -221,6 +261,8 @@ class ImportJob:
     processed_images: int = 0
     unavailable_images: int = 0
     unreadable_images: int = 0
+    added_images: Optional[int] = None
+    known_images: Optional[int] = None
     total_faces: int = 0
     processed_faces: int = 0
     stage: Optional[str] = None
@@ -229,6 +271,35 @@ class ImportJob:
     stage_total: int = 0
     current_file: Optional[str] = None
     last_error: Optional[str] = None
+    issue_counts: dict[str, int] = field(default_factory=dict)
+    issues: list[dict[str, str]] = field(default_factory=list)
+    retry_paths: list[dict[str, str]] = field(default_factory=list, repr=False)
+    has_earlier_run: bool = False
+    earlier_runs_added_images: int = 0
+    earlier_runs_processed_faces: int = 0
+
+    def can_retry_issues(self) -> bool:
+        return (
+            self.status == "completed"
+            and bool(self.issues)
+            and len(self.issues) == sum(self.issue_counts.values())
+        )
+
+    def reset_progress(self) -> None:
+        # A restarted scan sees committed photos as already known. Keep the
+        # completed work from earlier passes separate from the new scan's totals.
+        self.has_earlier_run |= self.started_at is not None
+        self.earlier_runs_added_images += self.added_images or 0
+        self.earlier_runs_processed_faces += self.processed_faces
+        self.started_at = self.finished_at = self.stage_started_at = None
+        self.stage = self.current_file = self.last_error = None
+        self.total_images = self.hashed_images = self.processed_images = 0
+        self.unavailable_images = self.unreadable_images = 0
+        self.added_images = self.known_images = None
+        self.total_faces = self.processed_faces = 0
+        self.stage_current = self.stage_total = 0
+        self.issue_counts.clear()
+        self.issues.clear()
 
     def to_dict(
         self,
@@ -243,9 +314,14 @@ class ImportJob:
         Returns:
             JSON-compatible job representation.
         """
-        result = asdict(self)
+        result = {item.name: getattr(self, item.name) for item in fields(self) if item.name != "retry_paths"}
+        result["issue_counts"] = self.issue_counts.copy()
+        result["issues"] = [issue.copy() for issue in self.issues]
+        result["can_retry_issues"] = self.can_retry_issues()
         result["queue_position"] = queue_position
-        result["elapsed_seconds"] = _duration_seconds(self.started_at, self.finished_at)
+        result["elapsed_seconds"] = (
+            None if self.status == WAITING_FOR_SOURCE else _duration_seconds(self.started_at, self.finished_at)
+        )
         result["eta_seconds"] = (
             max(0, round(eta_seconds)) if eta_seconds is not None else None
         )
@@ -292,8 +368,6 @@ class ImportJobRepository:
         connection_factory: Callable returning a configured SQLite connection.
     """
 
-    RECOVERABLE_STATUSES = {"queued", "running", "cancelling"}
-
     def __init__(self, connection_factory: Callable = get_conn):
         """Initialize the repository and ensure its table exists.
 
@@ -303,12 +377,11 @@ class ImportJobRepository:
         self._connection_factory = connection_factory
         self._ensure_schema()
 
-    def load(self) -> tuple[list[ImportJob], list[str]]:
+    def load(self, *, pause_pending: bool = False) -> tuple[list[ImportJob], list[str]]:
         """Load visible jobs and recover interrupted work.
 
-        Jobs left in ``running`` or ``cancelling`` state by a process exit are
-        changed back to ``queued``. Their progress counters are reset because
-        the processor reconstructs progress by rescanning committed images.
+        Interrupted work resumes by rescanning committed images. An explicit
+        cancellation survives a restart. Restored work requires a local resume.
 
         Returns:
             Ordered jobs and the ordered IDs that should resume processing.
@@ -326,24 +399,19 @@ class ImportJobRepository:
             pending_ids = []
             for row in rows:
                 job = self._row_to_job(row)
-                if job.status in self.RECOVERABLE_STATUSES:
-                    job.status = "queued"
-                    job.started_at = None
-                    job.finished_at = None
-                    job.total_images = 0
-                    job.hashed_images = 0
-                    job.processed_images = 0
-                    job.unavailable_images = 0
-                    job.unreadable_images = 0
-                    job.total_faces = 0
-                    job.processed_faces = 0
-                    job.stage = None
-                    job.stage_started_at = None
-                    job.stage_current = 0
-                    job.stage_total = 0
-                    job.current_file = None
-                    job.last_error = None
+                if job.status in {"running", "queued"}:
+                    job.status = "paused" if pause_pending else "queued"
+                    job.reset_progress()
                     self._save(connection, job, row["queue_order"])
+                elif pause_pending and job.status == WAITING_FOR_SOURCE:
+                    job.status = "paused"
+                    self._save(connection, job, row["queue_order"])
+                elif job.status == "cancelling":
+                    job.status = "cancelled"
+                    job.current_file = None
+                    job.finished_at = job.finished_at or _utc_now()
+                    self._save(connection, job, row["queue_order"])
+                if job.status == "queued":
                     pending_ids.append(job.id)
                 jobs.append(job)
             connection.commit()
@@ -393,7 +461,8 @@ class ImportJobRepository:
                     stage_current = ?,
                     stage_total = ?,
                     current_file = ?,
-                    last_error = ?
+                    last_error = ?,
+                    issue_report = ?
                 WHERE id = ?
                 """,
                 (
@@ -413,6 +482,7 @@ class ImportJobRepository:
                     job.stage_total,
                     job.current_file,
                     job.last_error,
+                    self._serialize_issues(job),
                     job.id,
                 ),
             )
@@ -430,6 +500,24 @@ class ImportJobRepository:
         try:
             connection.execute("DELETE FROM import_job WHERE id = ?", (job_id,))
             connection.commit()
+        finally:
+            connection.close()
+
+    def update_sources(self, jobs: list[ImportJob], persist: Callable[[Connection], None] | None = None) -> None:
+        """Commit all retargeted jobs together while retaining their queue order."""
+        connection = self._connection_factory()
+        try:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                for job in jobs:
+                    row = connection.execute(
+                        "SELECT queue_order FROM import_job WHERE id = ?", (job.id,)
+                    ).fetchone()
+                    if row is None:
+                        raise RuntimeError("Eine Importaufgabe ist nicht mehr vorhanden.")
+                    self._save(connection, job, row["queue_order"])
+                if persist is not None:
+                    persist(connection)
         finally:
             connection.close()
 
@@ -515,6 +603,8 @@ class ImportJobRepository:
                     stage_total INTEGER NOT NULL DEFAULT 0,
                     current_file TEXT,
                     last_error TEXT,
+                    issue_report TEXT NOT NULL DEFAULT '{}',
+                    retry_paths TEXT NOT NULL DEFAULT '[]',
                     queue_order INTEGER NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_import_job_queue_order
@@ -536,6 +626,8 @@ class ImportJobRepository:
                 "hashed_images": "INTEGER NOT NULL DEFAULT 0",
                 "unavailable_images": "INTEGER NOT NULL DEFAULT 0",
                 "unreadable_images": "INTEGER NOT NULL DEFAULT 0",
+                "issue_report": "TEXT NOT NULL DEFAULT '{}'",
+                "retry_paths": "TEXT NOT NULL DEFAULT '[]'",
             }
             for column, definition in additions.items():
                 if column not in columns:
@@ -562,9 +654,9 @@ class ImportJobRepository:
                 total_images, processed_images, total_faces, processed_faces,
                 hashed_images, unavailable_images, unreadable_images,
                 stage, stage_started_at, stage_current, stage_total,
-                current_file, last_error, queue_order
+                current_file, last_error, issue_report, retry_paths, queue_order
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 folder_path = excluded.folder_path,
                 status = excluded.status,
@@ -584,6 +676,8 @@ class ImportJobRepository:
                 stage_total = excluded.stage_total,
                 current_file = excluded.current_file,
                 last_error = excluded.last_error,
+                issue_report = excluded.issue_report,
+                retry_paths = excluded.retry_paths,
                 queue_order = excluded.queue_order
             """,
             (
@@ -606,9 +700,23 @@ class ImportJobRepository:
                 job.stage_total,
                 job.current_file,
                 job.last_error,
+                ImportJobRepository._serialize_issues(job),
+                json.dumps(job.retry_paths, ensure_ascii=True),
                 queue_order,
             ),
         )
+
+    @staticmethod
+    def _serialize_issues(job: ImportJob) -> str:
+        return json.dumps({
+            "counts": job.issue_counts,
+            "entries": job.issues,
+            "added_images": job.added_images,
+            "known_images": job.known_images,
+            "has_earlier_run": job.has_earlier_run,
+            "earlier_runs_added_images": job.earlier_runs_added_images,
+            "earlier_runs_processed_faces": job.earlier_runs_processed_faces,
+        }, ensure_ascii=True)
 
     @staticmethod
     def _row_to_job(row) -> ImportJob:
@@ -620,6 +728,13 @@ class ImportJobRepository:
         Returns:
             Hydrated import job.
         """
+        report = _load_json(row["issue_report"], {})
+        counts = report.get("counts")
+
+        def count(key: str) -> Optional[int]:
+            value = report.get(key)
+            return value if type(value) is int and value >= 0 else None
+
         return ImportJob(
             id=row["id"],
             folder_path=row["folder_path"],
@@ -632,6 +747,8 @@ class ImportJobRepository:
             processed_images=row["processed_images"],
             unavailable_images=row["unavailable_images"],
             unreadable_images=row["unreadable_images"],
+            added_images=count("added_images"),
+            known_images=count("known_images"),
             total_faces=row["total_faces"],
             processed_faces=row["processed_faces"],
             stage=row["stage"],
@@ -640,6 +757,16 @@ class ImportJobRepository:
             stage_total=row["stage_total"],
             current_file=row["current_file"],
             last_error=row["last_error"],
+            issue_counts={
+                kind: value
+                for kind, value in counts.items()
+                if kind in IMPORT_ISSUE_MESSAGES and type(value) is int and value > 0
+            } if isinstance(counts, dict) else {},
+            issues=_issue_entries(report.get("entries")),
+            retry_paths=_issue_entries(_load_json(row["retry_paths"], []), limit=None),
+            has_earlier_run=report.get("has_earlier_run") is True,
+            earlier_runs_added_images=count("earlier_runs_added_images") or 0,
+            earlier_runs_processed_faces=count("earlier_runs_processed_faces") or 0,
         )
 
 
@@ -653,6 +780,9 @@ class ImportQueue:
     """
 
     TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
+    SOURCE_PROBE_INITIAL_DELAY = 5.0
+    SOURCE_PROBE_MAX_DELAY = 120.0
+    SOURCE_PROBE_LIMIT = 2
     STAGE_ORDER = [
         "scanning",
         "hashing",
@@ -691,6 +821,7 @@ class ImportQueue:
         on_change: Optional[Callable[[], None]] = None,
         on_before_terminal: Optional[Callable[[], None]] = None,
         on_after_terminal: Optional[Callable[[], None]] = None,
+        source_resume_lock: ContextManager[object] | None = None,
     ):
         """Initialize queue state and optionally start its worker.
 
@@ -707,10 +838,12 @@ class ImportQueue:
                 stops being visible as active.
             on_after_terminal: Releases that guard after terminal state and
                 notifications have been published.
+            source_resume_lock: Serializes automatic requeues with library replacement.
         """
         self._on_change = on_change
         self._on_before_terminal = on_before_terminal
         self._on_after_terminal = on_after_terminal
+        self._source_resume_lock = source_resume_lock or nullcontext()
         self._processor = processor or ImportProcessor()
         self._repository = repository or ImportJobRepository()
         self._history_limit = history_limit
@@ -730,6 +863,8 @@ class ImportQueue:
         self._pending = deque()
         self._condition = threading.Condition()
         self._active_job_ids: set[str] = set()
+        self._source_retries: dict[str, tuple[float, float]] = {}
+        self._source_probes: set[str] = set()
         self._cancel_events: dict[str, BackgroundTaskControl] = {}
         self._last_progress_persisted: dict[str, float] = {}
         self._worker: Optional[threading.Thread] = None
@@ -742,12 +877,7 @@ class ImportQueue:
         self._stable_etas: dict[tuple[str, str], StableEta] = {}
         self._avg_images_per_completed_job: Optional[float] = None
         self._stopping = False
-        jobs, pending_ids = self._repository.load()
-        self._jobs.update((job.id, job) for job in jobs)
-        self._pending.extend(pending_ids)
-        for job in jobs:
-            if job.status not in self.TERMINAL_STATUSES:
-                self._cancel_events[job.id] = BackgroundTaskControl()
+        self._load_jobs()
         if auto_start:
             self.start()
 
@@ -767,6 +897,31 @@ class ImportQueue:
                 daemon=True,
             )
             self._worker.start()
+
+    def _load_jobs(self, *, pause_pending: bool = False) -> None:
+        jobs, pending_ids = self._repository.load(pause_pending=pause_pending)
+        self._jobs = OrderedDict((job.id, job) for job in jobs)
+        self._pending = deque(pending_ids)
+        self._cancel_events = {
+            job.id: BackgroundTaskControl() for job in jobs if job.status not in self.TERMINAL_STATUSES
+        }
+        deadline = time.monotonic() + self.SOURCE_PROBE_INITIAL_DELAY
+        self._source_retries = {
+            job.id: (deadline, self.SOURCE_PROBE_INITIAL_DELAY)
+            for job in jobs if job.status == WAITING_FOR_SOURCE
+        }
+
+    def reload_from_library(self) -> None:
+        """Reload restored history while leaving pending imports paused."""
+        with self._condition:
+            if self._active_job_ids or self._pending:
+                raise RuntimeError("Aktive Importe müssen vor der Wiederherstellung beendet sein.")
+            self._load_jobs(pause_pending=True)
+            self._last_progress_persisted.clear()
+            self._live_stage_timing.clear()
+            self._stable_etas.clear()
+            self._stage_stats = {stage: StageTimingStats() for stage in self.STAGE_ORDER}
+            self._avg_images_per_completed_job = None
 
     def stop(self, timeout: float = 2.0) -> None:
         """Request dispatcher shutdown without cancelling active jobs.
@@ -800,7 +955,7 @@ class ImportQueue:
         except Exception:  # pragma: no cover - subscriber must never break work
             logger.exception("Import queue change notification failed")
 
-    def enqueue(self, folder_path: str) -> dict:
+    def enqueue(self, folder_path: str, *, retry_paths: list[dict[str, str]] | None = None) -> dict:
         """Append a folder import request.
 
         Args:
@@ -813,6 +968,7 @@ class ImportQueue:
             id=uuid.uuid4().hex,
             folder_path=folder_path,
             created_at=_utc_now(),
+            retry_paths=retry_paths or [],
         )
         with self._condition:
             self._repository.insert(job)
@@ -823,6 +979,71 @@ class ImportQueue:
             self._condition.notify()
         self._notify_change()
         return job.to_dict(position)
+
+    def retry_issues(self, job_id: str) -> dict:
+        """Requeue only the known skipped files and subfolders of a finished import."""
+        with self._condition:
+            job = self._jobs.get(job_id)
+            if job is None or not job.can_retry_issues():
+                raise ValueError("Starte den Bilderordner erneut, um alle ausgelassenen Pfade zu prüfen.")
+            folder_path = job.folder_path
+            if any(
+                other.folder_path == folder_path and other.status not in self.TERMINAL_STATUSES
+                for other in self._jobs.values()
+            ):
+                raise ValueError("Für diesen Bilderordner ist bereits eine Aufgabe offen.")
+            retry_paths = list(job.issues)
+        return self.enqueue(folder_path, retry_paths=retry_paths)
+
+    def relocate_source(
+        self, old_path: str, new_path: str, *, persist: Callable[[Connection], None] | None = None,
+    ) -> int:
+        """Retarget dormant jobs, including caller updates in the same transaction."""
+        old_root, new_root = Path(old_path), Path(new_path)
+        with self._condition:
+            candidates = [
+                job for job in self._jobs.values()
+                if Path(job.folder_path) == old_root and job.status not in self.TERMINAL_STATUSES
+            ]
+            if any(job.id in self._active_job_ids for job in candidates):
+                raise ValueError("Der Import für diesen Ordner muss erst beendet werden.")
+            moved = []
+            for job in candidates:
+                retry_paths = []
+                for entry in job.retry_paths:
+                    try:
+                        relative = Path(entry["path"]).relative_to(old_root)
+                        if ".." in relative.parts:
+                            raise ValueError
+                    except ValueError as exc:
+                        raise ValueError("Ein Wiederholungspfad liegt außerhalb des bisherigen Bilderordners.") from exc
+                    retry_paths.append({**entry, "path": str(new_root / relative)})
+                relocated = replace(job, folder_path=new_path, retry_paths=retry_paths, issues=[], issue_counts={})
+                relocated.reset_progress()
+                if job.status == WAITING_FOR_SOURCE:
+                    relocated.status = "queued"
+                moved.append(relocated)
+            if moved or persist is not None:
+                self._repository.update_sources(moved, persist)
+            for job in moved:
+                self._jobs[job.id] = job
+                self._source_retries.pop(job.id, None)
+                self._cancel_events[job.id] = BackgroundTaskControl()
+                if job.status == "queued" and job.id not in self._pending:
+                    self._queue_dormant_job(job.id)
+            self._condition.notify_all()
+        if moved:
+            self._notify_change()
+        return len(moved)
+
+    def has_work(self, *, include_paused: bool = True) -> bool:
+        """Check for active, queued or optionally paused imports under the queue lock."""
+        with self._condition:
+            return bool(
+                self._active_job_ids
+                or self._pending
+                or (include_paused and any(job.status == "paused" for job in self._jobs.values()))
+            )
 
     def snapshot(self) -> dict:
         """Return current, queued, and retained terminal jobs.
@@ -859,6 +1080,7 @@ class ImportQueue:
                 "paused_count": sum(
                     1 for job in self._jobs.values() if job.status == "paused"
                 ),
+                "waiting_for_source_count": len(self._source_retries),
                 "max_concurrent_jobs": self._max_concurrent_jobs,
                 "overall_eta_seconds": (
                     round(overall_eta) if overall_eta is not None else None
@@ -916,7 +1138,7 @@ class ImportQueue:
             )
             finalizing_state = job.status if stage == "finalizing" else "queued"
         else:
-            if job.status == "queued":
+            if job.status in {"queued", WAITING_FOR_SOURCE}:
                 scanning_state = "queued"
                 hashing_state = "queued"
                 loading_model_state = "queued"
@@ -1116,6 +1338,8 @@ class ImportQueue:
         """Return ETA per stage as seconds from now until stage completion."""
         if job.status in self.TERMINAL_STATUSES:
             return {stage: 0.0 for stage in self.STAGE_ORDER}
+        if job.status == WAITING_FOR_SOURCE:
+            return {stage: None for stage in self.STAGE_ORDER}
 
         image_count = job.total_images if job.total_images > 0 else self._average_images_per_job()
         if job.stage not in self.STAGE_ORDER:
@@ -1306,6 +1530,7 @@ class ImportQueue:
             self._repository.delete(job_id)
             del self._jobs[job_id]
             self._cancel_events.pop(job_id, None)
+            self._source_retries.pop(job_id, None)
             self._drop_stable_etas(job_id)
             self._notify_change()
             return {"id": job_id, "status": "removed"}
@@ -1318,27 +1543,32 @@ class ImportQueue:
                 return None
             if job.status == "paused":
                 return {"id": job_id, "status": "paused"}
+            self._repository.update(replace(job, status="paused"))
             control = self._cancel_events[job_id]
             if job_id in self._active_job_ids:
                 control.pause()
             elif job_id in self._pending:
                 self._pending.remove(job_id)
             job.status = "paused"
-            self._repository.update(job)
+            self._source_retries.pop(job_id, None)
             self._condition.notify_all()
         self._notify_change()
         return {"id": job_id, "status": "paused"}
 
     def resume(self, job_id: str) -> Optional[dict]:
-        """Resume a paused import without discarding committed progress."""
+        """Resume a paused import or immediately retry a parked source."""
         with self._condition:
             job = self._jobs.get(job_id)
-            if job is None or job.status != "paused":
+            if job is None or job.status not in {"paused", WAITING_FOR_SOURCE}:
                 return None
+            next_status = "running" if job_id in self._active_job_ids else "queued"
+            last_error = None if job.status == WAITING_FOR_SOURCE else job.last_error
+            self._repository.update(replace(job, status=next_status, last_error=last_error))
+            job.status, job.last_error = next_status, last_error
+            self._source_retries.pop(job_id, None)
             control = self._cancel_events.setdefault(job_id, BackgroundTaskControl())
-            if job_id in self._active_job_ids:
+            if next_status == "running":
                 control.resume()
-                job.status = "running"
                 resumed_at = time.monotonic()
                 tracker = self._live_stage_timing.get(job_id)
                 if tracker is not None and tracker.stage == job.stage:
@@ -1348,18 +1578,10 @@ class ImportQueue:
                     )
                 self._rebase_stable_etas(job_id, resumed_at)
             else:
-                job.status = "queued"
-                ordered_ids = list(self._jobs)
-                insert_at = len(self._pending)
-                for index, pending_id in enumerate(self._pending):
-                    if ordered_ids.index(job_id) < ordered_ids.index(pending_id):
-                        insert_at = index
-                        break
-                self._pending.insert(insert_at, job_id)
-            self._repository.update(job)
+                self._queue_dormant_job(job_id)
             self._condition.notify_all()
         self._notify_change()
-        return {"id": job_id, "status": job.status}
+        return {"id": job_id, "status": next_status}
 
     def cancel(self, job_id: str) -> Optional[dict]:
         """Cancel an import while retaining a terminal history entry."""
@@ -1373,13 +1595,13 @@ class ImportQueue:
                 self._cancel_events[job_id].set()
                 result = {"id": job_id, "status": "cancelling"}
             else:
+                cancelled = replace(job, status="cancelled", finished_at=_utc_now(), current_file=None)
+                self._repository.update(cancelled)
+                self._jobs[job_id] = cancelled
                 if job_id in self._pending:
                     self._pending.remove(job_id)
-                job.status = "cancelled"
-                job.finished_at = _utc_now()
-                job.current_file = None
-                self._repository.update(job)
                 self._cancel_events.pop(job_id, None)
+                self._source_retries.pop(job_id, None)
                 self._trim_history()
                 result = {"id": job_id, "status": "cancelled"}
             self._condition.notify_all()
@@ -1413,19 +1635,17 @@ class ImportQueue:
         """Dispatch queued jobs while respecting concurrency limits."""
         while True:
             with self._condition:
-                while (
-                    not self._stopping
-                    and (
-                        not self._pending
-                        or len(self._active_job_ids) >= self._max_concurrent_jobs
-                    )
-                ):
-                    self._condition.wait()
+                while not self._stopping:
+                    probe_delay = self._launch_due_source_probes()
+                    if self._pending and len(self._active_job_ids) < self._max_concurrent_jobs:
+                        break
+                    self._condition.wait(probe_delay)
                 if self._stopping:
                     return
 
                 job_id = self._pending.popleft()
                 job = self._jobs[job_id]
+                job.reset_progress()
                 job.status = "running"
                 job.started_at = _utc_now()
                 job.stage = "scanning"
@@ -1457,24 +1677,87 @@ class ImportQueue:
             )
             self._notify_change()
 
+    def _queue_dormant_job(self, job_id: str) -> None:
+        self._pending.append(job_id)
+        order = {key: index for index, key in enumerate(self._jobs)}
+        self._pending = deque(sorted(self._pending, key=order.__getitem__))
+
+    def _launch_due_source_probes(self) -> float | None:
+        """Start bounded probes without delaying the dispatch of other imports."""
+        now = time.monotonic()
+        retries = sorted(self._source_retries.items(), key=lambda item: item[1][0])
+        for job_id, (deadline, _) in retries:
+            if len(self._source_probes) >= self.SOURCE_PROBE_LIMIT:
+                break
+            if job_id in self._source_probes:
+                continue
+            if deadline > now:
+                return deadline - now
+            self._source_probes.add(job_id)
+            threading.Thread(
+                target=self._probe_source,
+                args=(job_id, self._jobs[job_id].folder_path, self._cancel_events[job_id]),
+                name="face-import-source-probe",
+                daemon=True,
+            ).start()
+        return None
+
+    def _probe_source(self, job_id: str, folder_path: str, control: BackgroundTaskControl) -> None:
+        available = False
+        try:
+            check_import_source(folder_path)
+            available = True
+        except ImportSourceUnavailable:
+            pass
+        except Exception:
+            logger.exception("Could not check import source %s", folder_path)
+
+        with self._source_resume_lock, self._condition:
+            self._source_probes.discard(job_id)
+            self._condition.notify_all()
+            job = self._jobs.get(job_id)
+            if (
+                self._stopping or job is None or job.status != WAITING_FOR_SOURCE
+                or self._cancel_events.get(job_id) is not control
+            ):
+                return
+            if available:
+                resumed = replace(job, status="queued", last_error=None)
+                try:
+                    self._repository.update(resumed)
+                except Exception:
+                    logger.exception("Could not persist automatic resume of import %s", job_id)
+                else:
+                    self._jobs[job_id] = resumed
+                    self._source_retries.pop(job_id, None)
+                    self._queue_dormant_job(job_id)
+            if job_id in self._source_retries:
+                _, delay = self._source_retries[job_id]
+                delay = min(self.SOURCE_PROBE_MAX_DELAY, delay * 2)
+                self._source_retries[job_id] = (time.monotonic() + delay, delay)
+                return
+        self._notify_change()
+
     def _run_job(self, job_id: str, cancel_event: threading.Event) -> tuple[str, Optional[str]]:
-        """Execute one job and return terminal status with optional error."""
+        """Execute one job and return its outcome with an optional error."""
         job = self._jobs[job_id]
         try:
-            self._processor.process(
-                job.folder_path,
-                self._progress_callback(job_id),
-                cancel_event,
-            )
+            args = (job.folder_path, self._progress_callback(job_id), cancel_event)
+            if job.retry_paths:
+                self._processor.process(*args, retry_paths=job.retry_paths)
+            else:
+                self._processor.process(*args)
         except ImportCancelled:
             return "cancelled", None
+        except ImportSourceUnavailable as exc:
+            return WAITING_FOR_SOURCE, str(exc)
         except Exception as exc:  # pragma: no cover - safety net
             logger.exception("Import job %s failed for %s", job_id, job.folder_path)
             return "failed", str(exc)
         return ("cancelled", None) if cancel_event.is_set() else ("completed", None)
 
     def _on_job_done(self, job_id: str, future: Future) -> None:
-        """Persist final job state after worker completion."""
+        """Persist the job state after its worker exits."""
         try:
             final_status, error_message = future.result()
         except Exception as exc:  # pragma: no cover - callback safety
@@ -1488,11 +1771,21 @@ class ImportQueue:
                 if job is None:
                     return
 
-                self._record_stage_stats(job)
+                if job.status == "cancelling":
+                    final_status, error_message = "cancelled", None
+                elif final_status == WAITING_FOR_SOURCE and job.status == "paused":
+                    final_status = "paused"
+                interrupted = final_status == "cancelled" and self._stopping and job.status != "cancelling"
+                if interrupted:
+                    final_status = "paused" if job.status == "paused" else "queued"
+                if final_status != WAITING_FOR_SOURCE:
+                    self._record_stage_stats(job)
                 if error_message:
                     job.last_error = error_message
                 job.status = final_status
-                job.finished_at = _utc_now()
+                job.finished_at = _utc_now() if final_status in self.TERMINAL_STATUSES else None
+                if final_status == "queued":
+                    job.reset_progress()
                 if final_status == "completed":
                     job.stage = "completed"
                     if job.total_images > 0:
@@ -1517,6 +1810,13 @@ class ImportQueue:
                     self._live_stage_timing.pop(job_id, None)
                     self._drop_stable_etas(job_id)
                     self._futures.pop(job_id, None)
+                    if job.status not in self.TERMINAL_STATUSES:
+                        self._cancel_events[job_id] = BackgroundTaskControl()
+                    if job.status == "queued":
+                        self._queue_dormant_job(job_id)
+                    if job.status == WAITING_FOR_SOURCE:
+                        delay = self.SOURCE_PROBE_INITIAL_DELAY
+                        self._source_retries[job_id] = (time.monotonic() + delay, delay)
                     self._condition.notify_all()
                 try:
                     self._trim_history()
@@ -1604,6 +1904,12 @@ class ImportQueue:
                 if job is None:
                     return
                 update_values = dict(changes)
+                issue = update_values.pop("issue", None)
+                if issue:
+                    kind = issue["kind"]
+                    job.issue_counts[kind] = job.issue_counts.get(kind, 0) + 1
+                    if len(job.issues) < MAX_IMPORT_ISSUES:
+                        job.issues.append(issue)
                 next_stage = update_values.get("stage")
                 if next_stage and next_stage != job.stage:
                     self._record_stage_stats(job)

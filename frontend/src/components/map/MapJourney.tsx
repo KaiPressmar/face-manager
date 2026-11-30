@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Journey, JourneyStop } from "./mapData";
 import { describeJourneyPlaces, loadJourneyPlaces, type JourneyPlace } from "./journeyPlaces";
 import { countWithLabel } from "../../utils/germanFormatting";
+import { kilometers } from "./journeyTrips";
 
 const numbers = new Intl.NumberFormat("de-DE");
 const dates = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
@@ -32,12 +33,14 @@ interface Props {
   areaFiltered: boolean;
   onClearArea: () => void;
   onClearDates?: () => void;
+  showLegDistances?: boolean;
 }
 
 const searchable = (text: string) => text.toLocaleLowerCase("de")
   .normalize("NFD").replace(/\p{Diacritic}/gu, "");
 
-export default function MapJourney({ journey, onSelect, stopGroup, onClearGroup, areaFiltered, onClearArea, onClearDates }: Props) {
+export default function MapJourney({ journey, onSelect, stopGroup, onClearGroup, areaFiltered, onClearArea,
+  onClearDates, showLegDistances }: Props) {
   const [places, setPlaces] = useState<readonly JourneyPlace[] | null>(null);
   const [search, setSearch] = useState("");
   const hasStops = journey.stops.length > 0;
@@ -52,6 +55,9 @@ export default function MapJourney({ journey, onSelect, stopGroup, onClearGroup,
     return () => { active = false; };
   }, [hasStops]);
   const locations = useMemo(() => describeJourneyPlaces(journey.stops, places ?? undefined), [journey.stops, places]);
+  const legs = useMemo(() => new Map(journey.connections.map((leg) => [
+    leg.to_stop_id, { fromId: leg.from_stop_id, km: kilometers(leg.from, leg.to) },
+  ])), [journey.connections]);
   const words = searchable(search.trim()).split(/\s+/).filter(Boolean);
   const inGroup = useMemo(() => stopGroup ? new Set(stopGroup) : undefined, [stopGroup]);
   const stopList = inGroup ? journey.stops.filter((stop) => inGroup.has(stop.id)) : journey.stops;
@@ -90,9 +96,13 @@ export default function MapJourney({ journey, onSelect, stopGroup, onClearGroup,
         const location = locations.get(stop.id);
         const match = location?.nearby;
         const inferredCount = stop.inferred_image_ids?.length ?? 0;
+        const leg = showLegDistances && legs.get(stop.id);
         return <li key={stop.id}>
         {index > 0 && stop.section !== visibleStops[index - 1].section && <p className="gps-journey__gap">{areaFiltered
           ? "Neuer Abschnitt im gewählten Bereich" : "Neuer Abschnitt nach mehr als einem Tag ohne Beobachtung"}</p>}
+        {leg && leg.fromId === visibleStops[index - 1]?.id && <p className="gps-journey__gap gps-journey__leg">
+          <span aria-hidden="true">↓</span> {leg.km < 1 ? "Unter 1 km Luftlinie" : `${numbers.format(Math.round(leg.km))} km Luftlinie`}
+        </p>}
         <button type="button" onClick={(event) => onSelect(stop.id, event.currentTarget)}>
           <span className="gps-journey__stop-number"><span className="gps-journey__number-label">Stopp </span>{stop.number}</span>
           <span>

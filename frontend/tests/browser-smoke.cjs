@@ -4,11 +4,17 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const albumLibraryFlow = require('./album-library-flow.cjs');
+const androidDatabaseExportFlow = require('./android-database-export-flow.cjs');
 const archiveAssignmentFlow = require('./archive-assignment-flow.cjs');
+const assignmentReviewFlow = require('./assignment-review-flow.cjs');
+const clusterSafetyFlow = require('./cluster-safety-flow.cjs');
 const compactReviewFlow = require('./compact-review-flow.cjs');
 const helpTourFlow = require('./help-tour-flow.cjs');
+const importSourcesFlow = require('./import-sources-flow.cjs');
+const settingsRestoreFlow = require('./settings-restore-flow.cjs');
 const manualFaceFlow = require('./manual-face-flow.cjs');
 const workspaceNavigationFlow = require('./workspace-navigation-flow.cjs');
+const windowedGalleryFlow = require('./windowed-gallery-flow.cjs');
 const mapFaceliftFlow = require('./map-facelift-flow.cjs');
 const { streetTileFixture } = require('./street-tile-fixture.cjs');
 const personDirectoryFlow = require('./person-directory-flow.cjs');
@@ -61,7 +67,7 @@ async function assertFocusInDialog(page, dialog) {
 }
 
 async function assertTabTrap(page, dialog) {
-  const focusable = dialog.locator('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+  const focusable = dialog.locator(':is(a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])):visible');
   const first = focusable.first();
   const last = focusable.last();
   await first.focus();
@@ -161,7 +167,7 @@ async function firstAssignmentFlow(browser, errors) {
     assert.equal(await page.locator('.cluster-detail-topbar').isVisible(), false);
     await page.reload();
     await openTab.waitFor();
-    await page.getByRole('button', { name: /^Personen korrigieren/ }).click();
+    await page.getByRole('button', { name: /^Alle Zuordnungen/ }).click();
     await page.goBack();
     await openTab.waitFor();
     await page.goBack();
@@ -203,7 +209,7 @@ async function localRecoveryFlow(browser, errors) {
     await page.route('**/api/database/import', async (route) => {
       restores += 1;
       assert.equal(route.request().headers()['x-restore-sha256'], 'preview-checksum');
-      return route.fulfill({ status: 204 });
+      return route.fulfill({ json: { status: 'restored', rename_quarantined_count: 2 } });
     });
     await page.route('**/api/imports', async (route) => {
       if (route.request().method() !== 'POST') return route.continue();
@@ -235,7 +241,9 @@ async function localRecoveryFlow(browser, errors) {
     assert.equal(restores, 0);
     await upload('valid fixture');
     await restoreDialog.getByRole('button', { name: 'Bibliothek wiederherstellen' }).click();
-    await backupCard.getByRole('status').filter({ hasText: 'Die Sicherung wurde wiederhergestellt.' }).waitFor();
+    await backupCard.getByRole('status').filter({
+      hasText: 'Die Sicherung wurde wiederhergestellt. Unter Dateinamen findest du 2 offene Umbenennungen zur manuellen Prüfung.',
+    }).waitFor();
     await backupCard.getByRole('button', { name: 'Vorherige Bibliothek herunterladen' }).waitFor();
     assert.equal(restores, 1);
 
@@ -259,7 +267,35 @@ async function localRecoveryFlow(browser, errors) {
     assert.deepEqual(retryPaths, ['/fixtures/cancelled', '/fixtures/cancelled']);
     await historyJob.getByText('Abgebrochen', { exact: true }).waitFor();
     await retry.waitFor({ state: 'hidden' });
-    console.log('PASS recovery feedback: backup pending/error/retry, cancelled job retry with double-click protection');
+
+    let targetedRetries = 0;
+    await page.route('**/api/imports/partial-job/retry', (route) => {
+      targetedRetries += 1;
+      assert.equal(route.request().method(), 'POST');
+      assert.equal(route.request().postData(), null);
+      return route.fulfill({ status: 202, json: { id: 'partial-retry', status: 'queued' } });
+    });
+    await page.evaluate(() => {
+      window.recoveryTestEvents.dispatchEvent(new MessageEvent('imports', { data: JSON.stringify({
+        jobs: [{ id: 'partial-job', folder_path: '/fixtures/partial', status: 'completed', processed_images: 8,
+          total_images: 8, finished_at: '2026-01-21T12:10:00Z', can_retry_issues: true,
+          issue_counts: { directory_unavailable: 1, image_unreadable: 1 },
+          issues: [{ path: '/fixtures/partial/Unterordner', kind: 'directory_unavailable' },
+            { path: '/fixtures/partial/kaputt.jpg', kind: 'image_unreadable' }] }],
+        running_count: 0, active_job_ids: [],
+      }) }));
+    });
+    const issuesJob = page.locator('article.activity-task').filter({ hasText: 'Abgeschlossen mit Hinweisen' });
+    await issuesJob.getByText('Betroffene Pfade ansehen', { exact: true }).click();
+    await issuesJob.getByText('Ordner nicht erreichbar', { exact: true }).waitFor();
+    await issuesJob.getByText('Datei kann nicht als Bild gelesen werden', { exact: true }).waitFor();
+    await issuesJob.getByRole('button', { name: 'Ausgelassene Pfade erneut prüfen' }).click();
+    await page.getByRole('status').filter({ hasText: 'Ausgelassene Pfade erneut zur Prüfung eingereiht.' }).waitFor();
+    assert.equal(targetedRetries, 1);
+    assert.deepEqual(retryPaths, ['/fixtures/cancelled', '/fixtures/cancelled']);
+    await page.getByRole('button', { name: 'Aktivitäten schließen' }).click();
+    assert.ok(await page.locator('.activity-center__trigger').evaluate((button) => button === document.activeElement));
+    console.log('PASS recovery feedback: backup, whole folder retry, recorded skipped paths and focus return');
   } finally {
     firstBackup.release();
     firstEnqueue.release();
@@ -336,7 +372,7 @@ async function mapFlow(browser, errors) {
     await waitForCount(85);
     await page.getByRole('button', { name: 'Zu den Fotos' }).press('Enter');
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'gps-map-results');
-    await page.getByRole('button', { name: 'Auswahl löschen', exact: true }).click();
+    await page.getByRole('button', { name: /^Bereichsfilter entfernen:/ }).click();
 
     const mapRequest = page.waitForRequest((request) => request.url().includes('/api/map/points?') && request.url().includes('from_date=2025'));
     await page.route('**/api/map/points?**', async (route) => {
@@ -349,8 +385,8 @@ async function mapFlow(browser, errors) {
     assert.equal(await markers.count(), 0, 'Markers from the previous filter stayed active during loading');
     await page.getByLabel('Bis', { exact: true }).fill('2024-12-31');
     await page.getByRole('alert').filter({ hasText: 'Enddatum' }).waitFor();
-    assert.equal(await page.getByText('Karte wird aktualisiert …').count(), 0, 'Invalid dates left the map in a loading state');
-    assert.equal(await markers.count(), 0);
+    await markers.first().waitFor();
+    await page.getByText('Karte wird aktualisiert …').waitFor({ state: 'hidden' });
     await page.unroute('**/api/map/points?**');
     await page.getByRole('button', { name: 'Filter zurücksetzen', exact: true }).click();
     await waitForCount(85);
@@ -367,10 +403,10 @@ async function mapFlow(browser, errors) {
     await waitForCount(14);
     await page.getByLabel('Bis', { exact: true }).fill('2024-12-31');
     await page.getByRole('alert').filter({ hasText: 'Enddatum' }).waitFor();
-    assert.equal(await page.locator('.gps-page__photo').count(), 0);
+    await waitForCount(14);
     await page.getByRole('button', { name: 'Filter zurücksetzen', exact: true }).click();
     await waitForCount(29);
-    await page.getByRole('button', { name: 'Ganze Karte zeigen', exact: true }).click();
+    await page.getByLabel('Kartenausschnitt', { exact: true }).selectOption('Welt');
     await waitForCount(85);
 
     await page.getByRole('button', { name: 'Bereich wählen', exact: true }).click();
@@ -381,7 +417,7 @@ async function mapFlow(browser, errors) {
     await page.mouse.move(box.x + box.width * 215 / 360, box.y + box.height * 55 / 180, { steps: 8 });
     await page.mouse.up();
     await waitForCount(29);
-    await page.getByRole('button', { name: 'Auswahl löschen', exact: true }).click();
+    await page.getByRole('button', { name: /^Bereichsfilter entfernen:/ }).click();
     await waitForCount(85);
 
     await markers.first().waitFor();
@@ -447,8 +483,8 @@ async function mapFlow(browser, errors) {
 
     const resetMapFilters = page.getByRole('button', { name: 'Filter zurücksetzen', exact: true });
     if (await resetMapFilters.count()) await resetMapFilters.click();
-    const showWorld = page.getByRole('button', { name: 'Ganze Karte zeigen', exact: true });
-    if (await showWorld.count()) await showWorld.click();
+    const viewportRegion = page.getByLabel('Kartenausschnitt', { exact: true });
+    await viewportRegion.selectOption('Welt');
     await waitForCount(85);
     await page.route('**/api/map/points?**', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Testfehler Karte"}' }));
     await page.getByLabel('Kartenausschnitt', { exact: true }).selectOption('Europa');
@@ -459,7 +495,7 @@ async function mapFlow(browser, errors) {
     await waitForCount(29);
     await page.getByRole('alert').waitFor({ state: 'hidden' });
 
-    await showWorld.click();
+    await viewportRegion.selectOption('Welt');
     await waitForCount(85);
     await page.route('**/api/map/images?**', (route) => {
       if (!new URL(route.request().url()).searchParams.has('before_id')) return route.continue();
@@ -552,9 +588,9 @@ async function existingFlow(browser, errors) {
     await page.getByRole('button', { name: /Benennungsschema ändern/ }).click();
     await page.waitForURL('**/einstellungen/dateinamen');
     await page.getByRole('navigation', { name: 'Hauptnavigation' }).getByRole('button', { name: 'Personen' }).click();
-    await page.getByRole('button', { name: 'Prüfen', exact: true }).click();
+    await page.getByRole('button', { name: 'Gesichter prüfen', exact: true }).click();
     await page.getByRole('button', { name: /^Ohne Namen / }).click();
-    await page.getByRole('button', { name: /^Personen korrigieren/ }).click();
+    await page.getByRole('button', { name: /^Alle Zuordnungen/ }).click();
     const cards = page.locator('.page-pane--active button.cluster-person-browser__cluster-card');
     await cards.first().waitFor();
     const card = (await cards.count()) > 1 ? cards.nth(1) : cards.first();
@@ -562,20 +598,20 @@ async function existingFlow(browser, errors) {
     await page.keyboard.press('Enter');
     await card.and(page.locator('[aria-pressed="true"]')).waitFor();
     await page.getByRole('button', { name: 'Person bearbeiten' }).click();
-    const personDialog = page.getByRole('dialog', { name: /Anna Beispiel|Ben Beispiel/ });
+    const personDialog = page.getByRole('dialog', { name: 'Person verwalten' });
     await personDialog.waitFor();
-    const personInput = personDialog.getByPlaceholder('Personenname');
+    const personInput = personDialog.getByRole('textbox', { name: 'Personenname' });
     await personInput.fill('Neu Beispiel');
     await page.route('**/api/persons/*', (route) => route.request().method() === 'PATCH'
       ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Testfehler Umbenennen"}' })
       : route.continue());
-    await personDialog.getByRole('button', { name: 'Person umbenennen' }).click();
+    await personDialog.getByRole('button', { name: 'Name speichern' }).click();
     await personDialog.getByRole('alert').filter({ hasText: 'Testfehler Umbenennen' }).waitFor();
     assert.equal(await personInput.inputValue(), 'Neu Beispiel');
     assert.ok(await personDialog.isVisible(), 'Failed rename closed the dialog');
     await page.unroute('**/api/persons/*');
     await page.waitForFunction(() => {
-      const dialog = document.getElementById('person-manage-title')?.closest('[role=dialog]');
+      const dialog = document.querySelector('.person-management[role=dialog]');
       return dialog && !dialog.querySelector('button.primary-button')?.disabled;
     });
     await page.keyboard.press('Escape');
@@ -593,11 +629,9 @@ async function existingFlow(browser, errors) {
     await page.getByRole('button', { name: 'Person bearbeiten' }).click();
     await personDialog.waitFor();
     await personInput.fill('Neu Beispiel');
-    await page.route('**/api/persons', (route) => route.abort('failed'));
     await personInput.press('Enter');
     await personDialog.waitFor({ state: 'hidden' });
     await page.getByText('Neu Beispiel', { exact: true }).first().waitFor();
-    await page.unroute('**/api/persons');
 
     await page.getByRole('button', { name: /^Aussortiert / }).click();
     await screenshot(page, 'existing-flows');
@@ -657,8 +691,8 @@ async function onlineMapDetailsFlow(browser, errors) {
     await page.goto(`${webBase}/#/weltkarte`);
     const maps = page.getByRole('group', { name: 'Weltkarte mit Fotostandorten' });
     const online = page.getByRole('checkbox', { name: 'Kartendetails online', exact: true });
-    assert.equal(await online.isChecked(), false);
     await page.getByText('Kartendarstellung', { exact: true }).click();
+    assert.equal(await online.isChecked(), false);
     const style = page.getByLabel('Kartenstil', { exact: true });
     await style.selectOption('landscape');
     await online.check();
@@ -1236,11 +1270,15 @@ async function liveWorkflowFlow(browser, errors) {
       nextPageGate.release();
     }
     await page.getByRole('button', { name: 'Diese Seite auswählen (2)' }).click();
+    await page.getByRole('combobox', { name: 'Sortierung', exact: true }).selectOption({ label: 'Älteste zuerst' });
+    const pageSize = pagination.getByRole('combobox', { name: 'Pro Seite', exact: true });
+    await pageSize.selectOption('50');
+    await pageSize.selectOption('25');
     await page.getByRole('button', { name: 'Umbenennung prüfen', exact: true }).click();
     const confirmRename = page.getByRole('dialog', { name: 'Dateinamen prüfen' });
     await confirmRename.getByText('foto-26 Anna.jpg', { exact: true }).waitFor();
     await confirmRename.getByText('Zielname bereits belegt', { exact: true }).waitFor();
-    await confirmRename.getByRole('button', { name: 'Dateien jetzt umbenennen' }).click();
+    await confirmRename.getByRole('button', { name: /^\d+ (Datei|Dateien) umbenennen$/ }).click();
     await pagination.getByText('Seite 1 von 1').waitFor();
     assert.equal(await page.locator('.rename-row').count(), 25);
 
@@ -1273,13 +1311,34 @@ async function settingsFlow(browser, errors) {
     await page.getByRole('button', { name: 'Erneut versuchen' }).click();
     const themes = page.getByRole('radiogroup', { name: 'Darstellung' });
     await themes.waitFor();
-    const theme = (label) => themes.getByRole('radio').filter({ has: page.getByText(label, { exact: true }) });
+    const theme = (label) => themes.getByRole('radio', { name: label, exact: true });
     await theme('Hell').click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
-    await theme('Dunkel').click();
+    await theme('Hell').press('ArrowRight');
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+    assert.ok(await theme('Dunkel').isChecked());
     await theme('System').click();
-    assert.equal(await theme('System').getAttribute('aria-checked'), 'true');
+    assert.ok(await theme('System').isChecked());
+
+    const themeSelect = page.getByRole('combobox', { name: 'Farbschema der Anwendung' });
+    const failedSave = async (route) => {
+      if (route.request().postDataJSON()?.ui_theme === 'dark') {
+        await route.fulfill({ status: 503, json: { detail: 'Einstellung vorübergehend nicht verfügbar.' } });
+      } else {
+        await route.continue();
+      }
+    };
+    await page.route('**/api/settings', failedSave);
+    await themeSelect.selectOption('dark');
+    assert.ok(await theme('Dunkel').isChecked());
+    const retryTheme = page.getByRole('button', { name: 'Darstellung erneut speichern' });
+    await retryTheme.waitFor();
+    await page.unroute('**/api/settings', failedSave);
+    const savedTheme = page.waitForResponse((response) => response.url().endsWith('/api/settings')
+      && response.request().postDataJSON()?.ui_theme === 'dark');
+    await retryTheme.click();
+    assert.equal((await savedTheme).status(), 200);
+    await themeSelect.selectOption('system');
 
     await page.goto(`${webBase}/#/einstellungen/dateinamen`);
     const start = page.locator('.settings-format-presets[aria-label="Beginn des Personen-Anhangs"]');
@@ -1295,6 +1354,8 @@ async function settingsFlow(browser, errors) {
     const saved = await response.json();
     assert.equal(saved.filename_person_block_separator, '_');
     assert.equal(saved.filename_person_joiner, ' und ');
+    const ruleHeading = await page.locator('#filename-rule-start').boundingBox();
+    assert.ok(ruleHeading && ruleHeading.width > 180, 'Filename rule heading is squeezed into the former number column');
     await screenshot(page, 'settings');
     console.log('PASS settings: light/dark/system selection and filename preview/save');
   } finally {
@@ -1487,6 +1548,16 @@ async function responsiveFlow(browser, errors) {
       assert.ok(width.page <= width.viewport + 1, `${route}: ${width.page}px document overflows ${width.viewport}px viewport`);
       await screenshot(page, `mobile-${route}`);
     }
+    const section = page.getByRole('combobox', { name: 'Einstellungsbereich' });
+    await section.selectOption('daten');
+    await page.waitForURL('**/#/einstellungen/daten');
+    await page.waitForFunction(() => {
+      const switcher = document.querySelector('.settings-compact-navigation')?.getBoundingClientRect();
+      const data = document.getElementById('settings-daten')?.getBoundingClientRect();
+      return switcher && data && data.top >= switcher.bottom && data.top < innerHeight * 0.6;
+    });
+    await section.selectOption('erkennung');
+    await page.waitForURL('**/#/einstellungen/erkennung');
     console.log('PASS responsive: five pages fit 390px viewport');
   } finally {
     await page.close();
@@ -1614,6 +1685,7 @@ async function reviewInboxFlow(browser, errors) {
     await apply.click();
     await dialog.getByText(/Der Vorschlag hat sich geändert/).waitFor();
     assert.deepEqual(acceptRequests, [{
+      record_history: true,
       assignments: [{ person_id: 1, cluster_id: 3, proposal_token: proposal.proposal_token, face_ids: [601, 603], scope: 'detail' }],
     }]);
     assert.ok(await apply.isDisabled(), 'Stale proposal could be sent again without being reloaded');
@@ -1623,6 +1695,7 @@ async function reviewInboxFlow(browser, errors) {
     await apply.click();
     await inbox.getByRole('heading', { name: 'Keine Vorschläge offen' }).waitFor();
     assert.deepEqual(acceptRequests[1], {
+      record_history: true,
       assignments: [{ person_id: 1, cluster_id: 3, proposal_token: updated.proposal_token, face_ids: [606], scope: 'detail' }],
     });
     assert.equal(acceptRequests.length, 2, 'Refreshing a stale proposal sent an unexpected mutation');
@@ -1641,7 +1714,7 @@ async function selectReviewFaces(dialog, proposal, selection) {
     await checkbox.and(dialog.locator('input:enabled')).waitFor();
     await checkbox.setChecked(selection.includes(number));
   }
-  await dialog.getByText(`${selection.length} von ${proposal.face_ids.length} ausgewählt`, { exact: true }).waitFor();
+  await dialog.getByText(`${proposal.face_ids.length} von ${proposal.face_ids.length} geladen · ${selection.length} ausgewählt`, { exact: true }).waitFor();
 }
 
 async function denseJourneyReview(browser, errors) {
@@ -1765,9 +1838,12 @@ async function denseJourneyReview(browser, errors) {
     await page.getByRole('searchbox', { name: 'Fotoorte suchen' }).fill('Berlin');
     await page.getByRole('button', { name: 'Berlin als Heimatort wählen' }).click();
     await page.getByText('Reisen entdecken', { exact: true }).click();
-    const discovery = page.locator('details').filter({ has: page.getByText('Reisen entdecken', { exact: true }) });
+    const discovery = page.locator('.gps-map-trips');
     await discovery.getByRole('button', { name: /5 Stopps/ }).click();
     await page.getByText('5 Stopps · 25 Fotos', { exact: true }).waitFor();
+    await page.getByRole('region', { name: 'Ausgewählte Reise' }).getByText(/5 Stopps/).waitFor();
+    await results.getByText(/Luftlinie/).first().waitFor();
+    await screenshot(page, 'ausgewaehlte-reiseroute');
     await discovery.getByLabel('Anreise einbeziehen').check();
     await page.getByText('6 Stopps · 30 Fotos', { exact: true }).waitFor();
     await discovery.getByLabel('Rückreise einbeziehen').check();
@@ -1775,10 +1851,11 @@ async function denseJourneyReview(browser, errors) {
     await discovery.getByLabel('Rückreise einbeziehen').uncheck();
     await discovery.getByLabel('Anreise einbeziehen').uncheck();
     await page.getByText('5 Stopps · 25 Fotos', { exact: true }).waitFor();
-    await discovery.getByRole('button', { name: 'Als Reisealbum speichern' }).click();
-    await page.getByLabel('Albumname', { exact: true }).fill('Wien zu Fuß');
-    await page.getByRole('button', { name: 'Album erstellen', exact: true }).click();
-    await page.getByLabel('Album', { exact: true }).selectOption({ label: 'Wien zu Fuß' });
+    await discovery.getByRole('button', { name: 'Reisealbum erstellen' }).click();
+    const travelPicker = page.getByRole('dialog', { name: 'Reisealbum erstellen' });
+    await travelPicker.getByLabel('Albumname', { exact: true }).fill('Wien zu Fuß');
+    await travelPicker.getByRole('button', { name: 'Reisealbum erstellen', exact: true }).click();
+    await page.getByRole('button', { name: 'Reisealbum öffnen', exact: true }).click();
     await page.getByText('5 Stopps · 25 Fotos', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Fotobuchbild gestalten' }).click();
     await album.getByLabel('Titel', { exact: true }).fill('Wiener Spaziergang');
@@ -1786,7 +1863,7 @@ async function denseJourneyReview(browser, errors) {
     await album.getByText('Entwurf im Album gespeichert.', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await album.waitFor({ state: 'hidden' });
-    await page.getByRole('button', { name: 'Fotobuchbild gestalten' }).click();
+    await page.getByRole('button', { name: 'Fotobuchentwurf öffnen' }).click();
     assert.equal(await album.getByLabel('Titel', { exact: true }).inputValue(), 'Wiener Spaziergang');
     console.log('PASS dense journey fixture: 9 trips, inferred photo, city and transport hints, separate transfers, journey album and draft reload');
   } finally {
@@ -1849,7 +1926,40 @@ async function freshInstallFlow(browser, errors) {
     await page.waitForFunction(() => !document.querySelector('[aria-labelledby="whats-new-title"]'));
     assert.equal(await page.getByRole('dialog', { name: /Neu in Face Manager/ }).count(), 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
-    console.log('PASS first start at 320px: opens the library and dismisses release notes');
+    await page.unroute('**/api/changelog/current');
+    await page.route('**/api/changelog/current', (route) => route.fulfill({
+      json: { seen: false, fresh_install: false, versions: [
+        { version: '0.17.1', date: null, sections: [{ title: 'Verbessert', items: ['Fotos einfacher finden.'] }] },
+      ] },
+    }));
+    await page.reload();
+    const news = page.getByRole('button', { name: 'Was ist neu?' });
+    await news.waitFor();
+    assert.equal(await page.getByRole('dialog', { name: /Neu in Face Manager/ }).count(), 0);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+    await news.click();
+    const release = page.getByRole('dialog', { name: /Neu in Face Manager/ });
+    await release.waitFor();
+    const dismissed = page.waitForResponse((response) => response.url().endsWith('/api/changelog/current/acknowledge') && response.ok());
+    await release.getByRole('button', { name: 'Gesamtes Änderungsprotokoll anzeigen' }).click();
+    await dismissed;
+    const changelog = page.getByRole('dialog', { name: 'Änderungsprotokoll' });
+    await changelog.waitFor();
+    await page.keyboard.press('Escape');
+    await changelog.waitFor({ state: 'hidden' });
+    await page.locator('#app-workspace:focus').waitFor();
+    await news.waitFor({ state: 'hidden' });
+    const activity = page.getByRole('button', { name: /^Aktivitäten(?: \(\d+ Aufgaben?\))?$/ });
+    await activity.click();
+    await page.getByRole('button', { name: /^Hardwarestatus:/ }).click();
+    const hardware = page.getByRole('region', { name: 'Hardwarestatus' });
+    await hardware.waitFor();
+    await page.keyboard.press('Escape');
+    await hardware.waitFor({ state: 'hidden' });
+    assert.equal(await activity.getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Escape');
+    assert.equal(await activity.getAttribute('aria-expanded'), 'false');
+    console.log('PASS startup at 320px: non-blocking release notes, activity diagnostics and nested Escape');
   } finally {
     await page.close();
   }
@@ -1935,20 +2045,26 @@ async function suggestionRefreshFlow(browser, errors) {
       firstAssignmentFlow,
       collectSourcesFlow,
       localRecoveryFlow,
+      androidDatabaseExport: (browser, errors) => androidDatabaseExportFlow(browser, errors, newPage, webBase),
       mapFlow,
       mapSelectionAndJourneyFlow,
       archiveAssignment: (browser, errors) => archiveAssignmentFlow(browser, errors, newPage, webBase),
       compactReview: (browser, errors) => compactReviewFlow(browser, errors, newPage, webBase),
       pagedLibraryFacesFlow,
+      windowedGallery: (browser, errors) => windowedGalleryFlow(browser, errors, newPage, webBase),
       liveWorkflowFlow,
       personDirectory: (browser, errors) => personDirectoryFlow(browser, errors, newPage, webBase),
+      assignmentReview: (browser, errors) => assignmentReviewFlow(browser, errors, newPage, webBase, screenshot),
+      clusterSafety: (browser, errors) => clusterSafetyFlow(browser, errors, newPage, webBase),
       existingFlow,
       settingsFlow,
+      settingsRestore: (browser, errors) => settingsRestoreFlow(browser, errors, newPage, webBase),
       previewCacheSettingsFlow,
       responsiveFlow,
       reviewInboxFlow,
       suggestionRefreshFlow,
       albumLibrary: (browser, errors) => albumLibraryFlow(browser, errors, newPage, webBase),
+      importSources: (browser, errors) => importSourcesFlow(browser, errors, newPage, webBase),
       helpTour: (browser, errors) => helpTourFlow(browser, errors, newPage, webBase),
       mapFacelift: (browser, errors) => mapFaceliftFlow(browser, errors, newPage, webBase, apiBase, screenshot),
       faceliftWorkspaces: (browser, errors) => faceliftWorkspacesFlow(browser, errors, newPage, webBase),

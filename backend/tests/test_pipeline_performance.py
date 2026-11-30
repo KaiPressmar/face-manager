@@ -10,10 +10,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
-from PIL import Image
+from PIL import Image, PngImagePlugin
 
 from backend.db import schema
 from backend.services import storage
+from backend.services.face_image_quality import LIMITED_COMPARISON_QUALITY
 from backend.services.face_thumbnails import get_cached_face_thumbnail
 from backend.services.image_thumbnails import get_cached_image_thumbnail
 from backend.services.person_suggestion_worker import PersonSuggestionWorker
@@ -22,12 +23,80 @@ from backend.services.pipeline import (
     ImportCancelled,
     ImportFailed,
     ImportProcessor,
+    ImportResources,
+    ImportSourceUnavailable,
     _file_identity,
     _filesystem_path,
     _matches_imported_identity,
     _stored_filesystem_path,
     get_import_worker_count,
 )
+
+
+class ImportDiscoveryTest(unittest.TestCase):
+    def test_root_unavailable_before_or_during_scan_is_retryable(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            with self.assertRaises(ImportSourceUnavailable):
+                ImportProcessor().process(str(root / "missing"), lambda _: None, threading.Event())
+
+            error = PermissionError(13, "Permission denied", str(root))
+            with patch("backend.services.pipeline.os.scandir", side_effect=error):
+                with self.assertRaises(ImportSourceUnavailable) as failure:
+                    ImportProcessor().process(str(root), lambda _: None, threading.Event())
+            self.assertIs(failure.exception.__cause__, error)
+
+    def test_discovery_reports_unreadable_directory_and_skips_private_staging(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            unreadable = root / "permission denied"
+            staging = root / ".face-manager-rename-work"
+            unreadable.mkdir()
+            staging.mkdir()
+            available = root / "available.jpg"
+            available.touch()
+            (unreadable / "inaccessible.jpg").touch()
+            (staging / "staged.jpg").touch()
+            real_scandir = os.scandir
+            updates = []
+
+            def scandir(path):
+                if Path(_stored_filesystem_path(path)) == unreadable:
+                    raise PermissionError(13, "Permission denied", path)
+                return real_scandir(path)
+
+            with patch("backend.services.pipeline.os.scandir", side_effect=scandir):
+                found = ImportProcessor._find_images(root, updates.append, threading.Event())
+
+            self.assertEqual(found, [available])
+            self.assertEqual([event["issue"] for event in updates if "issue" in event], [
+                {"path": str(unreadable), "kind": "directory_unavailable"},
+            ])
+
+    def test_retry_only_discovers_recorded_files_and_directories_within_source(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "photos"
+            root.mkdir()
+            restored = root / "reconnected"
+            restored.mkdir()
+            restored_photo = restored / "returned.jpg"
+            retry_photo = root / "retry.jpg"
+            other_photo = root / "already.jpg"
+            external_photo = root.parent / "external.jpg"
+            for photo in [restored_photo, retry_photo, other_photo, external_photo]:
+                photo.touch()
+            issues = [
+                {"path": str(path), "kind": kind} for path, kind in [
+                    (restored, "directory_unavailable"), (retry_photo, "image_unreadable"),
+                    (external_photo, "image_unavailable"),
+                ]
+            ]
+            updates = []
+
+            found = ImportProcessor._retry_images(root, issues, updates.append, threading.Event())
+
+            self.assertEqual(found, [restored_photo, retry_photo])
+            self.assertEqual([event["issue"] for event in updates if "issue" in event], [issues[-1]])
 
 
 class ImportWorkerCountTest(unittest.TestCase):
@@ -161,6 +230,62 @@ class HashedImageIteratorTest(unittest.TestCase):
 
 
 class ParallelImportIntegrationTest(unittest.TestCase):
+    def test_exact_copy_backfill_reloads_the_live_index(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "a.png"
+            image = Image.new("RGB", (100, 100), "red")
+            image.save(source)
+            embedding = np.eye(1, 512, dtype=np.float32)[0]
+            model = Mock()
+            model.detect_and_embed.side_effect = [
+                [{"bbox": (10, 10, 30, 30), "embedding": embedding}],
+                [{"bbox": (60, 60, 30, 30), "embedding": embedding}],
+            ]
+            resources = ImportResources()
+            with patch.object(schema, "DB_PATH", str(root / "db.sqlite")), patch.object(resources, "get_model", return_value=model):
+                schema.init_db(scan_sources=False)
+                processor = ImportProcessor(resources)
+                processor.process(str(root), lambda _: None, threading.Event())
+                with closing(schema.get_conn()) as conn, conn:
+                    conn.execute("UPDATE image SET visual_hash = NULL")
+                resources.reset_clusterer()
+                stale_index = resources.get_clusterer()
+                (root / "b.png").write_bytes(source.read_bytes())
+                processor.process(str(root), lambda _: None, threading.Event())
+                self.assertIsNot(resources.get_clusterer(), stale_index)
+
+                metadata = PngImagePlugin.PngInfo()
+                metadata.add_text("Description", "Different file with identical pixels")
+                image.save(root / "c.png", pnginfo=metadata)
+                processor.process(str(root), lambda _: None, threading.Event())
+                with closing(schema.get_conn()) as conn:
+                    pairs = conn.execute("SELECT i.visual_hash, f.cluster_id FROM face f JOIN image i ON i.id = f.image_id").fetchall()
+                self.assertEqual(len(pairs), 2)
+                self.assertTrue(pairs[0][0])
+                self.assertEqual(pairs[0][0], pairs[1][0])
+                self.assertNotEqual(pairs[0][1], pairs[1][1])
+
+    def test_shared_model_result_retains_local_pixel_and_quality_evidence(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            Image.new("RGB", (64, 64), "red").save(root / "photo.png")
+            embedding = np.eye(1, 512, dtype=np.float32)[0]
+            shared = Mock()
+            shared.available_for.return_value = True
+            shared.analyze.return_value = SimpleNamespace(
+                state="reused", faces=[{"bbox": (15, 15, 20, 20), "embedding": embedding}], geometry=(1, 64, 64),
+            )
+            resources = ImportResources()
+            with patch.object(schema, "DB_PATH", str(root / "db.sqlite")), patch.object(resources, "get_model") as model:
+                schema.init_db(scan_sources=False)
+                ImportProcessor(resources, shared_analysis=shared).process(str(root), lambda _: None, threading.Event())
+                with closing(schema.get_conn()) as conn:
+                    result = conn.execute("SELECT visual_hash, comparison_quality FROM image JOIN face ON image.id = face.image_id").fetchone()
+            self.assertTrue(result[0])
+            self.assertEqual(result[1], LIMITED_COMPARISON_QUALITY)
+            model.return_value.detect_and_embed.assert_not_called()
+
     def test_committed_import_triggers_person_suggestions_without_reclustering(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -369,9 +494,13 @@ class ParallelImportIntegrationTest(unittest.TestCase):
     def test_source_change_after_shared_analysis_preserves_previous_library_entry(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
-            photo = root / "photo.png"
+            photos = root / "photos"
+            photos.mkdir()
+            photo = photos / "photo.png"
             Image.new("RGB", (24, 24), "red").save(photo)
             original_hash = ImagePreparer.hash_image(photo).content_hash
+            alternate = root / "alternate.png"
+            alternate.write_bytes(photo.read_bytes())
             embedding = np.zeros(512, dtype=np.float32)
             embedding[0] = 1
             resources = Mock()
@@ -398,11 +527,11 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                         """INSERT INTO image(id, path, directory, filename, content_hash, processed_at,
                                              raw_width, raw_height, exif_orientation)
                            VALUES (1, ?, ?, ?, ?, 'processed', 24, 24, 1)""",
-                        (str(photo), str(root), photo.name, original_hash),
+                        (str(photo), str(photos), photo.name, original_hash),
                     )
-                    conn.execute(
+                    conn.executemany(
                         "INSERT INTO image_location(image_id, path, directory, filename) VALUES (1, ?, ?, ?)",
-                        (str(photo), str(root), photo.name),
+                        [(str(photo), str(photos), photo.name), (str(alternate), str(root), alternate.name)],
                     )
                     conn.execute(
                         "INSERT INTO face(id, image_id, cluster_id, embedding) VALUES (1, 1, 1, ?)",
@@ -412,7 +541,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 Image.new("RGB", (32, 32), "blue").save(photo)
                 analyzed_hash = ImagePreparer.hash_image(photo).content_hash
                 with self.assertRaisesRegex(ImportFailed, "während des Imports geändert"):
-                    ImportProcessor(resources, shared_analysis=shared).process(str(root), lambda _: None, threading.Event())
+                    ImportProcessor(resources, shared_analysis=shared).process(str(photos), lambda _: None, threading.Event())
 
                 with closing(schema.get_conn()) as conn:
                     images = conn.execute("SELECT id, content_hash, raw_width FROM image").fetchall()
@@ -422,7 +551,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                            JOIN cluster c ON c.id = f.cluster_id JOIN person p ON p.id = c.person_id"""
                     ).fetchall()
                     self.assertEqual([tuple(row) for row in images], [(1, original_hash, 24)])
-                    self.assertEqual([tuple(row) for row in locations], [(1, str(photo))])
+                    self.assertEqual({tuple(row) for row in locations}, {(1, str(photo)), (1, str(alternate))})
                     self.assertEqual([tuple(row) for row in faces], [(1, 1, "Anna", embedding.tobytes())])
                     self.assertIsNone(conn.execute("SELECT id FROM cluster WHERE id = 99").fetchone())
                 self.assertNotEqual(ImagePreparer.hash_image(photo).content_hash, analyzed_hash)
@@ -819,6 +948,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             resources.get_clusterer.return_value = Mock()
             processor = ImportProcessor(resources)
             db_path = root / "database.sqlite"
+            result = {}
 
             with (
                 patch.object(schema, "DB_PATH", str(db_path)),
@@ -835,15 +965,18 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 schema.init_db()
                 processor.process(
                     str(photo_dir),
-                    lambda changes: None,
+                    result.update,
                     threading.Event(),
                 )
+                self.assertEqual((result["added_images"], result["known_images"]), (3, 0))
                 first_inference_count = model.detect_and_embed.call_count
+                result.clear()
                 processor.process(
                     str(photo_dir),
-                    lambda changes: None,
+                    result.update,
                     threading.Event(),
                 )
+                self.assertEqual((result["added_images"], result["known_images"]), (0, 3))
 
             self.assertEqual(first_inference_count, 3)
             self.assertEqual(model.detect_and_embed.call_count, 3)
@@ -858,6 +991,8 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             duplicate = photo_dir / "duplicate.jpg"
             Image.new("RGB", (32, 32), color=(100, 20, 30)).save(first)
             duplicate.write_bytes(first.read_bytes())
+            (photo_dir / "damaged.jpg").write_bytes(b"not a JPEG")
+            result = {}
 
             model = Mock(compute_mode="gpu")
             model.detect_and_embed.return_value = []
@@ -876,7 +1011,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 schema.init_db()
                 ImportProcessor(resources).process(
                     str(photo_dir),
-                    lambda changes: None,
+                    result.update,
                     threading.Event(),
                 )
                 conn = schema.get_conn()
@@ -889,6 +1024,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             self.assertEqual(model.detect_and_embed.call_count, 1)
             self.assertEqual(image_count, 1)
             self.assertEqual(location_count, 2)
+            self.assertEqual((result["added_images"], result["known_images"], result["unreadable_images"]), (1, 1, 1))
 
     def test_moved_duplicate_is_registered_without_new_inference(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1111,7 +1247,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             self.assertEqual(model.detect_and_embed.call_count, 1)
             self.assertEqual(locations, [str(copy)])
 
-    def test_changed_file_at_existing_path_is_reprocessed_safely(self):
+    def test_changed_file_at_only_location_preserves_registered_photo(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             photo_dir = root / "photos"
@@ -1120,6 +1256,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             Image.new("RGB", (32, 32), color=(10, 20, 30)).save(photo)
             photo.write_bytes(photo.read_bytes().ljust(1024, b"\0"))
             original = photo.stat()
+            original_hash = ImagePreparer.hash_image(photo).content_hash
 
             model = Mock(compute_mode="gpu")
             model.detect_and_embed.return_value = []
@@ -1149,20 +1286,17 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 replacement.replace(photo)
                 self.assertEqual(photo.stat().st_size, original.st_size)
                 self.assertEqual(photo.stat().st_mtime_ns, original.st_mtime_ns)
-                processor.process(
-                    str(photo_dir),
-                    lambda changes: None,
-                    threading.Event(),
-                )
+                with self.assertRaisesRegex(ImportFailed, "alte Bibliothekseintrag bleibt erhalten"):
+                    processor.process(str(photo_dir), lambda _: None, threading.Event())
                 conn = schema.get_conn()
-                image_count = conn.execute("SELECT COUNT(*) FROM image").fetchone()[0]
+                hashes = [row[0] for row in conn.execute("SELECT content_hash FROM image")]
                 location_count = conn.execute(
                     "SELECT COUNT(*) FROM image_location"
                 ).fetchone()[0]
                 conn.close()
 
-            self.assertEqual(model.detect_and_embed.call_count, 2)
-            self.assertEqual(image_count, 1)
+            self.assertEqual(model.detect_and_embed.call_count, 1)
+            self.assertEqual(hashes, [original_hash])
             self.assertEqual(location_count, 1)
 
     def test_changed_duplicate_path_preserves_other_location(self):

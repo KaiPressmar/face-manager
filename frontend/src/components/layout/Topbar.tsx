@@ -1,17 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { fetchRuntimeInfo, type ImportQueueState, type SharedLibraryState } from "../../utils/api";
 import { useTheme } from "../../theme/ThemeContext";
-import { ThemeMode } from "../../utils/theme";
+import { THEME_MODES, type ThemeMode } from "../../utils/theme";
 import { subscribeToTopic } from "../../utils/events";
 import BackgroundTasksStatus from "../import/BackgroundTasksStatus";
 import FolderPickerModal from "../shared/FolderPickerModal";
 import RuntimeStatus, { type RuntimeStatusInfo } from "./RuntimeStatus";
-
-const THEME_CYCLE: Record<ThemeMode, ThemeMode> = {
-  system: "light",
-  light: "dark",
-  dark: "system",
-};
 
 const THEME_META: Record<ThemeMode, { icon: string; label: string }> = {
   system: { icon: "◐", label: "System" },
@@ -34,16 +28,17 @@ const Topbar: React.FC<{
   // Adding pictures is the one setup action that stays relevant forever, so it
   // lives here and is reachable from every view instead of behind a page.
   const [showImport, setShowImport] = useState(false);
-  const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [importNotice, setImportNotice] = useState(0);
+  const [activitiesRequest, setActivitiesRequest] = useState(0);
   const importButton = useRef<HTMLButtonElement | null>(null);
-  const importNoticeTimer = useRef<number>();
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
 
-  useEffect(() => () => window.clearTimeout(importNoticeTimer.current), []);
   useEffect(() => {
     if (action?.destination === "import") {
       importButton.current?.focus();
       setShowImport(true);
+    } else if (action?.destination === "activities") {
+      setActivitiesRequest((value) => value + 1);
     }
   }, [action]);
 
@@ -110,7 +105,7 @@ const Topbar: React.FC<{
   return (
     <header className="topbar">
       <div className="topbar__actions">
-        <div className="topbar__workflow">
+        <div className="topbar__workflow" role="group" aria-label="Fotos und Aktivitäten">
           <button
             ref={importButton}
             type="button"
@@ -126,40 +121,44 @@ const Topbar: React.FC<{
             </span>
           </button>
           <BackgroundTasksStatus sharedLibrary={sharedLibrary} sharedLibraryReadError={sharedLibraryReadError}
-            openRequest={action?.destination === "activities" ? action.sequence : undefined} />
-          {importNotice && (
-            <span className="topbar-import-notice" role="status">
-              {importNotice}
-            </span>
+            openRequest={activitiesRequest}
+            diagnostics={<RuntimeStatus runtime={runtime} unavailable={runtimeUnavailable} route={route} />} />
+          {importNotice > 0 && (
+            <div className="topbar-import-notice">
+              <span role="status">{importNotice === 1 ? "1 Ordner eingereiht" : `${importNotice} Ordner eingereiht`}</span>
+              <button type="button" className="secondary-button" onClick={() => {
+                setImportNotice(0);
+                setActivitiesRequest((value) => value + 1);
+              }}>Aktivitäten öffnen</button>
+              <button type="button" className="modal-close-button" aria-label="Importhinweis schließen" onClick={() => {
+                setImportNotice(0);
+                importButton.current?.focus();
+              }}>×</button>
+            </div>
           )}
         </div>
 
-        <div className="topbar__utilities">
-          <RuntimeStatus runtime={runtime} unavailable={runtimeUnavailable} route={route} />
+        <div className="topbar__utilities" role="group" aria-label="Anwendung">
           <button id="app-help-trigger" className="theme-toggle" type="button" onClick={onShowHelp}>Hilfe</button>
-          <button
-            type="button"
-            className="theme-toggle"
-            onClick={() => setThemeMode(THEME_CYCLE[themeMode])}
-            title={`Darstellung: ${themeMeta.label} — zum Wechseln klicken`}
-            aria-label={`Darstellung wechseln (aktuell: ${themeMeta.label})`}
-          >
-            <span aria-hidden="true">{themeMeta.icon}</span>
-            <span className="theme-toggle__label">{themeMeta.label}</span>
-          </button>
+          <label className="topbar-theme" title={`Darstellung: ${themeMeta.label}`}>
+            <span className="topbar-theme__icon" aria-hidden="true">{themeMeta.icon}</span>
+            <select className="topbar-theme__select" aria-label="Farbschema der Anwendung"
+              value={themeMode} onChange={(event) => {
+                const mode = THEME_MODES.find((value) => value === event.target.value);
+                if (mode) setThemeMode(mode);
+              }}>
+              {THEME_MODES.map((mode) => <option key={mode} value={mode}>{THEME_META[mode].label}</option>)}
+            </select>
+          </label>
         </div>
       </div>
 
       {showImport && (
         <FolderPickerModal
-          onClose={(started) => {
+          onClose={(queuedCount) => {
             setShowImport(false);
             onImportStateChange(false);
-            if (started) {
-              setImportNotice("Import eingereiht");
-              window.clearTimeout(importNoticeTimer.current);
-              importNoticeTimer.current = window.setTimeout(() => setImportNotice(null), 6000);
-            }
+            if (queuedCount) setImportNotice(queuedCount);
           }}
         />
       )}

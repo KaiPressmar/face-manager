@@ -1,8 +1,63 @@
-.fullscreen-gallery .gallery-locations {
-  max-block-size: min(24vh, 12rem);
-  max-block-size: min(24dvh, 12rem);
-  overflow-y: auto;
+.fullscreen-gallery .gallery-header {
+  gap: 8px 16px;
+}
+
+.fullscreen-gallery .gallery-header .gallery-actions button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.fullscreen-gallery .gallery-actions .gallery-action--primary {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.gallery-details:not([hidden]) {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-end: clamp(8px, 3vw, 24px);
+  z-index: 1;
+  display: grid;
+  gap: 12px;
+  width: min(36rem, 94vw);
+  max-height: 65vh;
+  max-height: min(65dvh, calc(100dvh - 112px));
+  overflow: auto;
   overscroll-behavior: contain;
+  padding: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-1);
+  color: var(--text);
+  box-shadow: var(--shadow-card-hover);
+}
+
+.gallery-details .gallery-actions {
+  flex-wrap: wrap;
+}
+
+.gallery-details .gallery-locations {
+  gap: 10px;
+}
+
+.gallery-details .gallery-location-row {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 4px;
+  padding-block-start: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.gallery-details .gallery-location-row code {
+  font-size: .8125rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.gallery-details .gallery-location-row button {
+  min-height: 32px;
+  font-size: .8125rem;
 }
 
 .fullscreen-gallery .gallery-footer--source-error {
@@ -32,14 +87,20 @@
   cursor: default;
 }
 
-@media (max-width: 430px) {
+@media (max-width: 760px) {
   .fullscreen-gallery .gallery-header {
     flex-wrap: wrap;
-    gap: 6px;
   }
 
   .fullscreen-gallery .gallery-title {
     flex-basis: 100%;
+    min-height: 44px;
+    padding-inline-end: 48px;
+  }
+
+  .fullscreen-gallery .gallery-actions .gallery-close {
+    position: absolute;
+    inset: 8px 12px auto auto;
   }
 
   .fullscreen-gallery .gallery-actions {
@@ -47,19 +108,27 @@
     gap: 6px;
   }
 
-  .fullscreen-gallery .gallery-actions button {
-    min-width: 44px;
-    min-height: 44px;
-  }
-
   .fullscreen-gallery .gallery-actions button:not(.gallery-close) {
     width: auto;
-    padding-inline: 8px;
-    font-size: 11px;
+    padding-inline: 7px;
+    font-size: .8125rem;
   }
 
-  .fullscreen-gallery .gallery-actions button > span,
-  .fullscreen-gallery .gallery-actions .gallery-action--in-locations {
+  .fullscreen-gallery .gallery-actions button > span {
     display: none;
+  }
+
+  .fullscreen-gallery .gallery-footer:not(.gallery-footer--source-error) {
+    display: none;
+  }
+
+  .fullscreen-gallery .gallery-toast {
+    bottom: 67px;
+  }
+}
+
+@media (pointer: coarse) {
+  .gallery-details .gallery-location-row button {
+    min-height: 44px;
   }
 }

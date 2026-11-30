@@ -1,20 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { fetchMapPoints, fetchSelectedMapPoints, type MapPoint } from "../../utils/api";
+import { isAndroidExportAvailable, saveAndroidExport } from "../../utils/androidExport";
 import { countWithLabel } from "../../utils/germanFormatting";
 import type { Journey, JourneyDetail } from "./mapData";
 import { describeJourneyPlaces, findNearbyPlace, loadJourneyPlaces, type JourneyPlace } from "./journeyPlaces";
 import { journeyStopLabel } from "./MapJourney";
+import { fetchMapDraftSource, readMapBounds, readMapDraftSource, type MapDraftSource } from "./mapDraftSource";
 import { suggestJourneyTransport } from "./journeyTransport";
 import {
-  albumAccents, albumDensities, albumOutputSize, albumPaletteColors, albumPhotoQueryBounds, albumTransports, buildMapAlbumArtwork,
-  defaultAlbumFraming, mapAlbumPageToPng, normalizeAlbumColor, type AlbumAccent, type AlbumCustomColors, type AlbumDpi,
+  albumAccents, albumDensities, albumOutputSize, albumPaletteColors, albumPhotoQueryBounds, albumStopAnchors, albumTransports, buildMapAlbumArtwork,
+  defaultAlbumFraming, mapAlbumPageToPng, normalizeAlbumColor, readAlbumStopAnchors, resolveAlbumAnnotations,
+  type AlbumAccent, type AlbumCustomColors, type AlbumDpi, type AlbumStopAnchors,
   type AlbumDimensions, type AlbumFormat, type AlbumFormatting, type AlbumFraming, type AlbumMarkerStyle,
   type AlbumTransport, type MapAlbumPage,
 } from "./MapAlbumArtwork";
 import type { MapBounds, MapStyle } from "./WorldMap";
 import { archiveMapAlbumPages, MAX_ALBUM_ARCHIVE_BYTES, MAX_ALBUM_ARCHIVE_PAGES, MAX_ALBUM_PAGE_BYTES } from "./mapAlbumArchive";
 import satelliteSource from "./world-satellite.json";
+import "./MapAlbumDialog.css";
 
 export interface MapAlbumOpening {
   bounds: MapBounds;
@@ -30,6 +34,8 @@ export interface MapAlbumOpening {
   journeyDetail?: JourneyDetail;
   albumId?: string;
   draft?: unknown;
+  source?: MapDraftSource;
+  replaySource?: boolean;
 }
 
 type AlbumPalette = "sand" | "coast";
@@ -50,6 +56,7 @@ export interface AlbumDraft {
   markerScale: number;
   useViewport: boolean;
   viewportSnapshot?: MapBounds;
+  source?: MapDraftSource;
   transports: Partial<Record<string, AlbumTransport>>;
   style: MapStyle;
   showNames: boolean;
@@ -61,6 +68,7 @@ export interface AlbumDraft {
   showPlaceNames: boolean;
   showRoute: boolean;
   placeNames: Record<string, string>;
+  stopAnchors?: AlbumStopAnchors;
 }
 
 type AlbumData = { points?: MapPoint[]; places?: JourneyPlace[] };
@@ -78,6 +86,12 @@ const formatOptions = [
   ["custom", "Eigene Größe"],
 ] as const;
 const colorFields = [["paper", "Papierfarbe"], ["accent", "Akzentfarbe"], ["land", "Landfarbe"], ["water", "Wasserfarbe"]] as const;
+const defaultCustomDimensions = { width: 3000, height: 3000 };
+const normalizedColors = (colors?: AlbumCustomColors): AlbumCustomColors => Object.fromEntries(colorFields.flatMap(([field]) => {
+  const value = colors?.[field];
+  const normalized = typeof value === "string" ? normalizeAlbumColor(value) : undefined;
+  return normalized ? [[field, normalized]] : [];
+}));
 const day = (value: string) => dateFormatter.format(new Date(value.slice(0, 10) + "T12:00:00Z"));
 const legKey = (leg: { from_stop_id: string; to_stop_id: string }) => `${leg.from_stop_id}:${leg.to_stop_id}`;
 const isChoice = <Choice extends string,>(choices: readonly Choice[], value: unknown): value is Choice =>
@@ -85,50 +99,38 @@ const isChoice = <Choice extends string,>(choices: readonly Choice[], value: unk
 const frameValue = (value: unknown, minimum: number, maximum: number, fallback: number) =>
   typeof value === "number" && Number.isFinite(value) ? Math.min(maximum, Math.max(minimum, Math.round(value))) : fallback;
 
-function readViewportSnapshot(value?: MapBounds) {
-  if (!value) return undefined;
-  const { west, east, south, north } = value;
-  if (![west, east, south, north].every(Number.isFinite) || west === east || south >= north ||
-    Math.abs(west) > 180 || Math.abs(east) > 180 || south < -90 || north > 90) return undefined;
-  return { west, east, south, north };
-}
-
 function readAlbumDraft(value: unknown) {
   if (!value || typeof value !== "object" || !("version" in value) || value.version !== 1) return undefined;
   const draft = value as Partial<AlbumDraft>;
-  const colors = Object.fromEntries(colorFields.flatMap(([field]) => {
-    const value = draft.colors?.[field];
-    return typeof value === "string" && normalizeAlbumColor(value) ? [[field, value]] : [];
-  }));
-  const transports = Object.fromEntries(Object.entries(draft.transports ?? {}).filter(([, value]) =>
-    typeof value === "string" && Object.prototype.hasOwnProperty.call(albumTransports, value)));
+  const colors = normalizedColors(draft.colors);
+  const transports = Object.fromEntries(Object.entries(draft.transports ?? {}).filter(([key, value]) =>
+    /^\d{1,19}:\d{1,19}$/.test(key) && typeof value === "string" && Object.prototype.hasOwnProperty.call(albumTransports, value)));
   const placeNames = Object.fromEntries(Object.entries(draft.placeNames ?? {}).flatMap(([id, name]) =>
     /^[0-9]{1,19}$/.test(id) && typeof name === "string" && name.trim() ? [[id, name.trim().slice(0, 60)]] : []));
   const titleScale = draft.formatting?.titleScale;
   const formatting: AlbumFormatting = {
     typeface: draft.formatting?.typeface === "sans" ? "sans" : "serif",
     alignment: draft.formatting?.alignment === "center" ? "center" : "left",
-    titleScale: typeof titleScale === "number" && Number.isFinite(titleScale) ? Math.min(130, Math.max(75, titleScale)) : 100,
+    titleScale: frameValue(titleScale, 75, 130, 100),
     margins: isChoice(["narrow", "wide"], draft.formatting?.margins) ? draft.formatting.margins : "normal",
     listColumns: draft.formatting?.listColumns === 1 ? 1 : 2,
   };
   const dpi = draft.dpi && albumDensities.includes(draft.dpi) ? draft.dpi : 300;
   return {
-    ...draft, colors, transports, formatting, dpi, placeNames,
+    ...draft, colors, transports, formatting, dpi, placeNames, stopAnchors: readAlbumStopAnchors(draft.stopAnchors),
     title: typeof draft.title === "string" ? draft.title.slice(0, 72) : undefined,
     subtitle: typeof draft.subtitle === "string" ? draft.subtitle.slice(0, 100) : undefined,
     format: draft.format === "square" || isChoice(formatOptions.map(([value]) => value), draft.format)
       ? draft.format : "a4" as const,
-    dimensions: albumOutputSize("custom", dpi, draft.dimensions) ?? { width: 3000, height: 3000 },
+    dimensions: albumOutputSize("custom", dpi, draft.dimensions) ?? defaultCustomDimensions,
     style: isChoice(["standard", "landscape", "satellite"], draft.style) ? draft.style : undefined,
     palette: draft.palette === "coast" ? "coast" as const : "sand" as const,
     accent: isChoice(Object.keys(albumAccents) as AlbumAccent[], draft.accent) ? draft.accent : "automatic" as const,
-    contextPercent: typeof draft.contextPercent === "number" && Number.isFinite(draft.contextPercent)
-      ? Math.max(0, Math.min(100, draft.contextPercent)) : 0,
-    markerScale: typeof draft.markerScale === "number" && Number.isFinite(draft.markerScale)
-      ? Math.max(70, Math.min(140, draft.markerScale)) : 100,
+    contextPercent: frameValue(draft.contextPercent, 0, 100, 0),
+    markerScale: frameValue(draft.markerScale, 70, 140, 100),
     useViewport: draft.useViewport === true,
-    viewportSnapshot: readViewportSnapshot(draft.viewportSnapshot),
+    viewportSnapshot: readMapBounds(draft.viewportSnapshot),
+    source: readMapDraftSource(draft.source),
     showNames: typeof draft.showNames === "boolean" ? draft.showNames : undefined,
     showPeriod: draft.showPeriod !== false,
     showStopsList: draft.showStopsList !== false,
@@ -182,12 +184,34 @@ function albumPeriod(opening: MapAlbumOpening) {
   return undefined;
 }
 
-export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
+export default function MapAlbumDialog({ opening: initialOpening, onClose, onSaveDraft }: {
   opening: MapAlbumOpening; onClose: () => void; onSaveDraft?: (draft: AlbumDraft) => Promise<void>;
 }) {
   const dialog = useRef<HTMLElement>(null);
-  const defaultTitle = opening.scopeTitle?.trim().slice(0, 72) || (opening.journey ? "Meine Reise" : "Meine Fotokarte");
-  const draft = useMemo(() => readAlbumDraft(opening.draft), [opening.draft]);
+  const previewArea = useRef<HTMLElement>(null);
+  const layoutSelect = useRef<HTMLSelectElement>(null);
+  const routeHeading = useRef<HTMLHeadingElement>(null);
+  const recoverySummary = useRef<HTMLElement>(null);
+  const draft = useMemo(() => readAlbumDraft(initialOpening.draft), [initialOpening.draft]);
+  const restoredSource = draft?.source ?? (initialOpening.replaySource ? initialOpening.source : undefined);
+  const sourceNeedsFetch = Boolean(restoredSource?.journey || restoredSource?.trip);
+  const [retry, setRetry] = useState(0);
+  const [restored, setRestored] = useState<{
+    source: MapDraftSource; retry: number;
+    result?: Exclude<Awaited<ReturnType<typeof fetchMapDraftSource>>, { indexing: true }>;
+    indexing?: boolean;
+    error?: string;
+  }>();
+  const sourceResult = restored?.source === restoredSource && restored?.retry === retry ? restored : undefined;
+  const sourceReady = !sourceNeedsFetch || Boolean(sourceResult?.result);
+  const opening = useMemo(() => restoredSource ? {
+    ...initialOpening,
+    bounds: restoredSource.bounds, viewport: restoredSource.viewport, hasSelection: restoredSource.hasSelection,
+    fromDate: restoredSource.fromDate || "", toDate: restoredSource.toDate || "", journeyDetail: restoredSource.journey?.detail,
+    journey: sourceResult?.result?.journey, locationPhotoIds: sourceResult?.result?.imageIds,
+  } : initialOpening, [initialOpening, restoredSource, sourceResult]);
+  const hasJourney = Boolean(restoredSource ? restoredSource.journey : opening.journey);
+  const defaultTitle = opening.scopeTitle?.trim().slice(0, 72) || (hasJourney ? "Meine Reise" : "Meine Fotokarte");
   const [title, setTitle] = useState(draft?.title ?? defaultTitle);
   const [subtitle, setSubtitle] = useState(draft?.subtitle ?? "");
   const [format, setFormat] = useState<AlbumFormat>(draft?.format ?? "a4");
@@ -195,6 +219,7 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
   const [height, setHeight] = useState(String(draft?.dimensions.height ?? 3000));
   const [sizeUnit, setSizeUnit] = useState<"px" | "mm">("px");
   const [dpi, setDpi] = useState<AlbumDpi>(draft?.dpi ?? 300);
+  const [lastCustomDimensions, setLastCustomDimensions] = useState(draft?.dimensions ?? defaultCustomDimensions);
   const [palette, setPalette] = useState<AlbumPalette>(draft?.palette ?? "sand");
   const [accent, setAccent] = useState<AlbumAccent>(draft?.accent ?? "automatic");
   const [colors, setColors] = useState<AlbumCustomColors>(draft?.colors ?? {});
@@ -202,23 +227,23 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
   const [contextPercent, setContextPercent] = useState(draft?.contextPercent ?? 0);
   const [framing, setFraming] = useState(draft?.framing ?? defaultAlbumFraming);
   const [markerScale, setMarkerScale] = useState(draft?.markerScale ?? 100);
-  const canChangeArea = Boolean(opening.hasSelection || opening.journey);
+  const canChangeArea = opening.hasSelection || hasJourney;
   const [useViewport, setUseViewport] = useState(Boolean(canChangeArea && draft?.useViewport));
   const [viewportSnapshot, setViewportSnapshot] = useState(draft?.viewportSnapshot ?? opening.viewport);
   const [transports, setTransports] = useState<Partial<Record<string, AlbumTransport>>>(draft?.transports ?? {});
   const [style, setStyle] = useState(draft?.style ?? opening.style);
   const [showNames, setShowNames] = useState(draft?.showNames ?? opening.showCountryNames);
   const [showPeriod, setShowPeriod] = useState(draft?.showPeriod ?? true);
-  const [layout, setLayout] = useState<AlbumLayout>(draft?.fullBleed ? "bleed" : draft?.showStopsList && opening.journey ? "list" : "map");
+  const [layout, setLayout] = useState<AlbumLayout>(draft?.fullBleed ? "bleed" : draft?.showStopsList && hasJourney ? "list" : "map");
   const [markerStyle, setMarkerStyle] = useState<AlbumMarkerStyle>(draft?.markerStyle ?? "standard");
-  const [showPlaceNames, setShowPlaceNames] = useState(draft?.showPlaceNames ?? Boolean(opening.journey));
+  const [showPlaceNames, setShowPlaceNames] = useState(draft?.showPlaceNames ?? hasJourney);
   const [showRoute, setShowRoute] = useState(draft?.showRoute ?? true);
   const [placeNames, setPlaceNames] = useState(draft?.placeNames ?? {});
+  const [stopAnchors, setStopAnchors] = useState<AlbumStopAnchors>(draft?.stopAnchors ?? {});
   const [nameStopId, setNameStopId] = useState("");
   const showStopsList = layout === "list";
   const fullBleed = layout === "bleed";
   const [data, setData] = useState<AlbumData | null>(null);
-  const [retry, setRetry] = useState(0);
   const [dataError, setDataError] = useState("");
   const [rendered, setRendered] = useState<{
     key: string; opening: MapAlbumOpening; data: AlbumData; pages: MapAlbumPage[];
@@ -230,8 +255,11 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
   const [archivePage, setArchivePage] = useState(0);
   const [savingDraft, setSavingDraft] = useState(false);
   const busy = Boolean(saving || savingDraft);
-  const [saveError, setSaveError] = useState("");
-  const [confirmation, setConfirmation] = useState("");
+  const [exportError, setExportError] = useState<{ key: string; text: string }>();
+  const [lastExport, setLastExport] = useState<{ key: string; text: string }>();
+  const [draftError, setDraftError] = useState<{ key: string; text: string }>();
+  const [draftPersisted, setDraftPersisted] = useState(Boolean(draft));
+  const [resetKey, setResetKey] = useState<string>();
   const [leaveDesign, setLeaveDesign] = useState<"close" | "reset">();
   const confirmationDialog = useRef<HTMLElement>(null);
   const active = useRef(true);
@@ -246,17 +274,27 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
   const dimensions = useMemo(() => sizeUnit === "mm"
     ? { width: Math.round(Number(width) * dpi / MM_PER_INCH), height: Math.round(Number(height) * dpi / MM_PER_INCH) }
     : { width: Number(width), height: Number(height) }, [dpi, height, sizeUnit, width]);
+  const validCustomDimensions = useMemo(() => albumOutputSize("custom", dpi, dimensions), [dpi, dimensions]);
+  useEffect(() => { if (validCustomDimensions) setLastCustomDimensions(validCustomDimensions); }, [validCustomDimensions]);
+  const savedDimensions = validCustomDimensions ?? lastCustomDimensions;
   const size = albumOutputSize(format, dpi, dimensions);
+  const validColors = useMemo(() => normalizedColors(colors), [colors]);
   const availableColorFields = colorFields.filter(([field]) => style !== "satellite" || field === "paper" || field === "accent");
   const invalidColor = availableColorFields.some(([field]) => Boolean(colors[field]?.trim() && !normalizeAlbumColor(colors[field])));
-  const canRender = Boolean(size && !invalidColor);
-  const currentDesign: AlbumDraft = { version: 1, title, subtitle, format, dimensions, dpi, palette, accent, colors, formatting,
+  const canRender = Boolean(sourceReady && size && !invalidColor);
+  const currentDesign: AlbumDraft = { version: 1, title: fileTitle, subtitle: subtitle.trim(), format, dimensions: savedDimensions,
+    dpi, palette, accent, colors: validColors, formatting,
     contextPercent, markerScale, useViewport, transports, style, showNames, showPeriod, showStopsList, fullBleed, framing,
-    markerStyle, showPlaceNames, showRoute, placeNames, viewportSnapshot: useViewport ? viewportSnapshot : undefined };
-  const designKey = JSON.stringify(currentDesign);
+    markerStyle, showPlaceNames, showRoute, placeNames: Object.fromEntries(Object.entries(placeNames).flatMap(([id, name]) =>
+      name.trim() ? [[id, name.trim()]] : [])), stopAnchors, viewportSnapshot: useViewport ? viewportSnapshot : undefined,
+    source: restoredSource ?? initialOpening.source };
+  const designKey = JSON.stringify([currentDesign, format === "custom" && !size ? [width, height] : undefined,
+    invalidColor ? colors : undefined]);
   const savedDesign = useRef({ design: currentDesign, key: designKey });
   const dirty = savedDesign.current.key !== designKey;
   const markDesignSaved = () => { savedDesign.current = { design: currentDesign, key: designKey }; };
+  const draftStatus = dirty ? "Änderungen am Entwurf sind noch nicht gespeichert."
+    : draftPersisted ? "Entwurf im Album gespeichert." : "Für dieses Album ist noch kein Entwurf gespeichert.";
   const defaultColors = albumPaletteColors(palette, accent, Boolean(opening.journey), style);
   const renderKey = `${designKey}:${retry}`;
   const pages = canRender && rendered?.key === renderKey && rendered.opening === opening && rendered.data === data
@@ -265,8 +303,8 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
   const previewCount = rendered?.pages.length ?? 0;
   const previewIndex = Math.min(pageIndex, Math.max(0, previewCount - 1));
   const previewPage = rendered?.pages[previewIndex];
-  const error = dataError || (renderError?.key === renderKey ? renderError.text : "");
-  const updatingPreview = canRender && !page && !error;
+  const error = sourceResult?.error || dataError || (renderError?.key === renderKey ? renderError.text : "");
+  const updatingPreview = (!sourceReady || canRender && !page) && !error;
   const stops = useMemo(() => {
     if (!opening.journey) return undefined;
     const places = describeJourneyPlaces(opening.journey.stops, data?.places);
@@ -288,17 +326,52 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
     const end = stopsById.get(leg.to_stop_id);
     return start && end ? [{ key: legKey(leg), start, end }] : [];
   }), [opening, stopsById]);
+  const annotations = useMemo(() => resolveAlbumAnnotations(stops ?? [], new Set(legs?.map(({ key }) => key)),
+    placeNames, transports, stopAnchors), [stops, legs, placeNames, transports, stopAnchors]);
+  const annotationStopNames = annotations.places.keys;
+  const annotationLegs = annotations.legs.keys;
+  const canReanchor = (id: string, { exceptName, exceptLeg }: { exceptName?: string; exceptLeg?: string } = {}) =>
+    !annotations.conflictingAnchors.has(id) || (
+      (!placeNames[id] || exceptName === id) &&
+      !Object.keys(transports).some((key) => key !== exceptLeg && transports[key] && key.split(":").includes(id))
+    );
   const requestClose = () => {
     if (busy) return;
-    if (dirty) setLeaveDesign("close");
+    if (dirty) {
+      setDraftError(undefined);
+      setLeaveDesign("close");
+    }
     else onClose();
   };
   useModalFocus(dialog, requestClose, !busy);
-  useModalFocus(confirmationDialog, () => setLeaveDesign(undefined), true, Boolean(leaveDesign));
+  useModalFocus(confirmationDialog, () => setLeaveDesign(undefined), !busy, Boolean(leaveDesign));
 
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
 
   useEffect(() => {
+    if (!restoredSource || !sourceNeedsFetch || !initialOpening.albumId) return;
+    const controller = new AbortController();
+    const albumId = initialOpening.albumId;
+    let poll: number | undefined;
+    const load = async () => {
+      try {
+        const result = await fetchMapDraftSource(restoredSource, albumId, controller.signal);
+        if (controller.signal.aborted) return;
+        if (result.indexing === true) {
+          setRestored({ source: restoredSource, retry, indexing: true });
+          poll = window.setTimeout(() => void load(), 2500);
+        } else setRestored({ source: restoredSource, retry, result });
+      } catch (failure) {
+        if (!controller.signal.aborted) setRestored({ source: restoredSource, retry,
+          error: failure instanceof Error ? failure.message : "Die gespeicherte Fotoauswahl konnte nicht geladen werden." });
+      }
+    };
+    void load();
+    return () => { controller.abort(); window.clearTimeout(poll); };
+  }, [initialOpening.albumId, restoredSource, retry, sourceNeedsFetch]);
+
+  useEffect(() => {
+    if (!sourceReady) return;
     const controller = new AbortController();
     setDataError("");
     setData(null);
@@ -317,22 +390,22 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
       });
     }, queryingCrop ? 180 : 0);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [opening, bounds, queryBounds, queryingCrop, retry]);
+  }, [opening, bounds, queryBounds, queryingCrop, retry, sourceReady]);
 
   useEffect(() => {
     if (!data || !canRender) return;
     let current = true;
     const timer = window.setTimeout(() => {
-      const arrivals = new Map(legs?.map((leg) => [leg.end.id, transports[leg.key]]));
+      const arrivals = new Map(legs?.map((leg) => [leg.end.id, transports[annotationLegs[leg.key]]]));
       void buildMapAlbumArtwork({
-        format, dimensions, dpi, title: fileTitle, subtitle: subtitle.trim(), period: showPeriod ? albumPeriod(opening) : undefined,
-        palette, accent, colors, formatting, style, showCountryNames: showNames, showStopsList, bounds, contextPercent, markerScale,
+        format, dimensions: savedDimensions, dpi, title: fileTitle, subtitle: subtitle.trim(), period: showPeriod ? albumPeriod(opening) : undefined,
+        palette, accent, colors: validColors, formatting, style, showCountryNames: showNames, showStopsList, bounds, contextPercent, markerScale,
         fullBleed, framing, markerStyle, showPlaceNames, showRoute, points,
         stops: stops?.map((stop) => {
-          const name = placeNames[stop.id]?.trim();
+          const name = placeNames[annotationStopNames[stop.id]]?.trim();
           return { ...stop, ...(name && { title: name, placeName: name, customPlaceName: true }), arrivalMode: arrivals.get(stop.id) };
         }),
-        connections: opening.journey?.connections.map((leg) => ({ ...leg, transport: transports[legKey(leg)] })),
+        connections: opening.journey?.connections.map((leg) => ({ ...leg, transport: transports[annotationLegs[legKey(leg)]] })),
         fitJourney: Boolean(opening.journey && !useViewport), journeyPadding: opening.journeyDetail === "city" ? .014 : .09,
       }).then((pages) => {
         if (current) {
@@ -345,9 +418,9 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
       });
     }, 120);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [data, canRender, fileTitle, format, dimensions, dpi, opening, palette, accent, colors, formatting, style,
+  }, [data, canRender, fileTitle, format, savedDimensions, dpi, opening, palette, accent, validColors, formatting, style,
     showNames, showPeriod, showStopsList, subtitle, renderKey, bounds, contextPercent, markerScale, stops, legs, transports, useViewport,
-    fullBleed, framing, markerStyle, showPlaceNames, showRoute, points, placeNames]);
+    fullBleed, framing, markerStyle, showPlaceNames, showRoute, points, placeNames, annotationStopNames, annotationLegs]);
 
   useEffect(() => {
     if (!previewPage) return;
@@ -359,28 +432,29 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
   const save = async () => {
     if (!page || busy) return;
     setSaving("page");
-    setSaveError("");
-    setConfirmation("");
+    setExportError(undefined);
     try {
       const png = await mapAlbumPageToPng(page);
       if (!active.current) return;
       const filename = `${exportName}${page.total > 1 ? `-${String(page.number).padStart(2, "0")}` : ""}.png`;
+      let result: NativeSaveResult | undefined;
       if (desktop?.save_album_png) {
         const data = await pngBase64(png);
         if (!active.current) return;
-        const result = await desktop.save_album_png(filename, data);
-        if (result.status === "error") throw new Error(result.message || "Das PNG konnte nicht gespeichert werden.");
-        if (active.current && result.status === "saved") {
-          if (!onSaveDraft && pages.length === 1) markDesignSaved();
-          setConfirmation("PNG gespeichert.");
-        }
+        result = await desktop.save_album_png(filename, data);
+      } else if (isAndroidExportAvailable()) {
+        result = await saveAndroidExport(filename, png);
       } else {
         downloadAlbumFile(png, filename);
-        if (!onSaveDraft && pages.length === 1) markDesignSaved();
-        setConfirmation("PNG erstellt.");
       }
+      if (!active.current || result?.status === "cancelled") return;
+      if (result?.status === "error") throw new Error(result.message || "Das PNG konnte nicht gespeichert werden.");
+      if (!onSaveDraft && pages.length === 1) markDesignSaved();
+      setLastExport({ key: designKey, text: result ? "PNG gespeichert." : "PNG erstellt." });
     } catch (failure) {
-      if (active.current) setSaveError(failure instanceof Error ? failure.message : "Das PNG konnte nicht gespeichert werden.");
+      if (active.current) setExportError({
+        key: designKey, text: failure instanceof Error ? failure.message : "Das PNG konnte nicht gespeichert werden.",
+      });
     } finally {
       if (active.current) setSaving(undefined);
     }
@@ -389,8 +463,7 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
   const saveArchive = async () => {
     if (busy || pages.length < 2 || pages.length > MAX_ALBUM_ARCHIVE_PAGES) return;
     setSaving("archive");
-    setSaveError("");
-    setConfirmation("");
+    setExportError(undefined);
     try {
       const pngFiles: Blob[] = [];
       const nativePages: string[] = [];
@@ -408,22 +481,23 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
       }
       if (!active.current) return;
       const filename = `${exportName}.zip`;
+      let result: NativeSaveResult | undefined;
       if (desktop?.save_album_zip) {
-        const result = await desktop.save_album_zip(filename, nativePages);
-        if (result.status === "error") throw new Error(result.message || "Das ZIP konnte nicht gespeichert werden.");
-        if (active.current && result.status === "saved") {
-          if (!onSaveDraft) markDesignSaved();
-          setConfirmation("ZIP gespeichert.");
-        }
+        result = await desktop.save_album_zip(filename, nativePages);
       } else {
         const archive = await archiveMapAlbumPages(pngFiles);
         if (!active.current) return;
-        downloadAlbumFile(archive, filename);
-        if (!onSaveDraft) markDesignSaved();
-        setConfirmation("ZIP erstellt.");
+        if (isAndroidExportAvailable()) result = await saveAndroidExport(filename, archive);
+        else downloadAlbumFile(archive, filename);
       }
+      if (!active.current || result?.status === "cancelled") return;
+      if (result?.status === "error") throw new Error(result.message || "Das ZIP konnte nicht gespeichert werden.");
+      if (!onSaveDraft) markDesignSaved();
+      setLastExport({ key: designKey, text: result ? "ZIP gespeichert." : "ZIP erstellt." });
     } catch (failure) {
-      if (active.current) setSaveError(failure instanceof Error ? failure.message : "Das ZIP konnte nicht gespeichert werden.");
+      if (active.current) setExportError({
+        key: designKey, text: failure instanceof Error ? failure.message : "Das ZIP konnte nicht gespeichert werden.",
+      });
     } finally {
       if (active.current) setSaving(undefined);
     }
@@ -435,22 +509,40 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
     setWidth(convert(width, dimensions.width));
     setHeight(convert(height, dimensions.height));
     setSizeUnit(unit);
-    setConfirmation("");
   };
 
-  const saveDraft = async () => {
+  const saveDraft = async (closeAfterSave = false) => {
     if (!onSaveDraft || !canRender || busy) return;
     setSavingDraft(true);
-    setSaveError("");
-    setConfirmation("");
+    setDraftError(undefined);
+    setResetKey(undefined);
     try {
-      await onSaveDraft({ ...currentDesign, title: fileTitle, subtitle: subtitle.trim() });
+      const retainedAnchors = new Map<string, string[]>();
+      const keep = (sourceId: string, currentId?: string) => {
+        const current = currentId === undefined ? undefined : stopsById.get(currentId);
+        const anchors = stopAnchors[sourceId] ?? (current && albumStopAnchors(current));
+        if (anchors?.length) retainedAnchors.set(sourceId, anchors);
+      };
+      const placeTargets = Object.fromEntries(Object.entries(annotationStopNames).map(([target, source]) => [source, target]));
+      const legTargets = Object.fromEntries(Object.entries(annotationLegs).map(([target, source]) => [source, target]));
+      for (const id of Object.keys(currentDesign.placeNames)) keep(id, placeTargets[id]);
+      for (const [id, mode] of Object.entries(transports)) {
+        if (!mode) continue;
+        const [from, to] = id.split(":");
+        const [currentFrom, currentTo] = legTargets[id]?.split(":") ?? [];
+        keep(from, currentFrom);
+        keep(to, currentTo);
+      }
+      await onSaveDraft({ ...currentDesign, stopAnchors: Object.fromEntries(retainedAnchors) });
       if (active.current) {
         markDesignSaved();
-        setConfirmation("Entwurf im Album gespeichert.");
+        setDraftPersisted(true);
+        if (closeAfterSave) onClose();
       }
     } catch (failure) {
-      if (active.current) setSaveError(failure instanceof Error ? failure.message : "Der Entwurf konnte nicht gespeichert werden.");
+      if (active.current) setDraftError({
+        key: designKey, text: failure instanceof Error ? failure.message : "Der Entwurf konnte nicht gespeichert werden.",
+      });
     } finally {
       if (active.current) setSavingDraft(false);
     }
@@ -458,22 +550,62 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
 
   const changeColor = (field: keyof AlbumCustomColors, value: string) => {
     setColors((previous) => ({ ...previous, [field]: value }));
-    setConfirmation("");
   };
 
   const changeFormatting = <Key extends keyof AlbumFormatting,>(field: Key, value: AlbumFormatting[Key]) => {
     setFormatting((previous) => ({ ...previous, [field]: value }));
-    setConfirmation("");
+  };
+
+  const updatePlaceName = (id: string, value: string, previousId = id) => {
+    setPlaceNames((names) => {
+      const next = { ...names };
+      delete next[previousId];
+      if (value) next[id] = value;
+      return next;
+    });
+  };
+
+  const updateTransport = (id: string, mode?: AlbumTransport, previousId = id) => {
+    setTransports((modes) => {
+      const next = { ...modes };
+      delete next[previousId];
+      if (mode) next[id] = mode;
+      return next;
+    });
+  };
+
+  const reanchor = (...stopIds: string[]) => {
+    if (!stopIds.length) return;
+    setStopAnchors((previous) => {
+      const next = { ...previous };
+      for (const id of stopIds) {
+        const stop = stopsById.get(id);
+        if (stop && (!next[id] || annotations.conflictingAnchors.has(id))) next[id] = albumStopAnchors(stop);
+      }
+      return next;
+    });
+  };
+
+  const focusAnnotationRecovery = () => {
+    requestAnimationFrame(() => (recoverySummary.current ?? routeHeading.current)?.focus({ preventScroll: true }));
   };
 
   const updateFraming = (next: AlbumFraming) => {
     setFraming(next);
-    setConfirmation("");
     setPageIndex(0);
   };
   const panFraming = (axis: "horizontal" | "vertical", direction: number) => {
     const step = Math.round(1800 / framing.zoom) * direction;
     updateFraming({ ...framing, [axis]: frameValue(framing[axis] + step, -200, 200, 0) });
+  };
+  const focusPreview = () => {
+    previewArea.current?.focus({ preventScroll: true });
+    previewArea.current?.scrollIntoView({ block: "start" });
+  };
+  const fitAllStops = () => {
+    focusPreview();
+    setUseViewport(false);
+    updateFraming(defaultAlbumFraming);
   };
   const discardChanges = () => {
     if (leaveDesign === "close") { onClose(); return; }
@@ -485,6 +617,7 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
     setWidth(String(initial.dimensions.width));
     setHeight(String(initial.dimensions.height));
     setDpi(initial.dpi);
+    setLastCustomDimensions(initial.dimensions);
     setPalette(initial.palette);
     setAccent(initial.accent);
     setColors(initial.colors);
@@ -503,9 +636,11 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
     setShowPlaceNames(initial.showPlaceNames);
     setShowRoute(initial.showRoute);
     setPlaceNames(initial.placeNames);
+    setStopAnchors(initial.stopAnchors ?? {});
     setLeaveDesign(undefined);
-    setSaveError("");
-    setConfirmation("Gestaltung zurückgesetzt.");
+    setDraftError(undefined);
+    setExportError(undefined);
+    setResetKey(savedDesign.current.key);
   };
 
   return <div className="gps-album-overlay">
@@ -514,7 +649,8 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
         <h2 id="gps-album-title">Fotobuchbild erstellen</h2>
         <button type="button" data-initial-focus onClick={requestClose} disabled={busy}>Schließen</button>
       </header>
-      <div className="gps-album-dialog__preview-area">
+      <div className="gps-album-dialog__body">
+      <section ref={previewArea} className="gps-album-dialog__preview-area" aria-label="Druckvorschau" tabIndex={-1}>
         {opening.scopeTitle && <p className="gps-album-dialog__feedback gps-album-dialog__scope">{opening.scopeTitle}</p>}
         <div className="gps-album-dialog__preview" aria-busy={updatingPreview}>
           {preview && preview.page === previewPage && <img src={preview.url} alt="Vorschau des Fotobuchbildes" />}
@@ -523,42 +659,49 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
         <div className="gps-album-dialog__preview-context">
           {previewCount > 1 && <div role="group" aria-label="Fotobuchseiten" className="gps-album-dialog__pages">
             <button type="button" aria-label="Vorherige Seite" disabled={busy || previewIndex === 0} onClick={() => {
-              setPageIndex(previewIndex - 1); setConfirmation("");
+              setPageIndex(previewIndex - 1);
             }}>‹</button>
             <span>Seite {previewIndex + 1} von {previewCount}</span>
             <button type="button" aria-label="Nächste Seite" disabled={busy || previewIndex >= previewCount - 1} onClick={() => {
-              setPageIndex(previewIndex + 1); setConfirmation("");
+              setPageIndex(previewIndex + 1);
             }}>›</button>
           </div>}
           {size && <span className="gps-album-dialog__dimensions">{millimeters.format(size.width / dpi * MM_PER_INCH)} × {millimeters.format(size.height / dpi * MM_PER_INCH)} mm · {dpi} dpi · {size.width} × {size.height} px</span>}
         </div>
-        {updatingPreview && <p className="gps-album-dialog__feedback" role="status">{preview ? "Vorschau wird aktualisiert …" : "Vorschau wird erstellt …"}</p>}
+        {updatingPreview && <p className="gps-album-dialog__feedback" role="status">{sourceResult?.indexing
+          ? "Aufnahmeorte und -zeiten werden geprüft. Die Vorschau erscheint danach."
+          : preview ? "Vorschau wird aktualisiert …" : "Vorschau wird erstellt …"}</p>}
         {!size && <p className="gps-album-dialog__feedback">Prüfe die Bildgröße.</p>}
         {invalidColor && <p className="gps-album-dialog__feedback">Prüfe die Hexcodes unter „Eigene Farben“.</p>}
-        {page && <p className="gps-album-dialog__feedback" role="status">{page.visibleStopCount !== undefined
-          ? `${countWithLabel(page.visibleStopCount, "Stopp", "Stopps")} im Kartenausschnitt`
-          : `${countWithLabel(page.visiblePhotoCount ?? 0, "Foto", "Fotos")} im Kartenausschnitt`}</p>}
+        {page && <div className="gps-album-dialog__coverage">
+          <p className="gps-album-dialog__feedback" role="status">{page.visibleStopCount !== undefined && stops
+            ? `${page.visibleStopCount} von ${stops.length} ${stops.length === 1 ? "Stopp" : "Stopps"} im Kartenausschnitt`
+            : `${countWithLabel(page.visiblePhotoCount ?? 0, "Foto", "Fotos")} im Kartenausschnitt`}</p>
+          {stops && page.visibleStopCount !== undefined && page.visibleStopCount < stops.length &&
+            <button type="button" disabled={busy} onClick={fitAllStops}>Ganze Auswahl einrahmen</button>}
+        </div>}
         {error && <p className="gps-album-dialog__feedback" role="alert">{error}{" "}<button type="button" onClick={() => {
           setData(null); setRenderError(undefined); setRetry((value) => value + 1);
         }}>Erneut versuchen</button></p>}
         {page?.satelliteFallback && <p className="gps-album-dialog__feedback" role="status">Satellitenbild nicht verfügbar. Die Standardkarte wird verwendet.</p>}
         {style === "satellite" && page?.number === 1 && !page.satelliteFallback &&
           <a className="gps-map__credit" href={satelliteSource.url} target="_blank" rel="noreferrer">{satelliteSource.name}</a>}
-      </div>
+        <p className="gps-album-dialog__usage">Füge das PNG in deinem Fotobuchprogramm als Foto ein.</p>
+        {previewCount > MAX_ALBUM_ARCHIVE_PAGES && <p className="gps-album-dialog__feedback">Mehr als {MAX_ALBUM_ARCHIVE_PAGES} Seiten lassen sich einzeln als PNG speichern.</p>}
+      </section>
       <div className="gps-album-dialog__editor">
-        <fieldset className="gps-album-dialog__options" disabled={busy}>
+        <fieldset className="gps-album-dialog__options" aria-label="Seite gestalten" disabled={busy}>
           {!fullBleed && <label className="gps-album-dialog__title-field">Titel<input value={title} placeholder="Ohne Titel" maxLength={72} onChange={(event) => {
-            setTitle(event.target.value); setConfirmation("");
+            setTitle(event.target.value);
           }} /></label>}
-          <label><span id="gps-album-layout">Layout</span><select aria-labelledby="gps-album-layout" value={layout} onChange={(event) => {
-            setLayout(event.target.value as AlbumLayout); setConfirmation(""); setPageIndex(0);
+          <label><span id="gps-album-layout">Layout</span><select ref={layoutSelect} aria-labelledby="gps-album-layout" value={layout} onChange={(event) => {
+            setLayout(event.target.value as AlbumLayout); setPageIndex(0);
           }}><option value="map">Karte auf einer Seite</option><option value="bleed">Randlose Karte</option>
             {opening.journey && <option value="list">Karte mit Stoppliste</option>}</select></label>
           <label><span id="gps-album-format">Format</span><select aria-labelledby="gps-album-format" value={format} onChange={(event) => {
             const next = event.target.value as AlbumFormat;
             setFormat(next);
             if (next !== "custom" && !albumOutputSize(next, dpi)) setDpi(300);
-            setConfirmation("");
           }}>
             {formatOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             {draft?.format === "square" && <option value="square">Quadratisch (25,4 × 25,4 cm)</option>}
@@ -569,27 +712,39 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
             </select></label>
             <label>Breite ({sizeUnit})<input type="number" inputMode={sizeUnit === "mm" ? "decimal" : "numeric"}
               min={sizeUnit === "px" ? 1200 : 0} max={sizeUnit === "px" ? 4800 : undefined} step={sizeUnit === "px" ? 1 : .01} value={width} onChange={(event) => {
-              setWidth(event.target.value); setConfirmation("");
+              setWidth(event.target.value);
             }} aria-invalid={!size} aria-describedby={!size ? "gps-album-dimensions-error" : undefined} /></label>
             <label>Höhe ({sizeUnit})<input type="number" inputMode={sizeUnit === "mm" ? "decimal" : "numeric"}
               min={sizeUnit === "px" ? 1200 : 0} max={sizeUnit === "px" ? 4800 : undefined} step={sizeUnit === "px" ? 1 : .01} value={height} onChange={(event) => {
-              setHeight(event.target.value); setConfirmation("");
+              setHeight(event.target.value);
             }} aria-invalid={!size} aria-describedby={!size ? "gps-album-dimensions-error" : undefined} /></label>
             {!size && <p role="alert" id="gps-album-dimensions-error" className="gps-album-dialog__field-error">
               {sizeUnit === "mm" ? `Wähle je Kante ${millimeters.format(1200 * MM_PER_INCH / dpi)} bis ${millimeters.format(4800 * MM_PER_INCH / dpi)} mm bei ${dpi} dpi.`
                 : "Wähle je Kante 1200 bis 4800 px."} Verwende höchstens 16 Megapixel und ein Seitenverhältnis zwischen 1 zu 2 und 2 zu 1.
             </p>}
           </>}
-          {canChangeArea && <label><span id="gps-album-area">Kartenbereich</span><select aria-labelledby="gps-album-area" value={useViewport ? "viewport" : "selection"} onChange={(event) => {
+        </fieldset>
+        <div className="gps-album-dialog__draft">
+          {onSaveDraft && <>
+            <p className="gps-album-dialog__feedback" role="status">{draftStatus}</p>
+            <button type="button" disabled={!canRender || busy || (!dirty && draftPersisted)} onClick={() => void saveDraft()}>
+              {savingDraft ? "Entwurf wird gespeichert …" : "Entwurf im Album speichern"}
+            </button>
+          </>}
+          <button type="button" disabled={!dirty || busy} onClick={() => setLeaveDesign("reset")}>Gestaltung zurücksetzen</button>
+          {resetKey === designKey && <p className="gps-album-dialog__feedback" role="status">Gestaltung zurückgesetzt.</p>}
+          {draftError?.key === designKey && <p className="gps-album-dialog__feedback" role="alert">{draftError.text}</p>}
+        </div>
+        <section className="gps-album-dialog__option-group" aria-labelledby="gps-album-area-group">
+          <h3 id="gps-album-area-group">Ausschnitt</h3>
+          {canChangeArea && <fieldset className="gps-album-dialog__options gps-album-dialog__options--context" disabled={busy}>
+          <label><span id="gps-album-area">Kartenbereich</span><select aria-labelledby="gps-album-area" value={useViewport ? "viewport" : "selection"} onChange={(event) => {
             const useVisibleArea = event.target.value === "viewport";
             if (useVisibleArea) setViewportSnapshot(opening.viewport);
             setUseViewport(useVisibleArea); updateFraming(defaultAlbumFraming);
           }}><option value="selection">{opening.journey ? "Ganze Auswahl einrahmen" : "Gewählter Bereich"}</option>
-            <option value="viewport">Sichtbarer Kartenausschnitt</option></select></label>}
-          <label><span id="gps-album-palette">Farbwelt</span><select aria-labelledby="gps-album-palette" value={palette} onChange={(event) => {
-            setPalette(event.target.value === "coast" ? "coast" : "sand"); setConfirmation("");
-          }}><option value="sand">Sand &amp; Salbei</option><option value="coast">Küste &amp; Schiefer</option></select></label>
-        </fieldset>
+            <option value="viewport">Sichtbarer Kartenausschnitt</option></select></label>
+          </fieldset>}
         <details className="gps-album-dialog__details">
           <summary>Ausschnitt anpassen</summary>
           <fieldset disabled={busy} className="gps-album-dialog__framing">
@@ -607,11 +762,19 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
             <button type="button" disabled={!framingChanged} onClick={() => updateFraming(defaultAlbumFraming)}>Ausschnitt zurücksetzen</button>
           </fieldset>
         </details>
+        </section>
+        <section className="gps-album-dialog__option-group" aria-labelledby="gps-album-output-group">
+          <h3 id="gps-album-output-group">Gestaltung und Druck</h3>
+          <fieldset className="gps-album-dialog__options gps-album-dialog__options--context" disabled={busy}>
+            <label><span id="gps-album-palette">Farbwelt</span><select aria-labelledby="gps-album-palette" value={palette} onChange={(event) => {
+              setPalette(event.target.value === "coast" ? "coast" : "sand");
+            }}><option value="sand">Sand &amp; Salbei</option><option value="coast">Küste &amp; Schiefer</option></select></label>
+          </fieldset>
         <details className="gps-album-dialog__details">
           <summary tabIndex={0}>Bildgröße und Auflösung</summary>
           <fieldset disabled={busy}>
             <label><span id="gps-album-dpi">Druckauflösung</span><select aria-labelledby="gps-album-dpi" value={dpi} onChange={(event) => {
-              setDpi(Number(event.target.value) as AlbumDpi); setConfirmation("");
+              setDpi(Number(event.target.value) as AlbumDpi);
             }}>
               {albumDensities.map((density) => <option key={density} value={density}
                 disabled={format !== "custom" && !albumOutputSize(format, density)}>{density} dpi</option>)}
@@ -623,21 +786,21 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
           <summary tabIndex={0}>Darstellung</summary>
           <fieldset disabled={busy}>
             <label><span id="gps-album-style">Kartenstil</span><select aria-labelledby="gps-album-style" value={style} onChange={(event) => {
-              setStyle(event.target.value as MapStyle); setConfirmation("");
+              setStyle(event.target.value as MapStyle);
             }}><option value="standard">Standard</option><option value="landscape">Landschaft</option><option value="satellite">Satellit</option></select></label>
             <label><span id="gps-album-frame">Bildausschnitt</span><select aria-labelledby="gps-album-frame" value={contextPercent === 0 ? "close" : contextPercent === 52 ? "wide" : "custom"} onChange={(event) => {
-              setContextPercent(event.target.value === "wide" ? 52 : event.target.value === "custom" ? 25 : 0); setConfirmation("");
+              setContextPercent(event.target.value === "wide" ? 52 : event.target.value === "custom" ? 25 : 0);
             }}><option value="close">Eng einrahmen</option>
               <option value="wide">Mehr Umgebung</option><option value="custom">Individuell</option></select></label>
             <label className="gps-album-dialog__slider"><span>Umgebung</span><input type="range" min={0} max={100} value={contextPercent} onChange={(event) => {
-              setContextPercent(Number(event.target.value)); setConfirmation("");
+              setContextPercent(Number(event.target.value));
             }} aria-label="Umgebung" aria-valuetext={`${contextPercent} Prozent`} /><span aria-hidden="true">{contextPercent} %</span></label>
             {!showStopsList && <label>Markierungen<select value={markerStyle} onChange={(event) => {
-              setMarkerStyle(event.target.value as AlbumMarkerStyle); setConfirmation("");
+              setMarkerStyle(event.target.value as AlbumMarkerStyle);
             }}><option value="standard">{opening.journey ? "Stopps und Anzahl bei Wiederbesuchen" : "Fotoanzahl"}</option>
               <option value="dots">Punkte</option><option value="none">Ausblenden</option></select></label>}
             <label className="gps-album-dialog__slider"><span>Markergröße</span><input type="range" min={70} max={140} value={markerScale} onChange={(event) => {
-              setMarkerScale(Number(event.target.value)); setConfirmation("");
+              setMarkerScale(Number(event.target.value));
             }} disabled={!showStopsList && markerStyle === "none"} aria-label="Markergröße"
               aria-valuetext={`${markerScale} Prozent`} /><span aria-hidden="true">{markerScale} %</span></label>
             <label><span id="gps-album-accent">{opening.journey ? "Routenfarbe" : "Markerfarbe"}</span>
@@ -646,16 +809,16 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
                 setAccent(event.target.value as AlbumAccent); changeColor("accent", "");
               }}>{Object.entries(albumAccents).map(([value, { name }]) => <option key={value} value={value}>{name}</option>)}</select></label>
             <label><input type="checkbox" checked={showNames} onChange={(event) => {
-              setShowNames(event.target.checked); setConfirmation("");
+              setShowNames(event.target.checked);
             }} /> Ländernamen</label>
             {!showStopsList && <label><input type="checkbox" checked={showPlaceNames} disabled={markerStyle === "none"} onChange={(event) => {
-              setShowPlaceNames(event.target.checked); setConfirmation("");
+              setShowPlaceNames(event.target.checked);
             }} /> Ortsnamen an Markierungen</label>}
             {opening.journey && <label><input type="checkbox" checked={showRoute} onChange={(event) => {
-              setShowRoute(event.target.checked); setConfirmation("");
+              setShowRoute(event.target.checked);
             }} /> Verbindungslinien</label>}
             {!fullBleed && <label><input type="checkbox" checked={showPeriod} onChange={(event) => {
-              setShowPeriod(event.target.checked); setConfirmation("");
+              setShowPeriod(event.target.checked);
             }} /> Zeitraum im Bild</label>}
           </fieldset>
         </details>
@@ -680,7 +843,7 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
               Gib einen Hexcode mit drei oder sechs Stellen ein, etwa #3B91A8.
             </p>}
             <button type="button" disabled={!Object.values(colors).some(Boolean)} onClick={() => {
-              setColors({}); setConfirmation("");
+              setColors({});
             }}>Eigene Farben zurücksetzen</button>
           </fieldset>
         </details>
@@ -688,7 +851,7 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
           <summary tabIndex={0}>Schrift und Layout</summary>
           <fieldset disabled={busy}>
             <label>Unterzeile (optional)<input value={subtitle} maxLength={100} onChange={(event) => {
-              setSubtitle(event.target.value); setConfirmation("");
+              setSubtitle(event.target.value);
             }} /></label>
             <label>Schrift<select aria-label="Schrift" value={formatting.typeface ?? "serif"} onChange={(event) => {
               changeFormatting("typeface", event.target.value === "sans" ? "sans" : "serif");
@@ -708,39 +871,92 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
             }}><option value="1">Eine Spalte</option><option value="2">Zwei Spalten</option></select></label>}
           </fieldset>
         </details>}
-        {stopToName && <details className="gps-album-dialog__details">
+        </section>
+        {stopToName && <section className="gps-album-dialog__option-group" aria-labelledby="gps-album-route-group">
+        <h3 id="gps-album-route-group" ref={routeHeading} tabIndex={-1}>Route und Stopps</h3>
+        {!!(annotations.places.unresolved.length || annotations.legs.unresolved.length) &&
+          <details className="gps-album-dialog__details">
+            <summary ref={recoverySummary}>Nicht zugeordnete Beschriftungen und Verkehrsmittel</summary>
+            <p>Die Stopps oder Etappen haben sich geändert. Die Angaben bleiben im Entwurf gespeichert. Wähle ein neues Ziel oder entferne die Angabe.</p>
+            <fieldset disabled={busy} className="gps-album-dialog__stop-names">
+              {annotations.places.unresolved.map((id) => <div key={id}>
+                <label>Ortsname „{placeNames[id]}“ zuordnen
+                  <select value="" onChange={(event) => {
+                    const target = event.currentTarget.value;
+                    if (target) {
+                      updatePlaceName(target, placeNames[id], id);
+                      reanchor(target);
+                      focusAnnotationRecovery();
+                    }
+                  }}>
+                    <option value="">Stopp auswählen</option>
+                    {stops?.filter(({ id: target }) => !annotationStopNames[target] && (!placeNames[target] || target === id) &&
+                      canReanchor(target, { exceptName: id }))
+                      .map((stop) => <option value={stop.id} key={stop.id}>{stop.number}. {stop.title}</option>)}
+                  </select>
+                </label>
+                <button type="button" onClick={() => { updatePlaceName(id, ""); focusAnnotationRecovery(); }}
+                  aria-label={`Ortsname „${placeNames[id]}“ entfernen`}>Entfernen</button>
+              </div>)}
+              {annotations.legs.unresolved.map((id) => {
+                const mode = transports[id];
+                if (!mode) return null;
+                return <div key={id}>
+                  <label>Verkehrsmittel „{albumTransports[mode].label}“ zuordnen
+                    <select value="" onChange={(event) => {
+                      const target = event.currentTarget.value;
+                      if (target) {
+                        updateTransport(target, mode, id);
+                        reanchor(...target.split(":"));
+                        focusAnnotationRecovery();
+                      }
+                    }}>
+                      <option value="">Etappe auswählen</option>
+                      {legs?.filter(({ key, start, end }) => !annotationLegs[key] && (!transports[key] || key === id) &&
+                        [start.id, end.id].every((stopId) => canReanchor(stopId, { exceptLeg: id })))
+                        .map(({ key, start, end }) => <option key={key} value={key}>{start.number}. {start.title} → {end.number}. {end.title}</option>)}
+                    </select>
+                  </label>
+                  <button type="button" onClick={() => { updateTransport(id); focusAnnotationRecovery(); }}
+                    aria-label={`Verkehrsmittel „${albumTransports[mode].label}“ entfernen`}>Entfernen</button>
+                </div>;
+              })}
+            </fieldset>
+          </details>}
+        <details className="gps-album-dialog__details">
           <summary>Stopps beschriften</summary>
           <fieldset disabled={busy} className="gps-album-dialog__stop-names">
             <label>Stopp<select value={stopToName.id} onChange={(event) => setNameStopId(event.target.value)}>
               {stops?.map((stop) => <option key={stop.id} value={stop.id}>{stop.number}. {stop.title}</option>)}
             </select></label>
-            <label>Eigener Ortsname<input value={placeNames[stopToName.id] ?? ""} maxLength={60}
+            <label>Eigener Ortsname<input value={placeNames[annotationStopNames[stopToName.id]] ?? ""} maxLength={60}
+              disabled={annotations.places.unresolved.includes(stopToName.id) ||
+                !annotationStopNames[stopToName.id] && !canReanchor(stopToName.id)}
               placeholder={stopToName.placeName ?? stopToName.title} onChange={(event) => {
-                const value = event.target.value;
-                setPlaceNames((names) => {
-                  const next = { ...names };
-                  if (value) next[stopToName.id] = value;
-                  else delete next[stopToName.id];
-                  return next;
-                });
-                setConfirmation("");
+                const storedId = annotationStopNames[stopToName.id];
+                if (!storedId && annotations.conflictingAnchors.has(stopToName.id)) reanchor(stopToName.id);
+                updatePlaceName(storedId ?? stopToName.id, event.target.value);
               }} /></label>
           </fieldset>
-        </details>}
+        </details>
         {Boolean(legs?.length) && <details className="gps-album-dialog__details gps-album-dialog__route">
           <summary tabIndex={0}>Route gestalten</summary>
           <p>Verkehrsmittel pro Etappe wählen. Vorschläge beruhen auf Luftlinie und Aufnahmezeiten.</p>
           <fieldset disabled={busy} aria-label="Verkehrsmittel pro Etappe">
             {legs?.map(({ key, start, end }) => {
               const controlId = `gps-album-transport-${key}`;
-              const hint = !transports[key] ? suggestJourneyTransport(start, end) : undefined;
+              const storedKey = annotationLegs[key] ?? key;
+              const unresolved = annotations.legs.unresolved.includes(key) ||
+                !annotationLegs[key] && ![start.id, end.id].every((id) => canReanchor(id));
+              const hint = !unresolved && !transports[storedKey] ? suggestJourneyTransport(start, end) : undefined;
               const changeTransport = (mode?: AlbumTransport) => {
-                setTransports((before) => ({ ...before, [key]: mode }));
-                setConfirmation("");
+                if (!annotationLegs[key] && mode) reanchor(...[start.id, end.id].filter((id) => annotations.conflictingAnchors.has(id)));
+                updateTransport(storedKey, mode);
               };
               return <div key={key}><label>
               <span id={`gps-album-leg-${key}`}>{start.number}. {start.title} → {end.number}. {end.title}</span>
-              <select id={controlId} aria-labelledby={`gps-album-leg-${key}`} value={transports[key] ?? ""} onChange={(event) => {
+              <select id={controlId} aria-labelledby={`gps-album-leg-${key}`} disabled={unresolved}
+                value={transports[annotationLegs[key]] ?? ""} onChange={(event) => {
                 changeTransport(event.target.value ? event.target.value as AlbumTransport : undefined);
               }}><option value="">Nicht angegeben</option>
                 {Object.entries(albumTransports).map(([value, { label }]) => <option key={value} value={value}>{label}</option>)}
@@ -758,31 +974,41 @@ export default function MapAlbumDialog({ opening, onClose, onSaveDraft }: {
             })}
           </fieldset>
         </details>}
+        </section>}
+      </div>
       </div>
       <footer className="gps-album-dialog__footer">
-        <p className="gps-album-dialog__usage">Füge das PNG in deinem Fotobuchprogramm als Foto ein.</p>
-        {saveError && <span role="alert">{saveError}</span>}
-        {confirmation && <span role="status">{confirmation}</span>}
-        {saving === "archive" && <span role="status">Seite {archivePage} von {pages.length} wird für das ZIP vorbereitet.</span>}
-        {previewCount > MAX_ALBUM_ARCHIVE_PAGES && <span>Mehr als {MAX_ALBUM_ARCHIVE_PAGES} Seiten lassen sich einzeln als PNG speichern.</span>}
-        <button type="button" disabled={!dirty || busy} onClick={() => setLeaveDesign("reset")}>Gestaltung zurücksetzen</button>
-        {onSaveDraft && <button type="button" disabled={!canRender || busy} onClick={() => void saveDraft()}>
-          {savingDraft ? "Entwurf wird gespeichert …" : "Entwurf im Album speichern"}
-        </button>}
-        <button type="button" className={previewCount < 2 ? "gps-album-dialog__save" : undefined} disabled={!page || busy} onClick={() => void save()}>
-          {saving === "page" ? "PNG wird erstellt …" : previewCount > 1 ? "Diese Seite als PNG speichern" : "PNG speichern"}
-        </button>
-        {previewCount > 1 && previewCount <= MAX_ALBUM_ARCHIVE_PAGES && <button type="button" className="gps-album-dialog__save"
-          disabled={!page || busy} onClick={() => void saveArchive()}>{saving === "archive" ? "ZIP wird erstellt …" : "Alle Seiten als ZIP speichern"}</button>}
+        <div className="gps-album-dialog__jump">
+          <button type="button" onClick={focusPreview}>Zur Vorschau</button>
+          <button type="button" disabled={busy} onClick={() => layoutSelect.current?.focus()}>Zur Gestaltung</button>
+        </div>
+        <div className="gps-album-dialog__exports" role="group" aria-label="Fotobuchbild exportieren">
+          <button type="button" className={previewCount < 2 ? "gps-album-dialog__save" : undefined} disabled={!page || busy} onClick={() => void save()}>
+            {saving === "page" ? "PNG wird erstellt …" : previewCount > 1 ? "Diese Seite als PNG speichern" : "PNG speichern"}
+          </button>
+          {previewCount > 1 && previewCount <= MAX_ALBUM_ARCHIVE_PAGES && <button type="button" className="gps-album-dialog__save"
+            disabled={!page || busy} onClick={() => void saveArchive()}>{saving === "archive" ? "ZIP wird erstellt …" : "Alle Seiten als ZIP speichern"}</button>}
+        </div>
+        {exportError?.key === designKey && <p className="gps-album-dialog__feedback" role="alert">{exportError.text}</p>}
+        {lastExport?.key === designKey && !saving && !exportError && <p className="gps-album-dialog__feedback" role="status">{lastExport.text}</p>}
+        {saving === "archive" && <p className="gps-album-dialog__feedback" role="status">Seite {archivePage} von {pages.length} wird für das ZIP vorbereitet.</p>}
       </footer>
     </section>
     {leaveDesign && <div className="gps-album-overlay gps-album-confirm-overlay">
       <section className="gps-album-confirm" ref={confirmationDialog} role="dialog" aria-modal="true" aria-labelledby="gps-album-confirm-title">
-        <h2 id="gps-album-confirm-title">Änderungen am Fotobuch verwerfen?</h2>
-        <p>{leaveDesign === "close" ? "Deine Änderungen an der Gestaltung gehen verloren." : "Die Gestaltung kehrt zu ihrem letzten gespeicherten Stand zurück."}</p>
+        <h2 id="gps-album-confirm-title">{leaveDesign === "close" && onSaveDraft ? "Ungespeicherte Änderungen am Fotobuch" : "Änderungen am Fotobuch verwerfen?"}</h2>
+        <p>{leaveDesign === "close"
+          ? onSaveDraft && canRender ? "Speichere die Änderungen im Album oder verwirf sie." : "Beim Verwerfen gehen deine Änderungen an der Gestaltung verloren."
+          : "Die Gestaltung kehrt zum vorherigen Stand zurück."}</p>
+        {lastExport && <p>Bereits exportierte Dateien bleiben erhalten.</p>}
+        {draftError?.key === designKey && <p className="gps-album-dialog__feedback" role="alert">{draftError.text}</p>}
         <div>
-          <button type="button" className="secondary-button" data-initial-focus onClick={() => setLeaveDesign(undefined)}>Weiter bearbeiten</button>
-          <button type="button" className="secondary-button" onClick={discardChanges}>Entwurf verwerfen</button>
+          <button type="button" className="secondary-button" data-initial-focus disabled={busy} onClick={() => setLeaveDesign(undefined)}>Weiter bearbeiten</button>
+          <button type="button" className="secondary-button" disabled={busy} onClick={discardChanges}>Entwurf verwerfen</button>
+          {leaveDesign === "close" && onSaveDraft && canRender &&
+            <button type="button" className="primary-button" disabled={busy} onClick={() => void saveDraft(true)}>
+              {savingDraft ? "Entwurf wird gespeichert …" : "Entwurf speichern und schließen"}
+            </button>}
         </div>
       </section>
     </div>}

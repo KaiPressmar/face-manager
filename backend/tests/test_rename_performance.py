@@ -1,15 +1,18 @@
 import errno
+import hashlib
 import os
 import stat
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from backend.db import schema
 from backend.services import storage
+from backend.services.filename_format import filename_validation_error
+from backend.services.pipeline import ImportProcessor
 
 
 RENAME_FILE_INFO = SimpleNamespace(
@@ -32,9 +35,8 @@ class RenamePerformanceTest(unittest.TestCase):
             "current_suffix_person_names": [],
         }
 
-    @patch("backend.services.storage._refresh_canonical_image_location")
     @patch("backend.services.storage.get_conn")
-    @patch("backend.services.storage._move_rename_location")
+    @patch("backend.services.storage._rename_registered_file")
     @patch("backend.services.storage.os.path.lexists", return_value=False)
     @patch("backend.services.storage.os.lstat", return_value=RENAME_FILE_INFO)
     @patch("backend.services.storage.list_all_filename_rename_candidates")
@@ -47,7 +49,6 @@ class RenamePerformanceTest(unittest.TestCase):
         __,
         rename_file,
         get_conn,
-        refresh_canonical_location,
     ):
         candidate = self._candidate()
         list_for_paths.return_value = [candidate]
@@ -71,16 +72,13 @@ class RenamePerformanceTest(unittest.TestCase):
             persons=["Kai"],
         )
         rename_file.assert_called_once_with(
-            storage.filesystem_path(candidate["path"]),
-            storage.filesystem_path(candidate["proposed_path"]),
+            candidate, candidate["path"], candidate["proposed_path"],
             RENAME_FILE_INFO,
         )
-        refresh_canonical_location.assert_called_once()
         self.assertEqual(result["renamed_count"], 1)
 
-    @patch("backend.services.storage._refresh_canonical_image_location")
     @patch("backend.services.storage.get_conn")
-    @patch("backend.services.storage._move_rename_location")
+    @patch("backend.services.storage._rename_registered_file")
     @patch("backend.services.storage.os.path.lexists", return_value=False)
     @patch("backend.services.storage.os.lstat", return_value=RENAME_FILE_INFO)
     @patch("backend.services.storage.list_all_filename_rename_candidates")
@@ -93,7 +91,6 @@ class RenamePerformanceTest(unittest.TestCase):
         __,
         rename_file,
         get_conn,
-        refresh_canonical_location,
     ):
         candidate = self._candidate()
         list_all_candidates.return_value = [candidate]
@@ -118,11 +115,9 @@ class RenamePerformanceTest(unittest.TestCase):
             sort_direction="desc",
         )
         rename_file.assert_called_once_with(
-            storage.filesystem_path(candidate["path"]),
-            storage.filesystem_path(candidate["proposed_path"]),
+            candidate, candidate["path"], candidate["proposed_path"],
             RENAME_FILE_INFO,
         )
-        refresh_canonical_location.assert_called_once()
         self.assertEqual(result["renamed_count"], 1)
 
 
@@ -300,6 +295,135 @@ class RenameCandidateQueryTest(unittest.TestCase):
         with closing(schema.get_conn()) as conn:
             self.assertEqual(conn.execute("SELECT path FROM image_location WHERE image_id = ?", (image_id,)).fetchone()["path"], source)
 
+    def _interrupt_rename(self, after_move):
+        with closing(schema.get_conn()) as conn:
+            anna = self._cluster(conn, "Anna")
+            image_id, source = self._photo(conn, "interrupted.jpg", [anna])
+            conn.commit()
+        Path(source).write_bytes(b"original bytes")
+        target = storage.preview_image_location_renames(selected_paths=[source])["items"][0]["target_path"]
+        exclusive_rename = storage._rename_noreplace
+        moves = 0
+
+        def interrupt(from_path, to_path):
+            nonlocal moves
+            exclusive_rename(from_path, to_path)
+            moves += 1
+            if moves == after_move:
+                raise SystemExit("interrupted")
+
+        with patch.object(storage, "_rename_noreplace", side_effect=interrupt), self.assertRaises(SystemExit):
+            storage.rename_image_locations_to_match_people(selected_paths=[source])
+        report = storage.list_interrupted_image_renames()
+        self.assertEqual(report["pending_count"], 1)
+        staging = Path(report["pending"][0]["staging_path"])
+        return image_id, Path(source), Path(target), staging
+
+    def test_interrupted_staging_move_restores_original_and_keeps_faces(self):
+        from backend.services.image_path_cleanup import ImagePathCleanup
+
+        image_id, source, target, staging = self._interrupt_rename(after_move=1)
+        self.assertEqual(ImagePathCleanup._remove_missing([str(source)]), (0, 0, []))
+        self.assertFalse(source.exists())
+        self.assertEqual(staging.read_bytes(), b"original bytes")
+
+        self.assertEqual(storage.recover_interrupted_image_renames(), {
+            "pending_count": 0, "pending": [], "quarantined_count": 0, "quarantined": [], "resolved_count": 1,
+        })
+        self.assertEqual(source.read_bytes(), b"original bytes")
+        self.assertFalse(target.exists())
+        self.assertFalse(staging.parent.exists())
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual(conn.execute("SELECT path FROM image_location WHERE image_id = ?", (image_id,)).fetchone()[0], str(source))
+            self.assertEqual(conn.execute("SELECT count(*) FROM face WHERE image_id = ?", (image_id,)).fetchone()[0], 1)
+
+    def test_interrupted_final_move_registers_verified_target(self):
+        image_id, source, target, staging = self._interrupt_rename(after_move=2)
+        self.assertFalse(source.exists())
+        self.assertFalse(staging.exists())
+        self.assertEqual(storage.recover_interrupted_image_renames()["resolved_count"], 1)
+        self.assertEqual(target.read_bytes(), b"original bytes")
+        with closing(schema.get_conn()) as conn:
+            for table in ("image", "image_location"):
+                self.assertEqual(conn.execute(f"SELECT path FROM {table} WHERE path = ?", (str(target),)).fetchone()[0], str(target))
+            self.assertEqual(conn.execute("SELECT count(*) FROM face WHERE image_id = ?", (image_id,)).fetchone()[0], 1)
+        self.assertEqual(storage.recover_interrupted_image_renames()["resolved_count"], 0)
+
+    def test_interrupted_move_cannot_register_edited_bytes_with_the_same_mtime(self):
+        image_id, source, target, _ = self._interrupt_rename(after_move=2)
+        original_stat = target.stat()
+        target.write_bytes(b"changed  bytes")
+        os.utime(target, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+        self.assertEqual(storage._rename_file_identity(target.stat()), storage._rename_file_identity(original_stat))
+
+        result = storage.recover_interrupted_image_renames()
+        self.assertEqual((result["resolved_count"], result["pending_count"]), (0, 1))
+        self.assertEqual(target.read_bytes(), b"changed  bytes")
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual(conn.execute("SELECT path FROM image_location WHERE image_id = ?", (image_id,)).fetchone()[0], str(source))
+
+    def test_deleting_an_image_cannot_orphan_an_interrupted_rename(self):
+        image_id, source, _, staging = self._interrupt_rename(after_move=1)
+        with self.assertRaises(storage.PendingImageRenameError):
+            storage.delete_image(image_id)
+        self.assertEqual(storage.recover_interrupted_image_renames()["resolved_count"], 1)
+        self.assertFalse(staging.exists())
+        self.assertEqual(source.read_bytes(), b"original bytes")
+
+    def test_restored_foreign_rename_is_archived_without_touching_files_or_locking_paths(self):
+        image_id, source, target, staging = self._interrupt_rename(after_move=1)
+        source.write_bytes(b"replacement source")
+        target.write_bytes(b"independent target")
+        with patch.object(storage, "_rename_operation_lock", return_value=nullcontext(b"foreign installation key")):
+            self.assertEqual(storage.quarantine_restored_rename_intents(), 1)
+            self.assertEqual(storage.quarantine_restored_rename_intents(), 0)
+            self.assertEqual(storage.recover_interrupted_image_renames()["resolved_count"], 0)
+
+        schema.init_db(scan_sources=False)
+        report = storage.list_interrupted_image_renames()
+        self.assertEqual(report["pending_count"], 0)
+        self.assertEqual(report["quarantined_count"], 1)
+        self.assertEqual(report["quarantined"], [{
+            "source_path": str(source), "target_path": str(target), "staging_path": str(staging),
+        }])
+        with closing(schema.get_conn()) as conn:
+            for path in (source, target):
+                ImportProcessor._check_rename_intent(conn.cursor(), str(path))
+        self.assertTrue(storage.delete_image(image_id))
+        self.assertEqual(storage.list_interrupted_image_renames()["quarantined_count"], 1)
+        self.assertEqual(source.read_bytes(), b"replacement source")
+        self.assertEqual(target.read_bytes(), b"independent target")
+        self.assertEqual(staging.read_bytes(), b"original bytes")
+
+    def test_restored_local_and_legacy_signed_renames_stay_guarded_and_recoverable(self):
+        image_id, source, _, staging = self._interrupt_rename(after_move=1)
+        self.assertEqual(storage.quarantine_restored_rename_intents(), 0)
+        with storage._rename_operation_lock() as key, closing(schema.get_conn()) as conn, conn:
+            intent = dict(conn.execute("SELECT * FROM image_rename_intent").fetchone())
+            conn.execute("UPDATE image SET content_hash = ? WHERE id = ?", (intent["source_hash"], image_id))
+            intent["source_hash"] = None
+            conn.execute("UPDATE image_rename_intent SET source_hash = NULL, proof = ?",
+                         (storage._rename_intent_proof(intent, key),))
+        self.assertEqual(storage.quarantine_restored_rename_intents(), 0)
+        with self.assertRaises(storage.PendingImageRenameError):
+            storage.delete_image(image_id)
+        self.assertEqual(storage.recover_interrupted_image_renames()["resolved_count"], 1)
+        self.assertEqual(source.read_bytes(), b"original bytes")
+        self.assertFalse(staging.exists())
+
+    def test_interrupted_move_does_not_clobber_replacement_or_trust_tampered_intent(self):
+        _, source, _, staging = self._interrupt_rename(after_move=1)
+        source.write_bytes(b"independent replacement")
+        self.assertEqual(storage.recover_interrupted_image_renames()["pending_count"], 1)
+        self.assertEqual(source.read_bytes(), b"independent replacement")
+        self.assertEqual(staging.read_bytes(), b"original bytes")
+        source.unlink()
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE image_rename_intent SET proof = zeroblob(32)")
+        self.assertEqual(storage.recover_interrupted_image_renames()["pending_count"], 1)
+        self.assertFalse(source.exists())
+        self.assertEqual(staging.read_bytes(), b"original bytes")
+
     def test_target_changes_after_preview_require_another_confirmation(self):
         with closing(schema.get_conn()) as conn:
             anna = self._cluster(conn, "Anna")
@@ -331,6 +455,22 @@ class RenameCandidateQueryTest(unittest.TestCase):
         self.assertEqual(result["skipped"], [{"path": source, "reason": "source_changed"}])
         self.assertEqual(source_path.read_bytes(), b"replacement photo")
         self.assertEqual(old_source.read_bytes(), b"first photo")
+        self.assertFalse(Path(item["target_path"]).exists())
+
+    def test_replaced_source_before_preview_does_not_get_another_photos_name(self):
+        with closing(schema.get_conn()) as conn:
+            anna = self._cluster(conn, "Anna")
+            image_id, source = self._photo(conn, "photo.jpg", [anna])
+            conn.execute("UPDATE image SET content_hash = ? WHERE id = ?", (hashlib.sha256(b"original photo").hexdigest(), image_id))
+            conn.commit()
+        Path(source).write_bytes(b"unrelated photo")
+        item = storage.preview_image_location_renames(selected_paths=[source])["items"][0]
+        outcome = storage.rename_image_locations_to_match_people(
+            selected_paths=[source], confirmed_targets={source: item["target_path"]},
+            confirmed_source_tokens={source: item["source_token"]},
+        )
+        self.assertEqual(outcome["skipped"], [{"path": source, "reason": "source_changed"}])
+        self.assertEqual(Path(source).read_bytes(), b"unrelated photo")
         self.assertFalse(Path(item["target_path"]).exists())
 
     def test_replacement_at_first_move_preserves_all_bytes_and_database(self):
@@ -435,9 +575,9 @@ class RenameCandidateQueryTest(unittest.TestCase):
 
     def test_windows_paths_use_extended_length_and_utf16_units(self):
         with patch.object(storage.os, "name", "nt"):
-            self.assertIsNone(storage._rename_filename_error("😀" * 125 + ".jpg", 255))
-            self.assertEqual(storage._rename_filename_error("😀" * 126 + ".jpg", 255), "filename_too_long")
-            self.assertEqual(storage._rename_filename_error("COM1.jpg", 255), "invalid_filename")
+            self.assertIsNone(filename_validation_error("😀" * 125 + ".jpg", 255))
+            self.assertEqual(filename_validation_error("😀" * 126 + ".jpg", 255), "filename_too_long")
+            self.assertEqual(filename_validation_error("COM1.jpg", 255), "invalid_filename")
             with (
                 patch.object(storage.os, "lstat", return_value=RENAME_FILE_INFO) as lstat_file,
                 patch.object(storage.os.path, "lexists", return_value=False),

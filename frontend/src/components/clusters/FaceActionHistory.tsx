@@ -11,16 +11,26 @@ const dateLabel = new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeSty
 export function describeFaceAction(action: FaceHistoryAction): string {
   const count = countWithLabel(action.face_count, "Gesicht", "Gesichter");
   if (action.action === "assign_person") return `${count} „${action.person_name ?? "Person"}“ zugeordnet`;
+  if (action.action === "accept_person_suggestions") return `${count} aus bestätigten Vorschlägen zugeordnet`;
+  if (action.action === "accept_review_suggestions") return `${count} aus bestätigten Vorschlägen aussortiert`;
+  if (action.action === "move_to_unnamed") return `${count} zu „Ohne Namen“ verschoben`;
+  if (action.action === "split_weak_pair") return `${count} aus einer unbenannten Gruppe getrennt`;
+  if (action.action === "confirm_weak_pair") return `${count} als gemeinsame Gruppe bestätigt`;
+  if (action.action === "trust_example") return `${count} als Referenz bestätigt`;
+  if (action.action === "untrust_example") return `${count} als Referenz entfernt`;
+  if (action.action === "reject_person") return `${count} von Vorschlägen für diese Person ausgeschlossen`;
   return action.action === "mark_unknown_person"
     ? `${count} als unbekannt aussortiert`
     : `${count} als „Kein Gesicht“ aussortiert`;
 }
 
-export default function FaceActionHistory({ active, busy, compact = false, revision, onBusy, onChanged }: {
+export default function FaceActionHistory({ active, busy, compact = false, revision, recentActionId, recentActionDescription, onBusy, onChanged }: {
   active: boolean;
   busy: boolean;
   compact?: boolean;
   revision: number;
+  recentActionId?: string;
+  recentActionDescription?: string;
   onBusy: (busy: boolean) => void;
   onChanged: () => Promise<void>;
 }) {
@@ -36,6 +46,7 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
   const replaying = useRef(false);
   const undoButton = useRef<HTMLButtonElement>(null);
   const redoButton = useRef<HTMLButtonElement>(null);
+  const historyButton = useRef<HTMLButtonElement>(null);
   const reload = useCallback(async () => {
     const request = new AbortController();
     requestRef.current?.abort();
@@ -61,7 +72,7 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
         setHistory(undefined);
         setFeedback(undefined);
       }
-      if (event?.reason === "database_import" || event?.reason?.startsWith("faces_batch:") ||
+      if (event?.reason === "database_import" || event?.reason?.startsWith("faces_batch:") || event?.reason === "split_weak_pair" ||
           event?.reason === "undo_face_action" || event?.reason === "redo_face_action") {
         void reload();
       }
@@ -88,7 +99,7 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
       setFeedback({ message: `${mode === "undo" ? "Rückgängig gemacht" : "Wiederholt"}: ${describeFaceAction(result.action)}.` });
       if (hadFocus) window.requestAnimationFrame(() => {
         if (!document.activeElement || document.activeElement === triggeredBy || document.activeElement === document.body) {
-          (mode === "undo" ? redoButton.current : undoButton.current)?.focus({ preventScroll: true });
+          ((mode === "undo" ? redoButton.current : undoButton.current) ?? historyButton.current)?.focus({ preventScroll: true });
         }
       });
     } catch (error) {
@@ -101,16 +112,21 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
   };
 
   if (!history && !loadError && !feedback) return null;
+  const recentUndo = history?.undo && history.undo.id === recentActionId ? history.undo : null;
+  const renderUndo = (described: boolean) => <button ref={undoButton} type="button" className="secondary-button"
+    disabled={busy || !history?.undo} aria-describedby={described ? recentActionDescription : undefined}
+    title={history?.undo ? describeFaceAction(history.undo) : undefined}
+    onClick={() => void replay("undo")}>Rückgängig</button>;
   const controls = (history?.undo || history?.redo) && <>
-    <button ref={undoButton} type="button" className="secondary-button" disabled={busy || !history.undo}
-      title={history.undo ? describeFaceAction(history.undo) : undefined} onClick={() => void replay("undo")}>Rückgängig</button>
+    {renderUndo(!open && Boolean(recentUndo))}
     <button ref={redoButton} type="button" className="secondary-button" disabled={busy || !history.redo}
       title={history.redo ? describeFaceAction(history.redo) : undefined} onClick={() => void replay("redo")}>Wiederholen</button>
   </>;
   return <section className="face-action-history" aria-label="Änderungsverlauf">
     <div className="face-action-history__tools">
+      {compact && !open && recentUndo && renderUndo(true)}
       {!compact && controls}
-      {history && <button type="button" className="secondary-button face-action-history__open" onClick={() => setOpen(true)}>
+      {history && <button ref={historyButton} type="button" className="secondary-button face-action-history__open" onClick={() => setOpen(true)}>
         Änderungsverlauf
       </button>}
     </div>
