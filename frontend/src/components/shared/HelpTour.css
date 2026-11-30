@@ -53,7 +53,7 @@
 .help-tour__topic { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
 .help-tour__topic select { min-width: 0; text-overflow: ellipsis; }
 .help-tour__content ol { display: grid; gap: 12px; margin: 18px 0 20px; padding-inline-start: 24px; }
-.help-tour__content li { padding-inline-start: 4px; }
+.help-tour__content li { min-inline-size: 0; padding-inline-start: 4px; overflow-wrap: anywhere; }
 .help-tour__content li::marker { font-weight: 700; }
 .help-tour__note { margin: 0 0 18px; padding: 10px 13px; border-radius: 8px; background: var(--surface-raise); }
 

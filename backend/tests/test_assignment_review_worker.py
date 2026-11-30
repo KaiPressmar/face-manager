@@ -4,6 +4,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+
 from backend.db import schema
 from backend.services import assignment_review as review
 from backend.services import assignment_review_worker as worker
@@ -91,3 +93,32 @@ class AssignmentReviewWorkerTest(unittest.TestCase):
             scoped = review.list_assignment_review(person_id=2)
             self.assertFalse(scoped["comparison_limited"])
             self.assertTrue(scoped["complete"])
+
+    def test_profile_comparisons_are_cached_separately_and_invalidated(self):
+        vectors = np.eye(2, 512, dtype=np.float32)
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE face SET embedding = ? WHERE id = 1", (vectors[0].tobytes(),))
+            conn.execute("UPDATE face SET embedding = ? WHERE id = 2", (vectors[1].tobytes(),))
+            for number in (4, 5):
+                filename = f"archive-{number}.jpg"
+                conn.execute(
+                    "INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '.', ?)",
+                    (number, filename, filename),
+                )
+                conn.execute(
+                    "INSERT INTO face(image_id, cluster_id, embedding) VALUES (?, 1, ?)",
+                    (number, vectors[0].tobytes()),
+                )
+        self.assertTrue(worker.refresh_assignment_review(lambda: True))
+        self.assertTrue(worker.refresh_assignment_review(lambda: True, profile_comparisons=True))
+        [regular] = worker.cached_assignment_review()[0]["items"]
+        self.assertEqual(regular["kind"], "recurrence")
+        [neutral] = worker.cached_assignment_review(profile_comparisons=True)[0]["items"]
+        self.assertEqual(neutral["kind"], "profile_comparison")
+        self.assertEqual(neutral["id"], review.list_profile_comparisons()["items"][0]["id"])
+        self.assertTrue(dismiss_evidence(neutral["id"]))
+        self.assertEqual(worker.cached_assignment_review(profile_comparisons=True)[0]["items"], [])
+        self.assertEqual(worker.cached_assignment_review()[0]["items"], [regular])
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE face SET embedding = ? WHERE id = 2", (vectors[0].tobytes(),))
+        self.assertIsNone(worker.cached_assignment_review(profile_comparisons=True)[0])

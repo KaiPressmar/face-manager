@@ -29,8 +29,9 @@ type FaceAction = Parameters<typeof applyAssignmentReviewFaces>[0];
 type Confirmation =
   | { kind: "archive"; items: AssignmentReviewCase[] }
   | { kind: "archiveUndo"; batch: ArchiveRepairBatch };
-type Feedback = { text: string; error?: boolean; undoActionId?: string };
+type Feedback = { text: string; error?: boolean; undoActionId?: string; focus?: boolean };
 type Evidence = AssignmentReviewCase | { id: string; kind: "single"; person_id: number; person_name: string; faces: AssignmentReviewFace[] };
+type ReviewMode = "findings" | "weak_pairs" | "profile_comparisons";
 const emptyOptions: PersonOption[] = [];
 const ARCHIVE_SELECTION_LIMIT = 200;
 const REFERENCE_SELECTION_LIMIT = 32;
@@ -42,6 +43,8 @@ const kinds = {
   outlier: ["Ungewöhnliches Gesicht in einer Gruppe", "Das Gesicht weicht von den Vergleichsgesichtern ab. Licht, Perspektive oder Alter können das erklären."],
   recurrence: ["Wiederholte Korrekturen", "Bei ähnlichen Ausschnitten gab es frühere Korrekturen. Prüfe die aktuelle Zuordnung im Foto."],
   weak_pair: ["Zweiergruppe mit wenig Vergleichsmaterial", "Diese Gruppe enthält zwei ähnliche Aufnahmen. Weitere Vergleichsfotos in der Gruppe fehlen."],
+  unnamed_copy_conflict: ["Getrennte Gesichter auf demselben Foto", "Die getrennten Ausschnitte liegen in derselben unbenannten Gruppe. Öffne die Originalfotos oder prüfe die Gruppe."],
+  profile_comparison: ["Unterschiedliche Aufnahmen im Profil", "Beide Teilgruppen gehören zum selben Profil. Die Aufnahmen können dieselbe Person in unterschiedlichen Jahren oder aus anderen Blickwinkeln zeigen."],
 } as const;
 
 const origins: Record<AssignmentReviewFace["assignment_origin"], string> = {
@@ -82,6 +85,9 @@ function caseTitle(item: AssignmentReviewCase) {
     case "conflicting_backup_evidence": return "Widersprüchlicher Sicherungshinweis";
     case "unusual_cluster": return "Ungewöhnliche Gesichtsgruppe";
     case "mixed_cluster_pair": return "Zwei ungewöhnliche Gesichter in einer Gruppe";
+    case "distinct_faces_exact_photo_copies": return "Getrennte Gesichter auf Kopien desselben Fotos";
+    case "distinct_faces_unnamed_exact_copies": return "Getrennte Gesichter auf Kopien desselben Fotos";
+    case "trusted_profile_conflict": return "Möglicher Widerspruch zu bestätigten Referenzen";
     default: return kinds[item.kind][0];
   }
 }
@@ -96,6 +102,12 @@ function caseExplanation(item: AssignmentReviewCase) {
       return "Die beiden Aufnahmen ähneln sich, weichen aber von den bestätigten Vergleichsgesichtern des Profils ab.";
     case "explicit_rejection":
       return "Bei einer früheren Korrektur wurde diese Person für das Gesicht ausdrücklich ausgeschlossen.";
+    case "distinct_faces_exact_photo_copies":
+      return "Mehrere Dateien zeigen dasselbe Foto. Die getrennten Ausschnitte sind derselben Person zugeordnet.";
+    case "distinct_faces_unnamed_exact_copies":
+      return "Mehrere Dateien zeigen dasselbe Foto. Die getrennten Ausschnitte liegen in derselben unbenannten Gruppe.";
+    case "trusted_profile_conflict":
+      return "Diese Aufnahmen weichen von den bestätigten Referenzen des Profils ab. Bestätigte Aufnahmen eines anderen Profils sind ähnlich.";
     default:
       return kinds[item.kind][1];
   }
@@ -152,6 +164,32 @@ function FaceEvidence({ face, occurrence, selected, disabled, onChange, onOpen }
         onClick={() => { setPreview("loading"); setRetry((attempt) => attempt + 1); }}>Vorschau erneut laden</button>}
     </li>
   );
+}
+
+function ComparisonGroup({ title, faces, count, disabled, onOpen }: {
+  title: string;
+  faces: AssignmentReviewFace[];
+  count: number;
+  disabled: boolean;
+  onOpen: (face: AssignmentReviewFace, opener: HTMLButtonElement) => void;
+}) {
+  const id = useId();
+  return <section className="assignment-review__comparison-group" aria-labelledby={id}>
+    <h3 id={id}>{title}</h3>
+    <p className="assignment-review__scope">{faceCount(count)}</p>
+    {faces.length < count && <p className="assignment-review__scope">
+      {countWithLabel(faces.length, "Beispiel", "Beispiele")}
+    </p>}
+    <ul className="assignment-review__comparison-crops">
+      {faces.map((face) => <li key={face.face_id}>
+        <button type="button" className="assignment-review__face-photo" disabled={disabled}
+          aria-label={`Originalfoto für ${face.filename || `Gesicht ${face.face_id}`} öffnen`}
+          onClick={(event) => onOpen(face, event.currentTarget)}>
+          <Crop faceId={face.face_id} />
+        </button>
+      </li>)}
+    </ul>
+  </section>;
 }
 
 function faceOccurrence(faces: AssignmentReviewFace[], face: AssignmentReviewFace) {
@@ -274,6 +312,7 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
   const detailRef = useRef<HTMLHeadingElement>(null);
   const coverageStatusRef = useRef<HTMLParagraphElement>(null);
   const caseListRef = useRef<HTMLUListElement>(null);
+  const photoOpenerRef = useRef<HTMLButtonElement>();
   const snapshotInput = useRef<HTMLInputElement>(null);
   const scope = useRef({ personId, faceId }).current;
   const readRequest = useRef<AbortController>();
@@ -282,7 +321,7 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
   const readState = useRef<ReviewResult>();
   const coverage = useRef<(number | undefined)[]>([undefined]);
   const offsets = useRef({ current: 0, archive: 0 });
-  const includeWeakPairs = useRef(false);
+  const modeRef = useRef<ReviewMode>("findings");
   const active = useRef(false);
   const mutation = useRef(false);
   const [result, setResult] = useState<ReviewResult>();
@@ -290,13 +329,16 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
   const [readError, setReadError] = useState("");
   const [tab, setTab] = useState<"current" | "archive">("current");
   const [caseId, setCaseId] = useState<string>();
-  const [showWeakPairs, setShowWeakPairs] = useState(false);
+  const [reviewMode, setReviewMode] = useState<ReviewMode>("findings");
+  const showWeakPairs = reviewMode === "weak_pairs";
+  const showProfileComparisons = reviewMode === "profile_comparisons";
   const [marked, setMarked] = useState<ReadonlySet<number>>(new Set());
   const [archiveMarked, setArchiveMarked] = useState<ReadonlySet<string>>(new Set());
   const [archivePreviews, setArchivePreviews] = useState<Partial<Record<string, "ready" | "failed">>>({});
   const [archiveAttempts, setArchiveAttempts] = useState<Partial<Record<string, number>>>({});
   const [feedback, setFeedback] = useState<Feedback>();
   const [historyNearFeedback, setHistoryNearFeedback] = useState(false);
+  const [feedbackFocus, setFeedbackFocus] = useState(0);
   const feedbackId = useId();
   const feedbackRef = useRef<HTMLDivElement>(null);
   const [confirmation, setConfirmation] = useState<Confirmation>();
@@ -324,7 +366,8 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
         : mode === "previousCoverage" ? trail[trail.length - 2] : trail[trail.length - 1];
       const offset = mode === "current" ? offsets.current.current : 0;
       const archiveOffset = mode === "archive" ? offsets.current.archive : 0;
-      const next = await fetchAssignmentReview({ ...scope, offset, archiveOffset, scanAfter, includeWeakPairs: includeWeakPairs.current,
+      const next = await fetchAssignmentReview({ ...scope, offset, archiveOffset, scanAfter,
+        includeWeakPairs: modeRef.current === "weak_pairs", includeProfileComparisons: modeRef.current === "profile_comparisons",
         signal: request.signal });
       if (request.signal.aborted) return;
       const sameLibrary = previous?.library_id === next.library_id;
@@ -378,6 +421,10 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
     else titleRef.current?.focus({ preventScroll: true });
   }, [caseId]);
 
+  useLayoutEffect(() => {
+    if (feedbackFocus > 0) feedbackRef.current?.focus();
+  }, [feedbackFocus]);
+
   const loadPeople = useCallback(async () => {
     setPeopleStatus("loading");
     try {
@@ -388,7 +435,12 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
     }
   }, []);
 
-  const cases = tab === "current" ? (result?.items ?? []).filter((item) => (item.kind === "weak_pair") === showWeakPairs)
+  const cases = tab === "current" ? (result?.items ?? []).filter((item) => {
+    const isUnnamed = item.kind === "weak_pair" || item.kind === "unnamed_copy_conflict";
+    if (showWeakPairs) return isUnnamed;
+    if (showProfileComparisons) return item.kind === "profile_comparison";
+    return !isUnnamed && item.kind !== "profile_comparison";
+  })
     : result?.archive.items ?? [];
   const opened = cases.find((item) => item.id === caseId);
   const single = result?.face;
@@ -397,7 +449,12 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
     : undefined;
   const evidence = opened ?? direct;
   const weakPair = evidence?.kind === "weak_pair" ? evidence : undefined;
-  const namedEvidence = evidence?.kind !== "weak_pair" ? evidence : undefined;
+  const unnamedConflict = evidence?.kind === "unnamed_copy_conflict" ? evidence : undefined;
+  const neutralComparison = evidence?.kind === "profile_comparison" ? evidence : undefined;
+  const trustedComparison = opened?.kind === "outlier" && opened.reason_code === "trusted_profile_conflict" ? opened : undefined;
+  const namedEvidence = evidence?.kind !== "weak_pair" && evidence?.kind !== "unnamed_copy_conflict"
+    && evidence?.kind !== "profile_comparison" && !trustedComparison ? evidence : undefined;
+  const readOnlyEvidence = neutralComparison || unnamedConflict || trustedComparison;
   const weakPairClusterId = weakPair?.faces[0]?.cluster_id;
   const faces = evidence?.faces.filter((face) => faceId === undefined || face.face_id === faceId) ?? [];
   const selected = faces.filter((face) => marked.has(face.face_id) && face.review_status === "active" && face.person_id === evidence?.person_id);
@@ -411,7 +468,7 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
   const globalReview = personId === undefined && faceId === undefined;
   const canAssignPerson = namedEvidence !== undefined && selected.length > 0;
   const latestArchive = result?.archive.latest_batch;
-  const reviewPending = faceId === undefined && result?.background_status?.pending === true;
+  const reviewPending = reviewMode === "findings" && faceId === undefined && result?.background_status?.pending === true;
   const comparisonLimited = result && (result.comparison_limited ?? (!result.complete && result.next_scan_after == null && !reviewPending));
   const moreCoverage = result?.next_scan_after != null;
 
@@ -467,12 +524,11 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
       if (!active.current) return;
       if (returnToList) setCaseId(undefined);
       setFeedback(notification);
-      if (notification.undoActionId && result.history_available) {
-        setHistoryNearFeedback(true);
-        requestAnimationFrame(() => feedbackRef.current?.focus());
-      }
+      const hasUndo = !!notification.undoActionId && result.history_available;
+      if (hasUndo) setHistoryNearFeedback(true);
       setHistoryRevision((value) => value + 1);
       await load();
+      if (active.current && (hasUndo || notification.focus)) setFeedbackFocus((value) => value + 1);
     } catch (error) {
       if (!active.current) return;
       if (isConflict(error)) {
@@ -523,6 +579,12 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
   const dismissCase = (item: AssignmentReviewCase) => {
     void run(async (libraryId) => {
       await dismissAssignmentReview(item, libraryId);
+      if (item.kind === "profile_comparison") {
+        return { text: "Profilvergleich ausgeblendet.", focus: true };
+      }
+      if (item.kind === "unnamed_copy_conflict" || item.reason_code === "trusted_profile_conflict") {
+        return { text: "Hinweis ausgeblendet.", focus: true };
+      }
       return { text: item.kind === "weak_pair" ? "Hinweis ausgeblendet. Die Gesichter bleiben in derselben Gruppe."
         : "Hinweis ausgeblendet. Die Zuordnung bleibt bestehen." };
     }, true);
@@ -546,10 +608,11 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
     }, true);
   };
 
-  const openPhoto = (face: AssignmentReviewFace) => {
+  const openPhoto = (face: AssignmentReviewFace, opener?: HTMLButtonElement) => {
     imageRequest.current?.abort();
     const request = new AbortController();
     imageRequest.current = request;
+    photoOpenerRef.current = opener;
     setContextLoading(true);
     void fetchImageDetail(face.image_id, request.signal, { resolveGeometry: true }).then(
       (image) => {
@@ -565,6 +628,16 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
         if (!request.signal.aborted) setFeedback({ error: true, text: errorText(error, "Das Originalfoto konnte nicht geöffnet werden.") });
       },
     ).finally(() => { if (!request.signal.aborted) setContextLoading(false); });
+  };
+
+  const closePhoto = () => {
+    const opener = photoOpenerRef.current;
+    photoOpenerRef.current = undefined;
+    setGallery(undefined);
+    if (opener) requestAnimationFrame(() => {
+      if (opener.isConnected && !opener.disabled) opener.focus({ preventScroll: true });
+      else detailRef.current?.focus({ preventScroll: true });
+    });
   };
 
   const openManagement = (id: number, sourceName: string, mergeTarget?: PersonOption) => {
@@ -589,6 +662,14 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
     if (caseId) requestAnimationFrame(() => {
       caseListRef.current?.querySelector<HTMLButtonElement>(`[data-case-id="${CSS.escape(caseId)}"]`)?.focus();
     });
+  };
+
+  const changeReviewMode = (nextMode: ReviewMode) => {
+    modeRef.current = nextMode;
+    setReviewMode(nextMode);
+    setCaseId(undefined);
+    setFeedback(undefined);
+    void load("reset");
   };
 
   const history = result?.history_available && <FaceActionHistory compact active busy={disabled} revision={historyRevision}
@@ -621,7 +702,7 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
     {contextLoading && <p className="assignment-review__scope" role="status">Foto oder Profil wird geladen …</p>}
     {result && <>
       {result.history_blocked_reason && <p className="assignment-review__scope">{result.history_blocked_reason}</p>}
-      {!opened && !showWeakPairs && <nav className="assignment-review__tabs" aria-label="Bereiche der Zuordnungsprüfung">
+      {!opened && reviewMode === "findings" && <nav className="assignment-review__tabs" aria-label="Bereiche der Zuordnungsprüfung">
         <button type="button" className="secondary-button" aria-pressed={tab === "current"}
           onClick={() => setTab("current")}>Aktuelle Hinweise <span>{result.total}</span></button>
         <button type="button" className="secondary-button" aria-pressed={tab === "archive"}
@@ -629,14 +710,21 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
       </nav>}
 
       {!opened && <>
-        {tab === "current" && globalReview && <label className="assignment-review__weak-pair-filter">
-          <input type="checkbox" checked={showWeakPairs} disabled={busy || loading} onChange={(event) => {
-            includeWeakPairs.current = event.currentTarget.checked;
-            setShowWeakPairs(includeWeakPairs.current);
-            void load("reset");
-          }} />
-          Unsichere Zweiergruppen prüfen
-        </label>}
+        {tab === "current" && faceId === undefined && <div className="assignment-review__actions">
+          {!showWeakPairs && <button type="button" className="secondary-button assignment-review__mode"
+            disabled={busy} aria-pressed={showProfileComparisons}
+            onClick={() => changeReviewMode(showProfileComparisons ? "findings" : "profile_comparisons")}>
+            Profilaufnahmen vergleichen
+          </button>}
+          {globalReview && !showProfileComparisons && <label className="assignment-review__weak-pair-filter">
+            <input type="checkbox" checked={showWeakPairs} disabled={busy} onChange={(event) =>
+              changeReviewMode(event.currentTarget.checked ? "weak_pairs" : "findings")} />
+            Unbenannte Gruppen prüfen
+          </label>}
+        </div>}
+        {showProfileComparisons && <p className="assignment-review__scope">
+          Vergleiche Teilgruppen im selben Profil anhand ihrer Originalfotos. Korrekturen nimmst du im Personenprofil vor.
+        </p>}
         {tab === "current" && reviewPending && <p className="assignment-review__scope" role="status">
           Auffällige Zuordnungen werden im Hintergrund gesucht.
         </p>}
@@ -651,7 +739,7 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
           </details>}
           {(moreCoverage || coverage.current.length > 1) && <div className="assignment-review__actions">
             <span className="assignment-review__scope">Prüfbereich {coverage.current.length}
-              {!showWeakPairs && ` · ${faceCount(result.scanned_count)} geprüft`}</span>
+              {reviewMode === "findings" && ` · ${faceCount(result.scanned_count)} geprüft`}</span>
             {coverage.current.length > 1 && <button type="button" className="secondary-button" disabled={disabled}
               onClick={() => void load("previousCoverage")}>Vorheriger Prüfbereich</button>}
             {moreCoverage && <button type="button" className="secondary-button" disabled={disabled}
@@ -712,8 +800,11 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
               setCaseId(item.id);
               setMarked(new Set());
             }}>
-              {item.kind === "weak_pair" ? <span className="assignment-review__pair-crops">
-                {item.faces.map((face) => <Crop key={face.face_id} faceId={face.face_id} />)}
+              {item.kind === "profile_comparison" ? <span className="assignment-review__pair-crops">
+                {[item.faces[0], item.comparison_faces[0]].filter(Boolean).map((face) =>
+                  <Crop key={face.face_id} faceId={face.face_id} />)}
+              </span> : item.kind === "weak_pair" || item.kind === "unnamed_copy_conflict" ? <span className="assignment-review__pair-crops">
+                {item.faces.slice(0, 2).map((face) => <Crop key={face.face_id} faceId={face.face_id} />)}
               </span> : item.faces[0] && <Crop key={`${item.faces[0].face_id}:${token ?? ""}:${attempt ?? 0}`}
                 faceId={item.faces[0].face_id} attempt={attempt} onReady={(ready) => {
                 if (!token) return;
@@ -722,7 +813,9 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
                 if (!ready) toggleArchive(token, false);
               }} />}
               <span><strong>{caseTitle(item)}</strong>
-                <span>{item.person_name && `${item.person_name} · `}{item.target_person_name && `${item.target_person_name} · `}{faceCount(item.faces.length)}</span>
+                <span>{item.person_name && `${item.person_name} · `}{item.target_person_name && `${item.target_person_name} · `}
+                  {item.kind === "profile_comparison" ? faceCount(item.cohort_face_count + item.comparison_face_count)
+                    : faceCount(item.faces.length)}</span>
                 {item.kind === "archive" && <span>{archiveLabel(item.restore_status)}</span>}</span>
             </button>
             {token && <label className="assignment-review__archive-mark">
@@ -761,6 +854,9 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
               : evidence.person_name ? `${caseTitle(evidence)} · ${evidence.person_name}` : caseTitle(evidence)}
           </h2>
           {opened && <p>{caseExplanation(opened)}</p>}
+          {neutralComparison?.has_limited_quality && <p>
+            Mindestens ein Ausschnitt ist schwer vergleichbar. Öffne bei Bedarf das Originalfoto.
+          </p>}
           {opened?.archive_token && <p>
             {archiveLabel(opened.restore_status)}
             {opened.source_name && ` · ${opened.source_name}`}
@@ -768,10 +864,42 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
           </p>}
           {opened?.kind === "recurrence" && opened.reason_code !== "explicit_rejection" && !!opened.support_count &&
             <p>{countWithLabel(opened.support_count, "ähnliche frühere Entscheidung", "ähnliche frühere Entscheidungen")}</p>}
-          {opened?.target_person_name && <p>Ähnlicher Name: <strong>{opened.target_person_name}</strong></p>}
+          {opened?.target_person_name && opened.kind !== "profile_comparison" && <p>
+            {opened.kind === "similar_name" ? "Ähnlicher Name" : "Vergleichsprofil"} <strong>{opened.target_person_name}</strong>
+          </p>}
         </header>
 
-        {!!opened?.reference_face_ids.length && <div className="assignment-review__comparison">
+        {neutralComparison && <>
+          <div className="assignment-review__neutral-comparison">
+            <ComparisonGroup title="Teilgruppe 1" faces={neutralComparison.faces} count={neutralComparison.cohort_face_count}
+              disabled={contextLoading} onOpen={openPhoto} />
+            <ComparisonGroup title="Teilgruppe 2" faces={neutralComparison.comparison_faces} count={neutralComparison.comparison_face_count}
+              disabled={contextLoading} onOpen={openPhoto} />
+          </div>
+          <div className="assignment-review__actions">
+            <button type="button" className="secondary-button"
+              onClick={() => onNavigateReview({ reviewView: "directory", personId: neutralComparison.person_id })}>
+              Personenprofil öffnen
+            </button>
+            <button type="button" className="secondary-button" disabled={disabled || contextLoading}
+              onClick={() => dismissCase(neutralComparison)}>Vergleich ausblenden</button>
+          </div>
+        </>}
+        {unnamedConflict && <>
+          <div className="assignment-review__single-comparison">
+            <ComparisonGroup title="Bildausschnitte" faces={unnamedConflict.faces} count={unnamedConflict.faces.length}
+              disabled={contextLoading} onOpen={openPhoto} />
+          </div>
+          <div className="assignment-review__actions">
+            {unnamedConflict.faces[0]?.cluster_id != null && <button type="button" className="secondary-button"
+              onClick={() => onNavigateReview({ reviewView: "open", clusterId: unnamedConflict.faces[0].cluster_id! })}>
+              Gesichtsgruppe öffnen
+            </button>}
+            <button type="button" className="secondary-button" disabled={disabled || contextLoading}
+              onClick={() => dismissCase(unnamedConflict)}>Hinweis ausblenden</button>
+          </div>
+        </>}
+        {!neutralComparison && !unnamedConflict && !!opened?.reference_face_ids.length && <div className="assignment-review__comparison">
           {!!opened.comparison_face_ids?.length && <div>
             <h3>Vergleich aus dem Profil von {opened.person_name}</h3>
             <div className="assignment-review__reference-list">{opened.comparison_face_ids.map((id) => <Crop key={id} faceId={id} />)}</div>
@@ -781,7 +909,25 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
             <div className="assignment-review__reference-list">{opened.reference_face_ids.map((id) => <Crop key={id} faceId={id} />)}</div>
           </div>
         </div>}
-        {!!faces.length && <div className="assignment-review__evidence">
+        {trustedComparison && <>
+          <div className="assignment-review__single-comparison">
+            <ComparisonGroup title="Aufnahmen zum Vergleichen" faces={faces} count={faces.length}
+              disabled={contextLoading} onOpen={openPhoto} />
+          </div>
+          <div className="assignment-review__actions">
+            <button type="button" className="secondary-button"
+              onClick={() => onNavigateReview({ reviewView: "directory", personId: trustedComparison.person_id })}>
+              Personenprofil öffnen
+            </button>
+            {trustedComparison.target_person_id !== undefined && <button type="button" className="secondary-button"
+              onClick={() => onNavigateReview({ reviewView: "directory", personId: trustedComparison.target_person_id })}>
+              Vergleichsprofil öffnen
+            </button>}
+            <button type="button" className="secondary-button" disabled={disabled || contextLoading}
+              onClick={() => dismissCase(trustedComparison)}>Hinweis ausblenden</button>
+          </div>
+        </>}
+        {!readOnlyEvidence && !!faces.length && <div className="assignment-review__evidence">
           <h3>{faces.length === 1 ? "Gesicht zum Prüfen" : "Gesichter zum Prüfen"}</h3>
           <p className="assignment-review__scope">{weakPair
             ? "Ausschnitte öffnen das Originalfoto. Markiere beide Gesichter zum Trennen."
@@ -791,7 +937,7 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
               disabled={disabled || contextLoading} onChange={(value) => toggleFace(face.face_id, value)} onOpen={() => openPhoto(face)} />)}
           </ul>
         </div>}
-        <p className="assignment-review__scope" role="status">{faceCount(selected.length)} ausgewählt</p>
+        {!readOnlyEvidence && <p className="assignment-review__scope" role="status">{faceCount(selected.length)} ausgewählt</p>}
 
         {weakPair && <div className="assignment-review__actions">
           <button type="button" className="primary-button" disabled={historyActionDisabled || contextLoading || selected.length !== 2}
@@ -836,7 +982,7 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
             <div className="assignment-review__actions">
               <button type="button" className="secondary-button" disabled={disabled || contextLoading}
                 onClick={() => openManagement(namedEvidence.person_id, namedEvidence.person_name)}>Person umbenennen</button>
-              {typeof opened?.target_person_id === "number" && opened.target_person_name && <button type="button"
+              {opened?.kind === "similar_name" && typeof opened.target_person_id === "number" && opened.target_person_name && <button type="button"
                 className="secondary-button" disabled={disabled || contextLoading}
                 onClick={() => openManagement(namedEvidence.person_id, namedEvidence.person_name,
                   { id: opened.target_person_id!, name: opened.target_person_name! })}>Zusammenführung prüfen</button>}
@@ -871,7 +1017,7 @@ export default function AssignmentReview({ personId, faceId, onNavigateReview, o
       } else void load();
     }} />}
     {gallery && <FullscreenImageGallery images={[gallery.image]} activeIndex={0} onChange={() => undefined}
-      onClose={() => setGallery(undefined)} onNavigateToCluster={(...target) => {
+      onClose={closePhoto} onNavigateToCluster={(...target) => {
         setGallery(undefined);
         if (target[3] === undefined || target[3] !== faceId) onNavigateToCluster(...target);
       }} sequence={{ activeIndex: 0, length: 1, onChange: () => undefined, itemLabel: "Foto", highlightedFaceId: gallery.highlight }} />}

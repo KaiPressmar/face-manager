@@ -92,6 +92,21 @@ class WeakPairReviewTest(unittest.TestCase):
         [remaining] = review.list_weak_pair_review()["items"]
         self.assertEqual([face["face_id"] for face in remaining["faces"]], second_ids)
 
+    def test_existing_unnamed_copy_conflict_is_read_only_and_deduplicated(self):
+        group, ids = self.pair(1, duplicate=True)
+        self.conn.execute("UPDATE face SET bbox_x = 100 WHERE id = ?", (ids[1],))
+        self.face(group, 3, 1)
+        self.conn.commit()
+        self.assertEqual(app.api_assignment_review()["items"], [])
+        [hint] = app.api_assignment_review(include_weak_pairs=True)["items"]
+        self.assertEqual(hint["kind"], "unnamed_copy_conflict")
+        self.assertEqual(hint["reason_code"], "distinct_faces_unnamed_exact_copies")
+        self.assertEqual([face["face_id"] for face in hint["faces"]], ids)
+        with self.assertRaises(HTTPException) as forbidden:
+            self.split(hint["id"], ids)
+        self.assertEqual(forbidden.exception.status_code, 409)
+        self.assertEqual(self.state(ids), [group, group])
+
     def test_split_and_replay_change_only_the_pair_and_persist_through_reclustering(self):
         original, ids = self.pair(1)
         [hint] = review.list_weak_pair_review()["items"]

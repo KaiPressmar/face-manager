@@ -129,7 +129,13 @@ Die Übersicht zeigt, wenn weitere Prüfbereiche ausstehen oder nur ein Teil des
 
 ![Auffällige Zuordnung mit Vergleichsgesichtern und einem markierten Gesicht zur Korrektur](docs/screenshots/people-assignment-review.webp)
 
-Mit **Unsichere Zweiergruppen prüfen** kannst du unbenannte Gruppen mit wenig Vergleichsmaterial einblenden. Öffne bei Bedarf die Originalfotos. Wenn du die Gruppe trennen möchtest, wähle beide Gesichter aus. Sie bleiben einzeln unter **Ohne Namen**. **Gruppe passt** blendet den Hinweis aus.
+Mit **Profilaufnahmen vergleichen** kannst du unterschiedliche Teilgruppen desselben Personenprofils gegenüberstellen. Die Ansicht zeigt die Zahl der Gesichter und Beispielausschnitte zu beiden Teilgruppen. Öffne die Originalfotos, um Blickwinkel, Alter oder Aufnahmesituation zu vergleichen. Für Korrekturen öffnest du das Personenprofil.
+
+![Zwei Teilgruppen desselben Personenprofils mit gleichwertigen Bildvorschauen und Gruppengrößen](docs/screenshots/people-profile-comparison.webp)
+
+[Profilvergleich im schmalen Fenster](docs/screenshots/people-profile-comparison-compact.webp)
+
+Mit **Unbenannte Gruppen prüfen** kannst du Zweiergruppen mit wenig Vergleichsmaterial und getrennte Ausschnitte desselben Fotos oder einer exakten Kopie einblenden. Öffne die Originalfotos. Bei einem Hinweis auf wenig Vergleichsmaterial kannst du beide Gesichter auswählen und trennen. Sie bleiben einzeln unter **Ohne Namen**. **Gruppe passt** blendet den Hinweis aus.
 
 ![Schmale Prüfungsansicht für eine unbenannte Zweiergruppe mit zwei Gesichtsausschnitten und der Aktion zum Trennen](docs/screenshots/people-weak-pair-review.webp)
 

@@ -45,6 +45,16 @@ class AssignmentReviewApiTest(unittest.TestCase):
         with closing(schema.get_conn()) as conn, conn:
             conn.execute(sql)
 
+    def test_profile_comparison_scope_does_not_run_the_archive_scan(self):
+        with patch.object(app, "preview_archive_repair", side_effect=AssertionError("unexpected archive scan")):
+            result = app.api_assignment_review(person_id=1, include_profile_comparisons=True)
+        self.assertEqual(result["person"], {"id": 1, "name": "Andrea"})
+        self.assertNotIn("background_status", result)
+        self.assertEqual(result["archive"]["items"], [])
+        with self.assertRaises(HTTPException) as ambiguous:
+            app.api_assignment_review(include_weak_pairs=True, include_profile_comparisons=True)
+        self.assertEqual(ambiguous.exception.status_code, 422)
+
     def assignments(self):
         with closing(schema.get_conn()) as conn:
             return [tuple(row) for row in conn.execute("""

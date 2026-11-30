@@ -68,6 +68,7 @@ from .services.assignment_review import (
     get_assignment_review_face,
     list_assignment_review,
     list_assignment_review_references,
+    list_profile_comparisons,
     list_weak_pair_review,
     split_weak_pair,
 )
@@ -741,7 +742,7 @@ def _refresh_assignment_background() -> bool:
     if now >= _next_face_calibration_check:
         _next_face_calibration_check = now + 30.0
         refresh_face_calibration(_person_suggestion_work_ready)
-    return False
+    return refresh_assignment_review(_person_suggestion_work_ready, profile_comparisons=True)
 
 
 assignment_review_worker = PersonSuggestionWorker(
@@ -2658,11 +2659,14 @@ def api_assignment_review(
     archive_offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
     scan_after: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
     include_weak_pairs: bool = False,
+    include_profile_comparisons: bool = False,
 ):
     generation = library.get_generation()
     library_id = get_person_suggestion_epoch()
     if include_weak_pairs and (person_id is not None or face_id is not None):
         raise HTTPException(status_code=422, detail="Zweiergruppen können in der allgemeinen Prüfung geöffnet werden.")
+    if include_weak_pairs and include_profile_comparisons:
+        raise HTTPException(status_code=422, detail="Wähle nur eine Vergleichsansicht aus.")
     face = get_assignment_review_face(face_id) if face_id is not None else None
     if face is not None and person_id is not None and face["person_id"] != person_id:
         library.get_generation(generation)
@@ -2676,6 +2680,17 @@ def api_assignment_review(
     if include_weak_pairs:
         hints = list_weak_pair_review(offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE, scan_after=scan_after)
         review_status = None
+    elif include_profile_comparisons:
+        review_status = None
+        hints = None
+        if scan_after is None and face_id is None:
+            hints, _ = cached_assignment_review(
+                person_id=person_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE, profile_comparisons=True,
+            )
+        if hints is None:
+            hints = list_profile_comparisons(
+                person_id=person_id, face_id=face_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE, scan_after=scan_after,
+            )
     elif scan_after is None and face_id is None:
         hints, review_status = cached_assignment_review(
             person_id=person_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE,
@@ -2689,7 +2704,7 @@ def api_assignment_review(
     backups = {
         "candidates": [], "conflicts": [], "review_count": 0, "has_more": False,
         "checked_backups": 0, "skipped_conflicts": 0, "dismissed_count": 0, "latest_batch": None,
-    } if include_weak_pairs else preview_archive_repair(
+    } if include_weak_pairs or include_profile_comparisons else preview_archive_repair(
         person_id=person_id, face_id=face_id, offset=archive_offset, limit=_ASSIGNMENT_REVIEW_PAGE, include_conflicts=True,
     )
     with shared_library_preview.local_face_history_allowed() as history_available:
