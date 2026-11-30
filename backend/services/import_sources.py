@@ -53,20 +53,21 @@ def _source(conn, source_id: str):
 
 
 def _locations(conn, root: str) -> list[Location]:
-    # Directory prefix range allows SQLite to use the UNIQUE path index. LIKE
-    # with the default case-insensitive collation would scan the entire table.
-    prefix = root.rstrip(os.sep) + os.sep
-    end = prefix[:-1] + chr(ord(os.sep) + 1)
-    path_column = "l.path COLLATE NOCASE" if os.name == "nt" else "l.path"
-    rows = conn.execute(
-        f"""
+    fields = """
         SELECT l.id, l.image_id, l.path, COALESCE(l.content_hash, i.content_hash) AS digest,
                l.file_device, l.file_inode, l.file_size, l.modified_at_ns, l.file_changed_at_ns
         FROM image_location l JOIN image i ON i.id = l.image_id
-        WHERE {path_column} >= ? AND {path_column} < ? AND i.processed_at IS NOT NULL
-        """,
-        (prefix, end),
-    )
+        WHERE i.processed_at IS NOT NULL
+    """
+    prefix = path_key(root).rstrip(os.sep) + os.sep
+    if os.name == "nt":
+        # SQLite NOCASE only folds ASCII. Stream old spellings through the same
+        # Unicode and separator normalization used by reconciliation.
+        rows = (row for row in conn.execute(fields) if path_key(row[2]).startswith(prefix))
+    else:
+        # A binary prefix range can use the UNIQUE path index on POSIX.
+        end = prefix[:-1] + chr(ord(os.sep) + 1)
+        rows = conn.execute(fields + " AND l.path >= ? AND l.path < ?", (prefix, end))
     return [Location(row[0], row[1], row[2], row[3], tuple(row)[4:]) for row in rows]
 
 
@@ -209,12 +210,15 @@ class ImportSources:
     def cancel_preview(self, source_id: str) -> dict:
         with self._library_lock, closing(get_conn()) as conn, conn:
             row = _source(conn, source_id)
-            if row["pending_path"] is not None and row["mode"] != "relink":
+            if row["pending_path"] is not None:
+                if row["mode"] == "relink" and row["status"] in {"queued", "running"}:
+                    raise ValueError("Warte, bis der bestätigte Speicherort geprüft wurde.")
                 conn.execute(
                     """UPDATE import_source SET status = 'idle', mode = 'scan', pending_path = NULL,
-                       summary = '{}', error = NULL, due_at = ?, revision = revision + 1 WHERE id = ?""",
+                       resolution = NULL, summary = '{}', error = NULL, due_at = ?, revision = revision + 1 WHERE id = ?""",
                     (time.time() + SCAN_INTERVAL, source_id),
                 )
+                self._offline_attempts.pop(source_id, None)
             return _source_payload(_source(conn, source_id))
 
     def _request(self, source_id: str, mode: str, path: str | None = None, *, resolution=None) -> dict:

@@ -34,7 +34,7 @@ const steps: HelpStep[] = [
       <>Öffne <strong>Personen</strong> und wähle <strong>Gesichter prüfen</strong>. Unter <strong>Vorschläge</strong> kannst du Gesichter mit bestätigten Fotos vergleichen.</>,
       <>Wähle unter <strong>Ohne Namen</strong> eine Gruppe. Markiere die passenden Gesichter oder wähle die ganze Gruppe ausdrücklich aus.</>,
       <>Tippe einen Namen in <strong>Person suchen oder neu anlegen…</strong>. Prüfe die angezeigte Anzahl der ausgewählten Gesichter und bestätige die Zuordnung.</>,
-      <>Unter <strong>Auffällige Zuordnungen</strong> findest du mögliche Fehler in bestehenden Zuordnungen. Mit <strong>Profilaufnahmen vergleichen</strong> kannst du die Originalfotos zweier Teilgruppen öffnen. Korrekturen nimmst du im Personenprofil vor.</>,
+      <>Öffne unter <strong>Auffällige Zuordnungen</strong> die Originalfotos. Markiere Gesichter, um ihre Zuordnung als Referenz zu bestätigen oder zu korrigieren. Auch unter <strong>Profilaufnahmen vergleichen</strong> kannst du gezielt einzelne Gesichter auswählen.</>,
     ],
     note: <>Fehlt ein Gesicht? Öffne das Foto und wähle <strong>Gesicht markieren</strong>. Ziehe einen Rahmen oder wähle <strong>Zwei Ecken antippen</strong>. Mit <strong>Rückgängig</strong> nimmst du unterstützte Änderungen an der lokalen Bibliothek zurück.</>,
     destination: "review",

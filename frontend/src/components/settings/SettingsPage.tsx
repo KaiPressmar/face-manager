@@ -815,7 +815,11 @@ const SettingsPage: React.FC<{
     setIsImporting(true);
     setBackupFeedback({ text: "Die Bibliothek wird wiederhergestellt …" });
     try {
-      await importDatabase(file, preview.checksum);
+      const result = await importDatabase(file, preview.checksum);
+      const renameCount = result.rename_quarantined_count ?? 0;
+      const restoredFeedback = renameCount > 0
+        ? `Die Sicherung wurde wiederhergestellt. Unter Dateinamen findest du ${countWithLabel(renameCount, "offene Umbenennung", "offene Umbenennungen")} zur manuellen Prüfung.`
+        : "Die Sicherung wurde wiederhergestellt.";
       setRestoreBackupAvailable(true);
       invalidateSettingsDrafts();
       expectedSettingsLibraryId.current = undefined;
@@ -824,9 +828,9 @@ const SettingsPage: React.FC<{
         applyLoadedSettings(next);
         adoptPersistedSettings(next);
         setCachePolicyRevision((value) => value + 1);
-        setBackupFeedback({ text: "Die Sicherung wurde wiederhergestellt." });
+        setBackupFeedback({ text: restoredFeedback });
       } catch {
-        setBackupFeedback({ text: "Die Sicherung wurde wiederhergestellt." });
+        setBackupFeedback({ text: restoredFeedback });
         hydrateThemeOnLoad.current = true;
         setSettingsLoadAttempt((attempt) => attempt + 1);
       }

@@ -4033,12 +4033,15 @@ def assign_faces_to_person(
     face_ids, person_name: str, *, expected_faces: dict[int, tuple[int | None, str, str | None]] | None = None,
     record_history: bool = False, expected_source_person_id=None,
     expected_target_person_id=_UNGUARDED_ASSIGNMENT_TARGET, reject_source=False, expected_review_metadata=None,
+    validate=None,
 ):
     """Assign selected faces directly to a person via a dedicated cluster."""
     normalized_face_ids = _normalize_face_ids(face_ids)
     with closing(get_conn()) as conn, conn:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
+        if validate is not None:
+            validate(cur)
         def mutate():
             cluster_id = _assign_face_selection_to_person(
                 cur, normalized_face_ids, person_name, expected_faces, expected_source_person_id=expected_source_person_id,
@@ -4056,7 +4059,7 @@ def assign_faces_to_person(
 def mark_faces_with_review_status(
     face_ids, review_status: str, *,
     expected_faces: dict[int, tuple[int | None, str, str | None]] | None = None, record_history: bool = False,
-    expected_source_person_id=None, reject_source=False, expected_review_metadata=None,
+    expected_source_person_id=None, reject_source=False, expected_review_metadata=None, validate=None,
 ):
     """Move selected faces into one explicit hidden review status."""
     normalized_face_ids = _normalize_face_ids(face_ids)
@@ -4066,6 +4069,8 @@ def mark_faces_with_review_status(
     with closing(get_conn()) as conn, conn:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
+        if validate is not None:
+            validate(cur)
 
         def mutate():
             if expected_faces is not None or expected_source_person_id is not None or expected_review_metadata is not None:
@@ -4095,7 +4100,7 @@ def mark_faces_with_review_status(
 
 def restore_faces_to_manual_review(
     face_ids, *, expected_faces=None, expected_source_person_id=None, reject_source=False, record_history=False,
-    expected_review_metadata=None,
+    expected_review_metadata=None, validate=None,
 ):
     """Restore selected faces to the visible manual review queue."""
     normalized_face_ids = _normalize_face_ids(face_ids)
@@ -4103,6 +4108,8 @@ def restore_faces_to_manual_review(
     with closing(get_conn()) as conn, conn:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
+        if validate is not None:
+            validate(cur)
         def mutate():
             if expected_faces is not None or expected_source_person_id is not None or expected_review_metadata is not None:
                 _face_assignment_rows(
@@ -4132,7 +4139,7 @@ def restore_faces_to_manual_review(
 
 def move_faces_to_unnamed(
     face_ids, person_id, *, expected_faces=None, reject_previous=False, record_history=True,
-    expected_review_metadata=None,
+    expected_review_metadata=None, validate=None,
 ):
     """Move active faces in a single person's scope across any of their groups."""
     if not _valid_proposal_id(person_id):
@@ -4140,12 +4147,13 @@ def move_faces_to_unnamed(
     result = restore_faces_to_manual_review(
         face_ids, expected_faces=expected_faces, expected_source_person_id=person_id,
         reject_source=reject_previous, record_history=record_history, expected_review_metadata=expected_review_metadata,
+        validate=validate,
     )
     return result if record_history else (result, None)
 
 
 def set_trusted_assignment_examples(
-    face_ids, person_id, *, trusted=True, expected_faces=None, record_history=True, expected_review_metadata=None,
+    face_ids, person_id, *, trusted=True, expected_faces=None, record_history=True, expected_review_metadata=None, validate=None,
 ):
     """Confirm or remove trusted references among a person's current assignments."""
     if not _valid_proposal_id(person_id):
@@ -4154,6 +4162,8 @@ def set_trusted_assignment_examples(
     with closing(get_conn()) as conn, conn:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
+        if validate is not None:
+            validate(cur)
         _face_assignment_rows(cur, selected, expected_faces, person_id, expected_review_metadata=expected_review_metadata)
 
         def mutate():
@@ -5237,6 +5247,11 @@ def _rename_intent_proof(intent, key: bytes) -> bytes:
     return hmac.digest(key, json.dumps(fields).encode(), "sha256")
 
 
+def _rename_intent_is_local(intent, key: bytes) -> bool:
+    proof = intent["proof"]
+    return isinstance(proof, bytes) and hmac.compare_digest(proof, _rename_intent_proof(intent, key))
+
+
 def _move_rename_location(source: str, target: str, source_stat, staging: str):
     # Verify the actual moved file in a private directory before occupying the
     # public target. The two moves also handle case changes on insensitive filesystems.
@@ -5370,12 +5385,41 @@ def list_interrupted_image_renames() -> dict:
             """SELECT source_path, target_path, staging_path FROM image_rename_intent
                ORDER BY location_id LIMIT 20""",
         )
-        return {"pending_count": pending_count, "pending": [dict(row) for row in pending]}
+        quarantined_count = conn.execute("SELECT COUNT(*) FROM image_rename_quarantine").fetchone()[0]
+        quarantined = conn.execute(
+            """SELECT source_path, target_path, staging_path FROM image_rename_quarantine
+               ORDER BY id DESC LIMIT 20""",
+        )
+        return {"pending_count": pending_count, "pending": [dict(row) for row in pending],
+                "quarantined_count": quarantined_count, "quarantined": [dict(row) for row in quarantined]}
+
+
+def quarantine_restored_rename_intents() -> int:
+    """Retain foreign recovery information without locking local photo actions."""
+    if not list_interrupted_image_renames()["pending_count"]:
+        return 0
+    with _rename_operation_lock() as key, closing(get_conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        foreign = [
+            row["location_id"] for row in conn.execute("SELECT * FROM image_rename_intent")
+            if not _rename_intent_is_local(row, key)
+        ]
+        conn.executemany(
+            """INSERT INTO image_rename_quarantine
+               (location_id, image_id, source_path, target_path, staging_path,
+                file_identity, source_hash, proof, quarantined_at)
+               SELECT location_id, image_id, source_path, target_path, staging_path,
+                      file_identity, source_hash, proof, CURRENT_TIMESTAMP
+               FROM image_rename_intent WHERE location_id = ?""",
+            ((location_id,) for location_id in foreign),
+        )
+        conn.executemany("DELETE FROM image_rename_intent WHERE location_id = ?",
+                         ((location_id,) for location_id in foreign))
+    return len(foreign)
 
 
 def _recover_registered_rename(intent, key: bytes) -> bool:
-    proof = intent["proof"]
-    if not isinstance(proof, bytes) or not hmac.compare_digest(proof, _rename_intent_proof(intent, key)):
+    if not _rename_intent_is_local(intent, key):
         return False
     identity = tuple(json.loads(intent["file_identity"]))
     if not identity[1]:

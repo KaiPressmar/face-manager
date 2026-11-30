@@ -127,6 +127,25 @@ class WeakPairReviewTest(unittest.TestCase):
         self.replay(action["id"])
         self.assertEqual(self.state(ids), [original, original])
 
+    def test_affirming_exact_pair_is_distinct_from_dismissal_and_can_be_replayed(self):
+        group, ids = self.pair(1)
+        [hint] = review.list_weak_pair_review()["items"]
+        saved = app.api_resolve_assignment_review(app._AssignmentReviewResolve(
+            library_id=self.epoch, case_id=hint["id"], kind="weak_pair", action="confirm_group", face_ids=ids,
+        ))
+        self.assertEqual(saved["history_action"]["action"], "confirm_weak_pair")
+        self.assertEqual(self.state(ids), [group, group])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM assignment_review_dismissal").fetchone()[0], 0)
+        self.assertEqual(review.list_weak_pair_review()["items"], [])
+        self.assertEqual(recluster_all_active_faces(), 2)
+        self.assertEqual(review.list_weak_pair_review()["items"], [])
+        action_id = saved["history_action"]["id"]
+        self.replay(action_id)
+        [after_undo] = review.list_weak_pair_review()["items"]
+        self.assertEqual(after_undo["id"], hint["id"])
+        self.replay(action_id, redo=True)
+        self.assertEqual(review.list_weak_pair_review()["items"], [])
+
     def test_stale_hint_and_new_group_member_are_protected(self):
         cluster_id, ids = self.pair(1)
         [hint] = review.list_weak_pair_review()["items"]

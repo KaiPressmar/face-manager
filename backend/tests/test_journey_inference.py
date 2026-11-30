@@ -113,3 +113,21 @@ class JourneyInferenceTest(unittest.TestCase):
             )
         self.assertEqual(list_journey(None, None, album_id=album_id)["inferred_location_count"], 0)
         self.assertEqual(list_journey(None, None)["inferred_location_count"], 1)
+
+    def test_hidden_album_detour_vetoes_inferred_membership(self):
+        self.replace_photos([
+            self.photo(1, 0, 0), self.photo(2, 4, None), self.photo(3, 12, 0.0003), self.photo(4, 6, 0.15),
+        ])
+        album_id = "b" * 32
+        with closing(schema.get_conn()) as connection, connection:
+            connection.execute("INSERT INTO album (id, name, created_at, updated_at) VALUES (?, '', '', '')", (album_id,))
+            connection.executemany("INSERT INTO album_photo (album_id,image_id,position) VALUES (?,?,?)",
+                                   [(album_id, image_id, image_id) for image_id in (1, 2, 3)])
+        result = list_journey(None, None, album_id=album_id)
+        self.assertEqual([stop["image_ids"] for stop in result["stops"]], [[1, 3]])
+        self.assertEqual(result["inferred_location_count"], 0)
+        self.assertEqual(result["missing_location_count"], 1)
+
+        with closing(schema.get_conn()) as connection, connection:
+            connection.execute("DELETE FROM image WHERE id = 4")
+        self.assertEqual(list_journey(None, None, album_id=album_id)["inferred_location_count"], 1)

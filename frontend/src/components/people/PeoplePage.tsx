@@ -107,6 +107,7 @@ interface PeoplePageProps {
   geoSelection?: GeoPhotoSelection;
   onChangeGeoSelection: (selection?: GeoPhotoSelection) => void;
   onOpenAlbumMap?: (id: string, openDraft?: boolean) => void;
+  onOpenPhotoMap?: (id: number) => void;
 }
 
 function PhotoDateFilter({ from, to, onApply }: {
@@ -142,7 +143,7 @@ function PhotoDateFilter({ from, to, onApply }: {
   );
 }
 
-const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, onOpenPeople, geoSelection, onChangeGeoSelection, onOpenAlbumMap }) => {
+const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, onOpenPeople, geoSelection, onChangeGeoSelection, onOpenAlbumMap, onOpenPhotoMap }) => {
   const [images, setImages] = useState<FaceImage[]>([]);
   const [availablePersons, setAvailablePersons] = useState<string[]>([]);
   const [selectedPersons, setSelectedPersons] = useState<string[]>([]);
@@ -1178,6 +1179,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
         faceOverlayMode={faceOverlayMode}
         gridSize={imageGridSize}
         onNavigateToCluster={onNavigateToCluster}
+        onOpenPhotoMap={onOpenPhotoMap}
         onLoadMore={loadMoreImages}
         onImageGeometryNeeded={requestImageGeometry}
         hasActiveFilters={hasActiveFilters}

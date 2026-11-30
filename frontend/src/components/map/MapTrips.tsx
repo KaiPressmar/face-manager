@@ -42,8 +42,11 @@ function tripTitle(trip: TripSelection["trip"], places: JourneyPlace[]) {
   return representative ? `${start} – ${representative[0]} – ${end}` : start;
 }
 
-export default function MapTrips({ journey, home, onClearHome, selection, canSave, onChange, onSave }: Props) {
-  const [open, setOpen] = useState(Boolean(selection));
+export default function MapTrips({ journey, home, onClearHome, selection, canSave, onChange, onSave, initiallyOpen, compact }: Props & {
+  initiallyOpen?: boolean;
+  compact?: boolean;
+}) {
+  const [open, setOpen] = useState(Boolean(selection || initiallyOpen));
   const summary = useRef<HTMLElement>(null);
   const [places, setPlaces] = useState<JourneyPlace[]>([]);
   const [search, setSearch] = useState("");
@@ -59,6 +62,8 @@ export default function MapTrips({ journey, home, onClearHome, selection, canSav
   const currentPeriod = selection?.day ? labelDay(selection.day) : days.length > 0
     ? days.length === 1 ? labelDay(days[0]) : `${labelDay(days[0])} – ${labelDay(days[days.length - 1])}`
     : undefined;
+  const selectedTripId = selection?.trip.id;
+  useEffect(() => { if (compact && selectedTripId) setOpen(false); }, [compact, selectedTripId]);
   useEffect(() => {
     if (!open || places.length) return;
     let mounted = true;
@@ -67,7 +72,8 @@ export default function MapTrips({ journey, home, onClearHome, selection, canSav
   }, [open, places.length]);
   return <details className="gps-map-discovery gps-map-trips" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary ref={summary}>{selection
-      ? <><strong>{selection.title || tripTitle(selection.trip, places)}</strong><span>{currentPeriod}</span></>
+      ? compact ? <strong>Reiseoptionen</strong>
+        : <><strong>{selection.title || tripTitle(selection.trip, places)}</strong><span>{currentPeriod}</span></>
       : <strong>Reisen entdecken</strong>}</summary>
     <div className="gps-map-discovery__content">
       {home ? <div className="gps-map-discovery__actions">

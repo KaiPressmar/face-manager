@@ -125,19 +125,19 @@ Unter **Auffällige Zuordnungen** siehst du mögliche Widersprüche, die Face Ma
 
 Referenzen mit Brille, aus verschiedenen Blickwinkeln oder aus unterschiedlichen Jahren helfen, das Profil bei späteren Prüfungen einzuordnen.
 
-Die Übersicht zeigt, wenn weitere Prüfbereiche ausstehen oder nur ein Teil des Vergleichs möglich war. Im Hinweis öffnet das Porträt das Originalfoto. Über das Auswahlfeld markierst du das Gesicht zur Korrektur. **Rückgängig** steht nach der Änderung direkt bei der Bestätigung.
+Die Übersicht zeigt, wenn weitere Prüfbereiche ausstehen oder nur ein Teil des Vergleichs möglich war. Die Ausschnitte öffnen die Originalfotos. Wenn du von einem Foto aus prüfst, bleiben die Vergleichsgesichter sichtbar. Auswählbar ist das Gesicht, über das du den Hinweis geöffnet hast. **Zuordnung als Referenz bestätigen** speichert die ausgewählte Zuordnung als Beleg für spätere Prüfungen. **Hinweis ausblenden** blendet die Karte aus. Nach einer Korrektur oder Bestätigung findest du **Rückgängig** direkt bei der Rückmeldung.
 
 ![Auffällige Zuordnung mit Vergleichsgesichtern und einem markierten Gesicht zur Korrektur](docs/screenshots/people-assignment-review.webp)
 
-Mit **Profilaufnahmen vergleichen** kannst du unterschiedliche Teilgruppen desselben Personenprofils gegenüberstellen. Die Ansicht zeigt die Zahl der Gesichter und Beispielausschnitte zu beiden Teilgruppen. Öffne die Originalfotos, um Blickwinkel, Alter oder Aufnahmesituation zu vergleichen. Für Korrekturen öffnest du das Personenprofil.
+Mit **Profilaufnahmen vergleichen** kannst du unterschiedliche Teilgruppen desselben Personenprofils gegenüberstellen. Die Ansicht zeigt die Zahl der Gesichter und Beispielausschnitte zu beiden Teilgruppen. Öffne die Originalfotos, um Blickwinkel, Alter oder Aufnahmesituation zu vergleichen. Mit **Gesichter auswählen** markierst du einzelne Gesichter aus beiden Teilgruppen zur Bestätigung oder Korrektur, wenn der Änderungsverlauf verfügbar ist. Vom Personenprofil kehrst du mit Zurück zum geöffneten Vergleich zurück.
 
 ![Zwei Teilgruppen desselben Personenprofils mit gleichwertigen Bildvorschauen und Gruppengrößen](docs/screenshots/people-profile-comparison.webp)
 
 [Profilvergleich im schmalen Fenster](docs/screenshots/people-profile-comparison-compact.webp)
 
-Mit **Unbenannte Gruppen prüfen** kannst du Zweiergruppen mit wenig Vergleichsmaterial und getrennte Ausschnitte desselben Fotos oder einer exakten Kopie einblenden. Öffne die Originalfotos. Bei einem Hinweis auf wenig Vergleichsmaterial kannst du beide Gesichter auswählen und trennen. Sie bleiben einzeln unter **Ohne Namen**. **Gruppe passt** blendet den Hinweis aus.
+Mit **Unbenannte Gruppen prüfen** kannst du Zweiergruppen mit wenig Vergleichsmaterial und getrennte Ausschnitte desselben Fotos oder einer exakten Kopie einblenden. Öffne die Originalfotos. Bei einem Hinweis auf wenig Vergleichsmaterial kannst du beide Gesichter auswählen und die Gruppe bestätigen oder in zwei Einzelgesichter trennen. Beide Entscheidungen lassen sich rückgängig machen. **Hinweis ausblenden** ist auch ohne Auswahl möglich.
 
-![Schmale Prüfungsansicht für eine unbenannte Zweiergruppe mit zwei Gesichtsausschnitten und der Aktion zum Trennen](docs/screenshots/people-weak-pair-review.webp)
+![Schmale Prüfungsansicht für eine unbenannte Zweiergruppe mit zwei ausgewählten Gesichtsausschnitten](docs/screenshots/people-weak-pair-review.webp)
 
 Direkt im Foto findest du in den **Bilddetails** neben der Person **Zuordnung prüfen**. Unter **Frühere Aussortierung** kannst du eine ältere Sicherung zum Vergleich hinzufügen. Wenn die Bibliothek den lokalen Änderungsverlauf unterstützt, kannst du bestätigte Gesichtskorrekturen rückgängig machen.
 
@@ -191,6 +191,7 @@ Die Beispielporträts stammen von der NASA und der U.S. Navy. [NASA-Porträt in 
 
 Unter **Dateinamen** zeigt **Umbenennung prüfen** den aktuellen und den vorgesehenen Namen. Die letzte Schaltfläche nennt die Zahl der Dateien, die umbenannt werden. Deine Markierungen bleiben erhalten, wenn du die Treffer anders sortierst oder die Seitengröße änderst.
 Nach einem Abbruch prüft Face Manager offene Umbenennungen. Unter **Unterbrochene Umbenennungen** kannst du die betroffenen Pfade kopieren und die Prüfung erneut starten.
+Unter **Umbenennungen aus einer Sicherung** findest du Pfade aus fremden Bibliothekssicherungen zur manuellen Prüfung. Du kannst die Bibliothek währenddessen weiterverwenden.
 
 ![Vorschau der aktuellen und vorgeschlagenen Dateinamen](docs/screenshots/filenames.webp)
 
@@ -200,6 +201,10 @@ Nach einem Abbruch prüft Face Manager offene Umbenennungen. Unter **Unterbroche
 <summary>Fotokarte, Reiseverlauf und Alben</summary>
 
 ### Fotos eines Ortes aus einem bestimmten Jahr ansehen
+
+Öffne ein Foto mit Aufnahmeort und wähle **Auf Karte zeigen**. **Verlauf dieser Auswahl** behält den sichtbaren Bereich bei. **Reisen um den Aufnahmetag** sucht im passenden Zeitraum auch außerhalb des Aufnahmeorts. **Zurück zum Foto** bringt dich zur ursprünglichen Galerieansicht.
+
+![Vom Foto geöffnete Karte mit Aufnahmeort, Datum und den Aktionen für Verlauf, Reisen und Rückkehr zum Foto](docs/screenshots/photo-map-from-gallery.webp)
 
 Öffne **Karte → Standorte** und suche über **Ort suchen** nach einem Aufnahmeort. Wähle ein Jahr beim gewünschten Ort, um Ort und Aufnahmejahr gemeinsam zu filtern. Unter **Zeitraum** kannst du auch alle Fotos eines Aufnahmejahrs anzeigen oder eigene Daten eingeben.
 
@@ -217,9 +222,11 @@ Die Auswahlzeile oberhalb der Karte zeigt Trefferzahl und Filter. Unter **Stando
 
 ![Ausgewählter Stopp bei Moab mit drei Fotos und Zurück-Schaltfläche zur Stoppliste](docs/screenshots/photo-map-stop-photos.webp)
 
-Öffne **Reisen entdecken**, um eine Reise nach Ort und Datum auszuwählen. Bei vielen Vorschlägen kannst du die Liste über **Reisen suchen** eingrenzen. Du kannst einen Reisetag wählen und bei Bedarf An- oder Rückreise einbeziehen. **Route einpassen** bringt alle Stopps der aktuellen Auswahl wieder ins Blickfeld. Über **Reisealbum erstellen** speicherst du die Auswahl und kannst anschließend das Album oder sein Fotobuch öffnen. Du findest das Reisealbum später in **Bilder → Alben** oder unter **Album** in der Karte. Mit **Zum Album hinzufügen** sammelst du weitere Fotos aus Galerie oder Karte.
+Öffne **Reisen entdecken**, um eine Reise nach Ort und Datum auszuwählen. Bei vielen Vorschlägen kannst du die Liste über **Reisen suchen** eingrenzen. Die ausgewählte Reise zeigt ihren Zeitraum, die Reihenfolge der Stopps und die Luftlinie zwischen verbundenen Stopps. **Zurück zu den Reisen** öffnet wieder die Vorschläge. Du kannst einen Reisetag wählen und bei Bedarf An- oder Rückreise einbeziehen. **Route einpassen** bringt alle Stopps wieder ins Blickfeld. Über **Reisealbum erstellen** speicherst du die Auswahl und kannst anschließend das Album oder sein Fotobuch öffnen. Du findest das Reisealbum später in **Bilder → Alben** oder unter **Album** in der Karte. Mit **Zum Album hinzufügen** sammelst du weitere Fotos aus Galerie oder Karte.
 
-![Ausgewählte Nationalparkreise mit Reisetagen, Route und Stopps vom September 2025](docs/screenshots/photo-map-selected-journey.webp)
+![Ausgewählte Reise mit Zeitraum, Route und chronologischen Stopps](docs/screenshots/photo-map-selected-journey.webp)
+
+![Ausgewählte Reise in einem schmalen Fenster mit Reiseübersicht und Stoppfolge](docs/screenshots/photo-map-selected-journey-compact.webp)
 
 ![Reisealbum „Nationalparks im Westen“ in Bilder mit der Schaltfläche „Auf Karte zeigen“](docs/screenshots/travel-album.webp)
 

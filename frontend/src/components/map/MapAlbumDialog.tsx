@@ -9,8 +9,9 @@ import { journeyStopLabel } from "./MapJourney";
 import { fetchMapDraftSource, readMapBounds, readMapDraftSource, type MapDraftSource } from "./mapDraftSource";
 import { suggestJourneyTransport } from "./journeyTransport";
 import {
-  albumAccents, albumDensities, albumOutputSize, albumPaletteColors, albumPhotoQueryBounds, albumTransports, buildMapAlbumArtwork,
-  defaultAlbumFraming, mapAlbumPageToPng, normalizeAlbumColor, type AlbumAccent, type AlbumCustomColors, type AlbumDpi,
+  albumAccents, albumDensities, albumOutputSize, albumPaletteColors, albumPhotoQueryBounds, albumStopAnchors, albumTransports, buildMapAlbumArtwork,
+  defaultAlbumFraming, mapAlbumPageToPng, normalizeAlbumColor, readAlbumStopAnchors, resolveAlbumAnnotations,
+  type AlbumAccent, type AlbumCustomColors, type AlbumDpi, type AlbumStopAnchors,
   type AlbumDimensions, type AlbumFormat, type AlbumFormatting, type AlbumFraming, type AlbumMarkerStyle,
   type AlbumTransport, type MapAlbumPage,
 } from "./MapAlbumArtwork";
@@ -67,6 +68,7 @@ export interface AlbumDraft {
   showPlaceNames: boolean;
   showRoute: boolean;
   placeNames: Record<string, string>;
+  stopAnchors?: AlbumStopAnchors;
 }
 
 type AlbumData = { points?: MapPoint[]; places?: JourneyPlace[] };
@@ -84,6 +86,12 @@ const formatOptions = [
   ["custom", "Eigene Größe"],
 ] as const;
 const colorFields = [["paper", "Papierfarbe"], ["accent", "Akzentfarbe"], ["land", "Landfarbe"], ["water", "Wasserfarbe"]] as const;
+const defaultCustomDimensions = { width: 3000, height: 3000 };
+const normalizedColors = (colors?: AlbumCustomColors): AlbumCustomColors => Object.fromEntries(colorFields.flatMap(([field]) => {
+  const value = colors?.[field];
+  const normalized = typeof value === "string" ? normalizeAlbumColor(value) : undefined;
+  return normalized ? [[field, normalized]] : [];
+}));
 const day = (value: string) => dateFormatter.format(new Date(value.slice(0, 10) + "T12:00:00Z"));
 const legKey = (leg: { from_stop_id: string; to_stop_id: string }) => `${leg.from_stop_id}:${leg.to_stop_id}`;
 const isChoice = <Choice extends string,>(choices: readonly Choice[], value: unknown): value is Choice =>
@@ -94,37 +102,32 @@ const frameValue = (value: unknown, minimum: number, maximum: number, fallback: 
 function readAlbumDraft(value: unknown) {
   if (!value || typeof value !== "object" || !("version" in value) || value.version !== 1) return undefined;
   const draft = value as Partial<AlbumDraft>;
-  const colors = Object.fromEntries(colorFields.flatMap(([field]) => {
-    const value = draft.colors?.[field];
-    return typeof value === "string" && normalizeAlbumColor(value) ? [[field, value]] : [];
-  }));
-  const transports = Object.fromEntries(Object.entries(draft.transports ?? {}).filter(([, value]) =>
-    typeof value === "string" && Object.prototype.hasOwnProperty.call(albumTransports, value)));
+  const colors = normalizedColors(draft.colors);
+  const transports = Object.fromEntries(Object.entries(draft.transports ?? {}).filter(([key, value]) =>
+    /^\d{1,19}:\d{1,19}$/.test(key) && typeof value === "string" && Object.prototype.hasOwnProperty.call(albumTransports, value)));
   const placeNames = Object.fromEntries(Object.entries(draft.placeNames ?? {}).flatMap(([id, name]) =>
     /^[0-9]{1,19}$/.test(id) && typeof name === "string" && name.trim() ? [[id, name.trim().slice(0, 60)]] : []));
   const titleScale = draft.formatting?.titleScale;
   const formatting: AlbumFormatting = {
     typeface: draft.formatting?.typeface === "sans" ? "sans" : "serif",
     alignment: draft.formatting?.alignment === "center" ? "center" : "left",
-    titleScale: typeof titleScale === "number" && Number.isFinite(titleScale) ? Math.min(130, Math.max(75, titleScale)) : 100,
+    titleScale: frameValue(titleScale, 75, 130, 100),
     margins: isChoice(["narrow", "wide"], draft.formatting?.margins) ? draft.formatting.margins : "normal",
     listColumns: draft.formatting?.listColumns === 1 ? 1 : 2,
   };
   const dpi = draft.dpi && albumDensities.includes(draft.dpi) ? draft.dpi : 300;
   return {
-    ...draft, colors, transports, formatting, dpi, placeNames,
+    ...draft, colors, transports, formatting, dpi, placeNames, stopAnchors: readAlbumStopAnchors(draft.stopAnchors),
     title: typeof draft.title === "string" ? draft.title.slice(0, 72) : undefined,
     subtitle: typeof draft.subtitle === "string" ? draft.subtitle.slice(0, 100) : undefined,
     format: draft.format === "square" || isChoice(formatOptions.map(([value]) => value), draft.format)
       ? draft.format : "a4" as const,
-    dimensions: albumOutputSize("custom", dpi, draft.dimensions) ?? { width: 3000, height: 3000 },
+    dimensions: albumOutputSize("custom", dpi, draft.dimensions) ?? defaultCustomDimensions,
     style: isChoice(["standard", "landscape", "satellite"], draft.style) ? draft.style : undefined,
     palette: draft.palette === "coast" ? "coast" as const : "sand" as const,
     accent: isChoice(Object.keys(albumAccents) as AlbumAccent[], draft.accent) ? draft.accent : "automatic" as const,
-    contextPercent: typeof draft.contextPercent === "number" && Number.isFinite(draft.contextPercent)
-      ? Math.max(0, Math.min(100, draft.contextPercent)) : 0,
-    markerScale: typeof draft.markerScale === "number" && Number.isFinite(draft.markerScale)
-      ? Math.max(70, Math.min(140, draft.markerScale)) : 100,
+    contextPercent: frameValue(draft.contextPercent, 0, 100, 0),
+    markerScale: frameValue(draft.markerScale, 70, 140, 100),
     useViewport: draft.useViewport === true,
     viewportSnapshot: readMapBounds(draft.viewportSnapshot),
     source: readMapDraftSource(draft.source),
@@ -187,6 +190,8 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const dialog = useRef<HTMLElement>(null);
   const previewArea = useRef<HTMLElement>(null);
   const layoutSelect = useRef<HTMLSelectElement>(null);
+  const routeHeading = useRef<HTMLHeadingElement>(null);
+  const recoverySummary = useRef<HTMLElement>(null);
   const draft = useMemo(() => readAlbumDraft(initialOpening.draft), [initialOpening.draft]);
   const restoredSource = draft?.source ?? (initialOpening.replaySource ? initialOpening.source : undefined);
   const sourceNeedsFetch = Boolean(restoredSource?.journey || restoredSource?.trip);
@@ -214,6 +219,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const [height, setHeight] = useState(String(draft?.dimensions.height ?? 3000));
   const [sizeUnit, setSizeUnit] = useState<"px" | "mm">("px");
   const [dpi, setDpi] = useState<AlbumDpi>(draft?.dpi ?? 300);
+  const [lastCustomDimensions, setLastCustomDimensions] = useState(draft?.dimensions ?? defaultCustomDimensions);
   const [palette, setPalette] = useState<AlbumPalette>(draft?.palette ?? "sand");
   const [accent, setAccent] = useState<AlbumAccent>(draft?.accent ?? "automatic");
   const [colors, setColors] = useState<AlbumCustomColors>(draft?.colors ?? {});
@@ -233,6 +239,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const [showPlaceNames, setShowPlaceNames] = useState(draft?.showPlaceNames ?? hasJourney);
   const [showRoute, setShowRoute] = useState(draft?.showRoute ?? true);
   const [placeNames, setPlaceNames] = useState(draft?.placeNames ?? {});
+  const [stopAnchors, setStopAnchors] = useState<AlbumStopAnchors>(draft?.stopAnchors ?? {});
   const [nameStopId, setNameStopId] = useState("");
   const showStopsList = layout === "list";
   const fullBleed = layout === "bleed";
@@ -267,15 +274,22 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const dimensions = useMemo(() => sizeUnit === "mm"
     ? { width: Math.round(Number(width) * dpi / MM_PER_INCH), height: Math.round(Number(height) * dpi / MM_PER_INCH) }
     : { width: Number(width), height: Number(height) }, [dpi, height, sizeUnit, width]);
+  const validCustomDimensions = useMemo(() => albumOutputSize("custom", dpi, dimensions), [dpi, dimensions]);
+  useEffect(() => { if (validCustomDimensions) setLastCustomDimensions(validCustomDimensions); }, [validCustomDimensions]);
+  const savedDimensions = validCustomDimensions ?? lastCustomDimensions;
   const size = albumOutputSize(format, dpi, dimensions);
+  const validColors = useMemo(() => normalizedColors(colors), [colors]);
   const availableColorFields = colorFields.filter(([field]) => style !== "satellite" || field === "paper" || field === "accent");
   const invalidColor = availableColorFields.some(([field]) => Boolean(colors[field]?.trim() && !normalizeAlbumColor(colors[field])));
   const canRender = Boolean(sourceReady && size && !invalidColor);
-  const currentDesign: AlbumDraft = { version: 1, title, subtitle, format, dimensions, dpi, palette, accent, colors, formatting,
+  const currentDesign: AlbumDraft = { version: 1, title: fileTitle, subtitle: subtitle.trim(), format, dimensions: savedDimensions,
+    dpi, palette, accent, colors: validColors, formatting,
     contextPercent, markerScale, useViewport, transports, style, showNames, showPeriod, showStopsList, fullBleed, framing,
-    markerStyle, showPlaceNames, showRoute, placeNames, viewportSnapshot: useViewport ? viewportSnapshot : undefined,
+    markerStyle, showPlaceNames, showRoute, placeNames: Object.fromEntries(Object.entries(placeNames).flatMap(([id, name]) =>
+      name.trim() ? [[id, name.trim()]] : [])), stopAnchors, viewportSnapshot: useViewport ? viewportSnapshot : undefined,
     source: restoredSource ?? initialOpening.source };
-  const designKey = JSON.stringify(currentDesign);
+  const designKey = JSON.stringify([currentDesign, format === "custom" && !size ? [width, height] : undefined,
+    invalidColor ? colors : undefined]);
   const savedDesign = useRef({ design: currentDesign, key: designKey });
   const dirty = savedDesign.current.key !== designKey;
   const markDesignSaved = () => { savedDesign.current = { design: currentDesign, key: designKey }; };
@@ -312,6 +326,15 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     const end = stopsById.get(leg.to_stop_id);
     return start && end ? [{ key: legKey(leg), start, end }] : [];
   }), [opening, stopsById]);
+  const annotations = useMemo(() => resolveAlbumAnnotations(stops ?? [], new Set(legs?.map(({ key }) => key)),
+    placeNames, transports, stopAnchors), [stops, legs, placeNames, transports, stopAnchors]);
+  const annotationStopNames = annotations.places.keys;
+  const annotationLegs = annotations.legs.keys;
+  const canReanchor = (id: string, { exceptName, exceptLeg }: { exceptName?: string; exceptLeg?: string } = {}) =>
+    !annotations.conflictingAnchors.has(id) || (
+      (!placeNames[id] || exceptName === id) &&
+      !Object.keys(transports).some((key) => key !== exceptLeg && transports[key] && key.split(":").includes(id))
+    );
   const requestClose = () => {
     if (busy) return;
     if (dirty) {
@@ -373,16 +396,16 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     if (!data || !canRender) return;
     let current = true;
     const timer = window.setTimeout(() => {
-      const arrivals = new Map(legs?.map((leg) => [leg.end.id, transports[leg.key]]));
+      const arrivals = new Map(legs?.map((leg) => [leg.end.id, transports[annotationLegs[leg.key]]]));
       void buildMapAlbumArtwork({
-        format, dimensions, dpi, title: fileTitle, subtitle: subtitle.trim(), period: showPeriod ? albumPeriod(opening) : undefined,
-        palette, accent, colors, formatting, style, showCountryNames: showNames, showStopsList, bounds, contextPercent, markerScale,
+        format, dimensions: savedDimensions, dpi, title: fileTitle, subtitle: subtitle.trim(), period: showPeriod ? albumPeriod(opening) : undefined,
+        palette, accent, colors: validColors, formatting, style, showCountryNames: showNames, showStopsList, bounds, contextPercent, markerScale,
         fullBleed, framing, markerStyle, showPlaceNames, showRoute, points,
         stops: stops?.map((stop) => {
-          const name = placeNames[stop.id]?.trim();
+          const name = placeNames[annotationStopNames[stop.id]]?.trim();
           return { ...stop, ...(name && { title: name, placeName: name, customPlaceName: true }), arrivalMode: arrivals.get(stop.id) };
         }),
-        connections: opening.journey?.connections.map((leg) => ({ ...leg, transport: transports[legKey(leg)] })),
+        connections: opening.journey?.connections.map((leg) => ({ ...leg, transport: transports[annotationLegs[legKey(leg)]] })),
         fitJourney: Boolean(opening.journey && !useViewport), journeyPadding: opening.journeyDetail === "city" ? .014 : .09,
       }).then((pages) => {
         if (current) {
@@ -395,9 +418,9 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
       });
     }, 120);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [data, canRender, fileTitle, format, dimensions, dpi, opening, palette, accent, colors, formatting, style,
+  }, [data, canRender, fileTitle, format, savedDimensions, dpi, opening, palette, accent, validColors, formatting, style,
     showNames, showPeriod, showStopsList, subtitle, renderKey, bounds, contextPercent, markerScale, stops, legs, transports, useViewport,
-    fullBleed, framing, markerStyle, showPlaceNames, showRoute, points, placeNames]);
+    fullBleed, framing, markerStyle, showPlaceNames, showRoute, points, placeNames, annotationStopNames, annotationLegs]);
 
   useEffect(() => {
     if (!previewPage) return;
@@ -494,7 +517,23 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     setDraftError(undefined);
     setResetKey(undefined);
     try {
-      await onSaveDraft({ ...currentDesign, title: fileTitle, subtitle: subtitle.trim() });
+      const retainedAnchors = new Map<string, string[]>();
+      const keep = (sourceId: string, currentId?: string) => {
+        const current = currentId === undefined ? undefined : stopsById.get(currentId);
+        const anchors = stopAnchors[sourceId] ?? (current && albumStopAnchors(current));
+        if (anchors?.length) retainedAnchors.set(sourceId, anchors);
+      };
+      const placeTargets = Object.fromEntries(Object.entries(annotationStopNames).map(([target, source]) => [source, target]));
+      const legTargets = Object.fromEntries(Object.entries(annotationLegs).map(([target, source]) => [source, target]));
+      for (const id of Object.keys(currentDesign.placeNames)) keep(id, placeTargets[id]);
+      for (const [id, mode] of Object.entries(transports)) {
+        if (!mode) continue;
+        const [from, to] = id.split(":");
+        const [currentFrom, currentTo] = legTargets[id]?.split(":") ?? [];
+        keep(from, currentFrom);
+        keep(to, currentTo);
+      }
+      await onSaveDraft({ ...currentDesign, stopAnchors: Object.fromEntries(retainedAnchors) });
       if (active.current) {
         markDesignSaved();
         setDraftPersisted(true);
@@ -515,6 +554,40 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
 
   const changeFormatting = <Key extends keyof AlbumFormatting,>(field: Key, value: AlbumFormatting[Key]) => {
     setFormatting((previous) => ({ ...previous, [field]: value }));
+  };
+
+  const updatePlaceName = (id: string, value: string, previousId = id) => {
+    setPlaceNames((names) => {
+      const next = { ...names };
+      delete next[previousId];
+      if (value) next[id] = value;
+      return next;
+    });
+  };
+
+  const updateTransport = (id: string, mode?: AlbumTransport, previousId = id) => {
+    setTransports((modes) => {
+      const next = { ...modes };
+      delete next[previousId];
+      if (mode) next[id] = mode;
+      return next;
+    });
+  };
+
+  const reanchor = (...stopIds: string[]) => {
+    if (!stopIds.length) return;
+    setStopAnchors((previous) => {
+      const next = { ...previous };
+      for (const id of stopIds) {
+        const stop = stopsById.get(id);
+        if (stop && (!next[id] || annotations.conflictingAnchors.has(id))) next[id] = albumStopAnchors(stop);
+      }
+      return next;
+    });
+  };
+
+  const focusAnnotationRecovery = () => {
+    requestAnimationFrame(() => (recoverySummary.current ?? routeHeading.current)?.focus({ preventScroll: true }));
   };
 
   const updateFraming = (next: AlbumFraming) => {
@@ -544,6 +617,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     setWidth(String(initial.dimensions.width));
     setHeight(String(initial.dimensions.height));
     setDpi(initial.dpi);
+    setLastCustomDimensions(initial.dimensions);
     setPalette(initial.palette);
     setAccent(initial.accent);
     setColors(initial.colors);
@@ -562,6 +636,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     setShowPlaceNames(initial.showPlaceNames);
     setShowRoute(initial.showRoute);
     setPlaceNames(initial.placeNames);
+    setStopAnchors(initial.stopAnchors ?? {});
     setLeaveDesign(undefined);
     setDraftError(undefined);
     setExportError(undefined);
@@ -798,22 +873,69 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         </details>}
         </section>
         {stopToName && <section className="gps-album-dialog__option-group" aria-labelledby="gps-album-route-group">
-        <h3 id="gps-album-route-group">Route und Stopps</h3>
+        <h3 id="gps-album-route-group" ref={routeHeading} tabIndex={-1}>Route und Stopps</h3>
+        {!!(annotations.places.unresolved.length || annotations.legs.unresolved.length) &&
+          <details className="gps-album-dialog__details">
+            <summary ref={recoverySummary}>Nicht zugeordnete Beschriftungen und Verkehrsmittel</summary>
+            <p>Die Stopps oder Etappen haben sich geändert. Die Angaben bleiben im Entwurf gespeichert. Wähle ein neues Ziel oder entferne die Angabe.</p>
+            <fieldset disabled={busy} className="gps-album-dialog__stop-names">
+              {annotations.places.unresolved.map((id) => <div key={id}>
+                <label>Ortsname „{placeNames[id]}“ zuordnen
+                  <select value="" onChange={(event) => {
+                    const target = event.currentTarget.value;
+                    if (target) {
+                      updatePlaceName(target, placeNames[id], id);
+                      reanchor(target);
+                      focusAnnotationRecovery();
+                    }
+                  }}>
+                    <option value="">Stopp auswählen</option>
+                    {stops?.filter(({ id: target }) => !annotationStopNames[target] && (!placeNames[target] || target === id) &&
+                      canReanchor(target, { exceptName: id }))
+                      .map((stop) => <option value={stop.id} key={stop.id}>{stop.number}. {stop.title}</option>)}
+                  </select>
+                </label>
+                <button type="button" onClick={() => { updatePlaceName(id, ""); focusAnnotationRecovery(); }}
+                  aria-label={`Ortsname „${placeNames[id]}“ entfernen`}>Entfernen</button>
+              </div>)}
+              {annotations.legs.unresolved.map((id) => {
+                const mode = transports[id];
+                if (!mode) return null;
+                return <div key={id}>
+                  <label>Verkehrsmittel „{albumTransports[mode].label}“ zuordnen
+                    <select value="" onChange={(event) => {
+                      const target = event.currentTarget.value;
+                      if (target) {
+                        updateTransport(target, mode, id);
+                        reanchor(...target.split(":"));
+                        focusAnnotationRecovery();
+                      }
+                    }}>
+                      <option value="">Etappe auswählen</option>
+                      {legs?.filter(({ key, start, end }) => !annotationLegs[key] && (!transports[key] || key === id) &&
+                        [start.id, end.id].every((stopId) => canReanchor(stopId, { exceptLeg: id })))
+                        .map(({ key, start, end }) => <option key={key} value={key}>{start.number}. {start.title} → {end.number}. {end.title}</option>)}
+                    </select>
+                  </label>
+                  <button type="button" onClick={() => { updateTransport(id); focusAnnotationRecovery(); }}
+                    aria-label={`Verkehrsmittel „${albumTransports[mode].label}“ entfernen`}>Entfernen</button>
+                </div>;
+              })}
+            </fieldset>
+          </details>}
         <details className="gps-album-dialog__details">
           <summary>Stopps beschriften</summary>
           <fieldset disabled={busy} className="gps-album-dialog__stop-names">
             <label>Stopp<select value={stopToName.id} onChange={(event) => setNameStopId(event.target.value)}>
               {stops?.map((stop) => <option key={stop.id} value={stop.id}>{stop.number}. {stop.title}</option>)}
             </select></label>
-            <label>Eigener Ortsname<input value={placeNames[stopToName.id] ?? ""} maxLength={60}
+            <label>Eigener Ortsname<input value={placeNames[annotationStopNames[stopToName.id]] ?? ""} maxLength={60}
+              disabled={annotations.places.unresolved.includes(stopToName.id) ||
+                !annotationStopNames[stopToName.id] && !canReanchor(stopToName.id)}
               placeholder={stopToName.placeName ?? stopToName.title} onChange={(event) => {
-                const value = event.target.value;
-                setPlaceNames((names) => {
-                  const next = { ...names };
-                  if (value) next[stopToName.id] = value;
-                  else delete next[stopToName.id];
-                  return next;
-                });
+                const storedId = annotationStopNames[stopToName.id];
+                if (!storedId && annotations.conflictingAnchors.has(stopToName.id)) reanchor(stopToName.id);
+                updatePlaceName(storedId ?? stopToName.id, event.target.value);
               }} /></label>
           </fieldset>
         </details>
@@ -823,13 +945,18 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
           <fieldset disabled={busy} aria-label="Verkehrsmittel pro Etappe">
             {legs?.map(({ key, start, end }) => {
               const controlId = `gps-album-transport-${key}`;
-              const hint = !transports[key] ? suggestJourneyTransport(start, end) : undefined;
+              const storedKey = annotationLegs[key] ?? key;
+              const unresolved = annotations.legs.unresolved.includes(key) ||
+                !annotationLegs[key] && ![start.id, end.id].every((id) => canReanchor(id));
+              const hint = !unresolved && !transports[storedKey] ? suggestJourneyTransport(start, end) : undefined;
               const changeTransport = (mode?: AlbumTransport) => {
-                setTransports((before) => ({ ...before, [key]: mode }));
+                if (!annotationLegs[key] && mode) reanchor(...[start.id, end.id].filter((id) => annotations.conflictingAnchors.has(id)));
+                updateTransport(storedKey, mode);
               };
               return <div key={key}><label>
               <span id={`gps-album-leg-${key}`}>{start.number}. {start.title} → {end.number}. {end.title}</span>
-              <select id={controlId} aria-labelledby={`gps-album-leg-${key}`} value={transports[key] ?? ""} onChange={(event) => {
+              <select id={controlId} aria-labelledby={`gps-album-leg-${key}`} disabled={unresolved}
+                value={transports[annotationLegs[key]] ?? ""} onChange={(event) => {
                 changeTransport(event.target.value ? event.target.value as AlbumTransport : undefined);
               }}><option value="">Nicht angegeben</option>
                 {Object.entries(albumTransports).map(([value, { label }]) => <option key={value} value={value}>{label}</option>)}

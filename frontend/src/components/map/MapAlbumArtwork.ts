@@ -151,6 +151,66 @@ export function normalizeAlbumColor(value?: string) {
   return undefined;
 }
 
+export type AlbumStopAnchors = Record<string, string[]>;
+type AlbumAnchorStop = { id: string; image_ids: number[]; inferred_image_ids?: number[] };
+const albumStopId = /^\d{1,19}$/;
+const albumLegId = /^\d{1,19}:\d{1,19}$/;
+const anchorLimit = 8;
+
+export function readAlbumStopAnchors(value?: AlbumStopAnchors): AlbumStopAnchors {
+  return Object.fromEntries(Object.entries(value ?? {}).flatMap(([stopId, ids]) => {
+    if (!albumStopId.test(stopId) || !Array.isArray(ids)) return [];
+    const anchors = [...new Set(ids.filter((id) => typeof id === "string" && albumStopId.test(id)))].slice(0, anchorLimit);
+    return anchors.length ? [[stopId, anchors]] : [];
+  }));
+}
+
+export function albumStopAnchors(stop: AlbumAnchorStop) {
+  const inferred = new Set(stop.inferred_image_ids);
+  const images = stop.image_ids.filter((id) => Number.isSafeInteger(id) && id > 0 && !inferred.has(id))
+    .sort((left, right) => left - right).map(String);
+  return [...new Set([stop.id, ...images])].filter((id) => albumStopId.test(id)).slice(0, anchorLimit);
+}
+
+export function resolveAlbumAnnotations(
+  stops: ReadonlyArray<AlbumAnchorStop>, legIds: ReadonlySet<string>,
+  names: Record<string, string>, transports: Partial<Record<string, AlbumTransport>>, anchors: AlbumStopAnchors,
+) {
+  const memberships = new Map<string, Set<string>>();
+  for (const stop of stops) {
+    const members = new Set([stop.id, ...stop.image_ids.filter(Number.isSafeInteger).map(String)]);
+    for (const image of members) {
+      if (!memberships.has(image)) memberships.set(image, new Set());
+      memberships.get(image)!.add(stop.id);
+    }
+  }
+  const resolveStop = (id: string) => {
+    const matches = new Set((anchors[id] ?? [id]).flatMap((image) => [...(memberships.get(image) ?? [])]));
+    return matches.size === 1 ? matches.values().next().value : undefined;
+  };
+  const resolve = (ids: string[], destination: (key: string) => string | undefined) => {
+    const claims = new Map<string, string[]>();
+    for (const id of ids) {
+      const target = destination(id);
+      if (target === undefined) continue;
+      const sources = claims.get(target) ?? [];
+      sources.push(id);
+      claims.set(target, sources);
+    }
+    const keys = Object.fromEntries([...claims].flatMap(([target, sources]) => sources.length === 1 ? [[target, sources[0]]] : []));
+    const mapped = new Set(Object.values(keys));
+    return { keys, unresolved: ids.filter((id) => !mapped.has(id)) };
+  };
+  const places = resolve(Object.keys(names).filter((id) => names[id].trim()), resolveStop);
+  const legs = resolve(Object.keys(transports).filter((id) => albumLegId.test(id) && transports[id]), (id) => {
+    const [from, to] = id.split(":").map(resolveStop);
+    const key = `${from}:${to}`;
+    return legIds.has(key) ? key : undefined;
+  });
+  const conflictingAnchors = new Set(Object.keys(anchors).filter((id) => resolveStop(id) !== id));
+  return { places, legs, conflictingAnchors };
+}
+
 function luminance(color: string) {
   return [.2126, .7152, .0722].reduce((total, factor, index) => {
     const channel = parseInt(color.slice(1 + index * 2, 3 + index * 2), 16) / 255;

@@ -11,6 +11,7 @@ export type SettingsSection =
   | "daten";
 
 export type ReviewProposal = { kind: "person" | "archive"; clusterId: number };
+export type AssignmentMode = "findings" | "weak_pairs" | "profile_comparisons";
 
 export interface NavigationEntry {
   page: AppPage;
@@ -20,12 +21,15 @@ export interface NavigationEntry {
   personName?: string | null;
   personId?: number;
   assignmentFaceId?: number;
+  assignmentMode?: AssignmentMode;
+  assignmentCaseId?: string;
   proposal?: ReviewProposal;
   reviewView?: ReviewView;
   settingsSection?: SettingsSection;
   geoSelection?: GeoPhotoSelection;
   geoSelectionEpoch?: number;
   mapAlbumId?: string;
+  mapPhotoId?: number;
 }
 
 const PAGE_SEGMENTS: Record<AppPage, string> = {
@@ -104,7 +108,12 @@ export function navigationHash(entry: NavigationEntry): string {
   const base = `#/${PAGE_SEGMENTS[entry.page]}`;
   if (entry.page === "review" && entry.reviewView === "assignments") {
     if (entry.assignmentFaceId !== undefined) return `${base}/zuordnungen/gesicht/${entry.assignmentFaceId}`;
-    if (entry.personId !== undefined) return `${base}/person/${entry.personId}/zuordnungen`;
+    const assignment = entry.personId === undefined ? `${base}/zuordnungen` : `${base}/person/${entry.personId}/zuordnungen`;
+    if (entry.assignmentMode === "weak_pairs") return `${assignment}/schwache-paare`;
+    if (entry.assignmentMode === "profile_comparisons") {
+      return entry.assignmentCaseId ? `${assignment}/profilvergleiche/${encodeURIComponent(entry.assignmentCaseId)}` : `${assignment}/profilvergleiche`;
+    }
+    return assignment;
   }
   if (entry.page === "review" && entry.proposal) return `${base}/vorschlaege/${entry.proposal.kind === "person" ? "person" : "ablage"}/${entry.proposal.clusterId}`;
   if (entry.page === "review" && entry.personId !== undefined) {
@@ -123,12 +132,22 @@ export function navigationHash(entry: NavigationEntry): string {
   }
   if (entry.page === "people" && entry.geoSelection) return `${base}/auswahl`;
   if (entry.page === "map" && entry.mapAlbumId) return `${base}/album/${entry.mapAlbumId}`;
+  if (entry.page === "map" && entry.mapPhotoId !== undefined) return `${base}/foto/${entry.mapPhotoId}`;
   return base;
 }
 
 function positiveId(raw?: string) {
   const id = raw && /^\d+$/.test(raw) ? Number(raw) : NaN;
   return Number.isSafeInteger(id) && id > 0 ? id : undefined;
+}
+
+function assignmentRoute(mode?: string, caseId?: string): Pick<NavigationEntry, "assignmentMode" | "assignmentCaseId"> {
+  if (mode === "schwache-paare") return { assignmentMode: "weak_pairs" };
+  if (mode === "profilvergleiche") return {
+    assignmentMode: "profile_comparisons",
+    ...(/^[a-zA-Z0-9_-]{1,128}$/.test(caseId ?? "") ? { assignmentCaseId: caseId } : {}),
+  };
+  return {};
 }
 
 /** Restore a useful view after refresh or a directly opened hash URL. */
@@ -145,11 +164,15 @@ export function parseNavigationHash(hash: string, state?: NavigationEntry | null
   if (page === "map" && segments[1] === "album" && /^[a-f0-9]{32}$/.test(segments[2] ?? "")) {
     return { page, mapAlbumId: segments[2] };
   }
+  if (page === "map" && segments[1] === "foto") {
+    const mapPhotoId = positiveId(segments[2]);
+    return mapPhotoId === undefined ? { page } : { page, mapPhotoId };
+  }
 
   if (page === "review" && segments[1] === "person") {
     const personId = positiveId(segments[2]);
     if (personId !== undefined) {
-      if (segments[3] === "zuordnungen") return { page, reviewView: "assignments", personId };
+      if (segments[3] === "zuordnungen") return { page, reviewView: "assignments", personId, ...assignmentRoute(segments[4], segments[5]) };
       if (segments[3] !== "korrigieren") return { page, reviewView: "directory", personId };
       const clusterId = segments[4] === "gruppe" ? positiveId(segments[5]) : undefined;
       return { page, reviewView: "people", personId, ...(clusterId === undefined ? {} : { clusterId }) };
@@ -159,6 +182,7 @@ export function parseNavigationHash(hash: string, state?: NavigationEntry | null
     const assignmentFaceId = positiveId(segments[3]);
     return assignmentFaceId === undefined ? { page } : { page, reviewView: "assignments", assignmentFaceId };
   }
+  if (page === "review" && segments[1] === "zuordnungen") return { page, reviewView: "assignments", ...assignmentRoute(segments[2], segments[3]) };
   if (page === "review" && segments[1] === "vorschlaege") {
     const kind = segments[2] === "person" ? "person" : segments[2] === "ablage" ? "archive" : undefined;
     const clusterId = positiveId(segments[3]);

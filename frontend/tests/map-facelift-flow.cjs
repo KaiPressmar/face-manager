@@ -1,7 +1,9 @@
 const assert = require('node:assert/strict');
+const albumDraftAnnotationsFlow = require('./album-draft-annotations-flow.cjs');
 
 module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBase, apiBase, screenshot = async () => {}) {
   await checkCompactMap(browser, errors, newPage, webBase, screenshot);
+  await albumDraftAnnotationsFlow(browser, errors, newPage, webBase, apiBase);
   const page = await newPage(browser, 1212, 799, errors);
   let albumId;
   try {
@@ -19,6 +21,8 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     assert.ok(photosResponse.ok());
     const { items } = await photosResponse.json();
     assert.ok(items.length >= 12);
+    await verifyPhotoMapRoute(page, webBase, items.find(({ captured_at }) => captured_at), screenshot);
+    await verifyPlaceJourneyScope(page, webBase);
     const created = await page.request.post(`${apiBase}/albums`, { data: {
       name: 'Reiseroute im Verlaufstest', image_ids: items.map(({ id }) => id),
       journey: { from_date: '2025-01-01', to_date: '2025-12-31', detail: 'trip' },
@@ -162,6 +166,57 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     await page.close();
   }
 };
+
+async function verifyPhotoMapRoute(page, webBase, photo, screenshot) {
+  assert.ok(photo);
+  const route = `#/weltkarte/foto/${photo.id}`;
+  await page.goto(`${webBase}/${route}`);
+  await page.getByRole('button', { name: 'In Bilder öffnen', exact: true }).click();
+  await page.locator(`[data-image-id="${photo.id}"] .image-gallery-card__open`).click();
+  const gallery = page.getByRole('dialog');
+  await gallery.getByRole('button', { name: 'Auf Karte zeigen', exact: true }).click();
+  await page.waitForFunction((hash) => location.hash === hash, route);
+  await page.getByText(`Aufnahmeort von ${photo.filename}`, { exact: true }).waitFor();
+  const map = page.getByRole('group', { name: 'Weltkarte mit Fotostandorten' });
+  const view = await map.getAttribute('viewBox');
+  const [year, month, day] = photo.captured_at.slice(0, 10).split('-');
+  assert.equal(await page.getByLabel('Von', { exact: true }).inputValue(), `${day}.${month}.${year}`);
+  await page.getByRole('button', { name: 'Verlauf', exact: true }).click();
+  await page.getByText('Fester Bereichsfilter', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Zurück zur Karte am Aufnahmeort', exact: true }).click();
+  await page.getByText('Fotos im sichtbaren Kartenausschnitt', { exact: true }).waitFor();
+  assert.equal(await map.getAttribute('viewBox'), view);
+  await page.getByRole('button', { name: 'Reisen um den Aufnahmetag', exact: true }).click();
+  await page.getByText('Verlauf in allen Regionen', { exact: true }).waitFor();
+  assert.notEqual(await page.getByLabel('Von', { exact: true }).inputValue(), `${day}.${month}.${year}`);
+  assert.equal(await page.locator('details.gps-map-trips').getAttribute('open'), '');
+  await screenshot(page, 'kartenreise-vom-foto');
+  await page.getByRole('button', { name: 'Zurück zum Foto', exact: true }).click();
+  await gallery.getByRole('button', { name: 'Auf Karte zeigen', exact: true }).waitFor();
+  assert.equal(new URL(page.url()).hash, '#/bilder/auswahl');
+  await gallery.getByRole('button', { name: 'Galerie schließen', exact: true }).click();
+  await page.goto(`${webBase}/${route}`);
+  await page.getByText(`Aufnahmeort von ${photo.filename}`, { exact: true }).waitFor();
+}
+
+async function verifyPlaceJourneyScope(page, webBase) {
+  await page.goto(`${webBase}/#/weltkarte`);
+  await page.getByLabel('Zeitraum', { exact: true }).selectOption('year-2025');
+  await page.getByText('Orte aus meinen Fotos', { exact: true }).click();
+  await page.getByRole('searchbox', { name: 'Fotoorte suchen' }).fill('Paris');
+  const result = page.locator('.gps-observed-places__main').filter({ hasText: 'Paris' });
+  await result.click();
+  await page.getByRole('button', { name: 'Verlauf in Paris', exact: true }).click();
+  await page.getByText('Fester Bereichsfilter', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Zeitraum', { exact: true }).inputValue(), 'year-2025');
+  await page.getByRole('button', { name: 'Reisen im Zeitraum (alle Orte)', exact: true }).click();
+  await page.getByText('Verlauf in allen Regionen', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Zeitraum', { exact: true }).inputValue(), 'year-2025');
+  await page.getByRole('button', { name: 'Zurück zum Verlauf in Paris', exact: true }).click();
+  await page.getByText('Fester Bereichsfilter', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Zurück zu Paris', exact: true }).click();
+  await page.getByRole('button', { name: 'Verlauf in Paris', exact: true }).waitFor();
+}
 
 async function verifyEmptyMapReset(page) {
   const viewport = page.getByLabel('Kartenausschnitt', { exact: true });

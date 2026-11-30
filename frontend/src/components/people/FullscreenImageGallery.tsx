@@ -15,6 +15,7 @@ import { copyTextToClipboard } from "../../utils/clipboard";
 import type { NormalizedFaceRectangle, SavedManualFace } from "../../utils/manualFaces";
 import AlbumPickerDialog from "../shared/AlbumPickerDialog";
 import ManualFaceEditor, { type ManualFaceEditorSource } from "./ManualFaceEditor";
+import { fetchMapSelection } from "../map/mapData";
 import "./FullscreenImageGallery.css";
 
 interface GalleryFace {
@@ -75,6 +76,7 @@ interface FullscreenImageGalleryProps {
   closeLabel?: string;
   onDelete?: (image: GalleryImage) => Promise<boolean>;
   onManualFaceSaved?: (detail: FaceImage, faceId: number) => void;
+  onOpenPhotoMap?: (id: number) => void;
   /** Optional external sequence, e.g. all face crops in one group. */
   sequence?: {
     activeIndex: number;
@@ -125,6 +127,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   closeLabel = "Galerie schließen",
   onDelete,
   onManualFaceSaved,
+  onOpenPhotoMap,
   sequence,
 }) => {
   const [message, setMessage] = useState("");
@@ -148,6 +151,16 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     return true;
   });
   const image = images[activeIndex];
+  const [locatedPhotoId, setLocatedPhotoId] = useState<number>();
+  useEffect(() => {
+    if (!onOpenPhotoMap) return;
+    const controller = new AbortController();
+    const id = image.id;
+    void fetchMapSelection({ image_ids: [id] }, 1, null, controller.signal).then(({ items }) => {
+      if (!controller.signal.aborted) setLocatedPhotoId(items.some((item) => item.id === id) ? id : undefined);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [image.id, onOpenPhotoMap]);
   const locationPaths = image.locations.length > 0
     ? image.locations.map((location) => location.path) : [image.image_path].filter(Boolean);
   const { image_width: imageWidth, image_height: imageHeight } = image;
@@ -373,6 +386,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             <span aria-hidden="true">＋</span>
             Zum Album
           </button>
+          {onOpenPhotoMap && locatedPhotoId === image.id && <button type="button" disabled={isDeleting || nestedDialogOpen}
+            onClick={() => onOpenPhotoMap(image.id)}>Auf Karte zeigen</button>}
           <button ref={detailsToggle} type="button" aria-expanded={detailsOpen}
             aria-controls={detailsId} onClick={() => setDetailsOpen((open) => !open)}>
             <span aria-hidden="true">⋯</span>

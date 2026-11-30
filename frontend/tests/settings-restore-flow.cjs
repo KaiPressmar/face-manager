@@ -13,9 +13,11 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
     const restored = { ...previous, library_id: 'restored-library', ui_theme: 'dark',
       preview_cache_limit_mib: 2048 };
     const externalRestore = { ...restored, library_id: 'restored-in-another-tab' };
+    const retryRestore = { ...restored, library_id: 'restored-after-transient-error' };
     let snapshot = previous;
     let verifiedLibraryId = previous.library_id;
     let restoredReads = 0;
+    let retryReads = 0;
     const themeWrites = [];
     let noteThemeWrite;
     const themeWriteStarted = new Promise((resolve) => { noteThemeWrite = resolve; });
@@ -35,6 +37,9 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
     await page.route('**/api/settings', async (route) => {
       if (route.request().method() === 'GET') {
         if (snapshot === restored) restoredReads++;
+        if (snapshot === retryRestore && retryReads++ === 0) {
+          return route.fulfill({ status: 503, json: { detail: 'Einstellungen kurz nicht verfügbar' } });
+        }
         if (snapshot === externalRestore) {
           await pendingExternalRead;
           return route.fulfill({ json: externalRestore });
@@ -114,7 +119,19 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
       requestAnimationFrame(() => requestAnimationFrame(resolve));
     }));
     assert.equal(await theme.inputValue(), 'light', 'A later settings read replaced the newly selected theme');
-    console.log('PASS restore settings: restored cache and theme, stale queued write skipped, concurrent theme change saved to the verified library');
+
+    await page.goto(`${webBase}/#/bilder`);
+    await page.getByRole('heading', { name: 'Bilder', exact: true }).waitFor();
+    snapshot = retryRestore;
+    verifiedLibraryId = retryRestore.library_id;
+    await page.evaluate((libraryId) => {
+      window.settingsRestoreEvents.dispatchEvent(new MessageEvent('clusters', {
+        data: JSON.stringify({ reason: 'database_import', library_id: libraryId }),
+      }));
+    }, verifiedLibraryId);
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+    assert.equal(retryReads, 2, 'Theme should retry the transient failure without opening Settings');
+    console.log('PASS restore settings: restored cache and theme, stale queued write skipped, concurrent edit preserved and transient failure retried from Bilder');
   } finally {
     releaseThemeWrite?.();
     releaseExternalRead?.();

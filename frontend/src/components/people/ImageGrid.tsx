@@ -37,6 +37,7 @@ interface ImageGridProps {
   faceOverlayMode: FaceOverlayMode;
   gridSize: ImageGridSize;
   onNavigateToCluster: NavigateToFaceGroup;
+  onOpenPhotoMap?: (id: number) => void;
   onLoadMore: () => void;
   onImageGeometryNeeded: (image: FaceImage) => void;
   hasActiveFilters: boolean;
@@ -261,6 +262,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   faceOverlayMode,
   gridSize,
   onNavigateToCluster,
+  onOpenPhotoMap,
   onLoadMore,
   onImageGeometryNeeded,
   hasActiveFilters,
@@ -270,6 +272,11 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   photoSelection,
 }) => {
   const [galleryImageId, setGalleryImageId] = useState<number | null>(null);
+  const photoMapOrigin = useRef<number>();
+  const openPhotoMap = useCallback((id: number) => {
+    photoMapOrigin.current = id;
+    onOpenPhotoMap?.(id);
+  }, [onOpenPhotoMap]);
   const galleryOpenerId = useRef<number | null>(null);
   const [closingGalleryOpener, setClosingGalleryOpener] = useState<number | null>(null);
   const [focusedPhotoId, setFocusedPhotoId] = useState<number | null>(null);
@@ -327,8 +334,12 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   useLayoutEffect(() => {
     currentImagesRef.current = images;
     onLoadMoreRef.current = onLoadMore;
+    if (photoMapOrigin.current === galleryImageId) {
+      if (!active || isUpdating) return;
+      photoMapOrigin.current = undefined;
+    }
     if (galleryImageId !== null && (galleryIndex < 0 || interactionsDisabled)) setGalleryImageId(null);
-  }, [images, galleryIndex, galleryImageId, interactionsDisabled, onLoadMore]);
+  }, [active, images, galleryIndex, galleryImageId, interactionsDisabled, isUpdating, onLoadMore]);
 
   useLayoutEffect(() => {
     if (windowed === previousWindowing.current || (windowed && !positioned)) return;
@@ -568,12 +579,13 @@ const ImageGrid: React.FC<ImageGridProps> = ({
         </button>
       </div>}
 
-      {galleryIndex >= 0 && !interactionsDisabled && (
+      {active && galleryIndex >= 0 && !interactionsDisabled && (
         <FullscreenImageGallery
           images={images}
           activeIndex={galleryIndex}
           hasMorePhotos={hasUnloadedPhotos}
           onNavigateToCluster={onNavigateToCluster}
+          onOpenPhotoMap={onOpenPhotoMap ? openPhotoMap : undefined}
           onChange={(index) => setGalleryImageId(images[index]?.id ?? null)}
           onClose={closeGallery}
           onDelete={(image) => removeImage(image as FaceImage)}

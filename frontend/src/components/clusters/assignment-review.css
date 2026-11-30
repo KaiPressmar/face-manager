@@ -102,6 +102,10 @@
   min-inline-size: 0;
 }
 
+.assignment-review__comparison-crops--selectable {
+  grid-template-columns: repeat(auto-fill, minmax(min(120px, 100%), 1fr));
+}
+
 .assignment-review__comparison-crops button {
   min-block-size: 44px;
 }
@@ -264,6 +268,11 @@
 
 .assignment-review__face[data-selected] {
   border-color: var(--accent);
+}
+
+.assignment-review__face-label {
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
 }
 
 .assignment-review__face-photo {
