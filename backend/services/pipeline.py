@@ -23,6 +23,7 @@ from ..db.schema import HASH_CHUNK_SIZE, calculate_file_hash, get_conn, get_file
 from ..error_logging import configure_error_logging
 from ..models.face_model import FaceModel, get_compute_mode
 from .face_geometry import face_boxes_overlap
+from .face_image_quality import face_comparison_quality
 from .face_thumbnails import delete_face_thumbnail, write_face_thumbnails
 from .image_thumbnails import write_image_thumbnail
 from .photo_identity import (
@@ -639,7 +640,16 @@ class ImportProcessor:
                                 if outcome.state == "source_changed":
                                     raise SourceChangedError("Die Datei wurde während des gemeinsamen Imports geändert.")
                                 if outcome.state in ("analyzed", "reused"):
-                                    shared_faces, hashed.geometry = outcome.faces, outcome.geometry
+                                    try:
+                                        # Derive exact pixel identity and comparison quality locally.
+                                        # Shared analysis still supplies the expensive model result.
+                                        image_np = preparer.decode(hashed.path, hashed)
+                                    except ImageDecodeError:
+                                        hashed.geometry = outcome.geometry
+                                        shared_faces = outcome.faces
+                                    else:
+                                        if hashed.geometry == outcome.geometry:
+                                            shared_faces = outcome.faces
                                     break
                                 if time.monotonic() >= deadline:
                                     # The local result never claims or replaces another device's lease.
@@ -962,6 +972,8 @@ class ImportProcessor:
             faces = model.detect_and_embed(image_np)
         else:
             faces = shared_faces
+        if image_np is not None:
+            faces = [{**face, "comparison_quality": face_comparison_quality(image_np, face["bbox"])} for face in faces]
         distance_threshold = get_cluster_distance_threshold()
         with _IMPORT_INDEX_LOCK:
             # Look up the index here, after inference. A preceding importer
@@ -1082,9 +1094,9 @@ class ImportProcessor:
                     """
                     INSERT INTO face(
                         image_id, bbox_x, bbox_y, bbox_w, bbox_h,
-                        cluster_id, review_status, embedding
+                        cluster_id, review_status, embedding, comparison_quality
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         image_id,
@@ -1095,6 +1107,7 @@ class ImportProcessor:
                         cluster_id,
                         FACE_REVIEW_STATUS_ACTIVE,
                         embedding.astype("float32").tobytes(),
+                        face.get("comparison_quality"),
                     ),
                 )
                 thumbnail_faces.append((int(cursor.lastrowid), tuple(map(int, face["bbox"]))))
@@ -1266,34 +1279,34 @@ class ImportProcessor:
                 continue
         return found, None
 
-    @classmethod
-    def _retain_registered_photo(cls, cursor, connection, hashed, registered, matching) -> bool:
+    def _retain_registered_photo(self, cursor, connection, hashed, registered, matching) -> bool:
         """Attach a proven metadata revision or require a verified copy before replacing a path."""
         path = hashed.normalized_path
         image_id = registered["image_id"]
         old_visual_hash = registered["visual_hash"]
         has_alternate = None
         if old_visual_hash is None and matching is None:
-            has_alternate, old_visual_hash = cls._previous_photo_copy(cursor, image_id, path, read_visual=True)
+            has_alternate, old_visual_hash = self._previous_photo_copy(cursor, image_id, path, read_visual=True)
         if old_visual_hash and matching is None:
             ImagePreparer.decode(hashed.path, hashed)
             if old_visual_hash == hashed.visual_hash:
-                cursor.execute("BEGIN IMMEDIATE")
-                current = cls._registered_location(cursor, path)
-                matching = cls._find_content(cursor, hashed.content_hash)
-                if current is None or tuple(current) != tuple(registered) or (matching and matching["id"] != image_id):
-                    raise SourceChangedError("Der Bibliothekseintrag wurde während des Imports geändert.")
-                cursor.execute(
-                    "UPDATE image SET visual_hash = COALESCE(visual_hash, ?) WHERE id = ?",
-                    (old_visual_hash, image_id),
-                )
-                cls._attach_location(cursor, image_id, hashed)
-                hashed.verify_current()
-                connection.commit()
+                with _IMPORT_INDEX_LOCK:
+                    cursor.execute("BEGIN IMMEDIATE")
+                    current = self._registered_location(cursor, path)
+                    matching = self._find_content(cursor, hashed.content_hash)
+                    if current is None or tuple(current) != tuple(registered) or (matching and matching["id"] != image_id):
+                        raise SourceChangedError("Der Bibliothekseintrag wurde während des Imports geändert.")
+                    if registered["visual_hash"] is None:
+                        cursor.execute("UPDATE image SET visual_hash = ? WHERE id = ?", (old_visual_hash, image_id))
+                    self._attach_location(cursor, image_id, hashed)
+                    hashed.verify_current()
+                    connection.commit()
+                    if registered["visual_hash"] is None:
+                        self.resources.reset_clusterer()
                 invalidate_image_query_cache()
                 return True
         if has_alternate is None:
-            has_alternate, _ = cls._previous_photo_copy(cursor, image_id, path, read_visual=False)
+            has_alternate, _ = self._previous_photo_copy(cursor, image_id, path, read_visual=False)
         if not has_alternate:
             raise SourceChangedError(
                 "Die Datei wurde seit dem Import geändert. Der alte Bibliothekseintrag bleibt erhalten. "
@@ -1301,16 +1314,15 @@ class ImportProcessor:
             )
         return False
 
-    @classmethod
-    def _attach_processed_content(cls, cursor, connection, hashed: HashedImage) -> bool:
+    def _attach_processed_content(self, cursor, connection, hashed: HashedImage) -> bool:
         """Attach a duplicate only when its canonical image still exists."""
-        cls._check_rename_intent(cursor, hashed.normalized_path)
-        matching = cls._find_content(cursor, hashed.content_hash)
-        legacy_location = cls._legacy_processed_location(cursor, hashed.normalized_path)
-        registered = cls._registered_location(cursor, hashed.normalized_path)
+        self._check_rename_intent(cursor, hashed.normalized_path)
+        matching = self._find_content(cursor, hashed.content_hash)
+        legacy_location = self._legacy_processed_location(cursor, hashed.normalized_path)
+        registered = self._registered_location(cursor, hashed.normalized_path)
         if (registered and registered["processed_at"] and registered["source_hash"]
                 and (matching is None or registered["image_id"] != matching["id"])
-                and cls._retain_registered_photo(cursor, connection, hashed, registered, matching)):
+                and self._retain_registered_photo(cursor, connection, hashed, registered, matching)):
             return True
         if (not matching or not matching["processed_at"]) and legacy_location is None:
             return False
@@ -1320,31 +1332,35 @@ class ImportProcessor:
             except ImageDecodeError:
                 # The byte identity suffices for an already imported photo.
                 hashed.visual_hash = ""
-        cursor.execute("BEGIN IMMEDIATE")
-        matching = cls._find_content(cursor, hashed.content_hash)
-        legacy_location = cls._legacy_processed_location(cursor, hashed.normalized_path)
-        if legacy_location is not None:
-            saved_identity = tuple(legacy_location)[1:]
-            if matching is not None or saved_identity != hashed.identity:
-                raise SourceChangedError("Der Inhalt des älteren Bibliothekseintrags ist nicht sicher überprüfbar.")
+        with _IMPORT_INDEX_LOCK:
+            cursor.execute("BEGIN IMMEDIATE")
+            matching = self._find_content(cursor, hashed.content_hash)
+            legacy_location = self._legacy_processed_location(cursor, hashed.normalized_path)
+            if legacy_location is not None:
+                saved_identity = tuple(legacy_location)[1:]
+                if matching is not None or saved_identity != hashed.identity:
+                    raise SourceChangedError("Der Inhalt des älteren Bibliothekseintrags ist nicht sicher überprüfbar.")
+                hashed.verify_current()
+                cursor.execute(
+                    "UPDATE image SET content_hash = ? WHERE id = ?",
+                    (hashed.content_hash, legacy_location["image_id"]),
+                )
+                matching = self._find_content(cursor, hashed.content_hash)
+            if not matching or not matching["processed_at"]:
+                connection.rollback()
+                return False
             hashed.verify_current()
-            cursor.execute(
-                "UPDATE image SET content_hash = ? WHERE id = ?",
-                (hashed.content_hash, legacy_location["image_id"]),
-            )
-            matching = cls._find_content(cursor, hashed.content_hash)
-        if not matching or not matching["processed_at"]:
-            connection.rollback()
-            return False
-        hashed.verify_current()
-        if hashed.visual_hash is not None and matching["visual_hash"] is None:
-            cursor.execute(
-                "UPDATE image SET visual_hash = ? WHERE id = ?",
-                (hashed.visual_hash, matching["id"]),
-            )
-        cls._attach_location(cursor, matching["id"], hashed)
-        hashed.verify_current()
-        connection.commit()
+            backfill_visual_hash = hashed.visual_hash is not None and matching["visual_hash"] is None
+            if backfill_visual_hash:
+                cursor.execute(
+                    "UPDATE image SET visual_hash = ? WHERE id = ?",
+                    (hashed.visual_hash, matching["id"]),
+                )
+            self._attach_location(cursor, matching["id"], hashed)
+            hashed.verify_current()
+            connection.commit()
+            if legacy_location is not None or (backfill_visual_hash and hashed.visual_hash):
+                self.resources.reset_clusterer()
         invalidate_image_query_cache()
         return True
 

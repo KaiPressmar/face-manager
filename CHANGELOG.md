@@ -15,13 +15,16 @@ Requests, nicht in diese Versionshinweise.
 - Auf dem Touchscreen kannst du ein Gesicht markieren, indem du zwei Ecken antippst.
 - „Gesichter prüfen“ bündelt Namensvorschläge, unbenannte Gesichter und die Prüfung bestehender Zuordnungen. Face Manager sucht im Hintergrund nach Auffälligkeiten. Du kannst Hinweise und frühere Sicherungen prüfen und mehrere ausgewählte Gesichter gemeinsam korrigieren.
 - Unter „Zuordnungen prüfen“ kannst du Zweiergruppen mit wenig Vergleichsmaterial gezielt einblenden, vergleichen und in zwei Einzelgesichter trennen.
+- Bei unklaren Personenprofilen kannst du unterschiedlich aussehende Gruppen und ihre Originalfotos nebeneinander vergleichen.
 
 ### Verbessert
 
 - Ähnliche Gesichter werden vorsichtiger gruppiert. Namensvorschläge berücksichtigen unterschiedliche Aufnahmen. Du kannst bestätigte Vorschläge im lokalen Verlauf rückgängig machen.
 - Die Prüfung berücksichtigt auch später bestätigte Vergleichsfotos, etwa wenn jemand eine Brille trägt oder auf älteren Bildern anders aussieht.
+- Bei schwer vergleichbaren Gesichtsausschnitten zeigt Face Manager weniger vorschnelle Korrekturhinweise.
 - Bei vielen Serienbildern berücksichtigt die Gruppierung auch Vergleichsfotos aus anderen Aufnahmen. Die Zuordnungsprüfung zeigt, wenn ein Vergleich nur teilweise möglich war, und bietet „Rückgängig“ direkt nach einer Korrektur an.
 - Beim Verbinden von Gesichtsgruppen zählen mehrere unabhängige Aufnahmen. Face Manager prüft Namensvorschläge direkt vor dem Speichern erneut auf Widersprüche.
+- Auf unterstützten Desktop-Systemen erkennt Face Manager Gesichter in kleinen, eng zugeschnittenen Porträts zuverlässiger.
 - In den Aktivitäten siehst du neue, bereits vorhandene und nicht lesbare Fotos getrennt. Von dort kannst du betroffene Pfade erneut prüfen oder zu neuen Gesichtern wechseln.
 - Große Fotolisten behalten die Auswahl und Scrollposition bei Aktualisierungen und beim Zurückkehren aus anderen Bereichen.
 - Wechsle direkt zwischen Hell, Dunkel und System und öffne Einstellungsbereiche auch in schmalen Fenstern schnell.
@@ -36,6 +39,8 @@ Requests, nicht in diese Versionshinweise.
 ### Behoben
 
 - Die Zuordnungsprüfung berücksichtigt bereits abgelehnte Personen und doppelt erfasste Gesichtsausschnitte zuverlässiger.
+- Verschiedene Gesichter auf exakten Fotokopien bleiben beim automatischen Gruppieren getrennt.
+- Bei unvollständigen Vergleichen zeigt Face Manager keinen konkreten Namensvorschlag.
 - Face Manager hat ein neues App-Symbol und zeigt es unter Ubuntu auch bei geöffnetem Fenster im Dock an.
 - Beim erneuten Import bleiben Zuordnungen und Alben bei nachweislich unveränderten Fotos erhalten. Geänderte Originale werden gemeldet.
 - Nach einer Wiederherstellung zeigt Face Manager die Aktivitäten, Gesichtsgruppen und Darstellung der gewählten Sicherung. Offene Importe kannst du bewusst fortsetzen.

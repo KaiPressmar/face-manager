@@ -3,7 +3,6 @@
 from collections import defaultdict
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
-from datetime import datetime
 from functools import cached_property, lru_cache
 from hashlib import sha256
 import json
@@ -13,8 +12,10 @@ import unicodedata
 import numpy as np
 
 from ..db.schema import get_conn
+from .capture_evidence import capture_evidence, distinct_capture_indexes, exact_capture_keys, same_capture
 from .face_action_history import record_face_action
 from .face_geometry import face_boxes_overlap
+from .face_image_quality import LIMITED_COMPARISON_QUALITY
 from .storage import get_clustering_profile, invalidate_image_query_cache
 
 
@@ -27,17 +28,20 @@ _MAX_SIMILAR_NAMES = 8
 _MAX_SELECTION = 100
 _MAX_PHOTO_FACES = 12
 _MAX_CLUSTER_FACES = 16
+_PROFILE_COMPARISON_SCAN = 8
+_MAX_COMPARISON_REFS = 512
+_COMPARISON_EXAMPLES = 8
+_MAX_COMPARISONS_PER_PROFILE = 4
 _WEAK_PAIR_SCAN = 200
 _EMBEDDING_BYTES = 512 * 4
-_BURST_SECONDS = 4
-_KINDS = {name: i for i, name in enumerate(("recurrence", "same_photo", "similar_name", "outlier"))}
+_KINDS = {name: i for i, name in enumerate(("recurrence", "same_photo", "similar_name", "outlier", "profile_comparison"))}
 _ORIGIN = {"manual": "manual", "accepted": "confirmed", "automatic": "automatic"}
 
 _TABLES = ("face_assignment_metadata", "face_person_rejection", "assignment_review_dismissal")
 _FACES = """
     SELECT f.id AS face_id, f.image_id, f.cluster_id, f.review_status, f.embedding,
-           f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h, p.id AS person_id, p.name AS person_name,
-           i.filename, i.directory, i.captured_at, i.captured_at_utc, i.content_hash, i.visual_hash,
+           f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h, f.comparison_quality, p.id AS person_id, p.name AS person_name,
+           i.filename, i.directory, i.captured_at, i.captured_at_utc, i.capture_time_source, i.content_hash, i.visual_hash,
            {origin} AS provenance, {trusted} AS is_trusted
     FROM face f JOIN cluster c ON c.id = f.cluster_id {person_join} person p ON p.id = c.person_id
     JOIN image i ON i.id = f.image_id {metadata}
@@ -67,15 +71,6 @@ def _face_query(tables, *, unnamed=False):
         return _FACES.format(person_join=person_join, origin="m.provenance", trusted="COALESCE(m.trusted_person_id = p.id, 0)",
                              metadata="LEFT JOIN face_assignment_metadata m ON m.face_id = f.id")
     return _FACES.format(person_join=person_join, origin="NULL", trusted="0", metadata="")
-
-
-def _capture_time(value):
-    if not isinstance(value, str) or len(value) < 19:
-        return None
-    try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
 
 
 def _box(row):
@@ -113,8 +108,12 @@ class _Face:
         return _vector(self.row["embedding"])
 
     @cached_property
-    def time(self):
-        return _capture_time(self.row["captured_at_utc"] or self.row["captured_at"])
+    def capture(self):
+        return capture_evidence(self.row)
+
+    @cached_property
+    def photo_keys(self):
+        return exact_capture_keys(self.capture, self.image_id)
 
     def public(self):
         fields = ("face_id", "image_id", "cluster_id", "person_id", "person_name", "review_status", "filename")
@@ -131,30 +130,17 @@ class _Face:
             blob = self.row["embedding"]
             values.extend(self.row[key] for key in ("captured_at", "captured_at_utc", "directory"))
             values.append(sha256(blob).hexdigest() if isinstance(blob, bytes) else None)
+            if self.row["capture_time_source"] in ("conflict", "unavailable"):
+                values.append(self.row["capture_time_source"])
         return values
 
 
 def _same_photo(first, second):
-    if first.image_id == second.image_id:
-        return True
-    return any(first.row[key] and first.row[key] == second.row[key] for key in ("content_hash", "visual_hash"))
+    return any(key in second.photo_keys for key in first.photo_keys)
 
 
 def _same_capture(first, second):
-    if _same_photo(first, second):
-        return True
-    if first.time is None or second.time is None:
-        return False
-    if first.time.tzinfo is None or second.time.tzinfo is None:
-        if first.row["directory"] != second.row["directory"]:
-            return False
-        # A verified timestamp cannot be compared directly to an unknown local offset.
-        left = _capture_time(first.row["captured_at"])
-        right = _capture_time(second.row["captured_at"])
-        if left is None or right is None:
-            return False
-        return abs((left.replace(tzinfo=None) - right.replace(tzinfo=None)).total_seconds()) <= _BURST_SECONDS
-    return abs((first.time - second.time).total_seconds()) <= _BURST_SECONDS
+    return same_capture(first.capture, second.capture)
 
 
 def _display_name_key(name):
@@ -194,7 +180,7 @@ def _other_people(person_id, display_name, names, forms):
     name = _display_name_key(display_name)
     candidates = set().union(*(forms.get(form, ()) for form in _deletions(name)))
     people = sorted(other for other in candidates if other != person_id and _similar_names(name, names[other][1]))
-    return people if len(people) <= _MAX_SIMILAR_NAMES else []
+    return people if len(people) <= _MAX_SIMILAR_NAMES else None
 
 
 def _overlap_smaller(left, right):
@@ -295,7 +281,7 @@ def _coherent_baseline(references, threshold):
 
 
 def _item(kind, faces, references=(), *, target=None, comparison=(), reason=None, profile=()):
-    uses_embedding = kind in ("similar_name", "outlier", "weak_pair")
+    uses_embedding = kind in ("similar_name", "outlier", "weak_pair", "profile_comparison")
     supporting_groups = [[face.evidence(uses_embedding=uses_embedding) for face in group] for group in (faces, references, comparison)]
     evidence = [kind, reason, target, profile, *supporting_groups]
     fingerprint = sha256(json.dumps(evidence, ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
@@ -311,24 +297,62 @@ def _item(kind, faces, references=(), *, target=None, comparison=(), reason=None
 
 
 def _photo_items(conn, query, targets, person_id):
-    photos = sorted({face.image_id for face in targets})
-    groups = {(face.image_id, face.person_id): [] for face in targets}
-    sql = query + " AND f.image_id IN (SELECT value FROM json_each(?))"
-    parameters = [json.dumps(photos)]
+    by_type = defaultdict(set)
+    for face in targets:
+        for key, value in face.photo_keys:
+            by_type[key].add(value)
+    sql = query + """ AND f.image_id IN (
+        SELECT value FROM json_each(?)
+        UNION SELECT id FROM image WHERE content_hash IN (SELECT value FROM json_each(?))
+        UNION SELECT id FROM image WHERE visual_hash IN (SELECT value FROM json_each(?))
+    )"""
+    parameters = [json.dumps(sorted(by_type[key])) for key in ("image", "content", "visual")]
     if person_id is not None:
         sql += " AND p.id = ?"
         parameters.append(person_id)
     peers = conn.execute(sql + " ORDER BY f.id LIMIT ?", (*parameters, _MAX_PEERS + 1)).fetchall()
+    faces = {face.id: face for face in targets}
     for row in peers[:_MAX_PEERS]:
-        key = row["image_id"], row["person_id"]
-        if key in groups:
-            groups[key].append(_Face(row))
+        face = _Face(row)
+        faces.setdefault(face.id, face)
+    return _conflicting_photo_items(faces.values(), targets), len(peers) <= _MAX_PEERS
+
+
+def _conflicting_photo_items(faces, targets, *, unnamed=False):
+    parents = {}
+    aliases = {}
+
+    def root(face_id):
+        while face_id in parents:
+            face_id = parents[face_id]
+        return face_id
+
+    for face in faces:
+        for key in face.photo_keys:
+            alias = (face.cluster_id if unnamed else face.person_id, key)
+            if alias in aliases:
+                first, second = sorted((root(face.id), root(aliases[alias])))
+                if first != second:
+                    parents[second] = first
+            else:
+                aliases[alias] = face.id
+    relevant = {root(face.id) for face in targets}
+    groups = defaultdict(list)
+    for face in faces:
+        if (group := root(face.id)) in relevant:
+            groups[group].append(face)
     items = []
     for group in groups.values():
         boxes = _distinct_boxes(group)
         if len(boxes) > 1:
-            items.append(_item("same_photo", boxes, reason="distinct_faces_same_person"))
-    return items, len(peers) <= _MAX_PEERS
+            same_image = len({face.image_id for face in boxes}) == 1
+            if unnamed:
+                reason = "distinct_faces_unnamed_same_photo" if same_image else "distinct_faces_unnamed_exact_copies"
+                items.append(_item("unnamed_copy_conflict", boxes, reason=reason))
+            else:
+                reason = "distinct_faces_same_person" if same_image else "distinct_faces_exact_photo_copies"
+                items.append(_item("same_photo", boxes, reason=reason))
+    return items
 
 
 def _cap(limit):
@@ -382,7 +406,7 @@ def _unusual_cluster(conn, query, cluster_id, references, cohesion, outlier):
     comparison_count = max(3, len(independent) + 1)
     if len(_independent(outside, minimum=comparison_count)) < comparison_count:
         return None
-    cohort = _coherent_baseline(outside, cohesion)
+    cohort = _coherent_baseline([ref for ref in outside if ref.trusted], cohesion)
     if not cohort or any(_distance(member, face) < outlier for member in members for face in outside):
         return None
     return members, cohort
@@ -424,11 +448,12 @@ def _embedding_items(conn, query, targets, exclusions, rejected, reject_refs):
     cohesion = min(profile["cohesion_threshold"], threshold)
     outlier = max(profile["outlier_threshold"], cohesion + margin)
     name_rows = conn.execute("SELECT id, name FROM person ORDER BY id LIMIT ?", (_MAX_NAMES + 1,)).fetchall()
-    names, forms = _name_index(name_rows[:_MAX_NAMES])
+    names_complete = len(name_rows) <= _MAX_NAMES
+    names, forms = _name_index(name_rows) if names_complete else ({}, {})
     nearby_names = {}
     reviewed_clusters = {}
     items = {}
-    complete = len(name_rows) <= _MAX_NAMES
+    complete = names_complete
     no_rejected_refs = """ AND NOT EXISTS (SELECT 1 FROM face_person_rejection r
                                             WHERE r.face_id = f.id AND r.person_id = p.id)""" if reject_refs else ""
     reference_query = query + " AND p.id = ? AND length(f.embedding) = ?" + no_rejected_refs
@@ -465,9 +490,11 @@ def _embedding_items(conn, query, targets, exclusions, rejected, reject_refs):
         ranked_own = _ranked_matches(face, own)
         if not ranked_own:
             continue
-        if face.person_id not in nearby_names:
+        if names_complete and face.person_id not in nearby_names:
             nearby_names[face.person_id] = _other_people(face.person_id, face.row["person_name"], names, forms)
-        others = [(person_id, ref_pool(person_id)[0]) for person_id in nearby_names[face.person_id]]
+            if nearby_names[face.person_id] is None:
+                complete = False
+        others = [(person_id, ref_pool(person_id)[0]) for person_id in nearby_names.get(face.person_id) or ()]
         detected = _name_match(face, ranked_own, others, threshold, margin)
         if detected and (not own_complete or any(not ref_pool(person_id)[1] for person_id, _ in others)):
             exact_own = exact_references(face.person_id)
@@ -515,8 +542,8 @@ def _embedding_items(conn, query, targets, exclusions, rejected, reject_refs):
             pair = _mixed_cluster_pair(face, full_profile, ranked, cohesion, outlier)
             if pair:
                 items[pair["id"]] = pair
-        elif ranked[0][1] >= outlier:
-            candidates = tuple(sorted((ref for ref, _ in ranked_own), key=lambda ref: (not ref.trusted, ref.id)))
+        elif ranked[0][1] >= outlier and face.row["comparison_quality"] != LIMITED_COMPARISON_QUALITY:
+            candidates = tuple(sorted((ref for ref, _ in ranked_own if ref.trusted), key=lambda ref: ref.id))
             cohort = baseline(candidates)
             if cohort:
                 item = _item("outlier", [face], cohort, comparison=[ranked[0][0]],
@@ -560,12 +587,8 @@ def assignment_review_window(*, person_id=None, face_id=None, scan_after=None, s
         )
         items.extend(photo_items)
         items.extend(embedding_items)
-        if items and not include_dismissed and _TABLES[2] in tables:
-            dismissed = {row[0] for row in conn.execute(
-                "SELECT fingerprint FROM assignment_review_dismissal WHERE fingerprint IN (SELECT value FROM json_each(?))",
-                (json.dumps([item["id"] for item in items]),),
-            )}
-            items = [item for item in items if item["id"] not in dismissed]
+        if not include_dismissed and _TABLES[2] in tables:
+            items = _undismissed(conn, items)
         items.sort(key=lambda item: (review_hint_rank(item["kind"]), item["faces"][0]["face_id"], item["id"]))
         return {"items": items, "scanned_count": len(targets), "limited": not (photos_complete and names_complete),
                 "next_scan_after": None if complete else targets[-1].id}
@@ -582,6 +605,126 @@ def list_assignment_review(*, person_id=None, face_id=None, offset=0, limit=40, 
         "items": items[offset:offset + limit], "total": len(items), "has_more": offset + limit < len(items),
         "scanned_count": window["scanned_count"], "complete": window["next_scan_after"] is None and not window["limited"],
         "next_scan_after": window["next_scan_after"], "comparison_limited": window["limited"],
+    }
+
+
+def _appearance_cohorts(faces, close):
+    remaining = np.ones(len(faces), dtype=bool)
+    cohorts = []
+    for index in range(len(faces)):
+        if not remaining[index]:
+            continue
+        remaining[index] = False
+        available = remaining & close[index]
+        group = [index]
+        for neighbor in np.flatnonzero(available):
+            if available[neighbor]:
+                group.append(neighbor)
+                remaining[neighbor] = False
+                available &= close[neighbor]
+        independent = list(distinct_capture_indexes([faces[row].capture for row in group]))
+        trusted = sum(faces[group[row]].trusted for row in independent)
+        cohorts.append((group, len(independent), trusted))
+    return sorted(cohorts, key=lambda cohort: (-cohort[2], -cohort[1], faces[cohort[0][0]].id))
+
+
+def _profile_comparison_items(faces, cohesion, outlier, face_id):
+    if len(faces) < 4:
+        return []
+    vectors = np.stack([face.vector for face in faces])
+    distances = 1.0 - vectors @ vectors.T
+    modes = _appearance_cohorts(faces, distances <= cohesion)
+    baselines = (mode for mode in modes if mode[1] >= 3)
+    baseline = next(baselines, None)
+    if baseline is None:
+        return []
+    baseline_rows, _, baseline_trust = baseline
+    baseline_faces = [faces[row] for row in baseline_rows]
+    items = []
+    for rows, _, trusted in modes:
+        if rows is baseline_rows or (trusted >= 2 and baseline_trust >= 2):
+            continue
+        group = [faces[row] for row in rows]
+        if face_id is not None and all(face.id != face_id for face in (*group, *baseline_faces)):
+            continue
+        if np.any(distances[np.ix_(baseline_rows, rows)] < outlier) or any(
+            _same_capture(left, right) for left in group for right in baseline_faces
+        ):
+            continue
+        item = _item("profile_comparison", group, comparison=baseline_faces,
+                     reason="conflicting_profile_appearances", profile=(cohesion, outlier))
+        item.update(faces=item["faces"][:_COMPARISON_EXAMPLES],
+                    comparison_faces=[face.public() for face in baseline_faces[:_COMPARISON_EXAMPLES]],
+                    cohort_face_count=len(group), comparison_face_count=len(baseline_faces))
+        if any(face.row["comparison_quality"] == LIMITED_COMPARISON_QUALITY for face in (*group, *baseline_faces)):
+            item["has_limited_quality"] = True
+        items.append(item)
+        if len(items) > _MAX_COMPARISONS_PER_PROFILE:
+            break
+    return items
+
+
+def profile_comparison_window(*, person_id=None, face_id=None, scan_after=None, include_dismissed=False, connection=None):
+    """Compare complete bounded profile samples without assigning either side an identity."""
+    with _snapshot(connection) as conn:
+        if face_id is not None and person_id is None:
+            face = get_assignment_review_face(face_id, connection=conn)
+            if face is None:
+                return {"items": [], "scanned_count": 0, "limited": False, "next_scan_after": None}
+            person_id = face["person_id"]
+        scope = "AND p.id = ?" if person_id is not None else ""
+        args = (person_id,) if person_id is not None else ()
+        people = [row[0] for row in conn.execute(f"""
+            SELECT p.id FROM person p
+            WHERE p.id > ? {scope}
+              AND (SELECT COUNT(*) FROM (
+                SELECT 1 FROM face f JOIN cluster c ON c.id = f.cluster_id
+                WHERE c.person_id = p.id AND f.review_status = 'active'
+                AND length(f.embedding) = ? LIMIT 4
+              )) = 4
+            ORDER BY p.id LIMIT ?
+        """, (scan_after or 0, *args, _EMBEDDING_BYTES, _PROFILE_COMPARISON_SCAN + 1))]
+        profile = get_clustering_profile(conn)
+        cohesion = min(profile["person_anchor_threshold"], profile["cohesion_threshold"])
+        outlier = max(profile["outlier_threshold"], cohesion + profile["ambiguity_margin"])
+        query = _face_query(_table_names(conn))
+        items = []
+        checked, limited = 0, False
+        for person in people[:_PROFILE_COMPARISON_SCAN]:
+            rows = conn.execute(query + """
+                AND p.id = ? AND length(f.embedding) = ?
+                ORDER BY is_trusted DESC, f.id LIMIT ?
+            """, (person, _EMBEDDING_BYTES, _MAX_COMPARISON_REFS + 1)).fetchall()
+            if len(rows) > _MAX_COMPARISON_REFS:
+                limited = True
+                continue
+            checked += len(rows)
+            comparisons = _profile_comparison_items(_valid_references(rows), cohesion, outlier, face_id)
+            limited |= len(comparisons) > _MAX_COMPARISONS_PER_PROFILE
+            items.extend(comparisons[:_MAX_COMPARISONS_PER_PROFILE])
+        if not include_dismissed:
+            items = _undismissed(conn, items)
+        return {"items": items, "scanned_count": checked, "limited": limited,
+                "next_scan_after": people[_PROFILE_COMPARISON_SCAN - 1] if len(people) > _PROFILE_COMPARISON_SCAN else None}
+
+
+def _undismissed(conn, items):
+    if not items:
+        return items
+    dismissed = {row[0] for row in conn.execute("""
+        SELECT fingerprint FROM assignment_review_dismissal WHERE fingerprint IN (SELECT value FROM json_each(?))
+    """, (json.dumps([item["id"] for item in items]),))}
+    return [item for item in items if item["id"] not in dismissed]
+
+
+def list_profile_comparisons(*, person_id=None, face_id=None, offset=0, limit=40, scan_after=None, connection=None):
+    offset, limit = max(0, offset), _cap(limit)
+    result = profile_comparison_window(person_id=person_id, face_id=face_id, scan_after=scan_after, connection=connection)
+    items = sorted(result["items"], key=lambda item: (item["person_id"], item["faces"][0]["face_id"], item["id"]))
+    return {
+        "items": items[offset:offset + limit], "total": len(items), "has_more": offset + limit < len(items),
+        "scanned_count": result["scanned_count"], "complete": result["next_scan_after"] is None and not result["limited"],
+        "next_scan_after": result["next_scan_after"], "comparison_limited": result["limited"],
     }
 
 
@@ -602,32 +745,37 @@ def list_weak_pair_review(*, offset=0, limit=40, scan_after=None, connection=Non
     """List optionally requested candidates in a bounded range of group IDs."""
     offset, limit = max(0, offset), _cap(limit)
     with _snapshot(connection) as conn:
-        clusters = [row[0] for row in conn.execute("""
-            SELECT c.id FROM cluster c
-            WHERE c.id > ? AND c.person_id IS NULL AND
-              (SELECT COUNT(*) FROM (SELECT 1 FROM face f WHERE f.cluster_id = c.id LIMIT 3)) = 2
+        clusters = conn.execute("""
+            SELECT c.id, (SELECT COUNT(*) FROM (
+                SELECT 1 FROM face f WHERE f.cluster_id = c.id LIMIT 3
+            )) AS membership FROM cluster c
+            WHERE c.id > ? AND c.person_id IS NULL AND membership >= 2
             ORDER BY c.id LIMIT ?
-        """, (scan_after or 0, _WEAK_PAIR_SCAN + 1))]
-        cluster_ids = clusters[:_WEAK_PAIR_SCAN]
+        """, (scan_after or 0, _WEAK_PAIR_SCAN + 1)).fetchall()
         query = _face_query(_table_names(conn), unnamed=True)
-        groups = defaultdict(list)
-        for row in conn.execute(query + """
-            AND c.person_id IS NULL AND c.id IN (SELECT value FROM json_each(?))
-            ORDER BY c.id, f.id
-        """, (json.dumps(cluster_ids),)):
-            groups[row["cluster_id"]].append(_Face(row))
         profile = get_clustering_profile(conn)
-        candidates = [item for faces in groups.values() if (item := _weak_pair(faces, profile))]
-        dismissed = {row[0] for row in conn.execute("""
-            SELECT fingerprint FROM assignment_review_dismissal WHERE fingerprint IN (SELECT value FROM json_each(?))
-        """, (json.dumps([item["id"] for item in candidates]),))}
-        items = [item for item in candidates if item["id"] not in dismissed]
-        scan_finished = len(clusters) <= _WEAK_PAIR_SCAN
-        limited = any(len(faces) == 2 and any(face.vector is None for face in faces) for faces in groups.values())
+        checked, limited = 0, False
+        candidates = []
+        for cluster in clusters[:_WEAK_PAIR_SCAN]:
+            rows = conn.execute(query + """
+                AND c.person_id IS NULL AND c.id = ? ORDER BY f.id LIMIT ?
+            """, (cluster["id"], _MAX_CLUSTER_FACES + 1)).fetchall()
+            limited |= len(rows) > _MAX_CLUSTER_FACES
+            faces = [_Face(row) for row in rows[:_MAX_CLUSTER_FACES]]
+            checked += len(faces)
+            conflicts = _conflicting_photo_items(faces, faces, unnamed=True)
+            if conflicts:
+                candidates.extend(conflicts)
+            elif cluster["membership"] == 2 and len(faces) == 2:
+                limited |= any(face.vector is None for face in faces)
+                if item := _weak_pair(faces, profile):
+                    candidates.append(item)
+        items = _undismissed(conn, candidates)
+        complete = len(clusters) <= _WEAK_PAIR_SCAN
         return {
             "items": items[offset:offset + limit], "total": len(items), "has_more": offset + limit < len(items),
-            "scanned_count": sum(map(len, groups.values())), "complete": scan_finished and not limited,
-            "next_scan_after": None if scan_finished else cluster_ids[-1], "comparison_limited": limited,
+            "scanned_count": checked, "complete": complete and not limited,
+            "next_scan_after": None if complete else clusters[_WEAK_PAIR_SCAN - 1]["id"], "comparison_limited": limited,
         }
 
 

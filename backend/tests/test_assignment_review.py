@@ -9,6 +9,7 @@ import numpy as np
 from backend.db import schema
 from backend.services import assignment_review as review
 from backend.services.assignment_review_metadata import dismiss_evidence, record_assignment_provenance, record_person_rejection, set_trusted_person
+from backend.services.face_image_quality import LIMITED_COMPARISON_QUALITY
 
 
 class AssignmentReviewTest(unittest.TestCase):
@@ -70,6 +71,23 @@ class AssignmentReviewTest(unittest.TestCase):
         self.assertEqual([face["face_id"] for face in items[0]["faces"]], [duplicate, second])
         self.assertEqual(items[0]["id"], self.issue("same_photo", face_id=first)[0]["id"])
         self.assertEqual(items[0]["faces"][0]["assignment_origin"], "confirmed")
+
+    def test_exact_photo_copy_conflicts_deduplicate_overlaps_and_keep_face_scope(self):
+        person = self.person("Lena")
+        group = self.cluster(person)
+        original = self.image("original", visual="verified pixels", time="2026-01-01T12:00:00")
+        copy = self.image("different-file", visual="verified pixels")
+        different = self.image("nearby-burst", time="2026-01-01T12:00:02")
+        first = self.face(group, original, box=(0, 0, 35, 35), trusted=person)
+        overlap = self.face(group, copy, box=(2, 2, 34, 34))
+        other = self.face(group, copy, box=(90, 15, 34, 34))
+        self.face(group, different, box=(150, 15, 34, 34))
+
+        [hint] = self.issue("same_photo")
+        self.assertEqual(hint["reason_code"], "distinct_faces_exact_photo_copies")
+        self.assertEqual([face["face_id"] for face in hint["faces"]], [first, other])
+        for face_id in (first, overlap, other):
+            self.assertEqual(self.issue("same_photo", face_id=face_id)[0]["id"], hint["id"])
 
     def test_similar_names_require_independent_support_and_margin(self):
         person = self.person("Aline")
@@ -213,6 +231,105 @@ class AssignmentReviewTest(unittest.TestCase):
             self.assertEqual(self.issue("similar_name", face_id=probe)[0]["target_person_id"], other)
             self.face(main, self.image("confirmed-new-appearance"), 1, trusted=person)
             self.assertEqual(self.issue("similar_name", face_id=probe), [])
+
+    def test_incomplete_name_universe_or_shortlist_cannot_choose_a_runner_up(self):
+        owner = self.person("Leni")
+        stronger_target = self.person("Lenu")
+        weaker_target = self.person("Lena")
+        # Move the best name behind two unrelated rows by assigning it a later ID.
+        self.conn.execute("DELETE FROM person WHERE id = ?", (stronger_target,))
+        self.person("Unrelated Person")
+        stronger_target = self.person("Lenu")
+        source = self.cluster(owner)
+        probe = self.face(source, self.image("probe"), 0)
+        self.face(source, self.image("source-reference"), 1, trusted=owner)
+        preferred, weak = self.cluster(stronger_target), self.cluster(weaker_target)
+        for index in range(2):
+            self.face(preferred, self.image(f"preferred-{index}"), 0, trusted=stronger_target)
+            face = self.face(weak, self.image(f"weaker-{index}"), trusted=weaker_target)
+            vector = np.zeros(512, dtype=np.float32)
+            vector[[0, 2]] = [.8, .6]
+            self.conn.execute("UPDATE face SET embedding = ? WHERE id = ?", (vector.tobytes(), face))
+        self.conn.commit()
+        self.assertEqual(self.issue("similar_name", face_id=probe)[0]["target_person_id"], stronger_target)
+        for setting, cap in (("_MAX_NAMES", 3), ("_MAX_SIMILAR_NAMES", 1)):
+            with self.subTest(setting=setting), patch.object(review, setting, cap):
+                result = review.list_assignment_review(face_id=probe)
+                self.assertTrue(result["comparison_limited"])
+                self.assertEqual(result["items"], [])
+
+    def test_legacy_majority_only_appears_in_neutral_opt_in_comparison(self):
+        owner = self.person("Andrea")
+        original, contaminant = self.cluster(owner), self.cluster(owner)
+        good = self.face(original, self.image("actual-person"), 0)
+        wrong = [self.face(contaminant, self.image(f"incorrect-person-{i}"), 1) for i in range(6)]
+        self.assertEqual(self.issue("outlier"), [])
+        [hint] = review.list_profile_comparisons(person_id=owner)["items"]
+        self.assertEqual(hint["kind"], "profile_comparison")
+        self.assertNotIn("target_person_id", hint)
+        samples = {face["face_id"] for key in ("faces", "comparison_faces") for face in hint[key]}
+        self.assertEqual(samples, {good, *wrong})
+
+    def test_profile_comparison_is_bounded_and_fingerprints_members_beyond_previews(self):
+        owner = self.person("Andrea")
+        group = self.cluster(owner)
+        confirmed = [self.face(group, self.image(f"trusted-{i}"), 0, trusted=owner) for i in range(10)]
+        wrong = [self.face(group, self.image(f"contradiction-{i}"), 1) for i in range(20)]
+        self.conn.commit()
+        [hint] = review.list_profile_comparisons(person_id=owner)["items"]
+        self.assertEqual(hint["cohort_face_count"], len(wrong))
+        self.assertEqual(hint["comparison_face_count"], len(confirmed))
+        self.assertEqual(len(hint["faces"]), review._COMPARISON_EXAMPLES)
+        self.assertTrue(dismiss_evidence(hint["id"]))
+        regrouped = self.cluster(owner)
+        self.conn.execute("UPDATE face SET cluster_id = ? WHERE id = ?", (regrouped, wrong[-1]))
+        self.conn.commit()
+        self.assertEqual(review.list_profile_comparisons(person_id=owner)["items"], [])
+        self.conn.execute("UPDATE face SET bbox_x = 18 WHERE id = ?", (wrong[-1],))
+        self.conn.commit()
+        [changed] = review.list_profile_comparisons(person_id=owner)["items"]
+        self.assertNotEqual(hint["id"], changed["id"])
+        with patch.object(review, "_MAX_COMPARISON_REFS", 29):
+            result = review.list_profile_comparisons(person_id=owner)
+        self.assertEqual(result["items"], [])
+        self.assertTrue(result["comparison_limited"])
+
+    def test_image_quality_only_withholds_isolated_visual_warning(self):
+        owner = self.person("Andrea")
+        group = self.cluster(owner)
+        for index in range(3):
+            self.face(group, self.image(f"verified-{index}"), 0, trusted=owner)
+        photo = self.image("reduced-comparison-quality")
+        probe = self.face(group, photo, 1)
+        self.assertEqual(self.issue("outlier", face_id=probe)[0]["reason_code"], "isolated_face")
+        self.conn.execute("UPDATE face SET comparison_quality = ? WHERE id = ?", (LIMITED_COMPARISON_QUALITY, probe))
+        self.assertEqual(self.issue("outlier", face_id=probe), [])
+        [neutral] = review.list_profile_comparisons(person_id=owner)["items"]
+        self.assertTrue(neutral["has_limited_quality"])
+        self.assertEqual(neutral["faces"][0]["face_id"], probe)
+        self.face(group, photo, box=(100, 5, 40, 40))
+        record_person_rejection(self.conn, [probe], owner)
+        self.assertEqual(len(self.issue("same_photo", face_id=probe)), 1)
+        self.assertEqual(len(self.issue("recurrence", face_id=probe)), 1)
+
+    def test_review_and_grouping_use_same_capture_rules_for_utc_and_conflicts(self):
+        owner = self.person("Mina")
+        group = self.cluster(owner)
+        first = self.image("one", time="2026-01-01T12:00:00")
+        second = self.image("two", time="2026-01-01T12:00:02")
+        self.face(group, first, 0)
+        self.face(group, second, 0)
+        query = review._face_query(review._table_names(self.conn))
+
+        def compare():
+            pair = [review._Face(row) for row in self.conn.execute(query + " ORDER BY f.id")]
+            return review._same_capture(*pair)
+
+        self.assertTrue(compare())
+        self.conn.execute("UPDATE image SET capture_time_source = 'conflict' WHERE id = ?", (second,))
+        self.assertFalse(compare())
+        self.conn.execute("UPDATE image SET visual_hash = 'exact same pixels' WHERE id IN (?, ?)", (first, second))
+        self.assertTrue(compare())
 
     def test_limited_profile_withholds_appearance_warnings_but_retains_rejection(self):
         person = self.person("Ben")

@@ -16,9 +16,11 @@ _ANDROID = os.environ.get("FACE_MANAGER_PLATFORM") == "android"
 if not _ANDROID:
     import onnxruntime as ort
     from insightface.app import FaceAnalysis
+    from insightface.app.common import Face
     from insightface.model_zoo.model_zoo import ModelRouter, get_model
+    from insightface.model_zoo.scrfd import SCRFD
     from insightface.utils import ensure_available
-    from onnxruntime.capi.onnxruntime_pybind11_state import EPFail, Fail, RuntimeException
+    from onnxruntime.capi.onnxruntime_pybind11_state import EPFail, Fail, InvalidArgument, RuntimeException
 else:
     ort = None
 
@@ -34,11 +36,14 @@ CUDA_PROVIDER = "CUDAExecutionProvider"
 INTEL_PROVIDER = "OpenVINOExecutionProvider"
 FACE_MODELS = ("detection", "recognition")
 DETECTION_SIZE = (1024, 1024)
+SMALL_PHOTO_DETECTION_SIZE = (320, 320)
+SMALL_PHOTO_MIN_SIDE = 48
+SMALL_PHOTO_MAX_CANDIDATES = 8
 SUGGESTION_SCORE_THRESHOLD = .36
 _openvino_lock = Lock()
 _openvino_registered = False
 _openvino_dll_directory = None
-_SHARED_PREPROCESSING_VERSION = "raw-pillow-rgb-insightface-l2-f32le-512-v1"
+_SHARED_PREPROCESSING_VERSION = "raw-pillow-rgb-insightface-l2-f32le-512-v2"
 _BUFFALO_WEIGHTS = {"detection": "det_10g.onnx", "recognition": "w600k_r50.onnx"}
 _BUFFALO_UNUSED = {"1k3d68.onnx", "2d106det.onnx", "genderage.onnx"}
 
@@ -194,6 +199,64 @@ def _canonical_buffalo_weights(directory: Path) -> dict[str, Path] | None:
     names = _BUFFALO_WEIGHTS.values()
     return ({task: directory / name for task, name in _BUFFALO_WEIGHTS.items()}
             if files.issuperset(names) and files <= set(names) | _BUFFALO_UNUSED else None)
+
+
+def _small_photo_retry_available(app, provider):
+    detector = getattr(app, "det_model", None)
+    return (provider == CPU_PROVIDER and isinstance(detector, SCRFD)
+            and all(not isinstance(side, (int, np.integer)) for side in detector.input_shape[-2:]))
+
+
+def _small_photo_retry_allowed(app, provider, image):
+    return (isinstance(image, np.ndarray) and image.dtype == np.uint8
+            and image.ndim == 3 and image.shape[2] == 3
+            and min(image.shape[:2]) >= SMALL_PHOTO_MIN_SIDE
+            and max(image.shape[:2]) <= min(SMALL_PHOTO_DETECTION_SIZE)
+            and _small_photo_retry_available(app, provider))
+
+
+def _face_results(faces):
+    results = []
+    for face in faces:
+        box = np.asarray(face.bbox)
+        embedding = np.asarray(face.embedding, dtype=np.float32)
+        if box.shape != (4,) or not np.isfinite(box).all() or embedding.shape != (512,):
+            continue
+        x1, y1, x2, y2 = box.astype(int)
+        norm = np.linalg.norm(embedding)
+        if x2 <= x1 or y2 <= y1 or not np.isfinite(norm) or norm <= 1e-12:
+            continue
+        results.append({"bbox": (x1, y1, x2 - x1, y2 - y1), "embedding": embedding / (norm + 1e-12)})
+    return results
+
+
+def _small_photo_face(detector, image):
+    height, width = image.shape[:2]
+    # Ask for one extra result so truncation cannot make a crowded retry seem unambiguous.
+    boxes, landmarks = detector.detect(image, input_size=SMALL_PHOTO_DETECTION_SIZE,
+                                       max_num=SMALL_PHOTO_MAX_CANDIDATES + 1)
+    if landmarks is None or len(boxes) > SMALL_PHOTO_MAX_CANDIDATES:
+        return None
+    face = None
+    for box, points in zip(boxes, landmarks):
+        if not np.isfinite(box).all() or points.shape != (5, 2) or not np.isfinite(points).all():
+            continue
+        # SCRFD already maps its detections to the source coordinates.
+        bounds = np.clip(box[:4], 0, [width, height, width, height])
+        if min(bounds[2:] - bounds[:2]) < 1 or np.ptp(points, axis=0).max() < 1:
+            continue
+        if face is not None:
+            return None
+        face = Face(bbox=bounds, kps=points, det_score=box[4])
+    return face
+
+
+def _retry_small_photo(app, image):
+    face = _small_photo_face(app.det_model, image)
+    if face is None:
+        return []
+    app.models["recognition"].get(image, face)
+    return _face_results([face])
 
 
 class FaceModel:
@@ -397,7 +460,7 @@ class FaceModel:
     def shared_pipeline_signature(self) -> str:
         """Fingerprint the model assets and preprocessing used for shared results."""
         with self._lock:
-            app, _ = self._active
+            app, provider = self._active
             assets = getattr(app, "_face_manager_weight_assets", None)
             if assets is None:
                 raise RuntimeError("Shared analysis requires identifiable model weights")
@@ -409,6 +472,8 @@ class FaceModel:
                 float(detector.det_thresh), float(detector.nms_thresh),
                 float(detector.input_mean), float(detector.input_std), tuple(recognizer.input_size),
                 float(recognizer.input_mean), float(recognizer.input_std),
+                (SMALL_PHOTO_DETECTION_SIZE, SMALL_PHOTO_MIN_SIDE, SMALL_PHOTO_MAX_CANDIDATES)
+                if _small_photo_retry_available(app, provider) else None,
             )
             cached = self._shared_signature_cache
             if cached is not None and cached[0] == (assets, settings):
@@ -448,7 +513,7 @@ class FaceModel:
         if not self._lock.acquire(blocking=False):
             raise FaceDetectionBusy()
         try:
-            app, _ = self._active
+            app, provider = self._active
             detector = app.det_model
             candidate_detector = copy(detector)
             if candidate_detector is detector or not hasattr(candidate_detector, "det_thresh"):
@@ -459,6 +524,13 @@ class FaceModel:
             if hasattr(candidate_detector, "center_cache"):
                 candidate_detector.center_cache = {}
             boxes, _ = candidate_detector.detect(image_np)
+            if not len(boxes) and _small_photo_retry_allowed(app, provider, image_np):
+                try:
+                    face = _small_photo_face(candidate_detector, image_np)
+                    if face is not None:
+                        boxes = np.array([[*face.bbox, face.det_score]], dtype=np.float32)
+                except (EPFail, Fail, InvalidArgument, RuntimeException, RuntimeError):
+                    logger.warning("Small photo detection suggestion retry failed", exc_info=True)
             return boxes
         finally:
             self._lock.release()
@@ -496,17 +568,12 @@ class FaceModel:
                     logger.warning("%s failed during inference; retrying the image", provider, exc_info=True)
                     self._note("cuda_inference_failed" if provider == CUDA_PROVIDER else "intel_inference_failed")
                     self._activate(self._load_next_provider())
-        results = []
-        for f in faces:
-            x1, y1, x2, y2 = f.bbox.astype(int)
-            w = x2 - x1
-            h = y2 - y1
-
-            emb = f.embedding.astype(np.float32)
-            emb /= np.linalg.norm(emb) + 1e-12
-
-            results.append({"bbox": (x1, y1, w, h), "embedding": emb})
-
+        results = _face_results(faces)
+        if not results and _small_photo_retry_allowed(app, provider, image_np):
+            try:
+                return _retry_small_photo(app, image_np)
+            except (EPFail, Fail, InvalidArgument, RuntimeException, RuntimeError):
+                logger.warning("Small photo detection retry failed", exc_info=True)
         return results
 
 

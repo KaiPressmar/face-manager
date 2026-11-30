@@ -10,10 +10,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
-from PIL import Image
+from PIL import Image, PngImagePlugin
 
 from backend.db import schema
 from backend.services import storage
+from backend.services.face_image_quality import LIMITED_COMPARISON_QUALITY
 from backend.services.face_thumbnails import get_cached_face_thumbnail
 from backend.services.image_thumbnails import get_cached_image_thumbnail
 from backend.services.person_suggestion_worker import PersonSuggestionWorker
@@ -22,6 +23,7 @@ from backend.services.pipeline import (
     ImportCancelled,
     ImportFailed,
     ImportProcessor,
+    ImportResources,
     ImportSourceUnavailable,
     _file_identity,
     _filesystem_path,
@@ -228,6 +230,62 @@ class HashedImageIteratorTest(unittest.TestCase):
 
 
 class ParallelImportIntegrationTest(unittest.TestCase):
+    def test_exact_copy_backfill_reloads_the_live_index(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "a.png"
+            image = Image.new("RGB", (100, 100), "red")
+            image.save(source)
+            embedding = np.eye(1, 512, dtype=np.float32)[0]
+            model = Mock()
+            model.detect_and_embed.side_effect = [
+                [{"bbox": (10, 10, 30, 30), "embedding": embedding}],
+                [{"bbox": (60, 60, 30, 30), "embedding": embedding}],
+            ]
+            resources = ImportResources()
+            with patch.object(schema, "DB_PATH", str(root / "db.sqlite")), patch.object(resources, "get_model", return_value=model):
+                schema.init_db(scan_sources=False)
+                processor = ImportProcessor(resources)
+                processor.process(str(root), lambda _: None, threading.Event())
+                with closing(schema.get_conn()) as conn, conn:
+                    conn.execute("UPDATE image SET visual_hash = NULL")
+                resources.reset_clusterer()
+                stale_index = resources.get_clusterer()
+                (root / "b.png").write_bytes(source.read_bytes())
+                processor.process(str(root), lambda _: None, threading.Event())
+                self.assertIsNot(resources.get_clusterer(), stale_index)
+
+                metadata = PngImagePlugin.PngInfo()
+                metadata.add_text("Description", "Different file with identical pixels")
+                image.save(root / "c.png", pnginfo=metadata)
+                processor.process(str(root), lambda _: None, threading.Event())
+                with closing(schema.get_conn()) as conn:
+                    pairs = conn.execute("SELECT i.visual_hash, f.cluster_id FROM face f JOIN image i ON i.id = f.image_id").fetchall()
+                self.assertEqual(len(pairs), 2)
+                self.assertTrue(pairs[0][0])
+                self.assertEqual(pairs[0][0], pairs[1][0])
+                self.assertNotEqual(pairs[0][1], pairs[1][1])
+
+    def test_shared_model_result_retains_local_pixel_and_quality_evidence(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            Image.new("RGB", (64, 64), "red").save(root / "photo.png")
+            embedding = np.eye(1, 512, dtype=np.float32)[0]
+            shared = Mock()
+            shared.available_for.return_value = True
+            shared.analyze.return_value = SimpleNamespace(
+                state="reused", faces=[{"bbox": (15, 15, 20, 20), "embedding": embedding}], geometry=(1, 64, 64),
+            )
+            resources = ImportResources()
+            with patch.object(schema, "DB_PATH", str(root / "db.sqlite")), patch.object(resources, "get_model") as model:
+                schema.init_db(scan_sources=False)
+                ImportProcessor(resources, shared_analysis=shared).process(str(root), lambda _: None, threading.Event())
+                with closing(schema.get_conn()) as conn:
+                    result = conn.execute("SELECT visual_hash, comparison_quality FROM image JOIN face ON image.id = face.image_id").fetchone()
+            self.assertTrue(result[0])
+            self.assertEqual(result[1], LIMITED_COMPARISON_QUALITY)
+            model.return_value.detect_and_embed.assert_not_called()
+
     def test_committed_import_triggers_person_suggestions_without_reclustering(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

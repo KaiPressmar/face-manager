@@ -1313,7 +1313,10 @@ interface AssignmentReviewEvidence {
 
 export type AssignmentReviewCase = AssignmentReviewEvidence & (
   | { kind: "archive" | "same_photo" | "similar_name" | "outlier" | "recurrence"; person_id: number; person_name: string }
-  | { kind: "weak_pair"; person_id: null; person_name: null }
+  | { kind: "weak_pair" | "unnamed_copy_conflict"; person_id: null; person_name: null }
+  | { kind: "profile_comparison"; person_id: number; person_name: string;
+      comparison_faces: AssignmentReviewFace[]; cohort_face_count: number; comparison_face_count: number;
+      has_limited_quality?: boolean }
 );
 
 interface AssignmentReviewScope {
@@ -1379,13 +1382,15 @@ export function fetchAssignmentReviewStatus(signal?: AbortSignal) {
   return assignmentReviewRequest<AssignmentReviewStatus>("/status", signal);
 }
 
-export function fetchAssignmentReview({ personId, faceId, offset = 0, archiveOffset = 0, scanAfter, includeWeakPairs, signal }:
-  AssignmentReviewScope & { offset?: number; archiveOffset?: number; scanAfter?: number; includeWeakPairs?: boolean; signal?: AbortSignal } = {}) {
+export function fetchAssignmentReview({ personId, faceId, offset = 0, archiveOffset = 0, scanAfter,
+  includeWeakPairs, includeProfileComparisons, signal }: AssignmentReviewScope & { offset?: number; archiveOffset?: number;
+  scanAfter?: number; includeWeakPairs?: boolean; includeProfileComparisons?: boolean; signal?: AbortSignal } = {}) {
   const params = new URLSearchParams({ offset: String(offset), archive_offset: String(archiveOffset) });
   if (personId !== undefined) params.set("person_id", String(personId));
   if (faceId !== undefined) params.set("face_id", String(faceId));
   if (scanAfter !== undefined) params.set("scan_after", String(scanAfter));
   if (includeWeakPairs) params.set("include_weak_pairs", "true");
+  if (includeProfileComparisons) params.set("include_profile_comparisons", "true");
   return assignmentReviewRequest<AssignmentReviewSnapshot>(`?${params}`, signal);
 }
 

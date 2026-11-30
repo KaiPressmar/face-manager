@@ -16,6 +16,16 @@ class CaptureEvidence:
     instant: datetime | None
 
 
+def exact_capture_keys(capture, image_id=None):
+    """Return namespaced exact identities, excluding any capture time."""
+    if isinstance(capture, CaptureEvidence):
+        fields = (("image", image_id if image_id is not None else capture.image_id),
+                  ("content", capture.content_hash or None), ("visual", capture.visual_hash or None))
+    else:
+        fields = (("image", image_id), ("capture", capture))
+    return tuple((kind, value) for kind, value in fields if value is not None)
+
+
 def capture_evidence(row) -> CaptureEvidence:
     def value(key):
         try:
@@ -65,8 +75,7 @@ def distinct_capture_indexes(evidence):
     exact = set()
     buckets = {}
     for index, item in enumerate(evidence):
-        keys = {(kind, value) for kind, value in enumerate((item.image_id, item.content_hash, item.visual_hash))
-                if value is not None}
+        keys = set(exact_capture_keys(item))
         already_seen = bool(keys & exact)
         exact.update(keys)
         if already_seen:

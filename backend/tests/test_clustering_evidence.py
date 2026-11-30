@@ -9,11 +9,14 @@ import numpy as np
 from backend.db import schema
 from backend.models.clustering import (
     FaceClustering,
+    _exact_crop_representatives,
     cluster_inbox_faces,
     consolidate_small_clusters,
     split_heterogeneous_clusters,
 )
+from backend.services.capture_evidence import capture_evidence
 from backend.services.pipeline import ImportProcessor, ImportResources
+from backend.services.storage import recluster_unassigned_faces
 
 
 def vector(degrees, dimension=2):
@@ -24,6 +27,148 @@ def vector(degrees, dimension=2):
 
 
 class ClusteringEvidenceTest(unittest.TestCase):
+    def test_exact_equivalent_copies_do_not_change_the_original_rebuild_partition(self):
+        angles = [-71, -27, 2, 22, 46, 71, 84, 91]
+        values = np.vstack([vector(angle) for angle in angles + [84] * 16])
+        photos = list(range(len(values)))
+        captures = [capture_evidence({"image_id": photo, "visual_hash": "copy" if photo == 6 or photo >= 8 else None})
+                    for photo in photos]
+        boxes = [(0, 0, 30, 30)] * len(photos)
+        original = cluster_inbox_faces(
+            values[:8], 0.3, photo_ids=photos[:8], capture_ids=captures[:8], boxes=boxes[:8],
+        )
+        order = np.random.default_rng(78).permutation(len(values))
+        copied = cluster_inbox_faces(
+            values[order], 0.3, photo_ids=np.asarray(photos)[order],
+            capture_ids=np.asarray(captures)[order], boxes=np.asarray(boxes)[order],
+        )[np.argsort(order)]
+        np.testing.assert_array_equal(original[:, None] == original, copied[:8, None] == copied[:8])
+        self.assertTrue(np.all(copied[8:] == copied[6]))
+
+    def test_seed_crops_require_exact_photo_and_valid_overlapping_boxes(self):
+        photos = list(range(7))
+        captures = [capture_evidence({"image_id": photo, "visual_hash": "exact" if photo < 6 else "different",
+                                      "directory": "/photos", "captured_at": "2024-10-01T12:00:00"})
+                    for photo in photos]
+        boxes = [(0, 0, 30, 30), (2, 2, 30, 30), (50, 50, 30, 30), (52, 52, 30, 30), None,
+                 (0, 0, 0, 0), (0, 0, 30, 30)]
+        representatives = _exact_crop_representatives(range(7), photos, captures, boxes)
+        self.assertEqual(list(representatives.values()), [0, 0, 2, 2, 4, 5, 6])
+        overlap_chain = [(0, 0, 30, 30), (8, 0, 30, 30), (-8, 0, 30, 30)]
+        representatives = _exact_crop_representatives(range(3), photos[:3], captures[:3], overlap_chain)
+        self.assertEqual(list(representatives.values()), [0, 0, 2])
+
+    def test_exact_copies_do_not_dominate_final_split_centers_or_radius(self):
+        angles = [0, 1, -1, 2, 59, 60, 61, 62] + [60] * 16
+        values = np.vstack([vector(angle) for angle in angles])
+        photos = list(range(len(angles)))
+        boxes = [(0, 0, 30, 30)] * len(angles)
+        captures = [capture_evidence({"image_id": photo, "visual_hash": "copy" if photo == 5 or photo >= 8 else None})
+                    for photo in photos]
+        labels = np.ones(len(angles), dtype=int)
+        independent = split_heterogeneous_clusters(values, labels, 0.3, photo_ids=photos, boxes=boxes)
+        aliases = split_heterogeneous_clusters(
+            values, labels, 0.3, capture_ids=captures, photo_ids=photos, boxes=boxes,
+        )
+        self.assertEqual(independent[:8].tolist(), [1] * 4 + [2] * 4)
+        np.testing.assert_array_equal(aliases, labels)
+
+    def test_final_tiny_split_counts_independent_crops_and_carries_eligible_copies(self):
+        angles = [0] * 12 + [130, 131, 132, 130]
+        values = np.vstack([vector(angle) for angle in angles])
+        photos = list(range(len(angles)))
+        labels = np.ones(len(angles), dtype=int)
+        boxes = [(0, 0, 30, 30)] * 14 + [(50, 50, 30, 30), (1, 1, 30, 30)]
+        captures = [capture_evidence({"image_id": photo, "visual_hash": "copy" if photo >= 12 else None})
+                    for photo in photos]
+        kwargs = {"capture_ids": captures, "photo_ids": photos, "boxes": boxes, "separate_small_outliers": True}
+        split = split_heterogeneous_clusters(values, labels, 0.5, **kwargs)
+        self.assertEqual(split.tolist(), [1] * 12 + [2, 2, 3, 2])
+        protected = split_heterogeneous_clusters(
+            values, labels, 0.5, movable_mask=np.arange(len(angles)) != 15, **kwargs,
+        )
+        np.testing.assert_array_equal(protected, labels)
+
+    def test_exact_photo_aliases_protect_disjoint_boxes_but_allow_overlapping_crops(self):
+        values = np.vstack([vector(0), vector(5)])
+        photos = [10, 11]
+        for field in ("visual_hash", "content_hash", "captured_at"):
+            ordinary = capture_evidence({"image_id": 10, "directory": "/photos", field: "2024-01-01T10:00:00"})
+            duplicate = capture_evidence({"image_id": 11, "directory": "/photos", field: "2024-01-01T10:00:00"})
+            for second_box in ((2, 2, 20, 20), (50, 50, 20, 20)):
+                expect_group = second_box[0] == 2 or field == "captured_at"
+                context = {"capture_ids": [ordinary, duplicate], "photo_ids": photos,
+                           "boxes": [(0, 0, 20, 20), second_box]}
+                with self.subTest(field=field, second_box=second_box):
+                    offline = cluster_inbox_faces(values, **context)
+                    self.assertEqual(offline[0] == offline[1], expect_group)
+                    online = FaceClustering(dim=2, capacity=len(values))
+                    online.load_existing(values[:1], np.array([7]), **{key: rows[:1] for key, rows in context.items()})
+                    labels, _ = online.add_and_assign(
+                        values[1:], allow_person_matches=False, **{key: rows[1:] for key, rows in context.items()},
+                    )
+                    self.assertEqual(labels[0] == 7, expect_group)
+
+    def test_consolidation_keeps_distinct_boxes_across_aliases(self):
+        values = np.vstack([vector(angle) for angle in (0, 5, 10, 18)])
+        photos = [1, 2, 3, 4]
+        captures = [capture_evidence({"image_id": photo, "visual_hash": "exact" if photo in (1, 4) else None})
+                    for photo in photos]
+        labels = consolidate_small_clusters(
+            values, np.array([1, 1, 1, 2]), 0.02, capture_ids=captures, photo_ids=photos,
+            boxes=[(0, 0, 20, 20)] * 3 + [(50, 50, 20, 20)],
+        )
+        self.assertEqual(labels.tolist(), [1, 1, 1, 2])
+
+        values = np.vstack([vector(angle) for angle in (0, 1, 2, 7, 8)])
+        photos = [1, 2, 3, 4, 5]
+        captures = [capture_evidence({"image_id": photo, "visual_hash": "exact" if photo > 3 else None})
+                    for photo in photos]
+        legacy_source = consolidate_small_clusters(
+            values, np.array([1, 1, 1, 2, 2]), 0.5, capture_ids=captures, photo_ids=photos,
+            boxes=[(0, 0, 20, 20)] * 4 + [(50, 50, 20, 20)],
+        )
+        self.assertEqual(legacy_source.tolist(), [1, 1, 1, 2, 2])
+
+    def test_exact_copies_have_one_centroid_vote_after_streaming_or_replay(self):
+        values = np.vstack([vector(angle) for angle in [0, -1] + [35] * 24])
+        photos = list(range(1, 27))
+        captures = [capture_evidence({"image_id": photo, "visual_hash": "copies" if photo > 2 else None})
+                    for photo in photos]
+        boxes = [(0, 0, 20, 20)] * len(photos)
+        online = FaceClustering(dim=2, capacity=27)
+        labels, _ = online.add_and_assign(values, allow_person_matches=False,
+                                          capture_ids=captures, photo_ids=photos, boxes=boxes)
+        replay = FaceClustering(dim=2, capacity=27)
+        replay.load_existing(values, labels, capture_ids=captures, photo_ids=photos, boxes=boxes)
+        np.testing.assert_array_equal(replay._cluster_centroid(1), online._cluster_centroid(1))
+        for model in (online, replay):
+            self.assertEqual(model.add_and_assign(vector(-28)[None, :], allow_person_matches=False)[0].tolist(), [1])
+
+    def test_import_and_full_rebuild_keep_distinct_crops_from_exact_photo_copies_apart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(schema, "DB_PATH", str(root / "library.sqlite")):
+                schema.init_db(scan_sources=False)
+                with closing(schema.get_conn()) as conn, conn:
+                    resources = ImportResources()
+                    processor = ImportProcessor(resources)
+                    for filename, hash_letter, angle, x in (("original.jpg", "a", 0, 10), ("copy.png", "b", 5, 100)):
+                        image_id = conn.execute(
+                            """INSERT INTO image(path, filename, directory, content_hash, visual_hash)
+                               VALUES (?, ?, ?, ?, ?)""",
+                            (str(root / filename), filename, directory, hash_letter * 64, "identical pixels"),
+                        ).lastrowid
+                        conn.commit()
+                        processor._commit_faces(
+                            conn.cursor(), conn, image_id,
+                            [{"embedding": vector(angle, 512), "bbox": (x, 10, 30, 30)}],
+                            resources.get_clusterer(), 0.5, None,
+                        )
+                    self.assertEqual(conn.execute("SELECT COUNT(DISTINCT cluster_id) FROM face").fetchone()[0], 2)
+                    self.assertEqual(recluster_unassigned_faces(), 2)
+                    self.assertEqual(conn.execute("SELECT COUNT(DISTINCT cluster_id) FROM face").fetchone()[0], 2)
+
     def test_permutations_preserve_partition_without_bridging_appearance_cores(self):
         values = np.vstack([vector(degrees) for degrees in (0, 38, 76, 0, 76, 0, 76)])
         labels = cluster_inbox_faces(values)

@@ -689,6 +689,7 @@ def _create_face_table(cur, table_name="face"):
             cluster_id INTEGER,
             review_status TEXT NOT NULL DEFAULT '{FACE_REVIEW_STATUS_ACTIVE}',
             embedding BLOB,
+            comparison_quality TEXT,
             is_manual INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY(image_id) REFERENCES image(id) ON DELETE CASCADE,
             FOREIGN KEY(cluster_id) REFERENCES cluster(id)
@@ -712,6 +713,8 @@ def _ensure_face_review_columns(cur):
         )
     if "is_manual" not in columns:
         cur.execute("ALTER TABLE face ADD COLUMN is_manual INTEGER NOT NULL DEFAULT 0")
+    if "comparison_quality" not in columns:
+        cur.execute("ALTER TABLE face ADD COLUMN comparison_quality TEXT")
     placeholders = ",".join("?" for _ in VALID_FACE_REVIEW_STATUSES)
     cur.execute(
         f"""
@@ -857,9 +860,12 @@ def _create_person_suggestion_generation(cur):
                            OR OLD.bbox_w IS NOT NEW.bbox_w OR OLD.bbox_h IS NOT NEW.bbox_h"""),
         ("cluster_person", """AFTER UPDATE OF person_id ON cluster
                                WHEN OLD.person_id IS NOT NEW.person_id"""),
+        ("person_insert", "AFTER INSERT ON person"),
         ("person_rename", """AFTER UPDATE OF name ON person
                               WHEN OLD.name IS NOT NEW.name"""),
         ("person_delete", "AFTER DELETE ON person"),
+        ("face_comparison_quality", """AFTER UPDATE OF comparison_quality ON face
+                                        WHEN OLD.comparison_quality IS NOT NEW.comparison_quality"""),
         ("image_capture_evidence", """AFTER UPDATE OF content_hash, visual_hash, captured_at,
                                       captured_at_utc, capture_time_source, directory ON image
                                       WHEN OLD.content_hash IS NOT NEW.content_hash
@@ -1039,6 +1045,7 @@ def _initialize_schema(conn, *, scan_sources: bool):
     _create_person_suggestion_generation(cur)
 
     cur.execute("CREATE INDEX IF NOT EXISTS idx_image_directory ON image(directory)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_image_visual_hash ON image(visual_hash) WHERE visual_hash IS NOT NULL")
     cur.execute(
         "CREATE INDEX IF NOT EXISTS idx_image_geo_date "
         "ON image(latitude, longitude, captured_at) "

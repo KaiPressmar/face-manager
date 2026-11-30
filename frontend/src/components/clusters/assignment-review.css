@@ -39,7 +39,7 @@
   border-block-end: 1px solid var(--border);
 }
 
-.assignment-review__tabs button[aria-pressed="true"] {
+.assignment-review :is(.assignment-review__tabs button, .assignment-review__mode)[aria-pressed="true"] {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
@@ -65,6 +65,49 @@
   grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr));
   gap: 12px;
   max-inline-size: 700px;
+}
+
+.assignment-review__neutral-comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(8px, 2vw, 16px);
+  max-inline-size: 760px;
+}
+
+.assignment-review__single-comparison {
+  max-inline-size: 380px;
+}
+
+.assignment-review__comparison-group {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-inline-size: 0;
+  padding: clamp(8px, 2vw, 14px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-1);
+}
+
+.assignment-review__comparison-crops {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(clamp(48px, 7vw, 82px), 100%), 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assignment-review__comparison-crops li {
+  min-inline-size: 0;
+}
+
+.assignment-review__comparison-crops button {
+  min-block-size: 44px;
+}
+
+.assignment-review__comparison-crops :is(img, .assignment-review__crop-missing) {
+  inline-size: 100%;
 }
 
 .assignment-review__case {

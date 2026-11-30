@@ -1,10 +1,11 @@
 from hashlib import blake2b
 from collections.abc import Callable
+from itertools import combinations
 from typing import Any, Tuple
 import numpy as np
 import hnswlib
 
-from ..services.capture_evidence import same_capture
+from ..services.capture_evidence import CaptureEvidence, exact_capture_keys, same_capture
 from ..services.face_geometry import face_boxes_overlap
 
 
@@ -49,6 +50,43 @@ def _has_independent_cross_links(links, captures):
 
 def _distinct_boxes(first, second):
     return first is None or second is None or not face_boxes_overlap(first, second, minimum_iou=0.55)
+
+
+def _photo_keys(photo, capture, box):
+    # A near-burst can show a different scene. Only exact pixels or bytes
+    # (both include the raw geometry) share the same coordinate space.
+    if isinstance(capture, CaptureEvidence) and box is not None and (photo is not None or face_boxes_overlap(box, box)):
+        return exact_capture_keys(capture, photo)
+    return (("image", photo),) if photo is not None else ()
+
+
+def _first_exact_capture(seen, keys):
+    first = not any(key in seen for key in keys)
+    seen.update(keys)
+    return first
+
+
+def _exact_crop_representatives(rows, photos, captures, boxes):
+    """Map each crop to the first equivalent crop of its exact photo."""
+    result = {}
+    by_photo = {}
+    member_boxes = {}
+    for row in rows:
+        box = tuple(boxes[row]) if boxes[row] is not None else None
+        keys = _photo_keys(photos[row], captures[row], box) if box is not None and face_boxes_overlap(box, box) else ()
+        matching = {other for key in keys for other, other_box in by_photo.get(key, {}).items()
+                    if not _distinct_boxes(box, other_box)}
+        representative = row
+        if len(matching) == 1:
+            candidate = matching.pop()
+            if all(not _distinct_boxes(box, other) for other in member_boxes[candidate]):
+                representative = candidate
+        result[row] = representative
+        if keys:
+            member_boxes.setdefault(representative, set()).add(box)
+        for key in keys:
+            by_photo.setdefault(key, {}).setdefault(representative, boxes[representative])
+    return result
 
 
 def _directional_margin(distance_threshold):
@@ -187,6 +225,7 @@ def consolidate_small_clusters(
     photos = _metadata(photo_ids, len(values), "Photo IDs")
     captures = _capture_keys(capture_ids, photos)
     boxes = _metadata(boxes, len(values), "Boxes")
+    photo_keys = [_photo_keys(photo, capture, box) for photo, capture, box in zip(photos, captures, boxes)]
     norms = np.linalg.norm(values, axis=1, keepdims=True)
     valid = np.isfinite(norms[:, 0]) & (norms[:, 0] > 1e-12)
     values = np.divide(values, norms, out=np.zeros_like(values), where=valid[:, None])
@@ -220,17 +259,30 @@ def consolidate_small_clusters(
     witnesses = {cluster_id: _directional_witnesses(values, [row for row in groups[cluster_id] if valid[row]])
                  for cluster_id in eligible_targets}
 
+    target_boxes: dict[int, dict[object, list]] = {cluster_id: {} for cluster_id in eligible_targets}
+
+    def register_boxes(rows, cluster_id):
+        known = target_boxes[cluster_id]
+        for row in rows:
+            for key in photo_keys[row]:
+                known.setdefault(key, []).append(boxes[row])
+
+    for cluster_id in eligible_targets:
+        register_boxes(groups[cluster_id], cluster_id)
+
     def compatible(row, cluster_id):
         if np.any(1.0 - witnesses[cluster_id] @ values[row] > core_threshold + 1e-6):
             return False
-        photo = photos[row]
-        return photo is None or not any(photos[other] == photo and _distinct_boxes(boxes[row], boxes[other])
-                                       for other in groups[cluster_id])
+        known = target_boxes[cluster_id]
+        return not any(_distinct_boxes(boxes[row], other) for key in photo_keys[row] for other in known.get(key, ()))
 
     source_choices: dict[int, int] = {}
 
     for source_cluster_id, source_rows in groups.items():
         if len(source_rows) > max_source_size or not all(movable[row] and valid[row] for row in source_rows):
+            continue
+        if any(any(key in photo_keys[other] for key in photo_keys[row]) and _distinct_boxes(boxes[row], boxes[other])
+               for row, other in combinations(source_rows, 2)):
             continue
 
         member_choices = []
@@ -304,6 +356,7 @@ def consolidate_small_clusters(
             continue
         consolidated[rows] = target_cluster_id
         groups[target_cluster_id].extend(rows)
+        register_boxes(rows, target_cluster_id)
         witnesses[target_cluster_id] = _directional_witnesses(values, [row for row in groups[target_cluster_id] if valid[row]])
     return consolidated
 
@@ -354,10 +407,15 @@ def split_heterogeneous_clusters(
         groups.setdefault(int(cluster_id), []).append(row)
     pending = [np.asarray(group) for cluster_id, group in sorted(groups.items()) if len(group) >= 3]
     while pending:
-        rows = pending.pop()
-        if rows.size < 3 or not np.all(movable[rows] & valid[rows]):
+        all_rows = pending.pop()
+        if all_rows.size < 3 or not np.all(movable[all_rows] & valid[all_rows]):
             continue
 
+        representatives = _exact_crop_representatives(all_rows, photos, captures, boxes)
+        representative_ids = np.fromiter(representatives.values(), dtype=int, count=len(all_rows))
+        rows = all_rows[all_rows == representative_ids]
+        if rows.size < 3:
+            continue
         members = values[rows]
         centroid = np.mean(members, axis=0)
         centroid /= np.linalg.norm(centroid) + 1e-12
@@ -376,13 +434,23 @@ def split_heterogeneous_clusters(
                 core_witnesses = _directional_witnesses(values, core)
                 coherent_core = np.max(1.0 - values[core] @ core_witnesses.T) <= distance_threshold + 1e-6
                 if coherent_core and np.all(1.0 - values[minor] @ values[core].T > separation):
-                    labels[minor] = next_cluster_id
+                    labels[all_rows[np.isin(representative_ids, minor)]] = next_cluster_id
                     next_cluster_id += 1
                     if len(minor) == 2:
                         left, right = minor
-                        distinct = photos[left] is not None and photos[left] == photos[right] and _distinct_boxes(boxes[left], boxes[right])
+                        left_copies = all_rows[representative_ids == left]
+                        right_copies = all_rows[representative_ids == right]
+                        left_boxes = {}
+                        for row in left_copies:
+                            for key in _photo_keys(photos[row], captures[row], boxes[row]):
+                                left_boxes.setdefault(key, []).append(boxes[row])
+                        distinct = any(
+                            _distinct_boxes(boxes[row], other)
+                            for row in right_copies for key in _photo_keys(photos[row], captures[row], boxes[row])
+                            for other in left_boxes.get(key, ())
+                        )
                         if distinct or 1.0 - values[left] @ values[right] > distance_threshold:
-                            labels[right] = next_cluster_id
+                            labels[right_copies] = next_cluster_id
                             next_cluster_id += 1
                     continue
         broad_outlier_group = int(np.sum(parent_distances > outlier_limit)) >= max(
@@ -422,8 +490,10 @@ def split_heterogeneous_clusters(
         # and allocate one fresh ID for the other subgroup.
         retained_group = int(assignments[np.argmin(rows)])
         split_group = 1 - retained_group
-        labels[rows[assignments == split_group]] = next_cluster_id
-        pending.extend(rows[assignments == index] for index in (0, 1))
+        moved = np.isin(representative_ids, rows[assignments == split_group])
+        labels[all_rows[moved]] = next_cluster_id
+        all_assignments = np.where(moved, split_group, retained_group)
+        pending.extend(all_rows[all_assignments == index] for index in (0, 1))
         next_cluster_id += 1
 
     return labels
@@ -576,6 +646,7 @@ class FaceClustering:
         self._internal_capture: dict[int, object] = {}
         self._person_prototypes: dict[int, np.ndarray] = {}
         self._cluster_sums: dict[int, np.ndarray] = {}
+        self._cluster_exact_captures: dict[int, set] = {}
         self._cluster_captures: dict[int, list[object]] = {}
         self._cluster_photos: dict[int, dict[object, list[tuple | None]]] = {}
         self._cluster_witnesses: dict[int, list[np.ndarray]] = {}
@@ -685,12 +756,18 @@ class FaceClustering:
         captures = self._cluster_captures.setdefault(cluster_id, [])
         if len(captures) < 3 and not any(same_capture(capture, prior) for prior in captures):
             captures.append(capture)
-        if photo is not None:
-            self._cluster_photos.setdefault(cluster_id, {}).setdefault(photo, []).append(box)
-        if cluster_id in self._cluster_sums:
-            self._cluster_sums[cluster_id] += embedding
-        else:
-            self._cluster_sums[cluster_id] = embedding.astype(np.float32).copy()
+        photo_keys = _photo_keys(photo, capture, box)
+        if photo_keys:
+            photo_boxes = self._cluster_photos.setdefault(cluster_id, {})
+            for key in photo_keys:
+                photo_boxes.setdefault(key, []).append(box)
+        keys = exact_capture_keys(capture, photo)
+        first_capture = not keys or _first_exact_capture(self._cluster_exact_captures.setdefault(cluster_id, set()), keys)
+        if first_capture:
+            if cluster_id in self._cluster_sums:
+                self._cluster_sums[cluster_id] += embedding
+            else:
+                self._cluster_sums[cluster_id] = embedding.astype(np.float32).copy()
         if person_id is None:
             witnesses = self._cluster_witnesses.setdefault(cluster_id, [])
             if not any(float(witness @ embedding) >= 1 - 1e-6 for witness in witnesses):
@@ -788,7 +865,7 @@ class FaceClustering:
         neighbor_ids: np.ndarray,
         neighbor_distances: np.ndarray,
         distance_threshold: float,
-        photo=None,
+        photo_keys=(),
         box=None,
     ) -> tuple[int, int] | None:
         """Return a confident ``(cluster, person)`` match from labeled neighbors."""
@@ -799,7 +876,7 @@ class FaceClustering:
             person_id = self._internal_to_person.get(internal_id)
             if person_id is None:
                 continue
-            if self._photo_conflict(self._internal_to_cluster[internal_id], photo, box):
+            if self._photo_conflict(self._internal_to_cluster[internal_id], photo_keys, box):
                 continue
             assigned_neighbors.setdefault(person_id, []).append(
                 (float(distance), internal_id)
@@ -844,10 +921,9 @@ class FaceClustering:
         _, closest_internal_id = assigned_neighbors[best_person_id][0]
         return self._internal_to_cluster[closest_internal_id], best_person_id
 
-    def _photo_conflict(self, cluster_id, photo, box):
-        if photo is None:
-            return False
-        return any(_distinct_boxes(box, other) for other in self._cluster_photos.get(cluster_id, {}).get(photo, ()))
+    def _photo_conflict(self, cluster_id, photo_keys, box):
+        known = self._cluster_photos.get(cluster_id, {})
+        return any(_distinct_boxes(box, other) for key in photo_keys for other in known.get(key, ()))
 
     def _unassigned_cluster_match(
         self,
@@ -855,7 +931,7 @@ class FaceClustering:
         neighbor_ids: np.ndarray,
         neighbor_distances: np.ndarray,
         distance_threshold: float,
-        photo=None,
+        photo_keys=(),
         box=None,
     ) -> tuple[int | None, bool]:
         """Return a match and whether a burst may have hidden supporting captures."""
@@ -876,7 +952,7 @@ class FaceClustering:
         burst_blocked = False
         for cluster_id, neighbors in by_cluster.items():
             nearest = neighbors[0][1]
-            if nearest > distance_threshold or self._photo_conflict(cluster_id, photo, box):
+            if nearest > distance_threshold or self._photo_conflict(cluster_id, photo_keys, box):
                 continue
             centroid_distance = float(
                 1.0 - self._cluster_centroid(cluster_id) @ embedding
@@ -915,13 +991,13 @@ class FaceClustering:
                 return None, False
         return candidates[0][1], burst_blocked
 
-    def _query_inbox(self, row, distance_threshold, photo, box):
+    def _query_inbox(self, row, distance_threshold, photo_keys, box):
         count = min(_INBOX_NEIGHBORS, self._inbox_count)
         initial = self._inbox_neighbors(row, count)
         if initial is None:
             return None
         neighbors, distances = initial
-        match, burst_blocked = self._unassigned_cluster_match(row[0], neighbors[0], distances[0], distance_threshold, photo, box)
+        match, burst_blocked = self._unassigned_cluster_match(row[0], neighbors[0], distances[0], distance_threshold, photo_keys, box)
         if not burst_blocked or self._inbox_count <= count:
             return match
 
@@ -936,7 +1012,7 @@ class FaceClustering:
         exact_distances.update(zip(more_neighbors[0], more_distances[0]))
         ranked = sorted(exact_distances.items(), key=lambda item: (item[1], item[0]))
         ids, distances = zip(*ranked)
-        match, burst_blocked = self._unassigned_cluster_match(row[0], ids, distances, distance_threshold, photo, box)
+        match, burst_blocked = self._unassigned_cluster_match(row[0], ids, distances, distance_threshold, photo_keys, box)
         return None if burst_blocked and len(ids) < self._inbox_count else match
 
     def _inbox_neighbors(self, row, count):
@@ -1002,16 +1078,17 @@ class FaceClustering:
                 cluster_ids[i] = self._next_cluster_id
                 self._next_cluster_id += 1
                 continue
+            photo_keys = _photo_keys(photos[i], captures[i], boxes[i])
             person_match = None
             if allow_person_matches and self._named_count:
                 neighbors, distances = self._named_index.knn_query(row, k=min(64, self._named_count))
-                person_match = self._person_cluster_match(embedding, neighbors[0], distances[0], distance_threshold, photos[i], boxes[i])
+                person_match = self._person_cluster_match(embedding, neighbors[0], distances[0], distance_threshold, photo_keys, boxes[i])
             person_id: int | None = None
             cid = None
             if person_match is not None:
                 cid, person_id = person_match
             elif self._inbox_count:
-                cid = self._query_inbox(row, distance_threshold, photos[i], boxes[i])
+                cid = self._query_inbox(row, distance_threshold, photo_keys, boxes[i])
 
             if cid is None:
                 cid = self._next_cluster_id
@@ -1061,8 +1138,11 @@ def cluster_inbox_faces(
         repr(photos[row]), repr(boxes[row]), repr(captures[row]), repr(ids[row]),
     ))
     norms = np.linalg.norm(values, axis=1, keepdims=True)
-    normalized = np.divide(values, norms, out=np.zeros_like(values), where=np.isfinite(norms) & (norms > 1e-12))
-    centroid = normalized[canonical].mean(axis=0)
+    valid = np.isfinite(norms) & (norms > 1e-12)
+    normalized = np.divide(values, norms, out=np.zeros_like(values), where=valid)
+    representatives = _exact_crop_representatives((row for row in canonical if valid[row, 0]), photos, captures, boxes)
+    seed_rows = [row for row, representative in representatives.items() if row == representative]
+    centroid = normalized[seed_rows].mean(axis=0) if seed_rows else np.zeros(dimension, dtype=np.float32)
     scores = normalized @ centroid
     # Peripheral observations seed the index before central bridge faces can join cores.
     order = sorted(canonical, key=lambda row: float(scores[row]))
