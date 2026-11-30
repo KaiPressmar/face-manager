@@ -69,6 +69,8 @@ class WeakPairReviewTest(unittest.TestCase):
 
     def test_only_requested_weak_independent_pairs_are_listed_and_dismissal_persists(self):
         cluster_id, ids = self.pair(1)
+        self.conn.execute("UPDATE cluster SET label = 'Cluster 1' WHERE id = ?", (cluster_id,))
+        self.conn.commit()
         self.pair(3, .9)
         self.pair(5, .4)
         self.pair(7, duplicate=True)
@@ -84,6 +86,9 @@ class WeakPairReviewTest(unittest.TestCase):
             last_page = review.list_weak_pair_review(scan_after=second_cluster)
             self.assertTrue(last_page["complete"])
         self.assertTrue(dismiss_evidence(result["items"][0]["id"]))
+        regrouped = self.conn.execute("INSERT INTO cluster DEFAULT VALUES").lastrowid
+        self.conn.execute("UPDATE face SET cluster_id = ? WHERE cluster_id = ?", (regrouped, cluster_id))
+        self.conn.commit()
         [remaining] = review.list_weak_pair_review()["items"]
         self.assertEqual([face["face_id"] for face in remaining["faces"]], second_ids)
 
@@ -110,11 +115,11 @@ class WeakPairReviewTest(unittest.TestCase):
     def test_stale_hint_and_new_group_member_are_protected(self):
         cluster_id, ids = self.pair(1)
         [hint] = review.list_weak_pair_review()["items"]
-        self.conn.execute("UPDATE cluster SET label = 'Prüfgruppe' WHERE id = ?", (cluster_id,))
+        self.conn.execute("UPDATE face SET bbox_x = 2 WHERE id = ?", (ids[0],))
         self.conn.commit()
-        with self.assertRaises(HTTPException) as renamed:
+        with self.assertRaises(HTTPException) as reframed:
             self.split(hint["id"], ids)
-        self.assertEqual(renamed.exception.status_code, 409)
+        self.assertEqual(reframed.exception.status_code, 409)
         [hint] = review.list_weak_pair_review()["items"]
         third = self.face(cluster_id, 3, 0)
         self.conn.commit()

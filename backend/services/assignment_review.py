@@ -35,7 +35,7 @@ _ORIGIN = {"manual": "manual", "accepted": "confirmed", "automatic": "automatic"
 
 _TABLES = ("face_assignment_metadata", "face_person_rejection", "assignment_review_dismissal")
 _FACES = """
-    SELECT f.id AS face_id, f.image_id, f.cluster_id, c.label AS cluster_label, f.review_status, f.embedding,
+    SELECT f.id AS face_id, f.image_id, f.cluster_id, f.review_status, f.embedding,
            f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h, p.id AS person_id, p.name AS person_name,
            i.filename, i.directory, i.captured_at, i.captured_at_utc, i.content_hash, i.visual_hash,
            {origin} AS provenance, {trusted} AS is_trusted
@@ -594,7 +594,7 @@ def _weak_pair(faces, profile):
         return None
     lower, upper = profile["person_anchor_threshold"], profile["neighbor_threshold"]
     if lower < _distance(first, second) <= upper:
-        return _item("weak_pair", faces, reason="weak_two_face_link", profile=(lower, upper, first.row["cluster_label"]))
+        return _item("weak_pair", faces, reason="weak_two_face_link", profile=(lower, upper))
     return None
 
 
