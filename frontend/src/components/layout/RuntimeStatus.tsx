@@ -22,7 +22,6 @@ const REASONS: Record<string, string> = {
   cuda_active: "NVIDIA CUDA ist verwendbar.",
   intel_active: "Intel-Grafik über OpenVINO ist verwendbar.",
   cpu_only: "Die Anwendung ist für CPU-Betrieb konfiguriert.",
-  android_cpu: "Unter Android läuft die Erkennung auf dem Prozessor.",
   gpu_unavailable: "Für die Erkennung steht keine unterstützte Grafikkarte bereit. Der Prozessor ist verwendbar.",
   cuda_probe_failed: "Die NVIDIA-Grafik konnte nicht abgefragt werden. Der Prozessor ist verwendbar.",
   cuda_startup_failed: "NVIDIA CUDA konnte die Modelle nicht starten. Der Prozessor ist verwendbar.",
@@ -157,10 +156,10 @@ export default function RuntimeStatus({ runtime, unavailable, route }: {
       <strong>Gesichtserkennung</strong>
       <p>{reason}</p>
       <Timings details={runtime} />
-      {runtime?.host_platform !== "android" && <button type="button" className="secondary-button"
+      <button type="button" className="secondary-button"
         disabled={checking || unavailable || state === "checking"} onClick={() => void startDiagnostic()}>
         {checking ? "Hardwaretest läuft …" : "Hardware prüfen"}
-      </button>}
+      </button>
       {diagnostic && <div className="runtime-status__result">
         <p role={diagnostic.provider_state === "error" ? "alert" : "status"}>
           {outcome && outcome !== reason ? outcome : "Hardwaretest abgeschlossen."}

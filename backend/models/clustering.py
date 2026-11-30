@@ -1006,7 +1006,7 @@ class FaceClustering:
             return None
         more_neighbors, more_distances = expanded
         # HNSW approximates candidate retrieval. Returned cosine distances are
-        # exact for those candidates, including on Android. Keep candidates from
+        # exact for those candidates. Keep candidates from
         # both searches and rerank before applying the same ambiguity checks.
         exact_distances = dict(zip(neighbors[0], distances[0]))
         exact_distances.update(zip(more_neighbors[0], more_distances[0]))

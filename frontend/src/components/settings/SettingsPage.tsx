@@ -82,30 +82,6 @@ const LOG_LEVEL_OPTIONS = [
   },
 ] as const;
 
-const ANDROID_EXPORT_STATUS: Record<string, { text: string; busy?: boolean; error?: boolean }> = {
-  PREPARING: { text: "Die Sicherung wird vorbereitet …", busy: true },
-  READY: { text: "Die Sicherung wird vorbereitet …", busy: true },
-  CHOOSING: { text: "Wähle auf deinem Gerät den Speicherort für die Sicherung.", busy: true },
-  WRITING: { text: "Die Sicherung wird am gewählten Ort gespeichert …", busy: true },
-  FILE_BUSY: { text: "Eine Datei wird gespeichert …", busy: true },
-  SAVED: { text: "Die Sicherung wurde gespeichert." },
-  CANCELLED: { text: "Sicherung abgebrochen." },
-  SNAPSHOT_ERROR: { text: "Die Sicherung konnte nicht vorbereitet werden. Versuche es erneut.", error: true },
-  PICKER_ERROR: { text: "Die Dateiauswahl konnte nicht geöffnet werden. Versuche es erneut.", error: true },
-  WRITE_ERROR: { text: "Die Sicherung konnte nicht gespeichert werden. Wähle einen anderen Speicherort.", error: true },
-  PARTIAL_FILE: { text: "Die Sicherung ist unvollständig. Lösche die Datei am gewählten Speicherort und versuche es erneut.", error: true },
-  INTERRUPTED: { text: "Die Sicherung wurde unterbrochen. Versuche es erneut.", error: true },
-  INTERRUPTED_WRITE: { text: "Das Speichern wurde unterbrochen. Prüfe die Zieldatei oder erstelle eine neue Sicherung.", error: true },
-};
-
-function readAndroidExportStatus(): string {
-  try {
-    return window.AndroidExport?.getDatabaseExportStatus?.() ?? "IDLE";
-  } catch {
-    return "IDLE";
-  }
-}
-
 function saveDatabaseBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -303,15 +279,10 @@ const SettingsPage: React.FC<{
   const [pendingRestore, setPendingRestore] = useState<{ file: File; preview: RestorePreview } | null>(null);
   const [restoreBackupAvailable, setRestoreBackupAvailable] = useState(false);
   const [backupFeedback, setBackupFeedback] = useState<{ text: string; error?: boolean } | null>(null);
-  const [androidExportStatus, setAndroidExportStatus] = useState(readAndroidExportStatus);
-  const lastAndroidExportStatus = useRef(androidExportStatus);
-  const androidExportInFlight = useRef(Boolean(ANDROID_EXPORT_STATUS[androidExportStatus]?.busy));
   const backupInFlight = useRef(false);
-  const androidExportFeedback = ANDROID_EXPORT_STATUS[androidExportStatus];
-  const shownBackupFeedback = backupFeedback ?? androidExportFeedback;
   const backupActionDisabled = isExporting || isImporting || isInspectingBackup
     || isSaving || isSavingClustering || isAutoTuning || cachePolicySaving
-    || Boolean(androidExportFeedback?.busy) || pendingRestore !== null;
+    || pendingRestore !== null;
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
   const [feedback, setFeedback] = useState<Partial<Record<FeedbackArea, { text: string; error: boolean }>>>({});
   const [filenameFeedback, setFilenameFeedback] = useState<{ text: string; error: boolean } | null>(null);
@@ -385,20 +356,6 @@ const SettingsPage: React.FC<{
     return result && <p className={result.error ? "settings-feedback settings-feedback--error" : "settings-feedback"}
       role={result.error ? "alert" : "status"}>{result.text}</p>;
   };
-
-  useEffect(() => {
-    const syncAndroidExport = () => {
-      const status = readAndroidExportStatus();
-      if (status === lastAndroidExportStatus.current) return;
-      lastAndroidExportStatus.current = status;
-      androidExportInFlight.current = Boolean(ANDROID_EXPORT_STATUS[status]?.busy);
-      setAndroidExportStatus(status);
-      setBackupFeedback(null);
-    };
-    window.addEventListener("face-manager:android-export", syncAndroidExport);
-    syncAndroidExport();
-    return () => window.removeEventListener("face-manager:android-export", syncAndroidExport);
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -726,32 +683,11 @@ const SettingsPage: React.FC<{
   };
 
   const handleExport = async (previous = false) => {
-    if (backupInFlight.current || androidExportInFlight.current || pendingRestore) return;
-    const native = window.AndroidExport;
-    if (native?.getDatabaseExportStatus && (!previous || native.requestPreviousDatabaseExport)) {
-      androidExportInFlight.current = true;
-      lastAndroidExportStatus.current = "IDLE";
-      setBackupFeedback(null);
-      setAndroidExportStatus("PREPARING");
-      try {
-        if (previous) native.requestPreviousDatabaseExport?.();
-        else native.requestDatabaseExport();
-      } catch {
-        androidExportInFlight.current = false;
-        setAndroidExportStatus("PICKER_ERROR");
-      }
-      return;
-    }
+    if (backupInFlight.current || pendingRestore) return;
     backupInFlight.current = true;
     setIsExporting(true);
-    setAndroidExportStatus("IDLE");
     setBackupFeedback({ text: previous ? "Die vorherige Bibliothek wird vorbereitet …" : "Die Sicherung wird vorbereitet …" });
     try {
-      if (native && !previous) {
-        native.requestDatabaseExport();
-        setBackupFeedback({ text: "Wähle auf deinem Gerät den Speicherort für die Sicherung." });
-        return;
-      }
       if (previous) {
         saveDatabaseBlob(await downloadRestoreBackup(), "face-manager-vorherige-bibliothek.sqlite");
         setBackupFeedback({ text: "Die Sicherung der vorherigen Bibliothek ist heruntergeladen." });
@@ -774,7 +710,7 @@ const SettingsPage: React.FC<{
   };
 
   const handleImportClick = () => {
-    if (!backupInFlight.current && !androidExportInFlight.current) fileInputRef.current?.click();
+    if (!backupInFlight.current) fileInputRef.current?.click();
   };
 
   const handleImportChange = async (
@@ -782,11 +718,10 @@ const SettingsPage: React.FC<{
   ) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || backupInFlight.current || androidExportInFlight.current) return;
+    if (!file || backupInFlight.current) return;
     const epoch = settingsEpoch.current;
 
     backupInFlight.current = true;
-    setAndroidExportStatus("IDLE");
     setIsInspectingBackup(true);
     setBackupFeedback({ text: "Die ausgewählte Sicherung wird geprüft …" });
     try {
@@ -807,7 +742,7 @@ const SettingsPage: React.FC<{
   };
 
   const confirmRestore = async () => {
-    if (!pendingRestore || backupInFlight.current || androidExportInFlight.current) return;
+    if (!pendingRestore || backupInFlight.current) return;
     const { file, preview } = pendingRestore;
     backupInFlight.current = true;
     localRestoreInFlight.current = true;
@@ -1328,16 +1263,15 @@ const SettingsPage: React.FC<{
                 </button>
                 {restoreBackupAvailable && <button className="neon-card" type="button"
                   onClick={() => void handleExport(true)} disabled={backupActionDisabled}>
-                  {window.AndroidExport?.requestPreviousDatabaseExport
-                    ? "Vorherige Bibliothek speichern" : "Vorherige Bibliothek herunterladen"}
+                  Vorherige Bibliothek herunterladen
                 </button>}
               </div>
-              {shownBackupFeedback && (
+              {backupFeedback && (
                 <p
-                  className={shownBackupFeedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"}
-                  role={shownBackupFeedback.error ? "alert" : "status"}
+                  className={backupFeedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"}
+                  role={backupFeedback.error ? "alert" : "status"}
                 >
-                  {shownBackupFeedback.text}
+                  {backupFeedback.text}
                 </p>
               )}
 

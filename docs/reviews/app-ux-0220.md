@@ -18,7 +18,7 @@ Lange Ordnernamen und verschachtelte Scrollbereiche erschwerten es, betroffene P
 
 ## Karte, Reisen und Fotobuch
 
-Bei 390 Pixeln Breite begannen die Karteninhalte weit unten, während der Export im schmalen Fotobuchdialog erst nach Scrollen erreichbar war. Die Kartendetails erscheinen unter der Karte. In der erfassten Ansicht beginnt die Karte dadurch rund 79 Pixel weiter oben. Zwei Finger zoomen um ihren Mittelpunkt, auch bei aktiver Bereichsauswahl. Markertippen, Verschieben und Auswahl bleiben eigene Gesten. Die Beschreibung der Aufnahmedaten bleibt am ausgewählten Reisestopp sichtbar. Exportaktionen sitzen neben der Vorschau. Auf Android führt die Auswahl in den Speicherortdialog des Systems. [Schmale Karte](../screenshots/photo-map-compact.webp) · [Fotobuch](../screenshots/photobook.webp)
+Bei 390 Pixeln Breite begannen die Karteninhalte weit unten, während der Export im schmalen Fotobuchdialog erst nach Scrollen erreichbar war. Die Kartendetails erscheinen unter der Karte. In der erfassten Ansicht beginnt die Karte dadurch rund 79 Pixel weiter oben. Zwei Finger zoomen um ihren Mittelpunkt, auch bei aktiver Bereichsauswahl. Markertippen, Verschieben und Auswahl bleiben eigene Gesten. Die Beschreibung der Aufnahmedaten bleibt am ausgewählten Reisestopp sichtbar. Exportaktionen sitzen neben der Vorschau. [Schmale Karte](../screenshots/photo-map-compact.webp) · [Fotobuch](../screenshots/photobook.webp)
 
 Die erste detaillierte Zoomstufe verwendet rund 257 kB komprimiertes Kartenmaterial im Produktionsbuild. Vorher wurden dort rund 391 kB geladen. Weitere Gewässer und Ortsnamen werden erst bei Bedarf geladen. Die entwicklungsseitige Transfermessung ist getrennt vom Produktionsbuild. Geprüft wurden Offline-Karte, simulierte Online-Kacheln, mehrere Reisetage, Seitenvorschau und PNG- und ZIP-Ausgabe. [Kartenansicht](../screenshots/photo-map.webp) · [ZIP-Export](../screenshots/photobook-zip.webp)
 
@@ -26,13 +26,13 @@ Die erste detaillierte Zoomstufe verwendet rund 257 kB komprimiertes Kartenmater
 
 Bei der Dateiauswahl saß die Rückmeldung unterhalb der Vorschauaktion. Die Zeilen boten für die Auswahl kleine Kontrollkästchen. Die Auswahl steht jetzt neben der Vorschauaktion und die Zeilen bieten größere Touch-Ziele. Bei einem Fehler lässt sich die Vorschau im Dialog wiederholen. In den Einstellungen werden die Überschriften für Trennzeichen und ihre Beispiele in lesbarer Breite angezeigt. Fehlende Originale lassen sich zählen, bevor eine Bereinigung bestätigt wird. [Dateinamen](../screenshots/filenames.webp) · [Benennungsschema](../screenshots/settings-compact.webp)
 
-Die Sicherungsvorschau zeigt Datei, Datum und Umfang sowie den Weg zum bisherigen Stand. Android zeigt Vorbereitung, Zielauswahl und Schreiben als eigenen Vorgang. Die Bestätigung erscheint nach dem Schließen der Zieldatei. Das Startfenster verwendet auf Desktop deutsche Meldungen und hält den Protokollpfad bei schmaler Breite lesbar. Die native Android-Einführung und Hinweise zu Berechtigungen lassen sich bei großer Schrift scrollen. [Wiederherstellung](../screenshots/restore.webp)
+Die Sicherungsvorschau zeigt Datei, Datum und Umfang sowie den Weg zum bisherigen Stand. Das Startfenster verwendet auf Desktop deutsche Meldungen und hält den Protokollpfad bei schmaler Breite lesbar. [Wiederherstellung](../screenshots/restore.webp)
 
 ## Leistung und Abnahme
 
 Die synthetische Bibliothek umfasst 40.000 Fotoeinträge und 20.000 Gesichtszuordnungen. Der Median für 40 Einträge lag auf dem Testrechner bei 149 ms für die erste Seite, 249 ms ab Position 39.000 und 182 ms mit Personenfilter. Gemessen wurde der Backend-Aufruf mit geleertem Anwendungscache. Im Chromium-Test mit 40.000 gemeldeten Fotos waren rund 2.000 Fotos nachgeladen. Im tiefen Listenbereich waren 22 Karten am Desktop und 24 bei 390 Pixeln im DOM. Die Browserwerte stammen aus Testdaten mit simulierten Seitenantworten.
 
-Die Browserprüfungen kombinieren reguläre Abläufe mit gezielten Fehlern, Bibliothekswechseln und einer simulierten Android-Speicherschnittstelle. Für das Freigeben des Android-Exports sind zusätzlich APK und realer Systemdialog relevant. Die Freigabeprüfungen für Windows und Ubuntu bauen die Desktop-Pakete. Zwei SMB-Mounts und der Wechsel zwischen Windows und Ubuntu sind Gegenstand eigener CI-Abläufe.
+Die Browserprüfungen kombinieren reguläre Abläufe mit gezielten Fehlern und Bibliothekswechseln. Die Freigabeprüfungen für Windows und Ubuntu bauen die Desktop-Pakete. Zwei SMB-Mounts und der Wechsel zwischen Windows und Ubuntu sind Gegenstand eigener CI-Abläufe.
 
 ## Standortverlauf und Reiseerkennung
 

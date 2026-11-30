@@ -11,6 +11,9 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
+- Face Manager läuft auf PCs und Laptops mit Windows oder Ubuntu.
+- In kleineren Laptopfenstern bleiben die Karte und ihre Fotos oder Reisestopps nebeneinander sichtbar.
+
 ### Behoben
 
 ## [0.23.0] - 2026-11-30

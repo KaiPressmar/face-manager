@@ -865,13 +865,11 @@ async def lifespan(_app: FastAPI):
 
 def configure_cors(application: FastAPI) -> None:
     """Allow browser access from the app's origin and explicitly configured origins."""
-    allowed_origins = []
-    if os.environ.get("FACE_MANAGER_PLATFORM") != "android":
-        configured = os.environ.get("FACE_MANAGER_ALLOWED_ORIGINS", "")
-        allowed_origins = [
-            origin for origin in (value.strip() for value in configured.split(","))
-            if origin.startswith(("http://", "https://")) and "*" not in origin
-        ]
+    configured = os.environ.get("FACE_MANAGER_ALLOWED_ORIGINS", "")
+    allowed_origins = [
+        origin for origin in (value.strip() for value in configured.split(","))
+        if origin.startswith(("http://", "https://")) and "*" not in origin
+    ]
     application.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins,
@@ -886,17 +884,6 @@ def configure_cors(application: FastAPI) -> None:
 
 app = FastAPI(title="Face Manager API", version=APP_VERSION, lifespan=lifespan)
 configure_cors(app)
-
-
-@app.middleware("http")
-async def require_android_session(request: Request, call_next):
-    """Keep the embedded loopback server private to its WebView session."""
-    if os.environ.get("FACE_MANAGER_PLATFORM") == "android":
-        expected = os.environ.get("FACE_MANAGER_ANDROID_SESSION_TOKEN", "")
-        supplied = request.cookies.get("fm_session", "")
-        if not expected or not hmac.compare_digest(supplied, expected):
-            return JSONResponse({"detail": "Unauthorized local session"}, status_code=403)
-    return await call_next(request)
 
 
 @app.middleware("http")
@@ -1100,8 +1087,7 @@ def api_install_update(data: dict = Body(...)):
         update_manager.launch_downloaded_installer(version)
     except (OSError, UpdateError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    if os.environ.get("FACE_MANAGER_PLATFORM") != "android":
-        schedule_process_exit()
+    schedule_process_exit()
     return {"installing": True, "version": version}
 
 
@@ -1112,10 +1098,11 @@ def api_runtime():
     Returns:
         Runtime provider details used by the UI badge.
     """
+    platform = "windows" if is_windows_host() else "linux"
     return {
         **get_runtime_provider_details(),
-        "host_platform": "android" if os.environ.get("FACE_MANAGER_PLATFORM") == "android" else "windows" if is_windows_host() else "linux",
-        "display_platform": "android" if os.environ.get("FACE_MANAGER_PLATFORM") == "android" else "windows" if is_windows_host() else "linux",
+        "host_platform": platform,
+        "display_platform": platform,
     }
 
 
@@ -4128,12 +4115,6 @@ async def api_face_crop(face_id: int, request: Request):
     """
     return await _serve_thumbnail(face_id, request, face=True)
 
-
-if os.environ.get("FACE_MANAGER_PLATFORM") == "android":
-    from android_exports import router as android_export_router
-
-    # Register API routes before the catch-all static frontend mount.
-    app.include_router(android_export_router)
 
 frontend_dist_dir = get_frontend_dist_dir()
 if frontend_dist_dir.is_dir():

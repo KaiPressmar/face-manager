@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { fetchMapPoints, fetchSelectedMapPoints, type MapPoint } from "../../utils/api";
-import { isAndroidExportAvailable, saveAndroidExport } from "../../utils/androidExport";
 import { countWithLabel } from "../../utils/germanFormatting";
 import type { Journey, JourneyDetail } from "./mapData";
 import { describeJourneyPlaces, findNearbyPlace, loadJourneyPlaces, type JourneyPlace } from "./journeyPlaces";
@@ -442,8 +441,6 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         const data = await pngBase64(png);
         if (!active.current) return;
         result = await desktop.save_album_png(filename, data);
-      } else if (isAndroidExportAvailable()) {
-        result = await saveAndroidExport(filename, png);
       } else {
         downloadAlbumFile(png, filename);
       }
@@ -487,8 +484,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
       } else {
         const archive = await archiveMapAlbumPages(pngFiles);
         if (!active.current) return;
-        if (isAndroidExportAvailable()) result = await saveAndroidExport(filename, archive);
-        else downloadAlbumFile(archive, filename);
+        downloadAlbumFile(archive, filename);
       }
       if (!active.current || result?.status === "cancelled") return;
       if (result?.status === "error") throw new Error(result.message || "Das ZIP konnte nicht gespeichert werden.");

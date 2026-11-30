@@ -59,7 +59,7 @@ class UbuntuUpdateTest(unittest.TestCase):
             }
             manager._set_download_ready(manager._candidate, package, 8, checksum)
 
-            with patch.dict(os.environ, {"FACE_MANAGER_PLATFORM": ""}), patch(
+            with patch(
                 "backend.services.update_manager.get_project_root", return_value=Path("/opt/face-manager")
             ), patch(
                 "backend.services.update_manager.get_build_variant", return_value="linux"

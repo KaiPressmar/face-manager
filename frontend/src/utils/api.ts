@@ -4,13 +4,6 @@ import type { GeoPhotoSelection } from "./geoPhotoSelection";
 declare global {
   interface Window {
     FACE_MANAGER_API_BASE?: string;
-    AndroidExport?: {
-      requestDatabaseExport(): void;
-      requestPreviousDatabaseExport?(): void;
-      getDatabaseExportStatus?(): string;
-      requestStagedFileExport?(token: string, filename: string): void;
-      getStagedFileExportStatus?(token: string): string;
-    };
   }
 }
 
@@ -127,8 +120,8 @@ export interface RuntimeInfo {
   compute_mode: "gpu" | "cpu";
   execution_provider: string;
   provider_initialized?: boolean;
-  host_platform: "windows" | "linux" | "android";
-  display_platform?: "windows" | "linux" | "android";
+  host_platform: "windows" | "linux";
+  display_platform?: "windows" | "linux";
 }
 
 export interface ReleaseNotesSection {
@@ -157,7 +150,7 @@ export interface AvailableUpdate {
   release_url?: string;
   published_at?: string | null;
   sections?: ReleaseNotesSection[];
-  build_variant?: "cpu" | "gpu" | "android" | "windows" | "linux";
+  build_variant?: "cpu" | "gpu" | "windows" | "linux";
   installer_name?: string | null;
   skipped?: boolean;
   can_install?: boolean;

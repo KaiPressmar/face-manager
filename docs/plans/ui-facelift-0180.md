@@ -31,7 +31,7 @@ Die Historie gespeicherter Zuordnungen ist auf die lokale Bibliothek begrenzt. D
 - Hilfe, Galerie, Importdialog, Dateinamenvorschau und Fotobuchentwurf über Zurück und Escape schließen. Für A → B → C nach Rückkehr zu B die Hilfe öffnen, schließen und C per Vorwärts wiederfinden.
 - Während eines Filterwechsels eine verspätete Antwort auslösen. Prüfen, dass keine Auswahl mit den alten Fotos gespeichert wird. Ein aussortiertes Gesicht aus der Galerie öffnet die richtige Kategorie.
 - Namenszuordnung und Aussortieren rückgängig machen und wiederholen. Änderungen im zweiten Fenster, Hintergrundgruppierung, eine neue Aktion und den Wechsel der Bibliothek prüfen.
-- Am Desktop und bei 320 sowie 390 Pixeln in beiden Farbmodi testen. Tastatur, Überschriften, Einsatz ohne Hover, bei vergrößerter Schrift und langsamem Laden prüfen. Für native Windows- und Android-Abläufe gelten zusätzliche Geräteprüfungen.
+- Auf Windows- und Ubuntu-PCs ein großes Desktopfenster und ein kleineres Laptopfenster in beiden Farbmodi prüfen. Die Abnahme umfasst Maus, Tastatur, vergrößerte Schrift und langsames Laden. Sehr schmale Ansichten dienen als zusätzliche Prüfung für geteilte Fenster und hohe Bildschirmskalierung.
 
 ## Weitere sinnvolle Ideen
 

@@ -30,7 +30,6 @@ const UpdateAvailableModal: React.FC<Props> = ({ update, onClose, onSkip }) => {
   const downloadRequest = useRef(0);
   const version = update.latest_version ?? "";
   const download = downloadState.version === version ? downloadState : { status: "idle" as const };
-  const isAndroid = update.build_variant === "android";
   const isLinux = update.build_variant === "linux";
   const canDownload = update.can_install && update.download_available;
   const isDownloading = download.status === "downloading";
@@ -95,11 +94,6 @@ const UpdateAvailableModal: React.FC<Props> = ({ update, onClose, onSkip }) => {
     setError(null);
     try {
       await installDownloadedUpdate(version);
-      if (isAndroid) {
-        setBusy(false);
-        setConfirmInstall(false);
-        onClose();
-      }
     } catch (installError) {
       // Revalidation can invalidate a cached installer and make it downloadable again.
       await fetchUpdateDownloadState().then(setDownload).catch(() => undefined);
@@ -171,15 +165,13 @@ const UpdateAvailableModal: React.FC<Props> = ({ update, onClose, onSkip }) => {
           {confirmInstall && (
             <div className="update-confirm">
               <strong>Update jetzt starten?</strong>
-              <p>{isAndroid
-                ? "Android öffnet den Paketinstaller. Dort kannst du das Update bestätigen oder abbrechen."
-                : isLinux
-                  ? "Face Manager wird geschlossen. Folge anschließend den Anweisungen im Ubuntu-Terminal. Ubuntu kann dich nach deinem Administratorkennwort fragen."
-                  : "Face Manager wird geschlossen und die Installation geöffnet. Da die Installationsdatei noch nicht digital signiert ist, kann Windows weiterhin eine Sicherheitswarnung anzeigen."}</p>
+              <p>{isLinux
+                ? "Face Manager wird geschlossen. Folge anschließend den Anweisungen im Ubuntu-Terminal. Ubuntu kann dich nach deinem Administratorkennwort fragen."
+                : "Face Manager wird geschlossen und die Installation geöffnet. Da die Installationsdatei noch nicht digital signiert ist, kann Windows weiterhin eine Sicherheitswarnung anzeigen."}</p>
               <div className="update-confirm__actions">
                 <button type="button" className="settings-text-button" onClick={() => setConfirmInstall(false)} disabled={busy}>Abbrechen</button>
                 <button type="button" className="primary-button" onClick={handleInstall} disabled={busy}>
-                  {busy ? "Wird gestartet…" : isAndroid ? "Android-Installation öffnen" : "Face Manager schließen und installieren"}
+                  {busy ? "Wird gestartet…" : "Face Manager schließen und installieren"}
                 </button>
               </div>
             </div>
