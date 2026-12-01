@@ -77,8 +77,8 @@ export function useHelpSpotlight(
       if (!shell || !overlay || !panel || !frame) return;
       animation = 0;
       const candidates = anchors.flatMap((anchor) => Array.from(shell.querySelectorAll<HTMLElement>(`[data-help-anchor="${anchor}"]`)))
-        .filter((element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible"
-          && !element.closest('[hidden], [aria-hidden="true"]'));
+        .filter((element) => element.getClientRects().length > 0 && element.checkVisibility?.() !== false
+          && getComputedStyle(element).visibility === "visible" && !element.closest('[hidden], [aria-hidden="true"]'));
       const next = candidates[0];
       if (target !== next) {
         if (target) resize.unobserve(target);

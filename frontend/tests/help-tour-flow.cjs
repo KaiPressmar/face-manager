@@ -35,9 +35,8 @@ async function showTips(page, name, route) {
 }
 
 async function checkSpotlight(page, anchor) {
-  const spotlight = page.locator(`.help-tour__spotlight[data-anchor="${anchor}"]`);
-  await spotlight.waitFor();
-  const geometry = await page.evaluate((name) => {
+  // Tracking is scheduled for the next animation frame after scrolling or resizing.
+  await page.waitForFunction((name) => {
     const spot = document.querySelector(`.help-tour__spotlight[data-anchor="${name}"]`);
     const candidates = [...document.querySelectorAll(`[data-help-anchor="${name}"]`)];
     const target = candidates.find((element) => {
@@ -47,18 +46,14 @@ async function checkSpotlight(page, anchor) {
         && rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight;
     });
     const panel = document.querySelector('.help-tour');
-    if (!spot || !target || !panel) return null;
+    if (!spot || !target || !panel) return false;
     const a = spot.getBoundingClientRect();
     const b = target.getBoundingClientRect();
     const p = panel.getBoundingClientRect();
-    return {
-      contains: a.left <= b.left + 1 && a.top <= b.top + 1 && a.right >= b.right - 1 && a.bottom >= b.bottom - 1,
-      overlapsPanel: a.left < p.right && a.right > p.left && a.top < p.bottom && a.bottom > p.top,
-    };
+    const contains = a.left <= b.left + 1 && a.top <= b.top + 1 && a.right >= b.right - 1 && a.bottom >= b.bottom - 1;
+    const overlapsPanel = a.left < p.right && a.right > p.left && a.top < p.bottom && a.bottom > p.top;
+    return contains && !overlapsPanel;
   }, anchor);
-  assert.ok(geometry, `No fully visible ${anchor} target to check`);
-  assert.ok(geometry.contains, `The ${anchor} spotlight misses its target`);
-  assert.equal(geometry.overlapsPanel, false, `The ${anchor} spotlight overlaps the tour`);
 }
 
 async function checkDesktopTour(browser, errors, newPage, webBase) {
@@ -191,9 +186,10 @@ async function checkDesktopTour(browser, errors, newPage, webBase) {
     await map.getByRole('heading', { name: 'Aufnahmeorte suchen', exact: true }).waitFor();
     await map.getByRole('button', { name: 'Weiter', exact: true }).click();
     await map.getByRole('heading', { name: 'Kartenausschnitt auswählen', exact: true }).waitFor();
-    await page.evaluate(() => {
-      const marker = document.querySelector('[data-help-anchor="map-area"]');
-      if (marker) marker.style.display = 'none';
+    await checkSpotlight(page, 'map-area');
+    await page.locator('[data-help-anchor="map-area"]').evaluate((marker) => {
+      // Collapsed details also hide their contents without removing cached layout boxes.
+      marker.parentElement.style.contentVisibility = 'hidden';
     });
     await page.waitForFunction(() => !document.querySelector('.help-tour__spotlight[data-anchor="map-area"]'));
     assert.ok(await map.getByRole('button', { name: 'Fertig', exact: true }).isVisible(), 'The missing anchor blocked Finish');
