@@ -4,6 +4,7 @@ import { ClusterFace, faceCropUrl } from "../../utils/api";
 
 interface ClusterFacesGridProps {
   faces: ClusterFace[];
+  newFaceIds?: ReadonlySet<number>;
   selectedFaceIds: number[];
   onToggleFace: (faceId: number) => void;
   /** Open the full picture a crop was cut from, to judge it in context. */
@@ -27,22 +28,24 @@ function columnsForWidth(width: number): number {
 const FaceTile: React.FC<{
   face: ClusterFace;
   isSelected: boolean;
+  isNew: boolean;
   onToggle: (faceId: number) => void;
   onOpenImage?: (face: ClusterFace, opener: HTMLButtonElement) => void;
-}> = ({ face, isSelected, onToggle, onOpenImage }) => (
+}> = ({ face, isSelected, isNew, onToggle, onOpenImage }) => (
   <div
     className={isSelected ? "face-grid-tile face-grid-tile--selected" : "face-grid-tile"}
     style={{ width: TILE_SIZE, height: TILE_SIZE }}
   >
     <label className="face-grid-tile__select" onClick={(event) => event.stopPropagation()}>
       <img src={faceCropUrl(face.id)} loading="lazy" className="face-grid-tile__image" alt="" />
+      {isNew && <span className="face-grid-tile__new" aria-hidden="true">Neu</span>}
       <span className="face-grid-tile__selector">
         <input
           type="checkbox"
           checked={isSelected}
           onChange={() => onToggle(face.id)}
           className="face-grid-tile__checkbox"
-          aria-label={`Gesicht ${face.id} auswählen`}
+          aria-label={`${isNew ? "Neues Gesicht" : "Gesicht"} ${face.id} auswählen`}
         />
       </span>
     </label>
@@ -65,6 +68,7 @@ const FaceTile: React.FC<{
 
 const ClusterFacesGrid: React.FC<ClusterFacesGridProps> = ({
   faces,
+  newFaceIds,
   selectedFaceIds,
   onToggleFace,
   onOpenImage,
@@ -185,6 +189,7 @@ const ClusterFacesGrid: React.FC<ClusterFacesGridProps> = ({
                 key={face.id}
                 face={face}
                 isSelected={selectedSet.has(face.id)}
+                isNew={newFaceIds?.has(face.id) ?? false}
                 onToggle={onToggleFace}
                 onOpenImage={
                   onOpenImage

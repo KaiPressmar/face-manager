@@ -390,3 +390,47 @@
   color: var(--text-muted);
   font-size: 13px;
 }
+
+.review-import-scope,
+.review-import-scope label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.review-import-scope {
+  margin-block-end: 8px;
+}
+
+.review-import-scope label > span {
+  font-weight: 700;
+}
+
+.review-import-scope select {
+  max-width: min(100%, 28rem);
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+}
+
+.face-grid-tile .face-grid-tile__image {
+  z-index: auto;
+}
+
+.face-grid-tile__new {
+  position: absolute;
+  inset-block-end: 6px;
+  inset-inline-start: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #152430;
+  color: #fff;
+  font-size: .75rem;
+  font-weight: 700;
+}

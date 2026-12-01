@@ -39,6 +39,7 @@ import {
 export type { AppPage } from "./utils/navigation";
 
 export interface ClusterNavigationTarget {
+  importJobId?: string;
   clusterId?: number;
   groupKey?: FaceReviewGroupKey;
   archiveClusterId?: number;
@@ -92,7 +93,20 @@ function reviewTarget(entry: NavigationEntry, token: number): ClusterNavigationT
   return { clusterId: entry.clusterId, groupKey: entry.groupKey, archiveClusterId: entry.archiveClusterId,
     personName: entry.personName, personId: entry.personId, assignmentFaceId: entry.assignmentFaceId,
     assignmentMode: entry.assignmentMode, assignmentCaseId: entry.assignmentCaseId,
-    proposal: entry.proposal, reviewView: entry.reviewView, token };
+    proposal: entry.proposal, reviewView: entry.reviewView, importJobId: entry.importJobId, token };
+}
+
+function photoSelection(entry: NavigationEntry): GeoPhotoSelection | undefined {
+  return entry.importJobId ? { ...entry.geoSelection, import_job_id: entry.importJobId } : entry.geoSelection;
+}
+
+function photoEntry(selection?: GeoPhotoSelection): NavigationEntry {
+  if (!selection?.import_job_id) {
+    return { page: "people", geoSelection: hasGeoPhotoSelection(selection) ? selection : undefined };
+  }
+  const { import_job_id, ...geoSelection } = selection;
+  return { page: "people", importJobId: import_job_id,
+    geoSelection: hasGeoPhotoSelection(geoSelection) ? geoSelection : undefined };
 }
 
 type Changelog =
@@ -125,7 +139,7 @@ const App: React.FC = () => {
   const { saveFailed: themeSaveFailed, retrySave: retryThemeSave } = useTheme();
   const [initialEntry] = useState(readNavigationEntry);
   const [page, setPage] = useState<AppPage>(() => initialEntry.page);
-  const [geoSelection, setGeoSelection] = useState(initialEntry.geoSelection);
+  const [geoSelection, setGeoSelection] = useState(() => photoSelection(initialEntry));
   const [mapAlbumId, setMapAlbumId] = useState(initialEntry.mapAlbumId);
   const [mapPhotoId, setMapPhotoId] = useState(initialEntry.mapPhotoId);
   const [photoMapOrigin, setPhotoMapOrigin] = useState<{ id: number; selection?: GeoPhotoSelection }>();
@@ -174,7 +188,7 @@ const App: React.FC = () => {
   const applyEntry = useCallback((entry: NavigationEntry) => {
     if (entry.page === "review") setClusterNavigationTarget(reviewTarget(entry, ++reviewToken.current));
     if (entry.page === "settings") setSettingsSection(entry.settingsSection);
-    if (entry.page === "people") setGeoSelection(entry.geoSelection);
+    if (entry.page === "people") setGeoSelection(photoSelection(entry));
     if (entry.page === "map") {
       setMapAlbumId(entry.mapAlbumId);
       setMapPhotoId(entry.mapPhotoId);
@@ -291,11 +305,11 @@ const App: React.FC = () => {
   const handleOpenPeople = useCallback(() => navigate({ page: "review", reviewView: "open" }), [navigate]);
 
   const handleOpenImages = useCallback((selection: GeoPhotoSelection) => {
-    navigate({ page: "people", geoSelection: hasGeoPhotoSelection(selection) ? selection : undefined });
+    navigate(photoEntry(selection));
   }, [navigate]);
 
   const handleChangeGeoSelection = useCallback((selection?: GeoPhotoSelection) => {
-    navigate({ page: "people", geoSelection: hasGeoPhotoSelection(selection) ? selection : undefined }, { replace: true, preserveWorkspace: true });
+    navigate(photoEntry(selection), { replace: true, preserveWorkspace: true });
   }, [navigate]);
 
   const handleNavigateToCluster = useCallback(
@@ -334,7 +348,7 @@ const App: React.FC = () => {
   const returnFromPhotoMap = useCallback(() => {
     if (photoMapOrigin && photoMapOrigin.id === mapPhotoId) {
       if (navigation.backPage === "people" && navigation.step(-1)) return;
-      navigate({ page: "people", geoSelection: photoMapOrigin.selection }, { preserveWorkspace: true });
+      navigate(photoEntry(photoMapOrigin.selection), { preserveWorkspace: true });
     } else navigate({ page: "people" });
   }, [mapPhotoId, navigate, navigation.backPage, navigation.step, photoMapOrigin]);
   const handleAssignmentRoute = useCallback((mode: AssignmentMode, caseId?: string) => {

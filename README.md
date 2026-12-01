@@ -73,7 +73,7 @@ Mit **Speicherort ändern** prüfst du einen verschobenen Ordner am neuen Pfad. 
 <details>
 <summary>Personen und Gesichtsgruppen</summary>
 
-Unter **Personen** findest du die bereits benannten Personen. **Gesichter prüfen** bündelt Namensvorschläge, unbenannte Gesichter und Hinweise zu bestehenden Zuordnungen.
+Unter **Personen** findest du die bereits benannten Personen. Öffnest du die Prüfung über **Aktivitäten → Neue Gesichter prüfen**, zeigt **Ohne Namen** die offenen Gruppen dieses Imports. Neue Gesichter sind markiert und lassen sich gezielt auswählen. Über **Alle offenen** erreichst du die übrigen Gruppen. **Gesichter prüfen** bündelt Namensvorschläge, unbenannte Gesichter und Hinweise zu bestehenden Zuordnungen.
 
 <details>
 <summary>Personenverzeichnis, Profil und Verwaltung</summary>
@@ -111,6 +111,10 @@ Mit **Mehrere auswählen** kannst du gut belegte Gruppenvorschläge gemeinsam be
 ![Gruppenliste mit Gesichtsvorschauen im schmalen Fenster](docs/screenshots/people-unnamed-list-compact.webp)
 
 ![Geöffnete Gesichtsgruppe im schmalen Fenster mit Namenssuche und Rückkehr zur Gruppenliste](docs/screenshots/people-review-compact.webp)
+
+![Gesichtsprüfung eines Imports mit zwei markierten neuen und zwei älteren Gesichtern in derselben Gruppe](docs/screenshots/people-import-review.webp)
+
+![Dieselbe Gesichtsprüfung im verkleinerten Desktopfenster mit sichtbarem Importfilter und Bestätigungsbutton](docs/screenshots/people-import-review-narrow.webp)
 
 </details>
 
@@ -282,13 +286,13 @@ Wähle **PNG speichern** und füge die Datei in deinem Fotobuchprogramm als Bild
 <details>
 <summary>Hilfe, Aktivitäten und Hardware</summary>
 
-Wähle unter **Hilfe** ein Thema. **Aktivitäten** zeigt laufende und abgeschlossene Aufgaben wie Import, Standortprüfung und Updates. Wenn ein Import Hinweise meldet, öffne **Betroffene Pfade ansehen**. Wenn alle betroffenen Einträge in der Liste stehen, kannst du sie gezielt erneut prüfen.
+Wähle unter **Hilfe** ein Thema. **Aktivitäten** zeigt laufende und abgeschlossene Aufgaben wie Import, Standortprüfung und Updates. **Fotos ansehen** öffnet die bereits verfügbaren Bilder des jeweiligen Imports. Sobald die Gesichter prüfbereit sind, führt **Neue Gesichter prüfen** direkt zu ihnen. Wenn ein Import Hinweise meldet, öffne **Betroffene Pfade ansehen**. Wenn alle betroffenen Einträge in der Liste stehen, kannst du sie gezielt erneut prüfen.
 
 Unter **Aktivitäten → Hardware** siehst du, ob die Gesichtserkennung den Prozessor (**CPU**) oder die Grafikkarte (**GPU**) nutzt. Einen Wechsel zum Prozessor zeigt die App als **CPU-Ersatzbetrieb** an. Nach der ersten Analyse findest du dort auf dem Computer **Hardware prüfen**.
 
 ![Hilfe mit Themenauswahl und direktem Einstieg in die Fotokarte](docs/screenshots/help.webp)
 
-![Aktivitäten mit den ausgelassenen Dateien und Ordnern eines Imports](docs/screenshots/activities.webp)
+![Aktivitäten mit Fotozugriff, offenen Gesichtern und ausgelassenen Dateien einzelner Importe](docs/screenshots/activities.webp)
 
 ![Hardwarestatus der Gesichtserkennung unter Aktivitäten](docs/screenshots/hardware.webp)
 

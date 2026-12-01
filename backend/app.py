@@ -135,6 +135,7 @@ from .services.autocluster_queue import (
 )
 from .services.events import TrailingThrottle, event_hub
 from .services.import_queue import ImportQueue
+from .services.import_review import get_import_review, get_import_review_summaries
 from .services.import_sources import ImportSources
 from .services.idle_recluster import IdleReclusterScheduler
 from .services.shared_libraries import shared_library_preview
@@ -334,7 +335,7 @@ def guard_import_library_change(function):
 def _publish_imports(*, library_replaced: bool = False) -> None:
     """Push the current import-queue snapshot to subscribed clients."""
     global _import_was_busy, _last_import_progress
-    snapshot = import_queue.snapshot()
+    snapshot = _add_import_review_summaries(import_queue.snapshot())
     event_hub.publish("imports", snapshot)
     busy = bool(
         snapshot.get("running_count")
@@ -1188,6 +1189,14 @@ def serialize_import_snapshot(snapshot, display_platform: str):
     return snapshot
 
 
+def _add_import_review_summaries(snapshot):
+    jobs = snapshot.get("jobs", ())
+    summaries = get_import_review_summaries(job["id"] for job in jobs)
+    for job in jobs:
+        job.update(summaries.get(job["id"], {}))
+    return snapshot
+
+
 def ensure_database_is_idle() -> None:
     """Reject database mutation while imports are active, queued, or paused."""
     if import_queue.has_work():
@@ -1883,7 +1892,7 @@ def api_process_status(request: Request):
         Current import queue snapshot.
     """
     return serialize_import_snapshot(
-        import_queue.snapshot(),
+        _add_import_review_summaries(import_queue.snapshot()),
         get_display_platform(request),
     )
 
@@ -1934,9 +1943,19 @@ def api_imports(request: Request):
         Queue summary with active, queued, and recent terminal jobs.
     """
     generation = library.get_generation()
-    snapshot = import_queue.snapshot()
+    snapshot = _add_import_review_summaries(import_queue.snapshot())
     library.get_generation(generation)
     return serialize_import_snapshot(snapshot, get_display_platform(request))
+
+
+@app.get("/api/imports/{job_id}/review")
+def api_import_review(job_id: str):
+    generation = library.get_generation()
+    review = get_import_review(job_id)
+    library.get_generation(generation)
+    if review is None:
+        raise HTTPException(status_code=404, detail="Für diesen Import ist keine Gesichtsauswahl verfügbar.")
+    return review
 
 
 @app.get("/api/shared-library")
@@ -3848,6 +3867,7 @@ def get_images(
     from_date: date | None = None,
     to_date: date | None = None,
     album_id: str | None = None,
+    import_job_id: str | None = None,
 ):
     """List images and oriented face boxes.
 
@@ -3867,7 +3887,7 @@ def get_images(
     if bounds or from_date or to_date or album_id is not None:
         selection = validated_photo_selection(GeoPhotoSelection(bounds, from_date, to_date, album_id=album_id))
     return _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                            face_statuses, all_photos, selection)
+                            face_statuses, all_photos, selection, import_job_id)
 
 
 @app.post("/api/images/search")
@@ -3882,17 +3902,19 @@ def search_selected_images(
     offset: Annotated[int, Query(ge=0)] = 0,
     face_statuses: List[str] = Query(default=[]),
     all_photos: bool = False,
+    import_job_id: str | None = None,
 ):
     """Apply regular library filters to an explicit photo selection."""
     return _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                            face_statuses, all_photos, selection.to_selection())
+                            face_statuses, all_photos, selection.to_selection(), import_job_id)
 
 
 def _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                     face_statuses, all_photos, selection):
+                     face_statuses, all_photos, selection, import_job_id=None):
     generation = library.get_generation()
     display_platform = get_display_platform(request)
     normalized_folders = [normalize_import_folder_path(folder) for folder in folders]
+    import_filter = {"import_job_id": import_job_id} if import_job_id is not None else {}
     rows, total = list_images_page(
         folders=normalized_folders,
         persons=persons,
@@ -3902,10 +3924,11 @@ def _get_images_page(request, folders, persons, sort_by, sort_direction, limit, 
         limit=limit,
         offset=offset,
         all_photos=all_photos,
+        **import_filter,
         **({"selection": selection} if selection is not None else {}),
     )
     items = _group_image_rows(rows, display_platform)
-    available_persons = list_available_image_persons(normalized_folders)
+    available_persons = list_available_image_persons(normalized_folders, **import_filter)
     library.get_generation(generation)
     return {
         "items": items,

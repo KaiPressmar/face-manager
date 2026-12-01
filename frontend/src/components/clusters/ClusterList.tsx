@@ -20,6 +20,7 @@ export interface ArchiveSectionSummary {
 interface ClusterListProps {
   mode: "open" | "people" | "archive";
   clusters: ClusterSummary[];
+  newFaceCounts?: Record<string, number>;
   reviewGroups: FaceReviewGroupSummary[];
   selected: number | null;
   selectedReviewGroupKey?: string | null;
@@ -43,6 +44,7 @@ interface ClusterListProps {
 const ClusterList: React.FC<ClusterListProps> = ({
   mode,
   clusters,
+  newFaceCounts,
   reviewGroups,
   selected,
   selectedReviewGroupKey = null,
@@ -289,7 +291,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
             {displayLabel}
           </span>
           <span style={{ display: "block", color: "var(--muted)", fontSize: 13, marginTop: 2 }}>
-            {countWithLabel(cluster.face_count, "Gesicht", "Gesichter")}
+            {countWithLabel(cluster.face_count, "Gesicht", "Gesichter")}{Boolean(newFaceCounts?.[cluster.cluster_id]) && ` · ${newFaceCounts?.[cluster.cluster_id]} neu`}
           </span>
         </span>
       </button>

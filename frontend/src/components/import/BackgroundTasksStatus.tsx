@@ -11,6 +11,7 @@ import {
   deleteImportHistoryEntry,
   deleteThumbnailWarmupHistory,
   fetchImagePathCleanup,
+  fetchImportQueue,
   fetchUpdateDownloadState,
   ImagePathCleanupStatus,
   ImportIssue,
@@ -73,6 +74,7 @@ export type BackgroundTaskView = {
   elapsedSeconds: number | null;
   finishedAt: string | null;
   details?: { href: string; label: string };
+  importResults?: { photos: number; faces: number; ready: boolean };
 };
 
 const TERMINAL_IMPORT_STATUSES = new Set<ImportJob["status"]>([
@@ -261,7 +263,12 @@ function importTask(job: ImportJob): BackgroundTaskView {
     etaSeconds: finiteDuration(job.eta_seconds),
     elapsedSeconds: finiteDuration(job.elapsed_seconds),
     finishedAt: job.finished_at,
-    details: !isCompleted ? undefined : hasFacesToReview
+    importResults: job.photos_available === undefined ? undefined : {
+      photos: job.photos_available,
+      faces: job.review_face_count ?? 0,
+      ready: job.review_ready === true,
+    },
+    details: job.photos_available !== undefined || !isCompleted ? undefined : hasFacesToReview
       ? { href: navigationHash({ page: "review", reviewView: "open" }), label: "Neue Gesichter prüfen" }
       : (job.added_images ?? 0) > 0 || earlierAdded > 0
         ? { href: navigationHash({ page: "people" }), label: "Fotos ansehen" }
@@ -505,6 +512,7 @@ const BackgroundTasksStatus: React.FC<{
   sharedLibraryReadError?: string | null;
 }> = ({ diagnostics, sharedLibrary, sharedLibraryReadError, openRequest }) => {
   const [queue, setQueue] = useState<ImportQueueState | null>(null);
+  const queueRevision = useRef(0);
   const [clustering, setClustering] = useState<AutoClusterTask | null>(null);
   const [thumbnails, setThumbnails] = useState<ThumbnailWarmupTask | null>(null);
   const [libraryTasks, setLibraryTasks] = useState<BackgroundTaskView[]>([]);
@@ -532,6 +540,7 @@ const BackgroundTasksStatus: React.FC<{
     let discardedPathId: string | null = null;
     let pathTimer: number | undefined;
     const unsubscribeImports = subscribeToTopic<ImportQueueState>("imports", (next) => {
+      queueRevision.current += 1;
       const terminalIds = new Set(
         next.jobs.filter((job) => TERMINAL_IMPORT_STATUSES.has(job.status)).map((job) => job.id),
       );
@@ -681,6 +690,16 @@ const BackgroundTasksStatus: React.FC<{
   const waitingCount = activeTasks.length - runningCount;
   const parallelImports = queue?.running_count ?? queue?.active_job_ids?.length ?? 0;
   const open = isPinned;
+  const hasReadyImport = queue?.jobs.some((job) => job.review_ready === true);
+  useEffect(() => {
+    if (!open || !hasReadyImport) return;
+    let active = true;
+    const revision = queueRevision.current;
+    void fetchImportQueue().then((next) => {
+      if (active && queueRevision.current === revision) setQueue(next);
+    }).catch(() => { /* Keep the last event snapshot when the service is unreachable. */ });
+    return () => { active = false; };
+  }, [open, hasReadyImport]);
   useEffect(() => {
     if (openRequest) {
       setIsPinned(true);
@@ -1038,6 +1057,22 @@ const TaskRow: React.FC<{
         <span>{task.status}</span>
       </div>
       {task.summary && <p>{task.summary}</p>}
+      {task.importResults && (task.importResults.photos > 0 || task.importResults.ready) && (
+        <div className="activity-task__results">
+          {task.importResults.photos > 0 && <div>
+            <span>{countWithLabel(task.importResults.photos, "Foto verfügbar", "Fotos verfügbar")}</span>
+            <a href={navigationHash({ page: "people", importJobId: task.sourceId })} onClick={onOpenDetails}>Fotos ansehen</a>
+          </div>}
+          <div>
+            <span>{!task.importResults.ready ? "Gesichter werden verarbeitet"
+              : task.importResults.faces > 0 ? countWithLabel(task.importResults.faces, "Gesicht zu prüfen", "Gesichter zu prüfen")
+                : "Keine Prüfung nötig"}</span>
+            {task.importResults.ready && task.importResults.faces > 0 &&
+              <a href={navigationHash({ page: "review", reviewView: "open", importJobId: task.sourceId })}
+                onClick={onOpenDetails}>Neue Gesichter prüfen</a>}
+          </div>
+        </div>
+      )}
       {task.earlierResult && <p>{task.earlierResult}</p>}
       {task.error && <p className="import-job__error">{task.error}</p>}
       {!!task.issues?.length && (

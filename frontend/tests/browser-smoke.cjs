@@ -10,6 +10,7 @@ const clusterSafetyFlow = require('./cluster-safety-flow.cjs');
 const compactReviewFlow = require('./compact-review-flow.cjs');
 const helpTourFlow = require('./help-tour-flow.cjs');
 const importSourcesFlow = require('./import-sources-flow.cjs');
+const importReviewFlow = require('./import-review-flow.cjs');
 const settingsRestoreFlow = require('./settings-restore-flow.cjs');
 const manualFaceFlow = require('./manual-face-flow.cjs');
 const workspaceNavigationFlow = require('./workspace-navigation-flow.cjs');
@@ -1135,9 +1136,10 @@ async function liveWorkflowFlow(browser, errors) {
         && request.searchParams.get('limit') !== '1';
     };
     await page.route('**/api/images?**', async (route) => {
-      if (!isVisiblePageRefresh(route.request().url())) return route.continue();
       const response = await route.fetch();
       const data = await response.json();
+      data.total += 1;
+      if (!isVisiblePageRefresh(route.request().url())) return route.fulfill({ json: data });
       data.items = [
         { ...data.items[0], id: 987654321, filename: 'Live neu importiert.jpg' },
         ...data.items.slice(0, -1),
@@ -1146,8 +1148,14 @@ async function liveWorkflowFlow(browser, errors) {
     });
     await publishLibraryChange('import_completed');
     const syntheticPhoto = page.locator('[data-image-id="987654321"]');
+    await page.waitForFunction(() => document.body.textContent.includes('1 neues Foto verfügbar'));
+    assert.equal(await syntheticPhoto.count(), 0, 'Import changed the gallery before it was requested');
+    assert.equal(await galleryTitle.textContent(), originalTitle, 'Import changed the active gallery photo');
+    await gallery.getByRole('button', { name: 'Galerie schließen' }).click();
+    await page.getByRole('button', { name: 'Anzeigen', exact: true }).click();
     await syntheticPhoto.waitFor();
-    assert.equal(await galleryTitle.textContent(), originalTitle, 'Live refresh changed the active gallery photo');
+    await firstPhoto.press('Enter');
+    await gallery.waitFor();
     await page.unroute('**/api/images?**');
     await publishLibraryChange('database_import');
     await gallery.waitFor({ state: 'hidden' });
@@ -2073,6 +2081,7 @@ async function suggestionRefreshFlow(browser, errors) {
       reviewInboxFlow,
       suggestionRefreshFlow,
       albumLibrary: (browser, errors) => albumLibraryFlow(browser, errors, newPage, webBase),
+      importReview: (browser, errors) => importReviewFlow(browser, errors, newPage, webBase),
       importSources: (browser, errors) => importSourcesFlow(browser, errors, newPage, webBase),
       helpTour: (browser, errors) => helpTourFlow(browser, errors, newPage, webBase),
       mapFacelift: (browser, errors) => mapFaceliftFlow(browser, errors, newPage, webBase, apiBase, screenshot),
