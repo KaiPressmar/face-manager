@@ -256,9 +256,12 @@ async function checkTouchTour(browser, errors, newPage, webBase) {
     }
     await intro.getByRole('button', { name: 'Fertig', exact: true }).tap();
     await intro.waitFor({ state: 'hidden' });
+    await page.reload();
+    assert.equal(await page.getByText('Einführung fortsetzen?', { exact: true }).count(), 0);
     await help.tap();
     const menu = getMenu(page);
     await menu.waitFor();
+    await menu.getByRole('button', { name: 'Rundtour starten', exact: true }).waitFor();
     await verifyWidth(menu);
     const topic = await showTips(page, topicNames[0], '#/bilder');
     await verifyWidth(topic);
@@ -273,6 +276,30 @@ async function checkTouchTour(browser, errors, newPage, webBase) {
     await verifyWidth(topic);
     await topic.getByRole('button', { name: 'Schließen', exact: true }).tap();
     await topic.waitFor({ state: 'hidden' });
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkIntroductionResume(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1280, 900, errors);
+  try {
+    await page.goto(`${webBase}/#/bilder`);
+    await page.getByRole('button', { name: 'Einführung starten', exact: true }).click();
+    const intro = getIntro(page);
+    await intro.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await intro.getByRole('heading', { name: 'Importe verfolgen', exact: true }).waitFor();
+    await intro.getByRole('button', { name: 'Schließen', exact: true }).click();
+    await page.getByText('Einführung fortsetzen?', { exact: true }).waitFor();
+    await page.reload();
+    await page.getByRole('button', { name: 'Einführung fortsetzen', exact: true }).click();
+    await intro.getByRole('heading', { name: 'Importe verfolgen', exact: true }).waitFor();
+    await intro.getByRole('button', { name: 'Einführung überspringen', exact: true }).click();
+    await page.reload();
+    assert.equal(await page.getByText('Einführung fortsetzen?', { exact: true }).count(), 0);
+    await getHelp(page).click();
+    await getMenu(page).getByRole('button', { name: 'Rundtour starten', exact: true }).click();
+    await intro.getByRole('heading', { name: 'Bilder hinzufügen', exact: true }).waitFor();
   } finally {
     await page.close();
   }
@@ -420,6 +447,7 @@ async function checkPendingUpdate(browser, errors, newPage, webBase) {
 async function helpTourFlow(browser, errors, newPage, webBase) {
   await checkDesktopTour(browser, errors, newPage, webBase);
   await checkTouchTour(browser, errors, newPage, webBase);
+  await checkIntroductionResume(browser, errors, newPage, webBase);
   await checkEmptyPhotoNote(browser, errors, newPage, webBase);
   await checkJourneyFallback(browser, errors, newPage, webBase);
   console.log('PASS help tour: invitation, menu, intro, topics, spotlight, actions and 320px layout');

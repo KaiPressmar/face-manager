@@ -27,7 +27,7 @@
 
 .gps-page__header h1 {
   margin: 0;
-  font-size: clamp(1.5rem, 2.6vw, 2rem);
+  font-size: var(--font-title);
   letter-spacing: -.025em;
 }
 
@@ -56,7 +56,7 @@
   background: var(--surface-1);
 }
 .gps-page__selection:focus-visible, .gps-page__album-success p:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--theme-focus);
   outline-offset: 2px;
 }
 .gps-page__selection-scope {
@@ -143,7 +143,7 @@
 .gps-page__field span, .gps-page__field select, .gps-page__field input { font-size: .8125rem; }
 .gps-page__header button, .gps-page__map-actions button, .gps-results-actions button { min-height: 40px; }
 .gps-page__layout { margin-top: 10px; }
-.gps-page__results:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gps-page__results:focus-visible { outline: 2px solid var(--theme-focus); outline-offset: 2px; }
 .gps-page__map-head { gap: 8px 12px; padding: 8px 12px; }
 .gps-page__map-head strong, .gps-page__map-head span, .gps-page__map-actions button { font-size: .8125rem; }
 .gps-page__map-actions { flex-wrap: wrap; align-items: center; justify-content: flex-end; }
@@ -161,7 +161,7 @@
 }
 .gps-page__online-details label { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; color: var(--text); font-weight: 650; }
 .gps-page__online-details input { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
-.gps-page__online-details input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gps-page__online-details input:focus-visible { outline: 2px solid var(--theme-focus); outline-offset: 2px; }
 .gps-page__map-foot { flex-wrap: wrap; gap: 5px 10px; padding: 7px 12px; font-size: .75rem; }
 .gps-page__touch-hint { display: none; }
 @media (any-pointer: coarse) {
@@ -258,7 +258,7 @@
 .gps-selection-gallery__header p { color: var(--text-muted); font-size: 12px; margin: 5px 0 0; }
 .gps-selection-gallery__content { overflow: auto; padding: 16px clamp(12px, 3vw, 34px) 24px; }
 .gps-selection-gallery__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 10px; }
-.gps-selection-gallery button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gps-selection-gallery button:focus-visible { outline: 2px solid var(--theme-focus); outline-offset: 2px; }
 
 @media (max-width: 960px) {
   .gps-page__header button, .gps-page__pane-switch button, .gps-page__map-actions button,

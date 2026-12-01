@@ -18,6 +18,7 @@ const windowedGalleryFlow = require('./windowed-gallery-flow.cjs');
 const mapFaceliftFlow = require('./map-facelift-flow.cjs');
 const { streetTileFixture } = require('./street-tile-fixture.cjs');
 const personDirectoryFlow = require('./person-directory-flow.cjs');
+const photoSearchFlow = require('./photo-search-flow.cjs');
 const faceliftWorkspacesFlow = require('./facelift-workspaces-flow.cjs');
 let chromium;
 try {
@@ -1337,6 +1338,18 @@ async function settingsFlow(browser, errors) {
     assert.ok(await theme('Dunkel').isChecked());
     await theme('System').click();
     assert.ok(await theme('System').isChecked());
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.waitForFunction(() => document.documentElement.dataset.colorScheme === 'light');
+    assert.equal(await page.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor), 'rgb(243, 244, 242)');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForFunction(() => document.documentElement.dataset.colorScheme === 'dark');
+    assert.equal(await page.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor), 'rgb(18, 23, 25)');
+    await theme('Hell').click();
+    await page.waitForFunction(() => document.documentElement.dataset.colorScheme === 'light');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    assert.equal(await page.locator('html').getAttribute('data-color-scheme'), 'light');
+    await theme('System').click();
 
     const themeSelect = page.getByRole('combobox', { name: 'Farbschema der Anwendung' });
     const failedSave = async (route) => {
@@ -2061,6 +2074,7 @@ async function suggestionRefreshFlow(browser, errors) {
       mapWithoutStorageFlow,
       onlineMapDetailsFlow,
       previewFlow,
+      photoSearch: (browser, errors) => photoSearchFlow(browser, errors, newPage, webBase),
       firstAssignmentFlow,
       collectSourcesFlow,
       localRecoveryFlow,

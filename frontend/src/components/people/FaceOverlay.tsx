@@ -5,6 +5,7 @@ import type { FaceReviewGroupKey } from "../../utils/api";
 
 export type NavigateToFaceGroup = (
   clusterId: number, personName?: string | null, groupKey?: FaceReviewGroupKey, assignmentFaceId?: number,
+  originPhotoId?: number,
 ) => void;
 
 interface Face {

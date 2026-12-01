@@ -359,6 +359,7 @@ export interface FaceReviewGroupDetails extends FaceReviewGroupSummary {
 export interface FetchImagesParams {
   folders?: string[];
   persons?: string[];
+  search?: string;
   /** Archived review statuses to include, e.g. "unknown_person"/"not_face". */
   faceStatuses?: string[];
   selection?: GeoPhotoSelection;
@@ -421,6 +422,7 @@ export interface ImportJob {
   earlier_runs_processed_faces?: number;
   issue_counts?: Partial<Record<ImportIssueKind, number>>;
   issues?: ImportIssue[];
+  unsupported_format_scan?: { counts: Record<string, number>; scope: "folder" | "retry"; complete: boolean } | null;
   can_retry_issues?: boolean;
   total_faces: number;
   processed_faces: number;
@@ -859,6 +861,7 @@ export async function fetchFaceImage(faceId: number, proposalToken: string, sign
 export async function fetchImages({
   folders = [],
   persons = [],
+  search,
   faceStatuses = [],
   selection,
   sortBy = "date",
@@ -870,6 +873,7 @@ export async function fetchImages({
   const params = new URLSearchParams();
   folders.forEach((folder) => params.append("folders", folder));
   persons.forEach((person) => params.append("persons", person));
+  if (search) params.set("search", search);
   faceStatuses.forEach((status) => params.append("face_statuses", status));
   params.set("sort_by", sortBy);
   params.set("sort_direction", sortDirection);

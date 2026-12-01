@@ -36,7 +36,7 @@ const Layout: React.FC<{
 }> = ({ page, navigation, sharedLibrary, sharedLibraryReadError, onChangePage, onShowReleaseNotes, onShowUpdate,
   onShowHelp, onImportStateChange, topbarAction, preferenceNotice, children }) => {
   return (
-    <div className="app-shell">
+    <div className={page === "people" ? "app-shell app-shell--photos" : "app-shell"}>
       <a className="workspace-skip-link" href="#app-workspace" onClick={(event) => {
         event.preventDefault();
         document.getElementById("app-workspace")?.focus({ preventScroll: true });

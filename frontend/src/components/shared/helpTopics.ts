@@ -78,6 +78,12 @@ export const helpTopics: Record<HelpTopic, Topic> = {
         emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du den Zeitraum bei den Filtern.",
         anchors: ["photo-dates"],
       },
+      {
+        title: "Fotos suchen",
+        text: "Gib einen Teil des Dateinamens oder des Ordnerpfads in „Fotos suchen“ ein. Die Suche lässt sich mit Filtern für Personen, Alben und Aufnahmezeiträume kombinieren.",
+        emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du das Suchfeld über dem Fotoraster.",
+        anchors: ["photo-search"],
+      },
     ],
   },
   people: {
@@ -209,7 +215,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Aktivitäten ansehen",
-        text: "Unter „Aktuell“ findest du laufende Aufgaben und unter „Zuletzt beendet“ die Ergebnisse. Öffne bei Importhinweisen „Betroffene Pfade ansehen“. Erfasste ausgelassene Pfade kannst du erneut prüfen lassen.",
+        text: "Unter „Aktuell“ findest du laufende Aufgaben und unter „Zuletzt beendet“ die Ergebnisse. Ausgelassene Bildformate stehen im Importergebnis. Unter „Betroffene Pfade ansehen“ siehst du die beim Import erfassten Fehler.",
         note: "Öffne nach dem Import „Fotos ansehen“ oder „Neue Gesichter prüfen“. Unter „Hardware“ siehst du, ob Face Manager den Prozessor oder die Grafikkarte zur Erkennung verwendet.",
         anchors: ["activities"],
         action: openActivities,

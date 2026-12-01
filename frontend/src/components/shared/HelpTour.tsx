@@ -20,13 +20,19 @@ interface HelpTourProps {
   startIntroduction: boolean;
   choosingTrip: boolean;
   emptyPhotoLibrary: boolean;
+  introductionStep: number;
+  introductionResumable: boolean;
+  onIntroductionStep: (index: number) => void;
+  onIntroductionCompleted: () => void;
+  onIntroductionSkipped: () => void;
 }
 
 export default function HelpTour({ onClose, onOpenPage, onAdvance, onReturnToTopics, onShowWorkspace, currentTopic, startIntroduction,
-  choosingTrip, emptyPhotoLibrary }: HelpTourProps) {
+  choosingTrip, emptyPhotoLibrary, introductionStep, introductionResumable, onIntroductionStep, onIntroductionCompleted,
+  onIntroductionSkipped }: HelpTourProps) {
   const [view, setView] = useState<View>(startIntroduction ? "introduction" : "menu");
   const [topic, setTopic] = useState(currentTopic);
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState(startIntroduction ? introductionStep : 0);
   const layer = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLElement>(null);
   const spotlight = useRef<HTMLDivElement>(null);
@@ -50,8 +56,9 @@ export default function HelpTour({ onClose, onOpenPage, onAdvance, onReturnToTop
 
   const show = (next: View) => {
     if (next === "menu") onReturnToTopics();
-    setIndex(0);
+    setIndex(next === "introduction" && introductionResumable ? introductionStep : 0);
     setView(next);
+    if (next === "introduction" && !introductionResumable) onIntroductionStep(0);
     if (next === "topic") {
       const workspace = helpTopics[topic].workspace;
       if (workspace) onShowWorkspace(workspace);
@@ -59,9 +66,17 @@ export default function HelpTour({ onClose, onOpenPage, onAdvance, onReturnToTop
   };
 
   const next = () => {
-    if (advance) onAdvance(advance.destination, () => setIndex(index + 1));
-    else if (isLastStep) onClose();
-    else setIndex(index + 1);
+    const advanceStep = () => {
+      if (isLastStep) {
+        if (view === "introduction") onIntroductionCompleted();
+        onClose();
+      } else {
+        setIndex(index + 1);
+        if (view === "introduction") onIntroductionStep(index + 1);
+      }
+    };
+    if (advance) onAdvance(advance.destination, advanceStep);
+    else advanceStep();
   };
 
   if (choosingTrip) return null;
@@ -88,7 +103,11 @@ export default function HelpTour({ onClose, onOpenPage, onAdvance, onReturnToTop
         <footer className="help-tour__footer">
           <button type="button" className="help-tour__topics" onClick={() => show("menu")}>Alle Themen</button>
           <div className="help-tour__navigation">
-            <button type="button" disabled={index === 0} onClick={() => setIndex(index - 1)}>Zurück</button>
+            {view === "introduction" && <button type="button" onClick={() => { onIntroductionSkipped(); onClose(); }}>Einführung überspringen</button>}
+            <button type="button" disabled={index === 0} onClick={() => {
+              setIndex(index - 1);
+              if (view === "introduction") onIntroductionStep(index - 1);
+            }}>Zurück</button>
             <button type="button" className="help-tour__primary" onClick={next}>
               {advance?.label ?? (isLastStep ? "Fertig" : "Weiter")}
             </button>
@@ -104,7 +123,7 @@ export default function HelpTour({ onClose, onOpenPage, onAdvance, onReturnToTop
         <button type="button" className="help-tour__primary" onClick={() => show("topic")}>Tipps anzeigen</button>
         <div className="help-tour__introduction">
           <p>Lerne in vier Schritten die wichtigsten Bereiche kennen.</p>
-          <button type="button" onClick={() => show("introduction")}>Rundtour starten</button>
+          <button type="button" onClick={() => show("introduction")}>{introductionResumable ? "Einführung fortsetzen" : "Rundtour starten"}</button>
         </div>
       </div>}
     </section>

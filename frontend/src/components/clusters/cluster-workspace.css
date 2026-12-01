@@ -328,12 +328,13 @@
   gap: 5px;
   min-height: 40px;
   padding: 5px 8px;
-  border: 0;
+  border: 1px solid transparent;
   border-bottom: 2px solid transparent;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-muted);
   font: inherit;
-  font-size: .86rem;
+  font-size: var(--font-control);
   text-decoration: none;
   overflow-wrap: anywhere;
 }
@@ -341,9 +342,12 @@
 .person-review-navigation :is(button, a):hover,
 .person-review-navigation [aria-current="page"] {
   color: var(--text);
+  background: var(--theme-group);
 }
 .person-review-navigation [aria-current="page"] {
-  border-bottom-color: var(--accent);
+  border-bottom-color: var(--theme-action);
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
 }
 .person-review-navigation b {
   font-variant-numeric: tabular-nums;

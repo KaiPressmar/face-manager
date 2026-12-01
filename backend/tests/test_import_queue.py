@@ -811,9 +811,11 @@ class ImportQueueTest(unittest.TestCase):
         self.queue.stop()
         self.queue = ImportQueue(self.processor, repository=self.repository, auto_start=False)
         issue = {"path": "/photos/partial/damaged.jpg", "kind": "image_unreadable"}
+        formats = {"counts": {"heic": 4}, "scope": "folder", "complete": True}
         self.repository.insert(ImportJob(
             id="partial", folder_path="/photos/partial", status="completed",
             issues=[issue], issue_counts={"image_unreadable": 1},
+            unsupported_format_scan=formats,
         ))
         self.queue.reload_from_library()
 
@@ -822,7 +824,9 @@ class ImportQueueTest(unittest.TestCase):
 
         jobs, pending = self.repository.load()
         self.assertEqual(jobs[0].issues, [issue])
+        self.assertEqual(jobs[0].to_dict()["unsupported_format_scan"], formats)
         self.assertEqual(jobs[1].retry_paths, [issue])
+        self.assertIsNone(jobs[1].to_dict()["unsupported_format_scan"])
         self.assertNotIn("retry_paths", retry)
         self.assertEqual(pending, [retry["id"]])
 
@@ -858,6 +862,7 @@ class ImportQueueTest(unittest.TestCase):
         self.repository.insert(ImportJob(
             id="interrupted-outcomes", folder_path="/photos/outcomes", status="running",
             started_at="2026-01-01T00:00:00+00:00", added_images=2, known_images=1, processed_faces=4,
+            unsupported_format_scan={"counts": {"tiff": 1}, "scope": "retry", "complete": False},
         ))
 
         for _ in range(2):
@@ -867,6 +872,7 @@ class ImportQueueTest(unittest.TestCase):
             self.assertTrue(job.has_earlier_run)
             self.assertEqual((job.earlier_runs_added_images, job.earlier_runs_processed_faces), (2, 4))
             self.assertEqual((job.added_images, job.known_images, job.processed_faces), (None, None, 0))
+            self.assertIsNone(job.unsupported_format_scan)
 
     def test_repository_migrates_existing_import_job_table(self):
         self.queue.stop()

@@ -18,6 +18,11 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
       status: 'running', created_at: '2025-06-12T10:00:00Z', stage: 'finalizing',
       total_images: 3, processed_images: 3, added_images: 3, total_faces: 3, processed_faces: 3,
       photos_available: 3, review_ready: ready, review_face_count: ready && !assigned ? 3 : 0,
+    }, {
+      id: '2'.repeat(32), folder_path: '/fotos/Andere Bildformate',
+      status: 'completed', created_at: '2025-06-11T10:00:00Z', stage: 'completed',
+      total_images: 0, processed_images: 0, added_images: 0, total_faces: 0, processed_faces: 0,
+      unsupported_format_scan: { counts: { heic: 1, webp: 2 }, scope: 'folder', complete: true },
     }],
     active_job_id: jobId, running_count: 1, queued_count: 0,
   });
@@ -87,6 +92,11 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
     await publishImports();
     await activities.click();
     await panel.getByText('Gesichter werden verarbeitet', { exact: true }).waitFor();
+    const formatResult = panel.locator('article').filter({ hasText: 'Andere Bildformate' });
+    await formatResult.getByText('Abgeschlossen mit Hinweisen', { exact: true }).waitFor();
+    assert.equal(await formatResult.locator('[data-import-format-summary]').textContent(),
+      '1 HEIC-Datei und 2 WebP-Dateien wurden wegen nicht unterstützter Formate übersprungen.');
+    assert.equal(await formatResult.getByRole('button', { name: /erneut prüfen/ }).count(), 0);
     await page.setViewportSize({ width: 1100, height: 800 });
     assert.ok(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
       'Activity results overflow the narrowed window');

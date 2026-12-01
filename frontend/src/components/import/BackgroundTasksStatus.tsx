@@ -62,6 +62,7 @@ export type BackgroundTaskView = {
   title: string;
   status: string;
   summary: string;
+  unsupportedFormatSummary?: string;
   earlierResult?: string;
   error?: string | null;
   retryFolder?: string;
@@ -117,6 +118,7 @@ function boundedProgress(current: number, total: number): number | null {
 }
 
 const activityNumber = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
+const activityList = new Intl.ListFormat("de-DE");
 
 function pathCleanupTask(task: ImagePathCleanupStatus | null): BackgroundTaskView | null {
   if (!task || task.status === "idle") return null;
@@ -212,14 +214,32 @@ function importSummary(job: ImportJob): string {
   }
 }
 
+function unsupportedFormatSummary(scan: ImportJob["unsupported_format_scan"]): string | undefined {
+  if (!scan) return;
+  const formats = Object.entries(scan.counts).sort(([a], [b]) => a.localeCompare(b));
+  if (formats.length === 0) return;
+  const files = formats.map(([format, count]) => {
+    const label = format === "webp" ? "WebP" : format.toUpperCase();
+    return countWithLabel(count, `${label}-Datei`, `${label}-Dateien`);
+  });
+  const list = activityList.format(files);
+  const scope = !scan.complete ? " in den bisher geprüften Pfaden"
+    : scan.scope === "retry" ? " in den erneut geprüften Pfaden" : "";
+  const verb = formats.length === 1 && formats[0][1] === 1 ? "wurde" : "wurden";
+  const reason = formats.length === 1 ? "des nicht unterstützten Formats" : "nicht unterstützter Formate";
+  return `${list} ${verb}${scope} wegen ${reason} übersprungen.`;
+}
+
 function importTask(job: ImportJob): BackgroundTaskView {
   const skipped = importSkippedImages(job);
+  const formatSummary = unsupportedFormatSummary(job.unsupported_format_scan);
   const lastRunSummary = [importSummary(job), skipped].filter(Boolean).join(" · ");
   const isCompleted = job.status === "completed";
   const earlierAdded = job.earlier_runs_added_images ?? 0;
   const hasFacesToReview = job.processed_faces > 0 || (job.earlier_runs_processed_faces ?? 0) > 0;
   const issueCount = Object.values(job.issue_counts ?? {}).reduce((sum, count) => sum + count, 0);
-  const hasWarnings = Boolean(issueCount || skipped || job.last_error);
+  const hasRetryableWarning = Boolean(issueCount || skipped || job.last_error);
+  const hasWarnings = hasRetryableWarning || Boolean(formatSummary);
   const status: Record<ImportJob["status"], string> = {
     queued: "Wartet",
     waiting_for_source: "Ordner nicht erreichbar",
@@ -248,11 +268,12 @@ function importTask(job: ImportJob): BackgroundTaskView {
     title: `Bilder aus „${folderName(job.folder_path)}“ hinzufügen`,
     status: status[job.status],
     summary: isCompleted && job.has_earlier_run ? `Letzter Durchlauf · ${lastRunSummary}` : lastRunSummary,
+    unsupportedFormatSummary: formatSummary,
     earlierResult: TERMINAL_IMPORT_STATUSES.has(job.status) && earlierAdded > 0
       ? `${countWithLabel(earlierAdded, "Foto", "Fotos")} in früheren Durchläufen hinzugefügt.`
       : undefined,
     error: issueCount && job.status !== "failed" ? null : readableImportError(job.last_error),
-    retryFolder: job.status === "failed" || job.status === "cancelled" || (job.status === "completed" && hasWarnings)
+    retryFolder: job.status === "failed" || job.status === "cancelled" || (job.status === "completed" && hasRetryableWarning)
       ? job.folder_path
       : undefined,
     retryScope: job.can_retry_issues ? "issues" : "folder",
@@ -1058,6 +1079,7 @@ const TaskRow: React.FC<{
         <span>{task.status}</span>
       </div>
       {task.summary && <p>{task.summary}</p>}
+      {task.unsupportedFormatSummary && <p data-import-format-summary>{task.unsupportedFormatSummary}</p>}
       {task.importResults && (task.importResults.photos > 0 || task.importResults.ready) && (
         <div className="activity-task__results">
           {task.importResults.photos > 0 && <div>

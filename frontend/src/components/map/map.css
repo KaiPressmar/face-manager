@@ -38,7 +38,7 @@
 .gps-page__pending{color:var(--accent)}
 .gps-page__empty{padding:30px 6px;line-height:1.6}
 .gps-page__empty p{margin:10px 0 16px}
-.gps-map__svg:focus-visible{outline:3px solid var(--accent);outline-offset:-3px}
+.gps-map__svg:focus-visible{outline:3px solid var(--media-focus-light);outline-offset:-3px;box-shadow:inset 0 0 0 6px var(--media-focus-dark)}
 .gps-map__svg--select .gps-map__marker{pointer-events:none}
 .gps-map__marker:focus-visible{outline:none}
 .gps-map__marker:focus-visible .gps-map__marker-core{stroke:#fff;stroke-width:3}
@@ -46,7 +46,13 @@
 .gps-map__marker[aria-pressed="true"] .gps-map__marker-core{fill:#71f0ef;stroke:#fff;stroke-width:2.5}
 .gps-map__controls button:disabled{opacity:.35;cursor:default}
 .gps-map__controls button:disabled:hover{background:rgba(255,255,255,.09)}
-.gps-page button:focus-visible,.gps-map__credit:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.gps-page button:focus-visible,.gps-map__credit:focus-visible{outline:2px solid var(--theme-focus);outline-offset:3px}
+.gps-page .gps-map__controls button:focus-visible{outline-color:var(--media-focus-light);box-shadow:0 0 0 5px var(--media-focus-dark)}
+@media(forced-colors:active){
+  .gps-page button:focus-visible,.gps-map__credit:focus-visible,.gps-map__svg:focus-visible,
+  .gps-page .gps-map__controls button:focus-visible{outline-color:Highlight;box-shadow:none}
+  .gps-map__marker:focus-visible .gps-map__marker-core{stroke:Highlight}
+}
 .gps-page__map-actions button{min-height:34px}
 @media(min-width:961px) and (max-width:1120px){
   .gps-page__layout{grid-template-columns:minmax(0,1fr) minmax(240px,30%)}

@@ -5,7 +5,7 @@
   display: grid;
   place-items: center;
   padding: clamp(8px, 2vw, 22px);
-  background: rgb(7 15 24 / .74);
+  background: var(--theme-scrim);
 }
 .gps-album-dialog {
   display: grid;
@@ -19,10 +19,10 @@
   width: min(1080px, 100%);
   overflow: hidden;
   border: 1px solid var(--border-strong);
-  border-radius: 18px;
-  background: var(--surface-1);
+  border-radius: var(--radius-xl);
+  background: var(--theme-overlay);
   color: var(--text);
-  box-shadow: 0 22px 80px rgb(0 0 0 / .26);
+  box-shadow: var(--shadow-dialog);
   --photobook-padding: clamp(12px, 2.4vw, 24px);
 }
 
@@ -37,7 +37,7 @@
   border-bottom: 1px solid var(--border);
 }
 
-.gps-album-dialog__header h2 { margin: 0; font-size: clamp(1rem, 2.8vw, 1.4375rem); }
+.gps-album-dialog__header h2 { margin: 0; font-size: var(--font-section); }
 
 .gps-album-dialog__body {
   grid-area: body;
@@ -125,7 +125,7 @@
 
 .gps-album-dialog :focus-visible,
 .gps-album-confirm :focus-visible {
-  outline: 2px solid var(--accent-text);
+  outline: 2px solid var(--theme-focus);
   outline-offset: 2px;
 }
 
@@ -151,7 +151,14 @@
   gap: 7px 9px;
 }
 .gps-album-dialog__usage { margin: 0; color: var(--text-muted); font-size: .8125rem; }
-.gps-album-dialog .gps-album-dialog__save { border-color: var(--accent-border); background: var(--accent-soft); font-weight: 700; }
+.gps-album-dialog .gps-album-dialog__save:not(:disabled) {
+  border-color: var(--theme-action);
+  background: var(--theme-action);
+  color: var(--theme-on-action);
+  font-weight: 700;
+}
+.gps-album-dialog .gps-album-dialog__save:hover:not(:disabled) { background: var(--theme-action-hover); }
+.gps-album-dialog .gps-album-dialog__save:not(:disabled):focus-visible { box-shadow: 0 0 0 2px var(--theme-focus-on-action); }
 .gps-album-dialog button:disabled { opacity: .55; cursor: default; }
 .gps-album-dialog__details { color: var(--text-muted); font-size: 13px; }
 .gps-album-dialog__details summary { padding-block: 7px; cursor: pointer; }
@@ -199,7 +206,7 @@
 .gps-album-dialog__feedback[role="alert"] { color: var(--danger-soft-text, var(--text-strong)); }
 .gps-album-dialog__feedback button { margin-block: 4px; }
 
-.gps-album-confirm-overlay { background: rgb(7 15 24 / .55); }
+.gps-album-confirm-overlay { background: var(--theme-scrim); }
 .gps-album-confirm { width: min(460px, 100%); max-height: calc(100dvh - 24px); overflow: auto; padding: clamp(14px, 3vw, 22px); border: 1px solid var(--border-strong); border-radius: 16px; background: var(--surface-1); color: var(--text); }
 .gps-album-confirm h2 { margin: 0; font-size: 1.125rem; }
 .gps-album-confirm p { color: var(--text-muted); line-height: 1.5; }

@@ -8,6 +8,7 @@ interface UiPreferences {
   map_country_names: boolean;
   image_grid_size: ImageGridSize;
   help_introduction_seen: boolean;
+  help_introduction_v2: "not_started" | "step_1" | "step_2" | "step_3" | "step_4" | "completed" | "skipped";
 }
 
 type PreferenceValues = Partial<UiPreferences>;
@@ -19,6 +20,7 @@ const defaults: UiPreferences = {
   map_country_names: false,
   image_grid_size: "medium",
   help_introduction_seen: false,
+  help_introduction_v2: "not_started",
 };
 
 function readLegacyPreference(key: string): string | null {

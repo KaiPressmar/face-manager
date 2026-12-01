@@ -73,6 +73,7 @@ interface LibraryFilterBarProps {
   faceStatuses?: string[];
   onFaceStatusesChange?: (statuses: string[]) => void;
   onResetFilters?: () => void;
+  photoSearch?: React.ReactNode;
   actions?: React.ReactNode;
   photoTools?: React.ReactNode;
   activeFilters?: React.ReactNode;
@@ -98,6 +99,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
   faceStatuses,
   onFaceStatusesChange,
   onResetFilters,
+  photoSearch,
   actions,
   photoTools,
   activeFilters,
@@ -160,6 +162,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
   return (
     <section className={photoTools ? "filter-bar filter-bar--photos" : "filter-bar"}
       aria-label="Filter und Sortierung" data-filters-open={filtersOpen}>
+      {photoSearch}
       <div className="filter-bar__controls">
         <div className="filter-bar__result" aria-live="polite">
           {resultsUnavailable ? <span>Treffer nicht geladen</span> : resultCount === null ? <span>Treffer werden ermittelt …</span> :
