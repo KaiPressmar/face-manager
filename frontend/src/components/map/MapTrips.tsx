@@ -71,7 +71,7 @@ export default function MapTrips({ journey, home, onClearHome, selection, canSav
     return () => { mounted = false; };
   }, [open, places.length]);
   return <details className="gps-map-discovery gps-map-trips" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary ref={summary}>{selection
+    <summary ref={summary} data-help-anchor="map-trips">{selection
       ? compact ? <strong>Reiseoptionen</strong>
         : <><strong>{selection.title || tripTitle(selection.trip, places)}</strong><span>{currentPeriod}</span></>
       : <strong>Reisen entdecken</strong>}</summary>
@@ -92,7 +92,7 @@ export default function MapTrips({ journey, home, onClearHome, selection, canSav
             onChange={(event) => onChange({ ...selection, includeDeparture: event.target.checked })} />Rückreise einbeziehen</label>}
         </div>
         <div className="gps-map-discovery__actions">
-          <button type="button" disabled={!canSave} onClick={(event) => onSave(event.currentTarget)}>Reisealbum erstellen</button>
+          <button type="button" data-help-anchor="map-save-trip" disabled={!canSave} onClick={(event) => onSave(event.currentTarget)}>Reisealbum erstellen</button>
           <button type="button" onClick={() => {
             onChange(undefined);
             summary.current?.focus();

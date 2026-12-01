@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, memo, useCallback, useEffect, useRef, useState } from "react";
 import Layout from "./components/layout/Layout";
 import type { TopbarAction } from "./components/layout/Topbar";
-import type { HelpDestination, HelpTopic } from "./components/shared/HelpTour";
+import type { HelpDestination, HelpTopic } from "./components/shared/helpTopics";
 import PeopleWorkspace from "./components/people/PeoplePage";
 import ReviewWorkspace from "./components/clusters/ClusterPage";
 import PersonDirectory from "./components/clusters/PersonDirectory";
@@ -162,7 +162,7 @@ const App: React.FC = () => {
   const [initialNotesChecked, setInitialNotesChecked] = useState(false);
   const { values: { help_introduction_seen: introSeen }, loading: preferencesLoading,
     failure: preferenceFailure, setPreference, retry: retryPreferences } = useUiPreferences();
-  const [helpTopic, setHelpTopic] = useState<HelpTopic | null>(null);
+  const [helpView, setHelpView] = useState<"menu" | "introduction" | null>(null);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [topbarAction, setTopbarAction] = useState<TopbarAction>();
   const helpSequence = useRef(0);
@@ -170,10 +170,10 @@ const App: React.FC = () => {
   const dismissIntroduction = () => {
     if (!introSeen) setPreference("help_introduction_seen", true);
   };
-  const showHelp = (topic: HelpTopic) => { dismissIntroduction(); setHelpTopic(topic); };
+  const showHelp = (view: "menu" | "introduction") => { dismissIntroduction(); setHelpView(view); };
   const queuedDialog = showReleaseNotes || showChangelog || showUpdate;
   const closeHelp = () => {
-    setHelpTopic(null);
+    setHelpView(null);
     if (!queuedDialog) focusHelpButton();
   };
 
@@ -359,15 +359,15 @@ const App: React.FC = () => {
   const handleLeaveSharedReview = useCallback(() => navigate({ page: "review" }), [navigate]);
 
   const openHelpDestination = (destination: HelpDestination) => {
-    setHelpTopic(null);
+    setHelpView(null);
     if (destination === "import" || destination === "activities") {
       if (destination === "import") setImportDialogOpen(true);
       setTopbarAction({ destination, sequence: ++helpSequence.current });
       return;
     }
-    navigate(destination === "review" ? { page: "review", reviewView: "open" }
-      : destination === "settings" ? { page: "settings", settingsSection: "daten" }
-        : { page: destination });
+    if (destination === "map") navigation.resume("map");
+    else navigate(destination === "review" ? { page: "review", reviewView: "open" }
+      : { page: "settings", settingsSection: "daten" });
     if (queuedDialog) return;
     window.requestAnimationFrame(() => {
       const content = document.querySelector<HTMLElement>(".page-pane--active .page-content");
@@ -464,14 +464,14 @@ const App: React.FC = () => {
         sharedLibraryReadError={sharedLibrary.readError}
         onChangePage={navigation.resume}
         onShowReleaseNotes={openFullChangelog}
-        onShowHelp={() => showHelp(helpTopicForPage[page])}
+        onShowHelp={() => showHelp("menu")}
         onImportStateChange={setImportDialogOpen}
         topbarAction={topbarAction}
         onShowUpdate={
           availableUpdate ? () => setShowUpdate(true) : undefined
         }
         preferenceNotice={<>
-          {navigation.ready && unseenReleases.length > 0 && !showReleaseNotes && !helpTopic && !importDialogOpen && !showChangelog && !showUpdate && (
+          {navigation.ready && unseenReleases.length > 0 && !showReleaseNotes && !helpView && !importDialogOpen && !showChangelog && !showUpdate && (
             <aside className="release-notice" aria-label="Neue Version">
               <span role="status">Face Manager wurde aktualisiert.</span>
               <button type="button" className="secondary-button" onClick={() => setShowReleaseNotes(true)}>Was ist neu?</button>
@@ -495,14 +495,14 @@ const App: React.FC = () => {
             const active = target === page;
             return (
               <PagePane key={target} page={target} active={active}>
-                {target === "people" && initialNotesChecked && !preferencesLoading && !introSeen && !queuedDialog && !helpTopic && !importDialogOpen && (
+                {active && target === "people" && initialNotesChecked && !preferencesLoading && !introSeen && !queuedDialog && !helpView && !importDialogOpen && (
                   <aside className="help-invitation" aria-labelledby="help-invitation-title">
                     <div>
                       <strong id="help-invitation-title">Möchtest du Face Manager kennenlernen?</strong>
-                      <p>Wir zeigen dir die ersten Schritte. Du findest die Einführung auch jederzeit unter „Hilfe“.</p>
+                      <p>Die Rundtour zeigt dir die wichtigsten Bereiche direkt in der Anwendung. Du findest sie jederzeit unter „Hilfe“.</p>
                     </div>
                     <div className="help-invitation__actions">
-                      <button type="button" onClick={() => showHelp("photos")}>Einführung starten</button>
+                      <button type="button" aria-haspopup="dialog" onClick={() => showHelp("introduction")}>Einführung starten</button>
                       <button type="button" onClick={() => { dismissIntroduction(); focusHelpButton(); }}>Später</button>
                     </div>
                   </aside>
@@ -513,10 +513,11 @@ const App: React.FC = () => {
           },
         )}
       </Layout>
-      {helpTopic && <Suspense fallback={null}>
-        <HelpTour initialTopic={helpTopic} onClose={closeHelp} onOpenPage={openHelpDestination} />
+      {helpView && <Suspense fallback={null}>
+        <HelpTour currentTopic={helpTopicForPage[page]} startIntroduction={helpView === "introduction"}
+          onClose={closeHelp} onOpenPage={openHelpDestination} onShowWorkspace={navigation.resume} />
       </Suspense>}
-      {!helpTopic && !importDialogOpen && showReleaseNotes && unseenReleases.length > 0 && (
+      {!helpView && !importDialogOpen && showReleaseNotes && unseenReleases.length > 0 && (
         <WhatsNewModal
           releases={unseenReleases}
           variant="whats-new"
@@ -528,7 +529,7 @@ const App: React.FC = () => {
           }}
         />
       )}
-      {!helpTopic && !importDialogOpen && showChangelog && (
+      {!helpView && !importDialogOpen && showChangelog && (
         <WhatsNewModal
           releases={changelog.status === "loaded" ? changelog.releases : []}
           variant="history"
@@ -544,7 +545,7 @@ const App: React.FC = () => {
           }}
         />
       )}
-      {!helpTopic && !importDialogOpen && showUpdate && availableUpdate && !showReleaseNotes && !showChangelog && (
+      {!helpView && !importDialogOpen && showUpdate && availableUpdate && !showReleaseNotes && !showChangelog && (
         <UpdateAvailableModal
           key={availableUpdate.latest_version}
           update={availableUpdate}

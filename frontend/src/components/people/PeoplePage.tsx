@@ -120,7 +120,7 @@ function PhotoDateFilter({ from, to, onApply }: {
   const errorId = useId();
   return (
     <details ref={details} className="filter-bar__view library-date-filter">
-      <summary className="filter-bar__control">Zeitraum</summary>
+      <summary className="filter-bar__control" data-help-anchor="photo-dates">Zeitraum</summary>
       <form key={`${from ?? ""}/${to ?? ""}`} className="library-date-filter__form" onChange={() => setRangeError(false)} onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
@@ -904,7 +904,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
   const pageHeader = (
     <header ref={pageHeaderRef} className="people-page-heading people-page-heading--with-actions">
       <h1>Bilder</h1>
-      <button type="button" className="secondary-button"
+      <button type="button" className="secondary-button" data-help-anchor="folders"
         onClick={() => setShowImportSources(true)}>Ordner verwalten</button>
     </header>
   );
