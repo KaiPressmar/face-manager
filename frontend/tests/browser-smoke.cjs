@@ -1217,8 +1217,17 @@ async function liveWorkflowFlow(browser, errors) {
       clusters: reviewClusters, review_groups: [], first_cluster: null,
     } }));
     await page.route('**/api/clusters', (route) => route.fulfill({ json: reviewClusters }));
+    // Earlier flows can change the real fixture's groups. Keep detail data
+    // for the overview consistent with the mocked list when it opens.
+    await page.route(/\/api\/clusters\/(1|3)\/faces$/, (route) => {
+      const clusterId = Number(new URL(route.request().url()).pathname.split('/')[3]);
+      const summary = reviewClusters.find(({ cluster_id }) => cluster_id === clusterId);
+      return route.fulfill({ json: { ...summary, faces: [] } });
+    });
     await page.goto(`${webBase}/#/gesichter-pruefen/gruppe/987654321`);
-    await page.getByRole('alert').filter({ hasText: 'Diese Gesichtsgruppe ist nicht mehr verfügbar' }).waitFor();
+    await page.getByRole('alert').filter({
+      hasText: 'Diese Gesichtsgruppe ist nicht mehr verfügbar. Die Übersicht ist geöffnet.',
+    }).waitFor();
     await page.waitForURL('**/#/gesichter-pruefen');
     const groupRequest = page.waitForRequest('**/api/face-review-groups/unknown_person/faces');
     await page.getByRole('button', { name: /^Aussortiert / }).click();
