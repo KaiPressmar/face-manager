@@ -9,6 +9,8 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Öffne unter „Aktivitäten“ die Fotos eines Imports und prüfe gezielt die Gesichter, die dabei hinzugekommen sind.
+
 ### Verbessert
 
 - Face Manager läuft auf PCs und Laptops mit Windows oder Ubuntu.

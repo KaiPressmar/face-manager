@@ -413,6 +413,9 @@ export interface ImportJob {
   unreadable_images?: number;
   added_images?: number | null;
   known_images?: number | null;
+  photos_available?: number;
+  review_ready?: boolean;
+  review_face_count?: number;
   has_earlier_run?: boolean;
   earlier_runs_added_images?: number;
   earlier_runs_processed_faces?: number;
@@ -873,12 +876,13 @@ export async function fetchImages({
   params.set("limit", String(limit));
   params.set("offset", String(offset));
   params.set("all_photos", "true");
+  if (selection?.import_job_id) params.set("import_job_id", selection.import_job_id);
   let res: Response;
   if (selection?.image_ids !== undefined) {
     res = await apiFetch(`${API_BASE}/images/search?${params}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ selection }),
+      body: JSON.stringify({ selection: { ...selection, import_job_id: undefined } }),
       signal,
     });
   } else {

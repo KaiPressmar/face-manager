@@ -133,3 +133,28 @@
     min-height: 44px;
   }
 }
+
+.activity-task__results {
+  display: grid;
+  gap: 4px;
+  padding: 6px 8px;
+  border-block: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.activity-task__results > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+
+.activity-task__results a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  color: var(--accent-text);
+  font-weight: 650;
+  text-underline-offset: 3px;
+}

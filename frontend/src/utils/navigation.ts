@@ -25,6 +25,7 @@ export interface NavigationEntry {
   assignmentCaseId?: string;
   proposal?: ReviewProposal;
   reviewView?: ReviewView;
+  importJobId?: string;
   settingsSection?: SettingsSection;
   geoSelection?: GeoPhotoSelection;
   geoSelectionEpoch?: number;
@@ -125,7 +126,12 @@ export function navigationHash(entry: NavigationEntry): string {
     const group = `${base}/kategorie/${entry.groupKey}`;
     return entry.archiveClusterId === undefined ? group : `${group}/gruppe/${entry.archiveClusterId}`;
   }
+  if (entry.page === "review" && entry.reviewView === "open" && entry.importJobId) {
+    const importRoute = `${base}/ohne-namen/import/${entry.importJobId}`;
+    return entry.clusterId === undefined ? importRoute : `${importRoute}/${entry.clusterId}`;
+  }
   if (entry.page === "review" && entry.clusterId !== undefined) return `${base}/gruppe/${entry.clusterId}`;
+  if (entry.page === "people" && entry.importJobId) return `${base}/import/${entry.importJobId}`;
   if (entry.page === "review" && entry.reviewView) return `${base}/${REVIEW_SEGMENTS[entry.reviewView]}`;
   if (entry.page === "settings" && entry.settingsSection !== undefined) {
     return `${base}/${entry.settingsSection}`;
@@ -155,6 +161,16 @@ export function parseNavigationHash(hash: string, state?: NavigationEntry | null
   const segments = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   if (!Object.prototype.hasOwnProperty.call(PAGES_BY_SEGMENT, segments[0])) return { page: "people" };
   const page = PAGES_BY_SEGMENT[segments[0]];
+
+  if (page === "people" && segments[1] === "import" && /^[a-f0-9]{32}$/.test(segments[2] ?? "")) {
+    const importJobId = segments[2];
+    return { page, importJobId, ...(state?.page === page && state.importJobId === importJobId && state.geoSelection
+      ? { geoSelection: state.geoSelection, geoSelectionEpoch: state.geoSelectionEpoch } : {}) };
+  }
+  if (page === "review" && segments[1] === "ohne-namen" && segments[2] === "import" && /^[a-f0-9]{32}$/.test(segments[3] ?? "")) {
+    const clusterId = positiveId(segments[4]);
+    return { page, reviewView: "open", importJobId: segments[3], ...(clusterId === undefined ? {} : { clusterId }) };
+  }
 
   // Exact selections can include thousands of photo IDs. Keep the selection
   // in browser history state so neither the URL nor a copied link contains it.

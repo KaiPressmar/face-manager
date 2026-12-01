@@ -18,7 +18,7 @@ from statistics import median
 from typing import Callable, ContextManager, Optional, Protocol
 
 from ..models.face_model import get_compute_mode
-from ..db.schema import get_conn
+from ..db.schema import create_import_review_tables, get_conn
 from ..error_logging import configure_error_logging
 from .pipeline import (
     IMPORT_ISSUE_MESSAGES,
@@ -34,6 +34,7 @@ configure_error_logging()
 logger = logging.getLogger("face_manager.import_queue")
 MAX_IMPORT_ISSUES = 40
 WAITING_FOR_SOURCE = "waiting_for_source"
+IMPORT_TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
 
 
 def _issue_entries(value, *, limit: int | None = MAX_IMPORT_ISSUES) -> list[dict[str, str]]:
@@ -435,6 +436,18 @@ class ImportJobRepository:
         finally:
             connection.close()
 
+    def begin_review(self, job_id: str) -> None:
+        """Create a review checkpoint before processing the first photo."""
+        connection = self._connection_factory()
+        try:
+            connection.execute(
+                "INSERT INTO import_review_run(job_id) VALUES (?) ON CONFLICT(job_id) DO NOTHING",
+                (job_id,),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
     def update(self, job: ImportJob) -> None:
         """Persist mutable job state without changing FIFO order.
 
@@ -486,6 +499,7 @@ class ImportJobRepository:
                     job.id,
                 ),
             )
+            self._finish_review(connection, job)
             connection.commit()
         finally:
             connection.close()
@@ -634,6 +648,7 @@ class ImportJobRepository:
                     connection.execute(
                         f"ALTER TABLE import_job ADD COLUMN {column} {definition}"
                     )
+            create_import_review_tables(connection)
             connection.commit()
         finally:
             connection.close()
@@ -705,6 +720,14 @@ class ImportJobRepository:
                 queue_order,
             ),
         )
+        ImportJobRepository._finish_review(connection, job)
+
+    @staticmethod
+    def _finish_review(connection, job: ImportJob) -> None:
+        if job.status in IMPORT_TERMINAL_STATUSES:
+            # Every committed photo already has its detected faces grouped.
+            # Publish the checkpoint only after this run stops changing them.
+            connection.execute("UPDATE import_review_run SET ready = 1 WHERE job_id = ?", (job.id,))
 
     @staticmethod
     def _serialize_issues(job: ImportJob) -> str:
@@ -779,7 +802,7 @@ class ImportQueue:
         history_limit: Maximum number of terminal jobs retained.
     """
 
-    TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
+    TERMINAL_STATUSES = IMPORT_TERMINAL_STATUSES
     SOURCE_PROBE_INITIAL_DELAY = 5.0
     SOURCE_PROBE_MAX_DELAY = 120.0
     SOURCE_PROBE_LIMIT = 2
@@ -1743,10 +1766,13 @@ class ImportQueue:
         job = self._jobs[job_id]
         try:
             args = (job.folder_path, self._progress_callback(job_id), cancel_event)
+            options = {}
             if job.retry_paths:
-                self._processor.process(*args, retry_paths=job.retry_paths)
-            else:
-                self._processor.process(*args)
+                options["retry_paths"] = job.retry_paths
+            if isinstance(self._processor, ImportProcessor):
+                self._repository.begin_review(job_id)
+                options["import_job_id"] = job_id
+            self._processor.process(*args, **options)
         except ImportCancelled:
             return "cancelled", None
         except ImportSourceUnavailable as exc:

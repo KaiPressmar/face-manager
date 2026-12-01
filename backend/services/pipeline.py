@@ -471,6 +471,7 @@ class ImportProcessor:
         cancel_event: threading.Event,
         *,
         retry_paths: list[dict[str, str]] | None = None,
+        import_job_id: str | None = None,
     ) -> None:
         """Import all supported images below a folder.
 
@@ -676,6 +677,7 @@ class ImportProcessor:
                             pending_source=hashed,
                             on_index_ready=report_index_ready,
                             shared_faces=shared_faces,
+                            import_job_id=import_job_id,
                         )
                     content_groups.setdefault(hashed.content_hash, set()).add(hashed.normalized_path)
                     successful_images += 1
@@ -966,6 +968,7 @@ class ImportProcessor:
         pending_source: HashedImage | None = None,
         on_index_ready: Callable[[], None] | None = None,
         shared_faces: list[dict] | None = None,
+        import_job_id: str | None = None,
     ) -> bool:
         """Persist inference results. Return false when a parallel import already processed the photo."""
         if shared_faces is None:
@@ -986,7 +989,8 @@ class ImportProcessor:
             if on_index_ready is not None:
                 on_index_ready()
             committed = self._commit_faces(
-                cursor, connection, image_id, faces, clusterer, distance_threshold, pending_source
+                cursor, connection, image_id, faces, clusterer, distance_threshold, pending_source,
+                import_job_id=import_job_id,
             )
 
         invalidate_image_query_cache()
@@ -1025,6 +1029,8 @@ class ImportProcessor:
         clusterer: FaceClustering,
         distance_threshold: float,
         pending_source: HashedImage | None,
+        *,
+        import_job_id: str | None = None,
     ) -> tuple[int, list[int], list[tuple[int, tuple[int, int, int, int]]]] | None:
         """Persist prepared faces, or only attach the path for a raced duplicate."""
         index_dirty = False
@@ -1127,6 +1133,11 @@ class ImportProcessor:
             cursor.execute(
                 "UPDATE image SET processed_at = CURRENT_TIMESTAMP WHERE id = ?", (image_id,)
             )
+            if import_job_id is not None:
+                cursor.execute(
+                    "INSERT INTO import_photo(image_id, job_id) VALUES (?, ?) ON CONFLICT(image_id) DO NOTHING",
+                    (image_id, import_job_id),
+                )
             if pending_source is not None:
                 pending_source.verify_current()
             connection.commit()

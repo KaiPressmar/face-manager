@@ -38,6 +38,7 @@ interface ImageGridProps {
   gridSize: ImageGridSize;
   onNavigateToCluster: NavigateToFaceGroup;
   onOpenPhotoMap?: (id: number) => void;
+  onGalleryOpenChange: (open: boolean) => void;
   onLoadMore: () => void;
   onImageGeometryNeeded: (image: FaceImage) => void;
   hasActiveFilters: boolean;
@@ -263,6 +264,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   gridSize,
   onNavigateToCluster,
   onOpenPhotoMap,
+  onGalleryOpenChange,
   onLoadMore,
   onImageGeometryNeeded,
   hasActiveFilters,
@@ -281,6 +283,11 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   const [closingGalleryOpener, setClosingGalleryOpener] = useState<number | null>(null);
   const [focusedPhotoId, setFocusedPhotoId] = useState<number | null>(null);
   const galleryIndex = galleryImageId === null ? -1 : images.findIndex((image) => image.id === galleryImageId);
+  const galleryOpen = active && galleryIndex >= 0 && !interactionsDisabled;
+  useEffect(() => {
+    onGalleryOpenChange(galleryOpen);
+    return () => onGalleryOpenChange(false);
+  }, [galleryOpen, onGalleryOpenChange]);
   const currentImagesRef = useRef(images);
   const [fileActionMessage, setFileActionMessage] = useState<string | null>(null);
   const fileActionTimerRef = useRef<number | null>(null);
@@ -335,7 +342,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     currentImagesRef.current = images;
     onLoadMoreRef.current = onLoadMore;
     if (photoMapOrigin.current === galleryImageId) {
-      if (!active || isUpdating) return;
+      if (!active || isUpdating || interactionsDisabled) return;
       photoMapOrigin.current = undefined;
     }
     if (galleryImageId !== null && (galleryIndex < 0 || interactionsDisabled)) setGalleryImageId(null);
@@ -579,7 +586,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
         </button>
       </div>}
 
-      {active && galleryIndex >= 0 && !interactionsDisabled && (
+      {galleryOpen && (
         <FullscreenImageGallery
           images={images}
           activeIndex={galleryIndex}

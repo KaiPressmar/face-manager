@@ -1,0 +1,155 @@
+const assert = require('node:assert/strict');
+
+module.exports = async function importReviewFlow(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1920, 1080, errors);
+  const jobId = 'c0ffee1234567890c0ffee1234567890';
+  const reviewHash = '#/gesichter-pruefen/ohne-namen/import/' + jobId;
+  const newFaceIds = [101, 102, 103];
+  const oldFaceIds = Array.from({ length: 12 }, (_, index) => 104 + index);
+  let ready = false;
+  let assigned = false;
+  let requestedImportPhotos = false;
+  let showImportedGroup;
+  const groupPublished = new Promise((resolve) => { showImportedGroup = resolve; });
+  const writes = [];
+  const snapshot = () => ({
+    jobs: [{
+      id: jobId, folder_path: '/fotos/Urlaubsfotos mit einem besonders langen Ordnernamen',
+      status: 'running', created_at: '2025-06-12T10:00:00Z', stage: 'finalizing',
+      total_images: 3, processed_images: 3, added_images: 3, total_faces: 3, processed_faces: 3,
+      photos_available: 3, review_ready: ready, review_face_count: ready && !assigned ? 3 : 0,
+    }],
+    active_job_id: jobId, running_count: 1, queued_count: 0,
+  });
+  const unrelated = { cluster_id: 78, cluster_label: 'Ältere offene Gruppe', person_name: null, face_count: 1 };
+  const group = () => ({ cluster_id: 77, cluster_label: 'Gemischte Gruppe', person_name: null,
+    face_count: assigned ? 12 : 15 });
+  const makeFace = (id, clusterId) => ({
+    id, image_id: 1, cluster_id: clusterId, review_status: 'active', person_name: null,
+    bbox_x: 5, bbox_y: 5, bbox_w: 25, bbox_h: 25,
+  });
+
+  try {
+    await page.addInitScript(() => {
+      window.EventSource = class TestImportEvents extends EventTarget {
+        constructor() { super(); window.testImportEvents = this; }
+        close() {}
+      };
+    });
+    await page.route('**/api/imports', (route) => route.fulfill({ json: snapshot() }));
+    await page.route(`**/api/imports/${jobId}/review`, (route) => route.fulfill({ json: {
+      review_ready: ready, face_ids: ready && !assigned ? newFaceIds : [],
+      group_counts: ready && !assigned ? { 77: 3 } : {},
+    } }));
+    await page.route(/\/api\/images\?/, async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get('import_job_id') !== jobId) return route.continue();
+      requestedImportPhotos = true;
+      url.searchParams.delete('import_job_id');
+      url.searchParams.set('limit', '3');
+      const response = await route.fetch({ url: url.href });
+      const json = await response.json();
+      return route.fulfill({ json: { ...json, total: 3, has_more: false } });
+    });
+    await page.route('**/api/clusters-overview', (route) => route.fulfill({ json: {
+      clusters: [unrelated], review_groups: [], first_cluster: null,
+    } }));
+    await page.route('**/api/clusters', async (route) => {
+      await groupPublished;
+      return route.fulfill({ json: [group(), unrelated] });
+    });
+    await page.route('**/api/face-review-groups', (route) => route.fulfill({ json: [] }));
+    await page.route('**/api/clusters/77/faces', (route) => route.fulfill({ json: {
+      ...group(), assignment_library_id: 'import-review-fixture',
+      faces: (assigned ? oldFaceIds : [...newFaceIds, ...oldFaceIds]).map((id) => makeFace(id, 77)),
+    } }));
+    await page.route('**/api/clusters/78/faces', (route) => route.fulfill({ json: {
+      ...unrelated, assignment_library_id: 'import-review-fixture', faces: [makeFace(201, 78)],
+    } }));
+    await page.route('**/api/persons', (route) => route.fulfill({ json: [{ id: 1, name: 'Anna Beispiel' }] }));
+    await page.route('**/api/faces/batch', (route) => {
+      writes.push(route.request().postDataJSON());
+      assigned = true;
+      return route.fulfill({ json: { status: 'ok', updated_count: 3 } });
+    });
+    await page.route(/\/api\/faces\/\d+\/crop\?/, (route) => route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>',
+    }));
+
+    await page.goto(`${webBase}/#/bilder`);
+    const activities = page.getByRole('button', { name: /^Aktivitäten/ });
+    const panel = page.getByRole('region', { name: 'Aktivitäten', exact: true });
+    const publishImports = () => page.evaluate((data) => window.testImportEvents.dispatchEvent(
+      new MessageEvent('imports', { data: JSON.stringify(data) }),
+    ), snapshot());
+    await page.waitForFunction(() => window.testImportEvents);
+    await publishImports();
+    await activities.click();
+    await panel.getByText('Gesichter werden verarbeitet', { exact: true }).waitFor();
+    await page.setViewportSize({ width: 1100, height: 800 });
+    assert.ok(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
+      'Activity results overflow the narrowed window');
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    assert.equal(await panel.getByRole('link', { name: 'Neue Gesichter prüfen' }).count(), 0);
+    await panel.getByRole('link', { name: 'Fotos ansehen' }).click();
+    await page.waitForURL(`**/#/bilder/import/${jobId}`);
+    await page.getByText('3 Bilder', { exact: true }).waitFor();
+    assert.ok(requestedImportPhotos, 'The gallery did not request photos scoped to this import');
+
+    ready = true;
+    await publishImports();
+    await activities.click();
+    await panel.getByRole('link', { name: 'Neue Gesichter prüfen' }).click();
+    await page.waitForURL(`**/${reviewHash}`);
+
+    const sidebar = page.getByRole('complementary', { name: 'Gesichtsgruppen und Suche' });
+    const mixedGroup = sidebar.getByRole('button', { name: /Gemischte Gruppe 15 Gesichter · 3 neu/ });
+    const filter = page.getByRole('combobox', { name: 'Gesichtsgruppen filtern' });
+    await page.getByText('Gesichtsgruppen werden geladen …', { exact: true }).waitFor();
+    assert.equal(await page.getByText('Keine offenen Gesichter aus diesem Import.', { exact: true }).count(), 0);
+    showImportedGroup();
+    await mixedGroup.waitFor();
+    assert.equal(await filter.inputValue(), jobId);
+    assert.equal(await sidebar.getByRole('button', { name: /Ältere offene Gruppe/ }).count(), 0);
+    const assertReflow = async () => {
+      const widths = await page.locator('[data-workspace-page="review"] > .page-content').evaluate((element) => [
+        document.documentElement.scrollWidth - window.innerWidth, element.scrollWidth - element.clientWidth,
+      ]);
+      assert.ok(widths.every((extra) => extra <= 1), `Import review overflows by ${widths} pixels`);
+    };
+    await assertReflow();
+
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await mixedGroup.click();
+    await page.waitForURL(`**/${reviewHash}/77`);
+    await page.getByRole('button', { name: 'Zur Gruppenliste' }).click();
+    await mixedGroup.and(page.locator(':focus')).waitFor();
+    assert.equal(await filter.inputValue(), jobId);
+    await mixedGroup.click();
+    await assertReflow();
+
+    const groupCard = page.locator('.cluster-group-card');
+    const firstNew = groupCard.getByRole('checkbox', { name: 'Neues Gesicht 101 auswählen' });
+    await firstNew.waitFor();
+    assert.equal(await groupCard.getByText('Neu', { exact: true }).count(), 3);
+    await page.getByRole('button', { name: 'Nur neue auswählen (3 Gesichter)' }).click();
+    assert.equal(await groupCard.getByRole('checkbox', { checked: true }).count(), 3);
+    assert.equal(await groupCard.getByRole('checkbox', { name: 'Gesicht 104 auswählen' }).isChecked(), false);
+    await page.getByRole('combobox', { name: 'Person suchen oder neuen Namen eingeben' }).fill('Anna Beispiel');
+    const assign = page.getByRole('button', { name: '3 Gesichter „Anna Beispiel“ zuordnen' });
+    await assign.waitFor();
+    await assertReflow();
+    await assign.click();
+    await page.getByText('Keine offenen Gesichter aus diesem Import.', { exact: true }).waitFor();
+    assert.deepEqual(writes.map(({ face_ids, person_name }) => ({ face_ids, person_name })),
+      [{ face_ids: newFaceIds, person_name: 'Anna Beispiel' }]);
+    await filter.selectOption('');
+    await sidebar.getByRole('button', { name: /Gemischte Gruppe 12 Gesichter/ }).waitFor();
+    await sidebar.getByRole('button', { name: /Ältere offene Gruppe/ }).waitFor();
+    console.log('PASS import review: activity statuses, scoped photos, responsive review, preserved old faces and return to all');
+  } finally {
+    showImportedGroup();
+    await page.close();
+  }
+};

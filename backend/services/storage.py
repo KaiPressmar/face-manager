@@ -1578,7 +1578,7 @@ def normalize_face_status_filters(face_statuses):
 
 def _matching_images_cte(
     folders=None, persons=None, face_statuses=None, *, all_photos=False, selection=None,
-    person_id=None, include_locations=False,
+    person_id=None, include_locations=False, import_job_id=None,
 ):
     """Select one matching image ID, with preferred location details when requested."""
     folders = folders or []
@@ -1587,6 +1587,11 @@ def _matching_images_cte(
     conditions, params = _descendant_filter(folders)
     location_where = f"WHERE {' OR '.join(conditions)}" if conditions else ""
     selection_sql, selection_params = photo_selection_sql(selection) if selection is not None else ("1 = 1", [])
+    import_join = ""
+    import_params = []
+    if import_job_id is not None:
+        import_join = "JOIN import_photo ON import_photo.image_id = i.id AND import_photo.job_id = ?"
+        import_params = [import_job_id]
 
     face_clause = ""
     face_params = []
@@ -1675,6 +1680,7 @@ def _matching_images_cte(
     matching_images AS (
         SELECT i.id AS image_id{location_details}
         FROM image i
+        {import_join}
         JOIN location_matches ON location_matches.image_id = i.id
         {location_join}
         WHERE {selection_sql}
@@ -1683,7 +1689,7 @@ def _matching_images_cte(
         {status_clause}
     )
     """
-    return sql, [*profile_params, *params, *selection_params, *face_params, *person_params, *status_params]
+    return sql, [*profile_params, *params, *import_params, *selection_params, *face_params, *person_params, *status_params]
 
 
 def _image_order_by(prefix: str, sort_by: str, sort_direction: str):
@@ -1703,13 +1709,13 @@ def _image_order_by(prefix: str, sort_by: str, sort_direction: str):
     )
 
 
-def list_available_image_persons(folders=None):
+def list_available_image_persons(folders=None, *, import_job_id=None):
     """List person names available within the current folder selection."""
     folders = folders or []
     cache_key = ("available_persons", tuple(folders))
 
     def load_people():
-        cte, params = _matching_images_cte(folders=folders)
+        cte, params = _matching_images_cte(folders=folders, import_job_id=import_job_id)
         conn = get_conn()
         rows = conn.execute(
             f"""
@@ -1727,6 +1733,8 @@ def list_available_image_persons(folders=None):
         conn.close()
         return [row["person_name"] for row in rows]
 
+    if import_job_id is not None:
+        return load_people()
     return app_cache.get_or_set(
         cache_key,
         load_people,
@@ -1750,6 +1758,7 @@ def list_images_page(
     all_photos: bool = False,
     selection: GeoPhotoSelection | None = None,
     person_id: int | None = None,
+    import_job_id: str | None = None,
 ):
     """List one page of images with clustered faces and preferred locations."""
     folders = folders or []
@@ -1779,7 +1788,7 @@ def list_images_page(
     def load_page():
         filters = dict(
             folders=folders, persons=persons, face_statuses=face_statuses, all_photos=all_photos,
-            selection=selection, person_id=person_id,
+            selection=selection, person_id=person_id, import_job_id=import_job_id,
         )
         count_cte, count_params = _matching_images_cte(**filters)
         page_cte, page_params = _matching_images_cte(**filters, include_locations=True)
@@ -1841,7 +1850,7 @@ def list_images_page(
         return rows, total
 
     # Metadata backfill can change a geographic selection between requests.
-    if selection is not None:
+    if selection is not None or import_job_id is not None:
         return load_page()
     return app_cache.get_or_set(
         cache_key,
