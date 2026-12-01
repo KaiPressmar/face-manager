@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FaceImage, fetchImageDetail, fetchImages, fetchImportQueue, ImagePage, type ImportQueueState } from "../../utils/api";
 import { pathBasename } from "../../utils/pathDisplay";
 import type { GeoPhotoSelection } from "../../utils/geoPhotoSelection";
@@ -16,6 +16,9 @@ import { subscribeToTopic } from "../../utils/events";
 import type { NavigateToFaceGroup } from "./FaceOverlay";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { useUiPreferences } from "../../hooks/useUiPreferences";
+import "../visual-search/visual-search-entry.css";
+
+const VisualSearchDialog = lazy(() => import("../visual-search/VisualSearchDialog"));
 
 export type ImageGroupingMode = "date" | "folder";
 export type SortDirection = "desc" | "asc";
@@ -163,6 +166,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const [importPending, setImportPending] = useState(false);
   const [selectedFolders, setSelectedFolders] = useState<string[]>([]);
   const [showAlbumLibrary, setShowAlbumLibrary] = useState(false);
+  const [showVisualSearch, setShowVisualSearch] = useState(false);
   const [albumPickerIds, setAlbumPickerIds] = useState<readonly number[] | null>(null);
   const [selectedAlbumImages, setSelectedAlbumImages] = useState<ReadonlySet<number> | null>(null);
   const selectedAlbumImagesRef = useRef(selectedAlbumImages);
@@ -276,6 +280,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       setSelectedAlbumImages(null);
       setAlbumPickerIds(null);
       setShowAlbumLibrary(false);
+      setShowVisualSearch(false);
       setShowFolderFilter(false);
       setShowImport(false);
       setShowImportSources(false);
@@ -935,10 +940,15 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const pageHeader = (
     <header ref={pageHeaderRef} className="people-page-heading people-page-heading--with-actions">
       <h1>Bilder</h1>
-      <button type="button" className="secondary-button" data-help-anchor="folders"
-        onClick={() => setShowImportSources(true)}>Ordner verwalten</button>
+      <div className="visual-search-entry-actions">
+        {!libraryIsEmpty && <button type="button" className="secondary-button" data-help-anchor="visual-photo-search"
+          onClick={() => setShowVisualSearch(true)}>Mit Bild suchen</button>}
+        <button type="button" className="secondary-button" data-help-anchor="folders"
+          onClick={() => setShowImportSources(true)}>Ordner verwalten</button>
+      </div>
     </header>
   );
+  const visualSearchScope = activeAlbum ? { albumId: activeAlbum.id, label: `Album „${activeAlbum.name}“` } : undefined;
 
   const importDialog = showImport && (
     <FolderPickerModal onClose={(started) => {
@@ -1000,9 +1010,10 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         onClick={() => setDateRange()}>
         {dateRange} <b aria-hidden="true">×</b>
       </button>}
-      {geoSelection?.image_ids && <button type="button" data-remove-filter aria-label="Reisestopp entfernen"
-        onClick={() => onChangeGeoSelection({ ...geoSelection, image_ids: undefined })}>
-        Reisestopp <b aria-hidden="true">×</b>
+      {geoSelection?.image_ids && <button type="button" data-remove-filter
+        aria-label={geoSelection.visual_search ? "Filter für ähnliche Fotos entfernen" : "Reisestopp entfernen"}
+        onClick={() => onChangeGeoSelection({ ...geoSelection, image_ids: undefined, visual_search: undefined })}>
+        {geoSelection.visual_search ? "Ähnliche Fotos" : "Reisestopp"} <b aria-hidden="true">×</b>
       </button>}
       {selectedFolders.map((folder) => <button key={folder} type="button" data-remove-filter title={folder}
         aria-label={`Ordnerfilter entfernen: ${pathBasename(folder)}`}
@@ -1274,6 +1285,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         gridSize={imageGridSize}
         onNavigateToCluster={onNavigateToCluster}
         onOpenPhotoMap={onOpenPhotoMap}
+        visualSearchScope={visualSearchScope}
         onGalleryOpenChange={onGalleryOpenChange}
         onLoadMore={loadMoreImages}
         onImageGeometryNeeded={requestImageGeometry}
@@ -1317,6 +1329,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       {importDialog}
       {importSourcesDialog}
       {albumDialogs}
+      {active && showVisualSearch && <Suspense fallback={null}>
+        <VisualSearchDialog scope={visualSearchScope} onClose={() => setShowVisualSearch(false)} />
+      </Suspense>}
     </>
   );
 };

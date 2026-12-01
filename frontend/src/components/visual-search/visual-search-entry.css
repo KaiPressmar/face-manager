@@ -1,0 +1,27 @@
+.visual-search-entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 14px;
+  min-width: 0;
+}
+
+.app-shell--photos .people-page-heading .visual-search-entry-actions .secondary-button {
+  max-width: 100%;
+}
+
+@media (max-width: 480px) {
+  .app-shell--photos .people-page-heading .visual-search-entry-actions {
+    flex: 1 1 0;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .app-shell--photos .people-page-heading .visual-search-entry-actions .secondary-button {
+    min-width: 0;
+    padding-inline: 8px;
+    line-height: 1.2;
+    white-space: normal;
+  }
+}

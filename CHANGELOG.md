@@ -11,6 +11,7 @@ Requests, nicht in diese Versionshinweise.
 
 - Öffne unter „Aktivitäten“ die Fotos eines Imports und prüfe gezielt die Gesichter, die dabei hinzugekommen sind.
 - Suche in „Bilder“ nach Dateinamen oder Ordnerpfaden und kombiniere die Suche mit Filtern für Personen, Alben und Zeiträume.
+- Suche mit einem Beispielbild oder direkt aus der Galerie nach ähnlichen Fotos und vergleiche die Treffer mit deiner Vorlage. Face Manager bereitet deine Fotos dafür auf Wunsch im Hintergrund vor.
 
 ### Verbessert
 

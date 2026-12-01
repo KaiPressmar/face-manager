@@ -373,6 +373,7 @@ export default function PersonDirectory({
               )}
               {galleryIndex >= 0 && (
                 <FullscreenImageGallery images={photoItems} activeIndex={galleryIndex}
+                  visualSearchScope={{ personId: person.id, label: `Person „${person.name}“` }}
                   onNavigateToCluster={(...target) => {
                     setGallery(undefined);
                     onNavigateToCluster(...target);

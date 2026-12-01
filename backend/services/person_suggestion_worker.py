@@ -31,6 +31,7 @@ class PersonSuggestionWorker:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self.active = False
 
     def start(self) -> None:
         """Start polling and check for work left by a previous process."""
@@ -69,8 +70,12 @@ class PersonSuggestionWorker:
                     return
                 try:
                     if self._is_ready() and not self._stop.is_set():
-                        if self._refresh():
-                            publish_pending = True
+                        self.active = True
+                        try:
+                            if self._refresh():
+                                publish_pending = True
+                        finally:
+                            self.active = False
                         if publish_pending and not self._stop.is_set():
                             self._on_publish()
                             publish_pending = False
