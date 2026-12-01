@@ -11,6 +11,7 @@
   border-radius: var(--radius-lg);
 }
 .help-invitation p { margin: 4px 0 0; line-height: 1.5; color: var(--text-muted); }
+.help-trip-invitation { margin: 8px clamp(14px, 2vw, 24px) 0; }
 .help-invitation__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .help-invitation button {
   min-height: 44px;

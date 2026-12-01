@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, memo, useCallback, useEffect, useRef, useState } from "react";
 import Layout from "./components/layout/Layout";
 import type { TopbarAction } from "./components/layout/Topbar";
-import type { HelpDestination, HelpTopic } from "./components/shared/helpTopics";
+import type { HelpAdvance, HelpDestination, HelpMapAction, HelpTopic } from "./components/shared/helpTopics";
 import PeopleWorkspace from "./components/people/PeoplePage";
 import ReviewWorkspace from "./components/clusters/ClusterPage";
 import PersonDirectory from "./components/clusters/PersonDirectory";
@@ -163,6 +163,10 @@ const App: React.FC = () => {
   const { values: { help_introduction_seen: introSeen }, loading: preferencesLoading,
     failure: preferenceFailure, setPreference, retry: retryPreferences } = useUiPreferences();
   const [helpView, setHelpView] = useState<"menu" | "introduction" | null>(null);
+  const [emptyPhotoLibrary, setEmptyPhotoLibrary] = useState(false);
+  const [helpMapAction, setHelpMapAction] = useState<HelpMapAction>();
+  const [choosingHelpTrip, setChoosingHelpTrip] = useState(false);
+  const helpTripContinuation = useRef<(() => void) | null>(null);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [topbarAction, setTopbarAction] = useState<TopbarAction>();
   const helpSequence = useRef(0);
@@ -172,10 +176,29 @@ const App: React.FC = () => {
   };
   const showHelp = (view: "menu" | "introduction") => { dismissIntroduction(); setHelpView(view); };
   const queuedDialog = showReleaseNotes || showChangelog || showUpdate;
+  const cancelHelpTripChoice = useCallback(() => {
+    helpTripContinuation.current = null;
+    setChoosingHelpTrip(false);
+    setHelpMapAction(undefined);
+  }, []);
+  const finishHelpTripChoice = useCallback(() => {
+    const next = helpTripContinuation.current;
+    if (!next) return;
+    helpTripContinuation.current = null;
+    setChoosingHelpTrip(false);
+    next();
+  }, []);
   const closeHelp = () => {
+    cancelHelpTripChoice();
     setHelpView(null);
     if (!queuedDialog) focusHelpButton();
   };
+  useEffect(() => {
+    if (choosingHelpTrip && page !== "map") {
+      cancelHelpTripChoice();
+      setHelpView(null);
+    }
+  }, [cancelHelpTripChoice, choosingHelpTrip, page]);
 
   // Pages are mounted lazily on first visit and then kept alive, so returning
   // to a page is instant and preserves its scroll position and state instead
@@ -359,6 +382,7 @@ const App: React.FC = () => {
   const handleLeaveSharedReview = useCallback(() => navigate({ page: "review" }), [navigate]);
 
   const openHelpDestination = (destination: HelpDestination) => {
+    cancelHelpTripChoice();
     setHelpView(null);
     if (destination === "import" || destination === "activities") {
       if (destination === "import") setImportDialogOpen(true);
@@ -366,8 +390,7 @@ const App: React.FC = () => {
       return;
     }
     if (destination === "map") navigation.resume("map");
-    else navigate(destination === "review" ? { page: "review", reviewView: "open" }
-      : { page: "settings", settingsSection: "daten" });
+    else navigate({ page: "review", reviewView: "open" });
     if (queuedDialog) return;
     window.requestAnimationFrame(() => {
       const content = document.querySelector<HTMLElement>(".page-pane--active .page-content");
@@ -376,12 +399,29 @@ const App: React.FC = () => {
     });
   };
 
+  const advanceHelp = (destination: HelpAdvance, next: () => void) => {
+    if (destination === "journey" || destination === "choose-trip") {
+      setHelpMapAction({ type: destination, sequence: ++helpSequence.current });
+      if (destination === "choose-trip") {
+        helpTripContinuation.current = next;
+        setChoosingHelpTrip(true);
+        return;
+      }
+    } else if (destination === "maintenance") {
+      handleNavigateSettingsSection("daten");
+    } else {
+      handleNavigateReview({ reviewView: destination === "suggestions" ? "suggestions" : "open" });
+    }
+    next();
+  };
+
   const renderPage = (target: AppPage, active: boolean): React.ReactNode => {
     switch (target) {
       case "people":
         return (
           <PeoplePage
             active={active}
+            onLibraryEmptyChange={setEmptyPhotoLibrary}
             onNavigateToCluster={handleNavigateToCluster}
             onOpenPeople={handleOpenPeople}
             geoSelection={geoSelection}
@@ -394,6 +434,7 @@ const App: React.FC = () => {
         return (
           <Suspense fallback={<p role="status">Weltkarte wird geladen …</p>}>
             <MapPage active={active} openAlbumId={mapAlbumId} openAlbumDraft={openAlbumDraft} onAlbumChange={handleMapAlbumChange}
+              helpAction={helpMapAction} choosingHelpTrip={choosingHelpTrip} onHelpTripSelected={finishHelpTripChoice}
               openPhotoId={mapPhotoId} onReturnToPhoto={returnFromPhotoMap}
               returnToPhotoLabel={photoMapOrigin?.id === mapPhotoId ? "Zurück zum Foto" : "Zu den Bildern"}
               onNavigateToCluster={handleNavigateToCluster} onOpenImages={handleOpenImages} />
@@ -464,13 +505,24 @@ const App: React.FC = () => {
         sharedLibraryReadError={sharedLibrary.readError}
         onChangePage={navigation.resume}
         onShowReleaseNotes={openFullChangelog}
-        onShowHelp={() => showHelp("menu")}
+        onShowHelp={choosingHelpTrip ? cancelHelpTripChoice : () => showHelp("menu")}
         onImportStateChange={setImportDialogOpen}
         topbarAction={topbarAction}
         onShowUpdate={
           availableUpdate ? () => setShowUpdate(true) : undefined
         }
         preferenceNotice={<>
+          {choosingHelpTrip && page === "map" && <aside className="help-invitation help-trip-invitation"
+            role="region" aria-labelledby="help-trip-selection-title">
+            <div>
+              <strong id="help-trip-selection-title">Reise als Album sammeln</strong>
+              <p>Wähle unter „Reisen entdecken“ eine Reise. Die Hilfe zeigt dir danach, wo du sie als Album speichern kannst.</p>
+            </div>
+            <div className="help-invitation__actions">
+              <button type="button" onClick={cancelHelpTripChoice}>Zurück zur Tour</button>
+              <button type="button" onClick={closeHelp}>Tour beenden</button>
+            </div>
+          </aside>}
           {navigation.ready && unseenReleases.length > 0 && !showReleaseNotes && !helpView && !importDialogOpen && !showChangelog && !showUpdate && (
             <aside className="release-notice" aria-label="Neue Version">
               <span role="status">Face Manager wurde aktualisiert.</span>
@@ -515,7 +567,9 @@ const App: React.FC = () => {
       </Layout>
       {helpView && <Suspense fallback={null}>
         <HelpTour currentTopic={helpTopicForPage[page]} startIntroduction={helpView === "introduction"}
-          onClose={closeHelp} onOpenPage={openHelpDestination} onShowWorkspace={navigation.resume} />
+          choosingTrip={choosingHelpTrip} emptyPhotoLibrary={page === "people" && emptyPhotoLibrary}
+          onClose={closeHelp} onOpenPage={openHelpDestination} onAdvance={advanceHelp}
+          onReturnToTopics={cancelHelpTripChoice} onShowWorkspace={navigation.resume} />
       </Suspense>}
       {!helpView && !importDialogOpen && showReleaseNotes && unseenReleases.length > 0 && (
         <WhatsNewModal

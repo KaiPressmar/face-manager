@@ -102,6 +102,7 @@ async function findMissingSelectedPhotos(
 
 interface PeoplePageProps {
   active: boolean;
+  onLibraryEmptyChange?: (empty: boolean) => void;
   onNavigateToCluster: NavigateToFaceGroup;
   onOpenPeople: () => void;
   geoSelection?: GeoPhotoSelection;
@@ -143,7 +144,8 @@ function PhotoDateFilter({ from, to, onApply }: {
   );
 }
 
-const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, onOpenPeople, geoSelection, onChangeGeoSelection, onOpenAlbumMap, onOpenPhotoMap }) => {
+const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, onNavigateToCluster, onOpenPeople,
+  geoSelection, onChangeGeoSelection, onOpenAlbumMap, onOpenPhotoMap }) => {
   const [images, setImages] = useState<FaceImage[]>([]);
   const [availablePersons, setAvailablePersons] = useState<string[]>([]);
   const [selectedPersons, setSelectedPersons] = useState<string[]>([]);
@@ -871,6 +873,10 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
     !loadError &&
     !albumId &&
     knownLibraryTotal === 0;
+
+  useEffect(() => {
+    if (active) onLibraryEmptyChange?.(libraryIsEmpty);
+  }, [active, libraryIsEmpty, onLibraryEmptyChange]);
 
   useEffect(() => {
     if (!active || !libraryIsEmpty) return;

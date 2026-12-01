@@ -11,6 +11,7 @@ import MapJourney, { journeyStopLabel } from "./MapJourney";
 import MapTrips from "./MapTrips";
 import MapObservedPlaces from "./MapObservedPlaces";
 import AlbumPickerDialog from "../shared/AlbumPickerDialog";
+import type { HelpMapAction } from "../shared/helpTopics";
 import { updatePhotoAlbum, usePhotoAlbums, type PhotoAlbum } from "../../utils/photoAlbums";
 import { applyTripSelection, photoIdsForTrip, selectedTripDays, type TravelHome, type TripSelection } from "./journeyTrips";
 import { fitAlbumJourney } from "./MapAlbumArtwork";
@@ -59,6 +60,9 @@ const REGIONS: { label: string; view: MapView }[] = [
 
 interface Props {
   active: boolean;
+  helpAction?: HelpMapAction;
+  choosingHelpTrip?: boolean;
+  onHelpTripSelected?: () => void;
   openAlbumId?: string;
   openAlbumDraft?: { id: string; sequence: number };
   openPhotoId?: number;
@@ -122,7 +126,7 @@ function journeyView(journey: Journey, detail: JourneyDetail) {
 }
 
 const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPhotoId, onReturnToPhoto, returnToPhotoLabel,
-  onAlbumChange, onNavigateToCluster, onOpenImages }) => {
+  onAlbumChange, onNavigateToCluster, onOpenImages, helpAction, choosingHelpTrip, onHelpTripSelected }) => {
   const [view, setView] = useState<MapView>(INITIAL_VIEW);
   const [mode, setMode] = useState<"locations" | "journey">("locations");
   const [onlineDetails, setOnlineDetails] = useState(false);
@@ -719,7 +723,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
     clearDateDraft();
     setTrip(next);
     setJourneyStopId(undefined);
-    if (next && next.trip.id !== trip?.trip.id && compactLayout) {
+    if (next && next.trip.id !== trip?.trip.id && compactLayout && !choosingHelpTrip) {
       requestAnimationFrame(() => selectedTripSummary.current?.focus({ preventScroll: true }));
     }
   };
@@ -810,6 +814,13 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
       setSelectMode(false);
     }
   };
+  const handledHelpAction = useRef<number>();
+  useEffect(() => {
+    if (!active || !helpAction || handledHelpAction.current === helpAction.sequence) return;
+    handledHelpAction.current = helpAction.sequence;
+    changeMode("journey");
+    if (helpAction.type === "choose-trip" && trip) onHelpTripSelected?.();
+  }, [active, changeMode, helpAction, onHelpTripSelected, trip]);
   const showStopDay = (day: string) => {
     if (trip && selectedTripDays(trip).includes(day)) changeTrip({ ...trip, day });
     else {
@@ -1180,9 +1191,14 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
         }}
         onSetHome={isJourney ? setHome : undefined} />
       {isJourney && canShowResults && !journeyState?.error && <MapTrips key={discoverTrips} initiallyOpen={discoverTrips > 0}
+        helpOpenRequest={active && helpAction?.type === "choose-trip" ? helpAction.sequence : undefined}
+        focusHelpSelection={choosingHelpTrip}
         compact={compactLayout}
         journey={tripsSource} home={home} onClearHome={() => setHome(undefined)}
-        selection={trip} canSave={Boolean(journeySelection)} onChange={changeTrip} onSave={(opener) => {
+        selection={trip} canSave={Boolean(journeySelection)} onChange={(next) => {
+          changeTrip(next);
+          if (choosingHelpTrip && next && next.trip.id !== trip?.trip.id) onHelpTripSelected?.();
+        }} onSave={(opener) => {
           if (journeySelection && journey) openAlbumPicker(opener, journeySelection, journey.photo_count, true);
         }} />}
     </div>

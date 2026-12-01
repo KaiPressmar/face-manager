@@ -15,7 +15,7 @@ Requests, nicht in diese Versionshinweise.
 
 - Face Manager läuft auf PCs und Laptops mit Windows oder Ubuntu.
 - In kleineren Laptopfenstern bleiben die Karte und ihre Fotos oder Reisestopps nebeneinander sichtbar.
-- Die Rundtour markiert wichtige Bedienelemente direkt in der App. Unter „Hilfe“ kannst du kurze Anleitungen zur aktuellen Ansicht oder zu einzelnen Aufgaben öffnen.
+- Die Rundtour markiert wichtige Bedienelemente direkt in der App. Die Hilfe führt dich zu Namensvorschlägen und unbenannten Gesichtern weiter. Nach der Auswahl einer Reise zeigt sie dir, wo du das Album erstellst.
 
 ### Behoben
 

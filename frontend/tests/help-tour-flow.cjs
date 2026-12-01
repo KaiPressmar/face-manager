@@ -10,6 +10,7 @@ const topicNames = [
 const introHeadings = [
   'Bilder hinzufügen', 'Importe verfolgen', 'Gesichtern Namen geben', 'Fotos auf der Karte finden',
 ];
+const emptyPhotoNote = 'Sobald deine Bibliothek Fotos enthält, findest du den Zeitraum bei den Filtern.';
 const getHelp = (page) => page.getByRole('button', { name: 'Hilfe', exact: true });
 const getMenu = (page) => page.getByRole('dialog', { name: 'Hilfe', exact: true });
 const getIntro = (page) => page.getByRole('dialog', { name: 'Erste Schritte', exact: true });
@@ -143,6 +144,7 @@ async function checkDesktopTour(browser, errors, newPage, webBase) {
     await photos.getByRole('heading', { name: 'Ordner im Blick behalten', exact: true }).waitFor();
     await photos.getByRole('button', { name: 'Weiter', exact: true }).click();
     await photos.getByRole('heading', { name: 'Aufnahmezeitraum eingrenzen', exact: true }).waitFor();
+    assert.equal(await photos.getByText(emptyPhotoNote, { exact: true }).count(), 0, 'The populated library displayed an empty-library note');
     await photos.getByRole('button', { name: 'Zurück', exact: true }).click();
     await photos.getByRole('heading', { name: 'Ordner im Blick behalten', exact: true }).waitFor();
     await photos.getByRole('button', { name: 'Zurück', exact: true }).click();
@@ -170,10 +172,14 @@ async function checkDesktopTour(browser, errors, newPage, webBase) {
     const people = await showTips(page, topicNames[1], '#/bilder');
     await page.waitForURL(/#\/gesichter-pruefen(?:\/[^?#]*)?$/);
     await people.getByRole('heading', { name: 'Gesichter prüfen', exact: true }).waitFor();
-    await people.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await people.getByRole('button', { name: 'Vorschläge öffnen und weiter', exact: true }).click();
+    await page.waitForURL(/#\/gesichter-pruefen\/vorschlaege(?:\/[^?#]*)?$/);
     await people.getByRole('heading', { name: 'Namensvorschläge prüfen', exact: true }).waitFor();
-    await people.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await checkSpotlight(page, 'suggestions');
+    await people.getByRole('button', { name: 'Ohne Namen öffnen und weiter', exact: true }).click();
+    await page.waitForURL(/#\/gesichter-pruefen\/ohne-namen(?:\/[^?#]*)?$/);
     await people.getByRole('heading', { name: 'Gesichter zuordnen', exact: true }).waitFor();
+    await checkSpotlight(page, 'unnamed');
     await people.getByRole('button', { name: 'Alle Themen', exact: true }).click();
     await menu.waitFor();
     assert.equal(await select.locator('option:checked').textContent(), topicNames[1]);
@@ -209,18 +215,20 @@ async function checkDesktopTour(browser, errors, newPage, webBase) {
     assert.equal(await select.locator('option:checked').textContent(), topicNames[6]);
     const settings = await showTips(page, topicNames[6], '#/einstellungen/erkennung');
     await settings.getByRole('heading', { name: 'Daten und Wartung öffnen', exact: true }).waitFor();
-    await settings.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await settings.getByRole('button', { name: 'Daten und Wartung öffnen und weiter', exact: true }).click();
+    await page.waitForURL(/#\/einstellungen\/daten(?:\/[^?#]*)?$/);
     await settings.getByRole('heading', { name: 'Sicherung erstellen', exact: true }).waitFor();
+    await checkSpotlight(page, 'backup');
     await settings.getByRole('button', { name: 'Alle Themen', exact: true }).click();
     const activities = page.getByRole('region', { name: 'Aktivitäten', exact: true });
     assert.equal(await activities.count(), 0);
-    const activityTopic = await showTips(page, topicNames[7], '#/einstellungen/erkennung');
+    const activityTopic = await showTips(page, topicNames[7], '#/einstellungen/daten');
     await activityTopic.getByRole('heading', { name: 'Aktivitäten ansehen', exact: true }).waitFor();
-    assert.equal(hash(page), '#/einstellungen/erkennung');
+    assert.equal(hash(page), '#/einstellungen/daten');
     await activityTopic.getByRole('button', { name: 'Aktivitäten öffnen', exact: true }).click();
     await activities.waitFor();
     await activityTopic.waitFor({ state: 'hidden' });
-    assert.equal(hash(page), '#/einstellungen/erkennung');
+    assert.equal(hash(page), '#/einstellungen/daten');
   } finally {
     await page.close();
   }
@@ -268,6 +276,95 @@ async function checkTouchTour(browser, errors, newPage, webBase) {
   } finally {
     await page.close();
   }
+}
+
+async function checkEmptyPhotoNote(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1280, 900, errors);
+  try {
+    await page.route(/\/api\/images\?/, (route) => route.fulfill({ json: { items: [], total: 0, has_more: false } }));
+    await page.goto(`${webBase}/#/bilder`);
+    await page.getByRole('button', { name: 'Später', exact: true }).click();
+    await getHelp(page).click();
+    const photos = await showTips(page, topicNames[0], '#/bilder');
+    await photos.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await photos.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await photos.getByRole('heading', { name: 'Aufnahmezeitraum eingrenzen', exact: true }).waitFor();
+    await photos.getByText(emptyPhotoNote, { exact: true }).waitFor();
+  } finally {
+    await page.close();
+  }
+}
+
+async function openJourneyTips(page, webBase) {
+  await page.goto(`${webBase}/#/weltkarte`);
+  const invitation = page.getByText(invitationText, { exact: true });
+  await getHelp(page).waitFor();
+  if (await invitation.isVisible()) await page.getByRole('button', { name: 'Später', exact: true }).click();
+  await getHelp(page).click();
+  const journey = await showTips(page, topicNames[3], '#/weltkarte');
+  await journey.getByRole('heading', { name: 'Fotos in zeitlicher Reihenfolge sehen', exact: true }).waitFor();
+  await journey.getByRole('button', { name: 'Verlauf öffnen und weiter', exact: true }).click();
+  await journey.getByRole('heading', { name: 'Eine Reise aus den Vorschlägen wählen', exact: true }).waitFor();
+  assert.equal(hash(page), '#/weltkarte');
+  await page.getByRole('button', { name: 'Verlauf', exact: true })
+    .and(page.locator('[aria-pressed="true"]')).waitFor();
+  await checkSpotlight(page, 'map-trips');
+  return journey;
+}
+
+async function checkJourneyFallback(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1280, 900, errors);
+  try {
+    const journey = await openJourneyTips(page, webBase);
+    await journey.getByRole('button', { name: 'Reise auswählen', exact: true }).click();
+    await journey.waitFor({ state: 'hidden' });
+    const returnBanner = page.getByRole('region', { name: 'Reise als Album sammeln', exact: true });
+    await returnBanner.waitFor();
+    await page.locator('.gps-map-trips[open]').waitFor();
+    await returnBanner.getByRole('button', { name: 'Zurück zur Tour', exact: true }).click();
+    await journey.getByRole('heading', { name: 'Eine Reise aus den Vorschlägen wählen', exact: true }).waitFor();
+    await journey.getByRole('button', { name: 'Reise auswählen', exact: true }).click();
+    await returnBanner.waitFor();
+    await returnBanner.getByRole('button', { name: 'Tour beenden', exact: true }).click();
+    await returnBanner.waitFor({ state: 'hidden' });
+    assert.equal(await journey.count(), 0, 'Ending the suspended tour reopened it');
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkChosenTrip(browser, errors, newPage, webBase, width, height) {
+  const page = await newPage(browser, width, height, errors);
+  let createdAlbums = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && /^\/api\/albums(?:\/|$)/.test(new URL(request.url()).pathname)) createdAlbums += 1;
+  });
+  try {
+    const journey = await openJourneyTips(page, webBase);
+    await journey.getByRole('button', { name: 'Reise auswählen', exact: true }).click();
+    await journey.waitFor({ state: 'hidden' });
+    const returnBanner = page.getByRole('region', { name: 'Reise als Album sammeln', exact: true });
+    await returnBanner.waitFor();
+    const candidates = page.locator('.gps-map-trips .gps-map-discovery__places button');
+    await candidates.first().and(page.locator(':focus')).waitFor();
+    await candidates.first().press('Enter');
+    await journey.getByRole('heading', { name: 'Die Reise als Album speichern', exact: true }).waitFor();
+    await returnBanner.waitFor({ state: 'hidden' });
+    await checkSpotlight(page, 'map-save-trip');
+    assert.equal(await page.getByRole('dialog', { name: 'Reisealbum erstellen', exact: true }).count(), 0);
+    assert.equal(createdAlbums, 0, 'Selecting a tour trip created an album without confirmation');
+    await journey.getByRole('button', { name: 'Fertig', exact: true }).click();
+    await page.getByRole('button', { name: 'Reisealbum erstellen', exact: true }).waitFor();
+    assert.equal(createdAlbums, 0);
+  } finally {
+    await page.close();
+  }
+}
+
+async function journeyFlow(browser, errors, newPage, webBase) {
+  await checkChosenTrip(browser, errors, newPage, webBase, 1280, 900);
+  await checkChosenTrip(browser, errors, newPage, webBase, 420, 760);
+  console.log('PASS help tour journey: desktop and compact selection resume at save action without creating an album');
 }
 
 async function checkPendingUpdate(browser, errors, newPage, webBase) {
@@ -323,9 +420,12 @@ async function checkPendingUpdate(browser, errors, newPage, webBase) {
 async function helpTourFlow(browser, errors, newPage, webBase) {
   await checkDesktopTour(browser, errors, newPage, webBase);
   await checkTouchTour(browser, errors, newPage, webBase);
+  await checkEmptyPhotoNote(browser, errors, newPage, webBase);
+  await checkJourneyFallback(browser, errors, newPage, webBase);
   console.log('PASS help tour: invitation, menu, intro, topics, spotlight, actions and 320px layout');
   await checkPendingUpdate(browser, errors, newPage, webBase);
   console.log('PASS updates: disabling automatic checks ignores pending results and keeps manual checks available');
 }
 
 module.exports = helpTourFlow;
+module.exports.journeyFlow = journeyFlow;

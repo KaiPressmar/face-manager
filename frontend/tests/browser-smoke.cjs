@@ -2054,6 +2054,7 @@ async function suggestionRefreshFlow(browser, errors) {
     const flows = process.env.UI_SMOKE_JOURNEY_ONLY === '1' ? {
       denseJourneyReview,
       backgroundActivitiesFlow,
+      helpTourJourney: (browser, errors) => helpTourFlow.journeyFlow(browser, errors, newPage, webBase),
     } : {
       workspaceNavigation: (browser, errors) => workspaceNavigationFlow(browser, errors, newPage, webBase, true),
       durablePreferencesFlow,
