@@ -84,6 +84,12 @@ export const helpTopics: Record<HelpTopic, Topic> = {
         emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du das Suchfeld über dem Fotoraster.",
         anchors: ["photo-search"],
       },
+      {
+        title: "Mit einem Beispielbild suchen",
+        text: "Wähle „Mit Bild suchen“, um zum Beispiel für einen Ausschnitt ähnliche Fotos zu finden. In der Galerie kannst du mit „Ähnliche Fotos“ vom geöffneten Bild ausgehen.",
+        note: "Nach dem Einschalten erfasst Face Manager deine Fotos im Hintergrund. Bereits erfasste Fotos sind sofort durchsuchbar.",
+        anchors: ["visual-photo-search", "photo-search"],
+      },
     ],
   },
   people: {

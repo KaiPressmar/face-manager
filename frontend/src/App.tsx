@@ -7,6 +7,7 @@ import ReviewWorkspace from "./components/clusters/ClusterPage";
 import PersonDirectory from "./components/clusters/PersonDirectory";
 import RenameWorkspace from "./components/renaming/ImageRenamePage";
 import SettingsWorkspace from "./components/settings/SettingsPage";
+import { VisualSearchNavigationContext } from "./components/visual-search/VisualSearchNavigation";
 import type { FaceReviewGroupKey } from "./utils/api";
 import { useSharedLibrary } from "./hooks/useSharedLibrary";
 import { useAppNavigation } from "./hooks/useAppNavigation";
@@ -352,6 +353,9 @@ const App: React.FC = () => {
   const handleOpenImages = useCallback((selection: GeoPhotoSelection) => {
     navigate(photoEntry(selection));
   }, [navigate]);
+  const openVisualMatches = useCallback((imageIds: number[]) => {
+    handleOpenImages({ image_ids: imageIds, visual_search: true });
+  }, [handleOpenImages]);
 
   const handleChangeGeoSelection = useCallback((selection?: GeoPhotoSelection) => {
     navigate(photoEntry(selection), { replace: true, preserveWorkspace: true });
@@ -548,6 +552,7 @@ const App: React.FC = () => {
 
   return (
     <WorkspaceNavigationContext.Provider value={navigation.workspace}>
+      <VisualSearchNavigationContext.Provider value={openVisualMatches}>
       <Layout
         page={page}
         navigation={navigation}
@@ -669,6 +674,7 @@ const App: React.FC = () => {
           }}
         />
       )}
+      </VisualSearchNavigationContext.Provider>
     </WorkspaceNavigationContext.Provider>
   );
 };

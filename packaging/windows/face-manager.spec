@@ -30,6 +30,9 @@ datas = [
     (str(project_root / "CHANGELOG.md"), "."),
     (str(build_variant_path), "."),
     (str(frontend_dist), "frontend/dist"),
+    (str(project_root / "backend" / "models" / "visual-assets" / "mobilenet.onnx"), "backend/models/visual-assets"),
+    (str(project_root / "backend" / "models" / "visual-assets" / "mobilenet.json"), "backend/models/visual-assets"),
+    (str(project_root / "backend" / "models" / "visual-assets" / "LICENSE"), "backend/models/visual-assets"),
 ]
 datas += collect_data_files("insightface")
 datas += collect_data_files("cv2")

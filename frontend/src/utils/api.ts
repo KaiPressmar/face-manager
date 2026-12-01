@@ -886,7 +886,7 @@ export async function fetchImages({
     res = await apiFetch(`${API_BASE}/images/search?${params}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ selection: { ...selection, import_job_id: undefined } }),
+      body: JSON.stringify({ selection: { ...selection, import_job_id: undefined, visual_search: undefined } }),
       signal,
     });
   } else {

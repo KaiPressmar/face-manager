@@ -1,0 +1,12 @@
+.visual-search-entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 14px;
+  min-width: 0;
+}
+
+.app-shell--photos .people-page-heading .visual-search-entry-actions .secondary-button {
+  max-width: 100%;
+}

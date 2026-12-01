@@ -16,6 +16,7 @@ import { ThemeMode } from "../../utils/theme";
 import type { SettingsSection } from "../../utils/navigation";
 import PreviewCacheSettings from "./PreviewCacheSettings";
 import SharedLibrarySettings from "./SharedLibrarySettings";
+import VisualSearchSettings from "./VisualSearchSettings";
 import type { SharedLibraryController } from "../../hooks/useSharedLibrary";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { countWithLabel } from "../../utils/germanFormatting";
@@ -135,6 +136,7 @@ const MAINTENANCE_DESTINATIONS = [
   { id: "settings-backup", label: "Sicherung" },
   { id: "shared-library-title", label: "Gemeinsame Ordner" },
   { id: "settings-storage", label: "Speicherorte und Vorschauen" },
+  { id: "settings-visual-search", label: "Bildähnlichkeit" },
   { id: "settings-archive", label: "Aussortierte Gesichter" },
   { id: "settings-diagnostics", label: "Diagnose" },
 ];
@@ -1376,6 +1378,8 @@ const SettingsPage: React.FC<{
               {settings && <PreviewCacheSettings key={cachePolicyRevision} settings={settings}
                 disabled={isImporting || cachePolicySaving} onSavingChange={setCachePolicySaving} />}
             </div>
+
+            {active && <VisualSearchSettings key={settings?.library_id} />}
 
             <ArchiveRepair active={active} />
 

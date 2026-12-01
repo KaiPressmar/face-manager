@@ -15,6 +15,7 @@ import {
   CARD_GAP, galleryDimensions, photosInWindow, photoWindowBand, PHOTO_WINDOW_BAND, positionPhotos, type CachedPreview,
 } from "./photoGridLayout";
 import "./ImageGrid.css";
+import type { VisualSearchScope } from "../visual-search/VisualSearchDialog";
 
 /** Which face markers to draw on a picture. */
 export type FaceOverlayMode = "all" | "assigned" | "none";
@@ -38,6 +39,7 @@ interface ImageGridProps {
   gridSize: ImageGridSize;
   onNavigateToCluster: NavigateToFaceGroup;
   onOpenPhotoMap?: (id: number) => void;
+  visualSearchScope?: VisualSearchScope;
   onGalleryOpenChange: (open: boolean) => void;
   onLoadMore: () => void;
   onImageGeometryNeeded: (image: FaceImage) => void;
@@ -264,6 +266,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   gridSize,
   onNavigateToCluster,
   onOpenPhotoMap,
+  visualSearchScope,
   onGalleryOpenChange,
   onLoadMore,
   onImageGeometryNeeded,
@@ -597,6 +600,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
             onNavigateToCluster(clusterId, personName, groupKey, assignmentFaceId, photoId);
           }}
           onOpenPhotoMap={onOpenPhotoMap ? openPhotoMap : undefined}
+          visualSearchScope={visualSearchScope}
           onChange={(index) => setGalleryImageId(images[index]?.id ?? null)}
           onClose={closeGallery}
           onDelete={(image) => removeImage(image as FaceImage)}

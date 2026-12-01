@@ -1,5 +1,8 @@
 import React, {
+  Suspense,
+  lazy,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -16,7 +19,11 @@ import type { NormalizedFaceRectangle, SavedManualFace } from "../../utils/manua
 import AlbumPickerDialog from "../shared/AlbumPickerDialog";
 import ManualFaceEditor, { type ManualFaceEditorSource } from "./ManualFaceEditor";
 import { fetchMapSelection } from "../map/mapData";
+import type { VisualSearchScope } from "../visual-search/VisualSearchDialog";
+import { VisualSearchNavigationContext } from "../visual-search/VisualSearchNavigation";
 import "./FullscreenImageGallery.css";
+
+const VisualSearchDialog = lazy(() => import("../visual-search/VisualSearchDialog"));
 
 interface GalleryFace {
   id: number;
@@ -77,6 +84,7 @@ interface FullscreenImageGalleryProps {
   onDelete?: (image: GalleryImage) => Promise<boolean>;
   onManualFaceSaved?: (detail: FaceImage, faceId: number) => void;
   onOpenPhotoMap?: (id: number) => void;
+  visualSearchScope?: VisualSearchScope;
   /** Optional external sequence, e.g. all face crops in one group. */
   sequence?: {
     activeIndex: number;
@@ -128,6 +136,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   onDelete,
   onManualFaceSaved,
   onOpenPhotoMap,
+  visualSearchScope,
   sequence,
 }) => {
   const [message, setMessage] = useState("");
@@ -137,6 +146,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const [isDeleting, setIsDeleting] = useState(false);
   const [albumPhotoId, setAlbumPhotoId] = useState<number>();
+  const [showVisualSearch, setShowVisualSearch] = useState(false);
+  const openVisualPhotos = useContext(VisualSearchNavigationContext);
   const [faceEditor, setFaceEditor] = useState<(ManualFaceEditorSource & { mediaUrl: string })>();
   const [manualFaces, setManualFaces] = useState<GalleryManualFace[]>([]);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -176,7 +187,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     image.content_hash && matchingGeometry);
   const canMarkFace = !isDeleting && !sequence?.loading && !activeMedia?.retryingOriginal &&
     (Boolean(activeMedia?.originalLoaded && !originalUnavailable) || canUsePreview);
-  const nestedDialogOpen = albumPhotoId !== undefined || faceEditor !== undefined;
+  const nestedDialogOpen = albumPhotoId !== undefined || faceEditor !== undefined || showVisualSearch;
   const updateMedia = (change: Omit<GalleryMediaState, "url">) => {
     setMedia((current) => ({
       ...(current?.url === originalUrl ? current : { url: originalUrl }),
@@ -386,6 +397,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             <span aria-hidden="true">＋</span>
             Zum Album
           </button>
+          <button type="button" disabled={isDeleting || albumPhotoId !== undefined || faceEditor !== undefined || sequence?.loading}
+            onClick={() => setShowVisualSearch(true)}>Ähnliche Fotos</button>
           {onOpenPhotoMap && locatedPhotoId === image.id && <button type="button" disabled={isDeleting || nestedDialogOpen}
             onClick={() => onOpenPhotoMap(image.id)}>Auf Karte zeigen</button>}
           <button ref={detailsToggle} type="button" aria-expanded={detailsOpen}
@@ -581,6 +594,13 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
       onClose={() => setAlbumPhotoId(undefined)} onSaved={(album) => setMessage(`Im Album „${album.name}“ gespeichert`)} />}
     {faceEditor && <ManualFaceEditor source={faceEditor} onClose={() => setFaceEditor(undefined)}
       onSaved={(face, name, rectangle) => manualFaceSaved(faceEditor, face, name, rectangle)} />}
+    {showVisualSearch && <Suspense fallback={null}>
+      <VisualSearchDialog initialPhoto={{ id: image.id, filename: image.filename || pathBasename(image.image_path) }}
+      scope={visualSearchScope} onClose={() => setShowVisualSearch(false)} onOpenPhotos={openVisualPhotos ? (ids) => {
+        onClose();
+        openVisualPhotos(ids);
+      } : undefined} />
+    </Suspense>}
     </>
   );
 };

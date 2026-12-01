@@ -19,6 +19,7 @@ const mapFaceliftFlow = require('./map-facelift-flow.cjs');
 const { streetTileFixture } = require('./street-tile-fixture.cjs');
 const personDirectoryFlow = require('./person-directory-flow.cjs');
 const photoSearchFlow = require('./photo-search-flow.cjs');
+const visualSearchFlow = require('./visual-search-flow.cjs');
 const faceliftWorkspacesFlow = require('./facelift-workspaces-flow.cjs');
 let chromium;
 try {
@@ -2084,6 +2085,7 @@ async function suggestionRefreshFlow(browser, errors) {
       onlineMapDetailsFlow,
       previewFlow,
       photoSearch: (browser, errors) => photoSearchFlow(browser, errors, newPage, webBase),
+      visualSearch: (browser, errors) => visualSearchFlow(browser, errors, newPage, webBase),
       firstAssignmentFlow,
       collectSourcesFlow,
       localRecoveryFlow,

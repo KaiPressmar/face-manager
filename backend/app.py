@@ -39,6 +39,7 @@ from .api.albums import router as albums_router
 from .api.import_sources import create_import_sources_router, normalized_source_path
 from .api.map import router as map_router
 from .api.photo_selection import _GeoSelectionBody, optional_map_bounds, validated_photo_selection
+from .api.visual_search import create_visual_search_router
 from .changelog import ChangelogError, find_release, load_changelog, released_versions
 from .config import (
     APP_VERSION,
@@ -57,6 +58,7 @@ from .error_logging import (
     install_global_exception_hooks,
 )
 from .models.face_model import get_runtime_provider_details
+from .models.visual_model import VISUAL_ENCODER_VERSION, load_visual_encoder
 from .services.archive_repair import (
     apply_archive_repair,
     dismiss_archive_repair,
@@ -148,6 +150,7 @@ from .services.background_activities import BackgroundActivity, background_activ
 from .services.geo import PHOTO_METADATA_ACTIVITY, geo_backfill
 from .services.geo_query import GeoPhotoSelection
 from .services.ui_preferences import load_ui_preferences, update_ui_preferences, validate_ui_preferences
+from .services.visual_search import VisualSearchService
 from .services.update_manager import (
     UpdateError,
     parse_semver,
@@ -398,6 +401,8 @@ def _end_import_finalization() -> None:
     # Finalization no longer blocks the writer; start any deferred clustering.
     auto_cluster_queue.notify_ready()
     person_suggestion_worker.wake()
+    if visual_search.enabled:
+        visual_search.wake()
 
 
 def notify_clusters_changed(reason: str) -> None:
@@ -759,6 +764,42 @@ assignment_review_worker = PersonSuggestionWorker(
     name="assignment-review",
 )
 
+_visual_foreground_active = 0
+_visual_foreground_last = 0.0
+_shared_photo_analysis_active = threading.Event()
+_VISUAL_FOREGROUND_PREFIXES = (
+    "/api/images", "/api/map", "/api/albums", "/api/clusters", "/api/faces",
+    "/api/person-directory", "/api/face-review-groups", "/api/person-suggestions",
+    "/api/review-suggestions", "/api/image-renames", "/api/assignment-review",
+    "/api/maintenance", "/api/database", "/api/visual-search/query", "/api/visual-search/example",
+)
+_VISUAL_BACKGROUND_POLLING = {
+    "/api/assignment-review/status", "/api/maintenance/image-paths", "/api/database/export-status",
+}
+
+
+def _visual_analysis_may_run() -> bool:
+    return (
+        not _visual_foreground_active
+        and monotonic() - _visual_foreground_last >= 1.0
+        and not _imports_finalizing
+        and not _shared_photo_analysis_active.is_set()
+        and not person_suggestion_worker.active
+        and not assignment_review_worker.active
+        and not geo_backfill.indexing
+        and is_backend_idle_for_path_cleanup()
+        and image_path_cleanup.snapshot().get("status") != "running"
+    )
+
+
+visual_search = VisualSearchService(
+    get_data_root(),
+    is_idle=_visual_analysis_may_run,
+    generation=library.get_generation,
+    model_loader=lambda: load_visual_encoder(get_data_root()),
+    encoder_version=VISUAL_ENCODER_VERSION,
+)
+
 
 def mark_cluster_assignments_dirty(reason: str) -> None:
     """Request one debounced reclustering run after assignment mutations."""
@@ -781,9 +822,13 @@ def _assist_shared_imports(stop: threading.Event) -> None:
             _import_processor._acquire_processing_slot(stop)
             try:
                 if _reclustering_writer_available():
-                    progress = _shared_analysis.assist(binding, _import_processor.resources.get_model, limit=1)
-                    if progress["more"]:
-                        delay = 0.25
+                    _shared_photo_analysis_active.set()
+                    try:
+                        progress = _shared_analysis.assist(binding, _import_processor.resources.get_model, limit=1)
+                        if progress["more"]:
+                            delay = 0.25
+                    finally:
+                        _shared_photo_analysis_active.clear()
             finally:
                 _import_processor._release_processing_slot()
         except ImportCancelled:
@@ -830,12 +875,14 @@ async def lifespan(_app: FastAPI):
             image_path_cleanup.resume()
             pending_renames = list_interrupted_image_renames()["pending_count"]
             image_path_cleanup.schedule("startup", delay_seconds=0.0 if pending_renames else 60.0)
+            visual_search.wake()
         except Exception:
             logger.exception("Could not start import queue during application startup")
             raise
         yield
     finally:
         assist_stop.set()
+        visual_search.stop()
         import_sources.stop()
         shared_library_preview.stop()
         if assist_thread is not None:
@@ -886,11 +933,21 @@ def configure_cors(application: FastAPI) -> None:
 
 app = FastAPI(title="Face Manager API", version=APP_VERSION, lifespan=lifespan)
 configure_cors(app)
+app.include_router(create_visual_search_router(visual_search))
 
 
 @app.middleware("http")
 async def log_unhandled_request_errors(request: Request, call_next):
     """Log unexpected request failures and return a stable JSON response."""
+    global _visual_foreground_active, _visual_foreground_last
+    track_foreground = False
+    if visual_search.enabled:
+        path = request.scope["path"]
+        track_foreground = path.startswith(_VISUAL_FOREGROUND_PREFIXES) and (
+            request.method != "GET" or path not in _VISUAL_BACKGROUND_POLLING
+        )
+    if track_foreground:
+        _visual_foreground_active += 1
     try:
         return await call_next(request)
     except HTTPException:
@@ -910,6 +967,10 @@ async def log_unhandled_request_errors(request: Request, call_next):
             },
             status_code=500,
         )
+    finally:
+        if track_foreground:
+            _visual_foreground_last = monotonic()
+            _visual_foreground_active -= 1
 
 # -----------------------------
 # PROCESSING
@@ -1758,6 +1819,8 @@ def api_import_database(
             library.restoring = restore_gate = True
             library.generation += 1
             _pending_image_geometry.clear()
+        if not visual_search.drain_library_reads():
+            raise HTTPException(409, "Die Bildsuche schließt noch eine Anfrage. Bitte versuche es erneut.")
         if not shared_library_preview.begin_restore():
             raise HTTPException(
                 status_code=409, detail="Eine Freigabeänderung wird noch bestätigt. Bitte versuche es erneut.",
@@ -1835,6 +1898,8 @@ def api_import_database(
                 library.generation += 1
             shared_library_preview.library_changed(restoring=False)
             face_thumbnail_warmup_queue.wake()
+            if visual_search.enabled:
+                visual_search.wake()
         disposable_backup = backup if not (replaced and backup_ready and not library_ready) else None
         for path in (upload, rollback_copy, disposable_backup):
             if path is not None:
