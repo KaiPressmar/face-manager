@@ -251,7 +251,7 @@ export default function PersonDirectory({
   }, [nextPhotoId]);
 
   const review = (
-    <button type="button" className="primary-button person-directory__review" onClick={onReview}
+    <button type="button" className="primary-button person-directory__review" data-help-anchor="review-entry" onClick={onReview}
       aria-label={reviewCount ? `Gesichter prüfen, ${countWithLabel(reviewCount, "offener Vorgang", "offene Vorgänge")}` : undefined}>
       Gesichter prüfen{Boolean(reviewCount) && <span aria-hidden="true">{reviewCount?.toLocaleString("de-DE")}</span>}
     </button>

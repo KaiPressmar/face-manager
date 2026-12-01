@@ -37,7 +37,9 @@ Beim manuellen Update unter Windows wähle **Keep current data and update the ap
 2. Öffne **Personen → Gesichter prüfen → Ohne Namen**, öffne eine Gruppe und markiere die passenden Gesichter. Unter **Vorschläge** kannst du mögliche Zuordnungen prüfen.
 3. In **Bilder** kannst du nach Personen, Ordnern oder Alben filtern. Unter **Karte** findest du Fotos mit gespeicherten Aufnahmeorten.
 
-Unter **Hilfe** kannst du direkt ein Thema auswählen. Mit **Zurück** und **Vorwärts** kehrst du zu früheren Ansichten zurück. Beim Wechsel zwischen den Bereichen bleiben deine zuletzt verwendeten Ansichten erhalten. **Zur Ausgangsansicht** bringt dich zu den Standardfiltern der aktuellen Seite. In schmalen Fenstern findest du **Dateinamen** und **Einstellungen** unter **Mehr**.
+Unter **Hilfe → Rundtour starten** zeigt dir Face Manager die wichtigsten Bereiche in vier Schritten und markiert die passenden Schaltflächen. Über **Tipps anzeigen** bekommst du Hinweise zur aktuellen Ansicht oder zu einem Thema deiner Wahl.
+
+Mit **Zurück** und **Vorwärts** kehrst du zu früheren Ansichten zurück. Beim Wechsel zwischen den Bereichen bleiben deine zuletzt verwendeten Ansichten erhalten. **Zur Ausgangsansicht** bringt dich zu den Standardfiltern der aktuellen Seite. In schmalen Fenstern findest du **Dateinamen** und **Einstellungen** unter **Mehr**.
 
 <a id="app-tour"></a>
 
@@ -286,11 +288,15 @@ Wähle **PNG speichern** und füge die Datei in deinem Fotobuchprogramm als Bild
 <details>
 <summary>Hilfe, Aktivitäten und Hardware</summary>
 
-Wähle unter **Hilfe** ein Thema. **Aktivitäten** zeigt laufende und abgeschlossene Aufgaben wie Import, Standortprüfung und Updates. **Fotos ansehen** öffnet die bereits verfügbaren Bilder des jeweiligen Imports. Sobald die Gesichter prüfbereit sind, führt **Neue Gesichter prüfen** direkt zu ihnen. Wenn ein Import Hinweise meldet, öffne **Betroffene Pfade ansehen**. Wenn alle betroffenen Einträge in der Liste stehen, kannst du sie gezielt erneut prüfen.
+Unter **Hilfe** ist ein Thema zur aktuellen Ansicht vorausgewählt. Wähle **Tipps anzeigen**, um die passenden Bedienelemente Schritt für Schritt zu finden. Mit **Alle Themen** kommst du zurück zur Auswahl. Die Rundtour lässt sich jederzeit erneut starten.
+
+**Aktivitäten** zeigt laufende und abgeschlossene Aufgaben wie Import, Standortprüfung und Updates. **Fotos ansehen** öffnet die bereits verfügbaren Bilder des jeweiligen Imports. Sobald die Gesichter prüfbereit sind, führt **Neue Gesichter prüfen** direkt zu ihnen. Wenn ein Import Hinweise meldet, öffne **Betroffene Pfade ansehen**. Wenn alle betroffenen Einträge in der Liste stehen, kannst du sie gezielt erneut prüfen.
 
 Unter **Aktivitäten → Hardware** siehst du, ob die Gesichtserkennung den Prozessor (**CPU**) oder die Grafikkarte (**GPU**) nutzt. Einen Wechsel zum Prozessor zeigt die App als **CPU-Ersatzbetrieb** an. Nach der ersten Analyse findest du dort auf dem Computer **Hardware prüfen**.
 
-![Hilfe mit Themenauswahl und direktem Einstieg in die Fotokarte](docs/screenshots/help.webp)
+![Tipp zum Zeitraum neben dem hervorgehobenen Filter in der Fotokarte](docs/screenshots/help.webp)
+
+![Rundtour im schmalen Fenster mit hervorgehobener Schaltfläche für den Bilderimport](docs/screenshots/help-compact.webp)
 
 ![Aktivitäten mit Fotozugriff, offenen Gesichtern und ausgelassenen Dateien einzelner Importe](docs/screenshots/activities.webp)
 

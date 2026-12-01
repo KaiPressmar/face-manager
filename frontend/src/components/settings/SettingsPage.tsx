@@ -804,7 +804,7 @@ const SettingsPage: React.FC<{
         <div className="settings-layout">
           <label className="settings-compact-navigation">
             <span>Einstellungsbereich</span>
-            <select className="app-select settings-select-input" value={selectedSection}
+            <select className="app-select settings-select-input" data-help-anchor="maintenance" value={selectedSection}
               onChange={(event) => {
                 const item = SETTINGS_NAV_ITEMS.find(({ section }) => section === event.target.value);
                 if (item) goToSection(item.section, false);
@@ -818,6 +818,7 @@ const SettingsPage: React.FC<{
             {SETTINGS_NAV_ITEMS.map((item) => (
               <button
                 key={item.section}
+                data-help-anchor={item.section === "daten" ? "maintenance" : undefined}
                 type="button"
                 className="settings-nav__link"
                 aria-current={selectedSection === item.section ? "location" : undefined}
@@ -1247,6 +1248,7 @@ const SettingsPage: React.FC<{
               <div className="settings-actions">
                 <button
                   className="neon-card"
+                  data-help-anchor="backup"
                   type="button"
                   onClick={() => void handleExport()}
                   disabled={backupActionDisabled}

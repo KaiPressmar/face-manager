@@ -880,6 +880,7 @@ const BackgroundTasksStatus: React.FC<{
     >
       <button
         ref={triggerRef}
+        data-help-anchor="activities"
         type="button"
         className={`activity-center__trigger${activeTasks.length > 0 ? " activity-center__trigger--busy" : ""}`}
         aria-expanded={open}

@@ -1969,7 +1969,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         <div className="person-review-navigation__primary">
           <button type="button" onClick={() => onNavigateReview?.({ reviewView: "directory" })}>Personenverzeichnis</button>
           {([["suggestions", "Vorschläge", suggestionCount], ["open", "Ohne Namen", allOpenClusters.length]] as const).map(([view, label, count]) => (
-            <button type="button" key={view} aria-current={!sharedReviewActive && workspaceView === view ? "page" : undefined}
+            <button type="button" key={view} data-help-anchor={view === "suggestions" ? "suggestions" : "unnamed"} aria-current={!sharedReviewActive && workspaceView === view ? "page" : undefined}
               onClick={() => selectWorkspaceView(view)}>
               {label} <b>{view === "open" && !listReady ? "–" : view === "suggestions" && count === 0 &&
                 (suggestionsLoading || suggestionsPending || suggestionsError) ? "…" : count.toLocaleString()}</b>
@@ -1977,7 +1977,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           ))}
         </div>
         <div className="person-review-navigation__secondary">
-          <button type="button" onClick={() => onNavigateReview?.({ reviewView: "assignments" })}>Auffällige Zuordnungen</button>
+          <button type="button" data-help-anchor="assignments" onClick={() => onNavigateReview?.({ reviewView: "assignments" })}>Auffällige Zuordnungen</button>
           <button type="button" aria-current={!sharedReviewActive && workspaceView === "people" ? "page" : undefined}
             onClick={() => selectWorkspaceView("people")}>Alle Zuordnungen</button>
           <button type="button" aria-current={!sharedReviewActive && workspaceView === "archive" ? "page" : undefined}
