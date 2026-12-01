@@ -54,14 +54,16 @@ module.exports = async function photoSearchFlow(browser, errors, newPage, webBas
     await search.fill('Kein Treffer für %_');
     await page.getByRole('heading', { name: 'Keine Bilder in dieser Auswahl' }).waitFor();
     assert.equal(await photo.count(), 0);
-    const fits = await page.locator('[data-workspace-page="people"] > .page-content')
-      .evaluate((element) => element.scrollWidth === element.clientWidth);
-    assert.equal(fits, true, 'Photo search must fit a 320px workspace');
+    const pane = page.locator('[data-workspace-page="people"] > .page-content');
+    const fits = () => pane.evaluate((element) => element.scrollWidth === element.clientWidth);
+    assert.equal(await fits(), true, 'Photo search must fit a 320px workspace');
 
     await page.getByRole('button', { name: 'Suche leeren', exact: true }).click();
     await page.locator('.image-gallery-card__open:enabled').first().waitFor();
     assert.equal(await search.inputValue(), '');
     assert.equal(await search.evaluate((element) => document.activeElement === element), true);
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    assert.equal(await fits(), true, 'Photo search and selection controls must fit at 200% text size');
     console.log('PASS photo search: full library, history, latest input, literal symbols, empty results and compact keyboard focus');
   } finally {
     releaseInitialPagination();

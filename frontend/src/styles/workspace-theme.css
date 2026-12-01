@@ -298,7 +298,9 @@
   .app-shell .topbar__workflow { flex-wrap: wrap; }
   .app-shell .topbar__workflow { max-width: 100%; }
   .app-shell .activity-center__trigger { padding-inline: .5rem; }
-  .app-shell--photos .filter-bar__controls { grid-template-columns: minmax(0, 1fr); }
+  .app-shell--photos .filter-bar--photos { grid-template-columns: minmax(0, 1fr); }
+  .app-shell--photos .filter-bar__actions { min-width: 0; }
+  .app-shell--photos .filter-bar__result { flex-wrap: wrap; white-space: normal; }
   .app-shell--photos .filter-bar__control {
     height: auto;
     padding-block: .35em;
