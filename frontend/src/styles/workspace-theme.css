@@ -290,14 +290,18 @@
   .app-shell .workspace-header > .topbar { min-height: 64px; }
 }
 
-@media (max-width: 540px) {
-  [aria-labelledby="library-maintenance-overview"] dl { grid-template-columns: minmax(0, 1fr); }
-  .app-shell--photos .people-page-heading { margin-bottom: .85rem; }
-  .app-shell--photos .people-page-heading .secondary-button { max-width: 60%; overflow-wrap: anywhere; }
+@media (max-width: 540px), (min-width: 620px) and (max-width: 699px) {
+  .app-shell .workspace-header > .topbar { min-width: 0; }
   .app-shell .topbar__actions,
   .app-shell .topbar__workflow { flex-wrap: wrap; }
   .app-shell .topbar__workflow { max-width: 100%; }
   .app-shell .activity-center__trigger { padding-inline: .5rem; }
+}
+
+@media (max-width: 540px) {
+  [aria-labelledby="library-maintenance-overview"] dl { grid-template-columns: minmax(0, 1fr); }
+  .app-shell--photos .people-page-heading { margin-bottom: .85rem; }
+  .app-shell--photos .people-page-heading .secondary-button { max-width: 60%; overflow-wrap: anywhere; }
   .app-shell--photos .filter-bar--photos { grid-template-columns: minmax(0, 1fr); }
   .app-shell--photos .filter-bar__actions { min-width: 0; }
   .app-shell--photos .filter-bar__result { flex-wrap: wrap; white-space: normal; }
@@ -309,10 +313,12 @@
   }
 }
 
-@media (max-width: 400px) {
+@media (max-width: 400px), (min-width: 620px) and (max-width: 699px) {
   .app-shell .topbar-import-button__full-label { display: none; }
   .app-shell .topbar-import-button__short-label { display: inline; }
+}
 
+@media (max-width: 400px) {
   .app-shell .help-invitation {
     gap: 8px;
     padding-block: 10px;
