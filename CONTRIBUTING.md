@@ -295,6 +295,13 @@ selected version, and all CI plus **Require develop as source** checks pass.
 Walk through the affected README examples and in-app help in the release build.
 Check the screenshot captions and links against the visible interface.
 
+If GitHub requires the release branch to be updated and branch protection
+blocks the update, use an ancestry-sync pull request into `develop`. Merge
+`main` into a temporary branch based on `develop`, verify the resulting diff,
+and land that pull request with a merge commit to retain the previous release
+boundary. Recheck the release pull request and its CI after the head changes.
+See the [release skill](.agents/skills/release-cut/SKILL.md) for the procedure.
+
 Merge the release pull request with a merge commit. This preserves the release
 boundary and records the complete `develop` history in `main`.
 

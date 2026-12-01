@@ -17,8 +17,8 @@ prescribes, so users get clean release notes and developers keep the detail.
 
 - Never push directly to `develop` or `main`. Everything lands via a PR into
   `develop`.
-- Never bump `VERSION` or edit `frontend/package.json` / `-lock.json` here — that
-  is `release-cut` only.
+- Reserve changes to `VERSION` and the app version fields in the frontend
+  manifests for `release-cut`. Dependency and script edits are ordinary work.
 - Never edit a released `CHANGELOG.md` section. Only touch `## [Unreleased]`.
 - Never `git tag` or `gh release create` — publishing is automated by CI.
 - The in-app changelog is for users; the PR is for developers. Keep them separate.
@@ -30,12 +30,14 @@ prescribes, so users get clean release notes and developers keep the detail.
 ### 1. Inspect and classify the full diff
 
 ```bash
-git status
-git diff            # unstaged
-git diff --staged   # staged
+git fetch origin
+git status --short --branch
+git log --oneline origin/develop..HEAD
+git diff origin/develop...HEAD   # committed PR changes
+git diff HEAD                   # staged and unstaged tracked changes
 ```
 
-Classify the change as one of (`CONTRIBUTING.md` → "Release notes and developer
+Inspect intended untracked files from the status output too. Classify the combined change as one of (`CONTRIBUTING.md` → "Release notes and developer
 notes"):
 
 - **User-visible** — a released-app user can notice a before/after difference: a
@@ -107,20 +109,18 @@ were checked when no screenshot changes were needed.
 
 ### 4. Ensure a conforming work branch
 
-Work branches are `feature/*`, `fix/*`, `docs/*`, or `chore/*`. If on `develop`,
-`main`, or a non-conforming branch (e.g. `agent/*`), move the work onto a
-conforming branch cut from an up-to-date `develop`:
-
-```bash
-git fetch origin
-git switch -c fix/<short-topic> origin/develop   # pick the right prefix
-```
-
-Confirm the branch name with the user if the prefix is ambiguous.
+Work branches are `feature/*`, `fix/*`, `docs/*`, or `chore/*`.
+If the current branch needs a new name or base, preserve all intended commits
+and working-tree changes first. Use a separate worktree from `origin/develop`
+and cherry-pick the intended commits oldest first when the histories diverge.
+Transfer staged, unstaged, and intended untracked work as well. Keep the
+original branch and worktree available until the full diff has been checked.
+Review the resulting diff against `origin/develop` before proceeding.
 
 ### 5. Run the full validation gate
 
-Validate the finished diff before creating its dedicated commit:
+Follow **face-manager-validation** for scope-specific checks. Run the baseline
+before creating the dedicated commit:
 
 ```bash
 ./scripts/check-all.sh
@@ -131,7 +131,7 @@ classification and changelog still match the final implementation.
 
 ### 6. Commit (Conventional Commits)
 
-Stage intentionally and commit. Follow the `caveman-commit` conventions:
+Stage intentionally and commit. Use the repository's Conventional Commit format:
 `<type>(<scope>): <imperative summary>`, types `feat|fix|refactor|perf|docs|test|
 chore|build|ci|style|revert`, imperative, lowercase after the colon, no trailing
 period, subject ≤50 (hard cap 72). Add a body only for a non-obvious *why*,
@@ -144,6 +144,10 @@ git push -u origin HEAD
 gh pr create --base develop --title "<conventional-commit-style title>" \
   --body-file <completed-pr-body-file>
 ```
+
+When resuming, check for an existing PR with this head and base. Reuse an open PR
+and update its description for the current diff. If it already merged, verify
+the merge before starting any new work.
 
 Copy `.github/PULL_REQUEST_TEMPLATE.md` to a unique temporary file, fill it, and
 pass it with `--body-file`. Avoid a long inline `--body`: quoting errors are easy
@@ -172,7 +176,8 @@ gh pr checks <pr-number> --watch --fail-fast
 
 Proceed only after `Metadata and scripts`, `Backend`, and `Frontend` are all
 present and successful for that head, and no other applicable check failed or
-remains pending. Missing, skipped, cancelled, or failed expected checks are not
+remains pending. Confirm `headRefOid` still equals the captured SHA after
+verifying the checks. Missing, skipped, cancelled, or failed expected checks are not
 success. If checks have not appeared yet, wait for their registration; do not
 merge on an empty check list. After any push or head change, repeat verification.
 Do not use `--required` alone: repository protection may omit expected checks.
@@ -197,7 +202,7 @@ git pull --ff-only origin develop
 ```
 
 Delete the local work branch only after the merge is confirmed and the worktree
-is clean. Because squash merging deliberately replaces its commit, `git branch
+is clean and its tip is the verified PR head. Because squash merging deliberately replaces its commit, `git branch
 -d` may reject the redundant branch; `git branch -D <work-branch>` is appropriate
 only after those checks. If you keep working on a follow-up branch, cut it (or
 rebase it) from the freshly updated `develop` so it never lags behind.
