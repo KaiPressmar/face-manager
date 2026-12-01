@@ -61,8 +61,10 @@ export function useHelpSpotlight(
   card: RefObject<HTMLElement>,
   spotlight: RefObject<HTMLDivElement>,
   anchors: readonly string[],
+  active: boolean,
 ) {
   useLayoutEffect(() => {
+    if (!active) return;
     const shell = document.querySelector<HTMLElement>(".app-shell");
     const overlay = layer.current;
     const panel = card.current;
@@ -124,5 +126,5 @@ export function useHelpSpotlight(
       mutations.disconnect();
       resize.disconnect();
     };
-  }, [anchors, card, layer, spotlight]);
+  }, [active, anchors, card, layer, spotlight]);
 }

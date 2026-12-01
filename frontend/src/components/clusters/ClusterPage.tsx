@@ -1977,7 +1977,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           ))}
         </div>
         <div className="person-review-navigation__secondary">
-          <button type="button" data-help-anchor="assignments" onClick={() => onNavigateReview?.({ reviewView: "assignments" })}>Auffällige Zuordnungen</button>
+          <button type="button" onClick={() => onNavigateReview?.({ reviewView: "assignments" })}>Auffällige Zuordnungen</button>
           <button type="button" aria-current={!sharedReviewActive && workspaceView === "people" ? "page" : undefined}
             onClick={() => selectWorkspaceView("people")}>Alle Zuordnungen</button>
           <button type="button" aria-current={!sharedReviewActive && workspaceView === "archive" ? "page" : undefined}

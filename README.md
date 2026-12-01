@@ -290,13 +290,15 @@ Wähle **PNG speichern** und füge die Datei in deinem Fotobuchprogramm als Bild
 
 Unter **Hilfe** ist ein Thema zur aktuellen Ansicht vorausgewählt. Wähle **Tipps anzeigen**, um die passenden Bedienelemente Schritt für Schritt zu finden. Mit **Alle Themen** kommst du zurück zur Auswahl. Die Rundtour lässt sich jederzeit erneut starten.
 
+In der Hilfe zu Reisealben öffnet **Verlauf öffnen und weiter** die richtige Kartenansicht. Mit **Reise auswählen** kannst du einen Vorschlag aus deinen Fotos wählen. Danach zeigt dir die Hilfe direkt **Reisealbum erstellen**.
+
 **Aktivitäten** zeigt laufende und abgeschlossene Aufgaben wie Import, Standortprüfung und Updates. **Fotos ansehen** öffnet die bereits verfügbaren Bilder des jeweiligen Imports. Sobald die Gesichter prüfbereit sind, führt **Neue Gesichter prüfen** direkt zu ihnen. Wenn ein Import Hinweise meldet, öffne **Betroffene Pfade ansehen**. Wenn alle betroffenen Einträge in der Liste stehen, kannst du sie gezielt erneut prüfen.
 
 Unter **Aktivitäten → Hardware** siehst du, ob die Gesichtserkennung den Prozessor (**CPU**) oder die Grafikkarte (**GPU**) nutzt. Einen Wechsel zum Prozessor zeigt die App als **CPU-Ersatzbetrieb** an. Nach der ersten Analyse findest du dort auf dem Computer **Hardware prüfen**.
 
-![Tipp zum Zeitraum neben dem hervorgehobenen Filter in der Fotokarte](docs/screenshots/help.webp)
+![Die Hilfe markiert nach der Reiseauswahl die Schaltfläche „Reisealbum erstellen“](docs/screenshots/help.webp)
 
-![Rundtour im schmalen Fenster mit hervorgehobener Schaltfläche für den Bilderimport](docs/screenshots/help-compact.webp)
+![Die Hilfe pausiert im schmalen Fenster, während du einen Reisevorschlag auswählst](docs/screenshots/help-compact.webp)
 
 ![Aktivitäten mit Fotozugriff, offenen Gesichtern und ausgelassenen Dateien einzelner Importe](docs/screenshots/activities.webp)
 

@@ -1,14 +1,21 @@
 import type { AppPage } from "../../utils/navigation";
 
 export type HelpTopic = "photos" | "people" | "map" | "journeys" | "photobook" | "files" | "settings" | "activities";
-export type HelpDestination = "import" | "review" | "map" | "settings" | "activities";
+export type HelpDestination = "import" | "review" | "map" | "activities";
+export type HelpAdvance = "suggestions" | "unnamed" | "journey" | "choose-trip" | "maintenance";
+export interface HelpMapAction {
+  type: "journey" | "choose-trip";
+  sequence: number;
+}
 
 interface HelpStep {
   title: string;
   text: string;
   anchors: readonly string[];
   note?: string;
+  emptyLibraryNote?: string;
   action?: { destination: HelpDestination; label: string };
+  advance?: { destination: HelpAdvance; label: string };
 }
 
 interface Topic {
@@ -68,7 +75,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Aufnahmezeitraum eingrenzen",
         text: "Wähle unter „Zeitraum“ ein Start- und Enddatum. Du kannst auch nur eine Grenze setzen, um Fotos ab oder bis zu einem bestimmten Datum zu sehen.",
-        note: "Sobald deine Bibliothek Fotos enthält, findest du den Zeitraum bei den Filtern.",
+        emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du den Zeitraum bei den Filtern.",
         anchors: ["photo-dates"],
       },
     ],
@@ -81,18 +88,19 @@ export const helpTopics: Record<HelpTopic, Topic> = {
         title: "Gesichter prüfen",
         text: "Unter „Gesichter prüfen“ findest du Namensvorschläge, Gesichter ohne Namen und auffällige Zuordnungen. Du erreichst die Prüfung auch über „Personen“.",
         anchors: ["review-entry", "suggestions", "nav-people"],
-        action: openReview,
+        advance: { destination: "suggestions", label: "Vorschläge öffnen und weiter" },
       },
       {
         title: "Namensvorschläge prüfen",
         text: "Vergleiche unter „Vorschläge“ die Gesichter mit bereits bestätigten Aufnahmen. Unter „Auffällige Zuordnungen“ kannst du auch bestehende Zuordnungen anhand der Originalfotos vergleichen und korrigieren.",
-        anchors: ["suggestions", "assignments", "review-entry"],
+        anchors: ["suggestions"],
+        advance: { destination: "unnamed", label: "Ohne Namen öffnen und weiter" },
       },
       {
         title: "Gesichter zuordnen",
         text: "Öffne unter „Ohne Namen“ eine Gruppe. Markiere die passenden Gesichter, suche die Person oder lege sie neu an. Prüfe vor dem Bestätigen, wie viele Gesichter ausgewählt sind.",
         note: "Fehlt ein Gesicht? Öffne das Foto und wähle „Gesicht markieren“. Zeichne einen Rahmen oder tippe zwei Ecken an.",
-        anchors: ["unnamed", "review-entry"],
+        anchors: ["unnamed"],
       },
     ],
   },
@@ -130,16 +138,18 @@ export const helpTopics: Record<HelpTopic, Topic> = {
         title: "Fotos in zeitlicher Reihenfolge sehen",
         text: "Wechsle zu „Verlauf“ und grenze den Zeitraum ein. Wenn du bereits Fotos auf der Karte ausgewählt hast, nutze „Verlauf dieser Auswahl“.",
         anchors: ["map-journey"],
+        advance: { destination: "journey", label: "Verlauf öffnen und weiter" },
       },
       {
         title: "Eine Reise aus den Vorschlägen wählen",
-        text: "Öffne im Verlauf „Reisen entdecken“. Wähle eine Reise und sieh dir ihre Stopps an. Bei mehreren Stopps am selben Ort öffnet die Markierung eine Liste.",
-        anchors: ["map-trips", "map-journey"],
+        text: "Unter „Reisen entdecken“ kannst du eine Reise aus deinen Fotos auswählen. Nach der Auswahl geht die Hilfe beim Speichern als Album weiter.",
+        anchors: ["map-trips"],
+        advance: { destination: "choose-trip", label: "Reise auswählen" },
       },
       {
         title: "Die Reise als Album speichern",
-        text: "Sobald eine Reise ausgewählt ist, kannst du über „Reisealbum erstellen“ einen Namen vergeben. Das Album findest du später über „Alben“ in „Bilder“ oder über den Albumfilter der Karte.",
-        anchors: ["map-save-trip", "map-trips", "map-journey"],
+        text: "Wähle nach „Fertig“ die markierte Schaltfläche „Reisealbum erstellen“ und gib dem Album einen Namen. Du findest es später über „Alben“ in „Bilder“ oder über den Albumfilter der Karte.",
+        anchors: ["map-save-trip"],
       },
     ],
   },
@@ -184,14 +194,13 @@ export const helpTopics: Record<HelpTopic, Topic> = {
         title: "Daten und Wartung öffnen",
         text: "Unter „Daten und Wartung“ kannst du eine Sicherung erstellen oder wiederherstellen und die Speicherorte deiner Bibliothek prüfen.",
         anchors: ["maintenance"],
-        action: { destination: "settings", label: "Daten und Wartung öffnen" },
+        advance: { destination: "maintenance", label: "Daten und Wartung öffnen und weiter" },
       },
       {
         title: "Sicherung erstellen",
         text: "Speichere deine Face-Manager-Sicherung an einem Ort, den du wiederfindest. Prüfe beim Wiederherstellen anhand der Vorschau, ob du die richtige Bibliothek gewählt hast.",
         note: "Die Sicherung enthält unter anderem Namen, Zuordnungen und Einstellungen. Sichere deine Fotodateien separat.",
-        anchors: ["backup", "maintenance"],
-        action: { destination: "settings", label: "Daten und Wartung öffnen" },
+        anchors: ["backup"],
       },
     ],
   },
