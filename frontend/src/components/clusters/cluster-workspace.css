@@ -369,6 +369,25 @@
   }
 }
 
+@media (max-width: 400px) {
+  .review-page[data-compact-list] .person-review-navigation {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 2px;
+  }
+
+  .review-page[data-compact-list] .person-review-navigation > div {
+    display: contents;
+  }
+
+  .review-page[data-compact-list] .person-review-navigation :is(button, a) {
+    min-width: 0;
+    padding-inline: 5px;
+    text-align: start;
+  }
+}
+
 .face-action-history__dialog {
   width: min(560px, calc(100vw - 24px));
   max-height: calc(100dvh - 24px);
