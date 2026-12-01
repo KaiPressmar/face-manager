@@ -33,6 +33,14 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
 
     const route = `#/weltkarte/album/${albumId}`;
     await page.goto(`${webBase}/${route}`);
+    await page.getByRole('button', { name: 'Zurück zum Album', exact: true }).click();
+    await page.getByRole('button', { name: 'Albumfilter entfernen', exact: true }).waitFor();
+    const albumOriginId = await page.evaluate(() => history.state.faceManagerWorkspace.id);
+    await page.getByRole('button', { name: 'Auf Karte zeigen', exact: true }).click();
+    await page.getByRole('button', { name: 'Zurück zum Album', exact: true }).click();
+    await page.waitForFunction((id) => history.state?.faceManagerWorkspace?.id === id, albumOriginId);
+    await page.getByRole('button', { name: 'Albumfilter entfernen', exact: true }).waitFor();
+    await page.goto(`${webBase}/${route}`);
     const map = page.getByRole('group', { name: 'Weltkarte mit Fotostandorten' });
     const locations = page.getByRole('button', { name: 'Standorte', exact: true });
     const journey = page.getByRole('button', { name: 'Verlauf', exact: true });

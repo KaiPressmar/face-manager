@@ -204,6 +204,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const [suggestionsLoading, setSuggestionsLoading] = useState(true);
   const [suggestionsPending, setSuggestionsPending] = useState(false);
   const [suggestionsError, setSuggestionsError] = useState<string | null>(null);
+  const autoReviewToken = useRef<number>();
   const [workflowFeedback, setWorkflowFeedback] = useState<ReviewFeedback | null>(null);
   const workflowFeedbackId = useId();
   // Opening the page through a jump must not flash the suggestions inbox first:
@@ -1248,7 +1249,14 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       return;
     }
     appliedNavigationTokenRef.current = navigationTarget.token;
+    autoReviewToken.current = navigationTarget.autoReview && !restored ? navigationTarget.token : undefined;
     if (restored) return;
+    if (navigationTarget.autoReview) {
+      cancelPendingNavigation();
+      setWorkspaceView("suggestions");
+      setSelectedTarget(null);
+      return;
+    }
     if (navigationTarget.reviewView === "shared" || navigationTarget.reviewView === "directory" || navigationTarget.reviewView === "assignments") {
       cancelPendingNavigation();
       suggestionPhotoRequest.current?.abort();
@@ -1311,6 +1319,21 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     // Only a new navigation token should start a jump. The data loaders
     // resolve the pending destination when an authoritative list arrives.
   }, [navigationTarget, cancelPendingNavigation, loadSidebarData]);
+
+  useEffect(() => {
+    if (!active || !navigationTarget?.autoReview || autoReviewToken.current !== navigationTarget.token) return;
+    if (suggestionsLoading || suggestionsPending || isListLoading || (!listReady && !listError)) return;
+    autoReviewToken.current = undefined;
+    // Keep a failed source's retry visible unless the other source has known work.
+    if (suggestionsError) {
+      setWorkspaceView(!listError && openClusters.length > 0 ? "open" : "suggestions");
+    } else if (listError) {
+      setWorkspaceView(suggestionCount > 0 ? "suggestions" : "open");
+    } else {
+      setWorkspaceView(suggestionCount > 0 || openClusters.length === 0 ? "suggestions" : "open");
+    }
+  }, [active, navigationTarget, suggestionsLoading, suggestionsPending, isListLoading, listReady,
+    suggestionsError, listError, suggestionCount, openClusters.length]);
 
   useEffect(() => {
     const sectionKey = pendingArchiveScroll.current;
@@ -1956,6 +1979,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     >
       <header className="review-page__header" hidden={!!proposalDetail}>
         <h1>{profileCorrection && profileName ? `Zuordnungen von ${profileName}` : "Gesichter prüfen"}</h1>
+        {navigationTarget?.autoReview && autoReviewToken.current === navigationTarget.token &&
+          (suggestionsLoading || suggestionsPending || isListLoading || (!listReady && !listError)) &&
+          <p role="status">Prüfbereiche werden geladen …</p>}
         {workspaceView === "suggestions" && !sharedReviewActive && suggestionsPending && suggestionCount > 0 && (
           <p role="status">Vorschläge werden aktualisiert …</p>
         )}

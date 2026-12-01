@@ -39,10 +39,12 @@ class UiPreferencesTest(unittest.TestCase):
         imported = self.update({
             "map_style": "landscape", "map_country_names": True,
             "image_grid_size": "large", "help_introduction_seen": True,
+            "help_introduction_v2": "step_3",
         }, only_if_absent=True)
         self.assertEqual(imported, {
             "map_style": "satellite", "map_country_names": False,
             "image_grid_size": "large", "help_introduction_seen": True,
+            "help_introduction_v2": "step_3",
         })
         self.assertEqual(self.update({"map_style": "standard"}), {**imported, "map_style": "standard"})
         self.assertEqual(self.read(), {**imported, "map_style": "standard"})
@@ -52,6 +54,7 @@ class UiPreferencesTest(unittest.TestCase):
         for bad_values in (
             {"map_style": "street"}, {"image_grid_size": "tiny"}, {"map_country_names": "true"},
             {"map_country_names": 1}, {"map_country_names": None}, {"help_introduction_seen": []},
+            {"help_introduction_v2": "step_999"}, {"help_introduction_v2": True},
             {"ui_theme": "dark"},
         ):
             with self.subTest(bad_values=bad_values):

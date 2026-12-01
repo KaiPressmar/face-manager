@@ -10,12 +10,17 @@ Requests, nicht in diese Versionshinweise.
 ### Neu
 
 - Öffne unter „Aktivitäten“ die Fotos eines Imports und prüfe gezielt die Gesichter, die dabei hinzugekommen sind.
+- Suche in „Bilder“ nach Dateinamen oder Ordnerpfaden und kombiniere die Suche mit Filtern für Personen, Alben und Zeiträume.
 
 ### Verbessert
 
+- Hell und Dunkel sind in der ganzen App aufeinander abgestimmt. Hauptaktionen, ausgewählte Einträge und der Tastaturfokus sind leichter zu unterscheiden.
 - Face Manager läuft auf PCs und Laptops mit Windows oder Ubuntu.
 - In kleineren Laptopfenstern bleiben die Karte und ihre Fotos oder Reisestopps nebeneinander sichtbar.
-- Die Rundtour markiert wichtige Bedienelemente direkt in der App. Die Hilfe führt dich zu Namensvorschlägen und unbenannten Gesichtern weiter. Nach der Auswahl einer Reise zeigt sie dir, wo du das Album erstellst.
+- Die Rundtour markiert wichtige Bedienelemente direkt in der App und lässt sich an der zuletzt besuchten Stelle fortsetzen.
+- „Gesichter prüfen“ führt zu offenen Vorschlägen oder unbenannten Gesichtern. Aus der Prüfung oder von der Karte findest du direkt zum Ausgangsfoto oder Album zurück.
+- In den Aktivitäten siehst du, wie viele Dateien wegen eines nicht unterstützten Bildformats ausgelassen wurden.
+- Unter „Daten und Wartung“ siehst du den letzten auf diesem Gerät erstellten Sicherungsexport und die Folgen einer Bibliotheksbereinigung vor dem Bestätigen.
 
 ### Behoben
 

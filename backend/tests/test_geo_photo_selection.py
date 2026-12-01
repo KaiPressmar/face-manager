@@ -74,6 +74,62 @@ class GeoPhotoSelectionTest(unittest.TestCase):
         page = self.list_images(from_date=date(2026, 5, 4), to_date=date(2026, 5, 4))
         self.assertEqual({item["id"] for item in page["items"]}, {1, 2, 3, 5, 7})
 
+    def test_literal_search_combines_filters_and_displays_matching_location(self):
+        archive = self.folder / "Stadt Museum"
+        alias = "Muse\u0301um Straße %_2026"
+        album_id = "a" * 32
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute(
+                "INSERT INTO album(id, name, created_at, updated_at) VALUES (?, 'Reise', '', '')", (album_id,),
+            )
+            conn.executemany(
+                "INSERT INTO album_photo(album_id, image_id, position) VALUES (?, ?, ?)",
+                [(album_id, image_id, position) for position, image_id in enumerate((1, 2, 4))],
+            )
+            for image_id in (1, 2, 4):
+                filename = f"{alias} ({image_id}).jpg"
+                conn.execute(
+                    """INSERT INTO image_location(image_id, path, directory, filename, created_at)
+                    VALUES (?, ?, ?, ?, '2026-01-01')""",
+                    (image_id, str(archive / filename), str(archive), filename),
+                )
+
+        query = "  MUSÉUM STRASSE %_2026  "
+        first = self.list_images(search=query, offset=0, limit=1)
+        second = self.list_images(search=query, offset=1, limit=1)
+        self.assertEqual(first["total"], 3)
+        self.assertEqual(second["total"], 3)
+        self.assertEqual([first["items"][0]["id"], second["items"][0]["id"]], [1, 2])
+        self.assertEqual(first["items"][0]["filename"], f"{alias} (1).jpg")
+        self.assertEqual(first["items"][0]["location_count"], 2)
+        self.assertEqual(self.list_images(search="%x2026")["total"], 0)
+        self.assertEqual(self.list_images(search="%_2026", folders=[str(self.folder / "east")])["total"], 0)
+        self.assertEqual(self.list_images(search="stadt museum")["total"], 3)
+
+        scoped = dict(folders=[str(archive)], persons=["Anna"], search=query, album_id=album_id,
+                      from_date=date(2026, 5, 4), to_date=date(2026, 5, 4))
+        self.assertEqual([item["id"] for item in self.list_images(**scoped)["items"]], [1])
+        explicit_selection = _GeoSelectionBody(image_ids=[1, 4])
+        page = app.search_selected_images(
+            self.request, explicit_selection, folders=[], persons=[], face_statuses=[], all_photos=True,
+            search="(4).jpg",
+        )
+        self.assertEqual([item["id"] for item in page["items"]], [4])
+
+    def test_photo_search_accepts_windows_display_paths_for_stored_wsl_locations(self):
+        folder = "/mnt/e/Fotoarchiv/Über den Dächern"
+        filename = "IMG_002.JPG"
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute(
+                "INSERT INTO image_location(image_id, path, directory, filename) VALUES (2, ?, ?, ?)",
+                (f"{folder}/{filename}", folder, filename),
+            )
+        with patch("backend.services.desktop.is_windows_host", return_value=False):
+            for search in (r"E:\Fotoarchiv\Über den Dächern\IMG_002.JPG", "/MNT/E/FOTOARCHIV"):
+                with self.subTest(search=search):
+                    page = self.list_images(search=search)
+                    self.assertEqual([item["filename"] for item in page["items"]], [filename])
+
     def test_exact_sets_use_one_id_bind_and_keep_map_cursor(self):
         selection = _GeoSelectionBody(image_ids=[*range(10, 2510), 1, 2, 4, 5, 4])
         page = app.search_selected_images(self.request, selection, folders=[], persons=[], face_statuses=[], all_photos=True)

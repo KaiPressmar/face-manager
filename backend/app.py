@@ -141,7 +141,8 @@ from .services.idle_recluster import IdleReclusterScheduler
 from .services.shared_libraries import shared_library_preview
 from .services.shared_sync_import import SharedImportAnalysis
 from .services.pipeline import ImportCancelled, ImportProcessor
-from .services.image_path_cleanup import ImagePathCleanup
+from .services.image_path_cleanup import CleanupReviewChanged, ImagePathCleanup
+from .services.library_backup_status import last_library_export, record_library_export
 from .services.person_suggestion_worker import PersonSuggestionWorker
 from .services.background_activities import BackgroundActivity, background_activities
 from .services.geo import PHOTO_METADATA_ACTIVITY, geo_backfill
@@ -1582,6 +1583,7 @@ def api_export_database():
         if os.path.exists(temp_path):
             os.unlink(temp_path)
 
+    record_library_export(Path(DB_PATH).parent)
     return Response(
         payload,
         media_type="application/octet-stream",
@@ -1589,6 +1591,12 @@ def api_export_database():
             "Content-Disposition": 'attachment; filename="face-manager-database.sqlite"'
         },
     )
+
+
+@app.get("/api/database/export-status")
+def api_database_export_status(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return {"generated_at": last_library_export(Path(DB_PATH).parent)}
 
 
 def _restore_work_file(db_path: Path, purpose: str) -> Path:
@@ -3476,10 +3484,32 @@ def api_get_image_path_cleanup():
 
 
 @app.post("/api/maintenance/image-paths")
-def api_start_image_path_cleanup(remove_missing: bool = True):
+def api_start_image_path_cleanup(remove_missing: bool = False):
     """Queue a low-priority validation of every stored image location."""
+    if remove_missing:
+        raise HTTPException(status_code=409, detail="Prüfe zuerst die Auswirkungen der Bereinigung.")
     with library.write_lock:
-        return image_path_cleanup.start("manual" if remove_missing else "manual_check")
+        library.get_generation()
+        return image_path_cleanup.start("manual_check")
+
+
+@app.post("/api/maintenance/image-paths/review")
+def api_review_image_path_cleanup():
+    with library.write_lock:
+        return image_path_cleanup.start("manual_review", generation=library.get_generation())
+
+
+class _CleanupConfirmation(BaseModel):
+    token: str = Field(min_length=1, max_length=64)
+
+
+@app.post("/api/maintenance/image-paths/removal")
+def api_confirm_image_path_cleanup(confirmation: _CleanupConfirmation):
+    with library.write_lock:
+        try:
+            return image_path_cleanup.start("manual", generation=library.get_generation(), review_token=confirmation.token)
+        except CleanupReviewChanged as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 def _stored_image_geometry(row) -> tuple[int, int, int] | None:
@@ -3868,6 +3898,7 @@ def get_images(
     to_date: date | None = None,
     album_id: str | None = None,
     import_job_id: str | None = None,
+    search: Annotated[str | None, Query(max_length=1024)] = None,
 ):
     """List images and oriented face boxes.
 
@@ -3878,6 +3909,7 @@ def get_images(
         sort_direction: Primary gallery sort direction.
         limit: Maximum number of images returned in one page.
         offset: Starting image offset for pagination.
+        search: Optional literal substring of a stored filename or path.
 
     Returns:
         Paginated image dictionaries containing nested face data.
@@ -3887,7 +3919,7 @@ def get_images(
     if bounds or from_date or to_date or album_id is not None:
         selection = validated_photo_selection(GeoPhotoSelection(bounds, from_date, to_date, album_id=album_id))
     return _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                            face_statuses, all_photos, selection, import_job_id)
+                            face_statuses, all_photos, selection, import_job_id, search)
 
 
 @app.post("/api/images/search")
@@ -3903,14 +3935,15 @@ def search_selected_images(
     face_statuses: List[str] = Query(default=[]),
     all_photos: bool = False,
     import_job_id: str | None = None,
+    search: Annotated[str | None, Query(max_length=1024)] = None,
 ):
     """Apply regular library filters to an explicit photo selection."""
     return _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                            face_statuses, all_photos, selection.to_selection(), import_job_id)
+                            face_statuses, all_photos, selection.to_selection(), import_job_id, search)
 
 
 def _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                     face_statuses, all_photos, selection, import_job_id=None):
+                     face_statuses, all_photos, selection, import_job_id=None, search=None):
     generation = library.get_generation()
     display_platform = get_display_platform(request)
     normalized_folders = [normalize_import_folder_path(folder) for folder in folders]
@@ -3926,6 +3959,7 @@ def _get_images_page(request, folders, persons, sort_by, sort_direction, limit, 
         all_photos=all_photos,
         **import_filter,
         **({"selection": selection} if selection is not None else {}),
+        **({"search": search} if search is not None else {}),
     )
     items = _group_image_rows(rows, display_platform)
     available_persons = list_available_image_persons(normalized_folders, **import_filter)

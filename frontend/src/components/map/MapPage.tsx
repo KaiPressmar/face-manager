@@ -1098,6 +1098,11 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
         reloadAlbums();
       }}>Erneut versuchen</button></p>
       : <p className="gps-page__route-note" role="status">Album wird geladen …</p>)}
+    {openAlbumId && selectedAlbum?.id === openAlbumId && onReturnToPhoto && (
+      <div className="gps-page__route-note gps-page__photo-context">
+        <button type="button" className="secondary-button" onClick={onReturnToPhoto}>{returnToPhotoLabel}</button>
+      </div>
+    )}
 
     {isJourney && trip && <section className="gps-page__selection gps-page__trip-context" aria-label="Ausgewählte Reise"
       ref={selectedTripSummary} tabIndex={-1}>

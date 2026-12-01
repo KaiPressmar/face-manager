@@ -453,6 +453,7 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
     canBack: record.position > 0,
     canForward: record.hasForward,
     backPage: known.current.get(record.position - 1)?.entry.page,
+    backId: known.current.get(record.position - 1)?.id,
     forwardPage: known.current.get(record.position + 1)?.entry.page,
   };
 }

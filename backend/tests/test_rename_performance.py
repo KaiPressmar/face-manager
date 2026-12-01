@@ -323,7 +323,8 @@ class RenameCandidateQueryTest(unittest.TestCase):
         from backend.services.image_path_cleanup import ImagePathCleanup
 
         image_id, source, target, staging = self._interrupt_rename(after_move=1)
-        self.assertEqual(ImagePathCleanup._remove_missing([str(source)]), (0, 0, []))
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual(ImagePathCleanup._observe_paths(conn, [str(source)], None), [])
         self.assertFalse(source.exists())
         self.assertEqual(staging.read_bytes(), b"original bytes")
 

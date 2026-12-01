@@ -1,6 +1,36 @@
 .image-window { position: relative; }
 .image-window__card { position: absolute; }
 
+.filter-bar__photo-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.filter-bar__photo-search label {
+  color: var(--theme-text-secondary, var(--text-muted));
+  font-size: .875rem;
+  font-weight: 650;
+}
+
+.filter-bar__photo-search .filter-bar__search {
+  flex: 1 1 10rem;
+  min-width: 0;
+  width: auto;
+  max-width: 28rem;
+}
+
+.filter-bar__photo-search input::-webkit-search-cancel-button { display: none; }
+
+.filter-bar__photo-search .filter-bar__control {
+  height: auto;
+  min-width: 2.25rem;
+  justify-content: center;
+  padding-block: .35em;
+  white-space: normal;
+}
+
 .photo-selection-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -239,6 +269,8 @@
   .filter-bar--photos .filter-bar__actions {
     flex: 0 1 auto;
   }
+
+  .filter-bar__photo-search { flex: 1 0 100%; }
 
   .filter-bar--photos .filter-bar__person-options,
   .filter-bar--photos .library-active-filters {

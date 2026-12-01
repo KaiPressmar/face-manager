@@ -8,13 +8,13 @@ import os
 import stat
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Iterable, Iterator, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Callable, Iterable, Iterator, Literal, Optional, Set, Tuple, TypedDict
 
 import numpy as np
 from PIL import Image, ImageFile, UnidentifiedImageError
@@ -74,6 +74,21 @@ IMPORT_ISSUE_MESSAGES = {
     "image_changed": "Der Inhalt der Datei hat sich geändert.",
     "image_failed": "Die Verarbeitung der Datei konnte nicht abgeschlossen werden.",
 }
+
+# Recognize common image filenames without opening them. Keep this independent
+# of the import allowlist so old scan reports survive changes to format support.
+RECOGNIZED_PHOTO_SUFFIXES = frozenset({
+    ".arw", ".avif", ".bmp", ".cr2", ".cr3", ".crw", ".dng", ".gif",
+    ".heic", ".heif", ".hif", ".jfif", ".jpeg", ".jpg", ".jxl", ".nef",
+    ".nrw", ".orf", ".pef", ".png", ".raf", ".rw2", ".srw", ".tif",
+    ".tiff", ".webp", ".x3f",
+})
+
+
+class UnsupportedFormatScan(TypedDict):
+    counts: dict[str, int]
+    scope: Literal["folder", "retry"]
+    complete: bool
 
 
 def _report_import_issue(progress: ProgressCallback, path, kind: str, **counts) -> str:
@@ -497,17 +512,35 @@ class ImportProcessor:
             }
         )
         scan_failed = False
+        scan_finished = False
+        unsupported_formats: Counter[str] = Counter()
 
         def scan_progress(changes):
             nonlocal scan_failed
             scan_failed = scan_failed or "issue" in changes
             progress_callback(changes)
 
-        if retry_paths:
-            check_import_source(folder)
-            image_paths = self._retry_images(folder, retry_paths, scan_progress, cancel_event)
-        else:
-            image_paths = self._find_images(folder, scan_progress, cancel_event, require_root=True)
+        def count_unsupported(path: Path) -> None:
+            unsupported_formats[path.suffix[1:].lower()] += 1
+
+        try:
+            if retry_paths:
+                check_import_source(folder)
+                image_paths = self._retry_images(
+                    folder, retry_paths, scan_progress, cancel_event, on_unsupported=count_unsupported,
+                )
+            else:
+                image_paths = self._find_images(
+                    folder, scan_progress, cancel_event, require_root=True, on_unsupported=count_unsupported,
+                )
+            scan_finished = True
+        finally:
+            format_scan: UnsupportedFormatScan = {
+                "counts": dict(unsupported_formats),
+                "scope": "retry" if retry_paths else "folder",
+                "complete": scan_finished and not scan_failed,
+            }
+            progress_callback({"unsupported_format_scan": format_scan})
         if not image_paths and scan_failed:
             check_import_source(folder)
             raise ImportFailed("Es konnten keine Bilder aus den nicht erreichbaren Pfaden gelesen werden.")
@@ -810,6 +843,7 @@ class ImportProcessor:
         cancel_event: Optional[threading.Event] = None,
         *,
         require_root: bool = False,
+        on_unsupported: Optional[Callable[[Path], None]] = None,
     ) -> list[Path]:
         """Find supported images below a folder.
 
@@ -839,8 +873,11 @@ class ImportProcessor:
                 cls._raise_if_cancelled(cancel_event)
             for filename in filenames:
                 path = Path(_stored_filesystem_path(root)) / filename
-                if path.suffix.lower() in cls.IMAGE_SUFFIXES:
+                suffix = path.suffix.lower()
+                if suffix in cls.IMAGE_SUFFIXES:
                     image_paths.append(path)
+                elif on_unsupported is not None and suffix in RECOGNIZED_PHOTO_SUFFIXES:
+                    on_unsupported(path)
             if progress_callback is not None:
                 progress_callback(
                     {
@@ -851,10 +888,20 @@ class ImportProcessor:
         return image_paths
 
     @classmethod
-    def _retry_images(cls, folder: Path, retry_paths, progress, cancel_event) -> list[Path]:
+    def _retry_images(
+        cls, folder: Path, retry_paths, progress, cancel_event, *,
+        on_unsupported: Optional[Callable[[Path], None]] = None,
+    ) -> list[Path]:
         """Rescan recorded subdirectories and reconsider recorded files within the source."""
         source_root = os.path.realpath(_filesystem_path(folder))
         image_paths = {}
+        seen_unsupported: set[Path] = set()
+
+        def count_once(path: Path) -> None:
+            if on_unsupported is not None and path not in seen_unsupported:
+                seen_unsupported.add(path)
+                on_unsupported(path)
+
         for entry in retry_paths:
             cls._raise_if_cancelled(cancel_event)
             path = Path(entry["path"])
@@ -872,7 +919,9 @@ class ImportProcessor:
                 _report_import_issue(progress, path, unavailable)
                 continue
             if kind == "directory_unavailable":
-                image_paths.update(dict.fromkeys(cls._find_images(path, progress, cancel_event)))
+                image_paths.update(dict.fromkeys(cls._find_images(
+                    path, progress, cancel_event, on_unsupported=count_once,
+                )))
             elif path.suffix.lower() in cls.IMAGE_SUFFIXES:
                 image_paths[path] = None
         return list(image_paths)

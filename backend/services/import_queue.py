@@ -22,9 +22,11 @@ from ..db.schema import create_import_review_tables, get_conn
 from ..error_logging import configure_error_logging
 from .pipeline import (
     IMPORT_ISSUE_MESSAGES,
+    RECOGNIZED_PHOTO_SUFFIXES,
     ImportCancelled,
     ImportProcessor,
     ImportSourceUnavailable,
+    UnsupportedFormatScan,
     check_import_source,
     configure_processing_slots,
 )
@@ -52,6 +54,25 @@ def _issue_entries(value, *, limit: int | None = MAX_IMPORT_ISSUES) -> list[dict
         and isinstance(item.get("kind"), str)
         and item["kind"] in IMPORT_ISSUE_MESSAGES
     ]
+
+
+def _unsupported_format_scan(value) -> UnsupportedFormatScan | None:
+    if not isinstance(value, dict):
+        return None
+    counts = value.get("counts")
+    scope = value.get("scope")
+    complete = value.get("complete")
+    if not isinstance(counts, dict) or scope not in ("folder", "retry") or not isinstance(complete, bool):
+        return None
+    return {
+        "counts": {
+            suffix: count
+            for suffix, count in counts.items()
+            if f".{suffix}" in RECOGNIZED_PHOTO_SUFFIXES and type(count) is int and count > 0
+        },
+        "scope": scope,
+        "complete": complete,
+    }
 
 
 def _load_json(value, default):
@@ -274,6 +295,7 @@ class ImportJob:
     last_error: Optional[str] = None
     issue_counts: dict[str, int] = field(default_factory=dict)
     issues: list[dict[str, str]] = field(default_factory=list)
+    unsupported_format_scan: UnsupportedFormatScan | None = None
     retry_paths: list[dict[str, str]] = field(default_factory=list, repr=False)
     has_earlier_run: bool = False
     earlier_runs_added_images: int = 0
@@ -301,6 +323,7 @@ class ImportJob:
         self.stage_current = self.stage_total = 0
         self.issue_counts.clear()
         self.issues.clear()
+        self.unsupported_format_scan = None
 
     def to_dict(
         self,
@@ -318,6 +341,11 @@ class ImportJob:
         result = {item.name: getattr(self, item.name) for item in fields(self) if item.name != "retry_paths"}
         result["issue_counts"] = self.issue_counts.copy()
         result["issues"] = [issue.copy() for issue in self.issues]
+        if self.unsupported_format_scan is not None:
+            result["unsupported_format_scan"] = {
+                **self.unsupported_format_scan,
+                "counts": self.unsupported_format_scan["counts"].copy(),
+            }
         result["can_retry_issues"] = self.can_retry_issues()
         result["queue_position"] = queue_position
         result["elapsed_seconds"] = (
@@ -734,6 +762,7 @@ class ImportJobRepository:
         return json.dumps({
             "counts": job.issue_counts,
             "entries": job.issues,
+            "unsupported_format_scan": job.unsupported_format_scan,
             "added_images": job.added_images,
             "known_images": job.known_images,
             "has_earlier_run": job.has_earlier_run,
@@ -786,6 +815,7 @@ class ImportJobRepository:
                 if kind in IMPORT_ISSUE_MESSAGES and type(value) is int and value > 0
             } if isinstance(counts, dict) else {},
             issues=_issue_entries(report.get("entries")),
+            unsupported_format_scan=_unsupported_format_scan(report.get("unsupported_format_scan")),
             retry_paths=_issue_entries(_load_json(row["retry_paths"], []), limit=None),
             has_earlier_run=report.get("has_earlier_run") is True,
             earlier_runs_added_images=count("earlier_runs_added_images") or 0,

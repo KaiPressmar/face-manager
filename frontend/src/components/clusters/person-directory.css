@@ -26,6 +26,12 @@
   overflow-wrap: anywhere;
 }
 
+.person-directory :is(.person-directory__heading, .person-directory__profile) > h1 {
+  font-size: var(--font-title);
+  line-height: 1.15;
+  letter-spacing: -.025em;
+}
+
 .person-directory__photos > h2 {
   font-size: 1rem;
 }
@@ -86,7 +92,7 @@
   width: min(100%, 22rem);
   min-height: 44px;
   padding: 7px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--theme-control-border);
   border-radius: var(--radius-sm);
   background: var(--surface-1);
   color: var(--text);
@@ -132,7 +138,7 @@
 
 .person-directory :is(.person-directory__heading, .person-directory__actions, .person-directory__search, .person-directory__paging) :is(button, input):focus-visible,
 .person-directory__tile:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--theme-focus);
   outline-offset: 3px;
 }
 

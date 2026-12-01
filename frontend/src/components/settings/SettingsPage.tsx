@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AppSettings,
-  ImagePathCleanupStatus,
   autoTuneClusterThreshold,
   checkForUpdates,
   exportDatabase,
@@ -20,7 +19,16 @@ import SharedLibrarySettings from "./SharedLibrarySettings";
 import type { SharedLibraryController } from "../../hooks/useSharedLibrary";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { countWithLabel } from "../../utils/germanFormatting";
-import { downloadRestoreBackup, hasRestoreBackup, previewDatabaseRestore, type RestorePreview } from "../../utils/libraryMaintenance";
+import {
+  applyImagePathCleanup,
+  downloadRestoreBackup,
+  fetchLibraryExportStatus,
+  hasRestoreBackup,
+  previewDatabaseRestore,
+  reviewImagePathCleanup,
+  type RestorePreview,
+  type ReviewedImagePathCleanupStatus,
+} from "../../utils/libraryMaintenance";
 import RestoreConfirmation from "./RestoreConfirmation";
 import ArchiveRepair from "./ArchiveRepair";
 import { subscribeToTopic } from "../../utils/events";
@@ -133,9 +141,22 @@ const MAINTENANCE_DESTINATIONS = [
 
 type FeedbackArea = "erkennung" | "updates" | "protokoll";
 type StrictnessSave = { value: number; revision: number; libraryId?: string };
+type BackupStatus = { status: "loading" | "error" } | { status: "loaded"; generatedAt: string | null };
 
-const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({ active }: { active: boolean }) {
-  const [pathCleanup, setPathCleanup] = useState<ImagePathCleanupStatus | null>(null);
+const maintenanceDate = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short" });
+
+function formatMaintenanceDate(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : maintenanceDate.format(date);
+}
+
+const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({
+  active, pathCleanup, setPathCleanup,
+}: {
+  active: boolean;
+  pathCleanup: ReviewedImagePathCleanupStatus | null;
+  setPathCleanup: (next: ReviewedImagePathCleanupStatus) => void;
+}) {
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [statusUnavailable, setStatusUnavailable] = useState(false);
@@ -169,15 +190,23 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({ active }
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [active, revision]);
+  }, [active, revision, setPathCleanup]);
 
   const running = starting || pathCleanup?.status === "queued" || pathCleanup?.status === "running";
-  const start = async (removeMissing: boolean) => {
-    setConfirmRemoval(false);
+  const review = pathCleanup?.review;
+  const start = async (operation: "check" | "review" | { token: string }) => {
+    if (running) return;
+    setConfirmRemoval(operation === "review");
     setStarting(true);
     setError(null);
     try {
-      setPathCleanup(await startImagePathCleanup(removeMissing));
+      const request = operation === "check" ? startImagePathCleanup(false) : operation === "review" ?
+        reviewImagePathCleanup() : applyImagePathCleanup(operation.token);
+      const next = await request;
+      if (operation === "review" && next.reason !== "manual_review") {
+        setError("Es läuft bereits eine andere Prüfung. Versuche es danach erneut.");
+      }
+      setPathCleanup(next);
       setStatusUnavailable(false);
       setRevision((current) => current + 1);
     } catch (cleanupError) {
@@ -202,7 +231,9 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({ active }
       }
       break;
     case "failed":
-      summary = "Die letzte Pfadprüfung konnte nicht abgeschlossen werden.";
+      summary = pathCleanup.reason === "manual" || pathCleanup.reason === "manual_review"
+        ? "Die Bereinigung konnte nicht abgeschlossen werden. Prüfe die Auswirkungen erneut."
+        : "Die letzte Pfadprüfung konnte nicht abgeschlossen werden.";
       break;
     case "idle":
       summary = "Noch keine Pfadprüfung in dieser Sitzung ausgeführt.";
@@ -215,12 +246,12 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({ active }
       <p className="settings-card__copy">Prüfe, ob deine Originalfotos erreichbar sind. Verbinde dafür auch externe Laufwerke und gemeinsame Ordner.</p>
       <div className="settings-maintenance-status" aria-live="polite">{summary}</div>
       <div className="settings-actions">
-        <button className="neon-card" type="button" onClick={() => void start(false)} disabled={running}>
+        <button className="neon-card" type="button" onClick={() => void start("check")} disabled={running}>
           {running ? "Pfadprüfung läuft…" : "Speicherorte prüfen"}
         </button>
-        {pathCleanup?.status === "completed" && pathCleanup.unavailable_paths > 0 && (
-          <button className="secondary-button" type="button" onClick={() => setConfirmRemoval(true)} disabled={running}>
-            Fehlende Einträge bereinigen
+        {Boolean(pathCleanup?.last_check?.unavailable_paths || pathCleanup?.unavailable_paths) && (
+          <button className="secondary-button" type="button" onClick={() => void start("review")} disabled={running}>
+            Bereinigung prüfen
           </button>
         )}
       </div>
@@ -231,12 +262,27 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({ active }
       {active && confirmRemoval && <div className="modal-backdrop">
         <section ref={confirmation} className="settings-card library-maintenance-dialog"
           role="dialog" aria-modal="true" aria-labelledby="remove-missing-photos-title">
-          <h2 id="remove-missing-photos-title">Fehlende Einträge entfernen?</h2>
-          <p>Face Manager entfernt fehlende Dateien aus der Bibliothek, wenn ihr Ordner erreichbar ist. Fehlt der letzte Speicherort eines Fotos, gehen dessen Zuordnungen und Albumzugehörigkeiten verloren.</p>
+          <h2 id="remove-missing-photos-title">Auswirkungen der Bereinigung</h2>
+          <p>Die Bereinigung entfernt Einträge aus der Bibliothek. Fehlt der letzte Speicherort eines Fotos, werden dessen Gesichter, Zuordnungen und Albumzugehörigkeiten entfernt.</p>
+          {error ? <p role="alert">{error}</p> : running ? <p role="status">Die Auswirkungen werden geprüft…</p>
+            : review && review.paths > 0 ? <>
+              <ul>
+                <li>{countWithLabel(review.paths, "fehlender Speicherort", "fehlende Speicherorte")}</li>
+                <li>{countWithLabel(review.photos, "Foto vollständig betroffen", "Fotos vollständig betroffen")}</li>
+                <li>{countWithLabel(review.faces, "Gesicht", "Gesichter")}, davon {countWithLabel(review.assignments,
+                  "bestätigte Personenzuordnung", "bestätigte Personenzuordnungen")}</li>
+                <li>{countWithLabel(review.album_memberships, "Albumzugehörigkeit", "Albumzugehörigkeiten")}
+                  {review.album_covers > 0 && `, ${countWithLabel(review.album_covers, "Albumtitelbild", "Albumtitelbilder")}`}</li>
+              </ul>
+              <p>Face Manager prüft diese Auswahl vor dem Entfernen erneut. Bei Änderungen ist eine neue Vorschau erforderlich.</p>
+            </> : pathCleanup?.status === "failed" ? <p role="alert">Die Vorschau konnte nicht erstellt werden.</p>
+              : <p>Es gibt keine sicher entfernbaren Einträge. Nicht erreichbare Laufwerke bleiben geschützt.</p>}
           <div className="settings-actions">
             <button type="button" className="secondary-button" data-initial-focus
               onClick={() => setConfirmRemoval(false)}>Abbrechen</button>
-            <button type="button" className="primary-button" onClick={() => void start(true)}>Fehlende Einträge entfernen</button>
+            <button type="button" className="primary-button settings-cleanup-confirmation"
+              disabled={running || !review?.paths || Boolean(error)}
+              onClick={() => review && void start({ token: review.token })}>Fehlende Einträge entfernen</button>
           </div>
         </section>
       </div>}
@@ -278,7 +324,10 @@ const SettingsPage: React.FC<{
   const [isInspectingBackup, setIsInspectingBackup] = useState(false);
   const [pendingRestore, setPendingRestore] = useState<{ file: File; preview: RestorePreview } | null>(null);
   const [restoreBackupAvailable, setRestoreBackupAvailable] = useState(false);
+  const [backupStatus, setBackupStatus] = useState<BackupStatus>({ status: "loading" });
+  const [backupStatusRevision, setBackupStatusRevision] = useState(0);
   const [backupFeedback, setBackupFeedback] = useState<{ text: string; error?: boolean } | null>(null);
+  const [pathCleanup, setPathCleanup] = useState<ReviewedImagePathCleanupStatus | null>(null);
   const backupInFlight = useRef(false);
   const backupActionDisabled = isExporting || isImporting || isInspectingBackup
     || isSaving || isSavingClustering || isAutoTuning || cachePolicySaving
@@ -323,6 +372,7 @@ const SettingsPage: React.FC<{
 
   const invalidateSettingsDrafts = useCallback(() => {
     settingsEpoch.current += 1;
+    setPathCleanup(null);
     strictnessRevisionRef.current += 1;
     if (strictnessSaveTimerRef.current !== null) window.clearTimeout(strictnessSaveTimerRef.current);
     strictnessSaveTimerRef.current = null;
@@ -364,6 +414,17 @@ const SettingsPage: React.FC<{
     }).catch(() => {});
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    void fetchLibraryExportStatus().then(({ generated_at }) => {
+      if (!cancelled) setBackupStatus({ status: "loaded", generatedAt: generated_at });
+    }).catch(() => {
+      if (!cancelled) setBackupStatus({ status: "error" });
+    });
+    return () => { cancelled = true; };
+  }, [active, backupStatusRevision]);
 
   useEffect(() => {
     let cancelled = false;
@@ -690,10 +751,11 @@ const SettingsPage: React.FC<{
     try {
       if (previous) {
         saveDatabaseBlob(await downloadRestoreBackup(), "face-manager-vorherige-bibliothek.sqlite");
-        setBackupFeedback({ text: "Die Sicherung der vorherigen Bibliothek ist heruntergeladen." });
+        setBackupFeedback({ text: "Der Download der vorherigen Bibliothek wurde gestartet." });
       } else {
         saveDatabaseBlob(await exportDatabase(), "face-manager-database.sqlite");
-        setBackupFeedback({ text: "Die Sicherung wurde erstellt." });
+        setBackupFeedback({ text: "Der Sicherungsexport wurde erstellt. Der Download wurde gestartet." });
+        setBackupStatusRevision((revision) => revision + 1);
       }
     } catch (exportError) {
       setBackupFeedback({
@@ -1222,6 +1284,23 @@ const SettingsPage: React.FC<{
               <header className="settings-group__header">
                 <h2 tabIndex={-1}>Daten und Wartung</h2>
               </header>
+              <section className="settings-card" aria-labelledby="library-maintenance-overview">
+                <h3 id="library-maintenance-overview" className="settings-card__title">Bibliotheksstatus</h3>
+                <dl>
+                  <dt><strong>Letzter Sicherungsexport</strong></dt>
+                  <dd>{backupStatus.status === "loaded" ? backupStatus.generatedAt
+                    ? <time dateTime={backupStatus.generatedAt}>{formatMaintenanceDate(backupStatus.generatedAt)}</time>
+                    : "Auf diesem Gerät ist noch kein Sicherungsexport vermerkt."
+                    : backupStatus.status === "error" ? "Der Zeitpunkt ist nicht verfügbar." : "Der Zeitpunkt wird geladen…"}</dd>
+                  <dt><strong>Letzte Prüfung der Originale</strong></dt>
+                  <dd>{pathCleanup?.last_check ? <>
+                    <time dateTime={pathCleanup.last_check.completed_at}>{formatMaintenanceDate(pathCleanup.last_check.completed_at)}</time>
+                    {" · "}{pathCleanup.last_check.unavailable_paths.toLocaleString("de-DE")} von{" "}
+                    {countWithLabel(pathCleanup.last_check.scanned_paths, "Speicherort", "Speicherorten")} waren nicht erreichbar.
+                  </> : "In dieser Sitzung wurden die Speicherorte noch nicht geprüft."}</dd>
+                </dl>
+                <p className="settings-card__copy">Der Sicherungsexport enthält Bibliotheksdaten wie Zuordnungen und Alben. Prüfe, wo dein Gerät die heruntergeladene Datei gespeichert hat. Sichere die Originalfotos separat. Vorschauen sind lokale Zwischendaten.</p>
+              </section>
               <nav className="settings-maintenance-nav" aria-label="Daten und Wartung">
                 {MAINTENANCE_DESTINATIONS.filter(({ id }) => id !== "shared-library-title" || sharedMaintenanceAvailable)
                   .map(({ id, label }) => (
@@ -1292,7 +1371,8 @@ const SettingsPage: React.FC<{
 
             <div className="settings-maintenance-group">
               <h3 id="settings-storage" tabIndex={-1}>Speicherorte und Vorschauen</h3>
-              <ImagePathCleanupCard active={active} />
+              <ImagePathCleanupCard key={settings?.library_id} active={active}
+                pathCleanup={pathCleanup} setPathCleanup={setPathCleanup} />
               {settings && <PreviewCacheSettings key={cachePolicyRevision} settings={settings}
                 disabled={isImporting || cachePolicySaving} onSavingChange={setCachePolicySaving} />}
             </div>

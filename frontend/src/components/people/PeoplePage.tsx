@@ -26,6 +26,8 @@ const MAX_GEOMETRY_REQUESTS = 4;
 const LIVE_REFRESH_BATCH_MS = 2500;
 const FINAL_REFRESH_DELAY_MS = 120;
 const USER_IDLE_DELAY_MS = 900;
+const PHOTO_SEARCH_DELAY_MS = 250;
+const PHOTO_SEARCH_MAX_LENGTH = 1024;
 const IMAGE_GRID_SIZE_OPTIONS: Array<{
   value: ImageGridSize;
   label: string;
@@ -45,6 +47,7 @@ interface PhotoWorkspace {
   folders: string[];
   persons: string[];
   statuses: string[];
+  photoSearch?: string;
   sortBy: ImageGroupingMode;
   sortDirection: SortDirection;
   queryKey: string;
@@ -149,6 +152,11 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const [images, setImages] = useState<FaceImage[]>([]);
   const [availablePersons, setAvailablePersons] = useState<string[]>([]);
   const [selectedPersons, setSelectedPersons] = useState<string[]>([]);
+  const [photoSearchDraft, setPhotoSearchDraft] = useState("");
+  const [photoSearch, setPhotoSearch] = useState("");
+  const [displayedPhotoSearch, setDisplayedPhotoSearch] = useState("");
+  const photoSearchInput = useRef<HTMLInputElement>(null);
+  const photoSearchId = useId();
   const [showFolderFilter, setShowFolderFilter] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showImportSources, setShowImportSources] = useState(false);
@@ -191,10 +199,11 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
   const [displayedQueryKey, setDisplayedQueryKey] = useState("");
   const requestedQueryKey = useMemo(() => JSON.stringify({
-    folders: selectedFolders, persons: selectedPersons, faceStatuses, geoSelection,
+    folders: selectedFolders, persons: selectedPersons, faceStatuses, geoSelection, photoSearch,
     sortBy: groupingMode, sortDirection,
-  }), [faceStatuses, geoSelection, groupingMode, selectedFolders, selectedPersons, sortDirection]);
-  const staleResults = displayedQueryKey !== requestedQueryKey;
+  }), [faceStatuses, geoSelection, groupingMode, photoSearch, selectedFolders, selectedPersons, sortDirection]);
+  const searchResultsPending = displayedPhotoSearch !== photoSearchDraft.trim();
+  const staleResults = searchResultsPending || displayedQueryKey !== requestedQueryKey;
   const latestQueryRef = useRef(0);
   const queryRequestRef = useRef<AbortController | null>(null);
   const loadMoreRequestRef = useRef(0);
@@ -246,6 +255,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       const resume = pendingResume.current?.queryKey === requestedQueryKey ? pendingResume.current : undefined;
       return {
         folders: selectedFolders, persons: selectedPersons, statuses: faceStatuses,
+        photoSearch: photoSearchDraft,
         sortBy: groupingMode, sortDirection, queryKey: requestedQueryKey,
         loadedCount: resume?.loadedCount ?? images.length,
         scrollTop: resume?.scrollTop ?? pageHeaderRef.current?.closest(".page-content")?.scrollTop ?? 0,
@@ -259,6 +269,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       setSelectedFolders(snapshot?.folders ?? []);
       setSelectedPersons(snapshot?.persons ?? []);
       setFaceStatuses(snapshot?.statuses ?? []);
+      setPhotoSearchDraft(snapshot?.photoSearch ?? "");
+      setPhotoSearch(snapshot?.photoSearch?.trim() ?? "");
       setGroupingMode(snapshot?.sortBy ?? "date");
       setSortDirection(snapshot?.sortDirection ?? "desc");
       setSelectedAlbumImages(null);
@@ -271,6 +283,13 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       setQueryRevision((value) => value + 1);
     },
   });
+
+  useEffect(() => {
+    const nextSearch = photoSearchDraft.trim();
+    if (nextSearch === photoSearch) return;
+    const timer = window.setTimeout(() => setPhotoSearch(nextSearch), PHOTO_SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [photoSearch, photoSearchDraft]);
 
   useLayoutEffect(() => {
     const anchor = refreshAnchorRef.current;
@@ -368,6 +387,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       const page = await fetchImages({
         folders: selectedFolders,
         persons: selectedPersons,
+        search: photoSearch,
         faceStatuses,
         selection: geoSelection,
         sortBy: groupingMode,
@@ -442,7 +462,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         let page: ImagePage;
         do {
           page = await fetchImages({
-            folders: selectedFolders, persons: selectedPersons, faceStatuses, selection: geoSelection,
+            folders: selectedFolders, persons: selectedPersons, search: photoSearch, faceStatuses, selection: geoSelection,
             sortBy: groupingMode, sortDirection,
             limit: Math.min(REFRESH_PAGE_SIZE, targetCount - items.length), offset: items.length,
             signal: request.signal,
@@ -458,6 +478,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
           if (request.signal.aborted || !isMounted || latestQueryRef.current !== requestId) return;
         }
         setImages(items);
+        setDisplayedPhotoSearch(photoSearch);
         setDisplayedQueryKey(queryKey);
         setAvailablePersons(page.available_persons);
         totalImagesRef.current = page.total;
@@ -493,11 +514,11 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       request.abort();
       if (queryRequestRef.current === request) queryRequestRef.current = null;
     };
-  }, [clearGeometryRequests, faceStatuses, geoSelection, groupingMode, queryRevision, retryLoad, selectedFolders, selectedPersons, sortDirection]);
+  }, [clearGeometryRequests, faceStatuses, geoSelection, groupingMode, photoSearch, queryRevision, retryLoad, selectedFolders, selectedPersons, sortDirection]);
 
   useEffect(() => {
     setSelectedAlbumImages(null);
-  }, [faceStatuses, geoSelection, selectedFolders, selectedPersons]);
+  }, [faceStatuses, geoSelection, photoSearch, selectedFolders, selectedPersons]);
 
   useEffect(() => {
     const closeGalleryAfterRestore = (update: { reason?: string }) => {
@@ -575,7 +596,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       try {
         if (checkImport && !showNewPhotos.current && (keepPhotoView() || newPhotosRef.current > 0)) {
           const preview = await fetchImages({
-            folders: selectedFolders, persons: selectedPersons, faceStatuses, selection: geoSelection,
+            folders: selectedFolders, persons: selectedPersons, search: photoSearch, faceStatuses, selection: geoSelection,
             limit: 1, signal: request.signal,
           });
           if (request.signal.aborted || !isMounted || latestQueryRef.current !== requestId) return false;
@@ -592,6 +613,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
           page = await fetchImages({
             folders: selectedFolders,
             persons: selectedPersons,
+            search: photoSearch,
             faceStatuses,
             selection: geoSelection,
             sortBy: groupingMode,
@@ -639,6 +661,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         showNewPhotos.current = false;
         setNewPhotos(0);
         setDisplayedQueryKey(requestedQueryKey);
+        setDisplayedPhotoSearch(photoSearch);
         setHasMore(page.has_more);
         setLoadError(false);
         prefetchedPageRef.current = null;
@@ -786,7 +809,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       document.removeEventListener("pointerdown", noteUserActivity, true);
       window.removeEventListener("focus", refreshIfChanged);
     };
-  }, [active, clearGeometryRequests, faceStatuses, geoSelection, groupingMode, isLoadingMore, queryRevision, removeMissingAlbumPhotos, retryRefresh, selectedFolders, selectedPersons, sortDirection]);
+  }, [active, clearGeometryRequests, faceStatuses, geoSelection, groupingMode, isLoadingMore, photoSearch, queryRevision, removeMissingAlbumPhotos, retryRefresh, selectedFolders, selectedPersons, sortDirection]);
 
   const loadMoreImages = async () => {
     if (!isMountedRef.current || staleResults || isLoading || loadingPageRef.current !== undefined ||
@@ -840,6 +863,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       const page = takePrefetchedPage() ?? await fetchImages({
         folders: selectedFolders,
         persons: selectedPersons,
+        search: photoSearch,
         faceStatuses,
         selection: geoSelection,
         sortBy: groupingMode,
@@ -861,17 +885,18 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   };
 
   const hasActiveFilters =
-    Boolean(geoSelection) || selectedPersons.length > 0 ||
+    Boolean(geoSelection || photoSearchDraft.trim()) || selectedPersons.length > 0 ||
     selectedFolders.length > 0 ||
     faceStatuses.length > 0;
   // Only the unfiltered total can decide whether setup is still required.
   // The current result may legitimately be empty for a status/person/folder.
   const knownLibraryTotal =
-    libraryTotal ?? (!hasActiveFilters ? totalImages : null);
+    libraryTotal ?? (!hasActiveFilters && !staleResults ? totalImages : null);
   const libraryIsEmpty =
     !isLoading &&
     !loadError &&
     !albumId &&
+    totalImages === 0 &&
     knownLibraryTotal === 0;
 
   useEffect(() => {
@@ -924,6 +949,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const importSourcesDialog = active && showImportSources && <ImportSourcesDialog onClose={() => setShowImportSources(false)} />;
   const resetFilters = () => {
     pendingResume.current = undefined;
+    setPhotoSearchDraft("");
+    setPhotoSearch("");
     setSelectedPersons([]);
     setSelectedFolders([]);
     setFaceStatuses([]);
@@ -1104,6 +1131,22 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         resultNoun="Bilder"
         resultSingular="Bild"
         resultsUnavailable={loadError}
+        photoSearch={<form className="filter-bar__photo-search" role="search" aria-label="Fotobibliothek" data-help-anchor="photo-search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setPhotoSearch(photoSearchDraft.trim());
+          }}>
+          <label htmlFor={photoSearchId}>Fotos suchen</label>
+          <input ref={photoSearchInput} id={photoSearchId} className="filter-bar__search" type="search"
+            autoComplete="off" maxLength={PHOTO_SEARCH_MAX_LENGTH} placeholder="Dateiname oder Ordner"
+            value={photoSearchDraft} onChange={(event) => setPhotoSearchDraft(event.target.value)} />
+          {photoSearchDraft && <button type="button" className="filter-bar__control" aria-label="Suche leeren"
+            title="Suche leeren" onClick={() => {
+            setPhotoSearchDraft("");
+            setPhotoSearch("");
+            photoSearchInput.current?.focus({ preventScroll: true });
+          }}>×</button>}
+        </form>}
         faceStatuses={faceStatuses}
         onFaceStatusesChange={setFaceStatuses}
         onResetFilters={hasActiveFilters ? resetFilters : undefined}
@@ -1216,12 +1259,12 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         </div>
       )}
 
-      {(!loadError || images.length > 0) && (
+      {(!loadError || (!searchResultsPending && images.length > 0)) && (
         <ImageGrid
         key={libraryGridRevision}
         active={active}
-        images={images}
-        isLoading={(isLoading || staleResults) && images.length === 0}
+        images={searchResultsPending ? [] : images}
+        isLoading={searchResultsPending || ((isLoading || staleResults) && images.length === 0)}
         interactionsDisabled={staleResults || isLoading || loadError}
         isUpdating={isLoading}
         hasMore={hasMore && !staleResults && !loadMoreError && !loadError}

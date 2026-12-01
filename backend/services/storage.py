@@ -51,6 +51,7 @@ from .assignment_review_metadata import (
 )
 from .cache import app_cache
 from .capture_evidence import capture_evidence, distinct_capture_indexes, same_capture
+from .desktop import is_windows_path, translate_windows_path
 from .filesystem_paths import filesystem_path, stored_path
 from .face_action_history import face_action_watch_available, pause_face_action_watch, record_face_action
 from .face_geometry import face_boxes_overlap
@@ -1576,16 +1577,40 @@ def normalize_face_status_filters(face_statuses):
     return sorted({str(status) for status in face_statuses} & allowed)
 
 
+def _photo_search_key(value: str) -> str:
+    return unicodedata.normalize("NFC", value).casefold()
+
+
+def _photo_search_path_keys(query: str) -> tuple[str, ...]:
+    path_key = _photo_search_key(query.replace("\\", "/"))
+    if not is_windows_path(query):
+        return (path_key,)
+    translated_path = translate_windows_path(query).replace("\\", "/")
+    if query.endswith(("/", "\\")) and not translated_path.endswith("/"):
+        translated_path += "/"
+    return tuple(dict.fromkeys((path_key, _photo_search_key(translated_path))))
+
+
 def _matching_images_cte(
     folders=None, persons=None, face_statuses=None, *, all_photos=False, selection=None,
-    person_id=None, include_locations=False, import_job_id=None,
+    person_id=None, include_locations=False, import_job_id=None, search="",
 ):
     """Select one matching image ID, with preferred location details when requested."""
     folders = folders or []
     persons = _normalize_person_filters(persons)
     face_statuses = normalize_face_status_filters(face_statuses)
-    conditions, params = _descendant_filter(folders)
-    location_where = f"WHERE {' OR '.join(conditions)}" if conditions else ""
+    folder_conditions, params = _descendant_filter(folders)
+    location_conditions = [f"({' OR '.join(folder_conditions)})"] if folder_conditions else []
+    if search:
+        # Match the same location that passes the folder filter. This also makes
+        # the displayed filename for a deduplicated image the one that matched.
+        path_keys = _photo_search_path_keys(search)
+        path_matches = " OR ".join(
+            "instr(photo_search_key(replace(location.path, char(92), '/')), ?) > 0" for _ in path_keys
+        )
+        location_conditions.append(f"(instr(photo_search_key(location.filename), ?) > 0 OR {path_matches})")
+        params.extend((_photo_search_key(search), *path_keys))
+    location_where = f"WHERE {' AND '.join(location_conditions)}" if location_conditions else ""
     selection_sql, selection_params = photo_selection_sql(selection) if selection is not None else ("1 = 1", [])
     import_join = ""
     import_params = []
@@ -1759,11 +1784,13 @@ def list_images_page(
     selection: GeoPhotoSelection | None = None,
     person_id: int | None = None,
     import_job_id: str | None = None,
+    search: str | None = None,
 ):
     """List one page of images with clustered faces and preferred locations."""
     folders = folders or []
     persons = _normalize_person_filters(persons)
     face_statuses = normalize_face_status_filters(face_statuses)
+    search = (search or "").strip()
     # Faces of a filtered-for status are shown too, so the user can see exactly
     # what made the image match.
     visible_statuses = [FACE_REVIEW_STATUS_ACTIVE, *face_statuses]
@@ -1783,12 +1810,13 @@ def list_images_page(
         offset,
         all_photos,
         person_id,
+        search,
     )
 
     def load_page():
         filters = dict(
             folders=folders, persons=persons, face_statuses=face_statuses, all_photos=all_photos,
-            selection=selection, person_id=person_id, import_job_id=import_job_id,
+            selection=selection, person_id=person_id, import_job_id=import_job_id, search=search,
         )
         count_cte, count_params = _matching_images_cte(**filters)
         page_cte, page_params = _matching_images_cte(**filters, include_locations=True)
@@ -1797,6 +1825,8 @@ def list_images_page(
         visible_placeholders = ",".join("?" for _ in visible_statuses)
 
         conn = get_conn()
+        if search:
+            conn.create_function("photo_search_key", 1, _photo_search_key, deterministic=True)
         conn.execute("BEGIN")
         total = conn.execute(
             f"""

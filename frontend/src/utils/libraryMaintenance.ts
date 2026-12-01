@@ -1,4 +1,44 @@
-import { API_BASE, apiFetch, readApiError } from "./api";
+import { API_BASE, apiFetch, readApiError, type ImagePathCleanupStatus } from "./api";
+
+export async function fetchLibraryExportStatus(): Promise<{ generated_at: string | null }> {
+  const response = await apiFetch(`${API_BASE}/database/export-status`);
+  if (!response.ok) throw new Error("Der letzte Sicherungsexport konnte nicht geladen werden.");
+  return await response.json();
+}
+
+export type ReviewedImagePathCleanupStatus = ImagePathCleanupStatus & {
+  review?: {
+    token: string;
+    paths: number;
+    photos: number;
+    faces: number;
+    assignments: number;
+    album_memberships: number;
+    album_covers: number;
+  } | null;
+  last_check?: {
+    completed_at: string;
+    scanned_paths: number;
+    unavailable_paths: number;
+  } | null;
+};
+
+async function requestCleanup(suffix: string, token?: string): Promise<ReviewedImagePathCleanupStatus> {
+  const response = await apiFetch(`${API_BASE}/maintenance/image-paths/${suffix}`, {
+    method: "POST",
+    ...(token && {
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(await readApiError(response, "Die Bereinigung konnte nicht vorbereitet oder gestartet werden."));
+  }
+  return await response.json();
+}
+
+export const reviewImagePathCleanup = () => requestCleanup("review");
+export const applyImagePathCleanup = (token: string) => requestCleanup("removal", token);
 
 export interface RestorePreview {
   photos: number;

@@ -274,9 +274,9 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   photoSelection,
 }) => {
   const [galleryImageId, setGalleryImageId] = useState<number | null>(null);
-  const photoMapOrigin = useRef<number>();
+  const galleryReturnPhoto = useRef<number>();
   const openPhotoMap = useCallback((id: number) => {
-    photoMapOrigin.current = id;
+    galleryReturnPhoto.current = id;
     onOpenPhotoMap?.(id);
   }, [onOpenPhotoMap]);
   const galleryOpenerId = useRef<number | null>(null);
@@ -341,9 +341,9 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   useLayoutEffect(() => {
     currentImagesRef.current = images;
     onLoadMoreRef.current = onLoadMore;
-    if (photoMapOrigin.current === galleryImageId) {
+    if (galleryReturnPhoto.current === galleryImageId) {
       if (!active || isUpdating || interactionsDisabled) return;
-      photoMapOrigin.current = undefined;
+      galleryReturnPhoto.current = undefined;
     }
     if (galleryImageId !== null && (galleryIndex < 0 || interactionsDisabled)) setGalleryImageId(null);
   }, [active, images, galleryIndex, galleryImageId, interactionsDisabled, isUpdating, onLoadMore]);
@@ -591,7 +591,11 @@ const ImageGrid: React.FC<ImageGridProps> = ({
           images={images}
           activeIndex={galleryIndex}
           hasMorePhotos={hasUnloadedPhotos}
-          onNavigateToCluster={onNavigateToCluster}
+          onNavigateToCluster={(clusterId, personName, groupKey, assignmentFaceId) => {
+            const photoId = galleryImageId ?? undefined;
+            galleryReturnPhoto.current = photoId;
+            onNavigateToCluster(clusterId, personName, groupKey, assignmentFaceId, photoId);
+          }}
           onOpenPhotoMap={onOpenPhotoMap ? openPhotoMap : undefined}
           onChange={(index) => setGalleryImageId(images[index]?.id ?? null)}
           onClose={closeGallery}

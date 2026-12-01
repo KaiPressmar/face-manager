@@ -3,6 +3,7 @@ export type ThemeMode = "system" | "light" | "dark";
 export const THEME_MODES: ThemeMode[] = ["system", "light", "dark"];
 
 const STORAGE_KEY = "fm-theme";
+const SYSTEM_LIGHT_QUERY = "(prefers-color-scheme: light)";
 
 function isThemeMode(value: unknown): value is ThemeMode {
   return value === "system" || value === "light" || value === "dark";
@@ -25,15 +26,23 @@ export function readCachedTheme(): ThemeMode {
 }
 
 /**
- * Apply a theme by stamping `data-theme` on the document root and caching it.
- * The CSS in neon.css keys light/dark values off this attribute (with a
- * `prefers-color-scheme` fallback for "system").
+ * Keep the saved choice separate from the resolved palette. Both explicit
+ * Light and System with a light preference use the same CSS palette.
  */
 export function applyTheme(mode: ThemeMode): void {
-  document.documentElement.dataset.theme = mode;
+  const { dataset } = document.documentElement;
+  dataset.theme = mode;
+  dataset.colorScheme = mode === "system" ? (window.matchMedia(SYSTEM_LIGHT_QUERY).matches ? "light" : "dark") : mode;
   try {
     window.localStorage.setItem(STORAGE_KEY, mode);
   } catch {
     // Ignore persistence failures; the DB remains the source of truth.
   }
+}
+
+export function watchSystemTheme(): void {
+  window.matchMedia(SYSTEM_LIGHT_QUERY).addEventListener("change", (event) => {
+    const { dataset } = document.documentElement;
+    if (dataset.theme === "system") dataset.colorScheme = event.matches ? "light" : "dark";
+  });
 }
