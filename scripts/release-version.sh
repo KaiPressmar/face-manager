@@ -21,53 +21,52 @@ EOF
 }
 
 current_version="$(tr -d '[:space:]' < "${VERSION_FILE}")"
-IFS=. read -r major minor patch <<< "${current_version}"
+next_version="$(python3 - "${current_version}" "$1" <<'PYVERSION'
+import re
+import sys
 
-[[ "${major}" =~ ^[0-9]+$ && "${minor}" =~ ^[0-9]+$ && "${patch}" =~ ^[0-9]+$ ]] ||
-  {
-    printf 'Invalid current version: %s\n' "${current_version}" >&2
-    exit 1
-  }
+current, requested = sys.argv[1:]
+pattern = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
+if not re.fullmatch(pattern, current):
+    sys.exit(f"Invalid current version: {current}")
 
-case "$1" in
-  major)
-    next_version="$((major + 1)).0.0"
-    ;;
-  minor)
-    next_version="${major}.$((minor + 1)).0"
-    ;;
-  patch)
-    next_version="${major}.${minor}.$((patch + 1))"
-    ;;
-  *)
-    next_version="$1"
-    ;;
-esac
+current_parts = tuple(map(int, current.split(".")))
+if requested in ("major", "minor", "patch"):
+    index = ("major", "minor", "patch").index(requested)
+    parts = list(current_parts[:index]) + [current_parts[index] + 1] + [0] * (2 - index)
+    requested = ".".join(map(str, parts))
+if not re.fullmatch(pattern, requested):
+    sys.exit("Version must use X.Y.Z semantic versioning without leading zeros.")
+if tuple(map(int, requested.split("."))) <= current_parts:
+    sys.exit(f"Next version must be greater than current version {current}.")
 
-[[ "${next_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-  printf 'Version must use X.Y.Z semantic versioning.\n' >&2
-  exit 1
-}
+print(requested)
+PYVERSION
+)"
 
-IFS=. read -r next_major next_minor next_patch <<< "${next_version}"
-if ((
-  next_major < major ||
-  (next_major == major && next_minor < minor) ||
-  (next_major == major && next_minor == minor && next_patch <= patch)
-)); then
-  printf 'Next version must be greater than current version %s.\n' "${current_version}" >&2
-  exit 1
-fi
+# Prepare and verify all four files before touching the checkout.
+staging="$(mktemp -d "${PROJECT_ROOT}/.release-version.XXXXXXXX")"
+trap 'rm -rf -- "${staging}"' EXIT
+mkdir "${staging}/"{backend,frontend,scripts}
+cp -p "${PROJECT_ROOT}/"{CHANGELOG.md,VERSION} "${staging}/"
+cp -p "${PROJECT_ROOT}/backend/changelog.py" "${staging}/backend/"
+cp -p "${PROJECT_ROOT}/scripts/"{changelog.py,check-version.sh} "${staging}/scripts/"
+cp -p "${PROJECT_ROOT}/frontend/"{package.json,package-lock.json} "${staging}/frontend/"
 
-python3 "${PROJECT_ROOT}/scripts/changelog.py" check \
+python3 "${staging}/scripts/changelog.py" check \
   --require-unreleased \
   --next-version "${next_version}"
-
-printf '%s\n' "${next_version}" > "${VERSION_FILE}"
-npm --prefix "${PROJECT_ROOT}/frontend" version \
+printf '%s\n' "${next_version}" > "${staging}/VERSION"
+npm --prefix "${staging}/frontend" version \
   "${next_version}" \
   --no-git-tag-version \
-  --allow-same-version >/dev/null
-python3 "${PROJECT_ROOT}/scripts/changelog.py" release --version "${next_version}"
+  --allow-same-version \
+  --ignore-scripts >/dev/null
+python3 "${staging}/scripts/changelog.py" release --version "${next_version}"
+bash "${staging}/scripts/check-version.sh"
+
+for file in frontend/package.json frontend/package-lock.json CHANGELOG.md VERSION; do
+  mv -f -- "${staging}/${file}" "${PROJECT_ROOT}/${file}"
+done
 
 printf 'Version updated: %s -> %s\n' "${current_version}" "${next_version}"

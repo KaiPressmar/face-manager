@@ -46,15 +46,11 @@ Before selecting a model, inspect the models and controls exposed by the live
 tool. If a model or effort override is unsupported, report the limit rather
 than claiming it was applied.
 
-For Codex, current-session examples are `gpt-6-luna` at low/medium for routine
-work, `gpt-6-sol` at medium for normal scoped work, and `gpt-6-astra` at high
-for difficult work. These are illustrative, not pricing guarantees or a fixed
-model catalog. Choose a task-appropriate model and effort explicitly when
-supported. When `fork_turns` is exposed, prefer `"none"` or the smallest
-relevant integer for a self-contained assignment. Full-history forks inherit the
-parent's settings and may not accept overrides; follow the live tool contract.
-Recheck capabilities when they change:
-[Codex subagent documentation](https://learn.chatgpt.com/docs/agent-configuration/subagents).
+For Codex, use the models exposed by the active runtime. Where available,
+GPT-6.2 Sol fits routine and scoped work, and GPT-6.2 Astra fits difficult
+reasoning. Choose effort for the task and inherit the current model when the
+runtime does not support overrides.
+[Codex model options](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex)
 
 ## Separate release notes from developer notes
 
@@ -110,8 +106,7 @@ The full development, changelog, and release process is documented in
 
 ## Skills
 
-Two first-party skills encode the commit and release runbooks. Follow them
-instead of improvising the git, pull request, or release steps:
+Use the repository skills for commits, releases, and validation:
 
 - **release-commit** (`.agents/skills/release-commit/SKILL.md`) — commit and push
   local changes: classify the diff, update the German `CHANGELOG.md` `Unreleased`
@@ -121,3 +116,10 @@ instead of improvising the git, pull request, or release steps:
   run `scripts/release-version.sh`, land the release-prep pull request into
   `develop`, then the release pull request into `main`, and let CI tag and
   publish. Never tag or create the GitHub release by hand.
+- **face-manager-validation** (`.agents/skills/face-manager-validation/SKILL.md`) —
+  choose targeted checks for changes to the desktop app, including browser
+  workflows, installers, shared libraries, and user-facing documentation.
+
+The vendored Caveman skills are optional. Use them when explicitly requested.
+`cavecrew` requires installed presets and `caveman-stats` requires Claude Code
+hooks. The Face Manager runbooks work independently of either installation.

@@ -18,9 +18,11 @@ Users receive the improvements described in the finalized release section of `CH
 
 ## Validation
 
-- [x] `./scripts/check-all.sh` passes locally
-- [x] User-facing behavior was tested where applicable
-- [x] Documentation was updated where applicable
-- [x] User-visible outcomes are covered by the finalized changelog section
-- [x] `VERSION` was changed only when preparing a release
-- [x] The release follows the checklist in `CONTRIBUTING.md`
+- [ ] `./scripts/check-all.sh` passes locally
+- [ ] User-facing behavior was tested where applicable
+- [ ] Documentation was updated where applicable
+- [ ] User-visible outcomes are covered by the finalized changelog section
+- [ ] `VERSION` was changed only when preparing a release
+- [ ] The release follows the checklist in `CONTRIBUTING.md`
+
+Validation evidence: <record commands, results, and screenshot review>

@@ -38,7 +38,12 @@ git status                       # tree clean
 python3 scripts/changelog.py check
 ```
 
-`## [Unreleased]` must contain at least one item. If it is empty, **abort** and
+When resuming an interrupted release, first locate the preparation PR, release
+PR, tag, and publication run for the intended version. Continue from the last
+confirmed step for that version. A merged preparation PR already finalized
+`Unreleased`, so resume with the release PR instead of preparing a new version.
+
+For a new release, `## [Unreleased]` must contain at least one item. If it is empty, **abort** and
 tell the user there is nothing user-facing to release — land user-visible work via
 release-commit first. (`release-version.sh` will otherwise fail its
 `--require-unreleased` guard.)
@@ -76,6 +81,11 @@ Confirm the diff touches exactly those four files: `VERSION`, both frontend
 manifests, and the finalized `CHANGELOG.md` (`Unreleased` → `## [X.Y.Z] - DATE`,
 with a fresh empty `Unreleased`).
 
+The script validates the generated files in a temporary directory before
+updating the checkout. If preparation fails, inspect the error and the four
+release files before retrying. Review the full staged and unstaged diff before
+committing the version bump.
+
 This is the last chance to polish wording before it ships. Read every bullet in
 the new `## [X.Y.Z]` section as a non-technical user would: each one must plainly
 say what changes for them, in everyday German, with no technical terms. Refine any
@@ -88,53 +98,62 @@ touch sections from earlier, already-released versions.
 ./scripts/check-all.sh
 ```
 
-### 6. Release-prep PR into develop (squash, auto-merge, wait for CI)
+### 6. Release-prep PR into develop
+
+Copy `assets/release-prep-pr.md` from this skill into a temporary file. Fill the
+validation evidence and check only the boxes supported by that evidence.
 
 ```bash
 git add VERSION frontend/package.json frontend/package-lock.json CHANGELOG.md
 git commit -m "Release v$(cat VERSION)"
 git push -u origin HEAD
 gh pr create --base develop --title "Release v$(cat VERSION)" \
-  --body-file .agents/skills/release-cut/assets/release-prep-pr.md
-gh pr merge --squash --auto
+  --body-file <completed-release-prep-body>
 ```
 
-Capture the PR number. Wait for CI, then verify `state=MERGED` and a non-null
-`mergedAt` before the next hop. Passing checks alone do not prove that auto-merge
-has landed:
+Record the PR number and its head SHA. For every PR in this runbook, follow the
+CI verification in **release-commit**. Require successful `Metadata and scripts`,
+`Backend`, and `Frontend` checks for the recorded head and wait for every other
+applicable check. Repeat on a head change. Pass the verified SHA to the merge
+command and confirm `state=MERGED` before proceeding.
 
 ```bash
-gh pr checks <pr-number> --watch
-gh pr view <pr-number> --json state,mergedAt,mergeCommit,url
+gh pr merge <prep-pr-number> --squash --auto --match-head-commit "$pr_head"
 ```
 
-### 7. Release PR from develop into main (merge commit, auto-merge, wait for CI)
+### 7. Release PR from develop into main
+
+Copy `assets/release-pr.md` into a temporary file and fill the actual validation
+evidence, including the screenshot review. Retain the user-visible classification.
 
 ```bash
 git switch develop && git pull --ff-only origin develop
 gh pr create --base main --head develop --title "Release v$(cat VERSION)" \
-  --body-file .agents/skills/release-cut/assets/release-pr.md
-gh pr merge --merge --auto
+  --body-file <completed-release-body>
+gh pr view <release-pr-number> --json mergeStateStatus,headRefOid
 ```
 
-The base is `main`, the head is `develop`. The Main Branch Policy workflow only
-allows PRs into `main` from `develop`. The body asset deliberately selects the
-user-visible classification required by the changelog coverage gate; do not
-replace it with a one-line body.
+If GitHub reports `BEHIND`, update the head with
+`gh pr update-branch <release-pr-number>` if supported and permitted. If that
+operation is unavailable or blocked by protection on `develop`, fetch
+`origin` and create a `chore/*` branch from current `origin/develop` and merge current `origin/main`
+into it. Review the merged tree against `origin/develop` and investigate any
+unexpected content changes. Open a PR into `develop` using the regular PR
+template and classify an ancestry-only sync as internal. After CI verification,
+land that PR with a **merge commit** to preserve the ancestry from `main`.
+If branch policy prevents a merge commit, surface the blocker without bypassing
+protection. Refresh the release PR and confirm the intended release contents
+after the sync.
 
-Because each previous release adds a merge commit only to `main`, GitHub can mark
-the new release PR as `BEHIND`. Inspect `mergeStateStatus` immediately after PR
-creation. If it is `BEHIND`, use GitHub's update-branch operation once:
+Verify CI on the current release PR head as in step 6 and require
+`Require develop as source` too. A rerun of an old PR event retains that event's
+payload. After updating the head or body, use checks from the current PR event.
 
 ```bash
-gh pr view <pr-number> --json mergeStateStatus
-gh pr update-branch <pr-number>
+gh pr merge <release-pr-number> --merge --auto --match-head-commit "$pr_head"
 ```
 
-This merges the previous release boundary into `develop` without a direct push
-and starts a fresh PR event with the correct body. Then wait for all current CI
-checks and the auto-merge to land. Do not rerun a failed old PR event after
-editing its body; reruns retain the original event payload.
+Confirm the release PR merged and record its merge commit.
 
 ### 8. Let CI publish; then report
 
@@ -149,11 +168,11 @@ context during long Windows builds.
 ```bash
 gh run view <run-id> --json status,conclusion,jobs \
   --jq '{status,conclusion,jobs:[.jobs[]|{name,status,conclusion}]}'
-gh release view "v$(cat VERSION)" --json url,tagName,targetCommitish,assets
+gh release view "v$(cat VERSION)" --json apiUrl,url,tagName,isDraft,isPrerelease,assets
 ```
 
 The release workflow prepares a draft, builds and checks the Windows and Ubuntu
-installers, and publishes after the build jobs succeed and both installer and
+installers, and publishes after the build jobs succeed and all three installer and
 checksum pairs are present. Keep monitoring until `Publish verified release`
 finishes and `isDraft` is `false`.
 
@@ -167,13 +186,22 @@ gh run rerun <run-id> --failed
 gh run watch <run-id> --exit-status
 ```
 
-For deterministic build, test, signing, or upload failures, fix the cause through
-the normal PR flow and cut a newer version; never mutate an existing tag.
+For deterministic failures, follow the recovery rules in `CONTRIBUTING.md`.
+Retry publishing the same unchanged commit where permitted. Fix source failures
+through a PR and use a newer version if a tag or draft already exists.
 
-After a successful workflow, require the four desktop deliverables:
-`FaceManager-Setup-X.Y.Z.exe`, `FaceManager-Setup-X.Y.Z.exe.sha256`,
-`face-manager_X.Y.Z_amd64.deb`, and `face-manager_X.Y.Z_amd64.deb.sha256`. Verify that each asset has a
-non-zero size, URL, and digest; report both installer sizes and SHA-256 digests.
+After publication, verify that the tag resolves to the recorded release merge
+commit (`gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`). Verify all six
+assets from the release's paginated REST asset list (`apiUrl` identifies the
+release). For each installer below and its corresponding `.sha256` file,
+check for an uploaded asset with non-zero size, a download URL and a SHA-256
+digest. Verify the sidecars name the correct installer and match the installer
+digests. Report the three installer sizes and their SHA-256 digests.
+
+- `FaceManager-Setup-X.Y.Z.exe`
+- `FaceManager-Setup-GPU-X.Y.Z.exe`
+- `face-manager_X.Y.Z_amd64.deb`
+
 If CI failed before publishing, report that instead — never fill the gap by
 tagging or creating the release manually.
 
@@ -194,7 +222,7 @@ The two remote branches should have identical file content immediately after the
 release, although `main` normally has one additional release merge commit. Do not
 mistake that expected graph difference for content drift. Delete a leftover local
 release-prep branch only after its PR is confirmed merged and the worktree is
-clean; a squash-merged branch may require `git branch -D` because its original
+clean and its tip matches the verified prep PR head. A squash-merged branch may require `git branch -D` because its original
 commit is intentionally not an ancestor of `develop`.
 
 If `develop` has already moved ahead, report that fact instead of forcing content
