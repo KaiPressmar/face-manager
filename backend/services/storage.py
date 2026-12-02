@@ -51,6 +51,7 @@ from .assignment_review_metadata import (
 )
 from .cache import app_cache
 from .capture_evidence import capture_evidence, distinct_capture_indexes, same_capture
+from .desktop import is_windows_path, translate_windows_path
 from .filesystem_paths import filesystem_path, stored_path
 from .face_action_history import face_action_watch_available, pause_face_action_watch, record_face_action
 from .face_geometry import face_boxes_overlap
@@ -61,7 +62,7 @@ from .filename_format import (
     filename_validation_error,
 )
 from .geo_query import GeoPhotoSelection, photo_selection_sql
-from .photo_identity import RegisteredPhotoChanged, open_registered_photo
+from .photo_identity import RegisteredPhotoChanged, database_file_identity, file_identity, open_registered_photo
 
 _CAPTURE_FIELD_NAMES = ("content_hash", "visual_hash", "directory", "captured_at", "captured_at_utc", "capture_time_source")
 _CAPTURE_FIELDS = ", ".join(f"i.{field}" for field in _CAPTURE_FIELD_NAMES)
@@ -1576,17 +1577,46 @@ def normalize_face_status_filters(face_statuses):
     return sorted({str(status) for status in face_statuses} & allowed)
 
 
+def _photo_search_key(value: str) -> str:
+    return unicodedata.normalize("NFC", value).casefold()
+
+
+def _photo_search_path_keys(query: str) -> tuple[str, ...]:
+    path_key = _photo_search_key(query.replace("\\", "/"))
+    if not is_windows_path(query):
+        return (path_key,)
+    translated_path = translate_windows_path(query).replace("\\", "/")
+    if query.endswith(("/", "\\")) and not translated_path.endswith("/"):
+        translated_path += "/"
+    return tuple(dict.fromkeys((path_key, _photo_search_key(translated_path))))
+
+
 def _matching_images_cte(
     folders=None, persons=None, face_statuses=None, *, all_photos=False, selection=None,
-    person_id=None, include_locations=False,
+    person_id=None, include_locations=False, import_job_id=None, search="", materialize_matches=False,
 ):
     """Select one matching image ID, with preferred location details when requested."""
     folders = folders or []
     persons = _normalize_person_filters(persons)
     face_statuses = normalize_face_status_filters(face_statuses)
-    conditions, params = _descendant_filter(folders)
-    location_where = f"WHERE {' OR '.join(conditions)}" if conditions else ""
+    folder_conditions, params = _descendant_filter(folders)
+    location_conditions = [f"({' OR '.join(folder_conditions)})"] if folder_conditions else []
+    if search:
+        # Match the same location that passes the folder filter. This also makes
+        # the displayed filename for a deduplicated image the one that matched.
+        path_keys = _photo_search_path_keys(search)
+        path_matches = " OR ".join(
+            "instr(photo_search_key(replace(location.path, char(92), '/')), ?) > 0" for _ in path_keys
+        )
+        location_conditions.append(f"(instr(photo_search_key(location.filename), ?) > 0 OR {path_matches})")
+        params.extend((_photo_search_key(search), *path_keys))
+    location_where = f"WHERE {' AND '.join(location_conditions)}" if location_conditions else ""
     selection_sql, selection_params = photo_selection_sql(selection) if selection is not None else ("1 = 1", [])
+    import_join = ""
+    import_params = []
+    if import_job_id is not None:
+        import_join = "JOIN import_photo ON import_photo.image_id = i.id AND import_photo.job_id = ?"
+        import_params = [import_job_id]
 
     face_clause = ""
     face_params = []
@@ -1664,6 +1694,25 @@ def _matching_images_cte(
         location_columns = "DISTINCT location.image_id"
         location_group = location_details = location_join = ""
 
+    matches_name = "matching_images"
+    match_storage = ""
+    matches_columns = location_details
+    details_cte = ""
+    if materialize_matches:
+        # Share the filtered IDs and preferred paths between COUNT and paging.
+        # The count does not need filenames, folders, or timestamps.
+        matches_name = "matching_paths"
+        match_storage = "MATERIALIZED "
+        matches_columns = ", location_matches.path"
+        location_join = ""
+        details_cte = f"""
+        , matching_images AS (
+            SELECT matching_paths.image_id{location_details}
+            FROM matching_paths
+            JOIN image_location location ON location.path = matching_paths.path
+                                        AND location.image_id = matching_paths.image_id
+        )
+        """
     sql = f"""
     WITH {person_images} location_matches AS (
         SELECT {location_columns}
@@ -1672,9 +1721,10 @@ def _matching_images_cte(
         {location_where}
         {location_group}
     ),
-    matching_images AS (
-        SELECT i.id AS image_id{location_details}
+    {matches_name} AS {match_storage}(
+        SELECT i.id AS image_id{matches_columns}
         FROM image i
+        {import_join}
         JOIN location_matches ON location_matches.image_id = i.id
         {location_join}
         WHERE {selection_sql}
@@ -1682,8 +1732,9 @@ def _matching_images_cte(
         {person_clause}
         {status_clause}
     )
+    {details_cte}
     """
-    return sql, [*profile_params, *params, *selection_params, *face_params, *person_params, *status_params]
+    return sql, [*profile_params, *params, *import_params, *selection_params, *face_params, *person_params, *status_params]
 
 
 def _image_order_by(prefix: str, sort_by: str, sort_direction: str):
@@ -1703,13 +1754,13 @@ def _image_order_by(prefix: str, sort_by: str, sort_direction: str):
     )
 
 
-def list_available_image_persons(folders=None):
+def list_available_image_persons(folders=None, *, import_job_id=None):
     """List person names available within the current folder selection."""
     folders = folders or []
     cache_key = ("available_persons", tuple(folders))
 
     def load_people():
-        cte, params = _matching_images_cte(folders=folders)
+        cte, params = _matching_images_cte(folders=folders, import_job_id=import_job_id)
         conn = get_conn()
         rows = conn.execute(
             f"""
@@ -1727,6 +1778,8 @@ def list_available_image_persons(folders=None):
         conn.close()
         return [row["person_name"] for row in rows]
 
+    if import_job_id is not None:
+        return load_people()
     return app_cache.get_or_set(
         cache_key,
         load_people,
@@ -1750,11 +1803,14 @@ def list_images_page(
     all_photos: bool = False,
     selection: GeoPhotoSelection | None = None,
     person_id: int | None = None,
+    import_job_id: str | None = None,
+    search: str | None = None,
 ):
     """List one page of images with clustered faces and preferred locations."""
     folders = folders or []
     persons = _normalize_person_filters(persons)
     face_statuses = normalize_face_status_filters(face_statuses)
+    search = (search or "").strip()
     # Faces of a filtered-for status are shown too, so the user can see exactly
     # what made the image match.
     visible_statuses = [FACE_REVIEW_STATUS_ACTIVE, *face_statuses]
@@ -1774,38 +1830,49 @@ def list_images_page(
         offset,
         all_photos,
         person_id,
+        search,
     )
 
     def load_page():
         filters = dict(
             folders=folders, persons=persons, face_statuses=face_statuses, all_photos=all_photos,
-            selection=selection, person_id=person_id,
+            selection=selection, person_id=person_id, import_job_id=import_job_id, search=search,
         )
-        count_cte, count_params = _matching_images_cte(**filters)
-        page_cte, page_params = _matching_images_cte(**filters, include_locations=True)
+        materialize_matches = bool(search) and sqlite3.sqlite_version_info >= (3, 35, 0)
+        page_cte, page_params = _matching_images_cte(
+            **filters, include_locations=True, materialize_matches=materialize_matches,
+        )
         matching_order = _image_order_by("matching_images.", sort_by, sort_direction)
         paged_order = _image_order_by("paged_images.", sort_by, sort_direction)
         visible_placeholders = ",".join("?" for _ in visible_statuses)
-
-        conn = get_conn()
-        conn.execute("BEGIN")
-        total = conn.execute(
-            f"""
-            {count_cte}
-            SELECT COUNT(*) AS total
-            FROM matching_images
-            """,
-            count_params,
-        ).fetchone()["total"]
-        rows = conn.execute(
-            f"""
-            {page_cte}
-            , paged_images AS (
+        location_count = """
+            (SELECT COUNT(*) FROM image_location all_locations WHERE all_locations.image_id = paged_images.image_id)
+        """
+        page_name = "paged_images"
+        count_row = ""
+        image_join = "JOIN"
+        if materialize_matches:
+            # The last row carries the total even when the requested page is empty.
+            # Keep the existing SQLite row shape for real photos.
+            page_name = "page_matches"
+            count_row = """
+                , paged_images AS (
+                    SELECT image_id, image_path, directory, filename, created_at, NULL AS total FROM page_matches
+                    UNION ALL
+                    SELECT NULL, NULL, NULL, NULL, NULL, COUNT(*) FROM matching_paths
+                )
+            """
+            location_count = f"COALESCE(paged_images.total, {location_count})"
+            image_join = "LEFT JOIN"
+            paged_order = f"paged_images.image_id IS NULL ASC, {paged_order}"
+        page_sql = f"""
+            {page_cte}, {page_name} AS (
                 SELECT *
                 FROM matching_images
                 ORDER BY {matching_order}
                 LIMIT ? OFFSET ?
             )
+            {count_row}
             SELECT
                 paged_images.image_id,
                 paged_images.image_path,
@@ -1814,11 +1881,7 @@ def list_images_page(
                 paged_images.created_at,
                 i.content_hash,
                 i.raw_width, i.raw_height, i.exif_orientation,
-                (
-                    SELECT COUNT(*)
-                    FROM image_location all_locations
-                    WHERE all_locations.image_id = paged_images.image_id
-                ) AS location_count,
+                {location_count} AS location_count,
                 f.id AS face_id,
                 f.bbox_x,
                 f.bbox_y,
@@ -1828,20 +1891,29 @@ def list_images_page(
                 p.name AS person_name,
                 f.review_status
             FROM paged_images
-            JOIN image i ON i.id = paged_images.image_id
+            {image_join} image i ON i.id = paged_images.image_id
             LEFT JOIN face f ON f.image_id = paged_images.image_id
                 AND f.review_status IN ({visible_placeholders})
             LEFT JOIN cluster c ON f.cluster_id = c.id
             LEFT JOIN person p ON c.person_id = p.id
             ORDER BY {paged_order}, f.id
-            """,
-            [*page_params, limit, offset, *visible_statuses],
-        ).fetchall()
-        conn.close()
+        """
+        with closing(get_conn()) as conn:
+            if search:
+                conn.create_function("photo_search_key", 1, _photo_search_key, deterministic=True)
+            conn.execute("BEGIN")
+            if not materialize_matches:
+                count_cte, count_params = _matching_images_cte(**filters)
+                total = conn.execute(
+                    f"{count_cte} SELECT COUNT(*) AS total FROM matching_images", count_params,
+                ).fetchone()["total"]
+            rows = conn.execute(page_sql, [*page_params, limit, offset, *visible_statuses]).fetchall()
+            if materialize_matches:
+                total = rows.pop()["location_count"]
         return rows, total
 
     # Metadata backfill can change a geographic selection between requests.
-    if selection is not None:
+    if selection is not None or import_job_id is not None:
         return load_page()
     return app_cache.get_or_set(
         cache_key,
@@ -5278,14 +5350,14 @@ def _move_rename_location(source: str, target: str, source_stat, staging: str):
 
 
 def _publish_registered_rename(intent, destination: str, file_info) -> None:
+    device, inode, size, modified, changed = database_file_identity(file_identity(file_info))
     with closing(get_conn()) as conn, conn:
         cur = conn.execute(
             """UPDATE image_location
                SET path = ?, filename = ?, file_size = ?, modified_at_ns = ?,
                    file_device = ?, file_inode = ?, file_changed_at_ns = ?
                WHERE id = ? AND image_id = ? AND path = ?""",
-            (destination, os.path.basename(destination), file_info.st_size, file_info.st_mtime_ns,
-             file_info.st_dev, file_info.st_ino, file_info.st_ctime_ns,
+            (destination, os.path.basename(destination), size, modified, device, inode, changed,
              intent["location_id"], intent["image_id"], intent["source_path"]),
         )
         if cur.rowcount == 0:

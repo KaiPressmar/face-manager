@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from backend.db import schema
-from backend.services.image_path_cleanup import ImagePathCleanup
+from backend.services.image_path_cleanup import CleanupReviewChanged, ImagePathCleanup
 from backend.services.storage import _descendant_filter
 
 
@@ -34,6 +34,16 @@ class FolderDescendantFilterTest(unittest.TestCase):
 
 
 class ImagePathCleanupTest(unittest.TestCase):
+    def finish_task(self, cleanup, reason, **options):
+        cleanup.start(reason, **options)
+        worker = cleanup._worker
+        if worker is not None:
+            worker.join(3)
+            self.assertFalse(worker.is_alive())
+        state = cleanup.snapshot()
+        self.assertIn(state["status"], ("completed", "failed"))
+        return state
+
     def test_startup_only_counts_unavailable_paths_and_manual_keeps_offline_volumes(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -57,27 +67,33 @@ class ImagePathCleanupTest(unittest.TestCase):
                 conn.commit()
                 conn.close()
 
-                for reason, removed in (("startup", 0), ("manual", 1)):
-                    with self.subTest(reason=reason):
-                        finished = threading.Event()
-                        cleanup = ImagePathCleanup(
-                            is_idle=lambda: True,
-                            on_change=lambda state: finished.set() if state["status"] == "completed" else None,
-                            check_delay_seconds=0,
-                        )
-                        cleanup.start(reason)
-                        self.assertTrue(finished.wait(2))
-                        self.assertTrue(cleanup.stop())
-                        self.assertEqual(cleanup.snapshot()["unavailable_paths"], 2)
-                        self.assertEqual(cleanup.snapshot()["removed_paths"], removed)
-                        conn = schema.get_conn()
-                        rows = conn.execute(
-                            "SELECT image.path, face.cluster_id FROM image JOIN face ON face.image_id = image.id"
-                        ).fetchall()
-                        conn.close()
-                        self.assertEqual(dict(rows), {
-                            str(path): cluster for path in ((offline, deleted) if not removed else (offline,))
-                        })
+                cleanup = ImagePathCleanup(is_idle=lambda: True, check_delay_seconds=0)
+                self.assertEqual(
+                    self.finish_task(cleanup, "startup")["last_check"]["unavailable_paths"], 2,
+                )
+                with self.assertRaises(CleanupReviewChanged):
+                    cleanup.start("manual", generation=1)
+                checked = self.finish_task(cleanup, "manual_review", generation=1)
+                review = checked["review"]
+                self.assertEqual(checked["removed_paths"], 0)
+                self.assertEqual(review["paths"], 1)
+                self.assertEqual(review["photos"], 1)
+                self.assertEqual(review["faces"], 1)
+                self.assertEqual(review["assignments"], 1)
+
+                with self.assertRaises(CleanupReviewChanged):
+                    cleanup.start("manual", generation=2, review_token=review["token"])
+                applied = self.finish_task(cleanup, "manual", generation=1, review_token=review["token"])
+                self.assertEqual(applied["removed_paths"], 1)
+                with self.assertRaises(CleanupReviewChanged):
+                    cleanup.start("manual", generation=1, review_token=review["token"])
+                conn = schema.get_conn()
+                rows = conn.execute(
+                    "SELECT image.path, face.cluster_id FROM image JOIN face ON face.image_id = image.id"
+                ).fetchall()
+                conn.close()
+                self.assertEqual(dict(rows), {str(offline): cluster})
+                self.assertTrue(cleanup.stop())
 
     def test_resume_after_stop_timeout_waits_for_existing_worker(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -111,7 +127,7 @@ class ImagePathCleanupTest(unittest.TestCase):
                     check_delay_seconds=0,
                 )
                 with patch("backend.services.image_path_cleanup.os.path.isfile", side_effect=slow_path_check):
-                    cleanup.start("manual")
+                    cleanup.start("manual_check")
                     worker = cleanup._worker
                     try:
                         self.assertTrue(entered.wait(1))
@@ -126,6 +142,82 @@ class ImagePathCleanupTest(unittest.TestCase):
                 self.assertTrue(noticed_idle.is_set())
                 self.assertEqual(cleanup.snapshot()["status"], "idle")
                 self.assertEqual(cleanup.snapshot()["removed_paths"], 0)
+
+    def test_preview_rejects_changed_album_membership_and_newly_missing_path_is_not_removed(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            missing = root / "missing.jpg"
+            newly_missing = root / "other.jpg"
+            newly_missing.write_bytes(b"still available")
+            with patch.object(schema, "DB_PATH", str(root / "database.sqlite")):
+                schema.init_db()
+                conn = schema.get_conn()
+                try:
+                    image_ids = []
+                    for path in (missing, newly_missing):
+                        image = conn.execute(
+                            "INSERT INTO image(path, directory, filename) VALUES (?, ?, ?)",
+                            (str(path), str(root), path.name),
+                        ).lastrowid
+                        image_ids.append(image)
+                        conn.execute(
+                            "INSERT INTO image_location(image_id, path, directory, filename) VALUES (?, ?, ?, ?)",
+                            (image, str(path), str(root), path.name),
+                        )
+                    conn.executemany(
+                        """INSERT INTO album(id, name, created_at, updated_at) VALUES (?, ?, 'now', 'now')""",
+                        [("a", "One"), ("b", "Two")],
+                    )
+                    conn.execute(
+                        "INSERT INTO album_photo(album_id, image_id, position) VALUES ('a', ?, 1)",
+                        (image_ids[0],),
+                    )
+                    conn.commit()
+                    cleanup = ImagePathCleanup(is_idle=lambda: True, check_delay_seconds=0)
+                    initial = self.finish_task(cleanup, "manual_review", generation=1)
+                    self.assertEqual(initial["review"]["album_memberships"], 1)
+                    conn.execute("UPDATE album_photo SET album_id = 'b'")
+                    conn.commit()
+                    stale = self.finish_task(cleanup, "manual", generation=1, review_token=initial["review"]["token"])
+                    self.assertEqual(stale["status"], "failed")
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM image_location").fetchone()[0], 2)
+                    latest = self.finish_task(cleanup, "manual_review", generation=1)
+                    newly_missing.unlink()
+                    result = self.finish_task(cleanup, "manual", generation=1, review_token=latest["review"]["token"])
+                    self.assertEqual(result["removed_images"], 1)
+                    self.assertEqual(conn.execute("SELECT image_id FROM image_location").fetchone()[0], image_ids[1])
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM album_photo").fetchone()[0], 0)
+                finally:
+                    conn.close()
+
+    def test_available_path_since_preview_prevents_any_removal(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            candidates = [root / "restored.jpg", root / "still-missing.jpg"]
+            with patch.object(schema, "DB_PATH", str(root / "database.sqlite")):
+                schema.init_db()
+                conn = schema.get_conn()
+                try:
+                    for path in candidates:
+                        image = conn.execute(
+                            "INSERT INTO image(path, directory, filename) VALUES (?, ?, ?)",
+                            (str(path), str(root), path.name),
+                        ).lastrowid
+                        conn.execute(
+                            "INSERT INTO image_location(image_id, path, directory, filename) VALUES (?, ?, ?, ?)",
+                            (image, str(path), str(root), path.name),
+                        )
+                    conn.commit()
+                    cleanup = ImagePathCleanup(is_idle=lambda: True, check_delay_seconds=0)
+                    review = self.finish_task(cleanup, "manual_review", generation=1)["review"]
+                    self.assertEqual(review["photos"], 2)
+                    candidates[0].write_bytes(b"restored")
+                    result = self.finish_task(cleanup, "manual", generation=1, review_token=review["token"])
+                    self.assertEqual(result["status"], "failed")
+                    self.assertEqual(result["removed_images"], 0)
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM image_location").fetchone()[0], 2)
+                finally:
+                    conn.close()
 
     def test_removes_missing_locations_and_images_without_locations(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -169,11 +261,11 @@ class ImagePathCleanupTest(unittest.TestCase):
                 conn.commit()
                 conn.close()
 
-                removed_paths, removed_images, face_ids = ImagePathCleanup._remove_missing(
-                    [str(missing_duplicate), str(missing_only)]
-                )
-
-                self.assertEqual((removed_paths, removed_images, face_ids), (2, 1, []))
+                cleanup = ImagePathCleanup(is_idle=lambda: True, check_delay_seconds=0)
+                review = self.finish_task(cleanup, "manual_review", generation=1)["review"]
+                self.assertEqual((review["paths"], review["photos"]), (2, 1))
+                result = self.finish_task(cleanup, "manual", generation=1, review_token=review["token"])
+                self.assertEqual((result["removed_paths"], result["removed_images"]), (2, 1))
                 conn = schema.get_conn()
                 remaining = conn.execute(
                     "SELECT path FROM image_location ORDER BY path"
@@ -219,8 +311,9 @@ class ImagePathCleanupTest(unittest.TestCase):
                 conn.commit()
                 conn.close()
 
-                result = ImagePathCleanup._remove_missing([str(restored)])
-                self.assertEqual(result, (0, 0, []))
+                cleanup = ImagePathCleanup(is_idle=lambda: True, check_delay_seconds=0)
+                review = self.finish_task(cleanup, "manual_review", generation=1)["review"]
+                self.assertEqual(review["paths"], 0)
 
     def test_empty_directory_on_replaced_device_does_not_remove_location(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -242,7 +335,9 @@ class ImagePathCleanupTest(unittest.TestCase):
                 conn.commit()
                 conn.close()
 
-                self.assertEqual(ImagePathCleanup._remove_missing([str(path)]), (0, 0, []))
+                cleanup = ImagePathCleanup(is_idle=lambda: True, check_delay_seconds=0)
+                review = self.finish_task(cleanup, "manual_review", generation=1)["review"]
+                self.assertEqual(review["paths"], 0)
 
     def test_no_writer_during_checks_and_changed_location_is_preserved(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -279,11 +374,13 @@ class ImagePathCleanupTest(unittest.TestCase):
                             writer.close()
                     return True
 
+                cleanup = ImagePathCleanup(is_idle=lambda: True, check_delay_seconds=0)
+                review = self.finish_task(cleanup, "manual_review", generation=1)["review"]
+                self.assertEqual(review["paths"], 2)
                 with patch("backend.services.image_path_cleanup.is_confirmed_missing", side_effect=check_path):
-                    self.assertEqual(
-                        ImagePathCleanup._remove_missing([str(first), str(second)]),
-                        (1, 1, []),
-                    )
+                    result = self.finish_task(cleanup, "manual", generation=1, review_token=review["token"])
+                self.assertEqual(result["status"], "failed")
+                self.assertEqual(result["removed_paths"], 0)
 
 
 if __name__ == "__main__":

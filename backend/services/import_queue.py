@@ -13,18 +13,21 @@ from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from sqlite3 import Connection
+from sqlite3 import Connection, OperationalError
 from statistics import median
 from typing import Callable, ContextManager, Optional, Protocol
 
-from ..models.face_model import get_compute_mode
-from ..db.schema import get_conn
+from ..db.errors import sqlite_is_busy
+from ..db.schema import create_import_review_tables, get_conn
 from ..error_logging import configure_error_logging
+from ..models.face_model import get_compute_mode
 from .pipeline import (
     IMPORT_ISSUE_MESSAGES,
+    RECOGNIZED_PHOTO_SUFFIXES,
     ImportCancelled,
     ImportProcessor,
     ImportSourceUnavailable,
+    UnsupportedFormatScan,
     check_import_source,
     configure_processing_slots,
 )
@@ -34,6 +37,11 @@ configure_error_logging()
 logger = logging.getLogger("face_manager.import_queue")
 MAX_IMPORT_ISSUES = 40
 WAITING_FOR_SOURCE = "waiting_for_source"
+IMPORT_TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
+_MIN_LIVE_TIMING_SAMPLES = 3
+_LIVE_TIMING_WINDOW = 25
+_MAX_MIXED_RATE_SPREAD = 2.0
+_MAX_DISPLAYED_MIXED_RATE_SPREAD = 3.0
 
 
 def _issue_entries(value, *, limit: int | None = MAX_IMPORT_ISSUES) -> list[dict[str, str]]:
@@ -51,6 +59,25 @@ def _issue_entries(value, *, limit: int | None = MAX_IMPORT_ISSUES) -> list[dict
         and isinstance(item.get("kind"), str)
         and item["kind"] in IMPORT_ISSUE_MESSAGES
     ]
+
+
+def _unsupported_format_scan(value) -> UnsupportedFormatScan | None:
+    if not isinstance(value, dict):
+        return None
+    counts = value.get("counts")
+    scope = value.get("scope")
+    complete = value.get("complete")
+    if not isinstance(counts, dict) or scope not in ("folder", "retry") or not isinstance(complete, bool):
+        return None
+    return {
+        "counts": {
+            suffix: count
+            for suffix, count in counts.items()
+            if f".{suffix}" in RECOGNIZED_PHOTO_SUFFIXES and type(count) is int and count > 0
+        },
+        "scope": scope,
+        "complete": complete,
+    }
 
 
 def _load_json(value, default):
@@ -159,13 +186,21 @@ class LiveStageTiming:
     last_progress: int
     last_sample_at: float
     samples: list[float] = field(default_factory=list)
+    last_outcomes: tuple[int, int] | None = None
+    recent_outcomes: list[tuple[int, int]] = field(default_factory=list)
+    known_rates: list[float] = field(default_factory=list)
+    new_rates: list[float] = field(default_factory=list)
+    mixed_rate_reliable: bool = False
 
-    def observe(self, progress: int, observed_at: float) -> None:
+    def observe(self, progress: int, observed_at: float, outcomes: tuple[int, int] | None = None) -> None:
         """Record elapsed time per newly completed unit."""
         if progress < self.last_progress:
-            self.last_progress = progress
-            self.last_sample_at = observed_at
+            self.rebase(progress, observed_at, outcomes)
             self.samples.clear()
+            self.recent_outcomes.clear()
+            self.known_rates.clear()
+            self.new_rates.clear()
+            self.mixed_rate_reliable = False
             return
 
         completed = progress - self.last_progress
@@ -173,26 +208,67 @@ class LiveStageTiming:
         if completed <= 0:
             return
 
-        sample = elapsed / completed
-        if sample > 0:
-            if self.samples:
-                baseline = median(self.samples)
-                sample = max(baseline * 0.4, min(sample, baseline * 2.5))
-            self.samples.append(sample)
-            # A wider median window keeps a short burst of cached or unusually
-            # complex images from redefining the throughput of a large import.
-            del self.samples[:-25]
-        self.last_progress = progress
-        self.last_sample_at = observed_at
+        if elapsed > 0:
+            # Keep full intervals so an unrepresentatively fast first image
+            # cannot cap the rate learned from the images that follow it.
+            rate = elapsed / completed
+            self.samples.append(rate)
+            del self.samples[:-_LIVE_TIMING_WINDOW]
+            if outcomes is not None and self.last_outcomes is not None:
+                known = outcomes[0] - self.last_outcomes[0]
+                new = outcomes[1] - self.last_outcomes[1]
+                self._observe_outcomes(completed, known, new, rate)
+            self.mixed_rate_reliable = bool(outcomes and all(outcomes) and self.processing_rate(outcomes) is not None)
+        self.rebase(progress, observed_at, outcomes)
 
-    def rebase(self, progress: int, observed_at: float) -> None:
+    def _observe_outcomes(self, completed: int, known: int, new: int, rate: float) -> None:
+        classified = known >= 0 and new >= 0 and known + new == completed
+        self.recent_outcomes.append((known, new) if classified else (0, 0))
+        del self.recent_outcomes[:-_LIVE_TIMING_WINDOW]
+        if not classified:
+            return
+        if known == completed:
+            self.known_rates.append(rate)
+            del self.known_rates[:-_LIVE_TIMING_WINDOW]
+        elif new == completed:
+            self.new_rates.append(rate)
+            del self.new_rates[:-_LIVE_TIMING_WINDOW]
+
+    def rebase(self, progress: int, observed_at: float, outcomes: tuple[int, int] | None = None) -> None:
         """Exclude a pause from the next throughput interval."""
         self.last_progress = progress
         self.last_sample_at = observed_at
+        self.last_outcomes = outcomes
 
     @property
     def seconds_per_unit(self) -> Optional[float]:
-        return median(self.samples) if self.samples else None
+        if len(self.samples) < _MIN_LIVE_TIMING_SAMPLES:
+            return None
+        return median(self.samples)
+
+    def processing_rate(self, outcomes: tuple[int, int] | None) -> float | None:
+        """Forecast mixed known and newly added photos only after both rates are measured."""
+        if outcomes is None or not all(outcomes):
+            return self.seconds_per_unit
+        if min(len(self.known_rates), len(self.new_rates)) < _MIN_LIVE_TIMING_SAMPLES:
+            return None
+
+        known, new = outcomes
+        recent_known, recent_new = map(sum, zip(*self.recent_outcomes))
+        if not (recent_known or recent_new):
+            return None
+        known_rate, new_rate = median(self.known_rates), median(self.new_rates)
+        full_rate = (known * known_rate + new * new_rate) / (known + new)
+        recent_rate = (recent_known * known_rate + recent_new * new_rate) / (recent_known + recent_new)
+        # A folder grouping or a run of duplicates can make recent throughput
+        # poorly representative of the remaining paths. Show progress alone
+        # while the estimates based on those mixes disagree materially.
+        # Allow a wider spread once visible so small timing changes around
+        # the admission threshold do not repeatedly hide and show the ETA.
+        max_spread = _MAX_DISPLAYED_MIXED_RATE_SPREAD if self.mixed_rate_reliable else _MAX_MIXED_RATE_SPREAD
+        if max(full_rate, recent_rate) > max_spread * min(full_rate, recent_rate):
+            return None
+        return recent_rate
 
     def overdue_seconds(self, observed_at: float) -> float:
         """Return time spent beyond the typical duration of the current unit."""
@@ -212,14 +288,15 @@ class StableEta:
     def update(self, target_seconds: float, observed_at: float) -> float:
         """Count down naturally and absorb corrections without visible jumps."""
         elapsed = max(0.0, observed_at - self.updated_at)
-        countdown = max(0.0, self.seconds - elapsed)
-        difference = target_seconds - countdown
-        # Underestimates are corrected deliberately more slowly than genuine
-        # speed-ups. Both paths are time-based, so frequent API snapshots cannot
-        # accidentally amplify the adjustment rate.
-        time_constant = 75.0 if difference > 0 else 20.0
+        origin = max(0.0, self.seconds - elapsed)
+        time_constant = 20.0
+        if target_seconds > origin:
+            # Holding the display during an upward correction lets it catch up
+            # even when the estimate would otherwise count down to zero.
+            origin = min(self.seconds, target_seconds)
+            time_constant = 75.0
         blend = 1.0 - math.exp(-elapsed / time_constant)
-        self.seconds = max(0.0, countdown + difference * blend)
+        self.seconds = max(0.0, origin + (target_seconds - origin) * blend)
         self.updated_at = observed_at
         return self.seconds
 
@@ -273,6 +350,7 @@ class ImportJob:
     last_error: Optional[str] = None
     issue_counts: dict[str, int] = field(default_factory=dict)
     issues: list[dict[str, str]] = field(default_factory=list)
+    unsupported_format_scan: UnsupportedFormatScan | None = None
     retry_paths: list[dict[str, str]] = field(default_factory=list, repr=False)
     has_earlier_run: bool = False
     earlier_runs_added_images: int = 0
@@ -300,6 +378,7 @@ class ImportJob:
         self.stage_current = self.stage_total = 0
         self.issue_counts.clear()
         self.issues.clear()
+        self.unsupported_format_scan = None
 
     def to_dict(
         self,
@@ -317,6 +396,11 @@ class ImportJob:
         result = {item.name: getattr(self, item.name) for item in fields(self) if item.name != "retry_paths"}
         result["issue_counts"] = self.issue_counts.copy()
         result["issues"] = [issue.copy() for issue in self.issues]
+        if self.unsupported_format_scan is not None:
+            result["unsupported_format_scan"] = {
+                **self.unsupported_format_scan,
+                "counts": self.unsupported_format_scan["counts"].copy(),
+            }
         result["can_retry_issues"] = self.can_retry_issues()
         result["queue_position"] = queue_position
         result["elapsed_seconds"] = (
@@ -435,6 +519,18 @@ class ImportJobRepository:
         finally:
             connection.close()
 
+    def begin_review(self, job_id: str) -> None:
+        """Create a review checkpoint before processing the first photo."""
+        connection = self._connection_factory()
+        try:
+            connection.execute(
+                "INSERT INTO import_review_run(job_id) VALUES (?) ON CONFLICT(job_id) DO NOTHING",
+                (job_id,),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
     def update(self, job: ImportJob) -> None:
         """Persist mutable job state without changing FIFO order.
 
@@ -486,6 +582,7 @@ class ImportJobRepository:
                     job.id,
                 ),
             )
+            self._finish_review(connection, job)
             connection.commit()
         finally:
             connection.close()
@@ -634,6 +731,7 @@ class ImportJobRepository:
                     connection.execute(
                         f"ALTER TABLE import_job ADD COLUMN {column} {definition}"
                     )
+            create_import_review_tables(connection)
             connection.commit()
         finally:
             connection.close()
@@ -705,12 +803,21 @@ class ImportJobRepository:
                 queue_order,
             ),
         )
+        ImportJobRepository._finish_review(connection, job)
+
+    @staticmethod
+    def _finish_review(connection, job: ImportJob) -> None:
+        if job.status in IMPORT_TERMINAL_STATUSES:
+            # Every committed photo already has its detected faces grouped.
+            # Publish the checkpoint only after this run stops changing them.
+            connection.execute("UPDATE import_review_run SET ready = 1 WHERE job_id = ?", (job.id,))
 
     @staticmethod
     def _serialize_issues(job: ImportJob) -> str:
         return json.dumps({
             "counts": job.issue_counts,
             "entries": job.issues,
+            "unsupported_format_scan": job.unsupported_format_scan,
             "added_images": job.added_images,
             "known_images": job.known_images,
             "has_earlier_run": job.has_earlier_run,
@@ -763,6 +870,7 @@ class ImportJobRepository:
                 if kind in IMPORT_ISSUE_MESSAGES and type(value) is int and value > 0
             } if isinstance(counts, dict) else {},
             issues=_issue_entries(report.get("entries")),
+            unsupported_format_scan=_unsupported_format_scan(report.get("unsupported_format_scan")),
             retry_paths=_issue_entries(_load_json(row["retry_paths"], []), limit=None),
             has_earlier_run=report.get("has_earlier_run") is True,
             earlier_runs_added_images=count("earlier_runs_added_images") or 0,
@@ -779,10 +887,11 @@ class ImportQueue:
         history_limit: Maximum number of terminal jobs retained.
     """
 
-    TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
+    TERMINAL_STATUSES = IMPORT_TERMINAL_STATUSES
     SOURCE_PROBE_INITIAL_DELAY = 5.0
     SOURCE_PROBE_MAX_DELAY = 120.0
     SOURCE_PROBE_LIMIT = 2
+    DISPATCH_RETRY_SECONDS = 0.25
     STAGE_ORDER = [
         "scanning",
         "hashing",
@@ -1376,8 +1485,7 @@ class ImportQueue:
                 current_index + 1 : self.STAGE_ORDER.index(stage) + 1
             ]
             if any(
-                future_stage in self.STAGE_DEFAULT_UNIT_SECONDS
-                and self._stage_stats[future_stage].avg_seconds_per_unit is None
+                not self._can_forecast_stage(job, future_stage)
                 for future_stage in future_range
             ):
                 result[stage] = None
@@ -1433,13 +1541,25 @@ class ImportQueue:
             return False
         if job.stage not in self.STAGE_DEFAULT_UNIT_SECONDS:
             return True
-        if self._stage_stats[job.stage].avg_seconds_per_unit is not None:
-            return True
+        return self._live_eta_rate(job) is not None
+
+    def _live_eta_rate(self, job: ImportJob) -> float | None:
         tracker = self._live_stage_timing.get(job.id)
-        return bool(
-            tracker is not None
-            and tracker.stage == job.stage
-            and tracker.seconds_per_unit is not None
+        if tracker is None or tracker.stage != job.stage:
+            return None
+        if job.stage == "processing":
+            return tracker.processing_rate(self._stage_outcomes(job))
+        return tracker.seconds_per_unit
+
+    def _can_forecast_stage(self, job: ImportJob, stage: str) -> bool:
+        if job.known_images is not None and (job.stage == "hashing" or stage == "processing"):
+            # Hashing can finish an already known import without starting the
+            # model. Historical model rates cannot predict that decision or
+            # the number of remaining paths that need inference.
+            return False
+        return (
+            stage not in self.STAGE_DEFAULT_UNIT_SECONDS
+            or self._stage_stats[stage].avg_seconds_per_unit is not None
         )
 
     def _has_reliable_job_eta(self, job: ImportJob) -> bool:
@@ -1449,11 +1569,7 @@ class ImportQueue:
         if job.stage not in self.STAGE_ORDER:
             return False
         current_index = self.STAGE_ORDER.index(job.stage)
-        return all(
-            stage not in self.STAGE_DEFAULT_UNIT_SECONDS
-            or self._stage_stats[stage].avg_seconds_per_unit is not None
-            for stage in self.STAGE_ORDER[current_index + 1 :]
-        )
+        return all(self._can_forecast_stage(job, stage) for stage in self.STAGE_ORDER[current_index + 1 :])
 
     def _estimate_stage_full_seconds(self, stage: str, image_count: int) -> float:
         stats = self._stage_stats[stage]
@@ -1485,7 +1601,7 @@ class ImportQueue:
 
             tracker = self._live_stage_timing.get(job.id)
             if tracker is not None and tracker.stage == stage:
-                live_rate = tracker.seconds_per_unit
+                live_rate = self._live_eta_rate(job)
                 if live_rate is not None:
                     rate = live_rate
             elif elapsed is not None and current > 0:
@@ -1575,6 +1691,7 @@ class ImportQueue:
                     tracker.rebase(
                         self._stage_progress(job),
                         resumed_at,
+                        self._stage_outcomes(job),
                     )
                 self._rebase_stable_etas(job_id, resumed_at)
             else:
@@ -1643,8 +1760,10 @@ class ImportQueue:
                 if self._stopping:
                     return
 
-                job_id = self._pending.popleft()
-                job = self._jobs[job_id]
+                job_id = self._pending[0]
+                # Prepare the transition separately so a database lock cannot
+                # lose the queued import or clear its previous run details.
+                job = replace(self._jobs[job_id], issue_counts={}, issues=[])
                 job.reset_progress()
                 job.status = "running"
                 job.started_at = _utc_now()
@@ -1653,7 +1772,15 @@ class ImportQueue:
                 job.stage_current = 0
                 job.stage_total = 0
                 job.hashed_images = 0
-                self._repository.update(job)
+                try:
+                    self._repository.update(job)
+                except OperationalError as error:
+                    if not sqlite_is_busy(error):
+                        raise
+                    self._condition.wait(self.DISPATCH_RETRY_SECONDS)
+                    continue
+                self._jobs[job_id] = job
+                self._pending.popleft()
                 self._last_progress_persisted[job_id] = time.monotonic()
                 self._active_job_ids.add(job_id)
                 cancel_event = self._cancel_events[job_id]
@@ -1743,10 +1870,13 @@ class ImportQueue:
         job = self._jobs[job_id]
         try:
             args = (job.folder_path, self._progress_callback(job_id), cancel_event)
+            options = {}
             if job.retry_paths:
-                self._processor.process(*args, retry_paths=job.retry_paths)
-            else:
-                self._processor.process(*args)
+                options["retry_paths"] = job.retry_paths
+            if isinstance(self._processor, ImportProcessor):
+                self._repository.begin_review(job_id)
+                options["import_job_id"] = job_id
+            self._processor.process(*args, **options)
         except ImportCancelled:
             return "cancelled", None
         except ImportSourceUnavailable as exc:
@@ -1857,6 +1987,12 @@ class ImportQueue:
             return max(0, job.hashed_images)
         return max(0, job.stage_current)
 
+    @staticmethod
+    def _stage_outcomes(job: ImportJob) -> tuple[int, int] | None:
+        if job.stage == "processing" and job.known_images is not None and job.added_images is not None:
+            return job.known_images, job.added_images
+        return None
+
     def _observe_live_stage_timing(self, job: ImportJob, observed_at: float) -> None:
         """Update the recent-throughput window for a unit-based stage."""
         if job.stage not in self.STAGE_DEFAULT_UNIT_SECONDS:
@@ -1864,23 +2000,21 @@ class ImportQueue:
             return
 
         progress = self._stage_progress(job)
+        outcomes = self._stage_outcomes(job)
         tracker = self._live_stage_timing.get(job.id)
         if tracker is None or tracker.stage != job.stage:
             self._live_stage_timing[job.id] = LiveStageTiming(
                 stage=job.stage,
                 last_progress=progress,
                 last_sample_at=observed_at,
+                last_outcomes=outcomes,
             )
             return
-        was_calibrated = tracker.seconds_per_unit is not None
-        tracker.observe(progress, observed_at)
-        if (
-            not was_calibrated
-            and tracker.seconds_per_unit is not None
-            and self._stage_stats[job.stage].avg_seconds_per_unit is None
-        ):
-            # Replace the placeholder queued estimate once with the first real
-            # rate, then smooth only subsequent corrections.
+        was_calibrated = tracker.processing_rate(tracker.last_outcomes) is not None
+        tracker.observe(progress, observed_at, outcomes)
+        if was_calibrated != (self._live_eta_rate(job) is not None):
+            # Restart smoothing when a stable rate becomes available or when
+            # the recent mix of work no longer supports the current estimate.
             self._drop_stable_etas(job.id)
 
     def _progress_callback(self, job_id: str) -> Callable[[dict], None]:
@@ -1913,6 +2047,7 @@ class ImportQueue:
                 next_stage = update_values.get("stage")
                 if next_stage and next_stage != job.stage:
                     self._record_stage_stats(job)
+                    self._drop_stable_etas(job.id)
                     update_values.setdefault("stage_started_at", _utc_now())
                     update_values.setdefault("stage_current", 0)
                     update_values.setdefault("stage_total", 0)

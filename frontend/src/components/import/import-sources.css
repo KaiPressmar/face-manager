@@ -6,6 +6,146 @@
   max-height: min(720px, calc(100dvh - 48px));
 }
 
+/* Visual pilot for the add-folders dialog. The managed-sources dialog keeps its
+   existing styling until the wider dialog migration. */
+.folder-picker-backdrop:has(> .import-sources-modal:not(.managed-sources)) {
+  background: var(--theme-scrim);
+  backdrop-filter: none;
+}
+
+.folder-picker-modal.import-sources-modal:not(.managed-sources) {
+  border: 1px solid var(--theme-border);
+  border-radius: 16px;
+  background: var(--theme-overlay);
+  color: var(--theme-text);
+  box-shadow: var(--theme-dialog-shadow);
+}
+
+.import-sources-modal:not(.managed-sources) .folder-picker-modal__header,
+.import-sources-modal:not(.managed-sources) .folder-picker-modal__footer {
+  border-color: var(--theme-border);
+}
+
+.import-sources-modal:not(.managed-sources) .folder-picker-modal__header > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.import-sources-modal:not(.managed-sources) .folder-picker-modal__header .modal-close-button {
+  flex-shrink: 0;
+  font-size: 1.25rem;
+}
+
+.import-sources-modal:not(.managed-sources) .folder-picker-modal__header h2,
+.import-sources-modal:not(.managed-sources) .import-sources__selection h3,
+.import-sources-modal:not(.managed-sources) .import-sources__explanation h3,
+.import-sources-modal:not(.managed-sources) .import-sources__source-name strong {
+  color: var(--theme-text);
+}
+
+.import-sources-modal:not(.managed-sources) .folder-picker-modal__header h2 {
+  margin-top: 0;
+  font-size: 1.5rem;
+}
+
+.import-sources-modal:not(.managed-sources) .folder-picker-modal__header p,
+.import-sources-modal:not(.managed-sources) .folder-picker-modal__dev-input p,
+.import-sources-modal:not(.managed-sources) .import-sources__source-name > span,
+.import-sources-modal:not(.managed-sources) .import-sources__explanation ul {
+  color: var(--theme-text-secondary);
+  font-size: .875rem;
+}
+
+.import-sources-modal:not(.managed-sources) .folder-picker-modal__browse,
+.import-sources-modal:not(.managed-sources) .import-sources__selection li,
+.import-sources-modal:not(.managed-sources) .import-sources__explanation {
+  border: 1px solid var(--theme-border);
+  border-radius: 12px;
+  background: var(--theme-group);
+  color: var(--theme-text);
+}
+
+.import-sources-modal:not(.managed-sources) .folder-picker-modal__browse:hover:not(:disabled) {
+  border-color: var(--theme-control-border);
+  background: var(--theme-selected);
+}
+
+.import-sources-modal:not(.managed-sources) .folder-picker-modal__browse strong,
+.import-sources-modal:not(.managed-sources) .import-sources__selection h3,
+.import-sources-modal:not(.managed-sources) .import-sources__explanation h3,
+.import-sources-modal:not(.managed-sources) .import-sources__source-name strong {
+  font-size: .875rem;
+}
+
+.import-sources-modal:not(.managed-sources) .folder-picker-modal__dev-input label {
+  color: var(--theme-text);
+  font-size: .875rem;
+}
+
+.import-sources-modal:not(.managed-sources) .folder-picker-modal__dev-input input {
+  border: 1px solid var(--theme-control-border);
+  border-radius: 8px;
+  background: var(--theme-panel);
+  color: var(--theme-text);
+  font-size: .875rem;
+}
+
+.import-sources-modal:not(.managed-sources) :is(.primary-button, .secondary-button, .modal-close-button) {
+  border: 1px solid var(--theme-control-border);
+  border-radius: 8px;
+  background: var(--theme-panel);
+  color: var(--theme-text);
+  font-size: .875rem;
+}
+
+.import-sources-modal:not(.managed-sources) :is(.secondary-button, .modal-close-button):hover:not(:disabled) {
+  background: var(--theme-group);
+}
+
+.import-sources-modal:not(.managed-sources) .primary-button:not(:disabled) {
+  border-color: var(--theme-action);
+  background: var(--theme-action);
+  color: var(--theme-on-action);
+}
+
+.import-sources-modal:not(.managed-sources) .primary-button:hover:not(:disabled) {
+  border-color: var(--theme-action-hover);
+  background: var(--theme-action-hover);
+}
+
+.import-sources-modal:not(.managed-sources) .primary-button:disabled {
+  box-shadow: none;
+  opacity: .7;
+}
+
+.import-sources-modal:not(.managed-sources) :is(button, input):focus-visible {
+  outline: 0;
+  box-shadow: 0 0 0 2px var(--theme-overlay), 0 0 0 4px var(--theme-focus);
+}
+
+.import-sources-modal:not(.managed-sources) .primary-button:focus-visible:not(:disabled) {
+  box-shadow: 0 0 0 2px var(--theme-focus-on-action), 0 0 0 4px var(--theme-focus);
+}
+
+.import-sources-modal:not(.managed-sources) .folder-picker-modal__error,
+.import-sources-modal:not(.managed-sources) .import-sources__source-error {
+  color: var(--theme-danger);
+  background: var(--theme-danger-surface);
+}
+
+.import-sources-modal:not(.managed-sources) .folder-picker-modal__status {
+  color: var(--theme-selected-text);
+  background: var(--theme-selected);
+}
+
+@media (forced-colors: active) {
+  .import-sources-modal:not(.managed-sources) :is(button, input):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 3px;
+    box-shadow: none;
+  }
+}
+
 .import-sources-modal .folder-picker-modal__form {
   display: flex;
   flex-direction: column;
@@ -202,6 +342,23 @@
 }
 
 @media (max-width: 480px) {
+  .folder-picker-modal.import-sources-modal:not(.managed-sources) {
+    max-height: calc(100dvh - 20px);
+  }
+
+  .import-sources-modal:not(.managed-sources) .folder-picker-modal__header {
+    gap: 12px;
+  }
+
+  .import-sources-modal:not(.managed-sources) .folder-picker-modal__footer {
+    flex-wrap: wrap;
+  }
+
+  .import-sources-modal:not(.managed-sources) .folder-picker-modal__footer > button {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+
   .import-sources__path-entry {
     grid-template-columns: minmax(0, 1fr);
   }

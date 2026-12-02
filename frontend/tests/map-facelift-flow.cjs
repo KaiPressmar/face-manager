@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { readFile } = require('node:fs/promises');
 const albumDraftAnnotationsFlow = require('./album-draft-annotations-flow.cjs');
 
 module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBase, apiBase, screenshot = async () => {}) {
@@ -31,6 +32,14 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     albumId = (await created.json()).id;
 
     const route = `#/weltkarte/album/${albumId}`;
+    await page.goto(`${webBase}/${route}`);
+    await page.getByRole('button', { name: 'Zurück zum Album', exact: true }).click();
+    await page.getByRole('button', { name: 'Albumfilter entfernen', exact: true }).waitFor();
+    const albumOriginId = await page.evaluate(() => history.state.faceManagerWorkspace.id);
+    await page.getByRole('button', { name: 'Auf Karte zeigen', exact: true }).click();
+    await page.getByRole('button', { name: 'Zurück zum Album', exact: true }).click();
+    await page.waitForFunction((id) => history.state?.faceManagerWorkspace?.id === id, albumOriginId);
+    await page.getByRole('button', { name: 'Albumfilter entfernen', exact: true }).waitFor();
     await page.goto(`${webBase}/${route}`);
     const map = page.getByRole('group', { name: 'Weltkarte mit Fotostandorten' });
     const locations = page.getByRole('button', { name: 'Standorte', exact: true });
@@ -88,16 +97,24 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
       stops, connections: [], photo_count: 12, missing_location_count: 0, inferred_location_count: 1,
       missing_time_count: 0, uncertain_count: 0, indexing: false,
     } }));
+    await page.setViewportSize({ width: 1024, height: 768 });
     await journey.click();
     const stopList = page.getByRole('list', { name: 'Chronologische Stopps' });
-    await stopList.getByRole('button', { name: /nach Aufnahmezeit zugeordnet/ }).first().click();
+    const results = page.locator('#gps-map-results');
+    const mapPanel = page.getByRole('region', { name: 'Fotostandorte auf der Weltkarte' });
+    const firstStop = stopList.getByRole('button', { name: /nach Aufnahmezeit zugeordnet/ }).first();
+    await firstStop.waitFor();
+    const [mapBox, stopBox] = await Promise.all([mapPanel.boundingBox(), results.boundingBox()]);
+    assert.ok(mapBox && stopBox && mapBox.x + mapBox.width <= stopBox.x && Math.abs(mapBox.y - stopBox.y) <= 1,
+      'The laptop layout must keep the map and chronological stops side by side');
+    await screenshot(page, 'reiseroute-laptop');
+    await firstStop.press('Enter');
     const provenance = (scope) => scope.getByText('Nach Aufnahmezeit zugeordnet', { exact: true });
     const sourceFitsTile = (element) => {
       const note = element.getBoundingClientRect();
       const tile = element.closest('button').getBoundingClientRect();
       return note.height > 0 && note.top >= tile.top && note.bottom <= tile.bottom;
     };
-    const results = page.locator('#gps-map-results');
     await provenance(results).waitFor();
     assert.ok(await provenance(results).evaluate(sourceFitsTile), 'Inferred photo provenance is clipped in results');
     await results.getByRole('button', { name: 'Galerie öffnen', exact: true }).click();
@@ -139,7 +156,7 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     await book.getByRole('button', { name: 'Nächste Seite', exact: true }).click();
     const pages = book.getByRole('group', { name: 'Fotobuchseiten' });
     await pages.getByText(/Seite 2 von /).waitFor();
-    await verifyAndroidExports(page, book);
+    await verifyBrowserExports(page, book);
     const title = book.getByLabel('Titel', { exact: true });
     await title.fill('Geändertes Fotobuch');
     await book.getByText('Vorschau wird aktualisiert …', { exact: true }).waitFor();
@@ -374,39 +391,20 @@ async function verifyDraftSaveAndClose(page, webBase, apiBase, albumRoute, album
   await book.waitFor({ state: 'hidden' });
 }
 
-async function verifyAndroidExports(page, book) {
-  const staged = [];
-  await page.route('**/api/android/exports', async (route) => {
-    const data = route.request().postDataBuffer();
-    staged.push(data.readUInt32BE(0));
-    return route.fulfill({ json: { token: `mock-token-${staged.length}` } });
-  });
-  await page.route('**/api/android/exports/**', (route) => route.fulfill({ status: 204 }));
-  await page.evaluate(() => {
-    const files = [];
-    const statuses = new Map();
-    window.mapAndroidFiles = files;
-    window.AndroidExport = {
-      requestDatabaseExport() {},
-      requestStagedFileExport(token, filename) {
-        files.push(filename);
-        statuses.set(token, 'PENDING');
-        setTimeout(() => {
-          statuses.set(token, 'SAVED');
-          window.dispatchEvent(new Event('face-manager:android-export'));
-        }, 30);
-      },
-      getStagedFileExportStatus: (token) => statuses.get(token) ?? 'IDLE',
-    };
-  });
+async function verifyBrowserExports(page, book) {
+  const pngDownload = page.waitForEvent('download');
   await book.getByRole('button', { name: 'Diese Seite als PNG speichern', exact: true }).click();
-  await book.getByText('PNG gespeichert.', { exact: true }).waitFor();
+  const png = await pngDownload;
+  await book.getByText('PNG erstellt.', { exact: true }).waitFor();
+  assert.match(png.suggestedFilename(), /-02\.png$/);
+  assert.equal((await readFile(await png.path())).readUInt32BE(0), 0x89504e47);
+
+  const zipDownload = page.waitForEvent('download');
   await book.getByRole('button', { name: 'Alle Seiten als ZIP speichern', exact: true }).click();
-  await book.getByText('ZIP gespeichert.', { exact: true }).waitFor();
-  assert.deepEqual(staged, [0x89504e47, 0x504b0304]);
-  const files = await page.evaluate(() => window.mapAndroidFiles);
-  assert.match(files[0], /-02\.png$/);
-  assert.match(files[1], /\.zip$/);
+  const zip = await zipDownload;
+  await book.getByText('ZIP erstellt.', { exact: true }).waitFor();
+  assert.match(zip.suggestedFilename(), /\.zip$/);
+  assert.equal((await readFile(await zip.path())).readUInt32BE(0), 0x504b0304);
 }
 
 async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {

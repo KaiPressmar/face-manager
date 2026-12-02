@@ -8,13 +8,13 @@ import os
 import stat
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Iterable, Iterator, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Callable, Iterable, Iterator, Literal, Optional, Set, Tuple, TypedDict
 
 import numpy as np
 from PIL import Image, ImageFile, UnidentifiedImageError
@@ -22,11 +22,12 @@ from PIL import Image, ImageFile, UnidentifiedImageError
 from ..db.schema import HASH_CHUNK_SIZE, calculate_file_hash, get_conn, get_file_created_at
 from ..error_logging import configure_error_logging
 from ..models.face_model import FaceModel, get_compute_mode
-from .face_geometry import face_boxes_overlap
+from .face_geometry import detect_upright_faces, face_boxes_overlap
 from .face_image_quality import face_comparison_quality
 from .face_thumbnails import delete_face_thumbnail, write_face_thumbnails
 from .image_thumbnails import write_image_thumbnail
 from .photo_identity import (
+    database_file_identity,
     file_identity as _file_identity,
     matches_file_identity as _matches_imported_identity,
     open_registered_photo,
@@ -74,6 +75,21 @@ IMPORT_ISSUE_MESSAGES = {
     "image_changed": "Der Inhalt der Datei hat sich geändert.",
     "image_failed": "Die Verarbeitung der Datei konnte nicht abgeschlossen werden.",
 }
+
+# Recognize common image filenames without opening them. Keep this independent
+# of the import allowlist so old scan reports survive changes to format support.
+RECOGNIZED_PHOTO_SUFFIXES = frozenset({
+    ".arw", ".avif", ".bmp", ".cr2", ".cr3", ".crw", ".dng", ".gif",
+    ".heic", ".heif", ".hif", ".jfif", ".jpeg", ".jpg", ".jxl", ".nef",
+    ".nrw", ".orf", ".pef", ".png", ".raf", ".rw2", ".srw", ".tif",
+    ".tiff", ".webp", ".x3f",
+})
+
+
+class UnsupportedFormatScan(TypedDict):
+    counts: dict[str, int]
+    scope: Literal["folder", "retry"]
+    complete: bool
 
 
 def _report_import_issue(progress: ProgressCallback, path, kind: str, **counts) -> str:
@@ -471,6 +487,7 @@ class ImportProcessor:
         cancel_event: threading.Event,
         *,
         retry_paths: list[dict[str, str]] | None = None,
+        import_job_id: str | None = None,
     ) -> None:
         """Import all supported images below a folder.
 
@@ -496,17 +513,35 @@ class ImportProcessor:
             }
         )
         scan_failed = False
+        scan_finished = False
+        unsupported_formats: Counter[str] = Counter()
 
         def scan_progress(changes):
             nonlocal scan_failed
             scan_failed = scan_failed or "issue" in changes
             progress_callback(changes)
 
-        if retry_paths:
-            check_import_source(folder)
-            image_paths = self._retry_images(folder, retry_paths, scan_progress, cancel_event)
-        else:
-            image_paths = self._find_images(folder, scan_progress, cancel_event, require_root=True)
+        def count_unsupported(path: Path) -> None:
+            unsupported_formats[path.suffix[1:].lower()] += 1
+
+        try:
+            if retry_paths:
+                check_import_source(folder)
+                image_paths = self._retry_images(
+                    folder, retry_paths, scan_progress, cancel_event, on_unsupported=count_unsupported,
+                )
+            else:
+                image_paths = self._find_images(
+                    folder, scan_progress, cancel_event, require_root=True, on_unsupported=count_unsupported,
+                )
+            scan_finished = True
+        finally:
+            format_scan: UnsupportedFormatScan = {
+                "counts": dict(unsupported_formats),
+                "scope": "retry" if retry_paths else "folder",
+                "complete": scan_finished and not scan_failed,
+            }
+            progress_callback({"unsupported_format_scan": format_scan})
         if not image_paths and scan_failed:
             check_import_source(folder)
             raise ImportFailed("Es konnten keine Bilder aus den nicht erreichbaren Pfaden gelesen werden.")
@@ -676,6 +711,7 @@ class ImportProcessor:
                             pending_source=hashed,
                             on_index_ready=report_index_ready,
                             shared_faces=shared_faces,
+                            import_job_id=import_job_id,
                         )
                     content_groups.setdefault(hashed.content_hash, set()).add(hashed.normalized_path)
                     successful_images += 1
@@ -808,6 +844,7 @@ class ImportProcessor:
         cancel_event: Optional[threading.Event] = None,
         *,
         require_root: bool = False,
+        on_unsupported: Optional[Callable[[Path], None]] = None,
     ) -> list[Path]:
         """Find supported images below a folder.
 
@@ -837,8 +874,11 @@ class ImportProcessor:
                 cls._raise_if_cancelled(cancel_event)
             for filename in filenames:
                 path = Path(_stored_filesystem_path(root)) / filename
-                if path.suffix.lower() in cls.IMAGE_SUFFIXES:
+                suffix = path.suffix.lower()
+                if suffix in cls.IMAGE_SUFFIXES:
                     image_paths.append(path)
+                elif on_unsupported is not None and suffix in RECOGNIZED_PHOTO_SUFFIXES:
+                    on_unsupported(path)
             if progress_callback is not None:
                 progress_callback(
                     {
@@ -849,10 +889,20 @@ class ImportProcessor:
         return image_paths
 
     @classmethod
-    def _retry_images(cls, folder: Path, retry_paths, progress, cancel_event) -> list[Path]:
+    def _retry_images(
+        cls, folder: Path, retry_paths, progress, cancel_event, *,
+        on_unsupported: Optional[Callable[[Path], None]] = None,
+    ) -> list[Path]:
         """Rescan recorded subdirectories and reconsider recorded files within the source."""
         source_root = os.path.realpath(_filesystem_path(folder))
         image_paths = {}
+        seen_unsupported: set[Path] = set()
+
+        def count_once(path: Path) -> None:
+            if on_unsupported is not None and path not in seen_unsupported:
+                seen_unsupported.add(path)
+                on_unsupported(path)
+
         for entry in retry_paths:
             cls._raise_if_cancelled(cancel_event)
             path = Path(entry["path"])
@@ -870,7 +920,9 @@ class ImportProcessor:
                 _report_import_issue(progress, path, unavailable)
                 continue
             if kind == "directory_unavailable":
-                image_paths.update(dict.fromkeys(cls._find_images(path, progress, cancel_event)))
+                image_paths.update(dict.fromkeys(cls._find_images(
+                    path, progress, cancel_event, on_unsupported=count_once,
+                )))
             elif path.suffix.lower() in cls.IMAGE_SUFFIXES:
                 image_paths[path] = None
         return list(image_paths)
@@ -966,10 +1018,12 @@ class ImportProcessor:
         pending_source: HashedImage | None = None,
         on_index_ready: Callable[[], None] | None = None,
         shared_faces: list[dict] | None = None,
+        import_job_id: str | None = None,
     ) -> bool:
         """Persist inference results. Return false when a parallel import already processed the photo."""
         if shared_faces is None:
-            faces = model.detect_and_embed(image_np)
+            geometry = pending_source.geometry if pending_source is not None else None
+            faces = detect_upright_faces(model, image_np, geometry)
         else:
             faces = shared_faces
         if image_np is not None:
@@ -986,7 +1040,8 @@ class ImportProcessor:
             if on_index_ready is not None:
                 on_index_ready()
             committed = self._commit_faces(
-                cursor, connection, image_id, faces, clusterer, distance_threshold, pending_source
+                cursor, connection, image_id, faces, clusterer, distance_threshold, pending_source,
+                import_job_id=import_job_id,
             )
 
         invalidate_image_query_cache()
@@ -1025,6 +1080,8 @@ class ImportProcessor:
         clusterer: FaceClustering,
         distance_threshold: float,
         pending_source: HashedImage | None,
+        *,
+        import_job_id: str | None = None,
     ) -> tuple[int, list[int], list[tuple[int, tuple[int, int, int, int]]]] | None:
         """Persist prepared faces, or only attach the path for a raced duplicate."""
         index_dirty = False
@@ -1127,6 +1184,11 @@ class ImportProcessor:
             cursor.execute(
                 "UPDATE image SET processed_at = CURRENT_TIMESTAMP WHERE id = ?", (image_id,)
             )
+            if import_job_id is not None:
+                cursor.execute(
+                    "INSERT INTO import_photo(image_id, job_id) VALUES (?, ?) ON CONFLICT(image_id) DO NOTHING",
+                    (image_id, import_job_id),
+                )
             if pending_source is not None:
                 pending_source.verify_current()
             connection.commit()
@@ -1395,11 +1457,7 @@ class ImportProcessor:
         record_image_metadata(cursor, image_id, hashed.normalized_path, metadata=hashed.metadata)
         canonical_hash = cursor.execute("SELECT content_hash FROM image WHERE id = ?", (image_id,)).fetchone()[0]
         source_hash = hashed.content_hash if hashed.content_hash != canonical_hash else None
-        device, inode, _, _, changed_at = hashed.identity
-        # A platform can expose unsigned or 128-bit file IDs. SQLite INTEGER
-        # parameters are signed 64-bit, so unsupported IDs are rehashed on import.
-        device = device if -(2**63) <= device < 2**63 else None
-        inode = inode if -(2**63) <= inode < 2**63 else None
+        device, inode, _, _, changed_at = database_file_identity(hashed.identity)
         identity_values = (hashed.file_size, hashed.modified_at_ns, device, inode, changed_at)
         existing = cursor.execute(
             "SELECT image_id FROM image_location WHERE path = ?",

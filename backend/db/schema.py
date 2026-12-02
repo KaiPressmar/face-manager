@@ -789,6 +789,23 @@ def _create_import_job_table(cur):
     )
 
 
+def create_import_review_tables(cur):
+    """Keep photo provenance when a completed import is removed from history."""
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS import_review_run (
+            job_id TEXT PRIMARY KEY REFERENCES import_job(id) ON DELETE CASCADE,
+            ready INTEGER NOT NULL DEFAULT 0
+        )
+    """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS import_photo (
+            image_id INTEGER PRIMARY KEY REFERENCES image(id) ON DELETE CASCADE,
+            job_id TEXT NOT NULL
+        )
+    """)
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_import_photo_job ON import_photo(job_id)")
+
+
 def _create_app_settings_table(cur):
     """Create the key-value application settings table when missing."""
     cur.execute(
@@ -1055,6 +1072,7 @@ def _initialize_schema(conn, *, scan_sources: bool):
         """
     )
     _create_import_job_table(cur)
+    create_import_review_tables(cur)
     create_import_source_tables(cur)
     _create_app_settings_table(cur)
     _create_recluster_dirty_person_table(cur)

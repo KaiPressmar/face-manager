@@ -1,12 +1,13 @@
 import React, { Suspense, lazy, memo, useCallback, useEffect, useRef, useState } from "react";
 import Layout from "./components/layout/Layout";
 import type { TopbarAction } from "./components/layout/Topbar";
-import type { HelpDestination, HelpTopic } from "./components/shared/HelpTour";
+import type { HelpAdvance, HelpDestination, HelpMapAction, HelpTopic } from "./components/shared/helpTopics";
 import PeopleWorkspace from "./components/people/PeoplePage";
 import ReviewWorkspace from "./components/clusters/ClusterPage";
 import PersonDirectory from "./components/clusters/PersonDirectory";
 import RenameWorkspace from "./components/renaming/ImageRenamePage";
 import SettingsWorkspace from "./components/settings/SettingsPage";
+import { VisualSearchNavigationContext } from "./components/visual-search/VisualSearchNavigation";
 import type { FaceReviewGroupKey } from "./utils/api";
 import { useSharedLibrary } from "./hooks/useSharedLibrary";
 import { useAppNavigation } from "./hooks/useAppNavigation";
@@ -39,6 +40,8 @@ import {
 export type { AppPage } from "./utils/navigation";
 
 export interface ClusterNavigationTarget {
+  autoReview?: boolean;
+  importJobId?: string;
   clusterId?: number;
   groupKey?: FaceReviewGroupKey;
   archiveClusterId?: number;
@@ -88,11 +91,25 @@ function readNavigationEntry(): NavigationEntry {
 }
 
 function reviewTarget(entry: NavigationEntry, token: number): ClusterNavigationTarget | null {
-  if (entry.page !== "review" || (!entry.groupKey && entry.clusterId === undefined && !entry.reviewView && entry.personId === undefined && !entry.proposal)) return null;
+  if (entry.page !== "review") return null;
+  const autoReview = !entry.groupKey && entry.clusterId === undefined && !entry.reviewView && entry.personId === undefined && !entry.proposal;
   return { clusterId: entry.clusterId, groupKey: entry.groupKey, archiveClusterId: entry.archiveClusterId,
     personName: entry.personName, personId: entry.personId, assignmentFaceId: entry.assignmentFaceId,
     assignmentMode: entry.assignmentMode, assignmentCaseId: entry.assignmentCaseId,
-    proposal: entry.proposal, reviewView: entry.reviewView, token };
+    proposal: entry.proposal, reviewView: entry.reviewView, importJobId: entry.importJobId, autoReview, token };
+}
+
+function photoSelection(entry: NavigationEntry): GeoPhotoSelection | undefined {
+  return entry.importJobId ? { ...entry.geoSelection, import_job_id: entry.importJobId } : entry.geoSelection;
+}
+
+function photoEntry(selection?: GeoPhotoSelection): NavigationEntry {
+  if (!selection?.import_job_id) {
+    return { page: "people", geoSelection: hasGeoPhotoSelection(selection) ? selection : undefined };
+  }
+  const { import_job_id, ...geoSelection } = selection;
+  return { page: "people", importJobId: import_job_id,
+    geoSelection: hasGeoPhotoSelection(geoSelection) ? geoSelection : undefined };
 }
 
 type Changelog =
@@ -125,10 +142,13 @@ const App: React.FC = () => {
   const { saveFailed: themeSaveFailed, retrySave: retryThemeSave } = useTheme();
   const [initialEntry] = useState(readNavigationEntry);
   const [page, setPage] = useState<AppPage>(() => initialEntry.page);
-  const [geoSelection, setGeoSelection] = useState(initialEntry.geoSelection);
+  const [geoSelection, setGeoSelection] = useState(() => photoSelection(initialEntry));
   const [mapAlbumId, setMapAlbumId] = useState(initialEntry.mapAlbumId);
   const [mapPhotoId, setMapPhotoId] = useState(initialEntry.mapPhotoId);
-  const [photoMapOrigin, setPhotoMapOrigin] = useState<{ id: number; selection?: GeoPhotoSelection }>();
+  type PhotoOrigin = { selection?: GeoPhotoSelection; historyId: string; generation?: number };
+  const [photoMapOrigin, setPhotoMapOrigin] = useState<PhotoOrigin & { id: number }>();
+  const [albumMapOrigin, setAlbumMapOrigin] = useState<PhotoOrigin & { id: string }>();
+  const [reviewPhotoOrigin, setReviewPhotoOrigin] = useState<PhotoOrigin & { photoId?: number }>();
   const [openAlbumDraft, setOpenAlbumDraft] = useState<{ id: string; sequence: number }>();
   const albumDraftSequence = useRef(0);
   const [clusterNavigationTarget, setClusterNavigationTarget] =
@@ -146,22 +166,51 @@ const App: React.FC = () => {
   const [showUpdate, setShowUpdate] = useState(false);
   const updateRequest = useRef(0);
   const [initialNotesChecked, setInitialNotesChecked] = useState(false);
-  const { values: { help_introduction_seen: introSeen }, loading: preferencesLoading,
+  const { values: { help_introduction_seen: introSeen, help_introduction_v2: introProgress }, loading: preferencesLoading,
     failure: preferenceFailure, setPreference, retry: retryPreferences } = useUiPreferences();
-  const [helpTopic, setHelpTopic] = useState<HelpTopic | null>(null);
+  const [helpView, setHelpView] = useState<"menu" | "introduction" | null>(null);
+  const [emptyPhotoLibrary, setEmptyPhotoLibrary] = useState(false);
+  const [helpMapAction, setHelpMapAction] = useState<HelpMapAction>();
+  const [choosingHelpTrip, setChoosingHelpTrip] = useState(false);
+  const helpTripContinuation = useRef<(() => void) | null>(null);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [topbarAction, setTopbarAction] = useState<TopbarAction>();
   const helpSequence = useRef(0);
+  const introStep = /^step_([1-4])$/.exec(introProgress);
+  const introResumable = Boolean(introStep);
+  const introIndex = introStep ? Number(introStep[1]) - 1 : 0;
+  const setIntroStep = (index: number) => {
+    setPreference("help_introduction_v2", `step_${Math.max(1, Math.min(4, index + 1))}` as "step_1" | "step_2" | "step_3" | "step_4");
+  };
 
   const dismissIntroduction = () => {
     if (!introSeen) setPreference("help_introduction_seen", true);
   };
-  const showHelp = (topic: HelpTopic) => { dismissIntroduction(); setHelpTopic(topic); };
+  const showHelp = (view: "menu" | "introduction") => { dismissIntroduction(); setHelpView(view); };
   const queuedDialog = showReleaseNotes || showChangelog || showUpdate;
+  const cancelHelpTripChoice = useCallback(() => {
+    helpTripContinuation.current = null;
+    setChoosingHelpTrip(false);
+    setHelpMapAction(undefined);
+  }, []);
+  const finishHelpTripChoice = useCallback(() => {
+    const next = helpTripContinuation.current;
+    if (!next) return;
+    helpTripContinuation.current = null;
+    setChoosingHelpTrip(false);
+    next();
+  }, []);
   const closeHelp = () => {
-    setHelpTopic(null);
+    cancelHelpTripChoice();
+    setHelpView(null);
     if (!queuedDialog) focusHelpButton();
   };
+  useEffect(() => {
+    if (choosingHelpTrip && page !== "map") {
+      cancelHelpTripChoice();
+      setHelpView(null);
+    }
+  }, [cancelHelpTripChoice, choosingHelpTrip, page]);
 
   // Pages are mounted lazily on first visit and then kept alive, so returning
   // to a page is instant and preserves its scroll position and state instead
@@ -174,7 +223,7 @@ const App: React.FC = () => {
   const applyEntry = useCallback((entry: NavigationEntry) => {
     if (entry.page === "review") setClusterNavigationTarget(reviewTarget(entry, ++reviewToken.current));
     if (entry.page === "settings") setSettingsSection(entry.settingsSection);
-    if (entry.page === "people") setGeoSelection(entry.geoSelection);
+    if (entry.page === "people") setGeoSelection(photoSelection(entry));
     if (entry.page === "map") {
       setMapAlbumId(entry.mapAlbumId);
       setMapPhotoId(entry.mapPhotoId);
@@ -186,10 +235,21 @@ const App: React.FC = () => {
     setMapAlbumId(undefined);
     setMapPhotoId(undefined);
     setPhotoMapOrigin(undefined);
+    setAlbumMapOrigin(undefined);
+    setReviewPhotoOrigin(undefined);
     setClusterNavigationTarget(null);
   }, []);
   const navigation = useAppNavigation(initialEntry, applyEntry, clearLibraryTargets);
   const { navigate } = navigation;
+  const originContext = () => ({ selection: geoSelection, historyId: navigation.id,
+    generation: workspaceHistoryMarker(window.history.state)?.generation });
+  const canReturnToOrigin = (origin: PhotoOrigin) => navigation.backPage === "people"
+    && navigation.backId === origin.historyId
+    && workspaceHistoryMarker(window.history.state)?.generation === origin.generation;
+
+  useEffect(() => {
+    if (page !== "review") setReviewPhotoOrigin(undefined);
+  }, [page]);
 
   useEffect(() => {
     const check = (force = false) => {
@@ -291,18 +351,24 @@ const App: React.FC = () => {
   const handleOpenPeople = useCallback(() => navigate({ page: "review", reviewView: "open" }), [navigate]);
 
   const handleOpenImages = useCallback((selection: GeoPhotoSelection) => {
-    navigate({ page: "people", geoSelection: hasGeoPhotoSelection(selection) ? selection : undefined });
+    navigate(photoEntry(selection));
   }, [navigate]);
+  const openVisualMatches = useCallback((imageIds: number[]) => {
+    handleOpenImages({ image_ids: imageIds, visual_search: true });
+  }, [handleOpenImages]);
 
   const handleChangeGeoSelection = useCallback((selection?: GeoPhotoSelection) => {
-    navigate({ page: "people", geoSelection: hasGeoPhotoSelection(selection) ? selection : undefined }, { replace: true, preserveWorkspace: true });
+    navigate(photoEntry(selection), { replace: true, preserveWorkspace: true });
   }, [navigate]);
 
   const handleNavigateToCluster = useCallback(
-    (clusterId: number, personName?: string | null, groupKey?: FaceReviewGroupKey, assignmentFaceId?: number) =>
+    (clusterId: number, personName?: string | null, groupKey?: FaceReviewGroupKey, assignmentFaceId?: number,
+      originPhotoId?: number) => {
+      if (page === "people") setReviewPhotoOrigin({ ...originContext(), photoId: originPhotoId });
       navigate(assignmentFaceId !== undefined ? { page: "review", reviewView: "assignments", assignmentFaceId }
-        : groupKey ? { page: "review", groupKey, archiveClusterId: clusterId } : { page: "review", clusterId, personName }),
-    [navigate],
+        : groupKey ? { page: "review", groupKey, archiveClusterId: clusterId } : { page: "review", clusterId, personName });
+    },
+    [geoSelection, navigation.id, navigate, page],
   );
 
   const handleOpenFilenameSettings = useCallback(() => {
@@ -317,26 +383,46 @@ const App: React.FC = () => {
   const handleNavigateReview = useCallback((target: Omit<ClusterNavigationTarget, "token">) => {
     navigate({ page: "review", ...target }, { preserveWorkspace: true });
   }, [navigate]);
+  const openGeneralReview = () => {
+    handleNavigateReview({});
+    window.requestAnimationFrame(() => {
+      const heading = document.querySelector<HTMLElement>('.page-pane--active .review-page__header h1');
+      if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
+    });
+  };
 
   const handleMapAlbumChange = useCallback((id?: string, options?: { replace?: boolean }) => {
     navigate({ page: "map", mapAlbumId: id }, { replace: options?.replace, preserveWorkspace: true });
   }, [navigate]);
 
   const handleOpenAlbumMap = useCallback((id: string, openDraft = false) => {
+    setAlbumMapOrigin({ ...originContext(), id });
     setOpenAlbumDraft(openDraft ? { id, sequence: ++albumDraftSequence.current } : undefined);
     navigate({ page: "map", mapAlbumId: id });
-  }, [navigate]);
+  }, [geoSelection, navigation.id, navigate]);
   const handleOpenPhotoMap = useCallback((id: number) => {
     setOpenAlbumDraft(undefined);
-    setPhotoMapOrigin({ id, selection: geoSelection });
+    setPhotoMapOrigin({ ...originContext(), id });
     navigate({ page: "map", mapPhotoId: id });
-  }, [geoSelection, navigate]);
+  }, [geoSelection, navigation.id, navigate]);
   const returnFromPhotoMap = useCallback(() => {
+    if (mapAlbumId) {
+      const source = albumMapOrigin?.id === mapAlbumId ? albumMapOrigin : undefined;
+      if (source && canReturnToOrigin(source) && navigation.step(-1)) return;
+      navigate(photoEntry({ ...source?.selection, album_id: mapAlbumId }));
+      return;
+    }
     if (photoMapOrigin && photoMapOrigin.id === mapPhotoId) {
-      if (navigation.backPage === "people" && navigation.step(-1)) return;
-      navigate({ page: "people", geoSelection: photoMapOrigin.selection }, { preserveWorkspace: true });
+      if (canReturnToOrigin(photoMapOrigin) && navigation.step(-1)) return;
+      navigate(photoEntry(photoMapOrigin.selection));
     } else navigate({ page: "people" });
-  }, [mapPhotoId, navigate, navigation.backPage, navigation.step, photoMapOrigin]);
+  }, [albumMapOrigin, mapAlbumId, mapPhotoId, navigate, navigation.backId, navigation.backPage, navigation.step, photoMapOrigin]);
+  const returnFromReviewPhoto = () => {
+    const origin = reviewPhotoOrigin;
+    if (!origin) return;
+    if (canReturnToOrigin(origin) && navigation.step(-1)) return;
+    navigate(photoEntry(origin.selection));
+  };
   const handleAssignmentRoute = useCallback((mode: AssignmentMode, caseId?: string) => {
     navigate({ page: "review", reviewView: "assignments", personId: clusterNavigationTarget?.personId,
       assignmentFaceId: clusterNavigationTarget?.assignmentFaceId, assignmentMode: mode, assignmentCaseId: caseId },
@@ -345,15 +431,15 @@ const App: React.FC = () => {
   const handleLeaveSharedReview = useCallback(() => navigate({ page: "review" }), [navigate]);
 
   const openHelpDestination = (destination: HelpDestination) => {
-    setHelpTopic(null);
+    cancelHelpTripChoice();
+    setHelpView(null);
     if (destination === "import" || destination === "activities") {
       if (destination === "import") setImportDialogOpen(true);
       setTopbarAction({ destination, sequence: ++helpSequence.current });
       return;
     }
-    navigate(destination === "review" ? { page: "review", reviewView: "open" }
-      : destination === "settings" ? { page: "settings", settingsSection: "daten" }
-        : { page: destination });
+    if (destination === "map") navigation.resume("map");
+    else navigate({ page: "review", reviewView: "open" });
     if (queuedDialog) return;
     window.requestAnimationFrame(() => {
       const content = document.querySelector<HTMLElement>(".page-pane--active .page-content");
@@ -362,12 +448,29 @@ const App: React.FC = () => {
     });
   };
 
+  const advanceHelp = (destination: HelpAdvance, next: () => void) => {
+    if (destination === "journey" || destination === "choose-trip") {
+      setHelpMapAction({ type: destination, sequence: ++helpSequence.current });
+      if (destination === "choose-trip") {
+        helpTripContinuation.current = next;
+        setChoosingHelpTrip(true);
+        return;
+      }
+    } else if (destination === "maintenance") {
+      handleNavigateSettingsSection("daten");
+    } else {
+      handleNavigateReview({ reviewView: destination === "suggestions" ? "suggestions" : "open" });
+    }
+    next();
+  };
+
   const renderPage = (target: AppPage, active: boolean): React.ReactNode => {
     switch (target) {
       case "people":
         return (
           <PeoplePage
             active={active}
+            onLibraryEmptyChange={setEmptyPhotoLibrary}
             onNavigateToCluster={handleNavigateToCluster}
             onOpenPeople={handleOpenPeople}
             geoSelection={geoSelection}
@@ -380,8 +483,9 @@ const App: React.FC = () => {
         return (
           <Suspense fallback={<p role="status">Weltkarte wird geladen …</p>}>
             <MapPage active={active} openAlbumId={mapAlbumId} openAlbumDraft={openAlbumDraft} onAlbumChange={handleMapAlbumChange}
+              helpAction={helpMapAction} choosingHelpTrip={choosingHelpTrip} onHelpTripSelected={finishHelpTripChoice}
               openPhotoId={mapPhotoId} onReturnToPhoto={returnFromPhotoMap}
-              returnToPhotoLabel={photoMapOrigin?.id === mapPhotoId ? "Zurück zum Foto" : "Zu den Bildern"}
+              returnToPhotoLabel={mapAlbumId ? "Zurück zum Album" : photoMapOrigin?.id === mapPhotoId ? "Zurück zum Foto" : "Zu den Bildern"}
               onNavigateToCluster={handleNavigateToCluster} onOpenImages={handleOpenImages} />
           </Suspense>
         );
@@ -391,13 +495,18 @@ const App: React.FC = () => {
         if (active && !directory && !assignments) reviewWorkspaceVisited.current = true;
         return (
           <>
+            {active && reviewPhotoOrigin && <div className="person-review-return">
+              <button type="button" className="secondary-button" onClick={returnFromReviewPhoto}>
+                {reviewPhotoOrigin.photoId ? "Zurück zum Foto" : "Zurück zu den Bildern"}
+              </button>
+            </div>}
             <div hidden={!directory}>
               <PersonDirectory
                 active={active && directory}
                 personId={directory ? clusterNavigationTarget?.personId : undefined}
                 onOpenPerson={(personId) => handleNavigateReview({ reviewView: "directory", personId })}
                 onBack={() => handleNavigateReview({ reviewView: "directory" })}
-                onReview={() => handleNavigateReview({ reviewView: "suggestions" })}
+                onReview={openGeneralReview}
                 onReviewAssignments={(personId) => handleNavigateReview({ reviewView: "assignments", personId })}
                 onCorrect={(person) => handleNavigateReview({ reviewView: "people", personId: person.id, personName: person.name })}
                 onNavigateToCluster={handleNavigateToCluster}
@@ -443,6 +552,7 @@ const App: React.FC = () => {
 
   return (
     <WorkspaceNavigationContext.Provider value={navigation.workspace}>
+      <VisualSearchNavigationContext.Provider value={openVisualMatches}>
       <Layout
         page={page}
         navigation={navigation}
@@ -450,14 +560,25 @@ const App: React.FC = () => {
         sharedLibraryReadError={sharedLibrary.readError}
         onChangePage={navigation.resume}
         onShowReleaseNotes={openFullChangelog}
-        onShowHelp={() => showHelp(helpTopicForPage[page])}
+        onShowHelp={choosingHelpTrip ? cancelHelpTripChoice : () => showHelp("menu")}
         onImportStateChange={setImportDialogOpen}
         topbarAction={topbarAction}
         onShowUpdate={
           availableUpdate ? () => setShowUpdate(true) : undefined
         }
         preferenceNotice={<>
-          {navigation.ready && unseenReleases.length > 0 && !showReleaseNotes && !helpTopic && !importDialogOpen && !showChangelog && !showUpdate && (
+          {choosingHelpTrip && page === "map" && <aside className="help-invitation help-trip-invitation"
+            role="region" aria-labelledby="help-trip-selection-title">
+            <div>
+              <strong id="help-trip-selection-title">Reise als Album sammeln</strong>
+              <p>Wähle unter „Reisen entdecken“ eine Reise. Die Hilfe zeigt dir danach, wo du sie als Album speichern kannst.</p>
+            </div>
+            <div className="help-invitation__actions">
+              <button type="button" onClick={cancelHelpTripChoice}>Zurück zur Tour</button>
+              <button type="button" onClick={closeHelp}>Tour beenden</button>
+            </div>
+          </aside>}
+          {navigation.ready && unseenReleases.length > 0 && !showReleaseNotes && !helpView && !importDialogOpen && !showChangelog && !showUpdate && (
             <aside className="release-notice" aria-label="Neue Version">
               <span role="status">Face Manager wurde aktualisiert.</span>
               <button type="button" className="secondary-button" onClick={() => setShowReleaseNotes(true)}>Was ist neu?</button>
@@ -481,15 +602,19 @@ const App: React.FC = () => {
             const active = target === page;
             return (
               <PagePane key={target} page={target} active={active}>
-                {target === "people" && initialNotesChecked && !preferencesLoading && !introSeen && !queuedDialog && !helpTopic && !importDialogOpen && (
+                {active && target === "people" && initialNotesChecked && !preferencesLoading &&
+                  (introResumable || (!introSeen && introProgress === "not_started")) && !queuedDialog && !helpView && !importDialogOpen && (
                   <aside className="help-invitation" aria-labelledby="help-invitation-title">
                     <div>
-                      <strong id="help-invitation-title">Möchtest du Face Manager kennenlernen?</strong>
-                      <p>Wir zeigen dir die ersten Schritte. Du findest die Einführung auch jederzeit unter „Hilfe“.</p>
+                      <strong id="help-invitation-title">{introResumable ? "Einführung fortsetzen?" : "Möchtest du Face Manager kennenlernen?"}</strong>
+                      <p>{introResumable ? `Du kannst bei Schritt ${introIndex + 1} weitermachen.`
+                        : "Die Rundtour zeigt dir die wichtigsten Bereiche direkt in der Anwendung. Du findest sie jederzeit unter „Hilfe“."}</p>
                     </div>
                     <div className="help-invitation__actions">
-                      <button type="button" onClick={() => showHelp("photos")}>Einführung starten</button>
-                      <button type="button" onClick={() => { dismissIntroduction(); focusHelpButton(); }}>Später</button>
+                      <button type="button" aria-haspopup="dialog" onClick={() => { if (!introResumable) setIntroStep(0); showHelp("introduction"); }}>
+                        {introResumable ? "Einführung fortsetzen" : "Einführung starten"}</button>
+                      <button type="button" onClick={() => { dismissIntroduction(); setPreference("help_introduction_v2", "skipped"); focusHelpButton(); }}>
+                        {introResumable ? "Einführung überspringen" : "Später"}</button>
                     </div>
                   </aside>
                 )}
@@ -499,10 +624,17 @@ const App: React.FC = () => {
           },
         )}
       </Layout>
-      {helpTopic && <Suspense fallback={null}>
-        <HelpTour initialTopic={helpTopic} onClose={closeHelp} onOpenPage={openHelpDestination} />
+      {helpView && <Suspense fallback={null}>
+        <HelpTour currentTopic={helpTopicForPage[page]} startIntroduction={helpView === "introduction"}
+          choosingTrip={choosingHelpTrip} emptyPhotoLibrary={page === "people" && emptyPhotoLibrary}
+          onClose={closeHelp} onOpenPage={openHelpDestination} onAdvance={advanceHelp}
+          onReturnToTopics={cancelHelpTripChoice} onShowWorkspace={navigation.resume}
+          introductionStep={introIndex} introductionResumable={introResumable}
+          onIntroductionStep={setIntroStep}
+          onIntroductionCompleted={() => setPreference("help_introduction_v2", "completed")}
+          onIntroductionSkipped={() => setPreference("help_introduction_v2", "skipped")} />
       </Suspense>}
-      {!helpTopic && !importDialogOpen && showReleaseNotes && unseenReleases.length > 0 && (
+      {!helpView && !importDialogOpen && showReleaseNotes && unseenReleases.length > 0 && (
         <WhatsNewModal
           releases={unseenReleases}
           variant="whats-new"
@@ -514,7 +646,7 @@ const App: React.FC = () => {
           }}
         />
       )}
-      {!helpTopic && !importDialogOpen && showChangelog && (
+      {!helpView && !importDialogOpen && showChangelog && (
         <WhatsNewModal
           releases={changelog.status === "loaded" ? changelog.releases : []}
           variant="history"
@@ -530,7 +662,7 @@ const App: React.FC = () => {
           }}
         />
       )}
-      {!helpTopic && !importDialogOpen && showUpdate && availableUpdate && !showReleaseNotes && !showChangelog && (
+      {!helpView && !importDialogOpen && showUpdate && availableUpdate && !showReleaseNotes && !showChangelog && (
         <UpdateAvailableModal
           key={availableUpdate.latest_version}
           update={availableUpdate}
@@ -542,6 +674,7 @@ const App: React.FC = () => {
           }}
         />
       )}
+      </VisualSearchNavigationContext.Provider>
     </WorkspaceNavigationContext.Provider>
   );
 };

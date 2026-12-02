@@ -57,7 +57,7 @@ module.exports = async function workspaceNavigationFlow(browser, errors, newPage
     assert.equal(await forward.isEnabled(), true, 'Reload discarded Forward in the middle of history');
     const help = page.getByRole('button', { name: 'Hilfe', exact: true });
     await help.click();
-    const dialog = page.getByRole('dialog', { name: 'Erste Schritte' });
+    const dialog = page.getByRole('dialog', { name: 'Hilfe' });
     await dialog.waitFor();
     await page.evaluate(() => window.history.back());
     await dialog.waitFor({ state: 'hidden' });

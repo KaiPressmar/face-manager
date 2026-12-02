@@ -39,6 +39,7 @@ from .api.albums import router as albums_router
 from .api.import_sources import create_import_sources_router, normalized_source_path
 from .api.map import router as map_router
 from .api.photo_selection import _GeoSelectionBody, optional_map_bounds, validated_photo_selection
+from .api.visual_search import create_visual_search_router
 from .changelog import ChangelogError, find_release, load_changelog, released_versions
 from .config import (
     APP_VERSION,
@@ -49,6 +50,7 @@ from .config import (
     get_error_log_path,
     get_frontend_dist_dir,
 )
+from .db.errors import sqlite_is_busy
 from .db.schema import get_conn, init_db
 from .error_logging import (
     DEFAULT_FILE_LOG_LEVEL,
@@ -57,6 +59,7 @@ from .error_logging import (
     install_global_exception_hooks,
 )
 from .models.face_model import get_runtime_provider_details
+from .models.visual_model import VISUAL_ENCODER_VERSION, load_visual_encoder
 from .services.archive_repair import (
     apply_archive_repair,
     dismiss_archive_repair,
@@ -94,7 +97,7 @@ from .services.face_box_suggestions import (
     FaceBoxSuggestionUnavailable,
     suggest_face_boxes,
 )
-from .services.face_thumbnails import ensure_face_thumbnail, get_cached_face_thumbnail, write_face_thumbnail
+from .services.face_thumbnails import ensure_face_thumbnail, get_cached_face_thumbnail, write_oriented_face_thumbnail
 from .services.image_thumbnails import (
     ensure_image_thumbnail, get_cached_image_thumbnail, read_legacy_preview_geometry, write_image_thumbnail,
 )
@@ -107,7 +110,13 @@ from .services.manual_face_preview import (
     read_preview_proof,
     render_face_preview,
 )
-from .services.preview_cache import correct_bbox_for_orientation, decode_verified_preview, read_verified_preview_geometry
+from .services.preview_cache import (
+    correct_bbox_for_orientation,
+    decode_verified_preview,
+    orient_image,
+    read_verified_preview_geometry,
+)
+from .services.preview_requests import PreviewBatch, PreviewQueueFull, PreviewRequest, PreviewRequests
 from .services.preview_cache_budget import (
     DEFAULT_PREVIEW_CACHE_LIMIT_MIB,
     get_preview_cache_policy,
@@ -135,17 +144,20 @@ from .services.autocluster_queue import (
 )
 from .services.events import TrailingThrottle, event_hub
 from .services.import_queue import ImportQueue
+from .services.import_review import get_import_review, get_import_review_summaries
 from .services.import_sources import ImportSources
 from .services.idle_recluster import IdleReclusterScheduler
 from .services.shared_libraries import shared_library_preview
 from .services.shared_sync_import import SharedImportAnalysis
 from .services.pipeline import ImportCancelled, ImportProcessor
-from .services.image_path_cleanup import ImagePathCleanup
+from .services.image_path_cleanup import CleanupReviewChanged, ImagePathCleanup
+from .services.library_backup_status import last_library_export, record_library_export
 from .services.person_suggestion_worker import PersonSuggestionWorker
 from .services.background_activities import BackgroundActivity, background_activities
 from .services.geo import PHOTO_METADATA_ACTIVITY, geo_backfill
 from .services.geo_query import GeoPhotoSelection
 from .services.ui_preferences import load_ui_preferences, update_ui_preferences, validate_ui_preferences
+from .services.visual_search import VisualSearchService
 from .services.update_manager import (
     UpdateError,
     parse_semver,
@@ -334,7 +346,7 @@ def guard_import_library_change(function):
 def _publish_imports(*, library_replaced: bool = False) -> None:
     """Push the current import-queue snapshot to subscribed clients."""
     global _import_was_busy, _last_import_progress
-    snapshot = import_queue.snapshot()
+    snapshot = _add_import_review_summaries(import_queue.snapshot())
     event_hub.publish("imports", snapshot)
     busy = bool(
         snapshot.get("running_count")
@@ -396,6 +408,8 @@ def _end_import_finalization() -> None:
     # Finalization no longer blocks the writer; start any deferred clustering.
     auto_cluster_queue.notify_ready()
     person_suggestion_worker.wake()
+    if visual_search.enabled:
+        visual_search.wake()
 
 
 def notify_clusters_changed(reason: str) -> None:
@@ -757,6 +771,42 @@ assignment_review_worker = PersonSuggestionWorker(
     name="assignment-review",
 )
 
+_visual_foreground_active = 0
+_visual_foreground_last = 0.0
+_shared_photo_analysis_active = threading.Event()
+_VISUAL_FOREGROUND_PREFIXES = (
+    "/api/images", "/api/map", "/api/albums", "/api/clusters", "/api/faces",
+    "/api/person-directory", "/api/face-review-groups", "/api/person-suggestions",
+    "/api/review-suggestions", "/api/image-renames", "/api/assignment-review",
+    "/api/maintenance", "/api/database", "/api/visual-search/query", "/api/visual-search/example",
+)
+_VISUAL_BACKGROUND_POLLING = {
+    "/api/assignment-review/status", "/api/maintenance/image-paths", "/api/database/export-status",
+}
+
+
+def _visual_analysis_may_run() -> bool:
+    return (
+        not _visual_foreground_active
+        and monotonic() - _visual_foreground_last >= 1.0
+        and not _imports_finalizing
+        and not _shared_photo_analysis_active.is_set()
+        and not person_suggestion_worker.active
+        and not assignment_review_worker.active
+        and not geo_backfill.indexing
+        and is_backend_idle_for_path_cleanup()
+        and image_path_cleanup.snapshot().get("status") != "running"
+    )
+
+
+visual_search = VisualSearchService(
+    get_data_root(),
+    is_idle=_visual_analysis_may_run,
+    generation=library.get_generation,
+    model_loader=lambda: load_visual_encoder(get_data_root()),
+    encoder_version=VISUAL_ENCODER_VERSION,
+)
+
 
 def mark_cluster_assignments_dirty(reason: str) -> None:
     """Request one debounced reclustering run after assignment mutations."""
@@ -779,9 +829,13 @@ def _assist_shared_imports(stop: threading.Event) -> None:
             _import_processor._acquire_processing_slot(stop)
             try:
                 if _reclustering_writer_available():
-                    progress = _shared_analysis.assist(binding, _import_processor.resources.get_model, limit=1)
-                    if progress["more"]:
-                        delay = 0.25
+                    _shared_photo_analysis_active.set()
+                    try:
+                        progress = _shared_analysis.assist(binding, _import_processor.resources.get_model, limit=1)
+                        if progress["more"]:
+                            delay = 0.25
+                    finally:
+                        _shared_photo_analysis_active.clear()
             finally:
                 _import_processor._release_processing_slot()
         except ImportCancelled:
@@ -828,12 +882,14 @@ async def lifespan(_app: FastAPI):
             image_path_cleanup.resume()
             pending_renames = list_interrupted_image_renames()["pending_count"]
             image_path_cleanup.schedule("startup", delay_seconds=0.0 if pending_renames else 60.0)
+            visual_search.wake()
         except Exception:
             logger.exception("Could not start import queue during application startup")
             raise
         yield
     finally:
         assist_stop.set()
+        visual_search.stop()
         import_sources.stop()
         shared_library_preview.stop()
         if assist_thread is not None:
@@ -865,13 +921,11 @@ async def lifespan(_app: FastAPI):
 
 def configure_cors(application: FastAPI) -> None:
     """Allow browser access from the app's origin and explicitly configured origins."""
-    allowed_origins = []
-    if os.environ.get("FACE_MANAGER_PLATFORM") != "android":
-        configured = os.environ.get("FACE_MANAGER_ALLOWED_ORIGINS", "")
-        allowed_origins = [
-            origin for origin in (value.strip() for value in configured.split(","))
-            if origin.startswith(("http://", "https://")) and "*" not in origin
-        ]
+    configured = os.environ.get("FACE_MANAGER_ALLOWED_ORIGINS", "")
+    allowed_origins = [
+        origin for origin in (value.strip() for value in configured.split(","))
+        if origin.startswith(("http://", "https://")) and "*" not in origin
+    ]
     application.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins,
@@ -886,22 +940,21 @@ def configure_cors(application: FastAPI) -> None:
 
 app = FastAPI(title="Face Manager API", version=APP_VERSION, lifespan=lifespan)
 configure_cors(app)
-
-
-@app.middleware("http")
-async def require_android_session(request: Request, call_next):
-    """Keep the embedded loopback server private to its WebView session."""
-    if os.environ.get("FACE_MANAGER_PLATFORM") == "android":
-        expected = os.environ.get("FACE_MANAGER_ANDROID_SESSION_TOKEN", "")
-        supplied = request.cookies.get("fm_session", "")
-        if not expected or not hmac.compare_digest(supplied, expected):
-            return JSONResponse({"detail": "Unauthorized local session"}, status_code=403)
-    return await call_next(request)
+app.include_router(create_visual_search_router(visual_search))
 
 
 @app.middleware("http")
 async def log_unhandled_request_errors(request: Request, call_next):
     """Log unexpected request failures and return a stable JSON response."""
+    global _visual_foreground_active, _visual_foreground_last
+    track_foreground = False
+    if visual_search.enabled:
+        path = request.scope["path"]
+        track_foreground = path.startswith(_VISUAL_FOREGROUND_PREFIXES) and (
+            request.method != "GET" or path not in _VISUAL_BACKGROUND_POLLING
+        )
+    if track_foreground:
+        _visual_foreground_active += 1
     try:
         return await call_next(request)
     except HTTPException:
@@ -921,6 +974,10 @@ async def log_unhandled_request_errors(request: Request, call_next):
             },
             status_code=500,
         )
+    finally:
+        if track_foreground:
+            _visual_foreground_last = monotonic()
+            _visual_foreground_active -= 1
 
 # -----------------------------
 # PROCESSING
@@ -1100,8 +1157,7 @@ def api_install_update(data: dict = Body(...)):
         update_manager.launch_downloaded_installer(version)
     except (OSError, UpdateError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    if os.environ.get("FACE_MANAGER_PLATFORM") != "android":
-        schedule_process_exit()
+    schedule_process_exit()
     return {"installing": True, "version": version}
 
 
@@ -1112,10 +1168,11 @@ def api_runtime():
     Returns:
         Runtime provider details used by the UI badge.
     """
+    platform = "windows" if is_windows_host() else "linux"
     return {
         **get_runtime_provider_details(),
-        "host_platform": "android" if os.environ.get("FACE_MANAGER_PLATFORM") == "android" else "windows" if is_windows_host() else "linux",
-        "display_platform": "android" if os.environ.get("FACE_MANAGER_PLATFORM") == "android" else "windows" if is_windows_host() else "linux",
+        "host_platform": platform,
+        "display_platform": platform,
     }
 
 
@@ -1198,6 +1255,14 @@ def serialize_import_snapshot(snapshot, display_platform: str):
             if station.get("current_file"):
                 if display_platform == "windows":
                     station["current_file"] = to_display_path(station["current_file"])
+    return snapshot
+
+
+def _add_import_review_summaries(snapshot):
+    jobs = snapshot.get("jobs", ())
+    summaries = get_import_review_summaries(job["id"] for job in jobs)
+    for job in jobs:
+        job.update(summaries.get(job["id"], {}))
     return snapshot
 
 
@@ -1586,6 +1651,7 @@ def api_export_database():
         if os.path.exists(temp_path):
             os.unlink(temp_path)
 
+    record_library_export(Path(DB_PATH).parent)
     return Response(
         payload,
         media_type="application/octet-stream",
@@ -1593,6 +1659,12 @@ def api_export_database():
             "Content-Disposition": 'attachment; filename="face-manager-database.sqlite"'
         },
     )
+
+
+@app.get("/api/database/export-status")
+def api_database_export_status(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return {"generated_at": last_library_export(Path(DB_PATH).parent)}
 
 
 def _restore_work_file(db_path: Path, purpose: str) -> Path:
@@ -1754,6 +1826,8 @@ def api_import_database(
             library.restoring = restore_gate = True
             library.generation += 1
             _pending_image_geometry.clear()
+        if not visual_search.drain_library_reads():
+            raise HTTPException(409, "Die Bildsuche schließt noch eine Anfrage. Bitte versuche es erneut.")
         if not shared_library_preview.begin_restore():
             raise HTTPException(
                 status_code=409, detail="Eine Freigabeänderung wird noch bestätigt. Bitte versuche es erneut.",
@@ -1831,6 +1905,8 @@ def api_import_database(
                 library.generation += 1
             shared_library_preview.library_changed(restoring=False)
             face_thumbnail_warmup_queue.wake()
+            if visual_search.enabled:
+                visual_search.wake()
         disposable_backup = backup if not (replaced and backup_ready and not library_ready) else None
         for path in (upload, rollback_copy, disposable_backup):
             if path is not None:
@@ -1896,7 +1972,7 @@ def api_process_status(request: Request):
         Current import queue snapshot.
     """
     return serialize_import_snapshot(
-        import_queue.snapshot(),
+        _add_import_review_summaries(import_queue.snapshot()),
         get_display_platform(request),
     )
 
@@ -1935,8 +2011,17 @@ def api_create_import(request: Request, data: dict = Body(...)):
 @safe_cluster_mutation
 def _enqueue_import(folder_path: str):
     path = normalized_source_path(folder_path)
-    import_sources.register(path)
-    return import_queue.enqueue(path)
+    try:
+        import_sources.register(path)
+        return import_queue.enqueue(path)
+    except sqlite3.OperationalError as exc:
+        if not sqlite_is_busy(exc):
+            raise
+        raise HTTPException(
+            status_code=503,
+            detail="Die Bibliothek speichert gerade andere Änderungen. Versuche den Import gleich erneut.",
+            headers={"Retry-After": "2"},
+        ) from exc
 
 
 @app.get("/api/imports")
@@ -1947,9 +2032,19 @@ def api_imports(request: Request):
         Queue summary with active, queued, and recent terminal jobs.
     """
     generation = library.get_generation()
-    snapshot = import_queue.snapshot()
+    snapshot = _add_import_review_summaries(import_queue.snapshot())
     library.get_generation(generation)
     return serialize_import_snapshot(snapshot, get_display_platform(request))
+
+
+@app.get("/api/imports/{job_id}/review")
+def api_import_review(job_id: str):
+    generation = library.get_generation()
+    review = get_import_review(job_id)
+    library.get_generation(generation)
+    if review is None:
+        raise HTTPException(status_code=404, detail="Für diesen Import ist keine Gesichtsauswahl verfügbar.")
+    return review
 
 
 @app.get("/api/shared-library")
@@ -3061,6 +3156,7 @@ _SOURCE_TIMEOUT_SECONDS = 8
 _source_work_lock = threading.Lock()
 _source_work_queue: Queue = Queue(maxsize=8)
 _source_workers_started = False
+_preview_requests = PreviewRequests(_SOURCE_WORKER_COUNT + _source_work_queue.maxsize)
 
 
 def _source_worker() -> None:
@@ -3234,17 +3330,24 @@ def _cached_registered_preview(preview_id: int, content_hash: str, bbox):
     return get_cached_image_thumbnail(preview_id, content_hash)
 
 
-def _registered_preview(preview_id: int, face: bool):
+def _preview_source(preview_id: int, face: bool):
     row = get_face_preview_source(preview_id) if face else get_image_preview_source(preview_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
+        return None
     bbox = (
         tuple(int(_safe_float(row[key])) for key in ("bbox_x", "bbox_y", "bbox_w", "bbox_h"))
         if face else None
     )
-    content_hash = row["content_hash"]
+    return int(row["image_id"]), row["content_hash"], bbox, _stored_image_geometry(row) is None
+
+
+def _registered_preview(preview_id: int, face: bool):
+    source = _preview_source(preview_id, face)
+    if source is None:
+        raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
+    image_id, content_hash, bbox, needs_geometry = source
     cached = _cached_registered_preview(preview_id, content_hash, bbox) if content_hash else None
-    return int(row["image_id"]), content_hash, bbox, cached, _stored_image_geometry(row) is None
+    return image_id, content_hash, bbox, cached, needs_geometry
 
 
 def _try_save_image_geometry(key: tuple[int, str], geometry: tuple[int, int, int]) -> bool:
@@ -3295,52 +3398,116 @@ def _remember_image_geometry(
         _schedule_image_geometry_retry()
 
 
-def _render_registered_preview(
-    preview_id: int, image_id: int, content_hash: str | None,
-    bbox: tuple[int, int, int, int] | None, generation: int, needs_geometry: bool,
-) -> Path:
+def _load_registered_preview(image_id: int, content_hash: str, generation: int):
     library.get_generation(generation)
-    if content_hash:
-        cached = _cached_registered_preview(preview_id, content_hash, bbox)
-        if cached is not None:
-            return cached
     locations = list_image_locations([image_id], include_source_hash=True).get(image_id, ())
     failed = False
     for location in locations:
         library.get_generation(generation)
         source = location["path"]
         try:
-            if not content_hash:
-                # Older backups still work through the original file-identity cache.
-                return (
-                    ensure_face_thumbnail(preview_id, source, bbox)
-                    if bbox is not None else Path(ensure_image_thumbnail(preview_id, source))
-                )
-            image, geometry = decode_verified_preview(source, location.get("source_hash", content_hash))
+            return decode_verified_preview(source, location.get("source_hash", content_hash))
         except FileNotFoundError:
             continue
         except (OSError, ValueError, Image.DecompressionBombError):
             failed = True
             continue
 
-        with image:
-            library.get_generation(generation)
-            try:
-                thumbnail = (
-                    write_face_thumbnail(preview_id, content_hash, bbox, image, geometry[0])
-                    if bbox is not None else write_image_thumbnail(preview_id, content_hash, image, geometry[0])
-                )
-            except (OSError, ValueError) as exc:
-                raise HTTPException(
-                    status_code=422, detail="Das Vorschaubild konnte nicht erstellt werden.",
-                ) from exc
-        if needs_geometry:
-            _remember_image_geometry(image_id, content_hash, geometry, generation)
-        return thumbnail
-
     if failed:
         raise HTTPException(status_code=422, detail="Das Vorschaubild konnte nicht erstellt werden.")
     raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
+
+
+def _render_legacy_preview(request: PreviewRequest, image_id: int, generation: int) -> Path:
+    library.get_generation(generation)
+    failed = False
+    for location in list_image_locations([image_id]).get(image_id, ()):
+        library.get_generation(generation)
+        try:
+            if request.box is not None:
+                return ensure_face_thumbnail(request.preview_id, location["path"], request.box)
+            return Path(ensure_image_thumbnail(request.preview_id, location["path"]))
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, Image.DecompressionBombError):
+            failed = True
+    if failed:
+        raise HTTPException(status_code=422, detail="Das Vorschaubild konnte nicht erstellt werden.")
+    raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
+
+
+def _check_preview_publication(
+    batch: PreviewBatch, request: PreviewRequest, image_id: int, content_hash: str, generation: int,
+) -> None:
+    batch.check_active()
+    library.get_generation(generation)
+    current = _preview_source(request.preview_id, request.box is not None)
+    if current is None or current[:3] != (image_id, content_hash, request.box):
+        raise HTTPException(status_code=409, detail="Das Bild wurde geändert. Bitte lade es erneut.")
+    library.get_generation(generation)
+    batch.check_active()
+
+
+def _render_registered_previews(batch: PreviewBatch, image_id: int, content_hash: str, generation: int) -> None:
+    image = upright = None
+    geometry = None
+    saved_geometry = False
+    source_error = None
+    try:
+        while (request := batch.take()) is not None:
+            validated = False
+
+            def guard() -> None:
+                nonlocal validated
+                _check_preview_publication(batch, request, image_id, content_hash, generation)
+                validated = True
+
+            try:
+                library.get_generation(generation)
+                path = _cached_registered_preview(request.preview_id, content_hash, request.box)
+                if path is not None:
+                    guard()
+                    batch.finish(request, path)
+                    continue
+                if source_error is not None:
+                    raise source_error
+                if image is None:
+                    try:
+                        image, geometry = _load_registered_preview(image_id, content_hash, generation)
+                    except HTTPException as error:
+                        source_error = error
+                        raise
+                assert geometry is not None
+                library.get_generation(generation)
+                batch.check_active()
+                if request.box is None:
+                    path = write_image_thumbnail(
+                        request.preview_id, content_hash, image, geometry[0], before_publish=guard,
+                    )
+                else:
+                    if upright is None:
+                        upright = orient_image(image, geometry[0])
+                    path = write_oriented_face_thumbnail(
+                        request.preview_id, content_hash, request.box, upright, geometry[0], before_publish=guard,
+                    )
+                # A writer can return an already-rendered entry without publishing.
+                if not validated:
+                    guard()
+                if request.needs_geometry and not saved_geometry:
+                    _remember_image_geometry(image_id, content_hash, geometry, generation)
+                    saved_geometry = True
+                batch.finish(request, path)
+            except (OSError, ValueError) as error:
+                failure = HTTPException(status_code=422, detail="Das Vorschaubild konnte nicht erstellt werden.")
+                failure.__cause__ = error
+                batch.finish(request, failure)
+            except Exception as error:
+                batch.finish(request, error)
+    finally:
+        if upright is not None and upright is not image:
+            upright.close()
+        if image is not None:
+            image.close()
 
 
 async def _serve_thumbnail(preview_id: int, request: Request, *, face: bool = False) -> Response:
@@ -3358,9 +3525,20 @@ async def _serve_thumbnail(preview_id: int, request: Request, *, face: bool = Fa
         else:
             library.get_generation(generation)
             return response
-    thumbnail = await _run_source_work(
-        partial(_render_registered_preview, preview_id, image_id, content_hash, bbox, generation, needs_geometry),
-    )
+    derivative = PreviewRequest(preview_id, bbox, needs_geometry)
+    if content_hash:
+        async def render(batch: PreviewBatch) -> None:
+            await _run_source_work(partial(_render_registered_previews, batch, image_id, content_hash, generation))
+
+        try:
+            thumbnail = await _preview_requests.request(generation, image_id, content_hash, derivative, render)
+        except PreviewQueueFull as error:
+            raise HTTPException(
+                status_code=503, detail="Die Fotoquellen sind gerade ausgelastet. Bitte versuche es erneut.",
+                headers={"Retry-After": "2"},
+            ) from error
+    else:
+        thumbnail = await _run_source_work(partial(_render_legacy_preview, derivative, image_id, generation))
     library.get_generation(generation)
     try:
         response = await run_in_threadpool(_thumbnail_response, thumbnail, request)
@@ -3470,10 +3648,32 @@ def api_get_image_path_cleanup():
 
 
 @app.post("/api/maintenance/image-paths")
-def api_start_image_path_cleanup(remove_missing: bool = True):
+def api_start_image_path_cleanup(remove_missing: bool = False):
     """Queue a low-priority validation of every stored image location."""
+    if remove_missing:
+        raise HTTPException(status_code=409, detail="Prüfe zuerst die Auswirkungen der Bereinigung.")
     with library.write_lock:
-        return image_path_cleanup.start("manual" if remove_missing else "manual_check")
+        library.get_generation()
+        return image_path_cleanup.start("manual_check")
+
+
+@app.post("/api/maintenance/image-paths/review")
+def api_review_image_path_cleanup():
+    with library.write_lock:
+        return image_path_cleanup.start("manual_review", generation=library.get_generation())
+
+
+class _CleanupConfirmation(BaseModel):
+    token: str = Field(min_length=1, max_length=64)
+
+
+@app.post("/api/maintenance/image-paths/removal")
+def api_confirm_image_path_cleanup(confirmation: _CleanupConfirmation):
+    with library.write_lock:
+        try:
+            return image_path_cleanup.start("manual", generation=library.get_generation(), review_token=confirmation.token)
+        except CleanupReviewChanged as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 def _stored_image_geometry(row) -> tuple[int, int, int] | None:
@@ -3861,6 +4061,8 @@ def get_images(
     from_date: date | None = None,
     to_date: date | None = None,
     album_id: str | None = None,
+    import_job_id: str | None = None,
+    search: Annotated[str | None, Query(max_length=1024)] = None,
 ):
     """List images and oriented face boxes.
 
@@ -3871,6 +4073,7 @@ def get_images(
         sort_direction: Primary gallery sort direction.
         limit: Maximum number of images returned in one page.
         offset: Starting image offset for pagination.
+        search: Optional literal substring of a stored filename or path.
 
     Returns:
         Paginated image dictionaries containing nested face data.
@@ -3880,7 +4083,7 @@ def get_images(
     if bounds or from_date or to_date or album_id is not None:
         selection = validated_photo_selection(GeoPhotoSelection(bounds, from_date, to_date, album_id=album_id))
     return _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                            face_statuses, all_photos, selection)
+                            face_statuses, all_photos, selection, import_job_id, search)
 
 
 @app.post("/api/images/search")
@@ -3895,17 +4098,20 @@ def search_selected_images(
     offset: Annotated[int, Query(ge=0)] = 0,
     face_statuses: List[str] = Query(default=[]),
     all_photos: bool = False,
+    import_job_id: str | None = None,
+    search: Annotated[str | None, Query(max_length=1024)] = None,
 ):
     """Apply regular library filters to an explicit photo selection."""
     return _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                            face_statuses, all_photos, selection.to_selection())
+                            face_statuses, all_photos, selection.to_selection(), import_job_id, search)
 
 
 def _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                     face_statuses, all_photos, selection):
+                     face_statuses, all_photos, selection, import_job_id=None, search=None):
     generation = library.get_generation()
     display_platform = get_display_platform(request)
     normalized_folders = [normalize_import_folder_path(folder) for folder in folders]
+    import_filter = {"import_job_id": import_job_id} if import_job_id is not None else {}
     rows, total = list_images_page(
         folders=normalized_folders,
         persons=persons,
@@ -3915,10 +4121,12 @@ def _get_images_page(request, folders, persons, sort_by, sort_direction, limit, 
         limit=limit,
         offset=offset,
         all_photos=all_photos,
+        **import_filter,
         **({"selection": selection} if selection is not None else {}),
+        **({"search": search} if search is not None else {}),
     )
     items = _group_image_rows(rows, display_platform)
-    available_persons = list_available_image_persons(normalized_folders)
+    available_persons = list_available_image_persons(normalized_folders, **import_filter)
     library.get_generation(generation)
     return {
         "items": items,
@@ -4128,12 +4336,6 @@ async def api_face_crop(face_id: int, request: Request):
     """
     return await _serve_thumbnail(face_id, request, face=True)
 
-
-if os.environ.get("FACE_MANAGER_PLATFORM") == "android":
-    from android_exports import router as android_export_router
-
-    # Register API routes before the catch-all static frontend mount.
-    app.include_router(android_export_router)
 
 frontend_dist_dir = get_frontend_dist_dir()
 if frontend_dist_dir.is_dir():

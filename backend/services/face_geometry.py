@@ -1,7 +1,36 @@
-"""Compare face boxes in the same raw image pixel coordinates."""
+"""Compute and compare face boxes while preserving raw image coordinates."""
 
 from math import isfinite
 from numbers import Real
+
+import numpy as np
+
+from .preview_cache import correct_bbox_for_orientation
+
+
+def detect_upright_faces(model, image, geometry):
+    """Analyze EXIF-oriented pixels and return bounding boxes in the raw image."""
+    if geometry is None or geometry[0] not in range(2, 9):
+        return model.detect_and_embed(image)
+
+    orientation = geometry[0]
+    upright = image
+    # EXIF flips the source rows and columns before transposing orientations 5–8.
+    if orientation in (2, 3, 7, 8):
+        upright = upright[:, ::-1]
+    if orientation in (3, 4, 6, 7):
+        upright = upright[::-1]
+    if orientation >= 5:
+        upright = upright.swapaxes(0, 1)
+
+    height, width = upright.shape[:2]
+    inverse = {6: 8, 8: 6}.get(orientation, orientation)
+    inverse_geometry = (inverse, width, height)
+    faces = model.detect_and_embed(np.ascontiguousarray(upright))
+    return [
+        {**face, "bbox": correct_bbox_for_orientation(inverse_geometry, *face["bbox"])}
+        for face in faces
+    ]
 
 
 def face_boxes_overlap(first, second, *, minimum_iou: float = 0.7) -> bool:

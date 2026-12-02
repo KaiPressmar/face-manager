@@ -345,7 +345,7 @@ class UpdateCacheTest(unittest.TestCase):
             names_to_remove = {
                 "FaceManager-Setup-1.0.0.exe",
                 "FaceManager-Setup-1.2.0.exe",
-                "FaceManager-Android-1.1.0.apk",
+                "FaceManager-Setup-GPU-1.1.0.exe",
                 "face-manager_1.1.0_amd64.deb",
                 "FaceManager-Setup-1.0.0.exe.part",
                 "FaceManager-Setup-1.3.0.exe.abc_1234.part",
@@ -353,7 +353,6 @@ class UpdateCacheTest(unittest.TestCase):
             names_to_keep = {
                 "FaceManager-Setup-1.3.0.exe",
                 "FaceManager-Setup-GPU-1.2.0.exe",
-                "FaceManager-Android-1.3.0.apk",
                 "face-manager_1.2.0_amd64.deb",
                 "OtherApp-Setup-1.0.0.exe",
                 "FaceManager-Setup-1.0.0.exe.bak",

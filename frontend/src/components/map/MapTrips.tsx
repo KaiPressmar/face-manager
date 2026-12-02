@@ -42,12 +42,17 @@ function tripTitle(trip: TripSelection["trip"], places: JourneyPlace[]) {
   return representative ? `${start} – ${representative[0]} – ${end}` : start;
 }
 
-export default function MapTrips({ journey, home, onClearHome, selection, canSave, onChange, onSave, initiallyOpen, compact }: Props & {
+export default function MapTrips({ journey, home, onClearHome, selection, canSave, onChange, onSave, initiallyOpen, compact,
+  helpOpenRequest, focusHelpSelection }: Props & {
   initiallyOpen?: boolean;
   compact?: boolean;
+  helpOpenRequest?: number;
+  focusHelpSelection?: boolean;
 }) {
   const [open, setOpen] = useState(Boolean(selection || initiallyOpen));
   const summary = useRef<HTMLElement>(null);
+  const firstSuggestion = useRef<HTMLButtonElement>(null);
+  const focusedHelpRequest = useRef<number>();
   const [places, setPlaces] = useState<JourneyPlace[]>([]);
   const [search, setSearch] = useState("");
   const candidates = useMemo(() => open && !selection && journey ? suggestTrips(journey, home) : [], [journey, home, open, selection]);
@@ -58,6 +63,7 @@ export default function MapTrips({ journey, home, onClearHome, selection, canSav
   }), [candidates, places]);
   const words = searchKey(search.trim()).split(/\s+/).filter(Boolean);
   const matching = indexed.filter((entry) => words.every((word) => entry.search.includes(word)));
+  const hasSuggestions = matching.length > 0;
   const days = selection ? selectedTripDays(selection) : [];
   const currentPeriod = selection?.day ? labelDay(selection.day) : days.length > 0
     ? days.length === 1 ? labelDay(days[0]) : `${labelDay(days[0])} – ${labelDay(days[days.length - 1])}`
@@ -65,13 +71,28 @@ export default function MapTrips({ journey, home, onClearHome, selection, canSav
   const selectedTripId = selection?.trip.id;
   useEffect(() => { if (compact && selectedTripId) setOpen(false); }, [compact, selectedTripId]);
   useEffect(() => {
+    if (helpOpenRequest) setOpen(true);
+  }, [compact, helpOpenRequest, selectedTripId]);
+  useEffect(() => {
+    if (!helpOpenRequest || !focusHelpSelection || !open) return;
+    const frame = requestAnimationFrame(() => {
+      if (focusedHelpRequest.current !== helpOpenRequest) {
+        focusedHelpRequest.current = helpOpenRequest;
+        (firstSuggestion.current ?? summary.current)?.focus();
+      } else if (document.activeElement === summary.current) {
+        firstSuggestion.current?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusHelpSelection, hasSuggestions, helpOpenRequest, open]);
+  useEffect(() => {
     if (!open || places.length) return;
     let mounted = true;
     void loadJourneyPlaces().then((data) => { if (mounted) setPlaces(data); }).catch(() => {});
     return () => { mounted = false; };
   }, [open, places.length]);
   return <details className="gps-map-discovery gps-map-trips" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary ref={summary}>{selection
+    <summary ref={summary} data-help-anchor="map-trips">{selection
       ? compact ? <strong>Reiseoptionen</strong>
         : <><strong>{selection.title || tripTitle(selection.trip, places)}</strong><span>{currentPeriod}</span></>
       : <strong>Reisen entdecken</strong>}</summary>
@@ -92,7 +113,7 @@ export default function MapTrips({ journey, home, onClearHome, selection, canSav
             onChange={(event) => onChange({ ...selection, includeDeparture: event.target.checked })} />Rückreise einbeziehen</label>}
         </div>
         <div className="gps-map-discovery__actions">
-          <button type="button" disabled={!canSave} onClick={(event) => onSave(event.currentTarget)}>Reisealbum erstellen</button>
+          <button type="button" data-help-anchor="map-save-trip" disabled={!canSave} onClick={(event) => onSave(event.currentTarget)}>Reisealbum erstellen</button>
           <button type="button" onClick={() => {
             onChange(undefined);
             summary.current?.focus();
@@ -105,10 +126,10 @@ export default function MapTrips({ journey, home, onClearHome, selection, canSav
         </label>}
         {words.length > 0 && candidates.length > 0 && <p role="status">{matching.length} von {candidates.length} Reisen</p>}
         <div className="gps-map-discovery__places">
-          {matching.map(({ trip, title }) => {
+          {matching.map(({ trip, title }, index) => {
             const startDay = trip.days[0];
             const endDay = trip.days[trip.days.length - 1];
-            return <button type="button" key={trip.id} onClick={() => {
+            return <button type="button" key={trip.id} ref={index === 0 ? firstSuggestion : undefined} onClick={() => {
               onChange({ trip, title: title === "Reisevorschlag" ? undefined : title, includeArrival: false, includeDeparture: false, day: "" });
               summary.current?.focus();
             }}>{title} <small>{labelDay(startDay)}{startDay !== endDay && ` – ${labelDay(endDay)}`} · {trip.core.length} {trip.core.length === 1 ? "Stopp" : "Stopps"}</small></button>;

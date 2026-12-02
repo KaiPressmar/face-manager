@@ -173,7 +173,7 @@ export default function MapObservedPlaces({ active, revision, from, to, albumId,
     panel.current.open = false;
     summary.current?.focus();
   }}>
-    <summary ref={summary} aria-label="Ort suchen"><strong>Ort suchen</strong><span>Orte aus meinen Fotos</span></summary>
+    <summary ref={summary} data-help-anchor="map-search" aria-label="Ort suchen"><strong>Ort suchen</strong><span>Orte aus meinen Fotos</span></summary>
     {open && <div className="gps-map-discovery__content">
       <label>Fotoorte suchen<input ref={searchField} type="search" placeholder="Ortsname eingeben" value={query} onChange={(event) => {
         setQuery(event.target.value);

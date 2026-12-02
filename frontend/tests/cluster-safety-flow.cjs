@@ -110,7 +110,29 @@ async function acceptedProposalUndo(browser, errors, newPage, webBase) {
   }
 }
 
+async function generalReviewEntry(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1280, 800, errors);
+  try {
+    const unnamed = group(32, null);
+    await page.route('**/api/clusters-overview', (route) => route.fulfill({ json: {
+      clusters: [unnamed], review_groups: [], first_cluster: null, assignment_library_id: libraryId,
+    } }));
+    await page.route('**/api/clusters', (route) => route.fulfill({ json: [unnamed] }));
+    await page.route('**/api/person-suggestions', (route) => route.fulfill({ json: [] }));
+    await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
+    await page.goto(`${webBase}/#/gesichter-pruefen`);
+    await page.getByRole('button', { name: /^Ohne Namen / }).and(page.locator('[aria-current="page"]')).waitFor();
+    assert.equal(new URL(page.url()).hash, '#/gesichter-pruefen');
+    await page.goto(`${webBase}/#/gesichter-pruefen/vorschlaege`);
+    await page.getByRole('button', { name: /^Vorschläge / }).and(page.locator('[aria-current="page"]')).waitFor();
+    assert.equal(new URL(page.url()).hash, '#/gesichter-pruefen/vorschlaege');
+  } finally {
+    await page.close();
+  }
+}
+
 module.exports = async function clusterSafetyFlow(browser, errors, newPage, webBase) {
   await guardedLegacyManagement(browser, errors, newPage, webBase);
   await acceptedProposalUndo(browser, errors, newPage, webBase);
+  await generalReviewEntry(browser, errors, newPage, webBase);
 };

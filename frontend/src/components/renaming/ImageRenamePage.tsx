@@ -903,6 +903,7 @@ const ImageRenamePage: React.FC<{
         </div>
         <button
           className="rename-settings-link"
+          data-help-anchor="rename-schema"
           type="button"
           onClick={onOpenFilenameSettings}
         >
@@ -1014,6 +1015,7 @@ const ImageRenamePage: React.FC<{
           </div>
           <button
             className="neon-button rename-toolbar__apply"
+            data-help-anchor="rename-review"
             onClick={openRenameReview}
             disabled={!canReview}
           >

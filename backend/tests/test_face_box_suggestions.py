@@ -1,6 +1,5 @@
 import hashlib
 import json
-import os
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -117,12 +116,6 @@ class FaceBoxSuggestionTests(unittest.TestCase):
                 with self.assertRaises(service.FaceBoxSuggestionPhotoUnavailable):
                     service.suggest_face_boxes([str(source)], hashlib.sha256(source.read_bytes()).hexdigest(), [], get_model)
             get_model.assert_not_called()
-
-    def test_android_without_separate_detector_still_uses_manual_flow(self):
-        with patch.dict(os.environ, {"FACE_MANAGER_PLATFORM": "android"}), patch.object(service, "_read_photo") as read:
-            with self.assertRaises(service.FaceBoxSuggestionUnavailable):
-                service.suggest_face_boxes(["unused.jpg"], None, [], Mock())
-        read.assert_not_called()
 
 
 class IsolatedDetectorTests(unittest.TestCase):

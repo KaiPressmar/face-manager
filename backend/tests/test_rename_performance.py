@@ -323,7 +323,8 @@ class RenameCandidateQueryTest(unittest.TestCase):
         from backend.services.image_path_cleanup import ImagePathCleanup
 
         image_id, source, target, staging = self._interrupt_rename(after_move=1)
-        self.assertEqual(ImagePathCleanup._remove_missing([str(source)]), (0, 0, []))
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual(ImagePathCleanup._observe_paths(conn, [str(source)], None), [])
         self.assertFalse(source.exists())
         self.assertEqual(staging.read_bytes(), b"original bytes")
 
@@ -348,6 +349,40 @@ class RenameCandidateQueryTest(unittest.TestCase):
                 self.assertEqual(conn.execute(f"SELECT path FROM {table} WHERE path = ?", (str(target),)).fetchone()[0], str(target))
             self.assertEqual(conn.execute("SELECT count(*) FROM face WHERE image_id = ?", (image_id,)).fetchone()[0], 1)
         self.assertEqual(storage.recover_interrupted_image_renames()["resolved_count"], 0)
+
+    def test_registered_rename_with_wide_inode_preserves_hash_verified_access(self):
+        content = b"photo bytes"
+        content_hash = hashlib.sha256(content).hexdigest()
+        with closing(schema.get_conn()) as conn, conn:
+            image_id, old_path = self._photo(conn, "source.jpg", [])
+            location_id = conn.execute("SELECT id FROM image_location").fetchone()[0]
+            conn.execute("UPDATE image SET content_hash = ? WHERE id = ?", (content_hash, image_id))
+        source = Path(old_path)
+        source.write_bytes(content)
+        destination = self.root / "renamed.jpg"
+        source.rename(destination)
+        info = destination.stat()
+        file_info = SimpleNamespace(st_dev=info.st_dev, st_ino=2**63, st_size=info.st_size,
+                                    st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns)
+        intent = {"location_id": location_id, "image_id": image_id, "source_path": old_path}
+        storage._publish_registered_rename(intent, str(destination), file_info)
+
+        with closing(schema.get_conn()) as conn:
+            canonical_path, registered_hash = conn.execute(
+                "SELECT path, content_hash FROM image WHERE id = ?", (image_id,),
+            ).fetchone()
+            self.assertEqual(canonical_path, str(destination))
+            identity = tuple(conn.execute(
+                """SELECT file_device, file_inode, file_size, modified_at_ns, file_changed_at_ns
+                   FROM image_location WHERE id = ?""", (location_id,),
+            ).fetchone())
+        self.assertEqual(identity, (info.st_dev, None, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+        stream, _ = storage.open_registered_photo(canonical_path, registered_hash, identity)
+        with stream:
+            self.assertEqual(stream.read(), content)
+        destination.write_bytes(b"other bytes")
+        with self.assertRaises(storage.RegisteredPhotoChanged):
+            storage.open_registered_photo(canonical_path, registered_hash, identity)
 
     def test_interrupted_move_cannot_register_edited_bytes_with_the_same_mtime(self):
         image_id, source, target, _ = self._interrupt_rename(after_move=2)

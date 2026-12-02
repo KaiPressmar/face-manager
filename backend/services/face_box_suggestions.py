@@ -122,8 +122,6 @@ def suggest_face_boxes(
     existing_raw_boxes: Iterable[FaceBox], get_model: Callable,
 ) -> list[dict[str, float]]:
     """Return normalized upright rectangles. Sources and model state stay read-only."""
-    if os.environ.get("FACE_MANAGER_PLATFORM") == "android":
-        raise FaceBoxSuggestionUnavailable("Automatische Markierungsvorschläge sind unter Android nicht verfügbar.")
     if not _SUGGESTION_GATE.acquire(blocking=False):
         raise FaceBoxSuggestionBusy("Die Gesichtssuche ist gerade ausgelastet. Bitte versuche es erneut.")
     deadline = monotonic() + _SOURCE_DEADLINE

@@ -108,6 +108,7 @@ const Topbar: React.FC<{
         <div className="topbar__workflow" role="group" aria-label="Fotos und Aktivitäten">
           <button
             ref={importButton}
+            data-help-anchor="import"
             type="button"
             className="topbar-import-button"
             aria-label="Bilder hinzufügen"
@@ -139,7 +140,7 @@ const Topbar: React.FC<{
         </div>
 
         <div className="topbar__utilities" role="group" aria-label="Anwendung">
-          <button id="app-help-trigger" className="theme-toggle" type="button" onClick={onShowHelp}>Hilfe</button>
+          <button id="app-help-trigger" data-help-anchor="help" className="theme-toggle" type="button" aria-haspopup="dialog" onClick={onShowHelp}>Hilfe</button>
           <label className="topbar-theme" title={`Darstellung: ${themeMeta.label}`}>
             <span className="topbar-theme__icon" aria-hidden="true">{themeMeta.icon}</span>
             <select className="topbar-theme__select" aria-label="Farbschema der Anwendung"

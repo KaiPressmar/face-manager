@@ -35,6 +35,7 @@ const Sidebar: React.FC<{
   const renderItem = (item: NavItem) => (
     <button
       key={item.page}
+      data-help-anchor={item.page === "review" ? "nav-people" : item.page === "map" ? "nav-map" : undefined}
       type="button"
       className={`neon-card${page === item.page ? " neon-card--active" : ""}`}
       aria-current={page === item.page ? "page" : undefined}

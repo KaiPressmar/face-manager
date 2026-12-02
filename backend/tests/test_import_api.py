@@ -1,11 +1,17 @@
+import tempfile
 import unittest
+from contextlib import closing
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi import HTTPException
 
 from backend import app
+from backend.db import schema
+from backend.services import import_sources
 from backend.services.cache import app_cache
+from backend.services.import_queue import ImportJobRepository, ImportQueue
 
 
 class ImportApiTest(unittest.TestCase):
@@ -52,6 +58,39 @@ class ImportApiTest(unittest.TestCase):
             )
 
         self.assertEqual(raised.exception.status_code, 400)
+
+    def test_locked_import_registration_and_queue_retry_create_one_job(self):
+        def nonblocking_connection():
+            conn = schema.get_conn()
+            conn.execute("PRAGMA busy_timeout = 0")
+            return conn
+
+        for already_registered in (False, True):
+            with (
+                self.subTest(already_registered=already_registered),
+                tempfile.TemporaryDirectory() as directory,
+                patch.object(schema, "DB_PATH", str(Path(directory) / "library.sqlite")),
+                patch.object(import_sources, "get_conn", side_effect=nonblocking_connection),
+            ):
+                schema.init_db(scan_sources=False)
+                queue = ImportQueue(repository=ImportJobRepository(nonblocking_connection), auto_start=False)
+                with patch.object(app, "import_queue", queue):
+                    known = app.import_sources.register(directory) if already_registered else None
+                    with closing(schema.get_conn()) as writer, writer:
+                        writer.execute("BEGIN IMMEDIATE")
+                        with self.assertRaises(HTTPException) as busy:
+                            app.api_create_import(self.make_request(), {"folder_path": directory})
+                        self.assertEqual(busy.exception.status_code, 503)
+                        self.assertEqual(busy.exception.headers, {"Retry-After": "2"})
+                        self.assertEqual(queue.snapshot()["jobs"], [])
+                        self.assertEqual(writer.execute("SELECT COUNT(*) FROM import_job").fetchone()[0], 0)
+                    retried = app.api_create_import(self.make_request(), {"folder_path": directory})
+                    self.assertEqual(queue.snapshot()["queued_count"], 1)
+                    self.assertEqual([job["id"] for job in queue.snapshot()["jobs"]], [retried["id"]])
+                    sources = app.import_sources.list()
+                    self.assertEqual(len(sources), 1)
+                    if known is not None:
+                        self.assertEqual(sources[0]["id"], known["id"])
 
     @patch.object(app, "import_queue")
     @patch("backend.app.os.path.isdir", side_effect=AssertionError("Shared folders are checked by the worker"))

@@ -4,13 +4,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const albumLibraryFlow = require('./album-library-flow.cjs');
-const androidDatabaseExportFlow = require('./android-database-export-flow.cjs');
 const archiveAssignmentFlow = require('./archive-assignment-flow.cjs');
 const assignmentReviewFlow = require('./assignment-review-flow.cjs');
 const clusterSafetyFlow = require('./cluster-safety-flow.cjs');
 const compactReviewFlow = require('./compact-review-flow.cjs');
 const helpTourFlow = require('./help-tour-flow.cjs');
 const importSourcesFlow = require('./import-sources-flow.cjs');
+const importReviewFlow = require('./import-review-flow.cjs');
 const settingsRestoreFlow = require('./settings-restore-flow.cjs');
 const manualFaceFlow = require('./manual-face-flow.cjs');
 const workspaceNavigationFlow = require('./workspace-navigation-flow.cjs');
@@ -18,6 +18,8 @@ const windowedGalleryFlow = require('./windowed-gallery-flow.cjs');
 const mapFaceliftFlow = require('./map-facelift-flow.cjs');
 const { streetTileFixture } = require('./street-tile-fixture.cjs');
 const personDirectoryFlow = require('./person-directory-flow.cjs');
+const photoSearchFlow = require('./photo-search-flow.cjs');
+const visualSearchFlow = require('./visual-search-flow.cjs');
 const faceliftWorkspacesFlow = require('./facelift-workspaces-flow.cjs');
 let chromium;
 try {
@@ -43,8 +45,6 @@ async function newPage(browser, width, height, errors, { persistentPreferences =
   const page = await browser.newPage({ viewport: { width, height }, ...options });
   page.setDefaultTimeout(12000);
   page.on('pageerror', (error) => errors.push(error.message));
-  // Android 12's system WebView in CI lacks Array.prototype.at.
-  await page.addInitScript(() => Reflect.deleteProperty(Array.prototype, 'at'));
   if (!persistentPreferences) {
     // Each flow starts with fresh presentation preferences unless it exercises
     // installation-wide persistence against the actual test backend.
@@ -226,6 +226,15 @@ async function localRecoveryFlow(browser, errors) {
     assert.equal(await storage.getAttribute('open'), null);
     await storage.getByText('Speicherort der Bibliothek', { exact: true }).press('Enter');
     assert.notEqual(await storage.getAttribute('open'), null);
+    const backupDownload = page.waitForEvent('download');
+    await backupCard.getByRole('button', { name: 'Sicherung erstellen', exact: true }).click();
+    const backup = await backupDownload;
+    assert.equal(backup.suggestedFilename(), 'face-manager-database.sqlite');
+    const backupBytes = fs.readFileSync(await backup.path());
+    assert.equal(backupBytes.subarray(0, 16).toString(), 'SQLite format 3\u0000');
+    await page.route('**/api/database/restore-backup/file', (route) => route.fulfill({
+      contentType: 'application/octet-stream', body: backupBytes,
+    }));
     const fileField = backupCard.locator('input[type="file"]');
     const upload = (body) => fileField.setInputFiles({ name: 'demo.sqlite', mimeType: 'application/octet-stream', buffer: Buffer.from(body) });
     await upload('invalid');
@@ -244,7 +253,11 @@ async function localRecoveryFlow(browser, errors) {
     await backupCard.getByRole('status').filter({
       hasText: 'Die Sicherung wurde wiederhergestellt. Unter Dateinamen findest du 2 offene Umbenennungen zur manuellen Prüfung.',
     }).waitFor();
-    await backupCard.getByRole('button', { name: 'Vorherige Bibliothek herunterladen' }).waitFor();
+    const previousDownload = page.waitForEvent('download');
+    await backupCard.getByRole('button', { name: 'Vorherige Bibliothek herunterladen' }).click();
+    const previous = await previousDownload;
+    assert.equal(previous.suggestedFilename(), 'face-manager-vorherige-bibliothek.sqlite');
+    assert.deepEqual(fs.readFileSync(await previous.path()), backupBytes);
     assert.equal(restores, 1);
 
     await page.evaluate(() => {
@@ -591,11 +604,12 @@ async function existingFlow(browser, errors) {
     await page.getByRole('button', { name: 'Gesichter prüfen', exact: true }).click();
     await page.getByRole('button', { name: /^Ohne Namen / }).click();
     await page.getByRole('button', { name: /^Alle Zuordnungen/ }).click();
-    const cards = page.locator('.page-pane--active button.cluster-person-browser__cluster-card');
-    await cards.first().waitFor();
-    const card = (await cards.count()) > 1 ? cards.nth(1) : cards.first();
-    await card.focus();
-    await page.keyboard.press('Enter');
+    const personTree = page.getByRole('group', { name: 'Personen und Gesichtsgruppen', exact: true });
+    const anna = personTree.locator('.cluster-person-tree__item').filter({
+      has: page.getByRole('button', { name: /^Anna Beispiel\b/ }),
+    });
+    const card = anna.getByRole('group').getByRole('button').first();
+    await card.press('Enter');
     await card.and(page.locator('[aria-pressed="true"]')).waitFor();
     await page.getByRole('button', { name: 'Person bearbeiten' }).click();
     const personDialog = page.getByRole('dialog', { name: 'Person verwalten' });
@@ -1125,9 +1139,10 @@ async function liveWorkflowFlow(browser, errors) {
         && request.searchParams.get('limit') !== '1';
     };
     await page.route('**/api/images?**', async (route) => {
-      if (!isVisiblePageRefresh(route.request().url())) return route.continue();
       const response = await route.fetch();
       const data = await response.json();
+      data.total += 1;
+      if (!isVisiblePageRefresh(route.request().url())) return route.fulfill({ json: data });
       data.items = [
         { ...data.items[0], id: 987654321, filename: 'Live neu importiert.jpg' },
         ...data.items.slice(0, -1),
@@ -1136,8 +1151,14 @@ async function liveWorkflowFlow(browser, errors) {
     });
     await publishLibraryChange('import_completed');
     const syntheticPhoto = page.locator('[data-image-id="987654321"]');
+    await page.waitForFunction(() => document.body.textContent.includes('1 neues Foto verfügbar'));
+    assert.equal(await syntheticPhoto.count(), 0, 'Import changed the gallery before it was requested');
+    assert.equal(await galleryTitle.textContent(), originalTitle, 'Import changed the active gallery photo');
+    await gallery.getByRole('button', { name: 'Galerie schließen' }).click();
+    await page.getByRole('button', { name: 'Anzeigen', exact: true }).click();
     await syntheticPhoto.waitFor();
-    assert.equal(await galleryTitle.textContent(), originalTitle, 'Live refresh changed the active gallery photo');
+    await firstPhoto.press('Enter');
+    await gallery.waitFor();
     await page.unroute('**/api/images?**');
     await publishLibraryChange('database_import');
     await gallery.waitFor({ state: 'hidden' });
@@ -1198,8 +1219,17 @@ async function liveWorkflowFlow(browser, errors) {
       clusters: reviewClusters, review_groups: [], first_cluster: null,
     } }));
     await page.route('**/api/clusters', (route) => route.fulfill({ json: reviewClusters }));
+    // Earlier flows can change the real fixture's groups. Keep detail data
+    // for the overview consistent with the mocked list when it opens.
+    await page.route(/\/api\/clusters\/(1|3)\/faces$/, (route) => {
+      const clusterId = Number(new URL(route.request().url()).pathname.split('/')[3]);
+      const summary = reviewClusters.find(({ cluster_id }) => cluster_id === clusterId);
+      return route.fulfill({ json: { ...summary, faces: [] } });
+    });
     await page.goto(`${webBase}/#/gesichter-pruefen/gruppe/987654321`);
-    await page.getByRole('alert').filter({ hasText: 'Diese Gesichtsgruppe ist nicht mehr verfügbar' }).waitFor();
+    await page.getByRole('alert').filter({
+      hasText: 'Diese Gesichtsgruppe ist nicht mehr verfügbar. Die Übersicht ist geöffnet.',
+    }).waitFor();
     await page.waitForURL('**/#/gesichter-pruefen');
     const groupRequest = page.waitForRequest('**/api/face-review-groups/unknown_person/faces');
     await page.getByRole('button', { name: /^Aussortiert / }).click();
@@ -1319,6 +1349,18 @@ async function settingsFlow(browser, errors) {
     assert.ok(await theme('Dunkel').isChecked());
     await theme('System').click();
     assert.ok(await theme('System').isChecked());
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.waitForFunction(() => document.documentElement.dataset.colorScheme === 'light');
+    assert.equal(await page.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor), 'rgb(243, 244, 242)');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForFunction(() => document.documentElement.dataset.colorScheme === 'dark');
+    assert.equal(await page.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor), 'rgb(18, 23, 25)');
+    await theme('Hell').click();
+    await page.waitForFunction(() => document.documentElement.dataset.colorScheme === 'light');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    assert.equal(await page.locator('html').getAttribute('data-color-scheme'), 'light');
+    await theme('System').click();
 
     const themeSelect = page.getByRole('combobox', { name: 'Farbschema der Anwendung' });
     const failedSave = async (route) => {
@@ -2036,16 +2078,18 @@ async function suggestionRefreshFlow(browser, errors) {
     const flows = process.env.UI_SMOKE_JOURNEY_ONLY === '1' ? {
       denseJourneyReview,
       backgroundActivitiesFlow,
+      helpTourJourney: (browser, errors) => helpTourFlow.journeyFlow(browser, errors, newPage, webBase),
     } : {
       workspaceNavigation: (browser, errors) => workspaceNavigationFlow(browser, errors, newPage, webBase, true),
       durablePreferencesFlow,
       mapWithoutStorageFlow,
       onlineMapDetailsFlow,
       previewFlow,
+      photoSearch: (browser, errors) => photoSearchFlow(browser, errors, newPage, webBase),
+      visualSearch: (browser, errors) => visualSearchFlow(browser, errors, newPage, webBase),
       firstAssignmentFlow,
       collectSourcesFlow,
       localRecoveryFlow,
-      androidDatabaseExport: (browser, errors) => androidDatabaseExportFlow(browser, errors, newPage, webBase),
       mapFlow,
       mapSelectionAndJourneyFlow,
       archiveAssignment: (browser, errors) => archiveAssignmentFlow(browser, errors, newPage, webBase),
@@ -2064,6 +2108,7 @@ async function suggestionRefreshFlow(browser, errors) {
       reviewInboxFlow,
       suggestionRefreshFlow,
       albumLibrary: (browser, errors) => albumLibraryFlow(browser, errors, newPage, webBase),
+      importReview: (browser, errors) => importReviewFlow(browser, errors, newPage, webBase),
       importSources: (browser, errors) => importSourcesFlow(browser, errors, newPage, webBase),
       helpTour: (browser, errors) => helpTourFlow(browser, errors, newPage, webBase),
       mapFacelift: (browser, errors) => mapFaceliftFlow(browser, errors, newPage, webBase, apiBase, screenshot),

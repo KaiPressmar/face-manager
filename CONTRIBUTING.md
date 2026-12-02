@@ -100,6 +100,10 @@ Also test user-visible behavior manually where applicable. Update documentation
 in the same pull request when commands, configuration, UI behavior, or release
 outputs change.
 
+Face Manager targets Windows and Ubuntu PCs and laptops. Validate UI changes in
+a desktop window and a smaller laptop window with a mouse and keyboard. Include
+window resizing and text zoom where the change affects layout or navigation.
+
 The manually triggered **Windows and Ubuntu SMB interoperability proof** drives
 separate Windows UNC and Ubuntu 26.04 CIFS clients against a temporary Windows
 SMB share on one host. To run it directly, use elevated PowerShell on a Windows
@@ -290,6 +294,13 @@ the three canonical version files and dated changelog section contain the
 selected version, and all CI plus **Require develop as source** checks pass.
 Walk through the affected README examples and in-app help in the release build.
 Check the screenshot captions and links against the visible interface.
+
+If GitHub requires the release branch to be updated and branch protection
+blocks the update, use an ancestry-sync pull request into `develop`. Merge
+`main` into a temporary branch based on `develop`, verify the resulting diff,
+and land that pull request with a merge commit to retain the previous release
+boundary. Recheck the release pull request and its CI after the head changes.
+See the [release skill](.agents/skills/release-cut/SKILL.md) for the procedure.
 
 Merge the release pull request with a merge commit. This preserves the release
 boundary and records the complete `develop` history in `main`.

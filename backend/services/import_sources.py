@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from ..db.schema import get_conn
 from .filesystem_paths import filesystem_path
-from .photo_identity import matches_file_identity
+from .photo_identity import database_file_identity, matches_file_identity
 from .source_reconciliation import (
     Location, ObservedFile, ScanInterrupted, SourceUnavailable,
     find_moves, inspect_source, path_key, root_identity,
@@ -109,9 +109,7 @@ def _move_location(conn, old: Location, new: ObservedFile) -> bool:
         (new.path, new.path, new.path, new.path),
     ).fetchone():
         return False
-    device, inode, size, modified, changed = new.identity
-    device = device if -(2**63) <= device < 2**63 else None
-    inode = inode if -(2**63) <= inode < 2**63 else None
+    device, inode, size, modified, changed = database_file_identity(new.identity)
     directory, filename = os.path.split(new.path)
     conn.execute(
         """UPDATE image_location SET path = ?, directory = ?, filename = ?,

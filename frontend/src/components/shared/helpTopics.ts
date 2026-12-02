@@ -1,0 +1,231 @@
+import type { AppPage } from "../../utils/navigation";
+
+export type HelpTopic = "photos" | "people" | "map" | "journeys" | "photobook" | "files" | "settings" | "activities";
+export type HelpDestination = "import" | "review" | "map" | "activities";
+export type HelpAdvance = "suggestions" | "unnamed" | "journey" | "choose-trip" | "maintenance";
+export interface HelpMapAction {
+  type: "journey" | "choose-trip";
+  sequence: number;
+}
+
+interface HelpStep {
+  title: string;
+  text: string;
+  anchors: readonly string[];
+  note?: string;
+  emptyLibraryNote?: string;
+  action?: { destination: HelpDestination; label: string };
+  advance?: { destination: HelpAdvance; label: string };
+}
+
+interface Topic {
+  title: string;
+  workspace?: AppPage;
+  steps: readonly HelpStep[];
+}
+
+const openImport = { destination: "import", label: "Bilder hinzufügen" } as const;
+const openActivities = { destination: "activities", label: "Aktivitäten öffnen" } as const;
+const openReview = { destination: "review", label: "Gesichter prüfen öffnen" } as const;
+
+export const introduction: readonly HelpStep[] = [
+  {
+    title: "Bilder hinzufügen",
+    text: "Wähle einen oder mehrere Bilderordner. Face Manager fügt die Fotos deiner Bibliothek hinzu und sucht im Hintergrund nach Gesichtern.",
+    anchors: ["import"],
+    action: openImport,
+  },
+  {
+    title: "Importe verfolgen",
+    text: "Unter Aktivitäten siehst du, wie weit ein Import ist und welche Fotos hinzugefügt wurden. Währenddessen kannst du weiterarbeiten.",
+    anchors: ["activities"],
+    action: openActivities,
+  },
+  {
+    title: "Gesichtern Namen geben",
+    text: "Öffne Personen, um bekannte Gesichter wiederzufinden. Unter „Gesichter prüfen“ kannst du Vorschläge vergleichen und neuen Gesichtern Namen geben.",
+    anchors: ["nav-people"],
+    action: openReview,
+  },
+  {
+    title: "Fotos auf der Karte finden",
+    text: "Auf der Karte findest du Fotos mit gespeichertem Aufnahmeort. Aus einer Auswahl kannst du ein Reisealbum oder eine Seite fürs Fotobuch gestalten.",
+    anchors: ["nav-map"],
+    action: { destination: "map", label: "Karte öffnen" },
+  },
+];
+
+export const helpTopics: Record<HelpTopic, Topic> = {
+  photos: {
+    title: "Bilder hinzufügen",
+    workspace: "people",
+    steps: [
+      {
+        title: "Ordner importieren",
+        text: "Öffne „Bilder hinzufügen“ und nutze „Ordner auswählen“. Prüfe die Liste und starte den Import. In den Aktivitäten kannst du den Fortschritt verfolgen.",
+        note: "Wenn du einen Pfad eingibst, übernimm ihn mit „Zur Liste hinzufügen“.",
+        action: openImport,
+        anchors: ["import"],
+      },
+      {
+        title: "Ordner im Blick behalten",
+        text: "Unter „Ordner verwalten“ kannst du nach neuen Fotos suchen, den automatischen Import einschalten und einen verschobenen Ordner wieder verbinden.",
+        anchors: ["folders"],
+      },
+      {
+        title: "Aufnahmezeitraum eingrenzen",
+        text: "Wähle unter „Zeitraum“ ein Start- und Enddatum. Du kannst auch nur eine Grenze setzen, um Fotos ab oder bis zu einem bestimmten Datum zu sehen.",
+        emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du den Zeitraum bei den Filtern.",
+        anchors: ["photo-dates"],
+      },
+      {
+        title: "Fotos suchen",
+        text: "Gib einen Teil des Dateinamens oder des Ordnerpfads in „Fotos suchen“ ein. Die Suche lässt sich mit Filtern für Personen, Alben und Aufnahmezeiträume kombinieren.",
+        emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du das Suchfeld über dem Fotoraster.",
+        anchors: ["photo-search"],
+      },
+      {
+        title: "Mit einem Beispielbild suchen",
+        text: "Wähle „Mit Bild suchen“, um zum Beispiel für einen Ausschnitt ähnliche Fotos zu finden. In der Galerie kannst du mit „Ähnliche Fotos“ vom geöffneten Bild ausgehen.",
+        note: "Nach dem Einschalten erfasst Face Manager deine Fotos im Hintergrund. Bereits erfasste Fotos sind sofort durchsuchbar.",
+        anchors: ["visual-photo-search", "photo-search"],
+      },
+    ],
+  },
+  people: {
+    title: "Gesichtern Namen geben",
+    workspace: "review",
+    steps: [
+      {
+        title: "Gesichter prüfen",
+        text: "Unter „Gesichter prüfen“ findest du Namensvorschläge, Gesichter ohne Namen und auffällige Zuordnungen. Du erreichst die Prüfung auch über „Personen“.",
+        anchors: ["review-entry", "suggestions", "nav-people"],
+        advance: { destination: "suggestions", label: "Vorschläge öffnen und weiter" },
+      },
+      {
+        title: "Namensvorschläge prüfen",
+        text: "Vergleiche unter „Vorschläge“ die Gesichter mit bereits bestätigten Aufnahmen. Unter „Auffällige Zuordnungen“ kannst du auch bestehende Zuordnungen anhand der Originalfotos vergleichen und korrigieren.",
+        anchors: ["suggestions"],
+        advance: { destination: "unnamed", label: "Ohne Namen öffnen und weiter" },
+      },
+      {
+        title: "Gesichter zuordnen",
+        text: "Öffne unter „Ohne Namen“ eine Gruppe. Markiere die passenden Gesichter, suche die Person oder lege sie neu an. Prüfe vor dem Bestätigen, wie viele Gesichter ausgewählt sind.",
+        note: "Fehlt ein Gesicht? Öffne das Foto und wähle „Gesicht markieren“. Zeichne einen Rahmen oder tippe zwei Ecken an.",
+        anchors: ["unnamed"],
+      },
+    ],
+  },
+  map: {
+    title: "Fotos auf der Karte finden",
+    workspace: "map",
+    steps: [
+      {
+        title: "Fotostandorte ansehen",
+        text: "Wähle „Standorte“ und tippe einen Punkt auf der Karte an, um Fotos von diesem Ort zu sehen. Auf dem Touchscreen kannst du mit zwei Fingern zoomen.",
+        anchors: ["map-locations"],
+      },
+      {
+        title: "Fotos nach Zeit filtern",
+        text: "Unter „Zeitraum“ wählst du ein Aufnahmejahr oder einen eigenen Zeitraum. In schmalen Fenstern findest du die Auswahl unter „Kartenfilter“.",
+        anchors: ["map-period", "map-filters"],
+      },
+      {
+        title: "Aufnahmeorte suchen",
+        text: "Unter „Ort suchen“ findest du Orte aus deinen Fotos. Wähle einen Treffer, um den Ort auf der Karte zu sehen, oder grenze die Suche auf ein Aufnahmejahr ein.",
+        anchors: ["map-search"],
+      },
+      {
+        title: "Kartenausschnitt auswählen",
+        text: "Wähle „Bereich wählen“ und ziehe ein Rechteck auf der Karte. Mit „Sichtbaren Bereich wählen“ übernimmst du den ganzen sichtbaren Ausschnitt.",
+        anchors: ["map-area"],
+      },
+    ],
+  },
+  journeys: {
+    title: "Eine Reise als Album sammeln",
+    workspace: "map",
+    steps: [
+      {
+        title: "Fotos in zeitlicher Reihenfolge sehen",
+        text: "Wechsle zu „Verlauf“ und grenze den Zeitraum ein. Wenn du bereits Fotos auf der Karte ausgewählt hast, nutze „Verlauf dieser Auswahl“.",
+        anchors: ["map-journey"],
+        advance: { destination: "journey", label: "Verlauf öffnen und weiter" },
+      },
+      {
+        title: "Eine Reise aus den Vorschlägen wählen",
+        text: "Unter „Reisen entdecken“ kannst du eine Reise aus deinen Fotos auswählen. Nach der Auswahl geht die Hilfe beim Speichern als Album weiter.",
+        anchors: ["map-trips"],
+        advance: { destination: "choose-trip", label: "Reise auswählen" },
+      },
+      {
+        title: "Die Reise als Album speichern",
+        text: "Wähle nach „Fertig“ die markierte Schaltfläche „Reisealbum erstellen“ und gib dem Album einen Namen. Du findest es später über „Alben“ in „Bilder“ oder über den Albumfilter der Karte.",
+        anchors: ["map-save-trip"],
+      },
+    ],
+  },
+  photobook: {
+    title: "Ein Bild fürs Fotobuch speichern",
+    workspace: "map",
+    steps: [
+      {
+        title: "Fotobuchgestaltung öffnen",
+        text: "Wähle auf der Karte einen Bereich, eine Reise oder ein Album. Über „Fotobuchbild gestalten“ öffnest du die Vorschau.",
+        anchors: ["photobook", "map-area", "map-journey"],
+      },
+      {
+        title: "Gestaltung weiterverwenden",
+        text: "Wähle Format und Layout. Mit „Ausschnitt anpassen“ kannst du die Karte in der Vorschau verschieben und vergrößern. Speichere einzelne Seiten als PNG oder mehrere als ZIP.",
+        note: "Mit „Entwurf im Album speichern“ kannst du später unter „Bilder → Alben“ weiterarbeiten.",
+        anchors: ["photobook"],
+      },
+    ],
+  },
+  files: {
+    title: "Dateinamen vorab prüfen",
+    workspace: "renaming",
+    steps: [
+      {
+        title: "Namensvorschläge vergleichen",
+        text: "Vergleiche die aktuellen und vorgeschlagenen Dateinamen. Über „Benennungsschema ändern“ legst du fest, welche Angaben Face Manager in den Namen übernimmt.",
+        anchors: ["rename-schema"],
+      },
+      {
+        title: "Endgültige Namen kontrollieren",
+        text: "Markiere die gewünschten Dateien und wähle „Umbenennung prüfen“. Dort siehst du die endgültigen Namen. Erst deine Bestätigung ändert die Dateien.",
+        anchors: ["rename-review"],
+      },
+    ],
+  },
+  settings: {
+    title: "Zuordnungen und Einstellungen sichern",
+    workspace: "settings",
+    steps: [
+      {
+        title: "Daten und Wartung öffnen",
+        text: "Unter „Daten und Wartung“ kannst du eine Sicherung erstellen oder wiederherstellen und die Speicherorte deiner Bibliothek prüfen.",
+        anchors: ["maintenance"],
+        advance: { destination: "maintenance", label: "Daten und Wartung öffnen und weiter" },
+      },
+      {
+        title: "Sicherung erstellen",
+        text: "Speichere deine Face-Manager-Sicherung an einem Ort, den du wiederfindest. Prüfe beim Wiederherstellen anhand der Vorschau, ob du die richtige Bibliothek gewählt hast.",
+        note: "Die Sicherung enthält unter anderem Namen, Zuordnungen und Einstellungen. Sichere deine Fotodateien separat.",
+        anchors: ["backup"],
+      },
+    ],
+  },
+  activities: {
+    title: "Fortschritt und Hilfe finden",
+    steps: [
+      {
+        title: "Aktivitäten ansehen",
+        text: "Unter „Aktuell“ findest du laufende Aufgaben und unter „Zuletzt beendet“ die Ergebnisse. Ausgelassene Bildformate stehen im Importergebnis. Unter „Betroffene Pfade ansehen“ siehst du die beim Import erfassten Fehler.",
+        note: "Öffne nach dem Import „Fotos ansehen“ oder „Neue Gesichter prüfen“. Unter „Hardware“ siehst du, ob Face Manager den Prozessor oder die Grafikkarte zur Erkennung verwendet.",
+        anchors: ["activities"],
+        action: openActivities,
+      },
+    ],
+  },
+};

@@ -66,7 +66,7 @@ def get_changelog_path() -> Path:
 
 def get_build_variant() -> str:
     """Return the update channel embedded in the application package."""
-    variants = {"cpu", "gpu", "android", "windows", "linux"}
+    variants = {"cpu", "gpu", "windows", "linux"}
     override = os.environ.get("FACE_MANAGER_BUILD_VARIANT", "").strip().lower()
     if override in variants:
         return override

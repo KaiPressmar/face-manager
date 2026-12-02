@@ -7,6 +7,7 @@ import sqlite3
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..db.errors import sqlite_is_busy
 from ..services.desktop import normalize_import_folder_path, to_display_path
 from ..services.storage import get_person_suggestion_epoch
 from . import library
@@ -58,6 +59,14 @@ def _edit(library_id: str):
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except sqlite3.IntegrityError as exc:
             raise HTTPException(status_code=409, detail="Dieser Ordner wird bereits verwaltet.") from exc
+        except sqlite3.OperationalError as exc:
+            if not sqlite_is_busy(exc):
+                raise
+            raise HTTPException(
+                status_code=503,
+                detail="Die Bibliothek speichert gerade andere Änderungen. Versuche es gleich erneut.",
+                headers={"Retry-After": "2"},
+            ) from exc
 
 
 def create_import_sources_router(sources, display_platform):

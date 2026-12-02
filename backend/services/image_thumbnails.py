@@ -10,6 +10,7 @@ import time
 from itertools import islice
 from pathlib import Path
 from threading import Lock, Semaphore
+from typing import Callable
 
 from PIL import Image, ImageOps
 
@@ -61,7 +62,8 @@ def get_cached_image_thumbnail(image_id: int, content_hash: str) -> Path | None:
 
 
 def write_image_thumbnail(
-    image_id: int, content_hash: str, image: Image.Image, orientation: int
+    image_id: int, content_hash: str, image: Image.Image, orientation: int,
+    *, before_publish: Callable[[], None] | None = None,
 ) -> Path:
     """Write a preview from already verified raw image pixels."""
     with _image_locks[image_id % len(_image_locks)]:
@@ -74,7 +76,7 @@ def write_image_thumbnail(
                 image, (IMAGE_THUMBNAIL_MAX_SIZE,) * 2, Image.Resampling.LANCZOS
             )
         thumbnail = orient_image(thumbnail, orientation)
-        return write_preview_jpeg(thumbnail, destination, IMAGE_THUMBNAIL_QUALITY)
+        return write_preview_jpeg(thumbnail, destination, IMAGE_THUMBNAIL_QUALITY, before_publish=before_publish)
 
 
 def _is_directory(path: Path) -> bool:

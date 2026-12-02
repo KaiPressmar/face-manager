@@ -12,17 +12,13 @@ from time import perf_counter
 from weakref import ref
 
 import numpy as np
-_ANDROID = os.environ.get("FACE_MANAGER_PLATFORM") == "android"
-if not _ANDROID:
-    import onnxruntime as ort
-    from insightface.app import FaceAnalysis
-    from insightface.app.common import Face
-    from insightface.model_zoo.model_zoo import ModelRouter, get_model
-    from insightface.model_zoo.scrfd import SCRFD
-    from insightface.utils import ensure_available
-    from onnxruntime.capi.onnxruntime_pybind11_state import EPFail, Fail, InvalidArgument, RuntimeException
-else:
-    ort = None
+import onnxruntime as ort
+from insightface.app import FaceAnalysis
+from insightface.app.common import Face
+from insightface.model_zoo.model_zoo import ModelRouter, get_model
+from insightface.model_zoo.scrfd import SCRFD
+from insightface.utils import ensure_available
+from onnxruntime.capi.onnxruntime_pybind11_state import EPFail, Fail, InvalidArgument, RuntimeException
 
 from ..config import get_build_variant
 from ..error_logging import configure_error_logging
@@ -43,7 +39,7 @@ SUGGESTION_SCORE_THRESHOLD = .36
 _openvino_lock = Lock()
 _openvino_registered = False
 _openvino_dll_directory = None
-_SHARED_PREPROCESSING_VERSION = "raw-pillow-rgb-insightface-l2-f32le-512-v2"
+_SHARED_PREPROCESSING_VERSION = "exif-upright-pillow-rgb-insightface-l2-f32le-512-v3"
 _BUFFALO_WEIGHTS = {"detection": "det_10g.onnx", "recognition": "w600k_r50.onnx"}
 _BUFFALO_UNUSED = {"1k3d68.onnx", "2d106det.onnx", "genderage.onnx"}
 
@@ -94,7 +90,7 @@ def preload_gpu_runtime_dlls():
 
 def get_execution_provider(available_providers=None):
     """Report a verified active provider, or check an explicit provider list."""
-    if available_providers is not None and not _ANDROID:
+    if available_providers is not None:
         return CUDA_PROVIDER if CUDA_PROVIDER in available_providers else CPU_PROVIDER
     return get_execution_provider_status()[0]
 
@@ -119,8 +115,6 @@ def provider_details(state, reason, provider=None, attempts=(), timings=None):
 
 def get_runtime_provider_details():
     """Report verified runtime status without loading models or probing hardware."""
-    if _ANDROID:
-        return provider_details("active", "android_cpu", CPU_PROVIDER)
     active_model_ref = _active_model
     active_model = active_model_ref() if active_model_ref is not None else None
     if active_model is not None:
@@ -575,7 +569,3 @@ class FaceModel:
             except (EPFail, Fail, InvalidArgument, RuntimeException, RuntimeError):
                 logger.warning("Small photo detection retry failed", exc_info=True)
         return results
-
-
-if _ANDROID:
-    from .android_face_model import AndroidFaceModel as FaceModel

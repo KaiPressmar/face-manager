@@ -1,5 +1,4 @@
 import json
-import os
 import runpy
 import subprocess
 import sys
@@ -29,12 +28,6 @@ class GpuDiagnosticTest(unittest.TestCase):
             self.assertEqual(gpu_diagnostics.run_gpu_diagnostic()["provider_reason"], "diagnostic_timeout")
         with gpu_diagnostics._diagnostic_lock:
             self.assertEqual(gpu_diagnostics.run_gpu_diagnostic()["provider_reason"], "diagnostic_busy")
-
-    def test_android_does_not_run_the_desktop_probe(self):
-        with (patch.dict(os.environ, {"FACE_MANAGER_PLATFORM": "android"}),
-              patch.object(gpu_diagnostics.subprocess, "run") as run):
-            self.assertEqual(gpu_diagnostics.run_gpu_diagnostic()["provider_reason"], "diagnostic_unsupported")
-        run.assert_not_called()
 
     def test_frozen_entry_point_skips_window_and_backend_imports(self):
         source = Path(__file__).resolve().parents[1] / "desktop_main.py"

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FaceImage, fetchImageDetail, fetchImages, fetchImportQueue, ImagePage, type ImportQueueState } from "../../utils/api";
 import { pathBasename } from "../../utils/pathDisplay";
 import type { GeoPhotoSelection } from "../../utils/geoPhotoSelection";
@@ -16,6 +16,9 @@ import { subscribeToTopic } from "../../utils/events";
 import type { NavigateToFaceGroup } from "./FaceOverlay";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { useUiPreferences } from "../../hooks/useUiPreferences";
+import "../visual-search/visual-search-entry.css";
+
+const VisualSearchDialog = lazy(() => import("../visual-search/VisualSearchDialog"));
 
 export type ImageGroupingMode = "date" | "folder";
 export type SortDirection = "desc" | "asc";
@@ -26,6 +29,8 @@ const MAX_GEOMETRY_REQUESTS = 4;
 const LIVE_REFRESH_BATCH_MS = 2500;
 const FINAL_REFRESH_DELAY_MS = 120;
 const USER_IDLE_DELAY_MS = 900;
+const PHOTO_SEARCH_DELAY_MS = 250;
+const PHOTO_SEARCH_MAX_LENGTH = 1024;
 const IMAGE_GRID_SIZE_OPTIONS: Array<{
   value: ImageGridSize;
   label: string;
@@ -45,6 +50,7 @@ interface PhotoWorkspace {
   folders: string[];
   persons: string[];
   statuses: string[];
+  photoSearch?: string;
   sortBy: ImageGroupingMode;
   sortDirection: SortDirection;
   queryKey: string;
@@ -102,6 +108,7 @@ async function findMissingSelectedPhotos(
 
 interface PeoplePageProps {
   active: boolean;
+  onLibraryEmptyChange?: (empty: boolean) => void;
   onNavigateToCluster: NavigateToFaceGroup;
   onOpenPeople: () => void;
   geoSelection?: GeoPhotoSelection;
@@ -120,7 +127,7 @@ function PhotoDateFilter({ from, to, onApply }: {
   const errorId = useId();
   return (
     <details ref={details} className="filter-bar__view library-date-filter">
-      <summary className="filter-bar__control">Zeitraum</summary>
+      <summary className="filter-bar__control" data-help-anchor="photo-dates">Zeitraum</summary>
       <form key={`${from ?? ""}/${to ?? ""}`} className="library-date-filter__form" onChange={() => setRangeError(false)} onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
@@ -143,16 +150,23 @@ function PhotoDateFilter({ from, to, onApply }: {
   );
 }
 
-const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, onOpenPeople, geoSelection, onChangeGeoSelection, onOpenAlbumMap, onOpenPhotoMap }) => {
+const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, onNavigateToCluster, onOpenPeople,
+  geoSelection, onChangeGeoSelection, onOpenAlbumMap, onOpenPhotoMap }) => {
   const [images, setImages] = useState<FaceImage[]>([]);
   const [availablePersons, setAvailablePersons] = useState<string[]>([]);
   const [selectedPersons, setSelectedPersons] = useState<string[]>([]);
+  const [photoSearchDraft, setPhotoSearchDraft] = useState("");
+  const [photoSearch, setPhotoSearch] = useState("");
+  const [displayedPhotoSearch, setDisplayedPhotoSearch] = useState("");
+  const photoSearchInput = useRef<HTMLInputElement>(null);
+  const photoSearchId = useId();
   const [showFolderFilter, setShowFolderFilter] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showImportSources, setShowImportSources] = useState(false);
   const [importPending, setImportPending] = useState(false);
   const [selectedFolders, setSelectedFolders] = useState<string[]>([]);
   const [showAlbumLibrary, setShowAlbumLibrary] = useState(false);
+  const [showVisualSearch, setShowVisualSearch] = useState(false);
   const [albumPickerIds, setAlbumPickerIds] = useState<readonly number[] | null>(null);
   const [selectedAlbumImages, setSelectedAlbumImages] = useState<ReadonlySet<number> | null>(null);
   const selectedAlbumImagesRef = useRef(selectedAlbumImages);
@@ -177,16 +191,23 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
   const [retryRefresh, setRetryRefresh] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [totalImages, setTotalImages] = useState(0);
+  const totalImagesRef = useRef(0);
+  const [newPhotos, setNewPhotos] = useState(0);
+  const newPhotosRef = useRef(0);
+  const showNewPhotos = useRef(false);
+  const galleryOpen = useRef(false);
+  const onGalleryOpenChange = useCallback((open: boolean) => { galleryOpen.current = open; }, []);
   // Unfiltered library size, so the bar can say "162 von 3.000".
   const [libraryTotal, setLibraryTotal] = useState<number | null>(null);
   const [groupingMode, setGroupingMode] = useState<ImageGroupingMode>("date");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
   const [displayedQueryKey, setDisplayedQueryKey] = useState("");
   const requestedQueryKey = useMemo(() => JSON.stringify({
-    folders: selectedFolders, persons: selectedPersons, faceStatuses, geoSelection,
+    folders: selectedFolders, persons: selectedPersons, faceStatuses, geoSelection, photoSearch,
     sortBy: groupingMode, sortDirection,
-  }), [faceStatuses, geoSelection, groupingMode, selectedFolders, selectedPersons, sortDirection]);
-  const staleResults = displayedQueryKey !== requestedQueryKey;
+  }), [faceStatuses, geoSelection, groupingMode, photoSearch, selectedFolders, selectedPersons, sortDirection]);
+  const searchResultsPending = displayedPhotoSearch !== photoSearchDraft.trim();
+  const staleResults = searchResultsPending || displayedQueryKey !== requestedQueryKey;
   const latestQueryRef = useRef(0);
   const queryRequestRef = useRef<AbortController | null>(null);
   const loadMoreRequestRef = useRef(0);
@@ -238,6 +259,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
       const resume = pendingResume.current?.queryKey === requestedQueryKey ? pendingResume.current : undefined;
       return {
         folders: selectedFolders, persons: selectedPersons, statuses: faceStatuses,
+        photoSearch: photoSearchDraft,
         sortBy: groupingMode, sortDirection, queryKey: requestedQueryKey,
         loadedCount: resume?.loadedCount ?? images.length,
         scrollTop: resume?.scrollTop ?? pageHeaderRef.current?.closest(".page-content")?.scrollTop ?? 0,
@@ -251,11 +273,14 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
       setSelectedFolders(snapshot?.folders ?? []);
       setSelectedPersons(snapshot?.persons ?? []);
       setFaceStatuses(snapshot?.statuses ?? []);
+      setPhotoSearchDraft(snapshot?.photoSearch ?? "");
+      setPhotoSearch(snapshot?.photoSearch?.trim() ?? "");
       setGroupingMode(snapshot?.sortBy ?? "date");
       setSortDirection(snapshot?.sortDirection ?? "desc");
       setSelectedAlbumImages(null);
       setAlbumPickerIds(null);
       setShowAlbumLibrary(false);
+      setShowVisualSearch(false);
       setShowFolderFilter(false);
       setShowImport(false);
       setShowImportSources(false);
@@ -263,6 +288,13 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
       setQueryRevision((value) => value + 1);
     },
   });
+
+  useEffect(() => {
+    const nextSearch = photoSearchDraft.trim();
+    if (nextSearch === photoSearch) return;
+    const timer = window.setTimeout(() => setPhotoSearch(nextSearch), PHOTO_SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [photoSearch, photoSearchDraft]);
 
   useLayoutEffect(() => {
     const anchor = refreshAnchorRef.current;
@@ -360,6 +392,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
       const page = await fetchImages({
         folders: selectedFolders,
         persons: selectedPersons,
+        search: photoSearch,
         faceStatuses,
         selection: geoSelection,
         sortBy: groupingMode,
@@ -403,6 +436,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
     const requestId = latestQueryRef.current + 1;
     const queryKey = requestedQueryKey;
     const queryChanged = queryKeyRef.current !== queryKey;
+    newPhotosRef.current = 0;
+    showNewPhotos.current = false;
+    setNewPhotos(0);
     latestQueryRef.current = requestId;
     clearGeometryRequests();
     queryKeyRef.current = queryKey;
@@ -431,7 +467,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
         let page: ImagePage;
         do {
           page = await fetchImages({
-            folders: selectedFolders, persons: selectedPersons, faceStatuses, selection: geoSelection,
+            folders: selectedFolders, persons: selectedPersons, search: photoSearch, faceStatuses, selection: geoSelection,
             sortBy: groupingMode, sortDirection,
             limit: Math.min(REFRESH_PAGE_SIZE, targetCount - items.length), offset: items.length,
             signal: request.signal,
@@ -447,8 +483,10 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
           if (request.signal.aborted || !isMounted || latestQueryRef.current !== requestId) return;
         }
         setImages(items);
+        setDisplayedPhotoSearch(photoSearch);
         setDisplayedQueryKey(queryKey);
         setAvailablePersons(page.available_persons);
+        totalImagesRef.current = page.total;
         setTotalImages(page.total);
         setHasMore(page.has_more);
         setLoadError(false);
@@ -481,11 +519,11 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
       request.abort();
       if (queryRequestRef.current === request) queryRequestRef.current = null;
     };
-  }, [clearGeometryRequests, faceStatuses, geoSelection, groupingMode, queryRevision, retryLoad, selectedFolders, selectedPersons, sortDirection]);
+  }, [clearGeometryRequests, faceStatuses, geoSelection, groupingMode, photoSearch, queryRevision, retryLoad, selectedFolders, selectedPersons, sortDirection]);
 
   useEffect(() => {
     setSelectedAlbumImages(null);
-  }, [faceStatuses, geoSelection, selectedFolders, selectedPersons]);
+  }, [faceStatuses, geoSelection, photoSearch, selectedFolders, selectedPersons]);
 
   useEffect(() => {
     const closeGalleryAfterRestore = (update: { reason?: string }) => {
@@ -511,6 +549,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
       setSelectedAlbumImages(null);
       setAlbumStatus(undefined);
       setAvailablePersons([]);
+      totalImagesRef.current = 0;
       setTotalImages(0);
       setLibraryTotal(null);
       setHasMore(false);
@@ -519,12 +558,14 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
       setQueryRevision((value) => value + 1);
       setLibraryGridRevision((value) => value + 1);
     };
+    const keepPhotoView = () => galleryOpen.current || selectedAlbumImagesRef.current !== null ||
+      (pageHeaderRef.current?.closest(".page-content")?.scrollTop ?? 0) >= 80;
     const storeLiveChange = (update: { reason?: string }) => {
       closeGalleryAfterRestore(update);
       if (update?.reason === "library_identity") return false;
       // Large, deep views reconcile at import completion. Re-reading every
       // previously loaded page for each checkpoint competes with the import.
-      if (update?.reason === "background_progress" && loadedCountRef.current > REFRESH_PAGE_SIZE) return false;
+      if (update?.reason === "background_progress" && loadedCountRef.current > REFRESH_PAGE_SIZE && !keepPhotoView()) return false;
       liveRevision.current += 1;
       return true;
     };
@@ -533,6 +574,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
     const libraryTotalRequest = new AbortController();
     let refreshInFlight = false;
     let refreshPending = false;
+    let importChanged = false;
     let userBusyUntil = 0;
     const captureViewportAnchor = (fresh: ReadonlyMap<number, FaceImage>, requestId: number) => {
       const scroller = pageHeaderRef.current?.closest(".page-content");
@@ -551,12 +593,24 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
       return null;
     };
 
-    const refreshVisibleImages = async (preserveViewport = true) => {
+    const refreshVisibleImages = async (preserveViewport: boolean, checkImport: boolean) => {
       const requestId = latestQueryRef.current;
       const request = new AbortController();
       refreshImagesRequestRef.current = request;
       const count = loadedCountRef.current;
       try {
+        if (checkImport && !showNewPhotos.current && (keepPhotoView() || newPhotosRef.current > 0)) {
+          const preview = await fetchImages({
+            folders: selectedFolders, persons: selectedPersons, search: photoSearch, faceStatuses, selection: geoSelection,
+            limit: 1, signal: request.signal,
+          });
+          if (request.signal.aborted || !isMounted || latestQueryRef.current !== requestId) return false;
+          const added = Math.max(0, preview.total - totalImagesRef.current);
+          newPhotosRef.current = added;
+          setNewPhotos(added);
+          if (added > 0) return true;
+        }
+
         const freshById = new Map<number, FaceImage>();
         let offset = 0;
         let page: ImagePage;
@@ -564,6 +618,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
           page = await fetchImages({
             folders: selectedFolders,
             persons: selectedPersons,
+            search: photoSearch,
             faceStatuses,
             selection: geoSelection,
             sortBy: groupingMode,
@@ -605,8 +660,13 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
           ];
         });
         setAvailablePersons(page.available_persons);
+        totalImagesRef.current = page.total;
         setTotalImages(page.total);
+        newPhotosRef.current = 0;
+        showNewPhotos.current = false;
+        setNewPhotos(0);
         setDisplayedQueryKey(requestedQueryKey);
+        setDisplayedPhotoSearch(photoSearch);
         setHasMore(page.has_more);
         setLoadError(false);
         prefetchedPageRef.current = null;
@@ -662,13 +722,16 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
       refreshInFlight = true;
       const requestId = latestQueryRef.current;
       const revision = liveRevision.current;
+      const checkImport = importChanged;
+      importChanged = false;
       try {
         const [imagesUpdated, totalUpdated] = await Promise.all([
-          refreshVisibleImages(preserveViewport),
+          refreshVisibleImages(preserveViewport, checkImport),
           refreshLibraryTotal(),
         ]);
         if (isMounted && latestQueryRef.current === requestId) {
           if (imagesUpdated && totalUpdated) appliedLiveRevision.current = revision;
+          if (!imagesUpdated) importChanged ||= checkImport;
           setRefreshError(!imagesUpdated || !totalUpdated);
         }
       } finally {
@@ -715,6 +778,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
       (update) => {
         if (!storeLiveChange(update)) return;
         const isBackgroundCheckpoint = update?.reason === "background_progress";
+        importChanged ||= isBackgroundCheckpoint || update?.reason === "import_completed";
         scheduleRefresh(
           true,
           isBackgroundCheckpoint ? LIVE_REFRESH_BATCH_MS : FINAL_REFRESH_DELAY_MS,
@@ -750,7 +814,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
       document.removeEventListener("pointerdown", noteUserActivity, true);
       window.removeEventListener("focus", refreshIfChanged);
     };
-  }, [active, clearGeometryRequests, faceStatuses, geoSelection, groupingMode, isLoadingMore, queryRevision, removeMissingAlbumPhotos, retryRefresh, selectedFolders, selectedPersons, sortDirection]);
+  }, [active, clearGeometryRequests, faceStatuses, geoSelection, groupingMode, isLoadingMore, photoSearch, queryRevision, removeMissingAlbumPhotos, retryRefresh, selectedFolders, selectedPersons, sortDirection]);
 
   const loadMoreImages = async () => {
     if (!isMountedRef.current || staleResults || isLoading || loadingPageRef.current !== undefined ||
@@ -804,6 +868,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
       const page = takePrefetchedPage() ?? await fetchImages({
         folders: selectedFolders,
         persons: selectedPersons,
+        search: photoSearch,
         faceStatuses,
         selection: geoSelection,
         sortBy: groupingMode,
@@ -825,18 +890,23 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
   };
 
   const hasActiveFilters =
-    Boolean(geoSelection) || selectedPersons.length > 0 ||
+    Boolean(geoSelection || photoSearchDraft.trim()) || selectedPersons.length > 0 ||
     selectedFolders.length > 0 ||
     faceStatuses.length > 0;
   // Only the unfiltered total can decide whether setup is still required.
   // The current result may legitimately be empty for a status/person/folder.
   const knownLibraryTotal =
-    libraryTotal ?? (!hasActiveFilters ? totalImages : null);
+    libraryTotal ?? (!hasActiveFilters && !staleResults ? totalImages : null);
   const libraryIsEmpty =
     !isLoading &&
     !loadError &&
     !albumId &&
+    totalImages === 0 &&
     knownLibraryTotal === 0;
+
+  useEffect(() => {
+    if (active) onLibraryEmptyChange?.(libraryIsEmpty);
+  }, [active, libraryIsEmpty, onLibraryEmptyChange]);
 
   useEffect(() => {
     if (!active || !libraryIsEmpty) return;
@@ -870,10 +940,15 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
   const pageHeader = (
     <header ref={pageHeaderRef} className="people-page-heading people-page-heading--with-actions">
       <h1>Bilder</h1>
-      <button type="button" className="secondary-button"
-        onClick={() => setShowImportSources(true)}>Ordner verwalten</button>
+      <div className="visual-search-entry-actions">
+        {!libraryIsEmpty && <button type="button" className="secondary-button" data-help-anchor="visual-photo-search"
+          onClick={() => setShowVisualSearch(true)}>Mit Bild suchen</button>}
+        <button type="button" className="secondary-button" data-help-anchor="folders"
+          onClick={() => setShowImportSources(true)}>Ordner verwalten</button>
+      </div>
     </header>
   );
+  const visualSearchScope = activeAlbum ? { albumId: activeAlbum.id, label: `Album „${activeAlbum.name}“` } : undefined;
 
   const importDialog = showImport && (
     <FolderPickerModal onClose={(started) => {
@@ -884,6 +959,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
   const importSourcesDialog = active && showImportSources && <ImportSourcesDialog onClose={() => setShowImportSources(false)} />;
   const resetFilters = () => {
     pendingResume.current = undefined;
+    setPhotoSearchDraft("");
+    setPhotoSearch("");
     setSelectedPersons([]);
     setSelectedFolders([]);
     setFaceStatuses([]);
@@ -914,8 +991,12 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
     checkpoint();
     onChangeGeoSelection({ ...geoSelection, from_date: from, to_date: to });
   };
-  const activeFilterChips = (albumId || geoSelection?.bounds || startDate || endDate ||
+  const activeFilterChips = (geoSelection?.import_job_id || albumId || geoSelection?.bounds || startDate || endDate ||
     geoSelection?.image_ids || selectedFolders.length > 0) ? <>
+      {geoSelection?.import_job_id && <button type="button" data-remove-filter aria-label="Importfilter entfernen"
+        onClick={() => onChangeGeoSelection({ ...geoSelection, import_job_id: undefined })}>
+        Ausgewählter Import <b aria-hidden="true">×</b>
+      </button>}
       {albumId && <button type="button" data-remove-filter aria-label="Albumfilter entfernen" onClick={() => setAlbumFilter()}>
         {activeAlbum?.name ?? "Album"} <b aria-hidden="true">×</b>
       </button>}
@@ -929,9 +1010,10 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
         onClick={() => setDateRange()}>
         {dateRange} <b aria-hidden="true">×</b>
       </button>}
-      {geoSelection?.image_ids && <button type="button" data-remove-filter aria-label="Reisestopp entfernen"
-        onClick={() => onChangeGeoSelection({ ...geoSelection, image_ids: undefined })}>
-        Reisestopp <b aria-hidden="true">×</b>
+      {geoSelection?.image_ids && <button type="button" data-remove-filter
+        aria-label={geoSelection.visual_search ? "Filter für ähnliche Fotos entfernen" : "Reisestopp entfernen"}
+        onClick={() => onChangeGeoSelection({ ...geoSelection, image_ids: undefined, visual_search: undefined })}>
+        {geoSelection.visual_search ? "Ähnliche Fotos" : "Reisestopp"} <b aria-hidden="true">×</b>
       </button>}
       {selectedFolders.map((folder) => <button key={folder} type="button" data-remove-filter title={folder}
         aria-label={`Ordnerfilter entfernen: ${pathBasename(folder)}`}
@@ -1036,6 +1118,13 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
             <button className="secondary-button" type="button" onClick={onOpenPeople}>Personen zuordnen</button>
           </div>
         )}
+      {newPhotos > 0 && <div className="collection-next">
+        <p role="status">{newPhotos === 1 ? "1 neues Foto verfügbar" : `${newPhotos.toLocaleString("de-DE")} neue Fotos verfügbar`}</p>
+        <button type="button" className="secondary-button" onClick={() => {
+          showNewPhotos.current = true;
+          setRetryRefresh((value) => value + 1);
+        }}>Anzeigen</button>
+      </div>}
       <LibraryFilterBar
         persons={availablePersons}
         selectedPersons={selectedPersons}
@@ -1053,6 +1142,22 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
         resultNoun="Bilder"
         resultSingular="Bild"
         resultsUnavailable={loadError}
+        photoSearch={<form className="filter-bar__photo-search" role="search" aria-label="Fotobibliothek" data-help-anchor="photo-search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setPhotoSearch(photoSearchDraft.trim());
+          }}>
+          <label htmlFor={photoSearchId}>Fotos suchen</label>
+          <input ref={photoSearchInput} id={photoSearchId} className="filter-bar__search" type="search"
+            autoComplete="off" maxLength={PHOTO_SEARCH_MAX_LENGTH} placeholder="Dateiname oder Ordner"
+            value={photoSearchDraft} onChange={(event) => setPhotoSearchDraft(event.target.value)} />
+          {photoSearchDraft && <button type="button" className="filter-bar__control" aria-label="Suche leeren"
+            title="Suche leeren" onClick={() => {
+            setPhotoSearchDraft("");
+            setPhotoSearch("");
+            photoSearchInput.current?.focus({ preventScroll: true });
+          }}>×</button>}
+        </form>}
         faceStatuses={faceStatuses}
         onFaceStatusesChange={setFaceStatuses}
         onResetFilters={hasActiveFilters ? resetFilters : undefined}
@@ -1165,12 +1270,12 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
         </div>
       )}
 
-      {(!loadError || images.length > 0) && (
+      {(!loadError || (!searchResultsPending && images.length > 0)) && (
         <ImageGrid
         key={libraryGridRevision}
         active={active}
-        images={images}
-        isLoading={(isLoading || staleResults) && images.length === 0}
+        images={searchResultsPending ? [] : images}
+        isLoading={searchResultsPending || ((isLoading || staleResults) && images.length === 0)}
         interactionsDisabled={staleResults || isLoading || loadError}
         isUpdating={isLoading}
         hasMore={hasMore && !staleResults && !loadMoreError && !loadError}
@@ -1180,6 +1285,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
         gridSize={imageGridSize}
         onNavigateToCluster={onNavigateToCluster}
         onOpenPhotoMap={onOpenPhotoMap}
+        visualSearchScope={visualSearchScope}
+        onGalleryOpenChange={onGalleryOpenChange}
         onLoadMore={loadMoreImages}
         onImageGeometryNeeded={requestImageGeometry}
         hasActiveFilters={hasActiveFilters}
@@ -1200,7 +1307,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
         onImageDeleted={(imageId) => {
           removeMissingAlbumPhotos(new Set([imageId]));
           setImages((current) => current.filter((image) => image.id !== imageId));
-          setTotalImages((current) => Math.max(0, current - 1));
+          totalImagesRef.current = Math.max(0, totalImagesRef.current - 1);
+          setTotalImages(totalImagesRef.current);
           setLibraryTotal((current) =>
             current === null ? current : Math.max(0, current - 1),
           );
@@ -1221,6 +1329,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onNavigateToCluster, on
       {importDialog}
       {importSourcesDialog}
       {albumDialogs}
+      {active && showVisualSearch && <Suspense fallback={null}>
+        <VisualSearchDialog scope={visualSearchScope} onClose={() => setShowVisualSearch(false)} />
+      </Suspense>}
     </>
   );
 };

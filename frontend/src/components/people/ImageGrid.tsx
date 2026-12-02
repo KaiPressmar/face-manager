@@ -15,6 +15,7 @@ import {
   CARD_GAP, galleryDimensions, photosInWindow, photoWindowBand, PHOTO_WINDOW_BAND, positionPhotos, type CachedPreview,
 } from "./photoGridLayout";
 import "./ImageGrid.css";
+import type { VisualSearchScope } from "../visual-search/VisualSearchDialog";
 
 /** Which face markers to draw on a picture. */
 export type FaceOverlayMode = "all" | "assigned" | "none";
@@ -38,6 +39,8 @@ interface ImageGridProps {
   gridSize: ImageGridSize;
   onNavigateToCluster: NavigateToFaceGroup;
   onOpenPhotoMap?: (id: number) => void;
+  visualSearchScope?: VisualSearchScope;
+  onGalleryOpenChange: (open: boolean) => void;
   onLoadMore: () => void;
   onImageGeometryNeeded: (image: FaceImage) => void;
   hasActiveFilters: boolean;
@@ -263,6 +266,8 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   gridSize,
   onNavigateToCluster,
   onOpenPhotoMap,
+  visualSearchScope,
+  onGalleryOpenChange,
   onLoadMore,
   onImageGeometryNeeded,
   hasActiveFilters,
@@ -272,15 +277,20 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   photoSelection,
 }) => {
   const [galleryImageId, setGalleryImageId] = useState<number | null>(null);
-  const photoMapOrigin = useRef<number>();
+  const galleryReturnPhoto = useRef<number>();
   const openPhotoMap = useCallback((id: number) => {
-    photoMapOrigin.current = id;
+    galleryReturnPhoto.current = id;
     onOpenPhotoMap?.(id);
   }, [onOpenPhotoMap]);
   const galleryOpenerId = useRef<number | null>(null);
   const [closingGalleryOpener, setClosingGalleryOpener] = useState<number | null>(null);
   const [focusedPhotoId, setFocusedPhotoId] = useState<number | null>(null);
   const galleryIndex = galleryImageId === null ? -1 : images.findIndex((image) => image.id === galleryImageId);
+  const galleryOpen = active && galleryIndex >= 0 && !interactionsDisabled;
+  useEffect(() => {
+    onGalleryOpenChange(galleryOpen);
+    return () => onGalleryOpenChange(false);
+  }, [galleryOpen, onGalleryOpenChange]);
   const currentImagesRef = useRef(images);
   const [fileActionMessage, setFileActionMessage] = useState<string | null>(null);
   const fileActionTimerRef = useRef<number | null>(null);
@@ -334,9 +344,9 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   useLayoutEffect(() => {
     currentImagesRef.current = images;
     onLoadMoreRef.current = onLoadMore;
-    if (photoMapOrigin.current === galleryImageId) {
-      if (!active || isUpdating) return;
-      photoMapOrigin.current = undefined;
+    if (galleryReturnPhoto.current === galleryImageId) {
+      if (!active || isUpdating || interactionsDisabled) return;
+      galleryReturnPhoto.current = undefined;
     }
     if (galleryImageId !== null && (galleryIndex < 0 || interactionsDisabled)) setGalleryImageId(null);
   }, [active, images, galleryIndex, galleryImageId, interactionsDisabled, isUpdating, onLoadMore]);
@@ -579,13 +589,18 @@ const ImageGrid: React.FC<ImageGridProps> = ({
         </button>
       </div>}
 
-      {active && galleryIndex >= 0 && !interactionsDisabled && (
+      {galleryOpen && (
         <FullscreenImageGallery
           images={images}
           activeIndex={galleryIndex}
           hasMorePhotos={hasUnloadedPhotos}
-          onNavigateToCluster={onNavigateToCluster}
+          onNavigateToCluster={(clusterId, personName, groupKey, assignmentFaceId) => {
+            const photoId = galleryImageId ?? undefined;
+            galleryReturnPhoto.current = photoId;
+            onNavigateToCluster(clusterId, personName, groupKey, assignmentFaceId, photoId);
+          }}
           onOpenPhotoMap={onOpenPhotoMap ? openPhotoMap : undefined}
+          visualSearchScope={visualSearchScope}
           onChange={(index) => setGalleryImageId(images[index]?.id ?? null)}
           onClose={closeGallery}
           onDelete={(image) => removeImage(image as FaceImage)}
