@@ -9,7 +9,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
-- Gib Stopps auf deiner Fotobuchkarte eigene Namen oder Positionen und blende unerwünschte Stopps aus.
+- Verschiebe Stopps auf deiner Fotobuchkarte über einen Ortsvorschlag oder Koordinaten und blende unerwünschte Stopps aus.
 - Gestalte Fotobuchkarten im Format 28 × 21 cm oder 21 × 28 cm und mit der Farbwelt „Tinte & Papier“.
 
 ### Verbessert
