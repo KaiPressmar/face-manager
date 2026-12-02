@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { findNearbyPlace, loadJourneyPlaces, type JourneyPlace } from "./journeyPlaces";
 import { kilometers, selectedTripDays, suggestTrips, type TravelHome, type TripSelection } from "./journeyTrips";
 import type { Journey } from "./mapData";
+import { countWithLabel } from "../../utils/germanFormatting";
 
 const dates = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeZone: "UTC" });
 const labelDay = (value: string) => dates.format(new Date(value));
@@ -55,14 +56,20 @@ export default function MapTrips({ journey, home, onClearHome, selection, canSav
   const focusedHelpRequest = useRef<number>();
   const [places, setPlaces] = useState<JourneyPlace[]>([]);
   const [search, setSearch] = useState("");
+  const [year, setYear] = useState("");
+  const [oldestFirst, setOldestFirst] = useState(false);
   const candidates = useMemo(() => open && !selection && journey ? suggestTrips(journey, home) : [], [journey, home, open, selection]);
   const indexed = useMemo(() => candidates.map((trip) => {
     const title = tripTitle(trip, places);
     const names = trip.core.map((stop) => findNearbyPlace(places, stop.latitude, stop.longitude)?.name);
-    return { trip, title, search: searchKey([title, ...trip.days, ...trip.days.map(labelDay), ...names].join(" ")) };
+    const years = [...new Set(trip.days.map((day) => day.slice(0, 4)))];
+    return { trip, title, years, search: searchKey([title, ...trip.days, ...trip.days.map(labelDay), ...names].join(" ")) };
   }), [candidates, places]);
+  const availableYears = [...new Set([...indexed.flatMap((entry) => entry.years), ...(year ? [year] : [])])].sort().reverse();
   const words = searchKey(search.trim()).split(/\s+/).filter(Boolean);
-  const matching = indexed.filter((entry) => words.every((word) => entry.search.includes(word)));
+  const matching = indexed.filter((entry) => (!year || entry.years.includes(year)) &&
+    words.every((word) => entry.search.includes(word)));
+  if (oldestFirst) matching.reverse();
   const hasSuggestions = matching.length > 0;
   const days = selection ? selectedTripDays(selection) : [];
   const currentPeriod = selection?.day ? labelDay(selection.day) : days.length > 0
@@ -121,20 +128,41 @@ export default function MapTrips({ journey, home, onClearHome, selection, canSav
         </div>
       </> : <>
         {!journey ? <p role="status">Reiseverlauf wird geladen …</p> : candidates.length === 0 && <p>In der aktuellen Auswahl liegen keine zusammenhängenden Reisetage.</p>}
-        {(candidates.length >= 8 || search) && <label>Reisen suchen
-          <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Ort oder Jahr" />
-        </label>}
-        {words.length > 0 && candidates.length > 0 && <p role="status">{matching.length} von {candidates.length} Reisen</p>}
-        <div className="gps-map-discovery__places">
+        {(candidates.length > 1 || search || year || oldestFirst) && (
+          <div className="gps-map-discovery__actions" role="group" aria-label="Reisevorschläge eingrenzen und sortieren">
+            {(candidates.length > 1 || search) && <label>Reisen suchen
+              <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Ort oder Datum" />
+            </label>}
+            {(availableYears.length > 1 || year) && <label>Reisejahr
+              <select aria-label="Reisejahr" value={year} onChange={(event) => setYear(event.target.value)}>
+                <option value="">Alle Jahre</option>
+                {availableYears.map((value) => <option key={value} value={value}>{value}</option>)}
+              </select>
+            </label>}
+            {(candidates.length > 1 || oldestFirst) && <label>Reihenfolge
+              <select aria-label="Reihenfolge" value={oldestFirst ? "oldest" : "newest"} onChange={(event) => setOldestFirst(event.target.value === "oldest")}>
+                <option value="newest">Neueste zuerst</option>
+                <option value="oldest">Älteste zuerst</option>
+              </select>
+            </label>}
+          </div>
+        )}
+        {candidates.length > 0 && <p role="status">{hasSuggestions
+          ? matching.length === candidates.length ? countWithLabel(matching.length, "Reisevorschlag", "Reisevorschläge")
+            : `${matching.length} von ${countWithLabel(candidates.length, "Reisevorschlag", "Reisevorschlägen")}`
+          : "Keine Reise passt zu den gewählten Filtern."}</p>}
+        {hasSuggestions && <div className="gps-map-discovery__places" role="group" aria-label="Reisevorschläge">
           {matching.map(({ trip, title }, index) => {
             const startDay = trip.days[0];
             const endDay = trip.days[trip.days.length - 1];
             return <button type="button" key={trip.id} ref={index === 0 ? firstSuggestion : undefined} onClick={() => {
               onChange({ trip, title: title === "Reisevorschlag" ? undefined : title, includeArrival: false, includeDeparture: false, day: "" });
               summary.current?.focus();
-            }}>{title} <small>{labelDay(startDay)}{startDay !== endDay && ` – ${labelDay(endDay)}`} · {trip.core.length} {trip.core.length === 1 ? "Stopp" : "Stopps"}</small></button>;
+            }}>{title} <small><time dateTime={startDay}>{labelDay(startDay)}</time>
+              {startDay !== endDay && <> – <time dateTime={endDay}>{labelDay(endDay)}</time></>}
+              {" · "}{countWithLabel(trip.core.length, "Stopp", "Stopps")}</small></button>;
           })}
-        </div>
+        </div>}
       </>}
     </div>
   </details>;

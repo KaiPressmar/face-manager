@@ -237,7 +237,7 @@ Die Auswahlzeile oberhalb der Karte zeigt Trefferzahl und Filter. Unter **Stando
 
 ![Ausgewählter Stopp bei Moab mit drei Fotos und Zurück-Schaltfläche zur Stoppliste](docs/screenshots/photo-map-stop-photos.webp)
 
-Öffne **Reisen entdecken**, um eine Reise nach Ort und Datum auszuwählen. Bei vielen Vorschlägen kannst du die Liste über **Reisen suchen** eingrenzen. Die ausgewählte Reise zeigt ihren Zeitraum, die Reihenfolge der Stopps und die Luftlinie zwischen verbundenen Stopps. Auf dem Laptop stehen die Karte und die Stoppliste nebeneinander, sobald das Fenster genug Platz bietet. In schmalen Fenstern wechselst du über **Karte** und **Stopps** zwischen beiden Ansichten. **Zurück zu den Reisen** öffnet wieder die Vorschläge. Du kannst einen Reisetag wählen und bei Bedarf An- oder Rückreise einbeziehen. **Route einpassen** bringt alle Stopps wieder ins Blickfeld. Über **Reisealbum erstellen** speicherst du die Auswahl und kannst anschließend das Album oder sein Fotobuch öffnen. Du findest das Reisealbum später in **Bilder → Alben** oder unter **Album** in der Karte. Mit **Zum Album hinzufügen** sammelst du weitere Fotos aus Galerie oder Karte.
+Öffne **Reisen entdecken**, um eine Reise nach Ort und Datum auszuwählen. Bei vielen Vorschlägen helfen **Reisen suchen**, **Reisejahr** und **Reihenfolge**. Ortssuche und Reisejahr lassen sich kombinieren. Die ausgewählte Reise zeigt ihren Zeitraum, die Reihenfolge der Stopps und die Luftlinie zwischen verbundenen Stopps. Auf dem Laptop stehen die Karte und die Stoppliste nebeneinander, sobald das Fenster genug Platz bietet. In schmalen Fenstern wechselst du über **Karte** und **Stopps** zwischen beiden Ansichten. **Zurück zu den Reisen** öffnet wieder die Vorschläge. Du kannst einen Reisetag wählen und bei Bedarf An- oder Rückreise einbeziehen. **Route einpassen** bringt alle Stopps wieder ins Blickfeld. Über **Reisealbum erstellen** speicherst du die Auswahl und kannst anschließend das Album oder sein Fotobuch öffnen. Du findest das Reisealbum später in **Bilder → Alben** oder unter **Album** in der Karte. Mit **Zum Album hinzufügen** sammelst du weitere Fotos aus Galerie oder Karte.
 
 ![Ausgewählte Reise mit Zeitraum, Route und chronologischen Stopps](docs/screenshots/photo-map-selected-journey.webp)
 
@@ -274,7 +274,7 @@ Die Offline-Übersicht gibt es unter **Kartendarstellung** in den Stilen **Stand
 
 ### Format und Layout wählen
 
-Wähle in **Karte** die gewünschten Fotos oder eine Reise und klicke auf **Fotobuchbild gestalten**. Stelle unter **Format** die Maße deiner Fotobuchseite ein. Es gibt A4 in Hoch- und Querformat, zwei Quadratformate und **Eigene Größe** für Maße in Millimetern oder Pixeln. Die Vorschau zeigt die Druckgröße, Auflösung und Pixelmaße.
+Wähle in **Karte** die gewünschten Fotos oder eine Reise und klicke auf **Fotobuchbild gestalten**. Stelle unter **Format** die Maße deiner Fotobuchseite ein. Es gibt Fotobuchformate mit 28 × 21 cm und 21 × 28 cm, A4, zwei Quadratformate und **Eigene Größe** für Maße in Millimetern oder Pixeln. Wähle die Größe der Fläche, auf der das Bild im Buch stehen soll. Die Vorschau zeigt die Druckgröße, Auflösung und Pixelmaße.
 
 Unter **Layout** liefert **Karte auf einer Seite** eine einzelne Seite mit Platz für einen Titel. **Randlose Karte** füllt die gesamte Bildfläche mit der Karte. Für Reisen bietet **Karte mit Stoppliste** Platz für eine nummerierte Liste.
 
@@ -286,11 +286,15 @@ Wähle **Ganze Auswahl einrahmen**, um alle ausgewählten Stopps einzubeziehen. 
 
 ![Randlose Karte mit geöffneten Zoom- und Verschiebereglern und der Anzahl sichtbarer Fotos](docs/screenshots/photobook-crop.webp)
 
-Unter **Darstellung** kannst du Kartenstil, Markierungen, Ortsnamen und Verbindungslinien einstellen. Mit **Stopps beschriften** gibst du einzelnen Reisestopps eigene Ortsnamen. Unter **Route gestalten** lassen sich Verkehrsmittel für einzelne Etappen eintragen. Der Export verwendet die Offline-Karte.
+Unter **Darstellung** kannst du Kartenstil, Markierungen, Ortsnamen und Verbindungslinien einstellen. **Tinte & Papier** bietet eine zurückhaltende Farbwelt. Unter **Stopps beschriften** kannst du einen Stopp suchen, ihm einen eigenen Namen geben, seine Position über einen Ortsvorschlag oder Koordinaten korrigieren und ihn im Fotobuch ausblenden. Die Korrektur gilt für diesen Entwurf. Die Nummern entsprechen dem Reiseverlauf. Wenn ein Stopp ausgeblendet ist, entfallen seine angrenzenden Linien.
+
+![Fotobuchvorschau mit eigenem Ortsnamen, ausgeblendetem Stopp und korrigierbaren Koordinaten](docs/screenshots/photobook-stop-overrides.webp)
+
+Unter **Route gestalten** lassen sich Verkehrsmittel für einzelne Etappen eintragen. Der Export verwendet die Offline-Karte. Bei kleinen Stadtausschnitten zeigt sie vor allem Stopps und Routenlinien. Für mehr Umgebung kannst du den Ausschnitt verbreitern.
 
 ### Als PNG oder ZIP speichern
 
-Unter **Datei exportieren** speicherst du das fertige Bild mit **PNG speichern** und fügst es in deinem Fotobuchprogramm ein, etwa in CEWE. Wenn die Stoppliste mehrere Seiten umfasst, blättere in der Vorschau und speichere die aktuelle Seite über **Diese Seite als PNG speichern**. **Alle Seiten als ZIP speichern** bündelt die einzelnen PNG-Dateien. Unter **Entwurf im Album** sicherst du die bearbeitbare Gestaltung mit **Entwurf im Album speichern**. Beim Schließen kannst du **Entwurf speichern und schließen** wählen. Über **Fotobuchentwurf öffnen** in den Alben kannst du später mit dem gespeicherten Kartenausschnitt weiterarbeiten.
+Unter **Datei exportieren** speicherst du das fertige Bild mit **PNG speichern** und fügst es in deinem Fotobuchprogramm ein, etwa bei CEWE oder Müller. Prüfe in dessen Vorschau Größe, Beschnitt und Falz. Wenn die Stoppliste mehrere Seiten umfasst, blättere in der Vorschau und speichere die aktuelle Seite über **Diese Seite als PNG speichern**. **Alle Seiten als ZIP speichern** bündelt die einzelnen PNG-Dateien. Unter **Entwurf im Album** sicherst du die bearbeitbare Gestaltung mit **Entwurf im Album speichern**. Beim Schließen kannst du **Entwurf speichern und schließen** wählen. Über **Fotobuchentwurf öffnen** in den Alben kannst du später mit dem gespeicherten Kartenausschnitt weiterarbeiten.
 
 ![Druckvorschau im schmalen Fenster mit dauerhaft erreichbarem PNG-Export](docs/screenshots/photobook-compact.webp)
 

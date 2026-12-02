@@ -1761,7 +1761,7 @@ async function selectReviewFaces(dialog, proposal, selection) {
 }
 
 async function denseJourneyReview(browser, errors) {
-  const page = await newPage(browser, 1420, 1000, errors);
+  const page = await newPage(browser, 1420, 1000, errors, { colorScheme: 'dark' });
   const scope = page.getByLabel('Verlaufsbereich', { exact: true });
   const results = page.locator('#gps-map-results');
   try {
@@ -1772,6 +1772,29 @@ async function denseJourneyReview(browser, errors) {
     await results.getByRole('button', { name: /Bei Paris/ }).first().waitFor();
     assert.ok(await results.getByRole('button', { name: /Bei Paris/ }).count() >= 8);
     await search.clear();
+    const discovery = page.locator('.gps-map-trips');
+    await discovery.getByText('Reisen entdecken', { exact: true }).click();
+    const proposals = discovery.getByRole('group', { name: 'Reisevorschläge', exact: true });
+    const proposalDates = proposals.getByRole('button').locator('time:first-child');
+    const year = discovery.getByLabel('Reisejahr', { exact: true });
+    const order = discovery.getByLabel('Reihenfolge', { exact: true });
+    await proposalDates.first().waitFor();
+    const newest = await proposalDates.first().getAttribute('datetime');
+    const oldest = await proposalDates.last().getAttribute('datetime');
+    assert.ok(newest > oldest);
+    await order.selectOption('oldest');
+    assert.equal(await proposalDates.first().getAttribute('datetime'), oldest);
+    await year.selectOption('2024');
+    const filteredDates = await proposalDates.evaluateAll((dates) => dates.map((item) => item.dateTime));
+    assert.ok(filteredDates.length > 0 && filteredDates.every((value) => value.startsWith('2024')));
+    const tripSearch = discovery.getByRole('searchbox', { name: 'Reisen suchen' });
+    await tripSearch.fill('Unbekanntes Reiseziel');
+    await discovery.getByRole('status').getByText('Keine Reise passt zu den gewählten Filtern.', { exact: true }).waitFor();
+    await tripSearch.clear();
+    await year.selectOption('');
+    await order.selectOption('newest');
+    assert.equal(await proposalDates.first().getAttribute('datetime'), newest);
+    await discovery.getByText('Reisen entdecken', { exact: true }).click();
     await scope.selectOption('Europa');
     await page.getByLabel('Zeitraum', { exact: true }).selectOption('custom');
     await page.getByLabel('Von', { exact: true }).fill('2024-07-13');
@@ -1881,7 +1904,6 @@ async function denseJourneyReview(browser, errors) {
     await page.getByRole('searchbox', { name: 'Fotoorte suchen' }).fill('Berlin');
     await page.getByRole('button', { name: 'Berlin als Heimatort wählen' }).click();
     await page.getByText('Reisen entdecken', { exact: true }).click();
-    const discovery = page.locator('.gps-map-trips');
     await discovery.getByRole('button', { name: /5 Stopps/ }).click();
     await page.getByText('5 Stopps · 25 Fotos', { exact: true }).waitFor();
     await page.getByRole('region', { name: 'Ausgewählte Reise' }).getByText(/5 Stopps/).waitFor();
@@ -1908,7 +1930,45 @@ async function denseJourneyReview(browser, errors) {
     await album.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Fotobuchentwurf öffnen' }).click();
     assert.equal(await album.getByLabel('Titel', { exact: true }).inputValue(), 'Wiener Spaziergang');
-    console.log('PASS dense journey fixture: 9 trips, inferred photo, city and transport hints, separate transfers, journey album and draft reload');
+    await album.getByLabel('Format', { exact: true }).selectOption('book-landscape');
+    await album.getByLabel('Farbwelt', { exact: true }).selectOption('ink');
+    await album.getByLabel('Layout', { exact: true }).selectOption('list');
+    await album.getByText('Stopps beschriften', { exact: true }).click();
+    const printStop = album.getByLabel('Stopp', { exact: true });
+    await printStop.selectOption({ index: 1 });
+    const movedId = await printStop.inputValue();
+    await album.getByLabel('Eigener Ortsname').fill('Unser Wiener Kaffeehaus');
+    await album.getByLabel('Breitengrad').fill('48,21');
+    await album.getByLabel('Längengrad').fill('16,37');
+    await album.getByRole('button', { name: 'Position übernehmen' }).click();
+    await printStop.selectOption({ index: 2 });
+    const hiddenId = await printStop.inputValue();
+    await album.getByRole('checkbox', { name: 'Stopp im Fotobuch ausblenden' }).check();
+    await album.getByText('4 von 4 Stopps im Kartenausschnitt', { exact: true }).waitFor();
+    await preview.waitFor();
+    const printSvg = await preview.evaluate((image) => fetch(image.src).then((response) => response.text()));
+    assert.match(printSvg, /Unser Wiener Kaffeehaus/);
+    assert.equal((printSvg.match(/data-album-connection=/g) ?? []).length, 2,
+      'The print view should omit both incident lines without bridging the hidden stop');
+    await screenshot(page, 'fotobuch-reisekarte-korrigiert');
+    const printed = page.waitForEvent('download');
+    await album.getByRole('button', { name: 'PNG speichern', exact: true }).click();
+    const printPng = fs.readFileSync(await (await printed).path());
+    assert.deepEqual([printPng.readUInt32BE(16), printPng.readUInt32BE(20)], [3307, 2480]);
+    assert.equal(printPng.readUInt32BE(printPng.indexOf(Buffer.from('pHYs')) + 4), 11811);
+    await album.getByRole('button', { name: 'Entwurf im Album speichern', exact: true }).click();
+    await album.getByText('Entwurf im Album gespeichert.', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await album.waitFor({ state: 'hidden' });
+    await page.getByText('5 Stopps · 25 Fotos', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Fotobuchentwurf öffnen' }).click();
+    await album.getByText('Stopps beschriften', { exact: true }).click();
+    await printStop.selectOption(movedId);
+    assert.equal(await album.getByLabel('Breitengrad').inputValue(), '48.21');
+    assert.equal(await album.getByLabel('Eigener Ortsname').inputValue(), 'Unser Wiener Kaffeehaus');
+    await printStop.selectOption(hiddenId);
+    assert.equal(await album.getByRole('checkbox', { name: 'Stopp im Fotobuch ausblenden' }).isChecked(), true);
+    console.log('PASS dense journey fixture: sorting, year, inferred photo, transfers, photo album, corrected print route and PNG');
   } finally {
     await page.close();
   }

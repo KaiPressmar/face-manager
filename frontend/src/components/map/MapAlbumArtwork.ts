@@ -42,7 +42,7 @@ export const albumAccents = {
   plum: { name: "Pflaume", color: "#713f69" },
 } as const;
 export type AlbumAccent = keyof typeof albumAccents;
-export type AlbumFormat = "a4" | "portrait" | "square" | "square-210" | "square-300" | "custom";
+export type AlbumFormat = "a4" | "portrait" | "square" | "square-210" | "square-300" | "book-landscape" | "book-portrait" | "custom";
 export const albumDensities = [150, 240, 300, 400] as const;
 export type AlbumDpi = (typeof albumDensities)[number];
 
@@ -84,7 +84,7 @@ export interface MapAlbumArtworkInput {
   subtitle?: string;
   period?: string;
   style: MapStyle;
-  palette?: "sand" | "coast";
+  palette?: AlbumPalette;
   accent?: AlbumAccent;
   colors?: AlbumCustomColors;
   formatting?: AlbumFormatting;
@@ -133,7 +133,10 @@ const palettes = {
     sea: "#d8e8e6", land: "#cee0c9", reliefLand: "#d1d7b9", lake: "#adcdd0", river: "#77a5a9", shore: "#9eb29d", border: "#7d8e7d", labelHalo: "#edf1da" },
   coast: { paper: "#f0f5f6", ink: "#223b45", muted: "#405e69", rule: "#b1c4cb", routeInk: "#8d4939", mapInk: "#244f66",
     sea: "#d0e5ee", land: "#e3e9d9", reliefLand: "#d7e4cf", lake: "#a9c9d6", river: "#729fae", shore: "#96aea9", border: "#718d88", labelHalo: "#edf4ec" },
+  ink: { paper: "#fcfcfa", ink: "#22282c", muted: "#4b5459", rule: "#bac0c2", routeInk: "#303941", mapInk: "#394a56",
+    sea: "#e1e9ed", land: "#edede8", reliefLand: "#d9dcd7", lake: "#c5d3da", river: "#778d97", shore: "#98a4a7", border: "#7a8384", labelHalo: "#f8f8f5" },
 } as const;
+export type AlbumPalette = keyof typeof palettes;
 type Palette = Record<keyof typeof palettes.sand | "labelInk", string>;
 export function albumAccentColor(palette: keyof typeof palettes, accent: AlbumAccent, forJourney: boolean) {
   return albumAccents[accent].color || palettes[palette][forJourney ? "routeInk" : "mapInk"];
@@ -152,10 +155,38 @@ export function normalizeAlbumColor(value?: string) {
 }
 
 export type AlbumStopAnchors = Record<string, string[]>;
+export interface AlbumStopOverride {
+  latitude?: number;
+  longitude?: number;
+  hidden?: boolean;
+}
+export type AlbumStopOverrides = Record<string, AlbumStopOverride>;
+export const MAX_ALBUM_STOP_OVERRIDES = 512;
 type AlbumAnchorStop = { id: string; image_ids: number[]; inferred_image_ids?: number[] };
 const albumStopId = /^\d{1,19}$/;
 const albumLegId = /^\d{1,19}:\d{1,19}$/;
 const anchorLimit = 8;
+
+export function readAlbumStopOverrides(value: unknown): AlbumStopOverrides {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const overrides: AlbumStopOverrides = {};
+  let count = 0;
+  for (const [id, entry] of Object.entries(value)) {
+    if (!albumStopId.test(id) || !entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const { latitude, longitude, hidden } = entry as Record<string, unknown>;
+    const override: AlbumStopOverride = {};
+    if (typeof latitude === "number" && Number.isFinite(latitude) && Math.abs(latitude) <= 90 &&
+        typeof longitude === "number" && Number.isFinite(longitude) && Math.abs(longitude) <= 180) {
+      override.latitude = latitude;
+      override.longitude = longitude;
+    }
+    if (hidden === true) override.hidden = true;
+    if (override.latitude === undefined && !override.hidden) continue;
+    overrides[id] = override;
+    if (++count === MAX_ALBUM_STOP_OVERRIDES) break;
+  }
+  return overrides;
+}
 
 export function readAlbumStopAnchors(value?: AlbumStopAnchors): AlbumStopAnchors {
   return Object.fromEntries(Object.entries(value ?? {}).flatMap(([stopId, ids]) => {
@@ -175,6 +206,7 @@ export function albumStopAnchors(stop: AlbumAnchorStop) {
 export function resolveAlbumAnnotations(
   stops: ReadonlyArray<AlbumAnchorStop>, legIds: ReadonlySet<string>,
   names: Record<string, string>, transports: Partial<Record<string, AlbumTransport>>, anchors: AlbumStopAnchors,
+  stopOverrides: AlbumStopOverrides = {},
 ) {
   const memberships = new Map<string, Set<string>>();
   for (const stop of stops) {
@@ -202,13 +234,14 @@ export function resolveAlbumAnnotations(
     return { keys, unresolved: ids.filter((id) => !mapped.has(id)) };
   };
   const places = resolve(Object.keys(names).filter((id) => names[id].trim()), resolveStop);
+  const overrides = resolve(Object.keys(stopOverrides), resolveStop);
   const legs = resolve(Object.keys(transports).filter((id) => albumLegId.test(id) && transports[id]), (id) => {
     const [from, to] = id.split(":").map(resolveStop);
     const key = `${from}:${to}`;
     return legIds.has(key) ? key : undefined;
   });
   const conflictingAnchors = new Set(Object.keys(anchors).filter((id) => resolveStop(id) !== id));
-  return { places, legs, conflictingAnchors };
+  return { places, legs, overrides, conflictingAnchors };
 }
 
 function luminance(color: string) {
@@ -267,6 +300,7 @@ const layouts = {
   portrait: { width: 2480, height: 3508, margin: 145, mapHeight: 1500, firstStops: 14, continuedStops: 26 },
   square: { width: 3000, height: 3000, margin: 150, mapHeight: 1510, firstStops: 8, continuedStops: 20 },
 } as const;
+export const albumBookDimensions = { "book-landscape": [280, 210], "book-portrait": [210, 280] } as const;
 const squareBookSizes = { "square-210": 210, "square-300": 300 } as const;
 type Layout = Record<keyof typeof layouts.a4, number>;
 
@@ -275,6 +309,10 @@ export function albumOutputSize(format: AlbumFormat, dpi: AlbumDpi, dimensions?:
   if (format === "square-210" || format === "square-300") {
     const side = Math.round(squareBookSizes[format] * dpi / 25.4);
     return side * side <= 16_000_000 ? { width: side, height: side } : null;
+  }
+  if (format === "book-landscape" || format === "book-portrait") {
+    const [width, height] = albumBookDimensions[format];
+    return { width: Math.round(width * dpi / 25.4), height: Math.round(height * dpi / 25.4) };
   }
   if (format !== "custom") {
     const { width, height } = layouts[format];
@@ -289,11 +327,12 @@ export function albumOutputSize(format: AlbumFormat, dpi: AlbumDpi, dimensions?:
 
 function drawingLayout(format: AlbumFormat, dimensions: AlbumDimensions, marginStyle: AlbumFormatting["margins"]): Layout {
   const ratio = dimensions.width / dimensions.height;
-  const base = layouts[format === "custom" ? ratio > 1.2 ? "a4" : ratio < 1 / 1.2 ? "portrait" : "square"
+  const fitOutputRatio = format === "custom" || format === "book-landscape" || format === "book-portrait";
+  const base = layouts[fitOutputRatio ? ratio > 1.2 ? "a4" : ratio < 1 / 1.2 ? "portrait" : "square"
     : format === "square-210" || format === "square-300" ? "square" : format];
   const scale = Math.min(base.width, base.height) / Math.min(dimensions.width, dimensions.height);
   const margin = Math.round(base.margin * (marginStyle === "narrow" ? .67 : marginStyle === "wide" ? 1.45 : 1));
-  return format === "custom" ? {
+  return fitOutputRatio ? {
     ...base, width: Math.round(dimensions.width * scale), height: Math.round(dimensions.height * scale), margin,
   } : { ...base, margin };
 }

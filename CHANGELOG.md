@@ -9,11 +9,15 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Gib Stopps auf deiner Fotobuchkarte eigene Namen oder Positionen und blende unerwünschte Stopps aus.
+- Gestalte Fotobuchkarten im Format 28 × 21 cm oder 21 × 28 cm und mit der Farbwelt „Tinte & Papier“.
+
 ### Verbessert
 
 - Personen, Profile und Gesichtsgruppen sind mit größeren Porträts, weniger Rahmen und klarer hervorgehobenen Aktionen leichter zu überblicken.
 - Aktive Filter lassen sich in „Bilder“ und „Dateinamen“ direkt entfernen. In „Bilder“ kannst du die Suche mit „Suchen“ sofort anwenden.
 - Die Fotokarte trennt die Ortswahl von der Kartendarstellung. Die Galerie ist bei Fototreffern direkt als erste Aktion sichtbar.
+- Reisevorschläge lassen sich nach Reisejahr eingrenzen und nach Beginn sortieren.
 - Beim Entfernen von Fotos, Trennen gemeinsamer Ordner und Löschen von Verlaufseinträgen zeigt Face Manager im Bestätigungsfenster, was sich ändert.
 - Im Fotobuch-Editor sind Seiteneinstellungen, Bildausschnitt und Darstellung besser gegliedert. Entwurf und Datei-Export haben eigene Bereiche.
 

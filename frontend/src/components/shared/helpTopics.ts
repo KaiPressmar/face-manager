@@ -154,7 +154,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Eine Reise aus den Vorschlägen wählen",
-        text: "Unter „Reisen entdecken“ kannst du eine Reise aus deinen Fotos auswählen. Nach der Auswahl geht die Hilfe beim Speichern als Album weiter.",
+        text: "Unter „Reisen entdecken“ grenzt du Reisevorschläge nach Ort oder Jahr ein. Nach der Auswahl geht die Hilfe beim Speichern als Album weiter.",
         anchors: ["map-trips"],
         advance: { destination: "choose-trip", label: "Reise auswählen" },
       },
@@ -176,7 +176,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Gestaltung weiterverwenden",
-        text: "Wähle Format und Layout. Mit „Ausschnitt anpassen“ kannst du die Karte in der Vorschau verschieben und vergrößern. Unter „Datei exportieren“ speicherst du einzelne Seiten als PNG oder mehrere als ZIP.",
+        text: "Wähle Format und Layout. Mit „Ausschnitt anpassen“ kannst du die Karte in der Vorschau verschieben und vergrößern. Unter „Stopps beschriften“ kannst du Namen und Position von Stopps ändern oder sie ausblenden. Unter „Datei exportieren“ speicherst du einzelne Seiten als PNG oder mehrere als ZIP.",
         note: "Mit „Entwurf im Album speichern“ kannst du später unter „Bilder → Alben“ weiterarbeiten.",
         anchors: ["photobook"],
       },

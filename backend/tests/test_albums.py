@@ -217,6 +217,43 @@ class AlbumsTest(unittest.TestCase):
         self.assertIsNone(cleared["layout_draft"])
         self.assertIsNone(cleared["journey"])
 
+    def test_photobook_stop_overrides_and_book_format_round_trip(self):
+        draft = {
+            "version": 1,
+            "palette": "ink",
+            "format": "book-landscape",
+            "stopAnchors": {"1": ["1", "3"], "2": ["2"]},
+            "stopOverrides": {
+                "1": {"latitude": -90, "longitude": 180, "hidden": True},
+                "2": {"hidden": True},
+                "3": {"latitude": 0.0, "longitude": 0.0},
+            },
+        }
+        created = album_api.create_album(album_api._AlbumCreateBody(name="Buch", layout_draft=draft))
+        self.assertEqual(created["layout_draft"], draft)
+        portrait = {**draft, "format": "book-portrait"}
+        album_api.update_album(created["id"], album_api._AlbumUpdateBody(layout_draft=portrait))
+        self.assertEqual(album_api.get_album(created["id"])["layout_draft"], portrait)
+
+        invalid_overrides = (
+            {"x": {"hidden": True}},
+            {"1": {"latitude": 12}},
+            {"1": {"longitude": 12, "hidden": True}},
+            {"1": {"latitude": 90.01, "longitude": 30}},
+            {"1": {"latitude": 30, "longitude": -180.01}},
+            {"1": {"latitude": float("nan"), "longitude": 30}},
+            {"1": {"latitude": 30, "longitude": float("inf")}},
+            {"1": {"latitude": "30", "longitude": 30}},
+            {"1": {"latitude": True, "longitude": 30}},
+            {"1": {"hidden": "true"}},
+            {"1": {"unknown": True}},
+            {str(index): {"hidden": True} for index in range(513)},
+        )
+        for invalid in invalid_overrides:
+            with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
+                album_api._AlbumUpdateBody(layout_draft={**draft, "stopOverrides": invalid})
+        self.assertEqual(album_api.get_album(created["id"])["layout_draft"], portrait)
+
     def test_safety_backup_retains_album_reference_and_layout_draft(self):
         self._photos([(1, 0, 0, "2024-01-01T12:00:00")])
         album = album_api.create_album(album_api._AlbumCreateBody(

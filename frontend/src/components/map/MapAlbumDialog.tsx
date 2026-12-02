@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { fetchMapPoints, fetchSelectedMapPoints, type MapPoint } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
@@ -8,11 +8,11 @@ import { journeyStopLabel } from "./MapJourney";
 import { fetchMapDraftSource, readMapBounds, readMapDraftSource, type MapDraftSource } from "./mapDraftSource";
 import { suggestJourneyTransport } from "./journeyTransport";
 import {
-  albumAccents, albumDensities, albumOutputSize, albumPaletteColors, albumPhotoQueryBounds, albumStopAnchors, albumTransports, buildMapAlbumArtwork,
-  defaultAlbumFraming, mapAlbumPageToPng, normalizeAlbumColor, readAlbumStopAnchors, resolveAlbumAnnotations,
-  type AlbumAccent, type AlbumCustomColors, type AlbumDpi, type AlbumStopAnchors,
+  albumAccents, albumBookDimensions, albumDensities, albumOutputSize, albumPaletteColors, albumPhotoQueryBounds, albumStopAnchors, albumTransports, buildMapAlbumArtwork,
+  defaultAlbumFraming, mapAlbumPageToPng, normalizeAlbumColor, readAlbumStopAnchors, readAlbumStopOverrides, resolveAlbumAnnotations, MAX_ALBUM_STOP_OVERRIDES,
+  type AlbumAccent, type AlbumCustomColors, type AlbumDpi, type AlbumStopAnchors, type AlbumStopOverride, type AlbumStopOverrides,
   type AlbumDimensions, type AlbumFormat, type AlbumFormatting, type AlbumFraming, type AlbumMarkerStyle,
-  type AlbumTransport, type MapAlbumPage,
+  type AlbumPalette, type AlbumTransport, type MapAlbumPage,
 } from "./MapAlbumArtwork";
 import type { MapBounds, MapStyle } from "./WorldMap";
 import { archiveMapAlbumPages, MAX_ALBUM_ARCHIVE_BYTES, MAX_ALBUM_ARCHIVE_PAGES, MAX_ALBUM_PAGE_BYTES } from "./mapAlbumArchive";
@@ -37,7 +37,6 @@ export interface MapAlbumOpening {
   replaySource?: boolean;
 }
 
-type AlbumPalette = "sand" | "coast";
 type AlbumLayout = "map" | "list" | "bleed";
 
 export interface AlbumDraft {
@@ -68,6 +67,7 @@ export interface AlbumDraft {
   showRoute: boolean;
   placeNames: Record<string, string>;
   stopAnchors?: AlbumStopAnchors;
+  stopOverrides?: AlbumStopOverrides;
 }
 
 type AlbumData = { points?: MapPoint[]; places?: JourneyPlace[] };
@@ -78,12 +78,15 @@ const dateFormatter = new Intl.DateTimeFormat("de-DE", { dateStyle: "long", time
 const millimeters = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
 const MM_PER_INCH = 25.4;
 const formatOptions = [
+  ["book-landscape", "Fotobuch quer (28 × 21 cm)"],
+  ["book-portrait", "Fotobuch hoch (21 × 28 cm)"],
   ["a4", "A4 quer (29,7 × 21 cm)"],
   ["portrait", "A4 hoch (21 × 29,7 cm)"],
   ["square-210", "Quadratisch (21 × 21 cm)"],
   ["square-300", "Quadratisch (30 × 30 cm)"],
   ["custom", "Eigene Größe"],
 ] as const;
+const searchKey = (value: string) => value.toLocaleLowerCase("de").normalize("NFD").replace(/\p{Diacritic}/gu, "");
 const colorFields = [["paper", "Papierfarbe"], ["accent", "Akzentfarbe"], ["land", "Landfarbe"], ["water", "Wasserfarbe"]] as const;
 const defaultCustomDimensions = { width: 3000, height: 3000 };
 const normalizedColors = (colors?: AlbumCustomColors): AlbumCustomColors => Object.fromEntries(colorFields.flatMap(([field]) => {
@@ -117,13 +120,14 @@ function readAlbumDraft(value: unknown) {
   const dpi = draft.dpi && albumDensities.includes(draft.dpi) ? draft.dpi : 300;
   return {
     ...draft, colors, transports, formatting, dpi, placeNames, stopAnchors: readAlbumStopAnchors(draft.stopAnchors),
+    stopOverrides: readAlbumStopOverrides(draft.stopOverrides),
     title: typeof draft.title === "string" ? draft.title.slice(0, 72) : undefined,
     subtitle: typeof draft.subtitle === "string" ? draft.subtitle.slice(0, 100) : undefined,
     format: draft.format === "square" || isChoice(formatOptions.map(([value]) => value), draft.format)
       ? draft.format : "a4" as const,
     dimensions: albumOutputSize("custom", dpi, draft.dimensions) ?? defaultCustomDimensions,
     style: isChoice(["standard", "landscape", "satellite"], draft.style) ? draft.style : undefined,
-    palette: draft.palette === "coast" ? "coast" as const : "sand" as const,
+    palette: isChoice(["coast", "ink"], draft.palette) ? draft.palette : "sand" as const,
     accent: isChoice(Object.keys(albumAccents) as AlbumAccent[], draft.accent) ? draft.accent : "automatic" as const,
     contextPercent: frameValue(draft.contextPercent, 0, 100, 0),
     markerScale: frameValue(draft.markerScale, 70, 140, 100),
@@ -239,7 +243,9 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const [showRoute, setShowRoute] = useState(draft?.showRoute ?? true);
   const [placeNames, setPlaceNames] = useState(draft?.placeNames ?? {});
   const [stopAnchors, setStopAnchors] = useState<AlbumStopAnchors>(draft?.stopAnchors ?? {});
+  const [stopOverrides, setStopOverrides] = useState<AlbumStopOverrides>(draft?.stopOverrides ?? {});
   const [nameStopId, setNameStopId] = useState("");
+  const [stopSearch, setStopSearch] = useState("");
   const showStopsList = layout === "list";
   const fullBleed = layout === "bleed";
   const [data, setData] = useState<AlbumData | null>(null);
@@ -285,7 +291,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     dpi, palette, accent, colors: validColors, formatting,
     contextPercent, markerScale, useViewport, transports, style, showNames, showPeriod, showStopsList, fullBleed, framing,
     markerStyle, showPlaceNames, showRoute, placeNames: Object.fromEntries(Object.entries(placeNames).flatMap(([id, name]) =>
-      name.trim() ? [[id, name.trim()]] : [])), stopAnchors, viewportSnapshot: useViewport ? viewportSnapshot : undefined,
+      name.trim() ? [[id, name.trim()]] : [])), stopAnchors, stopOverrides, viewportSnapshot: useViewport ? viewportSnapshot : undefined,
     source: restoredSource ?? initialOpening.source };
   const designKey = JSON.stringify([currentDesign, format === "custom" && !size ? [width, height] : undefined,
     invalidColor ? colors : undefined]);
@@ -327,12 +333,54 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     return start && end ? [{ key: legKey(leg), start, end }] : [];
   }), [opening, stopsById]);
   const annotations = useMemo(() => resolveAlbumAnnotations(stops ?? [], new Set(legs?.map(({ key }) => key)),
-    placeNames, transports, stopAnchors), [stops, legs, placeNames, transports, stopAnchors]);
+    placeNames, transports, stopAnchors, stopOverrides), [stops, legs, placeNames, transports, stopAnchors, stopOverrides]);
   const annotationStopNames = annotations.places.keys;
   const annotationLegs = annotations.legs.keys;
-  const canReanchor = (id: string, { exceptName, exceptLeg }: { exceptName?: string; exceptLeg?: string } = {}) =>
+  const stopQuery = searchKey(stopSearch.trim());
+  const matchingStops = stops?.filter((stop) => !stopQuery || searchKey(
+    `${stop.number} ${stop.title} ${stop.subtitle} ${placeNames[annotationStopNames[stop.id]] ?? ""}`,
+  ).includes(stopQuery));
+  const annotationOverrides = annotations.overrides.keys;
+  const overrideFor = (id: string) => stopOverrides[annotationOverrides[id]];
+  const printRoute = useMemo(() => {
+    const visibleStops = (stops ?? []).flatMap((stop) => {
+      const override = stopOverrides[annotationOverrides[stop.id]];
+      if (override?.hidden) return [];
+      const name = placeNames[annotationStopNames[stop.id]]?.trim();
+      if (override?.latitude !== undefined && override.longitude !== undefined) {
+        const { latitude, longitude } = override;
+        const { nearby, coordinates } = describeJourneyPlaces([{ id: stop.id, latitude, longitude }], placeIndex).get(stop.id)!;
+        return [{ ...stop, latitude, longitude, title: name || (nearby ? `Bei ${nearby.name}` : coordinates),
+          placeName: name || nearby?.name, customPlaceName: Boolean(name),
+          subtitle: `${journeyStopLabel(stop)}${stop.uncertain ? " · Zeitfolge unsicher" : ""}` }];
+      }
+      return [{ ...stop, ...(name && { title: name, placeName: name, customPlaceName: true }) }];
+    });
+    const byId = new Map(visibleStops.map((stop) => [stop.id, stop]));
+    const arrivals = new Map<string, AlbumTransport>();
+    const connections = opening.journey?.connections.flatMap((leg) => {
+      const from = byId.get(leg.from_stop_id);
+      const to = byId.get(leg.to_stop_id);
+      if (!from || !to) return [];
+      const transport = transports[annotationLegs[legKey(leg)]];
+      if (transport) arrivals.set(to.id, transport);
+      return [{ from, to, transport }];
+    });
+    return { stops: opening.journey ? visibleStops.map((stop) => ({ ...stop, arrivalMode: arrivals.get(stop.id) })) : undefined,
+      connections };
+  }, [stops, stopOverrides, annotationOverrides, placeNames, annotationStopNames, placeIndex, opening.journey, transports, annotationLegs]);
+  const allStopsHidden = Boolean(stops?.length && !printRoute.stops?.length);
+  const unresolvedHiddenStop = annotations.overrides.unresolved.some((id) => stopOverrides[id].hidden);
+  const canExport = Boolean(page && !unresolvedHiddenStop);
+  const printSize = format === "book-landscape" || format === "book-portrait"
+    ? albumBookDimensions[format]
+    : size && [size.width / dpi * MM_PER_INCH, size.height / dpi * MM_PER_INCH];
+  const selectedOverride = stopToName && overrideFor(stopToName.id);
+  const visibleStopCount = printRoute.stops?.length ?? 0;
+  const canReanchor = (id: string, { exceptName, exceptLeg, exceptOverride }: { exceptName?: string; exceptLeg?: string; exceptOverride?: string } = {}) =>
     !annotations.conflictingAnchors.has(id) || (
       (!placeNames[id] || exceptName === id) &&
+      (!stopOverrides[id] || exceptOverride === id) &&
       !Object.keys(transports).some((key) => key !== exceptLeg && transports[key] && key.split(":").includes(id))
     );
   const requestClose = () => {
@@ -393,19 +441,14 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   }, [opening, bounds, queryBounds, queryingCrop, retry, sourceReady]);
 
   useEffect(() => {
-    if (!data || !canRender) return;
+    if (!data || !canRender || allStopsHidden) return;
     let current = true;
     const timer = window.setTimeout(() => {
-      const arrivals = new Map(legs?.map((leg) => [leg.end.id, transports[annotationLegs[leg.key]]]));
       void buildMapAlbumArtwork({
         format, dimensions: savedDimensions, dpi, title: fileTitle, subtitle: subtitle.trim(), period: showPeriod ? albumPeriod(opening) : undefined,
         palette, accent, colors: validColors, formatting, style, showCountryNames: showNames, showStopsList, bounds, contextPercent, markerScale,
         fullBleed, framing, markerStyle, showPlaceNames, showRoute, points,
-        stops: stops?.map((stop) => {
-          const name = placeNames[annotationStopNames[stop.id]]?.trim();
-          return { ...stop, ...(name && { title: name, placeName: name, customPlaceName: true }), arrivalMode: arrivals.get(stop.id) };
-        }),
-        connections: opening.journey?.connections.map((leg) => ({ ...leg, transport: transports[annotationLegs[legKey(leg)]] })),
+        stops: printRoute.stops, connections: printRoute.connections,
         fitJourney: Boolean(opening.journey && !useViewport), journeyPadding: opening.journeyDetail === "city" ? .014 : .09,
       }).then((pages) => {
         if (current) {
@@ -419,8 +462,8 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     }, 120);
     return () => { current = false; window.clearTimeout(timer); };
   }, [data, canRender, fileTitle, format, savedDimensions, dpi, opening, palette, accent, validColors, formatting, style,
-    showNames, showPeriod, showStopsList, subtitle, renderKey, bounds, contextPercent, markerScale, stops, legs, transports, useViewport,
-    fullBleed, framing, markerStyle, showPlaceNames, showRoute, points, placeNames, annotationStopNames, annotationLegs]);
+    showNames, showPeriod, showStopsList, subtitle, renderKey, bounds, contextPercent, markerScale, printRoute, useViewport, allStopsHidden,
+    fullBleed, framing, markerStyle, showPlaceNames, showRoute, points]);
 
   useEffect(() => {
     if (!previewPage) return;
@@ -430,7 +473,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   }, [previewPage]);
 
   const save = async () => {
-    if (!page || busy) return;
+    if (!page || !canExport || busy) return;
     setSaving("page");
     setExportError(undefined);
     try {
@@ -459,7 +502,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   };
 
   const saveArchive = async () => {
-    if (busy || pages.length < 2 || pages.length > MAX_ALBUM_ARCHIVE_PAGES) return;
+    if (!canExport || busy || pages.length < 2 || pages.length > MAX_ALBUM_ARCHIVE_PAGES) return;
     setSaving("archive");
     setExportError(undefined);
     try {
@@ -523,6 +566,8 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
       const placeTargets = Object.fromEntries(Object.entries(annotationStopNames).map(([target, source]) => [source, target]));
       const legTargets = Object.fromEntries(Object.entries(annotationLegs).map(([target, source]) => [source, target]));
       for (const id of Object.keys(currentDesign.placeNames)) keep(id, placeTargets[id]);
+      const overrideTargets = Object.fromEntries(Object.entries(annotationOverrides).map(([target, source]) => [source, target]));
+      for (const id of Object.keys(stopOverrides)) keep(id, overrideTargets[id]);
       for (const [id, mode] of Object.entries(transports)) {
         if (!mode) continue;
         const [from, to] = id.split(":");
@@ -560,6 +605,21 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
       if (value) next[id] = value;
       return next;
     });
+  };
+
+  const updateOverride = (id: string, override?: AlbumStopOverride, previousId = id) => {
+    setStopOverrides((previous) => {
+      const next = { ...previous };
+      delete next[previousId];
+      if (override && (override.hidden || override.latitude !== undefined)) next[id] = override;
+      return next;
+    });
+  };
+  const changeSelectedOverride = (override: AlbumStopOverride) => {
+    if (!stopToName) return;
+    const source = annotationOverrides[stopToName.id];
+    if (!source) reanchor(stopToName.id);
+    updateOverride(source ?? stopToName.id, override);
   };
 
   const updateTransport = (id: string, mode?: AlbumTransport, previousId = id) => {
@@ -633,6 +693,8 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     setShowPlaceNames(initial.showPlaceNames);
     setShowRoute(initial.showRoute);
     setPlaceNames(initial.placeNames);
+    setStopOverrides(initial.stopOverrides ?? {});
+    setStopSearch("");
     setStopAnchors(initial.stopAnchors ?? {});
     setLeaveDesign(undefined);
     setDraftError(undefined);
@@ -649,9 +711,10 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
       <div className="gps-album-dialog__body">
       <section ref={previewArea} className="gps-album-dialog__preview-area" aria-label="Druckvorschau" tabIndex={-1}>
         {opening.scopeTitle && <p className="gps-album-dialog__feedback gps-album-dialog__scope">{opening.scopeTitle}</p>}
-        <div className="gps-album-dialog__preview" aria-busy={updatingPreview}>
-          {preview && preview.page === previewPage && <img src={preview.url} alt="Vorschau des Fotobuchbildes" />}
-          {!preview && !updatingPreview && <p>Die Druckvorschau erscheint hier.</p>}
+        <div className="gps-album-dialog__preview" aria-busy={updatingPreview && !allStopsHidden}>
+          {!allStopsHidden && preview && preview.page === previewPage && <img src={preview.url} alt="Vorschau des Fotobuchbildes" />}
+          {allStopsHidden ? <p role="alert">Blende mindestens einen Stopp ein, um eine Reisekarte zu exportieren.</p>
+            : !preview && !updatingPreview && <p>Die Druckvorschau erscheint hier.</p>}
         </div>
         <div className="gps-album-dialog__preview-context">
           {previewCount > 1 && <div role="group" aria-label="Fotobuchseiten" className="gps-album-dialog__pages">
@@ -663,18 +726,21 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
               setPageIndex(previewIndex + 1);
             }}>›</button>
           </div>}
-          {size && <span className="gps-album-dialog__dimensions">{millimeters.format(size.width / dpi * MM_PER_INCH)} × {millimeters.format(size.height / dpi * MM_PER_INCH)} mm · {dpi} dpi · {size.width} × {size.height} px</span>}
+          {size && printSize && <span className="gps-album-dialog__dimensions">{millimeters.format(printSize[0])} × {millimeters.format(printSize[1])} mm · {dpi} dpi · {size.width} × {size.height} px</span>}
         </div>
-        {updatingPreview && <p className="gps-album-dialog__feedback" role="status">{sourceResult?.indexing
+        {updatingPreview && !allStopsHidden && <p className="gps-album-dialog__feedback" role="status">{sourceResult?.indexing
           ? "Aufnahmeorte und -zeiten werden geprüft. Die Vorschau erscheint danach."
           : preview ? "Vorschau wird aktualisiert …" : "Vorschau wird erstellt …"}</p>}
+        {unresolvedHiddenStop && <p className="gps-album-dialog__feedback" role="alert">
+          Ordne den ausgeblendeten Stopp unter „Nicht zugeordnete Angaben und Stoppkorrekturen“ neu zu oder entferne die Korrektur. Erst dann ist der Export möglich.
+        </p>}
         {!size && <p className="gps-album-dialog__feedback">Prüfe die Bildgröße.</p>}
         {invalidColor && <p className="gps-album-dialog__feedback">Prüfe die Hexcodes unter „Eigene Farben“.</p>}
         {page && <div className="gps-album-dialog__coverage">
           <p className="gps-album-dialog__feedback" role="status">{page.visibleStopCount !== undefined && stops
-            ? `${page.visibleStopCount} von ${stops.length} ${stops.length === 1 ? "Stopp" : "Stopps"} im Kartenausschnitt`
+            ? `${page.visibleStopCount} von ${visibleStopCount} ${visibleStopCount === 1 ? "Stopp" : "Stopps"} im Kartenausschnitt`
             : `${countWithLabel(page.visiblePhotoCount ?? 0, "Foto", "Fotos")} im Kartenausschnitt`}</p>
-          {stops && page.visibleStopCount !== undefined && page.visibleStopCount < stops.length &&
+          {stops && page.visibleStopCount !== undefined && page.visibleStopCount < visibleStopCount &&
             <button type="button" disabled={busy} onClick={fitAllStops}>Ganze Auswahl einrahmen</button>}
         </div>}
         {error && <p className="gps-album-dialog__feedback" role="alert">{error}{" "}<button type="button" onClick={() => {
@@ -683,7 +749,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         {page?.satelliteFallback && <p className="gps-album-dialog__feedback" role="status">Satellitenbild nicht verfügbar. Die Standardkarte wird verwendet.</p>}
         {style === "satellite" && page?.number === 1 && !page.satelliteFallback &&
           <a className="gps-map__credit" href={satelliteSource.url} target="_blank" rel="noreferrer">{satelliteSource.name}</a>}
-        <p className="gps-album-dialog__usage">Füge das PNG in deinem Fotobuchprogramm als Foto ein.</p>
+        <p className="gps-album-dialog__usage">Füge das PNG als Foto in dein Fotobuch ein. Prüfe Größe, Beschnitt und Falz in der Vorschau des Fotobuchprogramms.</p>
         {previewCount > MAX_ALBUM_ARCHIVE_PAGES && <p className="gps-album-dialog__feedback">Mehr als {MAX_ALBUM_ARCHIVE_PAGES} Seiten lassen sich einzeln als PNG speichern.</p>}
       </section>
       <div className="gps-album-dialog__editor">
@@ -783,8 +849,8 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
           <h3 id="gps-album-output-group">Gestaltung</h3>
           <fieldset className="gps-album-dialog__options gps-album-dialog__options--context" disabled={busy}>
             <label><span id="gps-album-palette">Farbwelt</span><select aria-labelledby="gps-album-palette" value={palette} onChange={(event) => {
-              setPalette(event.target.value === "coast" ? "coast" : "sand");
-            }}><option value="sand">Sand &amp; Salbei</option><option value="coast">Küste &amp; Schiefer</option></select></label>
+              setPalette(isChoice(["coast", "ink"], event.target.value) ? event.target.value : "sand");
+            }}><option value="sand">Sand &amp; Salbei</option><option value="coast">Küste &amp; Schiefer</option><option value="ink">Tinte &amp; Papier</option></select></label>
           </fieldset>
         <details className="gps-album-dialog__details">
           <summary tabIndex={0}>Darstellung</summary>
@@ -871,9 +937,9 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         </section>
         {stopToName && <section className="gps-album-dialog__option-group" aria-labelledby="gps-album-route-group">
         <h3 id="gps-album-route-group" ref={routeHeading} tabIndex={-1}>Route und Stopps</h3>
-        {!!(annotations.places.unresolved.length || annotations.legs.unresolved.length) &&
+        {!!(annotations.places.unresolved.length || annotations.legs.unresolved.length || annotations.overrides.unresolved.length) &&
           <details className="gps-album-dialog__details">
-            <summary ref={recoverySummary}>Nicht zugeordnete Beschriftungen und Verkehrsmittel</summary>
+            <summary ref={recoverySummary}>{annotations.overrides.unresolved.length ? "Nicht zugeordnete Angaben und Stoppkorrekturen" : "Nicht zugeordnete Beschriftungen und Verkehrsmittel"}</summary>
             <p>Die Stopps oder Etappen haben sich geändert. Die Angaben bleiben im Entwurf gespeichert. Wähle ein neues Ziel oder entferne die Angabe.</p>
             <fieldset disabled={busy} className="gps-album-dialog__stop-names">
               {annotations.places.unresolved.map((id) => <div key={id}>
@@ -894,6 +960,25 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
                 </label>
                 <button type="button" onClick={() => { updatePlaceName(id, ""); focusAnnotationRecovery(); }}
                   aria-label={`Ortsname „${placeNames[id]}“ entfernen`}>Entfernen</button>
+              </div>)}
+              {annotations.overrides.unresolved.map((id) => <div key={id}>
+                <label>Stoppkorrektur zuordnen
+                  <select value="" onChange={(event) => {
+                    const target = event.currentTarget.value;
+                    if (!target) return;
+                    updateOverride(target, stopOverrides[id], id);
+                    reanchor(target);
+                    focusAnnotationRecovery();
+                  }}>
+                    <option value="">Stopp auswählen</option>
+                    {stops?.filter(({ id: target }) => !annotationOverrides[target] && (!stopOverrides[target] || target === id) &&
+                      canReanchor(target, { exceptOverride: id }) && (!stopOverrides[id].hidden || visibleStopCount > 1))
+                      .map((stop) => <option value={stop.id} key={stop.id}>{stop.number}. {stop.title}</option>)}
+                  </select>
+                </label>
+                <p>{stopOverrides[id].hidden ? "Ausgeblendet" : "Verschobene Position"}{stopOverrides[id].latitude !== undefined &&
+                  ` · ${stopOverrides[id].latitude}, ${stopOverrides[id].longitude}`}</p>
+                <button type="button" onClick={() => { updateOverride(id); focusAnnotationRecovery(); }}>Stoppkorrektur entfernen</button>
               </div>)}
               {annotations.legs.unresolved.map((id) => {
                 const mode = transports[id];
@@ -923,8 +1008,13 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         <details className="gps-album-dialog__details">
           <summary>Stopps beschriften</summary>
           <fieldset disabled={busy} className="gps-album-dialog__stop-names">
-            <label>Stopp<select value={stopToName.id} onChange={(event) => setNameStopId(event.target.value)}>
-              {stops?.map((stop) => <option key={stop.id} value={stop.id}>{stop.number}. {stop.title}</option>)}
+            <p>Änderungen gelten für diese Fotobuchkarte. Die Nummern entsprechen dem Reiseverlauf.</p>
+            <label>Stopps suchen<input type="search" value={stopSearch} onChange={(event) => setStopSearch(event.target.value)} placeholder="Ort, Datum oder Nummer" /></label>
+            {stopQuery && <p role="status">{countWithLabel(matchingStops?.length ?? 0, "passender Stopp", "passende Stopps")}</p>}
+            <label>Stopp<select aria-label="Stopp" value={stopToName.id} onChange={(event) => setNameStopId(event.target.value)}>
+              {matchingStops?.every((stop) => stop.id !== stopToName.id) &&
+                <option value={stopToName.id}>{stopToName.number}. {stopToName.title} · aktuell gewählt</option>}
+              {matchingStops?.map((stop) => <option key={stop.id} value={stop.id}>{stop.number}. {stop.title}{overrideFor(stop.id)?.hidden ? " · ausgeblendet" : ""}</option>)}
             </select></label>
             <label>Eigener Ortsname<input value={placeNames[annotationStopNames[stopToName.id]] ?? ""} maxLength={60}
               disabled={annotations.places.unresolved.includes(stopToName.id) ||
@@ -934,6 +1024,19 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
                 if (!storedId && annotations.conflictingAnchors.has(stopToName.id)) reanchor(stopToName.id);
                 updatePlaceName(storedId ?? stopToName.id, event.target.value);
               }} /></label>
+            <p>Ermittelte Position: {stopToName.latitude.toFixed(5)}, {stopToName.longitude.toFixed(5)}</p>
+            <fieldset className="gps-album-dialog__stop-overrides" disabled={!annotationOverrides[stopToName.id] && (!canReanchor(stopToName.id) ||
+              Object.keys(stopOverrides).length >= MAX_ALBUM_STOP_OVERRIDES)}>
+              <label className="gps-album-dialog__stop-visibility"><input type="checkbox" checked={Boolean(selectedOverride?.hidden)}
+                disabled={!selectedOverride?.hidden && visibleStopCount <= 1}
+                onChange={(event) => changeSelectedOverride({ ...selectedOverride, hidden: event.target.checked })} />
+                Stopp im Fotobuch ausblenden</label>
+              <PrintStopPosition key={stopToName.id}
+                latitude={selectedOverride?.latitude ?? stopToName.latitude} longitude={selectedOverride?.longitude ?? stopToName.longitude}
+                corrected={selectedOverride?.latitude !== undefined} places={placeIndex}
+                onApply={(latitude, longitude) => changeSelectedOverride({ ...selectedOverride, latitude, longitude })}
+                onReset={() => changeSelectedOverride({ hidden: selectedOverride?.hidden })} />
+            </fieldset>
           </fieldset>
         </details>
         {Boolean(legs?.length) && <details className="gps-album-dialog__details gps-album-dialog__route">
@@ -985,11 +1088,11 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         </div>
         <div className="gps-album-dialog__exports" role="group" aria-labelledby="gps-album-export-label">
           <span id="gps-album-export-label">Datei exportieren</span>
-          <button type="button" className={canExportArchive ? undefined : "gps-album-dialog__export-primary"} disabled={!page || busy} onClick={() => void save()}>
+          <button type="button" className={canExportArchive ? undefined : "gps-album-dialog__export-primary"} disabled={!canExport || busy} onClick={() => void save()}>
             {saving === "page" ? "PNG wird erstellt …" : previewCount > 1 ? "Diese Seite als PNG speichern" : "PNG speichern"}
           </button>
           {canExportArchive && <button type="button" className="gps-album-dialog__export-primary"
-            disabled={!page || busy} onClick={() => void saveArchive()}>{saving === "archive" ? "ZIP wird erstellt …" : "Alle Seiten als ZIP speichern"}</button>}
+            disabled={!canExport || busy} onClick={() => void saveArchive()}>{saving === "archive" ? "ZIP wird erstellt …" : "Alle Seiten als ZIP speichern"}</button>}
         </div>
         {exportError?.key === designKey && <p className="gps-album-dialog__feedback" role="alert">{exportError.text}</p>}
         {lastExport?.key === designKey && !saving && !exportError && <p className="gps-album-dialog__feedback" role="status">{lastExport.text}</p>}
@@ -1014,5 +1117,65 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         </div>
       </section>
     </div>}
+  </div>;
+}
+
+
+function PrintStopPosition({ latitude, longitude, corrected, places, onApply, onReset }: {
+  latitude: number; longitude: number; corrected: boolean; places?: readonly JourneyPlace[];
+  onApply: (latitude: number, longitude: number) => void; onReset: () => void;
+}) {
+  const errorId = useId();
+  const applyButton = useRef<HTMLButtonElement>(null);
+  const [north, setNorth] = useState(String(latitude));
+  const [east, setEast] = useState(String(longitude));
+  const [invalid, setInvalid] = useState(false);
+  const [placeSearch, setPlaceSearch] = useState("");
+  const placeQuery = searchKey(placeSearch.trim());
+  const suggestions = placeQuery.length >= 2 ? places?.filter(([, , name]) => searchKey(name).includes(placeQuery)).slice(0, 8) : undefined;
+  useEffect(() => {
+    setNorth(String(latitude));
+    setEast(String(longitude));
+    setInvalid(false);
+  }, [latitude, longitude]);
+  const parse = (value: string) => /^[-+]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(value.trim())
+    ? Number(value.trim().replace(",", ".")) : Number.NaN;
+  return <div className="gps-album-dialog__stop-position">
+    {!!places?.length && <div>
+      <label>Ort als Position suchen<input type="search" value={placeSearch} placeholder="Ortsname"
+        onChange={(event) => setPlaceSearch(event.target.value)} /></label>
+      {suggestions?.length ? <label>Ortsvorschlag<select value="" onChange={(event) => {
+        if (event.target.value === "") return;
+        const [lat, lon] = suggestions[Number(event.target.value)];
+        setNorth(String(lat));
+        setEast(String(lon));
+        setInvalid(false);
+      }}><option value="">Position in die Felder übernehmen</option>
+        {suggestions.map(([lat, lon, name], index) => <option key={index} value={index}>{name} · {lat.toFixed(2)}, {lon.toFixed(2)}</option>)}
+      </select></label> : suggestions && <p role="status">Kein Ortsvorschlag gefunden.</p>}
+    </div>}
+    <label>Breitengrad<input type="text" inputMode="decimal" value={north} aria-invalid={invalid || undefined}
+      aria-describedby={invalid ? errorId : undefined} onChange={(event) => { setNorth(event.target.value); setInvalid(false); }} /></label>
+    <label>Längengrad<input type="text" inputMode="decimal" value={east} aria-invalid={invalid || undefined}
+      aria-describedby={invalid ? errorId : undefined} onChange={(event) => { setEast(event.target.value); setInvalid(false); }} /></label>
+    {invalid && <p role="alert" id={errorId}>Gib einen Breitengrad von −90 bis 90 und einen Längengrad von −180 bis 180 ein.</p>}
+    <div className="gps-map-discovery__actions">
+      <button ref={applyButton} type="button" onClick={() => {
+        const nextLatitude = parse(north);
+        const nextLongitude = parse(east);
+        if (!Number.isFinite(nextLatitude) || !Number.isFinite(nextLongitude) ||
+          Math.abs(nextLatitude) > 90 || Math.abs(nextLongitude) > 180) {
+          setInvalid(true);
+          return;
+        }
+        setNorth(String(nextLatitude));
+        setEast(String(nextLongitude));
+        onApply(nextLatitude, nextLongitude);
+      }}>Position übernehmen</button>
+      {corrected && <button type="button" onClick={() => {
+        applyButton.current?.focus();
+        onReset();
+      }}>Ermittelte Position verwenden</button>}
+    </div>
   </div>;
 }
