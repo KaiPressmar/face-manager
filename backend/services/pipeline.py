@@ -22,11 +22,12 @@ from PIL import Image, ImageFile, UnidentifiedImageError
 from ..db.schema import HASH_CHUNK_SIZE, calculate_file_hash, get_conn, get_file_created_at
 from ..error_logging import configure_error_logging
 from ..models.face_model import FaceModel, get_compute_mode
-from .face_geometry import face_boxes_overlap
+from .face_geometry import detect_upright_faces, face_boxes_overlap
 from .face_image_quality import face_comparison_quality
 from .face_thumbnails import delete_face_thumbnail, write_face_thumbnails
 from .image_thumbnails import write_image_thumbnail
 from .photo_identity import (
+    database_file_identity,
     file_identity as _file_identity,
     matches_file_identity as _matches_imported_identity,
     open_registered_photo,
@@ -1021,7 +1022,8 @@ class ImportProcessor:
     ) -> bool:
         """Persist inference results. Return false when a parallel import already processed the photo."""
         if shared_faces is None:
-            faces = model.detect_and_embed(image_np)
+            geometry = pending_source.geometry if pending_source is not None else None
+            faces = detect_upright_faces(model, image_np, geometry)
         else:
             faces = shared_faces
         if image_np is not None:
@@ -1455,11 +1457,7 @@ class ImportProcessor:
         record_image_metadata(cursor, image_id, hashed.normalized_path, metadata=hashed.metadata)
         canonical_hash = cursor.execute("SELECT content_hash FROM image WHERE id = ?", (image_id,)).fetchone()[0]
         source_hash = hashed.content_hash if hashed.content_hash != canonical_hash else None
-        device, inode, _, _, changed_at = hashed.identity
-        # A platform can expose unsigned or 128-bit file IDs. SQLite INTEGER
-        # parameters are signed 64-bit, so unsupported IDs are rehashed on import.
-        device = device if -(2**63) <= device < 2**63 else None
-        inode = inode if -(2**63) <= inode < 2**63 else None
+        device, inode, _, _, changed_at = database_file_identity(hashed.identity)
         identity_values = (hashed.file_size, hashed.modified_at_ns, device, inode, changed_at)
         existing = cursor.execute(
             "SELECT image_id FROM image_location WHERE path = ?",

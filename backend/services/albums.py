@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -23,6 +24,10 @@ _ALBUM_SUMMARY = """SELECT a.id, a.name, a.journey, a.layout_draft, a.created_at
 
 class AlbumPhotosMissingError(LookupError):
     """The submitted photo selection belongs to an earlier library state."""
+
+
+class AlbumWriteBusyError(RuntimeError):
+    """The album change could not acquire or keep SQLite's write lock."""
 
 
 def _now() -> str:
@@ -74,9 +79,22 @@ def get_album(album_id: str) -> dict:
 
 @contextmanager
 def _album_write():
-    with closing(get_conn()) as conn, conn:
-        conn.execute("BEGIN IMMEDIATE")
-        yield conn
+    try:
+        with closing(get_conn()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            yield conn
+    except sqlite3.OperationalError as exc:
+        code = getattr(exc, "sqlite_errorcode", None)
+        if code is None:  # Python 3.10 does not expose SQLite result codes.
+            message = str(exc).casefold()
+            busy = message in {"database is locked", "database is busy"} or message.startswith(
+                ("database table is locked", "database schema is locked"),
+            )
+        else:
+            busy = (code & 0xFF) in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
+        if not busy:
+            raise
+        raise AlbumWriteBusyError() from exc
 
 
 def _insert_photos(

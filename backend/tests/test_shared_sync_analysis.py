@@ -62,8 +62,8 @@ class SharedAnalysisTest(unittest.TestCase):
         outcome = owner.analyze_or_reuse(self.model, self.source.name, self.photo_sha256)
         self.assertEqual(outcome.state, "analyzed")
         self.assertEqual(outcome.geometry, (6, 64, 32))
-        self.assertEqual(self.model.detect_and_embed.call_args.args[0].shape, (32, 64, 3))
-        self.assertEqual(outcome.faces[0]["bbox"], (5, 5, 10, 12))
+        self.assertEqual(self.model.detect_and_embed.call_args.args[0].shape, (64, 32, 3))
+        self.assertEqual(outcome.faces[0]["bbox"], (5, 17, 12, 10))
         self.assertEqual(outcome.faces[0]["embedding"].dtype, np.float32)
         self.assertEqual(self.requests.count(("stage_source", None)), 1)
         self.source.unlink()
@@ -75,6 +75,7 @@ class SharedAnalysisTest(unittest.TestCase):
         self.assertIsNone(reused.worker_name)
         self.assertEqual(self.requests, [("job", "get_result")])
         self.model.detect_and_embed.assert_called_once()
+        self.assertEqual(reused.faces[0]["bbox"], outcome.faces[0]["bbox"])
         np.testing.assert_array_equal(reused.faces[0]["embedding"], outcome.faces[0]["embedding"])
 
     def test_optional_worker_attribution_is_safe_and_backward_compatible(self):
@@ -226,6 +227,9 @@ class SharedAnalysisTest(unittest.TestCase):
         second = fake_active_model(self.share / "second")
         signature = first.shared_pipeline_signature()
         self.assertEqual(signature, second.shared_pipeline_signature())
+        with patch.object(face_model, "_SHARED_PREPROCESSING_VERSION", "raw-pillow-rgb-insightface-l2-f32le-512-v2"):
+            legacy = fake_active_model(self.share / "legacy")
+            self.assertNotEqual(signature, legacy.shared_pipeline_signature())
         with patch.object(Path, "open", side_effect=AssertionError("cached fingerprint reread")):
             self.assertEqual(first.shared_pipeline_signature(), signature)
         (self.share / "first" / "detection.onnx").write_bytes(b"replacement")

@@ -37,6 +37,8 @@ logger = logging.getLogger("face_manager.import_queue")
 MAX_IMPORT_ISSUES = 40
 WAITING_FOR_SOURCE = "waiting_for_source"
 IMPORT_TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
+_MIN_LIVE_TIMING_SAMPLES = 3
+_LIVE_TIMING_WINDOW = 25
 
 
 def _issue_entries(value, *, limit: int | None = MAX_IMPORT_ISSUES) -> list[dict[str, str]]:
@@ -185,8 +187,7 @@ class LiveStageTiming:
     def observe(self, progress: int, observed_at: float) -> None:
         """Record elapsed time per newly completed unit."""
         if progress < self.last_progress:
-            self.last_progress = progress
-            self.last_sample_at = observed_at
+            self.rebase(progress, observed_at)
             self.samples.clear()
             return
 
@@ -195,17 +196,12 @@ class LiveStageTiming:
         if completed <= 0:
             return
 
-        sample = elapsed / completed
-        if sample > 0:
-            if self.samples:
-                baseline = median(self.samples)
-                sample = max(baseline * 0.4, min(sample, baseline * 2.5))
-            self.samples.append(sample)
-            # A wider median window keeps a short burst of cached or unusually
-            # complex images from redefining the throughput of a large import.
-            del self.samples[:-25]
-        self.last_progress = progress
-        self.last_sample_at = observed_at
+        if elapsed > 0:
+            # Keep full intervals so an unrepresentatively fast first image
+            # cannot cap the rate learned from the images that follow it.
+            self.samples.append(elapsed / completed)
+            del self.samples[:-_LIVE_TIMING_WINDOW]
+        self.rebase(progress, observed_at)
 
     def rebase(self, progress: int, observed_at: float) -> None:
         """Exclude a pause from the next throughput interval."""
@@ -214,7 +210,9 @@ class LiveStageTiming:
 
     @property
     def seconds_per_unit(self) -> Optional[float]:
-        return median(self.samples) if self.samples else None
+        if len(self.samples) < _MIN_LIVE_TIMING_SAMPLES:
+            return None
+        return median(self.samples)
 
     def overdue_seconds(self, observed_at: float) -> float:
         """Return time spent beyond the typical duration of the current unit."""
@@ -234,14 +232,15 @@ class StableEta:
     def update(self, target_seconds: float, observed_at: float) -> float:
         """Count down naturally and absorb corrections without visible jumps."""
         elapsed = max(0.0, observed_at - self.updated_at)
-        countdown = max(0.0, self.seconds - elapsed)
-        difference = target_seconds - countdown
-        # Underestimates are corrected deliberately more slowly than genuine
-        # speed-ups. Both paths are time-based, so frequent API snapshots cannot
-        # accidentally amplify the adjustment rate.
-        time_constant = 75.0 if difference > 0 else 20.0
+        origin = max(0.0, self.seconds - elapsed)
+        time_constant = 20.0
+        if target_seconds > origin:
+            # Holding the display during an upward correction lets it catch up
+            # even when the estimate would otherwise count down to zero.
+            origin = min(self.seconds, target_seconds)
+            time_constant = 75.0
         blend = 1.0 - math.exp(-elapsed / time_constant)
-        self.seconds = max(0.0, countdown + difference * blend)
+        self.seconds = max(0.0, origin + (target_seconds - origin) * blend)
         self.updated_at = observed_at
         return self.seconds
 
@@ -1486,8 +1485,6 @@ class ImportQueue:
             return False
         if job.stage not in self.STAGE_DEFAULT_UNIT_SECONDS:
             return True
-        if self._stage_stats[job.stage].avg_seconds_per_unit is not None:
-            return True
         tracker = self._live_stage_timing.get(job.id)
         return bool(
             tracker is not None
@@ -1930,11 +1927,7 @@ class ImportQueue:
             return
         was_calibrated = tracker.seconds_per_unit is not None
         tracker.observe(progress, observed_at)
-        if (
-            not was_calibrated
-            and tracker.seconds_per_unit is not None
-            and self._stage_stats[job.stage].avg_seconds_per_unit is None
-        ):
+        if not was_calibrated and tracker.seconds_per_unit is not None:
             # Replace the placeholder queued estimate once with the first real
             # rate, then smooth only subsequent corrections.
             self._drop_stable_etas(job.id)
