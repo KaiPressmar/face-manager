@@ -35,7 +35,7 @@ Beim manuellen Update unter Windows wähle **Keep current data and update the ap
 
 1. Öffne **Bilder hinzufügen** (in sehr schmalen Fenstern **+ Bilder**) und wähle einen oder mehrere Bilderordner. Unter **Aktivitäten** siehst du den Fortschritt.
 2. Öffne **Personen → Gesichter prüfen → Ohne Namen**, öffne eine Gruppe und markiere die passenden Gesichter. Unter **Vorschläge** kannst du mögliche Zuordnungen prüfen.
-3. In **Bilder** findest du Fotos über **Fotos suchen** anhand von Dateinamen und Ordnerpfaden. Kombiniere die Suche mit Personen, Ordnern oder Alben. Unter **Karte** findest du Fotos mit gespeicherten Aufnahmeorten.
+3. In **Bilder** findest du Fotos über **Fotos suchen** anhand von Dateinamen und Ordnerpfaden. Die Suche aktualisiert sich beim Tippen. Mit **Suchen** oder Enter kannst du sie sofort anwenden. Kombiniere die Suche mit Personen, Ordnern oder Alben. Unter **Karte** findest du Fotos mit gespeicherten Aufnahmeorten.
 
 Unter **Hilfe → Rundtour starten** zeigt dir Face Manager die wichtigsten Bereiche in vier Schritten und markiert die passenden Schaltflächen. Über **Tipps anzeigen** bekommst du Hinweise zur aktuellen Ansicht oder zu einem Thema deiner Wahl.
 
@@ -53,6 +53,11 @@ Die Porträts und Reisefotos im älteren Bedienvideo wurden mit OpenAI erzeugt. 
 <summary>Bilder, Galerie und Import</summary>
 
 Wähle unter **Bilder hinzufügen** mehrere Ordner auf einmal aus. In **Bilder** kannst du nach Dateinamen und Ordnerpfaden suchen und die Auswahl nach Personen, Ordnern und Aufnahmezeitraum eingrenzen. In kleinen Fenstern findest du die weiteren Filter unter **Filter und Sortierung**. Wenn du aus einem anderen Bereich zurückkehrst, bleiben deine Fotoauswahl und die Scrollposition erhalten. Öffne ein Foto für die Vollbildgalerie. Unter **Bilddetails** findest du die Speicherorte und Dateiaktionen.
+
+
+Beim Entfernen zeigt dir Face Manager den Umfang der Änderung. **Aus Album entfernen** löst die Verknüpfung zum geöffneten Album. **Aus Bibliothek entfernen** entfernt das Foto und seine Zuordnungen aus Face Manager. Die Originaldatei bleibt am Speicherort.
+
+![Bestätigung für das Entfernen eines ausgewählten Fotos aus einem Album](docs/screenshots/album-remove-confirmation.webp)
 
 Mit **Mit Bild suchen** kannst du zum Beispiel einen Ausschnitt aus einem Chat auswählen und ihn mit ähnlichen Fotos aus deiner Bibliothek vergleichen. In der Galerie startest du mit **Ähnliche Fotos** direkt vom geöffneten Bild aus. Die optionale Bildanalyse speichert ihre Ergebnisse auf deinem Gerät und arbeitet im Hintergrund. Du kannst bereits erfasste Fotos durchsuchen und den Index unter **Daten und Wartung** verwalten.
 
@@ -151,7 +156,7 @@ Mit **Unbenannte Gruppen prüfen** kannst du Zweiergruppen mit wenig Vergleichsm
 
 Direkt im Foto findest du in den **Bilddetails** neben der Person **Zuordnung prüfen**. Unter **Frühere Aussortierung** kannst du eine ältere Sicherung zum Vergleich hinzufügen. Wenn die Bibliothek den lokalen Änderungsverlauf unterstützt, kannst du bestätigte Gesichtskorrekturen rückgängig machen.
 
-![Gesichter von Eileen Collins in der Korrekturansicht mit markiertem Gesicht](docs/screenshots/people-corrections.webp)
+![Gesichter von Eileen Collins in getrennten Gruppen der Korrekturansicht](docs/screenshots/people-corrections.webp)
 
 ![Korrekturübersicht mit der Suche nach Personen und Gesichtsgruppen](docs/screenshots/people-correction-overview.webp)
 
@@ -256,6 +261,8 @@ In kleinen Fenstern wechselst du zwischen **Karte** und **Fotos** oder **Stopps*
 
 ![Fotoansicht der Kompaktkarte mit Aufnahmen aus dem Kartenausschnitt](docs/screenshots/photo-map-compact-photos.webp)
 
+Unter **Karte positionieren** kannst du ein Land auf der Karte anzeigen. In einem kleinen Fenster findest du dort auch **Kartenausschnitt**. Die Positionswahl lässt einen fest gewählten Filterbereich bestehen.
+
 Die Offline-Übersicht gibt es unter **Kartendarstellung** in den Stilen **Standard**, **Landschaft** und **Satellit**. Aktiviere **Kartendetails online** unter der Karte, um beim Zoomen Straßen, Gebäude und feinere Gelände- oder Satellitenbilder zu laden. Zoome mit **+**, per Doppelklick oder auf dem Touchscreen mit zwei Fingern. Die Satellitendetails haben eine Auflösung von etwa zehn Metern pro Pixel. Straßen und Gebäudekonturen stammen aus der Straßenkarte.
 
 ![Offline-Satellitenansicht mit Ländernamen, Fotostandorten und NASA-Quellenangabe](docs/screenshots/satellite.webp)
@@ -277,13 +284,13 @@ Unter **Layout** liefert **Karte auf einer Seite** eine einzelne Seite mit Platz
 
 Wähle **Ganze Auswahl einrahmen**, um alle ausgewählten Stopps einzubeziehen. Mit **Sichtbarer Kartenausschnitt** übernimmst du den Ausschnitt aus der Karte. Unter **Ausschnitt anpassen** kannst du den Ausschnitt mit **Zoom** und den Pfeilen in der Vorschau ändern. Die Angabe unter der Vorschau zeigt, wie viele Stopps oder Fotos im Bild liegen. **Ausschnitt zurücksetzen** stellt die ursprüngliche Rahmung wieder her.
 
-![Randlose Karte mit geöffneten Zoom- und Verschiebereglern und der Anzahl sichtbarer Stopps](docs/screenshots/photobook-crop.webp)
+![Randlose Karte mit geöffneten Zoom- und Verschiebereglern und der Anzahl sichtbarer Fotos](docs/screenshots/photobook-crop.webp)
 
 Unter **Darstellung** kannst du Kartenstil, Markierungen, Ortsnamen und Verbindungslinien einstellen. Mit **Stopps beschriften** gibst du einzelnen Reisestopps eigene Ortsnamen. Unter **Route gestalten** lassen sich Verkehrsmittel für einzelne Etappen eintragen. Der Export verwendet die Offline-Karte.
 
 ### Als PNG oder ZIP speichern
 
-Wähle **PNG speichern** und füge die Datei in deinem Fotobuchprogramm als Bild ein, etwa in CEWE. Wenn die Stoppliste mehrere Seiten umfasst, blättere in der Vorschau und speichere die aktuelle Seite über **Diese Seite als PNG speichern**. **Alle Seiten als ZIP speichern** bündelt die einzelnen PNG-Dateien. Speichere die Gestaltung über **Entwurf im Album speichern** oder beim Schließen über **Entwurf speichern und schließen**. Über **Fotobuchentwurf öffnen** in den Alben kannst du später mit dem gespeicherten Kartenausschnitt weiterarbeiten.
+Unter **Datei exportieren** speicherst du das fertige Bild mit **PNG speichern** und fügst es in deinem Fotobuchprogramm ein, etwa in CEWE. Wenn die Stoppliste mehrere Seiten umfasst, blättere in der Vorschau und speichere die aktuelle Seite über **Diese Seite als PNG speichern**. **Alle Seiten als ZIP speichern** bündelt die einzelnen PNG-Dateien. Unter **Entwurf im Album** sicherst du die bearbeitbare Gestaltung mit **Entwurf im Album speichern**. Beim Schließen kannst du **Entwurf speichern und schließen** wählen. Über **Fotobuchentwurf öffnen** in den Alben kannst du später mit dem gespeicherten Kartenausschnitt weiterarbeiten.
 
 ![Druckvorschau im schmalen Fenster mit dauerhaft erreichbarem PNG-Export](docs/screenshots/photobook-compact.webp)
 
@@ -300,7 +307,7 @@ Unter **Hilfe** ist ein Thema zur aktuellen Ansicht vorausgewählt. Wähle **Tip
 
 In der Hilfe zu Reisealben öffnet **Verlauf öffnen und weiter** die richtige Kartenansicht. Mit **Reise auswählen** kannst du einen Vorschlag aus deinen Fotos wählen. Danach zeigt dir die Hilfe direkt **Reisealbum erstellen**.
 
-**Aktivitäten** zeigt laufende und abgeschlossene Aufgaben wie Import, Standortprüfung und Updates. **Fotos ansehen** öffnet die bereits verfügbaren Bilder des jeweiligen Imports. Sobald die Gesichter prüfbereit sind, führt **Neue Gesichter prüfen** direkt zu ihnen. Übersprungene Bildformate wie HEIC und WebP stehen direkt im Importergebnis. Nicht erreichbare oder beschädigte Dateien findest du unter **Betroffene Pfade ansehen**. Sind alle betroffenen Einträge sichtbar, kannst du sie gezielt erneut prüfen.
+**Aktivitäten** zeigt laufende und abgeschlossene Aufgaben wie Import, Standortprüfung und Updates. **Fotos ansehen** öffnet die bereits verfügbaren Bilder des jeweiligen Imports. Sobald die Gesichter prüfbereit sind, führt **Neue Gesichter prüfen** direkt zu ihnen. Übersprungene Bildformate wie HEIC und WebP stehen direkt im Importergebnis. Nicht erreichbare oder beschädigte Dateien findest du unter **Betroffene Pfade ansehen**. Sind alle betroffenen Einträge sichtbar, kannst du sie gezielt erneut prüfen. Beim Löschen aus der Historie zeigt dir die Bestätigung, ob ein Eintrag oder die gesamte Historie betroffen ist.
 
 Unter **Aktivitäten → Hardware** siehst du, ob die Gesichtserkennung den Prozessor (**CPU**) oder die Grafikkarte (**GPU**) nutzt. Einen Wechsel zum Prozessor zeigt die App als **CPU-Ersatzbetrieb** an. Nach der ersten Analyse findest du dort auf dem Computer **Hardware prüfen**.
 

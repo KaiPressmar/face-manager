@@ -25,7 +25,8 @@ module.exports = async function photoSearchFlow(browser, errors, newPage, webBas
     assert.equal(await photo.count(), 0, 'Late photo was already loaded before searching');
 
     await search.fill(target.filename.toUpperCase());
-    await search.press('Enter');
+    await page.getByRole('search', { name: 'Fotobibliothek' })
+      .getByRole('button', { name: 'Suchen', exact: true }).click();
     await photo.and(page.locator(':enabled')).waitFor();
     assert.equal(await page.locator('.image-gallery-card__open').count(), 1);
     releaseInitialPagination();
@@ -54,6 +55,7 @@ module.exports = async function photoSearchFlow(browser, errors, newPage, webBas
     await search.fill('Kein Treffer für %_');
     await page.getByRole('heading', { name: 'Keine Bilder in dieser Auswahl' }).waitFor();
     assert.equal(await photo.count(), 0);
+    assert.equal(await page.getByRole('button', { name: /Filter zurücksetzen$/ }).count(), 1);
     const pane = page.locator('[data-workspace-page="people"] > .page-content');
     const fits = () => pane.evaluate((element) => element.scrollWidth === element.clientWidth);
     assert.equal(await fits(), true, 'Photo search must fit a 320px workspace');

@@ -300,6 +300,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     ? rendered.pages : [];
   const page = pages[pageIndex];
   const previewCount = rendered?.pages.length ?? 0;
+  const canExportArchive = previewCount > 1 && previewCount <= MAX_ALBUM_ARCHIVE_PAGES;
   const previewIndex = Math.min(pageIndex, Math.max(0, previewCount - 1));
   const previewPage = rendered?.pages[previewIndex];
   const error = sourceResult?.error || dataError || (renderError?.key === renderKey ? renderError.text : "");
@@ -686,7 +687,9 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         {previewCount > MAX_ALBUM_ARCHIVE_PAGES && <p className="gps-album-dialog__feedback">Mehr als {MAX_ALBUM_ARCHIVE_PAGES} Seiten lassen sich einzeln als PNG speichern.</p>}
       </section>
       <div className="gps-album-dialog__editor">
-        <fieldset className="gps-album-dialog__options" aria-label="Seite gestalten" disabled={busy}>
+        <section className="gps-album-dialog__option-group" aria-labelledby="gps-album-page-group">
+        <h3 id="gps-album-page-group">Seite und Druckformat</h3>
+        <fieldset className="gps-album-dialog__options" disabled={busy}>
           {!fullBleed && <label className="gps-album-dialog__title-field">Titel<input value={title} placeholder="Ohne Titel" maxLength={72} onChange={(event) => {
             setTitle(event.target.value);
           }} /></label>}
@@ -720,17 +723,27 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
             </p>}
           </>}
         </fieldset>
-        <div className="gps-album-dialog__draft">
-          {onSaveDraft && <>
-            <p className="gps-album-dialog__feedback" role="status">{draftStatus}</p>
-            <button type="button" disabled={!canRender || busy || (!dirty && draftPersisted)} onClick={() => void saveDraft()}>
-              {savingDraft ? "Entwurf wird gespeichert …" : "Entwurf im Album speichern"}
-            </button>
-          </>}
-          <button type="button" disabled={!dirty || busy} onClick={() => setLeaveDesign("reset")}>Gestaltung zurücksetzen</button>
-          {resetKey === designKey && <p className="gps-album-dialog__feedback" role="status">Gestaltung zurückgesetzt.</p>}
+        <details className="gps-album-dialog__details">
+          <summary>Bildgröße und Auflösung</summary>
+          <fieldset disabled={busy}>
+            <label><span id="gps-album-dpi">Druckauflösung</span><select aria-labelledby="gps-album-dpi" value={dpi} onChange={(event) => {
+              setDpi(Number(event.target.value) as AlbumDpi);
+            }}>
+              {albumDensities.map((density) => <option key={density} value={density}
+                disabled={format !== "custom" && !albumOutputSize(format, density)}>{density} dpi</option>)}
+            </select></label>
+            {format === "square-300" && <p className="gps-album-dialog__feedback">Für 30 × 30 cm stehen bis zu 300 dpi zur Wahl.</p>}
+          </fieldset>
+        </details>
+        </section>
+        {onSaveDraft && <section className="gps-album-dialog__option-group" aria-labelledby="gps-album-draft-group">
+          <h3 id="gps-album-draft-group">Entwurf im Album</h3>
+          <p className="gps-album-dialog__feedback" role="status">{draftStatus}</p>
+          <button type="button" disabled={!canRender || busy || (!dirty && draftPersisted)} onClick={() => void saveDraft()}>
+            {savingDraft ? "Entwurf wird gespeichert …" : "Entwurf im Album speichern"}
+          </button>
           {draftError?.key === designKey && <p className="gps-album-dialog__feedback" role="alert">{draftError.text}</p>}
-        </div>
+        </section>}
         <section className="gps-album-dialog__option-group" aria-labelledby="gps-album-area-group">
           <h3 id="gps-album-area-group">Ausschnitt</h3>
           {canChangeArea && <fieldset className="gps-album-dialog__options gps-album-dialog__options--context" disabled={busy}>
@@ -744,6 +757,13 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         <details className="gps-album-dialog__details">
           <summary>Ausschnitt anpassen</summary>
           <fieldset disabled={busy} className="gps-album-dialog__framing">
+            <label><span id="gps-album-frame">Bildausschnitt</span><select aria-labelledby="gps-album-frame" value={contextPercent === 0 ? "close" : contextPercent === 52 ? "wide" : "custom"} onChange={(event) => {
+              setContextPercent(event.target.value === "wide" ? 52 : event.target.value === "custom" ? 25 : 0);
+            }}><option value="close">Eng einrahmen</option>
+              <option value="wide">Mehr Umgebung</option><option value="custom">Individuell</option></select></label>
+            <label className="gps-album-dialog__slider"><span>Umgebung</span><input type="range" min={0} max={100} value={contextPercent} onChange={(event) => {
+              setContextPercent(Number(event.target.value));
+            }} aria-label="Umgebung" aria-valuetext={`${contextPercent} Prozent`} /><span aria-hidden="true">{contextPercent} %</span></label>
             <p className="gps-album-dialog__feedback">Zoom und Pfeile ändern, welche {opening.journey ? "Stopps" : "Fotos"} im Bild sind.</p>
             <label className="gps-album-dialog__slider"><span>Zoom</span><input type="range" min={50} max={400} step={5} value={framing.zoom}
               aria-label="Zoom" aria-valuetext={`${framing.zoom} Prozent`}
@@ -760,37 +780,18 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         </details>
         </section>
         <section className="gps-album-dialog__option-group" aria-labelledby="gps-album-output-group">
-          <h3 id="gps-album-output-group">Gestaltung und Druck</h3>
+          <h3 id="gps-album-output-group">Gestaltung</h3>
           <fieldset className="gps-album-dialog__options gps-album-dialog__options--context" disabled={busy}>
             <label><span id="gps-album-palette">Farbwelt</span><select aria-labelledby="gps-album-palette" value={palette} onChange={(event) => {
               setPalette(event.target.value === "coast" ? "coast" : "sand");
             }}><option value="sand">Sand &amp; Salbei</option><option value="coast">Küste &amp; Schiefer</option></select></label>
           </fieldset>
         <details className="gps-album-dialog__details">
-          <summary tabIndex={0}>Bildgröße und Auflösung</summary>
-          <fieldset disabled={busy}>
-            <label><span id="gps-album-dpi">Druckauflösung</span><select aria-labelledby="gps-album-dpi" value={dpi} onChange={(event) => {
-              setDpi(Number(event.target.value) as AlbumDpi);
-            }}>
-              {albumDensities.map((density) => <option key={density} value={density}
-                disabled={format !== "custom" && !albumOutputSize(format, density)}>{density} dpi</option>)}
-            </select></label>
-            {format === "square-300" && <p className="gps-album-dialog__feedback">Für 30 × 30 cm stehen bis zu 300 dpi zur Wahl.</p>}
-          </fieldset>
-        </details>
-        <details className="gps-album-dialog__details">
           <summary tabIndex={0}>Darstellung</summary>
           <fieldset disabled={busy}>
             <label><span id="gps-album-style">Kartenstil</span><select aria-labelledby="gps-album-style" value={style} onChange={(event) => {
               setStyle(event.target.value as MapStyle);
             }}><option value="standard">Standard</option><option value="landscape">Landschaft</option><option value="satellite">Satellit</option></select></label>
-            <label><span id="gps-album-frame">Bildausschnitt</span><select aria-labelledby="gps-album-frame" value={contextPercent === 0 ? "close" : contextPercent === 52 ? "wide" : "custom"} onChange={(event) => {
-              setContextPercent(event.target.value === "wide" ? 52 : event.target.value === "custom" ? 25 : 0);
-            }}><option value="close">Eng einrahmen</option>
-              <option value="wide">Mehr Umgebung</option><option value="custom">Individuell</option></select></label>
-            <label className="gps-album-dialog__slider"><span>Umgebung</span><input type="range" min={0} max={100} value={contextPercent} onChange={(event) => {
-              setContextPercent(Number(event.target.value));
-            }} aria-label="Umgebung" aria-valuetext={`${contextPercent} Prozent`} /><span aria-hidden="true">{contextPercent} %</span></label>
             {!showStopsList && <label>Markierungen<select value={markerStyle} onChange={(event) => {
               setMarkerStyle(event.target.value as AlbumMarkerStyle);
             }}><option value="standard">{opening.journey ? "Stopps und Anzahl bei Wiederbesuchen" : "Fotoanzahl"}</option>
@@ -971,18 +972,23 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
           </fieldset>
         </details>}
         </section>}
+        <div className="gps-album-dialog__reset">
+          <button type="button" disabled={!dirty || busy} onClick={() => setLeaveDesign("reset")}>Gestaltung zurücksetzen</button>
+          {resetKey === designKey && <p className="gps-album-dialog__feedback" role="status">Gestaltung zurückgesetzt.</p>}
+        </div>
       </div>
       </div>
       <footer className="gps-album-dialog__footer">
-        <div className="gps-album-dialog__jump">
+        <div className="gps-album-dialog__jump" role="group" aria-label="Zwischen Vorschau und Gestaltung wechseln">
           <button type="button" onClick={focusPreview}>Zur Vorschau</button>
           <button type="button" disabled={busy} onClick={() => layoutSelect.current?.focus()}>Zur Gestaltung</button>
         </div>
-        <div className="gps-album-dialog__exports" role="group" aria-label="Fotobuchbild exportieren">
-          <button type="button" className={previewCount < 2 ? "gps-album-dialog__save" : undefined} disabled={!page || busy} onClick={() => void save()}>
+        <div className="gps-album-dialog__exports" role="group" aria-labelledby="gps-album-export-label">
+          <span id="gps-album-export-label">Datei exportieren</span>
+          <button type="button" className={canExportArchive ? undefined : "gps-album-dialog__export-primary"} disabled={!page || busy} onClick={() => void save()}>
             {saving === "page" ? "PNG wird erstellt …" : previewCount > 1 ? "Diese Seite als PNG speichern" : "PNG speichern"}
           </button>
-          {previewCount > 1 && previewCount <= MAX_ALBUM_ARCHIVE_PAGES && <button type="button" className="gps-album-dialog__save"
+          {canExportArchive && <button type="button" className="gps-album-dialog__export-primary"
             disabled={!page || busy} onClick={() => void saveArchive()}>{saving === "archive" ? "ZIP wird erstellt …" : "Alle Seiten als ZIP speichern"}</button>}
         </div>
         {exportError?.key === designKey && <p className="gps-album-dialog__feedback" role="alert">{exportError.text}</p>}

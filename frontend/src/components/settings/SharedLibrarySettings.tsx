@@ -1,4 +1,4 @@
-import React, { useId, useRef, useState } from "react";
+import React, { useId, useRef, useState, type RefObject } from "react";
 import type { SharedLibraryController } from "../../hooks/useSharedLibrary";
 import { navigationHash } from "../../utils/navigation";
 import { pathBasename } from "../../utils/pathDisplay";
@@ -11,6 +11,7 @@ import {
   type SharedLibraryUpdate,
   type SharedLibraryState,
 } from "../../utils/api";
+import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import "./shared-library.css";
 
 const STATUS_LABEL: Record<SharedLibraryState["status"], string> = {
@@ -42,7 +43,7 @@ const EMPTY_CONFIG: SharedLibraryConfig = {
   share_embeddings: false,
 };
 
-function SharedFolderEditor({ folder, resource, controller, browsing, setBrowsing, onSaved, onCancel }: {
+function SharedFolderEditor({ folder, resource, controller, browsing, setBrowsing, onSaved, onCancel, heading }: {
   folder?: SharedLibraryFolder;
   resource: SharedLibraryState;
   controller: SharedLibraryController;
@@ -50,6 +51,7 @@ function SharedFolderEditor({ folder, resource, controller, browsing, setBrowsin
   setBrowsing: (value: boolean) => void;
   onSaved: (notice: string) => void;
   onCancel?: () => void;
+  heading: RefObject<HTMLHeadingElement>;
 }) {
   const { readError, working, mutate } = controller;
   const scope = useId();
@@ -64,6 +66,7 @@ function SharedFolderEditor({ folder, resource, controller, browsing, setBrowsin
   const [draft, setDraft] = useState<SharedLibraryConfig | null>(null);
   const draftRef = useRef<SharedLibraryConfig | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<{ type: "unlink"; path: string } | { type: "disable" } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [browsingField, setBrowsingField] = useState<"source_path" | "sync_path" | null>(null);
   const browseInFlight = useRef(false);
@@ -117,18 +120,24 @@ function SharedFolderEditor({ folder, resource, controller, browsing, setBrowsin
   const save = async (config: SharedLibraryUpdate, success: string, options: {
     keepDraft?: boolean;
     focusSection?: boolean;
+    surfaceDialogError?: boolean;
   } = {}) => {
-    if (browseInFlight.current) return;
+    if (browseInFlight.current) {
+      if (options.surfaceDialogError) throw new Error("Schließe zuerst die Ordnerauswahl.");
+      return;
+    }
     setNotice(null);
     setActionError(null);
     try {
       const next = await mutate(() => updateSharedLibrary(config));
+      if (!next && options.surfaceDialogError) throw new Error("Eine andere Änderung wird gespeichert. Versuche es erneut.");
       if (next) {
         if (!options.keepDraft) setConfigDraft(null);
         if (!configured || options.focusSection) onSaved(success);
         else setNotice(success);
       }
     } catch (error) {
+      if (options.surfaceDialogError) throw error;
       setActionError(error instanceof Error ? error.message : "Die Änderung konnte nicht gespeichert werden.");
     }
   };
@@ -166,10 +175,8 @@ function SharedFolderEditor({ folder, resource, controller, browsing, setBrowsin
         <ul className="shared-library__alias-list">
           {folder.linked_paths.map((path) => <li key={path}>
             <span>{path}</span>
-            {folderId && <button type="button" className="secondary-button" disabled={disabled} onClick={() => {
-              if (!window.confirm(`Die Verknüpfung mit ${path} lösen?`)) return;
-              void save({ folder_id: folderId, remove_linked_path: path }, "Die Ordnerverknüpfung wurde gelöst.", { keepDraft: true, focusSection: true });
-            }}>Verknüpfung lösen<span className="shared-library__sr-only"> mit {path}</span></button>}
+            {folderId && <button type="button" className="secondary-button" disabled={disabled} onClick={() =>
+              setConfirmation({ type: "unlink", path })}>Verknüpfung lösen<span className="shared-library__sr-only"> mit {path}</span></button>}
           </li>)}
         </ul>
       </div>}
@@ -256,21 +263,32 @@ function SharedFolderEditor({ folder, resource, controller, browsing, setBrowsin
           </label>}
           <div className="settings-actions">
             <button type="submit" className="neon-card" disabled={disabled || !canSave}>Einrichtung speichern</button>
-            {configured && <button type="button" className="secondary-button" disabled={disabled} onClick={() => {
-              if (!window.confirm(`Den Abgleich für ${folder?.source_path} auf diesem Gerät ausschalten?`)) return;
-              void save({
-                folder_id: folderId,
-                source_path: null,
-                sync_path: null,
-                paused: false,
-                share_embeddings: false,
-                write_enabled: writeAvailable ? false : undefined,
-              }, "Der Abgleich für diesen Ordner wurde auf diesem Gerät ausgeschaltet.", { focusSection: true });
-            }}>Abgleich ausschalten</button>}
+            {configured && <button type="button" className="secondary-button" disabled={disabled} onClick={() =>
+              setConfirmation({ type: "disable" })}>Abgleich ausschalten</button>}
             {onCancel && <button type="button" className="secondary-button" disabled={disabled} onClick={onCancel}>Abbrechen</button>}
           </div>
         </form>
       </details>
+      {confirmation?.type === "unlink" && <ConfirmActionDialog title="Ordnerverknüpfung lösen?"
+        confirmLabel="Verknüpfung lösen" returnFocusRef={heading} onClose={() => setConfirmation(null)}
+        onConfirm={() => save({ folder_id: folderId, remove_linked_path: confirmation.path },
+          "Die Ordnerverknüpfung wurde gelöst.", { keepDraft: true, focusSection: true, surfaceDialogError: true })}
+        errorMessage="Die Ordnerverknüpfung konnte nicht gelöst werden.">
+        <p>Die Verknüpfung mit „{confirmation.path}“ wird auf diesem Gerät gelöst.</p>
+      </ConfirmActionDialog>}
+      {confirmation?.type === "disable" && <ConfirmActionDialog title="Abgleich ausschalten?"
+        confirmLabel="Abgleich ausschalten" returnFocusRef={heading} onClose={() => setConfirmation(null)}
+        onConfirm={() => save({
+          folder_id: folderId,
+          source_path: null,
+          sync_path: null,
+          paused: false,
+          share_embeddings: false,
+          write_enabled: writeAvailable ? false : undefined,
+        }, "Der Abgleich für diesen Ordner wurde auf diesem Gerät ausgeschaltet.", { focusSection: true, surfaceDialogError: true })}
+        errorMessage="Der Abgleich konnte nicht ausgeschaltet werden.">
+        <p>Der Abgleich für „{folder?.source_path}“ wird auf diesem Gerät ausgeschaltet. Deine Originaldateien bleiben am Speicherort.</p>
+      </ConfirmActionDialog>}
       {notice && <p className="settings-feedback" role="status">{notice}</p>}
       {actionError && <p className="settings-feedback settings-feedback--error" role="alert">{actionError}</p>}
     </div>
@@ -310,9 +328,9 @@ export default function SharedLibrarySettings({ controller }: { controller: Shar
         {!folders.length && resource.error && <p className="settings-feedback settings-feedback--error" role="alert">{resource.error}</p>}
         <div className="shared-library__folders">
           {folders.map((folder) => <SharedFolderEditor key={folder.folder_id ?? "legacy"} folder={folder} resource={resource}
-            controller={controller} browsing={browsing} setBrowsing={setBrowsing} onSaved={finish} />)}
+            controller={controller} browsing={browsing} setBrowsing={setBrowsing} heading={heading} onSaved={finish} />)}
           {(adding || !folders.length) && <SharedFolderEditor key="new" resource={resource} controller={controller}
-            browsing={browsing} setBrowsing={setBrowsing} onSaved={(message) => {
+            browsing={browsing} setBrowsing={setBrowsing} heading={heading} onSaved={(message) => {
               setAdding(false);
               finish(message);
             }} onCancel={adding ? () => {

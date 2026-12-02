@@ -1260,9 +1260,19 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
         </div>
         <div className="gps-page__map-settings">
           <details className="gps-map-discovery">
-            <summary>Kartendarstellung{onlineDetails && <small> · Online-Details aktiv</small>}</summary>
+            <summary>Karte positionieren</summary>
             <div className="gps-map-discovery__content gps-map-options">
               {compactLayout && viewportControl}
+              <label>Land auf Karte finden<select aria-label="Land auf Karte finden" value="" onChange={(event) => {
+                const country = countries.find((item) => item.code === event.target.value);
+                if (country) setView(normalizedView(country.focus));
+              }}><option value="">Land auswählen</option>{countries.map((country) =>
+                <option key={country.code} value={country.code}>{country.name}</option>)}</select></label>
+            </div>
+          </details>
+          <details className="gps-map-discovery">
+            <summary>Kartendarstellung{onlineDetails && <small> · Online-Details aktiv</small>}</summary>
+            <div className="gps-map-discovery__content gps-map-options">
               <label>Kartenstil<select aria-label="Kartenstil" value={mapStyle} onChange={(event) => {
                 const style = event.target.value === "landscape" || event.target.value === "satellite" ? event.target.value : "standard";
                 setPreference("map_style", style);
@@ -1270,11 +1280,6 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
               <label><input type="checkbox" checked={showNames} onChange={(event) => {
                 setPreference("map_country_names", event.target.checked);
               }} />Ländernamen anzeigen</label>
-              <label>Land auf Karte finden<select aria-label="Land auf Karte finden" value="" onChange={(event) => {
-                const country = countries.find((item) => item.code === event.target.value);
-                if (country) setView(normalizedView(country.focus));
-              }}><option value="">Land auswählen</option>{countries.map((country) =>
-                <option key={country.code} value={country.code}>{country.name}</option>)}</select></label>
               <div className="gps-page__online-details">
                 <label><input type="checkbox" checked={onlineDetails} aria-describedby="gps-online-details-note"
                   onChange={(event) => setOnlineDetails(event.target.checked)} />Kartendetails online</label>
@@ -1323,7 +1328,10 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
             if (compactLayout) switchCompactPane("map", true);
           }}>Stopp auf Karte zeigen</button>
         </div>}
-        {images.length > 0 && <div className="gps-results-actions">
+        {images.length > 0 && <div className="gps-results-actions" role="group" aria-label="Aktionen für Fototreffer">
+          <button type="button" className="primary-button" onClick={(event) => openGallery(event.currentTarget, null)}>Galerie öffnen</button>
+          {onOpenImages && <button type="button" onClick={() => openInImages(selection)}>In Bilder öffnen</button>}
+          <button type="button" onClick={(event) => openAlbumPicker(event.currentTarget, selection, imageTotal)}>Zum Album hinzufügen</button>
           {!isJourney && region && <button type="button" onClick={() => {
             const frame = viewForBounds(region);
             setView(normalizedView({ ...frame, zoom: Math.min(frame.zoom, 12000) }));
@@ -1331,9 +1339,6 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
           }}>Fotoorte auf Karte zeigen</button>}
           {stopDay && (queryFrom !== stopDay || queryTo !== stopDay) &&
             <button type="button" onClick={() => showStopDay(stopDay)}>{shortDate.format(new Date(stopDay))} zeigen</button>}
-          <button type="button" onClick={(event) => openGallery(event.currentTarget, null)}>Galerie öffnen</button>
-          {onOpenImages && <button type="button" onClick={() => openInImages(selection)}>In Bilder öffnen</button>}
-          <button type="button" onClick={(event) => openAlbumPicker(event.currentTarget, selection, imageTotal)}>Zum Album hinzufügen</button>
         </div>}
         {imageResult?.error && <div className="gps-page__error" role="alert">{imageResult.error} <button type="button" onClick={() => { setImageRefresh((value) => value + 1); }}>Erneut versuchen</button></div>}
         {imageResult?.data && !imageResult.error && imageTotal === 0 && <div className="gps-page__empty">

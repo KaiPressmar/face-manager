@@ -875,6 +875,7 @@ async function mapSelectionAndJourneyFlow(browser, errors) {
     await book.getByLabel('Kartenbereich', { exact: true }).selectOption('viewport');
     assert.deepEqual((await visibleBounds).postDataJSON().selection.bounds, exportRequest.postDataJSON().selection.bounds,
       'Choosing the current viewport should still restrict exported photos to the fixed selection');
+    await book.getByText('Ausschnitt anpassen', { exact: true }).click();
     await book.getByLabel('Bildausschnitt', { exact: true }).selectOption('wide');
     await book.getByLabel('Markerfarbe', { exact: true }).selectOption('ocean');
     await bookPreview.waitFor();

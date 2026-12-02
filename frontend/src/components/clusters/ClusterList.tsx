@@ -259,18 +259,9 @@ const ClusterList: React.FC<ClusterListProps> = ({
       <button
         key={cluster.cluster_id}
         type="button"
-        className={`neon-card cluster-person-browser__cluster-card${portrait ? " cluster-list-row--with-portrait" : ""}${isSelected ? " neon-card--active" : ""}`}
+        className={`cluster-person-browser__cluster-card${portrait ? " cluster-list-row--with-portrait" : ""}`}
         ref={(node) => {
           clusterRefs.current[cluster.cluster_id] = node;
-        }}
-        style={{
-          width: "100%",
-          cursor: "pointer",
-          padding: "10px",
-          minHeight: "52px",
-          position: "relative",
-          overflow: "visible",
-          textAlign: "left",
         }}
         aria-pressed={isSelected}
         onClick={() => onSelect(cluster.cluster_id)}
@@ -287,12 +278,12 @@ const ClusterList: React.FC<ClusterListProps> = ({
           />
         )}
         <span className="cluster-list-row__text">
-          <span style={{ display: "block", fontSize: 14, fontWeight: 700, color: isSelected ? "var(--text-strong)" : "var(--text)" }}>
+          <strong>
             {displayLabel}
-          </span>
-          <span style={{ display: "block", color: "var(--muted)", fontSize: 13, marginTop: 2 }}>
+          </strong>
+          <small>
             {countWithLabel(cluster.face_count, "Gesicht", "Gesichter")}{Boolean(newFaceCounts?.[cluster.cluster_id]) && ` · ${newFaceCounts?.[cluster.cluster_id]} neu`}
-          </span>
+          </small>
         </span>
       </button>
     );

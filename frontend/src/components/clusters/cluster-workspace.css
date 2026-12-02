@@ -457,3 +457,30 @@
   font-size: .75rem;
   font-weight: 700;
 }
+
+.review-page .cluster-detail-topbar {
+  border: 0;
+  border-block-end: 1px solid var(--theme-border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.review-page .cluster-detail-topbar--highlighted {
+  border-block-end-color: var(--theme-action);
+}
+
+
+.review-page .cluster-group-card {
+  border: 0;
+  border-block-start: 1px solid var(--theme-border);
+  border-inline-start: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.review-page .cluster-group-card--active {
+  border-inline-start-color: var(--theme-action);
+  background: var(--theme-panel);
+}

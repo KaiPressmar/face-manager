@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import Masonry from "react-masonry-css";
 import FaceOverlay, { type NavigateToFaceGroup } from "./FaceOverlay";
 import { assignLabelLanes } from "../../utils/faceLabels";
@@ -41,10 +41,9 @@ interface ImageGridProps {
   onOpenPhotoMap?: (id: number) => void;
   visualSearchScope?: VisualSearchScope;
   onGalleryOpenChange: (open: boolean) => void;
+  galleryReturnFocusRef: RefObject<HTMLElement>;
   onLoadMore: () => void;
   onImageGeometryNeeded: (image: FaceImage) => void;
-  hasActiveFilters: boolean;
-  onResetFilters: () => void;
   onImageDeleted: (imageId: number) => void;
   onManualFaceSaved: (detail: FaceImage, faceId: number) => void;
   photoSelection?: { ids: ReadonlySet<number>; onToggle: (id: number) => void };
@@ -268,10 +267,9 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   onOpenPhotoMap,
   visualSearchScope,
   onGalleryOpenChange,
+  galleryReturnFocusRef,
   onLoadMore,
   onImageGeometryNeeded,
-  hasActiveFilters,
-  onResetFilters,
   onImageDeleted,
   onManualFaceSaved,
   photoSelection,
@@ -422,29 +420,13 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     if (active && image && needsImageGeometry(image)) onImageGeometryNeeded(image);
   }, [active, galleryIndex, images, onImageGeometryNeeded]);
 
-  const removeImage = async (image: FaceImage) => {
-    const filename = image.filename || pathBasename(image.image_path) || "Bild";
-    const confirmed = window.confirm(
-      `„${filename}“ aus Face Manager entfernen?\n\nDadurch werden auch seine Personenzuordnungen entfernt. Deine Originaldateien findest du weiterhin an ihren Speicherorten.`,
-    );
-    if (!confirmed) return false;
-
-    try {
-      await deleteImage(image.id);
-      const currentImages = currentImagesRef.current;
-      const deletedIndex = currentImages.findIndex((item) => item.id === image.id);
-      const adjacent = deletedIndex < 0 ? null : currentImages[deletedIndex + 1] ?? currentImages[deletedIndex - 1];
-      setGalleryImageId((current) => current === image.id ? adjacent?.id ?? null : current);
-      onImageDeleted(image.id);
-      return true;
-    } catch (error) {
-      window.alert(
-        error instanceof Error
-          ? error.message
-          : "Das Bild konnte nicht entfernt werden.",
-      );
-      return false;
-    }
+  const removeImage = async (imageId: number) => {
+    await deleteImage(imageId);
+    const currentImages = currentImagesRef.current;
+    const deletedIndex = currentImages.findIndex((item) => item.id === imageId);
+    const adjacent = deletedIndex < 0 ? null : currentImages[deletedIndex + 1] ?? currentImages[deletedIndex - 1];
+    setGalleryImageId((current) => current === imageId ? adjacent?.id ?? null : current);
+    onImageDeleted(imageId);
   };
 
   const showFileActionMessage = useCallback((message: string) => {
@@ -519,11 +501,6 @@ const ImageGrid: React.FC<ImageGridProps> = ({
         <span className="folder-icon" aria-hidden="true" />
         <h3>Keine Bilder in dieser Auswahl</h3>
         <p>Ändere die aktiven Filter, um andere Bilder zu sehen.</p>
-        {hasActiveFilters && (
-          <button className="neon-card" type="button" onClick={onResetFilters}>
-            Alle Filter zurücksetzen
-          </button>
-        )}
       </div>
     );
   }
@@ -603,7 +580,8 @@ const ImageGrid: React.FC<ImageGridProps> = ({
           visualSearchScope={visualSearchScope}
           onChange={(index) => setGalleryImageId(images[index]?.id ?? null)}
           onClose={closeGallery}
-          onDelete={(image) => removeImage(image as FaceImage)}
+          returnFocusRef={galleryReturnFocusRef}
+          onDelete={(image) => removeImage(image.id)}
           onManualFaceSaved={onManualFaceSaved}
         />
       )}

@@ -141,7 +141,8 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
       const editor = element.querySelector('.gps-album-dialog__editor').getBoundingClientRect();
       return preview.top < editor.top && preview.bottom <= element.getBoundingClientRect().bottom && element.clientWidth === element.scrollWidth;
     }), 'The print preview does not fit in the initial narrow dialog');
-    const exportPng = book.getByRole('button', { name: 'PNG speichern', exact: true });
+    const exportPng = book.getByRole('group', { name: 'Datei exportieren' })
+      .getByRole('button', { name: 'PNG speichern', exact: true });
     await book.getByRole('button', { name: 'Zur Gestaltung', exact: true }).click();
     await book.getByLabel('Layout', { exact: true }).and(page.locator(':focus')).waitFor();
     assert.ok(await exportPng.evaluate((button) => {
@@ -359,9 +360,11 @@ async function verifyDraftSaveAndClose(page, webBase, apiBase, albumRoute, album
   });
   const title = 'Gespeichertes Reisebuch';
   await book.getByLabel('Titel', { exact: true }).fill(title);
-  await book.getByRole('button', { name: 'PNG speichern', exact: true }).click();
+  const draft = book.getByRole('region', { name: 'Entwurf im Album' });
+  await draft.getByRole('button', { name: 'Entwurf im Album speichern', exact: true }).waitFor();
+  await book.getByRole('group', { name: 'Datei exportieren' }).getByRole('button', { name: 'PNG speichern', exact: true }).click();
   await book.getByText('PNG gespeichert.', { exact: true }).waitFor();
-  await book.getByText('Änderungen am Entwurf sind noch nicht gespeichert.', { exact: true }).waitFor();
+  await draft.getByText('Änderungen am Entwurf sind noch nicht gespeichert.', { exact: true }).waitFor();
   await book.getByRole('button', { name: 'Schließen', exact: true }).click();
   const unsaved = page.getByRole('dialog', { name: 'Ungespeicherte Änderungen am Fotobuch' });
   const save = unsaved.getByRole('button', { name: 'Entwurf speichern und schließen' });
@@ -426,6 +429,16 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     const frame = await map.boundingBox();
     assert.ok(frame && frame.y < 650 && frame.width <= 320, 'The map does not fit in the initial compact workspace');
     await screenshot(page, 'fotokarte-schmal');
+    const positioning = page.locator('details').filter({ hasText: 'Karte positionieren' });
+    const mapViewport = positioning.getByLabel('Kartenausschnitt', { exact: true });
+    const country = positioning.getByLabel('Land auf Karte finden', { exact: true });
+    await mapViewport.waitFor({ state: 'hidden' });
+    await positioning.locator('summary').press('Enter');
+    await country.waitFor();
+    await mapViewport.selectOption('Europa');
+    assert.equal(await map.locator('.gps-map__selection').count(), 0, 'Positioning should not activate an area filter');
+    await mapViewport.selectOption('Welt');
+    await positioning.locator('summary').press('Enter');
 
     const mapControls = page.getByRole('group', { name: 'Kartensteuerung' });
     const resetMap = mapControls.getByRole('button', { name: 'Weltkarte anzeigen' });

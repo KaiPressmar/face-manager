@@ -1038,7 +1038,6 @@ img {
   border-radius: 2px 2px 0 0;
 }
 
-.active-folder-filters,
 .selected-folder-strip {
   display: flex;
   align-items: center;
@@ -1046,51 +1045,28 @@ img {
   flex-wrap: wrap;
 }
 
-.active-folder-filters {
-  margin: -4px 0 18px;
-  padding: 10px 12px;
-  border: 1px solid rgba(0, 229, 255, 0.12);
-  border-radius: 8px;
-  background: rgba(0, 229, 255, 0.035);
-}
-
-.active-folder-filters > span {
-  color: var(--text-faint);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.active-folder-filters button,
 .selected-folder-strip button {
-  max-width: 260px;
+  max-width: min(100%, 260px);
+  min-height: 36px;
   padding: 6px 9px;
-  border: 1px solid var(--border-solid);
-  border-radius: 999px;
-  background: var(--surface-1);
-  color: var(--text);
+  border: 1px solid var(--theme-action);
+  border-radius: var(--radius-md);
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
   display: flex;
   align-items: center;
   gap: 8px;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
-.active-folder-filters button:hover,
 .selected-folder-strip button:hover {
-  border-color: var(--neon-cyan);
+  background: var(--theme-group);
+  color: var(--theme-text);
 }
 
-.active-folder-filters button b,
-.selected-folder-strip button b {
-  color: var(--neon-cyan);
-}
-
-.active-folder-filters .clear-folder-filters {
-  margin-left: auto;
-  border-color: transparent;
-  background: transparent;
-  color: var(--text-muted);
+@media (pointer: coarse) {
+  .selected-folder-strip button { min-height: 44px; }
 }
 
 .modal-backdrop {
@@ -1966,10 +1942,9 @@ img {
 }
 
 .primary-button {
-  border-color: var(--neon-cyan);
-  background: var(--neon-cyan);
-  color: var(--on-accent);
-  box-shadow: var(--shadow-card);
+  border-color: var(--theme-action);
+  background: var(--theme-action);
+  color: var(--theme-on-action);
 }
 
 .primary-button:hover:not(:disabled) {

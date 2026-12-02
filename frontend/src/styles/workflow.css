@@ -140,6 +140,39 @@
 .filter-bar__panel { display: grid; gap: 9px; min-width: 0; }
 .filter-bar__panel > .filter-bar__tools { justify-content: flex-start; }
 
+.library-active-filters {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.library-active-filters > button {
+  min-height: 32px;
+  max-width: 100%;
+  padding: 4px 9px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--accent-border);
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: .8125rem;
+}
+
+.library-active-filters > .library-active-filters__action {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.library-active-filters > button:hover { border-color: var(--accent); }
+
+@media (pointer: coarse) {
+  .library-active-filters > button { min-height: 44px; }
+}
+
 @media (max-width: 1040px) {
   .filter-bar .filter-bar__controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
   .filter-bar .filter-bar__toggle { display: inline-flex; }

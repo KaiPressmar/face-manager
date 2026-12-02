@@ -166,8 +166,12 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     await page.setViewportSize({ width: 375, height: 650 });
     await hasVisibleCard();
     await scroll(0);
+    // The first card must mount at the top even when browser fonts place it
+    // below the initial viewport behind the compact filter controls.
+    const firstCompactCard = page.locator('.image-window__card [data-image-id="1001"]');
+    await firstCompactCard.waitFor({ state: 'attached' });
+    await firstCompactCard.scrollIntoViewIfNeeded();
     await hasVisibleCard();
-    await page.locator('.image-window__card [data-image-id="1001"]').waitFor();
     const filters = page.getByRole('button', { name: 'Filter und Sortierung', exact: true });
     await filters.click();
     await page.getByText('Zeitraum', { exact: true }).click();

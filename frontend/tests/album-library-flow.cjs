@@ -43,6 +43,19 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await picker.getByRole('combobox', { name: 'Zielalbum' }).selectOption('');
     await create('Nur ein Foto');
     await gallery.getByRole('status').filter({ hasText: 'Im Album „Nur ein Foto“ gespeichert' }).waitFor();
+    await gallery.getByRole('button', { name: 'Bilddetails' }).click();
+    const removeOriginal = gallery.getByRole('button', { name: 'Aus Bibliothek entfernen', exact: true });
+    const libraryRemoval = page.getByRole('dialog', { name: 'Foto aus der Bibliothek entfernen?' });
+    await page.route(/\/api\/images\/\d+$/, (route) => route.request().method() === 'DELETE'
+      ? route.fulfill({ status: 409, json: { detail: 'Foto kann gerade nicht entfernt werden.' } })
+      : route.continue(), { times: 1 });
+    await removeOriginal.click();
+    await libraryRemoval.getByRole('button', { name: 'Abbrechen' }).and(page.locator(':focus')).waitFor();
+    await libraryRemoval.getByRole('button', { name: 'Foto entfernen', exact: true }).click();
+    await libraryRemoval.getByRole('alert').filter({ hasText: 'Foto kann gerade nicht entfernt werden.' }).waitFor();
+    await page.keyboard.press('Escape');
+    await libraryRemoval.waitFor({ state: 'hidden' });
+    await removeOriginal.and(page.locator(':focus')).waitFor();
     await gallery.getByRole('button', { name: 'Galerie schließen' }).click();
 
     await selectButton.click();
@@ -51,8 +64,22 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await page.getByRole('status').filter({ hasText: 'Titelbild gespeichert.' }).waitFor();
     await selectButton.click();
     await selectCard(0);
-    page.once('dialog', (dialog) => dialog.accept());
-    await page.getByRole('button', { name: 'Aus Album entfernen', exact: true }).click();
+    const removePhotos = page.getByRole('button', { name: 'Aus Album entfernen', exact: true });
+    const removalDialog = page.getByRole('dialog', { name: 'Fotos aus dem Album entfernen?' });
+    await removePhotos.click();
+    await removalDialog.getByRole('button', { name: 'Abbrechen' }).and(page.locator(':focus')).waitFor();
+    assert.match(await removalDialog.innerText(), /1 Foto aus „Sommerwege“/);
+    await page.keyboard.press('Escape');
+    await removalDialog.waitFor({ state: 'hidden' });
+    await removePhotos.and(page.locator(':focus')).waitFor();
+    await page.getByRole('button', { name: 'Auswahl beenden', exact: true }).click();
+    await selectButton.and(page.locator(':focus')).waitFor();
+    await selectButton.click();
+    await selectCard(0);
+    await removePhotos.click();
+    await removalDialog.getByRole('button', { name: 'Fotos entfernen', exact: true }).click();
+    await removalDialog.waitFor({ state: 'hidden' });
+    await albumButton.and(page.locator(':focus')).waitFor();
     await filters.getByText('1', { exact: true }).waitFor();
 
     await page.setViewportSize({ width: 320, height: 315 });
