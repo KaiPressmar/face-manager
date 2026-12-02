@@ -7,11 +7,13 @@ import json
 import logging
 import os
 import sqlite3
+import struct
 import tempfile
 import threading
 import time
 from collections.abc import Callable, Collection, Iterator
 from contextlib import closing, contextmanager
+from math import log
 from pathlib import Path
 from typing import Protocol
 
@@ -32,6 +34,23 @@ _SCAN_INTERVAL_SECONDS = 60
 _IDLE_RETRY_SECONDS = 2
 _RETRY_SECONDS = 900
 _INDEX_DTYPE = np.dtype("<f2")
+_FINGERPRINT_EDGE = 12
+_GRADIENT_EDGE = 9
+_GRADIENT_BYTES = 18
+_FINGERPRINT_ASPECT = struct.Struct("<h")
+_FINGERPRINT_DTYPE = np.dtype([
+    ("aspect", "<i2"), ("gradient", "u1", _GRADIENT_BYTES), ("pixels", "u1", _FINGERPRINT_EDGE ** 2 * 3),
+])
+_BIT_COUNTS = np.array([value.bit_count() for value in range(256)], dtype=np.uint8)
+_MAX_ASPECT_DELTA = 50  # Difference in log aspect ratio scaled by 1000, about 5%.
+_MAX_GRADIENT_DISTANCE = 20
+_MAX_VARIANT_RMSE = 8.0  # RGB levels on a scale of 0–255 after area resampling.
+_MAX_LOCAL_VARIANT_DELTA = 35  # A changed subject can hide in the whole-frame average.
+_MIN_VARIANT_CONTRAST = 12.0
+_FINGERPRINT_JOIN = """
+    LEFT JOIN visual.photo_fingerprint signature
+        ON signature.image_id = image.id AND signature.content_hash = image.content_hash
+"""
 _CURRENT_PHOTO = """
     image.processed_at IS NOT NULL
     AND image.content_hash IS NOT NULL AND image.content_hash != ''
@@ -54,7 +73,8 @@ class VisualSearchError(Exception):
         self.detail = detail
 
 
-def _normalized_vector(encoder: VisualEncoder, image: Image.Image) -> np.ndarray:
+@contextmanager
+def _analysis_pixels(image: Image.Image) -> Iterator[Image.Image]:
     if min(image.size) <= 0 or image.width * image.height > MAX_IMAGE_PIXELS:
         raise VisualSearchError(422, "Das Bild hat eine zu hohe Auflösung für die visuelle Suche.")
     if getattr(image, "n_frames", 1) != 1:
@@ -65,13 +85,55 @@ def _normalized_vector(encoder: VisualEncoder, image: Image.Image) -> np.ndarray
     with ImageOps.exif_transpose(image) as oriented:
         oriented.thumbnail((_IMAGE_EDGE, _IMAGE_EDGE), Image.Resampling.BICUBIC)
         with oriented.convert("RGB") as pixels:
-            vector = np.asarray(encoder.encode(pixels), dtype=np.float32).reshape(-1)
+            yield pixels
+
+
+def _normalized_vector(encoder: VisualEncoder, pixels: Image.Image) -> np.ndarray:
+    vector = np.asarray(encoder.encode(pixels), dtype=np.float32).reshape(-1)
     if not vector.size or vector.size > _MAX_VECTOR_SIZE:
         raise RuntimeError("Visual encoder returned an unsupported vector dimension")
     norm = np.linalg.norm(vector)
     if not np.isfinite(norm) or norm <= 0:
         raise RuntimeError("Visual encoder returned an invalid embedding")
     return vector / norm
+
+
+def _photo_fingerprint(pixels: Image.Image) -> bytes:
+    """Keep enough full-frame structure to recover strongly compressed copies."""
+    if min(pixels.size) < _FINGERPRINT_EDGE:
+        return b""
+    with pixels.resize((_FINGERPRINT_EDGE,) * 2, Image.Resampling.BOX) as reduced:
+        with reduced.convert("L") as luminance:
+            if np.asarray(luminance).std() < _MIN_VARIANT_CONTRAST:
+                # Large flat fields can agree in color without depicting a photo variant.
+                return b""
+        with pixels.convert("L") as grayscale, grayscale.resize((_GRADIENT_EDGE,) * 2, Image.Resampling.BOX) as edges:
+            grid = np.asarray(edges)
+            horizontal = grid[:, 1:] > grid[:, :-1]
+            vertical = grid[1:] > grid[:-1]
+            gradient = np.packbits(np.concatenate((horizontal.ravel(), vertical.ravel())))
+        aspect = round(1000 * log(pixels.width / pixels.height))
+        return _FINGERPRINT_ASPECT.pack(aspect) + gradient.tobytes() + reduced.tobytes()
+
+
+def _photo_variant_scores(fingerprints: list[bytes | None], query: bytes) -> np.ndarray:
+    scores = np.zeros(len(fingerprints), dtype=np.float32)
+    valid = [(position, data) for position, data in enumerate(fingerprints)
+             if isinstance(data, bytes) and len(data) == _FINGERPRINT_DTYPE.itemsize]
+    if not valid:
+        return scores
+    positions, raw = zip(*valid)
+    query_raster = np.frombuffer(query, dtype=_FINGERPRINT_DTYPE)[0]
+    rasters = np.frombuffer(b"".join(raw), dtype=_FINGERPRINT_DTYPE)
+    aspect_distance = np.abs(rasters["aspect"].astype(np.int32) - query_raster["aspect"])
+    gradients = _BIT_COUNTS[np.bitwise_xor(rasters["gradient"], query_raster["gradient"])].sum(axis=1)
+    candidates = (aspect_distance <= _MAX_ASPECT_DELTA) & (gradients <= _MAX_GRADIENT_DISTANCE)
+    delta = np.subtract(rasters["pixels"][candidates], query_raster["pixels"], dtype=np.float32)
+    mse = np.einsum("ij,ij->i", delta, delta) / query_raster["pixels"].size
+    similar_rasters = (mse <= _MAX_VARIANT_RMSE ** 2) & (np.abs(delta).max(axis=1) <= _MAX_LOCAL_VARIANT_DELTA)
+    spatial_distance = gradients[candidates][similar_rasters] + np.sqrt(mse[similar_rasters]) / (_MAX_VARIANT_RMSE + 1)
+    scores[np.asarray(positions)[candidates][similar_rasters]] = 1 - spatial_distance / (_GRADIENT_BYTES * 8 + 1)
+    return scores
 
 
 class VisualSearchService:
@@ -333,6 +395,20 @@ class VisualSearchService:
                     retry_after INTEGER
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS photo_fingerprint (
+                    image_id INTEGER PRIMARY KEY,
+                    content_hash TEXT NOT NULL,
+                    raster BLOB,
+                    retry_after INTEGER
+                )
+            """)
+
+    @staticmethod
+    def _has_fingerprints(conn: sqlite3.Connection) -> bool:
+        return conn.execute("""
+            SELECT 1 FROM visual.sqlite_master WHERE type = 'table' AND name = 'photo_fingerprint'
+        """).fetchone() is not None
 
     @contextmanager
     def _read_index(self, request: tuple[int, int]) -> Iterator[sqlite3.Connection]:
@@ -388,6 +464,12 @@ class VisualSearchService:
                     "DELETE FROM photo_vector WHERE image_id NOT IN (SELECT value FROM json_each(?))",
                     (json.dumps([image_id for image_id, _ in matching]),),
                 )
+                conn.execute("""
+                    DELETE FROM photo_fingerprint AS signature WHERE NOT EXISTS (
+                        SELECT 1 FROM photo_vector entry WHERE entry.image_id = signature.image_id
+                            AND entry.content_hash = signature.content_hash AND entry.vector IS NOT NULL
+                    )
+                """)
         return max_id
 
     def _pending(self, request: tuple[int, int], version: str, after_id: int, max_id: int):
@@ -401,8 +483,8 @@ class VisualSearchService:
                 ORDER BY image.id LIMIT ?
                 """, (version, after_id, max_id, int(time.time()), _BATCH_SIZE)).fetchall()
 
-    def _encode_registered(self, encoder: VisualEncoder, image_id: int, content_hash: str,
-                           request: tuple[int, int]) -> bytes | None:
+    def _registered_features(self, image_id: int, content_hash: str, request: tuple[int, int],
+                             encoder: VisualEncoder | None = None) -> tuple[bytes | None, bytes] | None:
         with self.library_read(*request) as conn:
             locations = conn.execute("""
                 SELECT location.path, COALESCE(location.content_hash, image.content_hash),
@@ -415,23 +497,38 @@ class VisualSearchService:
         for path, source_hash, *identity in locations:
             try:
                 source, was = open_registered_photo(path, source_hash, tuple(identity))
-                with source, Image.open(source) as image:
-                    vector = _normalized_vector(encoder, image)
+                with source, Image.open(source) as image, _analysis_pixels(image) as pixels:
+                    fingerprint = _photo_fingerprint(pixels)
+                    vector = (_normalized_vector(encoder, pixels).astype(_INDEX_DTYPE).tobytes()
+                              if encoder is not None else None)
                     if file_identity(os.fstat(source.fileno())) == file_identity(was):
-                        return vector.astype(_INDEX_DTYPE).tobytes()
+                        return vector, fingerprint
             except (OSError, ValueError, Image.DecompressionBombError, VisualSearchError):
                 logger.debug("Could not index a registered photograph", exc_info=True)
         return None
 
-    def _save_vector(self, image_id: int, content_hash: str, version: str, vector: bytes | None,
-                     was_unavailable: bool, request: tuple[int, int]) -> None:
+    def _photo_is_current(self, image_id: int, content_hash: str, request: tuple[int, int]) -> bool:
         with self.library_read(*request) as conn:
-            current = conn.execute(
-                f"SELECT content_hash FROM image WHERE id = ? AND {_CURRENT_PHOTO}",
-                (image_id,),
-            ).fetchone()
-        if current is None or current[0] != content_hash:
+            return conn.execute(
+                f"SELECT 1 FROM image WHERE id = ? AND image.content_hash = ? AND {_CURRENT_PHOTO}",
+                (image_id, content_hash),
+            ).fetchone() is not None
+
+    @staticmethod
+    def _write_fingerprint(conn: sqlite3.Connection, image_id: int, content_hash: str,
+                           raster: bytes | None) -> None:
+        conn.execute("""
+            INSERT INTO photo_fingerprint(image_id, content_hash, raster, retry_after)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(image_id) DO UPDATE SET content_hash=excluded.content_hash,
+                raster=excluded.raster, retry_after=excluded.retry_after
+            """, (image_id, content_hash, raster, None if raster is not None else int(time.time()) + _RETRY_SECONDS))
+
+    def _save_vector(self, image_id: int, content_hash: str, version: str, features: tuple[bytes | None, bytes] | None,
+                     was_unavailable: bool, request: tuple[int, int]) -> None:
+        if not self._photo_is_current(image_id, content_hash, request):
             return
+        vector, fingerprint = features if features is not None else (None, None)
         with self._lock:
             self._check_current(*request)
             with closing(self._connect_index()) as conn, conn:
@@ -443,9 +540,43 @@ class VisualSearchService:
                         retry_after=excluded.retry_after
                     """, (image_id, content_hash, version, vector, None if vector is not None
                           else int(time.time()) + _RETRY_SECONDS))
+                if features is not None:
+                    self._write_fingerprint(conn, image_id, content_hash, fingerprint)
                 self._check_current(*request)
             self._indexed += vector is not None
             self._unavailable += int(vector is None) - int(was_unavailable)
+
+    def _backfill_fingerprints(self, request: tuple[int, int], version: str, max_id: int) -> None:
+        """Extend older indexes in the background without rerunning the encoder."""
+        last_id = 0
+        while self._backfill_can_continue():
+            with self._read_index(request) as conn:
+                pending = conn.execute(f"""
+                    SELECT image.id, image.content_hash
+                    FROM visual.photo_vector entry JOIN image
+                        ON entry.image_id = image.id AND entry.content_hash = image.content_hash
+                    {_FINGERPRINT_JOIN}
+                    WHERE image.id > ? AND image.id <= ? AND {_CURRENT_PHOTO}
+                        AND entry.encoder_version = ? AND entry.vector IS NOT NULL
+                        AND (signature.image_id IS NULL OR signature.retry_after <= ?)
+                    ORDER BY image.id LIMIT ?
+                    """, (last_id, max_id, version, int(time.time()), _BATCH_SIZE)).fetchall()
+            if not pending:
+                return
+            for image_id, content_hash in pending:
+                if not self._backfill_can_continue():
+                    return
+                features = self._registered_features(image_id, content_hash, request)
+                if self._photo_is_current(image_id, content_hash, request):
+                    with self._lock:
+                        self._check_current(*request)
+                        with closing(self._connect_index()) as conn, conn:
+                            self._write_fingerprint(conn, image_id, content_hash, features[1] if features else None)
+                last_id = image_id
+                self._stop.wait(.015)
+
+    def _backfill_can_continue(self) -> bool:
+        return not self._stop.is_set() and not self._signal.is_set() and self._is_idle()
 
     def _wait_until_idle(self, request: tuple[int, int]) -> bool:
         while not self._stop.is_set():
@@ -463,8 +594,7 @@ class VisualSearchService:
 
     def _index_cycle(self) -> None:
         request = self._request_state()
-        with self._inference() as encoder:
-            version = encoder.version
+        version = self._encoder_version()
         max_id = self._start_scan(request, version)
         last_id = 0
         while self._wait_until_idle(request):
@@ -473,6 +603,7 @@ class VisualSearchService:
                 with self._lock:
                     self._check_current(*request)
                     self._state = "partial" if self._indexed < self._total else "ready"
+                self._backfill_fingerprints(request, version, max_id)
                 return
             for image_id, content_hash, was_unavailable in pending:
                 if not self._is_idle() and not self._wait_until_idle(request):
@@ -481,8 +612,8 @@ class VisualSearchService:
                     return
                 with self._inference() as encoder:
                     self._check_current(*request)
-                    vector = self._encode_registered(encoder, image_id, content_hash, request)
-                self._save_vector(image_id, content_hash, version, vector, was_unavailable, request)
+                    features = self._registered_features(image_id, content_hash, request, encoder)
+                self._save_vector(image_id, content_hash, version, features, was_unavailable, request)
                 last_id = image_id
                 self._stop.wait(.015)
 
@@ -527,7 +658,8 @@ class VisualSearchService:
             return encoder.version
 
     def _rank(self, conn: sqlite3.Connection, query: np.ndarray, version: str, limit: int,
-              eligible_ids: Collection[int] | None, source_id: int | None = None) -> list[dict]:
+              eligible_ids: Collection[int] | None, source_id: int | None = None,
+              *, fingerprint: bytes | None = None) -> list[dict]:
         limit = max(1, min(int(limit), _MAX_RESULTS))
         sources = "visual.photo_vector entry JOIN image"
         params = [version]
@@ -542,34 +674,43 @@ class VisualSearchService:
                 CROSS JOIN image
             """
             params.insert(0, json.dumps(ids))
+        with_fingerprints = (isinstance(fingerprint, bytes) and len(fingerprint) == _FINGERPRINT_DTYPE.itemsize
+                             and self._has_fingerprints(conn))
+        fingerprint_column, fingerprint_join = (("signature.raster", _FINGERPRINT_JOIN)
+                                                if with_fingerprints else ("NULL", ""))
         rows = conn.execute(f"""
-            SELECT image.id, entry.vector
+            SELECT image.id, entry.vector, {fingerprint_column}
             FROM {sources}
                 ON image.id = entry.image_id AND image.content_hash = entry.content_hash
+            {fingerprint_join}
             WHERE entry.encoder_version = ? AND entry.vector IS NOT NULL AND {_CURRENT_PHOTO}
             """, params)
-        top: list[tuple[float, int]] = []
+        top: list[tuple[float, float, int]] = []
         while batch := rows.fetchmany(256):
             matches = [
-                (image_id, raw)
-                for image_id, raw in batch
+                (image_id, raw, raster)
+                for image_id, raw, raster in batch
                 if image_id != source_id
                 and len(raw) == query.size * _INDEX_DTYPE.itemsize
             ]
             if not matches:
                 continue
-            vectors = np.frombuffer(b"".join(raw for _, raw in matches), dtype=_INDEX_DTYPE)
+            vectors = np.frombuffer(b"".join(raw for _, raw, _ in matches), dtype=_INDEX_DTYPE)
             vectors = vectors.reshape(len(matches), query.size).astype(np.float32)
             scores = np.clip(np.einsum("ij,j->i", vectors, query), -1, 1)
-            for (image_id, _), score in zip(matches, scores):
+            variants = _photo_variant_scores([raster for _, _, raster in matches], fingerprint) if with_fingerprints else None
+            for position, ((image_id, _, _), score) in enumerate(zip(matches, scores)):
                 if not np.isfinite(score):
                     continue
-                candidate = (float(score), -image_id)
+                candidate = (float(variants[position]) if variants is not None else 0.0, float(score), -image_id)
                 if len(top) < limit:
                     heapq.heappush(top, candidate)
                 elif candidate > top[0]:
                     heapq.heapreplace(top, candidate)
-        return [{"id": -image_id, "score": score} for score, image_id in sorted(top, reverse=True)]
+        return [
+            {"id": -image_id, "score": score, **({"is_variant": True} if variant else {})}
+            for variant, score, image_id in sorted(top, reverse=True)
+        ]
 
     def _result(self, items: list[dict], generation: int, revision: int) -> dict:
         with self._lock:
@@ -583,11 +724,14 @@ class VisualSearchService:
         version = self._encoder_version()
         with self._read_index(request) as conn:
             conn.execute("BEGIN")
+            fingerprint_column, fingerprint_join = (("signature.raster", _FINGERPRINT_JOIN)
+                                                    if self._has_fingerprints(conn) else ("NULL", ""))
             row = conn.execute(f"""
-                SELECT entry.vector, entry.retry_after
+                SELECT entry.vector, entry.retry_after, {fingerprint_column}
                 FROM image LEFT JOIN visual.photo_vector entry
                     ON entry.image_id = image.id AND entry.content_hash = image.content_hash
                     AND entry.encoder_version = ?
+                {fingerprint_join}
                 WHERE image.id = ? AND {_CURRENT_PHOTO}
                 """, (version, image_id)).fetchone()
             if row is None:
@@ -610,16 +754,17 @@ class VisualSearchService:
             norm = np.linalg.norm(query)
             if not np.isfinite(norm) or norm <= 0:
                 raise VisualSearchError(409, "Der Indexeintrag des Fotos kann nicht verwendet werden.")
-            items = self._rank(conn, query / norm, version, limit, eligible_ids, image_id)
+            items = self._rank(conn, query / norm, version, limit, eligible_ids, image_id, fingerprint=row[2])
         return self._result(items, *request)
 
     def search_image(self, image: Image.Image, *, limit: int = 24,
                      eligible_ids: Collection[int] | None = None) -> dict:
         request = self._request_state()
         try:
-            with self._inference(wait=.15) as encoder:
+            with self._inference(wait=.15) as encoder, _analysis_pixels(image) as pixels:
                 self._check_current(*request)
-                query = _normalized_vector(encoder, image)
+                query = _normalized_vector(encoder, pixels)
+                fingerprint = _photo_fingerprint(pixels)
                 version = encoder.version
         except (OSError, ValueError, Image.DecompressionBombError) as error:
             raise VisualSearchError(422, "Das Beispielbild konnte nicht gelesen werden.") from error
@@ -628,5 +773,5 @@ class VisualSearchService:
             if not self._index_path.is_file():
                 return self._result([], *request)
         with self._read_index(request) as conn:
-            items = self._rank(conn, query, version, limit, eligible_ids)
+            items = self._rank(conn, query, version, limit, eligible_ids, fingerprint=fingerprint)
         return self._result(items, *request)

@@ -40,6 +40,8 @@ WAITING_FOR_SOURCE = "waiting_for_source"
 IMPORT_TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
 _MIN_LIVE_TIMING_SAMPLES = 3
 _LIVE_TIMING_WINDOW = 25
+_MAX_MIXED_RATE_SPREAD = 2.0
+_MAX_DISPLAYED_MIXED_RATE_SPREAD = 3.0
 
 
 def _issue_entries(value, *, limit: int | None = MAX_IMPORT_ISSUES) -> list[dict[str, str]]:
@@ -184,12 +186,21 @@ class LiveStageTiming:
     last_progress: int
     last_sample_at: float
     samples: list[float] = field(default_factory=list)
+    last_outcomes: tuple[int, int] | None = None
+    recent_outcomes: list[tuple[int, int]] = field(default_factory=list)
+    known_rates: list[float] = field(default_factory=list)
+    new_rates: list[float] = field(default_factory=list)
+    mixed_rate_reliable: bool = False
 
-    def observe(self, progress: int, observed_at: float) -> None:
+    def observe(self, progress: int, observed_at: float, outcomes: tuple[int, int] | None = None) -> None:
         """Record elapsed time per newly completed unit."""
         if progress < self.last_progress:
-            self.rebase(progress, observed_at)
+            self.rebase(progress, observed_at, outcomes)
             self.samples.clear()
+            self.recent_outcomes.clear()
+            self.known_rates.clear()
+            self.new_rates.clear()
+            self.mixed_rate_reliable = False
             return
 
         completed = progress - self.last_progress
@@ -200,20 +211,64 @@ class LiveStageTiming:
         if elapsed > 0:
             # Keep full intervals so an unrepresentatively fast first image
             # cannot cap the rate learned from the images that follow it.
-            self.samples.append(elapsed / completed)
+            rate = elapsed / completed
+            self.samples.append(rate)
             del self.samples[:-_LIVE_TIMING_WINDOW]
-        self.rebase(progress, observed_at)
+            if outcomes is not None and self.last_outcomes is not None:
+                known = outcomes[0] - self.last_outcomes[0]
+                new = outcomes[1] - self.last_outcomes[1]
+                self._observe_outcomes(completed, known, new, rate)
+            self.mixed_rate_reliable = bool(outcomes and all(outcomes) and self.processing_rate(outcomes) is not None)
+        self.rebase(progress, observed_at, outcomes)
 
-    def rebase(self, progress: int, observed_at: float) -> None:
+    def _observe_outcomes(self, completed: int, known: int, new: int, rate: float) -> None:
+        classified = known >= 0 and new >= 0 and known + new == completed
+        self.recent_outcomes.append((known, new) if classified else (0, 0))
+        del self.recent_outcomes[:-_LIVE_TIMING_WINDOW]
+        if not classified:
+            return
+        if known == completed:
+            self.known_rates.append(rate)
+            del self.known_rates[:-_LIVE_TIMING_WINDOW]
+        elif new == completed:
+            self.new_rates.append(rate)
+            del self.new_rates[:-_LIVE_TIMING_WINDOW]
+
+    def rebase(self, progress: int, observed_at: float, outcomes: tuple[int, int] | None = None) -> None:
         """Exclude a pause from the next throughput interval."""
         self.last_progress = progress
         self.last_sample_at = observed_at
+        self.last_outcomes = outcomes
 
     @property
     def seconds_per_unit(self) -> Optional[float]:
         if len(self.samples) < _MIN_LIVE_TIMING_SAMPLES:
             return None
         return median(self.samples)
+
+    def processing_rate(self, outcomes: tuple[int, int] | None) -> float | None:
+        """Forecast mixed known and newly added photos only after both rates are measured."""
+        if outcomes is None or not all(outcomes):
+            return self.seconds_per_unit
+        if min(len(self.known_rates), len(self.new_rates)) < _MIN_LIVE_TIMING_SAMPLES:
+            return None
+
+        known, new = outcomes
+        recent_known, recent_new = map(sum, zip(*self.recent_outcomes))
+        if not (recent_known or recent_new):
+            return None
+        known_rate, new_rate = median(self.known_rates), median(self.new_rates)
+        full_rate = (known * known_rate + new * new_rate) / (known + new)
+        recent_rate = (recent_known * known_rate + recent_new * new_rate) / (recent_known + recent_new)
+        # A folder grouping or a run of duplicates can make recent throughput
+        # poorly representative of the remaining paths. Show progress alone
+        # while the estimates based on those mixes disagree materially.
+        # Allow a wider spread once visible so small timing changes around
+        # the admission threshold do not repeatedly hide and show the ETA.
+        max_spread = _MAX_DISPLAYED_MIXED_RATE_SPREAD if self.mixed_rate_reliable else _MAX_MIXED_RATE_SPREAD
+        if max(full_rate, recent_rate) > max_spread * min(full_rate, recent_rate):
+            return None
+        return recent_rate
 
     def overdue_seconds(self, observed_at: float) -> float:
         """Return time spent beyond the typical duration of the current unit."""
@@ -1430,8 +1485,7 @@ class ImportQueue:
                 current_index + 1 : self.STAGE_ORDER.index(stage) + 1
             ]
             if any(
-                future_stage in self.STAGE_DEFAULT_UNIT_SECONDS
-                and self._stage_stats[future_stage].avg_seconds_per_unit is None
+                not self._can_forecast_stage(job, future_stage)
                 for future_stage in future_range
             ):
                 result[stage] = None
@@ -1487,11 +1541,25 @@ class ImportQueue:
             return False
         if job.stage not in self.STAGE_DEFAULT_UNIT_SECONDS:
             return True
+        return self._live_eta_rate(job) is not None
+
+    def _live_eta_rate(self, job: ImportJob) -> float | None:
         tracker = self._live_stage_timing.get(job.id)
-        return bool(
-            tracker is not None
-            and tracker.stage == job.stage
-            and tracker.seconds_per_unit is not None
+        if tracker is None or tracker.stage != job.stage:
+            return None
+        if job.stage == "processing":
+            return tracker.processing_rate(self._stage_outcomes(job))
+        return tracker.seconds_per_unit
+
+    def _can_forecast_stage(self, job: ImportJob, stage: str) -> bool:
+        if job.known_images is not None and (job.stage == "hashing" or stage == "processing"):
+            # Hashing can finish an already known import without starting the
+            # model. Historical model rates cannot predict that decision or
+            # the number of remaining paths that need inference.
+            return False
+        return (
+            stage not in self.STAGE_DEFAULT_UNIT_SECONDS
+            or self._stage_stats[stage].avg_seconds_per_unit is not None
         )
 
     def _has_reliable_job_eta(self, job: ImportJob) -> bool:
@@ -1501,11 +1569,7 @@ class ImportQueue:
         if job.stage not in self.STAGE_ORDER:
             return False
         current_index = self.STAGE_ORDER.index(job.stage)
-        return all(
-            stage not in self.STAGE_DEFAULT_UNIT_SECONDS
-            or self._stage_stats[stage].avg_seconds_per_unit is not None
-            for stage in self.STAGE_ORDER[current_index + 1 :]
-        )
+        return all(self._can_forecast_stage(job, stage) for stage in self.STAGE_ORDER[current_index + 1 :])
 
     def _estimate_stage_full_seconds(self, stage: str, image_count: int) -> float:
         stats = self._stage_stats[stage]
@@ -1537,7 +1601,7 @@ class ImportQueue:
 
             tracker = self._live_stage_timing.get(job.id)
             if tracker is not None and tracker.stage == stage:
-                live_rate = tracker.seconds_per_unit
+                live_rate = self._live_eta_rate(job)
                 if live_rate is not None:
                     rate = live_rate
             elif elapsed is not None and current > 0:
@@ -1627,6 +1691,7 @@ class ImportQueue:
                     tracker.rebase(
                         self._stage_progress(job),
                         resumed_at,
+                        self._stage_outcomes(job),
                     )
                 self._rebase_stable_etas(job_id, resumed_at)
             else:
@@ -1922,6 +1987,12 @@ class ImportQueue:
             return max(0, job.hashed_images)
         return max(0, job.stage_current)
 
+    @staticmethod
+    def _stage_outcomes(job: ImportJob) -> tuple[int, int] | None:
+        if job.stage == "processing" and job.known_images is not None and job.added_images is not None:
+            return job.known_images, job.added_images
+        return None
+
     def _observe_live_stage_timing(self, job: ImportJob, observed_at: float) -> None:
         """Update the recent-throughput window for a unit-based stage."""
         if job.stage not in self.STAGE_DEFAULT_UNIT_SECONDS:
@@ -1929,19 +2000,21 @@ class ImportQueue:
             return
 
         progress = self._stage_progress(job)
+        outcomes = self._stage_outcomes(job)
         tracker = self._live_stage_timing.get(job.id)
         if tracker is None or tracker.stage != job.stage:
             self._live_stage_timing[job.id] = LiveStageTiming(
                 stage=job.stage,
                 last_progress=progress,
                 last_sample_at=observed_at,
+                last_outcomes=outcomes,
             )
             return
-        was_calibrated = tracker.seconds_per_unit is not None
-        tracker.observe(progress, observed_at)
-        if not was_calibrated and tracker.seconds_per_unit is not None:
-            # Replace the placeholder queued estimate once with the first real
-            # rate, then smooth only subsequent corrections.
+        was_calibrated = tracker.processing_rate(tracker.last_outcomes) is not None
+        tracker.observe(progress, observed_at, outcomes)
+        if was_calibrated != (self._live_eta_rate(job) is not None):
+            # Restart smoothing when a stable rate becomes available or when
+            # the recent mix of work no longer supports the current estimate.
             self._drop_stable_etas(job.id)
 
     def _progress_callback(self, job_id: str) -> Callable[[dict], None]:
@@ -1974,6 +2047,7 @@ class ImportQueue:
                 next_stage = update_values.get("stage")
                 if next_stage and next_stage != job.stage:
                     self._record_stage_stats(job)
+                    self._drop_stable_etas(job.id)
                     update_values.setdefault("stage_started_at", _utc_now())
                     update_values.setdefault("stage_current", 0)
                     update_values.setdefault("stage_total", 0)

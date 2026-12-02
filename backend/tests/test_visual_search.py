@@ -9,10 +9,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from backend.db import schema
-from backend.services.visual_search import VisualSearchError, VisualSearchService
+from backend.services.visual_search import VisualSearchError, VisualSearchService, _photo_fingerprint, _photo_variant_scores
 
 
 class ColourEncoder:
@@ -50,6 +50,9 @@ class VisualSearchTest(unittest.TestCase):
         path = self.root / (name + ".png")
         with Image.new("RGB", (22, 16), colour) as image:
             image.save(path)
+        return self.register_photo(path)
+
+    def register_photo(self, path):
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         with closing(schema.get_conn()) as conn, conn:
             image_id = conn.execute(
@@ -138,6 +141,72 @@ class VisualSearchTest(unittest.TestCase):
         self.assertEqual(service.similar(source, eligible_ids=[source, 9999])["items"], [])
         with Image.new("RGB", (22, 16), (247, 0, 0)) as example:
             self.assertEqual(self.ids(service.search_image(example, eligible_ids=eligible)), [source, first, second])
+
+    def test_compressed_photo_variant_recovers_the_original_at_a_low_cosine_score(self):
+        original_path = self.root / "original.png"
+        copy_path = self.root / "compressed.jpg"
+        with Image.new("RGB", (250, 250), (25, 50, 90)) as photo:
+            draw = ImageDraw.Draw(photo)
+            draw.ellipse((18, 35, 213, 230), fill=(231, 155, 91))
+            draw.polygon(((22, 35), (202, 25), (211, 105)), fill=(60, 127, 40))
+            draw.rectangle((50, 114, 100, 146), fill=(28, 29, 42))
+            photo.save(original_path)
+            with photo.resize((90, 90), Image.Resampling.BOX) as scaled:
+                scaled.save(copy_path, quality=17)
+        original, _ = self.register_photo(original_path)
+        compressed, _ = self.register_photo(copy_path)
+        distractor, _ = self.photo("unrelated", (231, 155, 91))
+
+        class ResolutionEncoder(ColourEncoder):
+            def encode(self, image):
+                return np.array([1, 0] if image.width > 100 else [0, 1])
+
+        service = self.service(ResolutionEncoder)
+        service.set_enabled(True)
+        self.wait(service, lambda status: status["state"] == "ready")
+        first, second = service.similar(compressed)["items"]
+        self.assertEqual(first, {"id": original, "score": 0.0, "is_variant": True})
+        self.assertEqual(second, {"id": distractor, "score": 1.0})
+        self.assertEqual(service.similar(compressed, eligible_ids=[distractor])["items"], [second])
+        with Image.open(copy_path) as example:
+            self.assertEqual(service.search_image(example, eligible_ids=[original, distractor])["items"], [first, second])
+
+    def test_legacy_paused_index_remains_searchable_and_backfills_without_model_inference(self):
+        source, _ = self.photo("one", (230, 15, 0))
+        second, _ = self.photo("two", (210, 35, 0))
+        initial = self.service()
+        initial.set_enabled(True)
+        self.wait(initial, lambda status: status["state"] == "ready")
+        previous = initial.similar(source)
+        initial.set_paused(True)
+        initial.stop()
+        index_path = self.data_root / "visual-search.sqlite"
+        with closing(sqlite3.connect(index_path)) as conn, conn:
+            conn.execute("DROP TABLE photo_fingerprint")
+
+        loader = Mock(side_effect=AssertionError("Existing vectors should not need inference"))
+        service = self.service(loader)
+        self.assertEqual(service.status()["state"], "paused")
+        self.assertEqual(service.similar(source)["items"], previous["items"])
+        self.assertEqual(self.ids(service.similar(source)), [second])
+        with closing(sqlite3.connect(index_path)) as conn:
+            self.assertIsNone(conn.execute("SELECT 1 FROM sqlite_master WHERE name='photo_fingerprint'").fetchone())
+        service.set_paused(False)
+
+        def all_fingerprints_saved(status):
+            with closing(sqlite3.connect(index_path)) as conn:
+                return status["state"] == "ready" and conn.execute("SELECT count(*) FROM photo_fingerprint").fetchone()[0] == 2
+
+        self.wait(service, all_fingerprints_saved)
+        self.assertEqual(service.status()["indexed"], 2)
+        loader.assert_not_called()
+
+    def test_local_colour_change_is_not_hidden_by_the_full_photo_average(self):
+        with Image.new("RGB", (48, 48), (35, 40, 45)) as photo:
+            ImageDraw.Draw(photo).rectangle((15, 15, 47, 47), fill=(200, 190, 160))
+            reference = _photo_fingerprint(photo)
+        changed = reference[:-1] + bytes([reference[-1] - 45])
+        np.testing.assert_array_equal(_photo_variant_scores([reference, changed], reference), [1.0, 0.0])
 
     def test_worker_stops_at_cap_and_drops_inflight_work_on_disabling(self):
         source, _ = self.photo("one", (240, 20, 0))

@@ -23,7 +23,10 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
     const sample = await page.request.get(`${webBase}/api/images?all_photos=true&limit=3`);
     const { items: [source, first, second] } = await sample.json();
     assert.ok(second, 'Visual search needs at least three fixture photos');
-    const items = [first, second].map(({ id, filename }, index) => ({ id, filename, score: 0.9 - index * 0.05 }));
+    const items = [
+      { id: first.id, filename: first.filename, score: 0.45, is_variant: true },
+      { id: second.id, filename: second.filename, score: 0.85 },
+    ];
     await page.addInitScript(() => {
       window.unrelatedVisualSearchNotices = 0;
       window.addEventListener('face-manager:operation-blocked', () => { window.unrelatedVisualSearchNotices += 1; });
@@ -74,6 +77,7 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
     await dialog.getByText('Die Vorbereitung startet', { exact: false }).waitFor();
     prepare = true;
     await dialog.getByRole('heading', { name: 'Bildvergleich' }).waitFor();
+    await dialog.getByRole('button', { name: `${first.filename} Vergleichen`, exact: true }).waitFor();
     assert.ok(requests.includes('POST query'));
     await dialog.getByRole('button', { name: 'Vorbereitung pausieren' }).click();
     await dialog.getByRole('button', { name: 'Vorbereitung fortsetzen' }).waitFor();
