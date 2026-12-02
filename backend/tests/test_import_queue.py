@@ -592,7 +592,7 @@ class ImportQueueTest(unittest.TestCase):
             self.queue._active_job_ids.add(job_id)
             self.queue._jobs[job_id].status = "running"
             report = self.queue._progress_callback(job_id)
-            report({"stage": "loading_model", "total_images": 68})
+            report({"stage": "loading_model", "total_images": 68, "known_images": 0, "added_images": 0})
             observed_at += 2.0
             report({"stage": "loading_index"})
             observed_at += 2.0
@@ -608,7 +608,7 @@ class ImportQueueTest(unittest.TestCase):
                     observed_at += 0.5
                     self.queue.snapshot()
                 observed_at = next_at
-                report({"processed_images": completed, "stage_current": completed})
+                report({"processed_images": completed, "stage_current": completed, "added_images": completed})
                 snapshot = self.queue.snapshot()
                 job = snapshot["jobs"][0]
                 station = next(item for item in job["stations"] if item["key"] == "processing")
@@ -619,6 +619,80 @@ class ImportQueueTest(unittest.TestCase):
         for completed, expected in ((3, 104), (25, 70), (51, 36), (65, 11)):
             for eta in checkpoints[completed]:
                 self.assertAlmostEqual(eta, expected, delta=3)
+
+    def test_smb_reimport_does_not_extrapolate_short_inference_burst_to_all_remaining_files(self):
+        self.queue.stop()
+        self.queue = ImportQueue(repository=self.repository, auto_start=False)
+        observed_at = 100.0
+        known = 14_244
+        total = 15_308
+        with patch("backend.services.import_queue.time.monotonic", side_effect=lambda: observed_at):
+            job_id = self.queue.enqueue("/photos/smb-reimport")["id"]
+            self.queue._pending.remove(job_id)
+            self.queue._active_job_ids.add(job_id)
+            self.queue._jobs[job_id].status = "running"
+            report = self.queue._progress_callback(job_id)
+            report({"stage": "hashing", "total_images": total, "processed_images": known,
+                    "known_images": known, "added_images": 0})
+            observed_at += 1.0
+            report({"stage": "processing", "stage_total": total})
+            for added in range(1, 31):
+                observed_at += 0.618
+                report({"processed_images": known + added, "known_images": known, "added_images": added})
+            job = self.queue.snapshot()["jobs"][0]
+            station = next(item for item in job["stations"] if item["key"] == "processing")
+            unweighted_rate = self.queue._live_stage_timing[job_id].seconds_per_unit
+
+        # A burst at the observed rate was the only basis for the old
+        # 639-second estimate at this point of the 108-second import.
+        self.assertEqual(round(unweighted_rate * (total - known - 30)), 639)
+        self.assertEqual(job["processed_images"], 14_274)
+        self.assertIsNone(job["eta_seconds"])
+        self.assertIsNone(station["eta_seconds"])
+
+    def test_mixed_processing_eta_weights_calibrated_outcomes(self):
+        self.queue.stop()
+        self.queue = ImportQueue(repository=self.repository, auto_start=False)
+        observed_at = 100.0
+        with patch("backend.services.import_queue.time.monotonic", side_effect=lambda: observed_at):
+            job_id = self.queue.enqueue("/photos/mixed")["id"]
+            self.queue._pending.remove(job_id)
+            self.queue._active_job_ids.add(job_id)
+            self.queue._jobs[job_id].status = "running"
+            report = self.queue._progress_callback(job_id)
+            report({"stage": "processing", "total_images": 200, "known_images": 0, "added_images": 0})
+            for completed in range(1, 51):
+                observed_at += 0.6 if completed % 10 == 0 else 0.01
+                added = completed // 10
+                report({"processed_images": completed, "known_images": completed - added, "added_images": added})
+            snapshot = self.queue.snapshot()
+            job = snapshot["jobs"][0]
+            station = next(item for item in job["stations"] if item["key"] == "processing")
+
+        # Median-only would apply the 10 ms rate to every file. The mixed
+        # estimate includes recent inference work without assuming every
+        # remaining file needs it.
+        self.assertAlmostEqual(station["eta_seconds"], 12, delta=1)
+        self.assertAlmostEqual(job["eta_seconds"], 13, delta=1)
+        self.assertEqual(snapshot["overall_eta_seconds"], job["eta_seconds"])
+
+    def test_mixed_processing_eta_remains_visible_near_the_admission_threshold(self):
+        tracker = LiveStageTiming(
+            stage="processing", last_progress=1000, last_sample_at=100.0,
+            last_outcomes=(975, 25), known_rates=[0.01] * 3, new_rates=[0.6] * 3,
+            recent_outcomes=[(1, 0), (0, 1)] + [(1, 0)] * 23,
+        )
+        tracker.observe(1001, 100.01, (976, 25))
+        self.assertIsNotNone(tracker.processing_rate((976, 25)))
+        # The older slow sample leaves the recent window. A 2.5x difference
+        # is too high for the initial estimate, but keeps an active one stable.
+        tracker.observe(1002, 100.02, (977, 25))
+        self.assertAlmostEqual(tracker.processing_rate((977, 25)), 0.01)
+
+        # A sustained shift back to model work still suspends the estimate.
+        for added in range(1, 8):
+            tracker.observe(1002 + added, 100.02 + 0.6 * added, (977, 25 + added))
+        self.assertIsNone(tracker.processing_rate((977, 32)))
 
     def test_station_eta_does_not_guess_unmeasured_processing_time(self):
         job = ImportJob(
@@ -644,6 +718,31 @@ class ImportQueueTest(unittest.TestCase):
 
         self.assertIsNotNone(etas["hashing"])
         self.assertIsNotNone(etas["loading_model"])
+        self.assertIsNone(etas["processing"])
+        self.assertIsNone(etas["finalizing"])
+        self.assertFalse(self.queue._has_reliable_job_eta(job))
+
+    def test_hashing_stage_does_not_reuse_past_inference_rates_for_known_photos(self):
+        job = ImportJob(
+            id="hashing-known-photos",
+            folder_path="/photos/known",
+            status="running",
+            created_at="2026-01-01T00:00:00+00:00",
+            stage="hashing",
+            total_images=1000,
+            hashed_images=100,
+            stage_current=100,
+            stage_total=1000,
+            known_images=100,
+            added_images=0,
+        )
+        self.queue._stage_stats["processing"].avg_seconds_per_unit = 0.6
+        self.queue._live_stage_timing[job.id] = LiveStageTiming(
+            stage="hashing", last_progress=100, last_sample_at=12.0, samples=[0.02] * 5,
+        )
+        with patch("backend.services.import_queue.time.monotonic", return_value=12.0):
+            etas = self.queue._estimate_station_etas(job)
+        self.assertEqual(etas["hashing"], 18.0)
         self.assertIsNone(etas["processing"])
         self.assertIsNone(etas["finalizing"])
         self.assertFalse(self.queue._has_reliable_job_eta(job))

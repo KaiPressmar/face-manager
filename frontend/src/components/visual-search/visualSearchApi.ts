@@ -27,6 +27,7 @@ export interface VisualSearchMatch {
   id: number;
   filename: string;
   score: number;
+  is_variant?: boolean;
 }
 
 export interface VisualSearchResult {

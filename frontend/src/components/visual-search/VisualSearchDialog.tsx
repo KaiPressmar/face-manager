@@ -182,7 +182,7 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
   const sourceName = example?.name || sourcePhoto?.filename || "Ausgangsfoto";
   const sourceUrl = sourcePhoto ? imageThumbnailUrl(sourcePhoto.id) : preview?.file === example ? preview?.url : undefined;
   const allItems = canSearch ? result?.items : undefined;
-  const items = showOtherResults ? allItems : allItems?.filter((item) => item.score >= MIN_VISIBLE_SIMILARITY);
+  const items = showOtherResults ? allItems : allItems?.filter((item) => item.is_variant || item.score >= MIN_VISIBLE_SIMILARITY);
   const hasOtherResults = Boolean(allItems && items && allItems.length > items.length);
   const comparison = items?.find((item) => item.id === comparedPhotoId) ?? items?.[0];
   const partialResult = result && result.status.indexed < result.status.total;

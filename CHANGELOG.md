@@ -26,7 +26,8 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
-- Die Import-Restzeit passt sich nach den ersten verarbeiteten Fotos an den gemessenen Fortschritt an.
+- Die Import-Restzeit berücksichtigt bereits bekannte und neu analysierte Fotos. Bei stark wechselndem Aufwand zeigt Face Manager den Fortschritt ohne Restzeit an.
+- Die Bildsuche findet auch stark verkleinerte oder komprimierte Versionen derselben Aufnahme leichter.
 - Beim Import erkennt Face Manager Gesichter in gedrehten und gespiegelten Fotos in ihrer aufrechten Ausrichtung.
 - Wenn die Bibliothek gerade andere Änderungen speichert, kannst du den Import oder das Speichern eines Albums mit deinen bisherigen Eingaben erneut versuchen.
 
