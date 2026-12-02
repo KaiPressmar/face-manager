@@ -120,6 +120,25 @@ class VisualSearchTest(unittest.TestCase):
         self.assertEqual(restarted.clear_index()["indexed"], 0)
         self.assertFalse((self.data_root / "visual-search.sqlite").exists())
 
+    def test_scoped_ranking_preserves_ties_and_excludes_the_source(self):
+        source, _ = self.photo("source", (255, 0, 0))
+        first, _ = self.photo("first", (240, 0, 0))
+        second, _ = self.photo("second", (120, 0, 0))
+        excluded, _ = self.photo("excluded", (253, 4, 0))
+        service = self.service()
+        service.set_enabled(True)
+        self.wait(service, lambda status: status["state"] == "ready")
+
+        unscoped = service.similar(source)["items"]
+        self.assertEqual([item["id"] for item in unscoped], [first, second, excluded])
+        eligible = [second, first, second, source, 9999]
+        self.assertEqual(service.similar(source, eligible_ids=eligible)["items"], unscoped[:2])
+        self.assertEqual(service.similar(source, eligible_ids=eligible, limit=1)["items"], unscoped[:1])
+        self.assertEqual(service.similar(source, eligible_ids=[])["items"], [])
+        self.assertEqual(service.similar(source, eligible_ids=[source, 9999])["items"], [])
+        with Image.new("RGB", (22, 16), (247, 0, 0)) as example:
+            self.assertEqual(self.ids(service.search_image(example, eligible_ids=eligible)), [source, first, second])
+
     def test_worker_stops_at_cap_and_drops_inflight_work_on_disabling(self):
         source, _ = self.photo("one", (240, 20, 0))
         second, _ = self.photo("two", (55, 180, 0))

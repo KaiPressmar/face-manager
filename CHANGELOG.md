@@ -15,6 +15,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
+- Fotovorschauen und Gesichtsausschnitte desselben Fotos laden schneller, wenn sie gleichzeitig angefordert werden. Die Fotosuche reagiert bei Dateinamen und eingegrenzter Bildähnlichkeit zügiger.
 - Hell und Dunkel sind in der ganzen App aufeinander abgestimmt. Hauptaktionen, ausgewählte Einträge und der Tastaturfokus sind leichter zu unterscheiden.
 - Face Manager läuft auf PCs und Laptops mit Windows oder Ubuntu.
 - In kleineren Laptopfenstern bleiben die Karte und ihre Fotos oder Reisestopps nebeneinander sichtbar.

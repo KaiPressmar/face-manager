@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Event, Lock
-from typing import Iterable, List, Optional, Tuple
+from typing import Callable, Iterable, List, Optional, Tuple
 
 from PIL import Image, ImageOps
 
@@ -82,19 +82,21 @@ def write_face_thumbnail(
     face_id: int, content_hash: str, bbox: FaceBox, image: Image.Image, orientation: int
 ) -> Path:
     """Write an oriented crop from already verified raw image pixels."""
-    return _write_registered_face_thumbnail(
+    return write_oriented_face_thumbnail(
         face_id, content_hash, bbox, orient_image(image, orientation), orientation
     )
 
 
-def _write_registered_face_thumbnail(
-    face_id: int, content_hash: str, bbox: FaceBox, oriented: Image.Image, orientation: int
+def write_oriented_face_thumbnail(
+    face_id: int, content_hash: str, bbox: FaceBox, oriented: Image.Image, orientation: int,
+    *, before_publish: Callable[[], None] | None = None,
 ) -> Path:
+    """Write a registered crop while sharing an upright raster with sibling crops."""
     with _face_locks[face_id % len(_face_locks)]:
         destination = _registered_thumbnail_target(face_id, content_hash, bbox)
         if not preview_exists(destination, touch=False):
             crop = _crop_thumbnail(oriented, orientation, face_id, bbox)
-            write_preview_jpeg(crop, destination, FACE_THUMBNAIL_QUALITY)
+            write_preview_jpeg(crop, destination, FACE_THUMBNAIL_QUALITY, before_publish=before_publish)
         return destination
 
 
@@ -106,7 +108,7 @@ def write_face_thumbnails(
     oriented = orient_image(image, orientation)
     for face_id, bbox in faces:
         try:
-            results.append(_write_registered_face_thumbnail(face_id, content_hash, bbox, oriented, orientation))
+            results.append(write_oriented_face_thumbnail(face_id, content_hash, bbox, oriented, orientation))
         except (OSError, ValueError):
             logger.warning("Could not prepare preview for face %s", face_id, exc_info=True)
     return results

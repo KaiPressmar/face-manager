@@ -13,6 +13,7 @@ from backend import app
 from backend.api import map as map_api
 from backend.api.photo_selection import _GeoSelectionBody
 from backend.db import schema
+from backend.services import storage
 from backend.services.storage import app_cache
 
 
@@ -102,6 +103,8 @@ class GeoPhotoSelectionTest(unittest.TestCase):
         self.assertEqual([first["items"][0]["id"], second["items"][0]["id"]], [1, 2])
         self.assertEqual(first["items"][0]["filename"], f"{alias} (1).jpg")
         self.assertEqual(first["items"][0]["location_count"], 2)
+        overshot = self.list_images(search=query, offset=3, limit=1)
+        self.assertEqual((overshot["items"], overshot["total"], overshot["has_more"]), ([], 3, False))
         self.assertEqual(self.list_images(search="%x2026")["total"], 0)
         self.assertEqual(self.list_images(search="%_2026", folders=[str(self.folder / "east")])["total"], 0)
         self.assertEqual(self.list_images(search="stadt museum")["total"], 3)
@@ -115,6 +118,23 @@ class GeoPhotoSelectionTest(unittest.TestCase):
             search="(4).jpg",
         )
         self.assertEqual([item["id"] for item in page["items"]], [4])
+
+    def test_materialized_photo_search_preserves_legacy_row_shape_and_count(self):
+        selection = _GeoSelectionBody(image_ids=[1, 2, 4, 7]).to_selection()
+        opts = dict(all_photos=True, search="PHOTO-", selection=selection,
+                    sort_by="folder", sort_direction="desc")
+        for statuses, expected in (([], 4), (["not_face"], 1)):
+            for offset in (0, 2, 4, 10):
+                with self.subTest(face_statuses=statuses, offset=offset):
+                    page = dict(**opts, limit=2, offset=offset, face_statuses=statuses)
+                    rows, total = storage.list_images_page(**page)
+                    with patch("backend.services.storage.sqlite3.sqlite_version_info", (3, 34, 0)):
+                        legacy_rows, legacy_total = storage.list_images_page(**page)
+                    self.assertEqual(total, legacy_total)
+                    self.assertEqual(total, expected)
+                    self.assertEqual(rows, legacy_rows)
+                    self.assertTrue(all(isinstance(row, storage.sqlite3.Row) for row in rows))
+                    self.assertTrue(all("total" not in row.keys() for row in rows))
 
     def test_photo_search_accepts_windows_display_paths_for_stored_wsl_locations(self):
         folder = "/mnt/e/Fotoarchiv/Über den Dächern"

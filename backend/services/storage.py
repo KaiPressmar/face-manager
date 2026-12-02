@@ -1593,7 +1593,7 @@ def _photo_search_path_keys(query: str) -> tuple[str, ...]:
 
 def _matching_images_cte(
     folders=None, persons=None, face_statuses=None, *, all_photos=False, selection=None,
-    person_id=None, include_locations=False, import_job_id=None, search="",
+    person_id=None, include_locations=False, import_job_id=None, search="", materialize_matches=False,
 ):
     """Select one matching image ID, with preferred location details when requested."""
     folders = folders or []
@@ -1694,6 +1694,25 @@ def _matching_images_cte(
         location_columns = "DISTINCT location.image_id"
         location_group = location_details = location_join = ""
 
+    matches_name = "matching_images"
+    match_storage = ""
+    matches_columns = location_details
+    details_cte = ""
+    if materialize_matches:
+        # Share the filtered IDs and preferred paths between COUNT and paging.
+        # The count does not need filenames, folders, or timestamps.
+        matches_name = "matching_paths"
+        match_storage = "MATERIALIZED "
+        matches_columns = ", location_matches.path"
+        location_join = ""
+        details_cte = f"""
+        , matching_images AS (
+            SELECT matching_paths.image_id{location_details}
+            FROM matching_paths
+            JOIN image_location location ON location.path = matching_paths.path
+                                        AND location.image_id = matching_paths.image_id
+        )
+        """
     sql = f"""
     WITH {person_images} location_matches AS (
         SELECT {location_columns}
@@ -1702,8 +1721,8 @@ def _matching_images_cte(
         {location_where}
         {location_group}
     ),
-    matching_images AS (
-        SELECT i.id AS image_id{location_details}
+    {matches_name} AS {match_storage}(
+        SELECT i.id AS image_id{matches_columns}
         FROM image i
         {import_join}
         JOIN location_matches ON location_matches.image_id = i.id
@@ -1713,6 +1732,7 @@ def _matching_images_cte(
         {person_clause}
         {status_clause}
     )
+    {details_cte}
     """
     return sql, [*profile_params, *params, *import_params, *selection_params, *face_params, *person_params, *status_params]
 
@@ -1818,33 +1838,41 @@ def list_images_page(
             folders=folders, persons=persons, face_statuses=face_statuses, all_photos=all_photos,
             selection=selection, person_id=person_id, import_job_id=import_job_id, search=search,
         )
-        count_cte, count_params = _matching_images_cte(**filters)
-        page_cte, page_params = _matching_images_cte(**filters, include_locations=True)
+        materialize_matches = bool(search) and sqlite3.sqlite_version_info >= (3, 35, 0)
+        page_cte, page_params = _matching_images_cte(
+            **filters, include_locations=True, materialize_matches=materialize_matches,
+        )
         matching_order = _image_order_by("matching_images.", sort_by, sort_direction)
         paged_order = _image_order_by("paged_images.", sort_by, sort_direction)
         visible_placeholders = ",".join("?" for _ in visible_statuses)
-
-        conn = get_conn()
-        if search:
-            conn.create_function("photo_search_key", 1, _photo_search_key, deterministic=True)
-        conn.execute("BEGIN")
-        total = conn.execute(
-            f"""
-            {count_cte}
-            SELECT COUNT(*) AS total
-            FROM matching_images
-            """,
-            count_params,
-        ).fetchone()["total"]
-        rows = conn.execute(
-            f"""
-            {page_cte}
-            , paged_images AS (
+        location_count = """
+            (SELECT COUNT(*) FROM image_location all_locations WHERE all_locations.image_id = paged_images.image_id)
+        """
+        page_name = "paged_images"
+        count_row = ""
+        image_join = "JOIN"
+        if materialize_matches:
+            # The last row carries the total even when the requested page is empty.
+            # Keep the existing SQLite row shape for real photos.
+            page_name = "page_matches"
+            count_row = """
+                , paged_images AS (
+                    SELECT image_id, image_path, directory, filename, created_at, NULL AS total FROM page_matches
+                    UNION ALL
+                    SELECT NULL, NULL, NULL, NULL, NULL, COUNT(*) FROM matching_paths
+                )
+            """
+            location_count = f"COALESCE(paged_images.total, {location_count})"
+            image_join = "LEFT JOIN"
+            paged_order = f"paged_images.image_id IS NULL ASC, {paged_order}"
+        page_sql = f"""
+            {page_cte}, {page_name} AS (
                 SELECT *
                 FROM matching_images
                 ORDER BY {matching_order}
                 LIMIT ? OFFSET ?
             )
+            {count_row}
             SELECT
                 paged_images.image_id,
                 paged_images.image_path,
@@ -1853,11 +1881,7 @@ def list_images_page(
                 paged_images.created_at,
                 i.content_hash,
                 i.raw_width, i.raw_height, i.exif_orientation,
-                (
-                    SELECT COUNT(*)
-                    FROM image_location all_locations
-                    WHERE all_locations.image_id = paged_images.image_id
-                ) AS location_count,
+                {location_count} AS location_count,
                 f.id AS face_id,
                 f.bbox_x,
                 f.bbox_y,
@@ -1867,16 +1891,25 @@ def list_images_page(
                 p.name AS person_name,
                 f.review_status
             FROM paged_images
-            JOIN image i ON i.id = paged_images.image_id
+            {image_join} image i ON i.id = paged_images.image_id
             LEFT JOIN face f ON f.image_id = paged_images.image_id
                 AND f.review_status IN ({visible_placeholders})
             LEFT JOIN cluster c ON f.cluster_id = c.id
             LEFT JOIN person p ON c.person_id = p.id
             ORDER BY {paged_order}, f.id
-            """,
-            [*page_params, limit, offset, *visible_statuses],
-        ).fetchall()
-        conn.close()
+        """
+        with closing(get_conn()) as conn:
+            if search:
+                conn.create_function("photo_search_key", 1, _photo_search_key, deterministic=True)
+            conn.execute("BEGIN")
+            if not materialize_matches:
+                count_cte, count_params = _matching_images_cte(**filters)
+                total = conn.execute(
+                    f"{count_cte} SELECT COUNT(*) AS total FROM matching_images", count_params,
+                ).fetchone()["total"]
+            rows = conn.execute(page_sql, [*page_params, limit, offset, *visible_statuses]).fetchall()
+            if materialize_matches:
+                total = rows.pop()["location_count"]
         return rows, total
 
     # Metadata backfill can change a geographic selection between requests.

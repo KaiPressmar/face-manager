@@ -529,19 +529,31 @@ class VisualSearchService:
     def _rank(self, conn: sqlite3.Connection, query: np.ndarray, version: str, limit: int,
               eligible_ids: Collection[int] | None, source_id: int | None = None) -> list[dict]:
         limit = max(1, min(int(limit), _MAX_RESULTS))
-        eligible = set(eligible_ids) if eligible_ids is not None else None
+        sources = "visual.photo_vector entry JOIN image"
+        params = [version]
+        if eligible_ids is not None:
+            ids = sorted({int(image_id) for image_id in eligible_ids})
+            if not ids:
+                return []
+            # Start with the eligible IDs so SQLite looks up only their vector rows.
+            sources = """
+                json_each(?) AS scope
+                CROSS JOIN visual.photo_vector entry ON entry.image_id = scope.value
+                CROSS JOIN image
+            """
+            params.insert(0, json.dumps(ids))
         rows = conn.execute(f"""
             SELECT image.id, entry.vector
-            FROM visual.photo_vector entry JOIN image
+            FROM {sources}
                 ON image.id = entry.image_id AND image.content_hash = entry.content_hash
             WHERE entry.encoder_version = ? AND entry.vector IS NOT NULL AND {_CURRENT_PHOTO}
-            """, (version,))
+            """, params)
         top: list[tuple[float, int]] = []
         while batch := rows.fetchmany(256):
             matches = [
                 (image_id, raw)
                 for image_id, raw in batch
-                if image_id != source_id and (eligible is None or image_id in eligible)
+                if image_id != source_id
                 and len(raw) == query.size * _INDEX_DTYPE.itemsize
             ]
             if not matches:

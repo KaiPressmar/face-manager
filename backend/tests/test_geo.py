@@ -418,11 +418,14 @@ class GeoApiTest(unittest.IsolatedAsyncioTestCase):
             recreated = root / "7-00000000000000000002.jpg"
             recreated.write_bytes(b"preview")
             with (
-                patch.object(app, "get_cached_image_thumbnail", return_value=evicted),
-                patch.object(app, "_render_registered_preview", return_value=recreated) as render,
+                patch.object(app, "get_cached_image_thumbnail", side_effect=[evicted, None]),
+                patch.object(app, "_load_registered_preview", return_value=(Mock(), (1, 200, 150))) as load,
+                patch.object(app, "write_image_thumbnail", return_value=recreated) as render,
+                patch.object(app, "_remember_image_geometry"),
             ):
                 response = await app.get_image_thumbnail(7, Mock(headers={}))
             self.assertEqual(response.body, b"preview")
+            load.assert_called_once()
             render.assert_called_once()
 
 
