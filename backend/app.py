@@ -96,7 +96,7 @@ from .services.face_box_suggestions import (
     FaceBoxSuggestionUnavailable,
     suggest_face_boxes,
 )
-from .services.face_thumbnails import ensure_face_thumbnail, get_cached_face_thumbnail, write_face_thumbnail
+from .services.face_thumbnails import ensure_face_thumbnail, get_cached_face_thumbnail, write_oriented_face_thumbnail
 from .services.image_thumbnails import (
     ensure_image_thumbnail, get_cached_image_thumbnail, read_legacy_preview_geometry, write_image_thumbnail,
 )
@@ -109,7 +109,13 @@ from .services.manual_face_preview import (
     read_preview_proof,
     render_face_preview,
 )
-from .services.preview_cache import correct_bbox_for_orientation, decode_verified_preview, read_verified_preview_geometry
+from .services.preview_cache import (
+    correct_bbox_for_orientation,
+    decode_verified_preview,
+    orient_image,
+    read_verified_preview_geometry,
+)
+from .services.preview_requests import PreviewBatch, PreviewQueueFull, PreviewRequest, PreviewRequests
 from .services.preview_cache_budget import (
     DEFAULT_PREVIEW_CACHE_LIMIT_MIB,
     get_preview_cache_policy,
@@ -3140,6 +3146,7 @@ _SOURCE_TIMEOUT_SECONDS = 8
 _source_work_lock = threading.Lock()
 _source_work_queue: Queue = Queue(maxsize=8)
 _source_workers_started = False
+_preview_requests = PreviewRequests(_SOURCE_WORKER_COUNT + _source_work_queue.maxsize)
 
 
 def _source_worker() -> None:
@@ -3313,17 +3320,24 @@ def _cached_registered_preview(preview_id: int, content_hash: str, bbox):
     return get_cached_image_thumbnail(preview_id, content_hash)
 
 
-def _registered_preview(preview_id: int, face: bool):
+def _preview_source(preview_id: int, face: bool):
     row = get_face_preview_source(preview_id) if face else get_image_preview_source(preview_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
+        return None
     bbox = (
         tuple(int(_safe_float(row[key])) for key in ("bbox_x", "bbox_y", "bbox_w", "bbox_h"))
         if face else None
     )
-    content_hash = row["content_hash"]
+    return int(row["image_id"]), row["content_hash"], bbox, _stored_image_geometry(row) is None
+
+
+def _registered_preview(preview_id: int, face: bool):
+    source = _preview_source(preview_id, face)
+    if source is None:
+        raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
+    image_id, content_hash, bbox, needs_geometry = source
     cached = _cached_registered_preview(preview_id, content_hash, bbox) if content_hash else None
-    return int(row["image_id"]), content_hash, bbox, cached, _stored_image_geometry(row) is None
+    return image_id, content_hash, bbox, cached, needs_geometry
 
 
 def _try_save_image_geometry(key: tuple[int, str], geometry: tuple[int, int, int]) -> bool:
@@ -3374,52 +3388,116 @@ def _remember_image_geometry(
         _schedule_image_geometry_retry()
 
 
-def _render_registered_preview(
-    preview_id: int, image_id: int, content_hash: str | None,
-    bbox: tuple[int, int, int, int] | None, generation: int, needs_geometry: bool,
-) -> Path:
+def _load_registered_preview(image_id: int, content_hash: str, generation: int):
     library.get_generation(generation)
-    if content_hash:
-        cached = _cached_registered_preview(preview_id, content_hash, bbox)
-        if cached is not None:
-            return cached
     locations = list_image_locations([image_id], include_source_hash=True).get(image_id, ())
     failed = False
     for location in locations:
         library.get_generation(generation)
         source = location["path"]
         try:
-            if not content_hash:
-                # Older backups still work through the original file-identity cache.
-                return (
-                    ensure_face_thumbnail(preview_id, source, bbox)
-                    if bbox is not None else Path(ensure_image_thumbnail(preview_id, source))
-                )
-            image, geometry = decode_verified_preview(source, location.get("source_hash", content_hash))
+            return decode_verified_preview(source, location.get("source_hash", content_hash))
         except FileNotFoundError:
             continue
         except (OSError, ValueError, Image.DecompressionBombError):
             failed = True
             continue
 
-        with image:
-            library.get_generation(generation)
-            try:
-                thumbnail = (
-                    write_face_thumbnail(preview_id, content_hash, bbox, image, geometry[0])
-                    if bbox is not None else write_image_thumbnail(preview_id, content_hash, image, geometry[0])
-                )
-            except (OSError, ValueError) as exc:
-                raise HTTPException(
-                    status_code=422, detail="Das Vorschaubild konnte nicht erstellt werden.",
-                ) from exc
-        if needs_geometry:
-            _remember_image_geometry(image_id, content_hash, geometry, generation)
-        return thumbnail
-
     if failed:
         raise HTTPException(status_code=422, detail="Das Vorschaubild konnte nicht erstellt werden.")
     raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
+
+
+def _render_legacy_preview(request: PreviewRequest, image_id: int, generation: int) -> Path:
+    library.get_generation(generation)
+    failed = False
+    for location in list_image_locations([image_id]).get(image_id, ()):
+        library.get_generation(generation)
+        try:
+            if request.box is not None:
+                return ensure_face_thumbnail(request.preview_id, location["path"], request.box)
+            return Path(ensure_image_thumbnail(request.preview_id, location["path"]))
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, Image.DecompressionBombError):
+            failed = True
+    if failed:
+        raise HTTPException(status_code=422, detail="Das Vorschaubild konnte nicht erstellt werden.")
+    raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
+
+
+def _check_preview_publication(
+    batch: PreviewBatch, request: PreviewRequest, image_id: int, content_hash: str, generation: int,
+) -> None:
+    batch.check_active()
+    library.get_generation(generation)
+    current = _preview_source(request.preview_id, request.box is not None)
+    if current is None or current[:3] != (image_id, content_hash, request.box):
+        raise HTTPException(status_code=409, detail="Das Bild wurde geändert. Bitte lade es erneut.")
+    library.get_generation(generation)
+    batch.check_active()
+
+
+def _render_registered_previews(batch: PreviewBatch, image_id: int, content_hash: str, generation: int) -> None:
+    image = upright = None
+    geometry = None
+    saved_geometry = False
+    source_error = None
+    try:
+        while (request := batch.take()) is not None:
+            validated = False
+
+            def guard() -> None:
+                nonlocal validated
+                _check_preview_publication(batch, request, image_id, content_hash, generation)
+                validated = True
+
+            try:
+                library.get_generation(generation)
+                path = _cached_registered_preview(request.preview_id, content_hash, request.box)
+                if path is not None:
+                    guard()
+                    batch.finish(request, path)
+                    continue
+                if source_error is not None:
+                    raise source_error
+                if image is None:
+                    try:
+                        image, geometry = _load_registered_preview(image_id, content_hash, generation)
+                    except HTTPException as error:
+                        source_error = error
+                        raise
+                assert geometry is not None
+                library.get_generation(generation)
+                batch.check_active()
+                if request.box is None:
+                    path = write_image_thumbnail(
+                        request.preview_id, content_hash, image, geometry[0], before_publish=guard,
+                    )
+                else:
+                    if upright is None:
+                        upright = orient_image(image, geometry[0])
+                    path = write_oriented_face_thumbnail(
+                        request.preview_id, content_hash, request.box, upright, geometry[0], before_publish=guard,
+                    )
+                # A writer can return an already-rendered entry without publishing.
+                if not validated:
+                    guard()
+                if request.needs_geometry and not saved_geometry:
+                    _remember_image_geometry(image_id, content_hash, geometry, generation)
+                    saved_geometry = True
+                batch.finish(request, path)
+            except (OSError, ValueError) as error:
+                failure = HTTPException(status_code=422, detail="Das Vorschaubild konnte nicht erstellt werden.")
+                failure.__cause__ = error
+                batch.finish(request, failure)
+            except Exception as error:
+                batch.finish(request, error)
+    finally:
+        if upright is not None and upright is not image:
+            upright.close()
+        if image is not None:
+            image.close()
 
 
 async def _serve_thumbnail(preview_id: int, request: Request, *, face: bool = False) -> Response:
@@ -3437,9 +3515,20 @@ async def _serve_thumbnail(preview_id: int, request: Request, *, face: bool = Fa
         else:
             library.get_generation(generation)
             return response
-    thumbnail = await _run_source_work(
-        partial(_render_registered_preview, preview_id, image_id, content_hash, bbox, generation, needs_geometry),
-    )
+    derivative = PreviewRequest(preview_id, bbox, needs_geometry)
+    if content_hash:
+        async def render(batch: PreviewBatch) -> None:
+            await _run_source_work(partial(_render_registered_previews, batch, image_id, content_hash, generation))
+
+        try:
+            thumbnail = await _preview_requests.request(generation, image_id, content_hash, derivative, render)
+        except PreviewQueueFull as error:
+            raise HTTPException(
+                status_code=503, detail="Die Fotoquellen sind gerade ausgelastet. Bitte versuche es erneut.",
+                headers={"Retry-After": "2"},
+            ) from error
+    else:
+        thumbnail = await _run_source_work(partial(_render_legacy_preview, derivative, image_id, generation))
     library.get_generation(generation)
     try:
         response = await run_in_threadpool(_thumbnail_response, thumbnail, request)
