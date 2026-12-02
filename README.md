@@ -45,7 +45,7 @@ Mit **Zurück** und **Vorwärts** kehrst du zu früheren Ansichten zurück. Beim
 
 ## Bebilderte Tour
 
-Die Screenshots zeigen Face Manager im Modus **Dunkel**. Die Landschaftsaufnahmen stammen vom U.S. National Park Service. [Bildnachweise zu den Nationalparkfotos](docs/screenshots/photo-credits.md)
+Die meisten Screenshots zeigen Face Manager im Modus **Dunkel**. Die Landschaftsaufnahmen stammen vom U.S. National Park Service. [Bildnachweise zu den Nationalparkfotos](docs/screenshots/photo-credits.md)
 
 Die Porträts und Reisefotos im älteren Bedienvideo wurden mit OpenAI erzeugt. [Älteres Bedienvideo mit englischen Texteinblendungen (ohne Ton)](docs/screenshots/face-manager-demo.mp4?raw=true)
 
@@ -66,7 +66,7 @@ Mit **Mit Bild suchen** kannst du zum Beispiel einen Ausschnitt aus einem Chat a
 
 ![Importdialog mit ausgewählten Bilderordnern](docs/screenshots/import-sources.webp)
 
-![Blick durch North Window auf Turret Arch in der Vollbildgalerie mit Navigation und Speicherort](docs/screenshots/photo-gallery.webp)
+![Blick durch North Window auf Turret Arch in der Vollbildgalerie mit geöffneten Bilddetails und der Aktion Ähnliche Fotos](docs/screenshots/photo-gallery.webp)
 
 Unter **Bilder → Ordner verwalten** findest du deine Bilderordner auch nach dem Löschen der Importhistorie. Mit **Jetzt prüfen** suchst du nach neuen Fotos und Unterordnern. Anschließend kannst du **Neue Fotos importieren** wählen oder den automatischen Import für diesen Ordner aktivieren. Für Ordner, die aus einer älteren Importhistorie übernommen wurden, kannst du **Automatisch prüfen** einschalten.
 

@@ -258,6 +258,21 @@ class VisualSearchTest(unittest.TestCase):
                 self.fail("An expired library lease opened a connection")
             self.assertEqual(error.exception.status_code, 409)
 
+    def test_paused_status_can_retry_after_a_library_write_lock(self):
+        self.data_root.mkdir()
+        (self.data_root / "visual-search-settings.json").write_text(
+            '{"enabled": true, "paused": true}', encoding="utf-8",
+        )
+        service = self.service()
+        with closing(sqlite3.connect(schema.DB_PATH)) as writer:
+            writer.execute("PRAGMA journal_mode = DELETE")
+            writer.execute("BEGIN EXCLUSIVE")
+            with self.assertRaises(VisualSearchError) as error:
+                service.status()
+            self.assertEqual(error.exception.status_code, 409)
+            writer.rollback()
+        self.assertEqual(service.status()["state"], "paused")
+
     def test_interrupted_index_cycle_retries_when_foreground_clears(self):
         self.photo("one", (240, 20, 0))
         self.photo("two", (55, 180, 0))

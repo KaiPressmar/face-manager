@@ -21,6 +21,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from ..db import schema
+from ..db.errors import sqlite_is_busy
 from .photo_identity import file_identity, open_registered_photo
 
 logger = logging.getLogger(__name__)
@@ -341,7 +342,7 @@ class VisualSearchService:
                     conn.row_factory = sqlite3.Row
                     yield conn
             except sqlite3.OperationalError as error:
-                if getattr(error, "sqlite_errorcode", 0) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                if sqlite_is_busy(error):
                     raise VisualSearchError(409, "Die Bildsuche ist gerade beschäftigt. Versuche es erneut.") from error
                 raise
         finally:

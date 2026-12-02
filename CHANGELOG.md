@@ -17,7 +17,7 @@ Requests, nicht in diese Versionshinweise.
 
 - Fotovorschauen und Gesichtsausschnitte desselben Fotos laden schneller, wenn sie gleichzeitig angefordert werden. Die Fotosuche reagiert bei Dateinamen und eingegrenzter Bildähnlichkeit zügiger.
 - Hell und Dunkel sind in der ganzen App aufeinander abgestimmt. Hauptaktionen, ausgewählte Einträge und der Tastaturfokus sind leichter zu unterscheiden.
-- Face Manager läuft auf PCs und Laptops mit Windows oder Ubuntu.
+- Face Manager läuft auf Windows und Ubuntu. Die letzte Version für Android ist v0.23.0.
 - In kleineren Laptopfenstern bleiben die Karte und ihre Fotos oder Reisestopps nebeneinander sichtbar.
 - Die Rundtour markiert wichtige Bedienelemente direkt in der App und lässt sich an der zuletzt besuchten Stelle fortsetzen.
 - „Gesichter prüfen“ führt zu offenen Vorschlägen oder unbenannten Gesichtern. Aus der Prüfung oder von der Karte findest du direkt zum Ausgangsfoto oder Album zurück.
@@ -29,7 +29,7 @@ Requests, nicht in diese Versionshinweise.
 - Die Import-Restzeit berücksichtigt bereits bekannte und neu analysierte Fotos. Bei stark wechselndem Aufwand zeigt Face Manager den Fortschritt ohne Restzeit an.
 - Die Bildsuche findet auch stark verkleinerte oder komprimierte Versionen derselben Aufnahme leichter.
 - Beim Import erkennt Face Manager Gesichter in gedrehten und gespiegelten Fotos in ihrer aufrechten Ausrichtung.
-- Wenn die Bibliothek gerade andere Änderungen speichert, kannst du den Import oder das Speichern eines Albums mit deinen bisherigen Eingaben erneut versuchen.
+- Wenn die Bibliothek gerade Änderungen speichert, kannst du die Bildsuche, den Import oder das Speichern eines Albums mit deinen bisherigen Eingaben erneut versuchen.
 
 ## [0.23.0] - 2026-11-30
 
