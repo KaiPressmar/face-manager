@@ -27,3 +27,7 @@ Die Druckwerte beschreiben die exportierte Bilddatei. Buchfalz und produktspezif
 ## Weitere Möglichkeiten
 
 Für ein ganzes Panorama-Doppelseitenbild wären frei konfigurierbare Falz- und Sicherheitszonen hilfreich. Ein detaillierter Stadtausschnitt könnte von einer optionalen Straßenebene profitieren. Dafür müssten Datenquelle, Lizenz und Verfügbarkeit im Offline-Export geklärt sein. Der aktuelle Entwurf setzt auf die vorhandene Offline-Karte und die Ausgabe als einsetzbares Bild. Anbieter- und buchproduktspezifische Bestellabläufe gehören nicht zur Anwendung.
+
+## Abnahmeergebnis
+
+Die lokale Prüfung und der vollständige Chromium-Lauf waren erfolgreich, ebenso der Reiseablauf mit 2.920 Fotos. Der Test hat den korrigierten Entwurf erneut geöffnet, im SVG zwei verbleibende Routenabschnitte geprüft und aus dem heruntergeladenen PNG 3.307 × 2.480 Pixel sowie den Dichtewert für 300 dpi gelesen. Die kompakten und mehrdeutigen Fälle wurden zusätzlich mit einer kontrolliert veränderten Stoppliste geprüft.
