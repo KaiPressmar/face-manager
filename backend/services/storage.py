@@ -62,7 +62,7 @@ from .filename_format import (
     filename_validation_error,
 )
 from .geo_query import GeoPhotoSelection, photo_selection_sql
-from .photo_identity import RegisteredPhotoChanged, open_registered_photo
+from .photo_identity import RegisteredPhotoChanged, database_file_identity, file_identity, open_registered_photo
 
 _CAPTURE_FIELD_NAMES = ("content_hash", "visual_hash", "directory", "captured_at", "captured_at_utc", "capture_time_source")
 _CAPTURE_FIELDS = ", ".join(f"i.{field}" for field in _CAPTURE_FIELD_NAMES)
@@ -5350,14 +5350,14 @@ def _move_rename_location(source: str, target: str, source_stat, staging: str):
 
 
 def _publish_registered_rename(intent, destination: str, file_info) -> None:
+    device, inode, size, modified, changed = database_file_identity(file_identity(file_info))
     with closing(get_conn()) as conn, conn:
         cur = conn.execute(
             """UPDATE image_location
                SET path = ?, filename = ?, file_size = ?, modified_at_ns = ?,
                    file_device = ?, file_inode = ?, file_changed_at_ns = ?
                WHERE id = ? AND image_id = ? AND path = ?""",
-            (destination, os.path.basename(destination), file_info.st_size, file_info.st_mtime_ns,
-             file_info.st_dev, file_info.st_ino, file_info.st_ctime_ns,
+            (destination, os.path.basename(destination), size, modified, device, inode, changed,
              intent["location_id"], intent["image_id"], intent["source_path"]),
         )
         if cur.rowcount == 0:

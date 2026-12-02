@@ -1185,11 +1185,12 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             exif[274] = 6
             Image.new("RGB", (64, 32), "teal").save(first, exif=exif)
             copy.write_bytes(first.read_bytes())
-            bbox = (4, 5, 10, 12)
+            upright_box = (4, 5, 10, 12)
+            raw_box = (5, 18, 12, 10)
             resources = Mock()
             model = resources.get_model.return_value
             model.detect_and_embed.return_value = [
-                {"bbox": bbox, "embedding": np.zeros(512, dtype=np.float32)}
+                {"bbox": upright_box, "embedding": np.zeros(512, dtype=np.float32)}
             ]
             resources.get_clusterer.return_value.add_and_assign.return_value = (np.array([1]), None)
             processor = ImportProcessor(resources)
@@ -1206,16 +1207,18 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     image = conn.execute(
                         "SELECT id, content_hash, raw_width, raw_height, exif_orientation FROM image"
                     ).fetchone()
-                    face = conn.execute("SELECT id FROM face").fetchone()
+                    face = conn.execute("SELECT id, bbox_x, bbox_y, bbox_w, bbox_h FROM face").fetchone()
                     paths = {row[0] for row in conn.execute("SELECT path FROM image_location")}
                 self.assertEqual(paths, {str(first), str(copy)})
                 self.assertEqual(tuple(image)[2:], (64, 32, 6))
+                self.assertEqual(tuple(face)[1:], raw_box)
                 thumbnail = get_cached_image_thumbnail(image["id"], image["content_hash"])
                 self.assertIsNotNone(thumbnail)
                 with Image.open(thumbnail) as preview:
                     self.assertEqual(preview.size, (32, 64))
-                self.assertIsNotNone(get_cached_face_thumbnail(face["id"], image["content_hash"], bbox))
+                self.assertIsNotNone(get_cached_face_thumbnail(face["id"], image["content_hash"], raw_box))
             self.assertEqual(model.detect_and_embed.call_count, 1)
+            self.assertEqual(model.detect_and_embed.call_args.args[0].shape, (64, 32, 3))
 
     def test_preview_failure_after_commit_does_not_undo_import(self):
         with tempfile.TemporaryDirectory() as temp_dir:

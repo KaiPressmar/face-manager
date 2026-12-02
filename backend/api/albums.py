@@ -202,6 +202,12 @@ def _album_call(operation, *args, write=False, **kwargs):
         library.get_generation(generation)
         try:
             result = operation(*args, **kwargs)
+        except albums.AlbumWriteBusyError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Die Bibliothek speichert gerade andere Änderungen. Versuche es gleich erneut.",
+                headers={"Retry-After": "2"},
+            ) from exc
         except albums.AlbumPhotosMissingError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except LookupError as exc:

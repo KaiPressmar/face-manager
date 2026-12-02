@@ -22,6 +22,18 @@ def file_identity(info: os.stat_result) -> tuple[int, int, int, int, int]:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
+def database_file_identity(
+    identity: tuple[int | None, int | None, int, int, int],
+) -> tuple[int | None, int | None, int, int, int]:
+    """Use hash verification when native file IDs cannot fit SQLite integers."""
+    device, inode, size, modified, changed = identity
+    if device is not None and not -(2**63) <= device < 2**63:
+        device = None
+    if inode is not None and not -(2**63) <= inode < 2**63:
+        inode = None
+    return device, inode, size, modified, changed
+
+
 def matches_file_identity(path: str, identity: tuple[int, int, int, int, int]) -> bool:
     if os.name == "nt":
         # Windows path-based stat may report creation time where the handle

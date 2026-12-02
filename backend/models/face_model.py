@@ -39,7 +39,7 @@ SUGGESTION_SCORE_THRESHOLD = .36
 _openvino_lock = Lock()
 _openvino_registered = False
 _openvino_dll_directory = None
-_SHARED_PREPROCESSING_VERSION = "raw-pillow-rgb-insightface-l2-f32le-512-v2"
+_SHARED_PREPROCESSING_VERSION = "exif-upright-pillow-rgb-insightface-l2-f32le-512-v3"
 _BUFFALO_WEIGHTS = {"detection": "det_10g.onnx", "recognition": "w600k_r50.onnx"}
 _BUFFALO_UNUSED = {"1k3d68.onnx", "2d106det.onnx", "genderage.onnx"}
 

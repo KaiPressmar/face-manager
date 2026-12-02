@@ -16,6 +16,7 @@ from backend.services.import_queue import ImportQueue
 from backend.services import import_sources
 from backend.services.import_sources import ImportSources
 from backend.services.photo_identity import file_identity
+from backend.services.source_reconciliation import ObservedFile
 
 
 class ImportSourcesTest(unittest.TestCase):
@@ -108,6 +109,22 @@ class ImportSourcesTest(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT path FROM image WHERE id = ?", (image_id,)).fetchone()[0], str(moved))
             self.assertEqual(conn.execute("SELECT image_id FROM face").fetchone()[0], image_id)
             self.assertEqual(conn.execute("SELECT image_id FROM album_photo").fetchone()[0], image_id)
+
+    def test_move_with_wide_file_ids_keeps_the_verified_location(self):
+        original = self.root / "known.jpg"
+        image_id = self.add_photo(original)
+        moved = self.root / "moved.jpg"
+        original.rename(moved)
+        _, _, size, modified, changed = file_identity(moved.stat())
+        with closing(schema.get_conn()) as conn, conn:
+            old, = import_sources._locations(conn, str(self.root))
+            observed = ObservedFile(str(moved), (2**127, 2**63, size, modified, changed), old.digest)
+            self.assertTrue(import_sources._move_location(conn, old, observed))
+            location = conn.execute(
+                "SELECT image_id, path, file_device, file_inode, file_size, modified_at_ns, file_changed_at_ns "
+                "FROM image_location",
+            ).fetchone()
+            self.assertEqual(tuple(location), (image_id, str(moved), None, None, size, modified, changed))
 
     def test_ambiguous_locations_are_never_relinked_or_imported(self):
         original = self.root / "old.jpg"

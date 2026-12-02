@@ -22,6 +22,7 @@ import numpy as np
 from PIL import Image
 
 from ..config import EMBEDDING_DIM
+from .face_geometry import detect_upright_faces
 from .preview_cache import get_image_geometry
 from .shared_sync_jobs import make_job_descriptor, validate_job_descriptor
 from .shared_sync_transport import MAX_ATTEMPTS, InvalidTransportData, PublishConflictError, UnknownPublishError
@@ -434,7 +435,7 @@ class SharedAnalysisExchange:
             self._renew(job, attempt)
             if model.shared_pipeline_signature() != job["pipeline_signature"]:
                 raise InvalidTransportData("Shared analysis pipeline changed before inference")
-            faces = model.detect_and_embed(pixels)
+            faces = detect_upright_faces(model, pixels, geometry)
             if model.shared_pipeline_signature() != job["pipeline_signature"]:
                 raise InvalidTransportData("Shared analysis pipeline changed during inference")
             return encode_analysis(

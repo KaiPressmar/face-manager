@@ -3,6 +3,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -105,6 +106,47 @@ class ImportQueueTest(unittest.TestCase):
         self.processor.release.set()
         self.wait_for(lambda: len(self.processor.started) == 2)
         self.assertEqual(first["status"], "queued")
+
+    def test_locked_dispatch_keeps_queued_jobs_in_fifo_order(self):
+        self.queue.stop()
+
+        def nonblocking_connection():
+            conn = sqlite3.connect(self.db_path, timeout=0)
+            conn.row_factory = sqlite3.Row
+            return conn
+
+        repository = ImportJobRepository(nonblocking_connection)
+        self.queue = ImportQueue(self.processor, repository=repository, auto_start=False)
+        first = self.queue.enqueue("/photos/first")["id"]
+        second = self.queue.enqueue("/photos/second")["id"]
+        previous = self.queue._jobs[first]
+        previous.issue_counts = {"image_unreadable": 1}
+        previous.issues = [{"path": "/photos/first/broken.jpg", "kind": "image_unreadable"}]
+        repository.update(previous)
+        attempted = threading.Event()
+        update = repository.update
+
+        def record_conflict(job):
+            try:
+                return update(job)
+            except sqlite3.OperationalError:
+                attempted.set()
+                raise
+
+        with patch.object(repository, "update", side_effect=record_conflict):
+            with closing(nonblocking_connection()) as writer, writer:
+                writer.execute("BEGIN IMMEDIATE")
+                self.queue.start()
+                self.assertTrue(attempted.wait(1.0))
+                self.assertEqual(self.processor.started, [])
+                pending = self.queue.snapshot()["jobs"]
+                self.assertEqual([(job["id"], job["status"]) for job in pending], [(first, "queued"), (second, "queued")])
+                self.assertEqual(pending[0]["issues"], [{"path": "/photos/first/broken.jpg", "kind": "image_unreadable"}])
+                self.assertEqual(pending[0]["issue_counts"], {"image_unreadable": 1})
+                self.assertEqual(writer.execute("SELECT status FROM import_job WHERE id = ?", (first,)).fetchone()[0], "queued")
+            self.processor.release.set()
+            self.wait_for(lambda: all(job["status"] == "completed" for job in self.queue.snapshot()["jobs"]))
+        self.assertEqual(self.processor.started, ["/photos/first", "/photos/second"])
 
     def test_failed_terminal_write_releases_slot_and_reports_error(self):
         first = self.queue.enqueue("/photos/first")
@@ -484,15 +526,19 @@ class ImportQueueTest(unittest.TestCase):
 
         self.assertAlmostEqual(frequent.seconds, sparse.seconds, delta=1.0)
 
-    def test_live_eta_calibrates_from_first_completed_interval(self):
+    def test_live_eta_calibrates_from_three_positive_intervals(self):
         tracker = LiveStageTiming(
             stage="processing",
             last_progress=0,
             last_sample_at=10.0,
         )
 
-        tracker.observe(2, 14.0)
+        tracker.observe(1, 10.1)
+        tracker.observe(2, 10.1)
+        tracker.observe(4, 14.1)
+        self.assertIsNone(tracker.seconds_per_unit)
 
+        tracker.observe(5, 16.1)
         self.assertEqual(tracker.seconds_per_unit, 2.0)
 
     def test_running_eta_waits_for_size_and_live_throughput(self):
@@ -521,14 +567,58 @@ class ImportQueueTest(unittest.TestCase):
             last_sample_at=10.0,
         )
         self.queue._live_stage_timing[processing.id] = tracker
+        self.queue._stage_stats["processing"].avg_seconds_per_unit = 0.07
 
         self.assertFalse(self.queue._has_reliable_live_eta(scanning))
         self.assertFalse(self.queue._has_reliable_live_eta(processing))
 
         tracker.observe(101, 12.0)
+        tracker.observe(102, 14.0)
+        self.assertFalse(self.queue._has_reliable_job_eta(processing))
 
+        tracker.observe(103, 16.0)
         self.assertTrue(self.queue._has_reliable_live_eta(processing))
         self.assertTrue(self.queue._has_reliable_job_eta(processing))
+
+    def test_import_eta_calibrates_and_stays_useful_after_a_short_first_interval(self):
+        self.queue.stop()
+        self.queue = ImportQueue(repository=self.repository, auto_start=False)
+        self.queue._stage_stats["processing"].avg_seconds_per_unit = 0.07
+        observed_at = 100.0
+        with patch("backend.services.import_queue.time.monotonic", side_effect=lambda: observed_at):
+            job_id = self.queue.enqueue("/photos/mixed-sizes")["id"]
+            self.assertIsNotNone(self.queue.snapshot()["jobs"][0]["eta_seconds"])
+            self.queue._pending.remove(job_id)
+            self.queue._active_job_ids.add(job_id)
+            self.queue._jobs[job_id].status = "running"
+            report = self.queue._progress_callback(job_id)
+            report({"stage": "loading_model", "total_images": 68})
+            observed_at += 2.0
+            report({"stage": "loading_index"})
+            observed_at += 2.0
+            report({"stage": "processing", "stage_total": 68})
+
+            # The first callback times only the end of one image. Later
+            # callbacks include full inference, with slower files near the end.
+            intervals = [0.07] + [1.6] * 24 + [2.0] * 26 + [3.8] * 17
+            checkpoints = {}
+            for completed, interval in enumerate(intervals, start=1):
+                next_at = observed_at + interval
+                while observed_at + 0.5 < next_at:
+                    observed_at += 0.5
+                    self.queue.snapshot()
+                observed_at = next_at
+                report({"processed_images": completed, "stage_current": completed})
+                snapshot = self.queue.snapshot()
+                job = snapshot["jobs"][0]
+                station = next(item for item in job["stations"] if item["key"] == "processing")
+                checkpoints[completed] = (job["eta_seconds"], station["eta_seconds"])
+
+        self.assertEqual(checkpoints[1], (None, None))
+        self.assertEqual(checkpoints[2], (None, None))
+        for completed, expected in ((3, 104), (25, 70), (51, 36), (65, 11)):
+            for eta in checkpoints[completed]:
+                self.assertAlmostEqual(eta, expected, delta=3)
 
     def test_station_eta_does_not_guess_unmeasured_processing_time(self):
         job = ImportJob(

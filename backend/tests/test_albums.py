@@ -43,6 +43,31 @@ class AlbumsTest(unittest.TestCase):
                 )
             conn.commit()
 
+    def test_album_write_busy_retains_changes_for_a_manual_retry(self):
+        self._photos([(1, 0, 0, None)])
+        request = album_api._AlbumCreateBody(name="Urlaub", image_ids=[1])
+
+        def nonblocking_connection():
+            conn = schema.get_conn()
+            conn.execute("PRAGMA busy_timeout = 0")
+            return conn
+
+        with patch.object(app.event_hub, "publish") as event:
+            with closing(schema.get_conn()) as writer, writer:
+                writer.execute("BEGIN IMMEDIATE")
+                with patch.object(albums, "get_conn", side_effect=nonblocking_connection):
+                    with self.assertRaises(HTTPException) as busy:
+                        album_api.create_album(request)
+                self.assertEqual(busy.exception.status_code, 503)
+                self.assertEqual(busy.exception.headers, {"Retry-After": "2"})
+                self.assertIn("Versuche es gleich erneut", busy.exception.detail)
+                event.assert_not_called()
+                self.assertEqual(albums.list_albums(), [])
+            album = album_api.create_album(request)
+            event.assert_called_once()
+        self.assertEqual(album["photo_count"], 1)
+        self.assertEqual(albums.list_albums(), [album])
+
     def test_membership_and_cover_are_idempotent_and_album_deletion_keeps_photos(self):
         self._photos([(1, 0, 0, None), (2, 0, 0, None), (3, 0, 0, None)])
         with patch.object(app.event_hub, "publish") as event:

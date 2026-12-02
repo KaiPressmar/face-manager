@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from ..db.errors import sqlite_is_busy
 from ..db.schema import get_conn
 from .geo_query import GeoPhotoSelection, photo_selection_sql
 
@@ -23,6 +25,10 @@ _ALBUM_SUMMARY = """SELECT a.id, a.name, a.journey, a.layout_draft, a.created_at
 
 class AlbumPhotosMissingError(LookupError):
     """The submitted photo selection belongs to an earlier library state."""
+
+
+class AlbumWriteBusyError(RuntimeError):
+    """The album change could not acquire or keep SQLite's write lock."""
 
 
 def _now() -> str:
@@ -74,9 +80,14 @@ def get_album(album_id: str) -> dict:
 
 @contextmanager
 def _album_write():
-    with closing(get_conn()) as conn, conn:
-        conn.execute("BEGIN IMMEDIATE")
-        yield conn
+    try:
+        with closing(get_conn()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            yield conn
+    except sqlite3.OperationalError as exc:
+        if not sqlite_is_busy(exc):
+            raise
+        raise AlbumWriteBusyError() from exc
 
 
 def _insert_photos(
