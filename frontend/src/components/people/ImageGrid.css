@@ -258,7 +258,10 @@
 }
 
 @media (max-width: 520px) {
-  .filter-bar__photo-search .filter-bar__search { flex-basis: 7rem; }
+  .filter-bar__photo-search .filter-bar__search {
+    flex-basis: 0;
+    min-inline-size: 4.5rem;
+  }
 
   .filter-bar--photos .filter-bar__actions {
     display: contents;
