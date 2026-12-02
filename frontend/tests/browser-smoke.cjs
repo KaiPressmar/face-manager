@@ -604,11 +604,12 @@ async function existingFlow(browser, errors) {
     await page.getByRole('button', { name: 'Gesichter prüfen', exact: true }).click();
     await page.getByRole('button', { name: /^Ohne Namen / }).click();
     await page.getByRole('button', { name: /^Alle Zuordnungen/ }).click();
-    const cards = page.locator('.page-pane--active button.cluster-person-browser__cluster-card');
-    await cards.first().waitFor();
-    const card = (await cards.count()) > 1 ? cards.nth(1) : cards.first();
-    await card.focus();
-    await page.keyboard.press('Enter');
+    const personTree = page.getByRole('group', { name: 'Personen und Gesichtsgruppen', exact: true });
+    const anna = personTree.locator('.cluster-person-tree__item').filter({
+      has: page.getByRole('button', { name: /^Anna Beispiel\b/ }),
+    });
+    const card = anna.getByRole('group').getByRole('button').first();
+    await card.press('Enter');
     await card.and(page.locator('[aria-pressed="true"]')).waitFor();
     await page.getByRole('button', { name: 'Person bearbeiten' }).click();
     const personDialog = page.getByRole('dialog', { name: 'Person verwalten' });
