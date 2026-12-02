@@ -9,15 +9,23 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+### Verbessert
+
+### Behoben
+
+## [0.24.0] - 2026-12-02
+
+### Neu
+
 - Öffne unter „Aktivitäten“ die Fotos eines Imports und prüfe gezielt die Gesichter, die dabei hinzugekommen sind.
 - Suche in „Bilder“ nach Dateinamen oder Ordnerpfaden und kombiniere die Suche mit Filtern für Personen, Alben und Zeiträume.
 - Suche mit einem Beispielbild oder direkt aus der Galerie nach ähnlichen Fotos und vergleiche die Treffer mit deiner Vorlage. Face Manager bereitet deine Fotos dafür auf Wunsch im Hintergrund vor.
 
 ### Verbessert
 
-- Fotovorschauen und Gesichtsausschnitte desselben Fotos laden schneller, wenn sie gleichzeitig angefordert werden. Die Fotosuche reagiert bei Dateinamen und eingegrenzter Bildähnlichkeit zügiger.
+- Wenn du ein Foto und die darauf erkannten Gesichter gleichzeitig ansiehst, laden die Vorschauen schneller. Auch die Suche nach Dateinamen und nach ähnlichen Fotos in einem Album oder Personenprofil reagiert zügiger.
 - Hell und Dunkel sind in der ganzen App aufeinander abgestimmt. Hauptaktionen, ausgewählte Einträge und der Tastaturfokus sind leichter zu unterscheiden.
-- Face Manager läuft auf Windows und Ubuntu. Die letzte Version für Android ist v0.23.0.
+- Face Manager läuft auf Windows und Ubuntu. Bis einschließlich v0.23.0 lässt sich die App auch für Android aus dem Quellcode bauen.
 - In kleineren Laptopfenstern bleiben die Karte und ihre Fotos oder Reisestopps nebeneinander sichtbar.
 - Die Rundtour markiert wichtige Bedienelemente direkt in der App und lässt sich an der zuletzt besuchten Stelle fortsetzen.
 - „Gesichter prüfen“ führt zu offenen Vorschlägen oder unbenannten Gesichtern. Aus der Prüfung oder von der Karte findest du direkt zum Ausgangsfoto oder Album zurück.
