@@ -15,6 +15,12 @@ PREFIX = "opt/face-manager"
 MANIFEST = f"{PREFIX}/bundle-manifest.json"
 DESKTOP_FILE = f"usr/share/applications/{PACKAGE}.desktop"
 MAX_RELEASE_BYTES = 2 * 1024**3
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+VISUAL_ASSET_DIR = "backend/models/visual-assets"
+VISUAL_ASSETS = {
+    f"{PREFIX}/{VISUAL_ASSET_DIR}/{filename}"
+    for filename in ("mobilenet.onnx", "mobilenet.json", "LICENSE")
+}
 EXPECTED_DISTRIBUTIONS = {
     "onnxruntime-gpu": "1.26.0",
     "onnxruntime-ep-openvino": "1.8.1",
@@ -51,7 +57,7 @@ NVIDIA_LIBRARIES = {
     "curand/lib/libcurand.so.10",
     "cudnn/lib/libcudnn.so.9",
 }
-REQUIRED_FILES |= {f"{PREFIX}/vendor/nvidia/{name}" for name in NVIDIA_LIBRARIES}
+REQUIRED_FILES |= VISUAL_ASSETS | {f"{PREFIX}/vendor/nvidia/{name}" for name in NVIDIA_LIBRARIES}
 RUNTIME_DEPENDENCIES = (
     "python3.14",
     "python3-gi",
@@ -118,7 +124,12 @@ def check(artifact, version):
                     values[name] = archive.extractfile(member).read().decode("utf-8").strip()
                 if name == "usr/bin/face-manager" and not member.mode & 0o111:
                     raise SystemExit("The desktop launcher is not executable")
-                if name.endswith(".onnx") or "/.insightface/" in name:
+                if name in VISUAL_ASSETS:
+                    source = (PROJECT_ROOT / name.removeprefix(f"{PREFIX}/")).read_bytes()
+                    if (not member.isfile() or member.size != len(source)
+                            or archive.extractfile(member).read() != source):
+                        raise SystemExit(f"A bundled visual encoder asset differs from the release source: {name}")
+                elif name.endswith(".onnx") or "/.insightface/" in name:
                     raise SystemExit(f"An ONNX model was bundled: {name}")
                 if Path(name).name.startswith(("libcuda.so", "libnvidia-ml.so")):
                     raise SystemExit(f"A host driver library was bundled: {name}")
