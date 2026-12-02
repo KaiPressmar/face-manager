@@ -922,7 +922,8 @@ const ImageRenamePage: React.FC<{
           setGroupingMode(nextSortBy);
           setSortDirection(nextDirection);
         }}
-        selectedFolderCount={selectedFolders.length}
+        selectedFolders={selectedFolders}
+        onRemoveFolder={(folder) => setSelectedFolders((current) => current.filter((entry) => entry !== folder))}
         onOpenFolderFilter={() => setShowFolderFilter(true)}
         resultCount={total}
         totalCount={libraryTotal}
@@ -935,29 +936,6 @@ const ImageRenamePage: React.FC<{
           setSelectedPersons([]);
         } : undefined}
       />
-
-      {selectedFolders.length > 0 && (
-        <div className="active-folder-filters">
-          <span>Ausgewählte Ordner</span>
-          {selectedFolders.map((folder) => (
-            <button
-              key={folder}
-              title={folder}
-              onClick={() =>
-                setSelectedFolders((current) =>
-                  current.filter((path) => path !== folder),
-                )
-              }
-            >
-              {pathBasename(folder)}
-              <b>×</b>
-            </button>
-          ))}
-          <button className="clear-folder-filters" onClick={() => setSelectedFolders([])}>
-            Ordnerfilter entfernen
-          </button>
-        </div>
-      )}
 
       {loadError && (
         <div className="rename-empty-state" role="alert">

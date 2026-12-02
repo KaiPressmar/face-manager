@@ -3,12 +3,15 @@ const assert = require('node:assert/strict');
 module.exports = async function importReviewFlow(browser, errors, newPage, webBase) {
   const page = await newPage(browser, 1920, 1080, errors);
   const jobId = 'c0ffee1234567890c0ffee1234567890';
+  const completedJobId = '2'.repeat(32);
   const reviewHash = '#/gesichter-pruefen/ohne-namen/import/' + jobId;
   const newFaceIds = [101, 102, 103];
   const oldFaceIds = Array.from({ length: 12 }, (_, index) => 104 + index);
   let ready = false;
   let assigned = false;
   let requestedImportPhotos = false;
+  let historyDeletes = 0;
+  let historyRemoved = false;
   let showImportedGroup;
   const groupPublished = new Promise((resolve) => { showImportedGroup = resolve; });
   const writes = [];
@@ -19,11 +22,11 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
       total_images: 3, processed_images: 3, added_images: 3, total_faces: 3, processed_faces: 3,
       photos_available: 3, review_ready: ready, review_face_count: ready && !assigned ? 3 : 0,
     }, {
-      id: '2'.repeat(32), folder_path: '/fotos/Andere Bildformate',
+      id: completedJobId, folder_path: '/fotos/Andere Bildformate',
       status: 'completed', created_at: '2025-06-11T10:00:00Z', stage: 'completed',
       total_images: 0, processed_images: 0, added_images: 0, total_faces: 0, processed_faces: 0,
       unsupported_format_scan: { counts: { heic: 1, webp: 2 }, scope: 'folder', complete: true },
-    }],
+    }].filter((job) => job.id !== completedJobId || !historyRemoved),
     active_job_id: jobId, running_count: 1, queued_count: 0,
   });
   const unrelated = { cluster_id: 78, cluster_label: 'Ältere offene Gruppe', person_name: null, face_count: 1 };
@@ -42,6 +45,15 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
       };
     });
     await page.route('**/api/imports', (route) => route.fulfill({ json: snapshot() }));
+    await page.route(`**/api/imports/${completedJobId}/history`, (route) => {
+      assert.equal(route.request().method(), 'DELETE');
+      historyDeletes += 1;
+      if (historyDeletes === 1) {
+        return route.fulfill({ status: 503, json: { detail: 'Eintrag derzeit nicht erreichbar.' } });
+      }
+      historyRemoved = true;
+      return route.fulfill({ json: { status: 'removed' } });
+    });
     await page.route(`**/api/imports/${jobId}/review`, (route) => route.fulfill({ json: {
       review_ready: ready, face_ids: ready && !assigned ? newFaceIds : [],
       group_counts: ready && !assigned ? { 77: 3 } : {},
@@ -83,7 +95,7 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
     }));
 
     await page.goto(`${webBase}/#/bilder`);
-    const activities = page.getByRole('button', { name: /^Aktivitäten/ });
+    const activities = page.getByRole('button', { name: /^Aktivitäten(?: \(.+\))?$/ });
     const panel = page.getByRole('region', { name: 'Aktivitäten', exact: true });
     const publishImports = () => page.evaluate((data) => window.testImportEvents.dispatchEvent(
       new MessageEvent('imports', { data: JSON.stringify(data) }),
@@ -97,6 +109,30 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
     assert.equal(await formatResult.locator('[data-import-format-summary]').textContent(),
       '1 HEIC-Datei und 2 WebP-Dateien wurden wegen nicht unterstützter Formate übersprungen.');
     assert.equal(await formatResult.getByRole('button', { name: /erneut prüfen/ }).count(), 0);
+    const removeHistoryEntry = formatResult.getByRole('button', { name: /aus der Historie löschen/ });
+    const confirmation = page.getByRole('dialog', { name: 'Eintrag aus der Historie löschen?' });
+    const cancel = confirmation.getByRole('button', { name: 'Abbrechen', exact: true });
+    const remove = confirmation.getByRole('button', { name: 'Eintrag löschen', exact: true });
+    await removeHistoryEntry.press('Enter');
+    await cancel.and(page.locator(':focus')).waitFor();
+    await page.keyboard.press('Escape');
+    await removeHistoryEntry.and(page.locator(':focus')).waitFor();
+    assert.equal(await activities.getAttribute('aria-expanded'), 'true');
+    assert.equal(historyDeletes, 0);
+    await removeHistoryEntry.click();
+    await page.mouse.click(2, 2);
+    await confirmation.waitFor({ state: 'hidden' });
+    assert.equal(await activities.getAttribute('aria-expanded'), 'true');
+    assert.equal(historyDeletes, 0);
+    await removeHistoryEntry.click();
+    await remove.click();
+    await confirmation.getByRole('alert').getByText('Eintrag derzeit nicht erreichbar.').waitFor();
+    await remove.click();
+    await confirmation.waitFor({ state: 'hidden' });
+    await publishImports();
+    await formatResult.waitFor({ state: 'hidden' });
+    await panel.getByRole('button', { name: 'Aktivitäten schließen', exact: true }).and(page.locator(':focus')).waitFor();
+    assert.equal(historyDeletes, 2);
     await page.setViewportSize({ width: 1100, height: 800 });
     assert.ok(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
       'Activity results overflow the narrowed window');

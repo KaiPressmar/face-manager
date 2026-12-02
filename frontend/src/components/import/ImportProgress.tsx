@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ImportJob,
   ImportStation,
@@ -9,6 +9,7 @@ import {
   resumeImportJob,
 } from "../../utils/api";
 import { subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
+import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import TaskActionIcon from "./TaskActionIcon";
 import { importSkippedImages } from "./importSkippedImages";
 
@@ -344,6 +345,9 @@ const ImportJobCard: React.FC<{
 const ImportProgress = () => {
   const [queue, setQueue] = useState<ImportQueueState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [historyEntry, setHistoryEntry] = useState<ImportJob | null>(null);
+  const [historyNotice, setHistoryNotice] = useState("");
+  const headingRef = useRef<HTMLSpanElement>(null);
   const [collapsedByJob, setCollapsedByJob] = useState<Record<string, boolean>>(
     {},
   );
@@ -384,14 +388,15 @@ const ImportProgress = () => {
     job: ImportJob,
     action: "pause" | "resume" | "cancel" | "delete",
   ) => {
+    if (action === "delete") {
+      setHistoryEntry(job);
+      setHistoryNotice("");
+      return;
+    }
     try {
       if (action === "pause") await pauseImportJob(job.id);
       if (action === "resume") await resumeImportJob(job.id);
       if (action === "cancel") await cancelImportJob(job.id);
-      if (action === "delete") {
-        if (!window.confirm("Diesen Import dauerhaft aus der Historie löschen?")) return;
-        await deleteImportHistoryEntry(job.id);
-      }
     } catch (requestError) {
       setError(
         requestError instanceof Error
@@ -401,7 +406,7 @@ const ImportProgress = () => {
     }
   };
 
-  if (!error && visibleJobs.length === 0) return null;
+  if (!error && !historyEntry && !historyNotice && visibleJobs.length === 0) return null;
 
   const isCollapsed = (job: ImportJob) => {
     if (job.id in collapsedByJob) return collapsedByJob[job.id];
@@ -424,7 +429,7 @@ const ImportProgress = () => {
   return (
     <section className="import-queue">
       <div className="import-queue__title">
-        <span>Bilder hinzufügen</span>
+        <span ref={headingRef} tabIndex={-1}>Bilder hinzufügen</span>
         <div>
           {queue?.overall_eta_seconds != null && (
             <span>Gesamt: ca. {formatEtaDuration(queue.overall_eta_seconds)}</span>
@@ -442,6 +447,7 @@ const ImportProgress = () => {
         </div>
       )}
       {error && <div className="import-queue__error">{error}</div>}
+      {historyNotice && <p role="status">{historyNotice}</p>}
       <div className="import-queue__jobs">
         {visibleJobs.map((job) => (
           <ImportJobCard
@@ -453,6 +459,20 @@ const ImportProgress = () => {
           />
         ))}
       </div>
+      {historyEntry && <ConfirmActionDialog
+        title="Import aus der Historie löschen?"
+        confirmLabel="Eintrag löschen"
+        onClose={() => setHistoryEntry(null)}
+        onConfirm={async () => {
+          await deleteImportHistoryEntry(historyEntry.id);
+          setHistoryNotice("Der Import wurde aus der Historie gelöscht.");
+          requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
+        }}
+        returnFocusRef={headingRef}
+        errorMessage="Der Import konnte nicht aus der Historie gelöscht werden."
+      >
+        Der Verlaufseintrag für „{folderName(historyEntry.folder_path)}“ wird dauerhaft gelöscht.
+      </ConfirmActionDialog>}
     </section>
   );
 };

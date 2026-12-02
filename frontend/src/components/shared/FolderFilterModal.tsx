@@ -65,16 +65,16 @@ const FolderRow: React.FC<{
         className={`folder-tree-row${isSelected ? " folder-tree-row--selected" : ""}`}
         style={{ paddingLeft: 12 + depth * 22 }}
       >
-        <button
+        {hasChildren ? <button
           type="button"
           className="folder-expand-button"
-          onClick={() => hasChildren && onToggleExpanded(node.path)}
-          aria-label={isExpanded ? "Ordner einklappen" : "Ordner ausklappen"}
-          aria-expanded={hasChildren ? isExpanded : undefined}
-          disabled={!hasChildren || visiblePaths !== null}
+          onClick={() => onToggleExpanded(node.path)}
+          aria-label={`Unterordner von ${node.path}`}
+          aria-expanded={isExpanded}
+          disabled={visiblePaths !== null}
         >
-          {hasChildren ? (isExpanded ? "−" : "+") : ""}
-        </button>
+          {isExpanded ? "−" : "+"}
+        </button> : <span className="folder-expand-button" aria-hidden="true" />}
         <button
           type="button"
           className="folder-select-button"
@@ -119,6 +119,7 @@ const FolderFilterModal: React.FC<FolderFilterModalProps> = ({
   onClose,
 }) => {
   const dialogRef = useRef<HTMLElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
   useModalFocus(dialogRef, onClose);
   const [tree, setTree] = useState<FolderTree | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -201,7 +202,7 @@ const FolderFilterModal: React.FC<FolderFilterModalProps> = ({
               Ein ausgewählter Ordner schließt automatisch alle Unterordner ein.
             </p>
           </div>
-          <button className="modal-close-button" onClick={onClose} aria-label="Schließen">
+          <button type="button" className="modal-close-button" onClick={onClose} aria-label="Schließen">
             ×
           </button>
         </header>
@@ -210,24 +211,38 @@ const FolderFilterModal: React.FC<FolderFilterModalProps> = ({
           <label className="folder-search">
             <span aria-hidden="true">⌕</span>
             <input
+              ref={searchField}
               autoFocus
               data-initial-focus
+              type="search"
+              aria-label="Ordner oder Pfad suchen"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Ordner oder Pfad suchen"
             />
           </label>
-          <button type="button" onClick={() => setDraft(new Set())}>
+          <button type="button" disabled={draft.size === 0} onClick={() => {
+            searchField.current?.focus({ preventScroll: true });
+            setDraft(new Set());
+          }}>
             Auswahl leeren
           </button>
         </div>
 
         {draft.size > 0 && (
-          <div className="selected-folder-strip">
+          <div className="selected-folder-strip" role="group" aria-label="Ausgewählte Ordner">
             {Array.from(draft).map((path) => (
-              <button key={path} title={path} onClick={() => toggleFolder(path)}>
+              <button key={path} type="button" title={path} aria-label={`Ordner aus Auswahl entfernen: ${path}`}
+                onClick={(event) => {
+                  const chip = event.currentTarget;
+                  if (document.activeElement === chip) {
+                    const fallback = chip.nextElementSibling ?? chip.previousElementSibling ?? searchField.current;
+                    if (fallback instanceof HTMLElement) fallback.focus({ preventScroll: true });
+                  }
+                  toggleFolder(path);
+                }}>
                 <span>{pathBasename(path)}</span>
-                <b>×</b>
+                <b aria-hidden="true">×</b>
               </button>
             ))}
           </div>
@@ -242,11 +257,11 @@ const FolderFilterModal: React.FC<FolderFilterModalProps> = ({
               </button>
             </div>
           ) : !tree ? (
-            <div className="folder-browser-state">Ordner werden geladen…</div>
+            <div className="folder-browser-state" role="status">Ordner werden geladen…</div>
           ) : tree.roots.length === 0 ? (
             <div className="folder-browser-state">Noch keine Ordner entdeckt.</div>
           ) : visiblePaths && visiblePaths.size === 0 ? (
-            <div className="folder-browser-state">Kein passender Ordner gefunden.</div>
+            <div className="folder-browser-state" role="status">Kein passender Ordner gefunden.</div>
           ) : (
             tree.roots.map((root) => (
               <FolderRow
@@ -280,10 +295,11 @@ const FolderFilterModal: React.FC<FolderFilterModalProps> = ({
             <span>{draft.size === 1 ? " Ordner ausgewählt" : draft.size ? " Ordner ausgewählt" : " Ordner sichtbar"}</span>
             {tree && <small>{tree.image_count} Bilder in der Bibliothek</small>}
           </div>
-          <button className="secondary-button" onClick={onClose}>
+          <button type="button" className="secondary-button" onClick={onClose}>
             Abbrechen
           </button>
           <button
+            type="button"
             className="primary-button"
             onClick={() => onApply(Array.from(draft))}
             disabled={!tree}

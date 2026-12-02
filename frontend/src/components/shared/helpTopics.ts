@@ -80,7 +80,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Fotos suchen",
-        text: "Gib einen Teil des Dateinamens oder des Ordnerpfads in „Fotos suchen“ ein. Die Suche lässt sich mit Filtern für Personen, Alben und Aufnahmezeiträume kombinieren.",
+        text: "Gib einen Teil des Dateinamens oder des Ordnerpfads in „Fotos suchen“ ein. Über „Suchen“ wendest du die Eingabe sofort an. Die Suche lässt sich mit Filtern für Personen, Alben und Aufnahmezeiträume kombinieren.",
         emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du das Suchfeld über dem Fotoraster.",
         anchors: ["photo-search"],
       },
@@ -122,7 +122,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Fotostandorte ansehen",
-        text: "Wähle „Standorte“ und tippe einen Punkt auf der Karte an, um Fotos von diesem Ort zu sehen. Auf dem Touchscreen kannst du mit zwei Fingern zoomen.",
+        text: "Wähle „Standorte“ und tippe einen Punkt auf der Karte an, um Fotos von diesem Ort zu sehen. Unter „Karte positionieren“ springst du zu einem Land. Auf dem Touchscreen kannst du mit zwei Fingern zoomen.",
         anchors: ["map-locations"],
       },
       {
@@ -176,7 +176,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Gestaltung weiterverwenden",
-        text: "Wähle Format und Layout. Mit „Ausschnitt anpassen“ kannst du die Karte in der Vorschau verschieben und vergrößern. Speichere einzelne Seiten als PNG oder mehrere als ZIP.",
+        text: "Wähle Format und Layout. Mit „Ausschnitt anpassen“ kannst du die Karte in der Vorschau verschieben und vergrößern. Unter „Datei exportieren“ speicherst du einzelne Seiten als PNG oder mehrere als ZIP.",
         note: "Mit „Entwurf im Album speichern“ kannst du später unter „Bilder → Alben“ weiterarbeiten.",
         anchors: ["photobook"],
       },

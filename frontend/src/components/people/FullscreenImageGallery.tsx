@@ -7,6 +7,7 @@ import React, {
   useId,
   useRef,
   useState,
+  type RefObject,
 } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { fetchImageDetail, imageFileUrl, imageThumbnailUrl, openImageLocation, type FaceImage } from "../../utils/api";
@@ -16,6 +17,7 @@ import { imageAspectRatiosMatch } from "../../utils/imageGeometry";
 import { assignLabelLanes } from "../../utils/faceLabels";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import type { NormalizedFaceRectangle, SavedManualFace } from "../../utils/manualFaces";
+import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import AlbumPickerDialog from "../shared/AlbumPickerDialog";
 import ManualFaceEditor, { type ManualFaceEditorSource } from "./ManualFaceEditor";
 import { fetchMapSelection } from "../map/mapData";
@@ -81,7 +83,8 @@ interface FullscreenImageGalleryProps {
   onChange: (index: number) => void;
   onClose: () => void;
   closeLabel?: string;
-  onDelete?: (image: GalleryImage) => Promise<boolean>;
+  returnFocusRef?: RefObject<HTMLElement>;
+  onDelete?: (image: GalleryImage) => Promise<void>;
   onManualFaceSaved?: (detail: FaceImage, faceId: number) => void;
   onOpenPhotoMap?: (id: number) => void;
   visualSearchScope?: VisualSearchScope;
@@ -133,6 +136,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   onChange,
   onClose,
   closeLabel = "Galerie schließen",
+  returnFocusRef,
   onDelete,
   onManualFaceSaved,
   onOpenPhotoMap,
@@ -145,6 +149,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const [measuredImage, setMeasuredImage] = useState<{ url: string; width: number; height: number } | null>(null);
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const [isDeleting, setIsDeleting] = useState(false);
+  const [photoToDelete, setPhotoToDelete] = useState<GalleryImage>();
   const [albumPhotoId, setAlbumPhotoId] = useState<number>();
   const [showVisualSearch, setShowVisualSearch] = useState(false);
   const openVisualPhotos = useContext(VisualSearchNavigationContext);
@@ -160,7 +165,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     setDetailsOpen(false);
     detailsToggle.current?.focus();
     return true;
-  });
+  }, returnFocusRef);
   const image = images[activeIndex];
   const [locatedPhotoId, setLocatedPhotoId] = useState<number>();
   useEffect(() => {
@@ -187,7 +192,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     image.content_hash && matchingGeometry);
   const canMarkFace = !isDeleting && !sequence?.loading && !activeMedia?.retryingOriginal &&
     (Boolean(activeMedia?.originalLoaded && !originalUnavailable) || canUsePreview);
-  const nestedDialogOpen = albumPhotoId !== undefined || faceEditor !== undefined || showVisualSearch;
+  const nestedDialogOpen = photoToDelete !== undefined || albumPhotoId !== undefined || faceEditor !== undefined || showVisualSearch;
   const updateMedia = (change: Omit<GalleryMediaState, "url">) => {
     setMedia((current) => ({
       ...(current?.url === originalUrl ? current : { url: originalUrl }),
@@ -287,10 +292,12 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   };
 
   const removeCurrentImage = async () => {
-    if (!onDelete || isDeleting) return false;
+    if (!onDelete || !photoToDelete || isDeleting) return;
     setIsDeleting(true);
     try {
-      return await onDelete(image);
+      await onDelete(photoToDelete);
+      setDetailsOpen(false);
+      setMessage("Foto aus der Bibliothek entfernt.");
     } finally {
       setIsDeleting(false);
     }
@@ -362,7 +369,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
         move(event.key === "ArrowLeft" ? -1 : 1);
       }}
       onMouseDown={(event) => {
-        if (!isDeleting && event.target === event.currentTarget) onClose();
+        if (!isDeleting && !nestedDialogOpen && event.target === event.currentTarget) onClose();
       }}
     >
       <div className="gallery-ambient" aria-hidden="true" />
@@ -414,11 +421,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
               </button>
               <button type="button" onClick={copyImage} disabled={originalUnavailable}>Bild kopieren</button>
               {onDelete && !sequence && (
-                <button type="button" className="gallery-delete-action" onClick={async () => {
-                  if (!await removeCurrentImage()) return;
-                  setDetailsOpen(false);
-                  detailsToggle.current?.focus();
-                }} disabled={isDeleting}>
+                <button type="button" className="gallery-delete-action" onClick={() => setPhotoToDelete(image)}
+                  disabled={isDeleting}>
                   {isDeleting ? "Wird entfernt …" : "Aus Bibliothek entfernen"}
                 </button>
               )}
@@ -469,7 +473,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
         ref={stageRef}
         className="gallery-stage"
         onMouseDown={(event) => {
-          if (!isDeleting && event.target === event.currentTarget) onClose();
+          if (!isDeleting && !nestedDialogOpen && event.target === event.currentTarget) onClose();
         }}
       >
         {navigationLength > 1 && (
@@ -590,6 +594,12 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
         </div>
       )}
     </div>
+    {photoToDelete && <ConfirmActionDialog title="Foto aus der Bibliothek entfernen?"
+      confirmLabel="Foto entfernen" onConfirm={removeCurrentImage} onClose={() => setPhotoToDelete(undefined)}
+      returnFocusRef={detailsToggle} errorMessage="Das Foto konnte nicht entfernt werden.">
+      <p>„{photoToDelete.filename || pathBasename(photoToDelete.image_path) || "Foto"}“ und seine Personenzuordnungen werden aus Face Manager entfernt.</p>
+      <p>Deine Originaldatei bleibt am Speicherort.</p>
+    </ConfirmActionDialog>}
     {albumPhotoId !== undefined && <AlbumPickerDialog imageIds={[albumPhotoId]}
       onClose={() => setAlbumPhotoId(undefined)} onSaved={(album) => setMessage(`Im Album „${album.name}“ gespeichert`)} />}
     {faceEditor && <ManualFaceEditor source={faceEditor} onClose={() => setFaceEditor(undefined)}

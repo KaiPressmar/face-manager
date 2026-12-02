@@ -11,6 +11,12 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
+- Personen, Profile und Gesichtsgruppen sind mit größeren Porträts, weniger Rahmen und klarer hervorgehobenen Aktionen leichter zu überblicken.
+- Aktive Filter lassen sich in „Bilder“ und „Dateinamen“ direkt entfernen. In „Bilder“ kannst du die Suche mit „Suchen“ sofort anwenden.
+- Die Fotokarte trennt die Ortswahl von der Kartendarstellung. Die Galerie ist bei Fototreffern direkt als erste Aktion sichtbar.
+- Beim Entfernen von Fotos, Trennen gemeinsamer Ordner und Löschen von Verlaufseinträgen zeigt Face Manager im Bestätigungsfenster, was sich ändert.
+- Im Fotobuch-Editor sind Seiteneinstellungen, Bildausschnitt und Darstellung besser gegliedert. Entwurf und Datei-Export haben eigene Bereiche.
+
 ### Behoben
 
 ## [0.24.1] - 2026-12-02

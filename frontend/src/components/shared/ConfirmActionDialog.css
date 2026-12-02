@@ -1,0 +1,45 @@
+.modal-backdrop.confirm-action-backdrop {
+  z-index: 11000;
+  padding: 12px;
+}
+
+.confirm-action-dialog {
+  display: grid;
+  gap: 12px;
+  inline-size: min(100%, 30rem);
+  max-block-size: calc(100dvh - 24px);
+  overflow: auto;
+  padding: clamp(16px, 4vw, 24px);
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-lg);
+  background: var(--theme-panel);
+  color: var(--theme-text);
+  box-shadow: var(--shadow-dialog);
+  overflow-wrap: anywhere;
+}
+
+.confirm-action-dialog :is(h2, p) { margin: 0; }
+.confirm-action-dialog h2 { font-size: var(--font-section); }
+.confirm-action-dialog__description { display: grid; gap: 8px; }
+.confirm-action-dialog__error { color: var(--theme-danger); }
+
+.confirm-action-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.confirm-action-dialog__actions button { min-block-size: 44px; }
+
+.confirm-action-dialog__confirm:not(:disabled) {
+  background: var(--theme-danger);
+  border-color: var(--theme-danger);
+  color: var(--theme-on-danger);
+}
+
+.confirm-action-dialog__confirm:hover:not(:disabled) {
+  background: var(--theme-danger-surface);
+  border-color: var(--theme-danger);
+  color: var(--theme-danger);
+}

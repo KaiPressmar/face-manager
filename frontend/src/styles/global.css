@@ -1732,22 +1732,17 @@ button:disabled {
 .modal-close-button,
 .secondary-button,
 .primary-button {
-  border: 1px solid var(--wash-5);
-  border-radius: 12px;
+  border: 1px solid var(--theme-control-border);
+  border-radius: var(--radius-md);
   padding: 10px 14px;
-  background: var(--wash-2);
-  color: var(--text-strong);
+  background: var(--theme-panel);
+  color: var(--theme-text);
   cursor: pointer;
-  transition:
-    border-color 0.2s ease,
-    transform 0.2s ease,
-    opacity 0.2s ease;
 }
 
-.modal-close-button:hover,
-.secondary-button:hover,
-.primary-button:hover {
-  transform: translateY(-1px);
+.modal-close-button:hover:not(:disabled),
+.secondary-button:hover:not(:disabled) {
+  background: var(--theme-group);
 }
 
 .modal-close-button {

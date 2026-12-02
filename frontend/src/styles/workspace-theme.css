@@ -1,5 +1,7 @@
 /* Shared navigation and controls. Fullscreen media retains its own palette. */
 .app-shell {
+  --control-radius: var(--radius-md);
+  --control-min-height: 2.25rem;
   background: var(--theme-canvas);
   color: var(--theme-text);
 }
@@ -167,45 +169,53 @@
 .app-shell .help-invitation button:hover { background: var(--theme-group); }
 
 .app-shell--photos .filter-bar--photos { padding: .75rem; }
-.app-shell--photos .filter-bar__result strong { color: var(--theme-text); font-size: 1rem; }
-.app-shell--photos :is(.filter-bar__result span, .filter-bar__tool-label, .filter-bar__row-label, .filter-bar__hint) {
+.app-shell .filter-bar__result strong { color: var(--theme-text); font-size: 1rem; }
+.app-shell :is(.filter-bar__result span, .filter-bar__tool-label, .filter-bar__row-label, .filter-bar__hint) {
   color: var(--theme-text-secondary);
   font-size: .875rem;
 }
 
-.app-shell--photos :is(.filter-bar__tool-label, .filter-bar__row-label) {
+.app-shell :is(.filter-bar__tool-label, .filter-bar__row-label) {
   line-height: 1.25;
   letter-spacing: 0;
   text-transform: none;
 }
 
-.app-shell--photos :is(.filter-bar--photos .filter-bar__control, .filter-bar--photos .person-filter__chip,
-  .filter-bar__grid-size, .filter-bar__search, .library-active-filters > button, .library-date-filter__form input) {
-  min-height: 2.25rem;
+.app-shell :is(.filter-bar .filter-bar__control, .filter-bar .person-filter__chip,
+  .filter-bar__grid-size, .filter-bar__search, .library-active-filters > button, .gps-page__filters > button, .library-date-filter__form input) {
+  min-height: var(--control-min-height);
   border-color: var(--theme-control-border);
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   background: var(--theme-canvas);
   color: var(--theme-text);
   font-size: .875rem;
 }
 
-.app-shell--photos :is(.filter-bar--photos .filter-bar__control, .filter-bar--photos .person-filter__chip,
-  .library-active-filters > button):not(:disabled):hover { background: var(--theme-group); }
+.app-shell :is(.filter-bar .filter-bar__control, .filter-bar .person-filter__chip,
+  .library-active-filters > button, .gps-page__filters > button):not(:disabled):hover { background: var(--theme-group); }
 
-.app-shell--photos :is(.filter-bar--photos .filter-bar__control--active, .filter-bar--photos .filter-bar__control[aria-pressed="true"],
-  .filter-bar--photos .person-filter__chip--active, .library-active-filters [data-remove-filter]) {
+.app-shell :is(.filter-bar .filter-bar__control--active, .filter-bar .filter-bar__control[aria-pressed="true"],
+  .filter-bar .person-filter__chip--active, .library-active-filters [data-remove-filter]:not(.library-active-filters__action),
+  .gps-page__filters > button:not(.gps-page__reset)) {
   border-color: var(--theme-action);
   background: var(--theme-selected);
   color: var(--theme-selected-text);
 }
 
-.app-shell--photos .filter-bar__control > b { background: var(--theme-selected); color: var(--theme-selected-text); }
-.app-shell--photos :is(.filter-bar__grid-size-label, .filter-bar__grid-size output, .library-date-filter__form label) {
+.app-shell :is(.library-active-filters [data-remove-filter]:not(.library-active-filters__action),
+  .gps-page__filters > button:not(.gps-page__reset)):hover {
+  border-color: var(--theme-action-hover);
+  background: var(--theme-group);
+  color: var(--theme-text);
+}
+
+.app-shell .filter-bar__control > b { background: var(--theme-selected); color: var(--theme-selected-text); }
+.app-shell :is(.filter-bar__grid-size-label, .filter-bar__grid-size output, .library-date-filter__form label) {
   color: var(--theme-text-secondary);
   font-size: .875rem;
 }
 
-.app-shell--photos .filter-bar__person-options { border-color: var(--theme-border); }
+.app-shell .filter-bar__person-options { border-color: var(--theme-border); }
 .app-shell--photos .image-gallery-card { border-color: var(--theme-border); border-radius: 12px; background: var(--theme-panel); }
 .app-shell--photos .image-gallery-card__selection { background: var(--theme-overlay); color: var(--theme-text); }
 .app-shell--photos .image-gallery-card__open[aria-pressed="true"] .image-gallery-card__selection { border-color: var(--theme-action); }
@@ -337,5 +347,75 @@
   .app-shell--photos .image-gallery-card__open:focus-visible {
     outline-color: Highlight;
     box-shadow: none;
+  }
+}
+
+.app-shell :is(.gps-page__map-card, .gps-page__results, .gps-page__toolbar,
+  .gps-page__selection, .gps-map-discovery, .filter-bar) {
+  border-radius: var(--radius-lg);
+  border-color: var(--theme-border);
+  background: var(--theme-panel);
+  box-shadow: none;
+}
+
+.app-shell :is(.gps-page__map-actions button, .gps-results-actions button,
+  .gps-page__toolbar :is(select, input), .gps-map-options select, .gps-map-discovery summary,
+  [role="dialog"] .modal-close-button) {
+  min-height: max(var(--control-min-height), 40px);
+  border-radius: var(--control-radius);
+  color: var(--theme-text);
+}
+
+.app-shell :is(.gps-page__map-actions button, .gps-results-actions button,
+  .gps-page__toolbar :is(select, input), .gps-map-options select, [role="dialog"] .modal-close-button) {
+  border-color: var(--theme-control-border);
+  background: var(--theme-panel);
+  box-shadow: none;
+}
+
+.app-shell :is(.gps-page__map-actions button, .gps-results-actions button,
+  .gps-map-discovery summary, [role="dialog"] .modal-close-button):hover:not(:disabled) {
+  background: var(--theme-group);
+}
+
+.app-shell :is(.folder-browser, .folder-picker-modal, .cluster-action-modal, .photo-album-dialog,
+  .visual-search-dialog, .assignment-review__dialog, .face-action-history__dialog)[aria-modal="true"] {
+  border-color: var(--theme-border);
+  border-radius: var(--radius-lg);
+  background: var(--theme-panel);
+  box-shadow: var(--shadow-dialog);
+}
+
+.app-shell [role="dialog"] .modal-close-button {
+  min-inline-size: max(var(--control-min-height), 40px);
+}
+
+.app-shell .gps-page__map-actions button[aria-pressed="true"] {
+  border-color: var(--theme-action);
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+}
+
+.app-shell .gps-results-actions .primary-button {
+  border-color: var(--theme-action);
+  background: var(--theme-action);
+  color: var(--theme-on-action);
+}
+
+.app-shell .gps-results-actions .primary-button:hover:not(:disabled) {
+  border-color: var(--theme-action-hover);
+  background: var(--theme-action-hover);
+  color: var(--theme-on-action);
+}
+
+@media (pointer: coarse), (max-width: 700px) {
+  .app-shell { --control-min-height: 44px; }
+}
+
+@media (max-width: 960px) {
+  .app-shell :is(.gps-page__map-actions button, .gps-results-actions button,
+    .gps-page__toolbar :is(select, input), .gps-map-options select, .gps-map-discovery summary,
+    .gps-page__filters > button) {
+    min-height: 44px;
   }
 }

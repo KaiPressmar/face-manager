@@ -17,3 +17,48 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.cluster-nav-shell :is(.cluster-person-browser__person, .cluster-person-browser__cluster-card) {
+  min-height: 48px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--theme-text);
+  box-shadow: none;
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cluster-nav-shell :is(.cluster-person-browser__person, .cluster-person-browser__cluster-card):hover {
+  background: var(--theme-group);
+  transform: none;
+}
+
+.cluster-nav-shell :is(.cluster-person-browser__person--active, .cluster-person-browser__cluster-card[aria-pressed="true"]) {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+  box-shadow: inset 3px 0 var(--theme-action);
+}
+
+.cluster-nav-shell :is(.cluster-person-browser__person, .cluster-person-browser__cluster-card):focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: -2px;
+}
+
+.cluster-list-row__text :is(strong, small) { display: block; }
+.cluster-list-row__text strong,
+.cluster-nav-shell .cluster-person-browser__person-name { font-size: var(--font-control); }
+.cluster-nav-shell :is(.cluster-list-row__text small, .cluster-person-browser__person-meta) {
+  color: var(--theme-text-secondary);
+  font-size: .75rem;
+}
+.cluster-nav-shell .cluster-person-tree__chevron { color: currentColor; }
+.cluster-nav-shell .cluster-person-tree__clusters {
+  gap: 2px;
+  border-inline-start: 1px solid var(--theme-border);
+  border-left-color: var(--theme-border);
+}
+.cluster-nav-shell .cluster-person-tree__list { gap: 4px; }

@@ -251,7 +251,7 @@ export default function PersonDirectory({
   }, [nextPhotoId]);
 
   const review = (
-    <button type="button" className="primary-button person-directory__review" data-help-anchor="review-entry" onClick={onReview}
+    <button type="button" className={`person-directory__review ${profileOpen ? "secondary-button" : "primary-button"}`} data-help-anchor="review-entry" onClick={onReview}
       aria-label={reviewCount ? `Gesichter prüfen, ${countWithLabel(reviewCount, "offener Vorgang", "offene Vorgänge")}` : undefined}>
       Gesichter prüfen{Boolean(reviewCount) && <span aria-hidden="true">{reviewCount?.toLocaleString("de-DE")}</span>}
     </button>
@@ -286,7 +286,7 @@ export default function PersonDirectory({
             <h1 ref={heading} tabIndex={-1}>Personen</h1>
             {review}
           </header>
-          <div className="person-directory__search">
+          <div className="person-directory__search" role="search" aria-label="Personenverzeichnis">
             <label htmlFor={searchId}>Person suchen</label>
             <div>
               <input id={searchId} ref={searchField} type="search" value={search}
@@ -326,7 +326,15 @@ export default function PersonDirectory({
           </div>
           <header className="person-directory__profile">
             {person && <Portrait person={person} eager />}
-            <h1 ref={heading} tabIndex={-1}>{person?.name ?? "Person"}</h1>
+            <div className="person-directory__identity">
+              <h1 ref={heading} tabIndex={-1}>{person?.name ?? "Person"}</h1>
+              {person && <p>{countWithLabel(photos.page?.total ?? person.photo_count, "Foto", "Fotos")}</p>}
+            </div>
+            {person && <div className="person-directory__actions" role="group" aria-label="Aktionen für diese Person">
+              <button type="button" className="primary-button" onClick={() => onReviewAssignments(person.id)}>Auffällige Zuordnungen prüfen</button>
+              <button type="button" className="secondary-button" onClick={() => onCorrect(person)}>Alle Gesichter korrigieren</button>
+              <button type="button" className="secondary-button" onClick={() => setManaging(true)}>Person verwalten</button>
+            </div>}
           </header>
           {activeProfile?.error ? (
             <div className="person-directory__paging">
@@ -339,13 +347,8 @@ export default function PersonDirectory({
           ) : activeProfile?.value === null ? <p>Diese Person ist in der Bibliothek nicht mehr vorhanden.</p>
             : !person ? <p role="status">Personenprofil wird geladen …</p> : (
             <>
-              <div className="person-directory__actions">
-                <button type="button" className="secondary-button" onClick={() => onReviewAssignments(person.id)}>Auffällige Zuordnungen prüfen</button>
-                <button type="button" className="secondary-button" onClick={() => onCorrect(person)}>Alle Gesichter korrigieren</button>
-                <button type="button" className="secondary-button" onClick={() => setManaging(true)}>Person verwalten</button>
-              </div>
               <div className="person-directory__photos" aria-busy={photos.loading}>
-                <h2>{countWithLabel(photos.page?.total ?? person.photo_count, "Foto", "Fotos")}</h2>
+                <h2>Fotos</h2>
                 {photoItems.length > 0 && (
                   <ul className="person-directory__grid person-directory__grid--photos">
                     {photoItems.map((photo) => (

@@ -36,6 +36,7 @@ import { subscribeToConnectionStatus, subscribeToTopic } from "../../utils/event
 import { navigationHash } from "../../utils/navigation";
 import { pathBasename } from "../../utils/pathDisplay";
 import { countWithLabel } from "../../utils/germanFormatting";
+import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import TaskActionIcon from "./TaskActionIcon";
 import { importSkippedImages } from "./importSkippedImages";
 import "./activities.css";
@@ -547,6 +548,7 @@ const BackgroundTasksStatus: React.FC<{
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const knownImportTerminalIds = useRef<Set<string> | null>(null);
   const previousClusterState = useRef<string | null>(null);
   const previousThumbnailState = useRef<string | null>(null);
@@ -730,6 +732,7 @@ const BackgroundTasksStatus: React.FC<{
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const retryInFlight = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [historyConfirmation, setHistoryConfirmation] = useState<BackgroundTaskView | "all" | null>(null);
 
   const retryImport = async (task: BackgroundTaskView) => {
     if (!task.retryFolder || busyTaskId !== null || retryInFlight.current) return;
@@ -790,7 +793,6 @@ const BackgroundTasksStatus: React.FC<{
   };
 
   const deleteHistoryTask = async (task: BackgroundTaskView) => {
-    if (!window.confirm("Diesen Eintrag dauerhaft aus der Historie löschen?")) return;
     setBusyTaskId(task.id);
     setActionError(null);
     setActionNotice(null);
@@ -814,15 +816,12 @@ const BackgroundTasksStatus: React.FC<{
         dismissedLibraryIds.current.add(task.id);
         setSessionHistory((current) => current.filter((entry) => entry.id !== task.id));
       }
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Der Eintrag konnte nicht gelöscht werden.");
     } finally {
       setBusyTaskId(null);
     }
   };
 
   const clearHistory = async () => {
-    if (!window.confirm("Die gesamte Aufgabenhistorie dauerhaft löschen?")) return;
     setBusyTaskId("history");
     setActionError(null);
     setActionNotice(null);
@@ -839,8 +838,6 @@ const BackgroundTasksStatus: React.FC<{
       await Promise.allSettled(cleanup);
       sessionHistory.filter((task) => task.kind === "library").forEach((task) => dismissedLibraryIds.current.add(task.id));
       setSessionHistory([]);
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Die Historie konnte nicht gelöscht werden.");
     } finally {
       setBusyTaskId(null);
     }
@@ -853,10 +850,11 @@ const BackgroundTasksStatus: React.FC<{
   useEffect(() => {
     if (!isPinned) return undefined;
     const closeOnOutsideClick = (event: PointerEvent) => {
+      if (historyConfirmation) return;
       if (!rootRef.current?.contains(event.target as Node | null)) setIsPinned(false);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || historyConfirmation || event.defaultPrevented) return;
       setIsPinned(false);
       if (rootRef.current?.contains(document.activeElement)) triggerRef.current?.focus();
     };
@@ -866,7 +864,7 @@ const BackgroundTasksStatus: React.FC<{
       document.removeEventListener("pointerdown", closeOnOutsideClick);
       document.removeEventListener("keydown", closeOnEscape);
     };
-  }, [isPinned]);
+  }, [historyConfirmation, isPinned]);
 
   const sharedFolders = sharedLibraryFolders(sharedLibrary);
   const sharedCount = sharedFolders.length;
@@ -930,6 +928,7 @@ const BackgroundTasksStatus: React.FC<{
               )}
             </div>
             <button
+              ref={closeRef}
               type="button"
               className="activity-center__close"
               aria-label="Aktivitäten schließen"
@@ -1016,7 +1015,7 @@ const BackgroundTasksStatus: React.FC<{
                     type="button"
                     className="task-icon-button task-icon-button--danger"
                     disabled={busyTaskId !== null}
-                    onClick={() => void clearHistory()}
+                    onClick={() => setHistoryConfirmation("all")}
                     aria-label="Gesamte Aktivitäten-Historie löschen"
                     title="Gesamte Historie löschen"
                   >
@@ -1036,7 +1035,7 @@ const BackgroundTasksStatus: React.FC<{
                     onRetry={task.retryFolder && !retriedImports.has(task.id) && !queue?.jobs.some((job) =>
                       job.folder_path === task.retryFolder && !TERMINAL_IMPORT_STATUSES.has(job.status)
                     ) ? () => void retryImport(task) : undefined}
-                    onDelete={() => void deleteHistoryTask(task)}
+                    onDelete={() => setHistoryConfirmation(task)}
                     onOpenDetails={openTaskDetails}
                   />
                 ))}
@@ -1046,6 +1045,22 @@ const BackgroundTasksStatus: React.FC<{
           {diagnostics && <footer className="activity-center__diagnostics">{diagnostics}</footer>}
         </section>
       )}
+      {open && historyConfirmation && <ConfirmActionDialog
+        title={historyConfirmation === "all" ? "Aktivitäten-Historie löschen?" : "Eintrag aus der Historie löschen?"}
+        confirmLabel={historyConfirmation === "all" ? "Historie löschen" : "Eintrag löschen"}
+        onClose={() => setHistoryConfirmation(null)}
+        onConfirm={async () => {
+          if (historyConfirmation === "all") await clearHistory();
+          else await deleteHistoryTask(historyConfirmation);
+          requestAnimationFrame(() => (closeRef.current ?? triggerRef.current)?.focus({ preventScroll: true }));
+        }}
+        returnFocusRef={closeRef}
+        errorMessage={historyConfirmation === "all" ? "Die Historie konnte nicht gelöscht werden." : "Der Eintrag konnte nicht gelöscht werden."}
+      >
+        {historyConfirmation === "all"
+          ? "Alle abgeschlossenen Aufgaben werden dauerhaft aus der Historie gelöscht."
+          : <>„{historyConfirmation.title}“ wird dauerhaft aus der Historie gelöscht.</>}
+      </ConfirmActionDialog>}
     </div>
   );
 };

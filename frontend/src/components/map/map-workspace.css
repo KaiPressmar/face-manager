@@ -167,9 +167,9 @@
 @media (any-pointer: coarse) {
   .gps-page__touch-hint { display: inline; }
 }
-.gps-page__map-settings { display: grid; justify-items: start; padding: 0 10px 10px; }
+.gps-page__map-settings { display: flex; flex-wrap: wrap; align-items: start; gap: 8px; padding: 0 10px 10px; }
 .gps-page__map-settings > details { margin: 0; }
-.gps-page__map-settings > details[open] { grid-column: 1 / -1; }
+.gps-page__map-settings > details[open] { flex: 1 1 100%; }
 .gps-page__map-settings .gps-map-options { margin: 0; }
 .gps-page__map-settings summary { min-height: 36px; }
 .gps-page__map-settings summary small { color: var(--text-muted); font-weight: 400; }

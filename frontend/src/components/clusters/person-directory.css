@@ -12,12 +12,12 @@
 
 .person-directory {
   display: grid;
-  gap: 16px;
+  gap: clamp(16px, 2.8vw, 28px);
   min-width: 0;
 }
 
 .person-directory > p,
-.person-directory :is(.person-directory__heading, .person-directory__profile, .person-directory__photos, .person-directory__paging) > :is(h1, h2, p) {
+.person-directory :is(.person-directory__heading, .person-directory__identity, .person-directory__photos, .person-directory__paging) > :is(h1, h2, p) {
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -26,17 +26,17 @@
   overflow-wrap: anywhere;
 }
 
-.person-directory :is(.person-directory__heading, .person-directory__profile) > h1 {
+.person-directory :is(.person-directory__heading, .person-directory__identity) > h1 {
   font-size: var(--font-title);
   line-height: 1.15;
   letter-spacing: -.025em;
 }
 
 .person-directory__photos > h2 {
-  font-size: 1rem;
+  font-size: var(--font-section);
 }
 
-.person-directory :is(.person-directory__heading, .person-directory__profile, .person-directory__actions) {
+.person-directory :is(.person-directory__heading, .person-directory__actions) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -47,7 +47,21 @@
   justify-content: space-between;
 }
 
-.person-directory :is(.person-directory__heading, .person-directory__actions, .person-directory__search, .person-directory__paging) .secondary-button {
+.person-directory__profile {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px clamp(12px, 2vw, 20px);
+  padding-block-end: 20px;
+  border-block-end: 1px solid var(--theme-border);
+}
+
+.person-directory__identity { min-width: 0; }
+.person-directory__profile > .person-directory__identity:only-child { grid-column: 1 / -1; }
+.person-directory .person-directory__identity > p { margin-block-start: 4px; color: var(--theme-text-secondary); }
+.person-directory__actions { grid-column: 1 / -1; }
+
+.person-directory :is(.person-directory__heading, .person-directory__actions, .person-directory__search, .person-directory__paging) :is(.primary-button, .secondary-button) {
   min-height: 44px;
   max-inline-size: 100%;
 }
@@ -62,6 +76,7 @@
   padding: 2px 6px;
   border-radius: 999px;
   background: var(--surface-2);
+  color: var(--theme-text);
   font-variant-numeric: tabular-nums;
 }
 
@@ -101,8 +116,8 @@
 
 .person-directory__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 7.75rem), 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr));
+  gap: clamp(10px, 2vw, 22px);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -120,20 +135,20 @@
 .person-directory__tile {
   display: grid;
   align-content: start;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: var(--radius-md);
-  background: var(--surface-1);
-  color: var(--text);
-  padding: 7px;
+  background: transparent;
+  color: var(--theme-text);
+  padding: 4px;
   text-align: start;
   font: inherit;
   cursor: pointer;
 }
 
 .person-directory__tile:hover {
-  border-color: var(--border-strong);
+  background: var(--theme-group);
 }
 
 .person-directory :is(.person-directory__heading, .person-directory__actions, .person-directory__search, .person-directory__paging) :is(button, input):focus-visible,
@@ -148,7 +163,7 @@
 }
 
 .person-directory__grid--photos .person-directory__tile {
-  padding: 0;
+  padding: 3px;
 }
 
 .person-directory__preview {
@@ -157,13 +172,12 @@
   width: 100%;
   aspect-ratio: 1;
   overflow: hidden;
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
+  border-radius: var(--radius-md);
+  background: var(--theme-group);
 }
 
 .person-directory__grid--photos .person-directory__preview {
   aspect-ratio: 4 / 3;
-  border-radius: inherit;
 }
 
 .person-directory__preview img {
@@ -187,7 +201,7 @@
 }
 
 .person-directory__profile .person-directory__preview {
-  width: 58px;
+  width: clamp(64px, 10vw, 112px);
 }
 
 .person-directory__paging {
