@@ -3,6 +3,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -105,6 +106,47 @@ class ImportQueueTest(unittest.TestCase):
         self.processor.release.set()
         self.wait_for(lambda: len(self.processor.started) == 2)
         self.assertEqual(first["status"], "queued")
+
+    def test_locked_dispatch_keeps_queued_jobs_in_fifo_order(self):
+        self.queue.stop()
+
+        def nonblocking_connection():
+            conn = sqlite3.connect(self.db_path, timeout=0)
+            conn.row_factory = sqlite3.Row
+            return conn
+
+        repository = ImportJobRepository(nonblocking_connection)
+        self.queue = ImportQueue(self.processor, repository=repository, auto_start=False)
+        first = self.queue.enqueue("/photos/first")["id"]
+        second = self.queue.enqueue("/photos/second")["id"]
+        previous = self.queue._jobs[first]
+        previous.issue_counts = {"image_unreadable": 1}
+        previous.issues = [{"path": "/photos/first/broken.jpg", "kind": "image_unreadable"}]
+        repository.update(previous)
+        attempted = threading.Event()
+        update = repository.update
+
+        def record_conflict(job):
+            try:
+                return update(job)
+            except sqlite3.OperationalError:
+                attempted.set()
+                raise
+
+        with patch.object(repository, "update", side_effect=record_conflict):
+            with closing(nonblocking_connection()) as writer, writer:
+                writer.execute("BEGIN IMMEDIATE")
+                self.queue.start()
+                self.assertTrue(attempted.wait(1.0))
+                self.assertEqual(self.processor.started, [])
+                pending = self.queue.snapshot()["jobs"]
+                self.assertEqual([(job["id"], job["status"]) for job in pending], [(first, "queued"), (second, "queued")])
+                self.assertEqual(pending[0]["issues"], [{"path": "/photos/first/broken.jpg", "kind": "image_unreadable"}])
+                self.assertEqual(pending[0]["issue_counts"], {"image_unreadable": 1})
+                self.assertEqual(writer.execute("SELECT status FROM import_job WHERE id = ?", (first,)).fetchone()[0], "queued")
+            self.processor.release.set()
+            self.wait_for(lambda: all(job["status"] == "completed" for job in self.queue.snapshot()["jobs"]))
+        self.assertEqual(self.processor.started, ["/photos/first", "/photos/second"])
 
     def test_failed_terminal_write_releases_slot_and_reports_error(self):
         first = self.queue.enqueue("/photos/first")

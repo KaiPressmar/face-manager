@@ -8,6 +8,7 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from ..db.errors import sqlite_is_busy
 from ..db.schema import get_conn
 from .geo_query import GeoPhotoSelection, photo_selection_sql
 
@@ -84,15 +85,7 @@ def _album_write():
             conn.execute("BEGIN IMMEDIATE")
             yield conn
     except sqlite3.OperationalError as exc:
-        code = getattr(exc, "sqlite_errorcode", None)
-        if code is None:  # Python 3.10 does not expose SQLite result codes.
-            message = str(exc).casefold()
-            busy = message in {"database is locked", "database is busy"} or message.startswith(
-                ("database table is locked", "database schema is locked"),
-            )
-        else:
-            busy = (code & 0xFF) in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
-        if not busy:
+        if not sqlite_is_busy(exc):
             raise
         raise AlbumWriteBusyError() from exc
 

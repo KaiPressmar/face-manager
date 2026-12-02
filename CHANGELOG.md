@@ -28,7 +28,7 @@ Requests, nicht in diese Versionshinweise.
 
 - Die Import-Restzeit passt sich nach den ersten verarbeiteten Fotos an den gemessenen Fortschritt an.
 - Beim Import erkennt Face Manager Gesichter in gedrehten und gespiegelten Fotos in ihrer aufrechten Ausrichtung.
-- Wenn die Bibliothek gerade andere Änderungen speichert, kannst du das Album mit deinen bisherigen Eingaben erneut speichern.
+- Wenn die Bibliothek gerade andere Änderungen speichert, kannst du den Import oder das Speichern eines Albums mit deinen bisherigen Eingaben erneut versuchen.
 
 ## [0.23.0] - 2026-11-30
 

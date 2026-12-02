@@ -13,13 +13,14 @@ from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from sqlite3 import Connection
+from sqlite3 import Connection, OperationalError
 from statistics import median
 from typing import Callable, ContextManager, Optional, Protocol
 
-from ..models.face_model import get_compute_mode
+from ..db.errors import sqlite_is_busy
 from ..db.schema import create_import_review_tables, get_conn
 from ..error_logging import configure_error_logging
+from ..models.face_model import get_compute_mode
 from .pipeline import (
     IMPORT_ISSUE_MESSAGES,
     RECOGNIZED_PHOTO_SUFFIXES,
@@ -835,6 +836,7 @@ class ImportQueue:
     SOURCE_PROBE_INITIAL_DELAY = 5.0
     SOURCE_PROBE_MAX_DELAY = 120.0
     SOURCE_PROBE_LIMIT = 2
+    DISPATCH_RETRY_SECONDS = 0.25
     STAGE_ORDER = [
         "scanning",
         "hashing",
@@ -1693,8 +1695,10 @@ class ImportQueue:
                 if self._stopping:
                     return
 
-                job_id = self._pending.popleft()
-                job = self._jobs[job_id]
+                job_id = self._pending[0]
+                # Prepare the transition separately so a database lock cannot
+                # lose the queued import or clear its previous run details.
+                job = replace(self._jobs[job_id], issue_counts={}, issues=[])
                 job.reset_progress()
                 job.status = "running"
                 job.started_at = _utc_now()
@@ -1703,7 +1707,15 @@ class ImportQueue:
                 job.stage_current = 0
                 job.stage_total = 0
                 job.hashed_images = 0
-                self._repository.update(job)
+                try:
+                    self._repository.update(job)
+                except OperationalError as error:
+                    if not sqlite_is_busy(error):
+                        raise
+                    self._condition.wait(self.DISPATCH_RETRY_SECONDS)
+                    continue
+                self._jobs[job_id] = job
+                self._pending.popleft()
                 self._last_progress_persisted[job_id] = time.monotonic()
                 self._active_job_ids.add(job_id)
                 cancel_event = self._cancel_events[job_id]

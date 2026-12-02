@@ -36,6 +36,11 @@ Windows-CIFS/WSL und Linux-CIFS werden anhand der vorhandenen CI-Jobs geprüft.
   während paralleler Hintergrundarbeit nach etwa 5 s einen HTTP 500. Das
   App-Protokoll zeigt `database is locked` bei `BEGIN IMMEDIATE`, vor einem
   Schreibvorgang. Ein anderer Lauf speicherte das Album und die 82,8-MB-Sicherung.
+- **Ordner unter Last.** Beim erneuten Import der großen Bibliothek trat
+  derselbe SQLite-Schreibkonflikt während der Ordnerregistrierung auf.
+  Der Dialog behielt die Auswahl. Nach erneutem Start trat derselbe
+  Schreibkonflikt beim Statuswechsel von „Wartet“ zu „In Arbeit“ auf,
+  bevor der Auftrag einen Worker erreichte. Die Warteschlange blieb stehen.
 
 Die vollständige Datei- und Pixelprüfung las 15.316 Pfade. Über SMB und
 lokal stimmten Hashes, Geometrie und EXIF überein. 15.303 Dateien ließen sich
@@ -80,6 +85,15 @@ verschiedene Fotos. 75 Dateien lagen bei mindestens 8 Megapixeln. Es gab acht
    Andere Fehler gehen weiterhin durch die allgemeine Fehlerbehandlung.
    Kein automatisches Wiederholen nach unklarem Transaktionsergebnis.
    Quelltests reproduzieren belegte Schreibkonkurrenz und manuelles Retry.
+   Nach Prüfung der Planergänzung gilt dieselbe Klassifikation für
+   Ordnerverwaltung und Importstart. Die Registrierung kann wiederholt
+   werden. Die Warteschlange übernimmt einen Auftrag erst nach dem Commit.
+5. Der Dispatcher übernimmt den nächsten Auftrag erst, wenn der neue
+   Status erfolgreich gespeichert ist. Bei einer SQLite-Schreibsperre
+   bleibt der bisherige Zustand erhalten. Der Dispatcher wartet kurz und
+   prüft danach die aktuelle Warteschlange erneut. Ein Test hält eine
+   zweite echte Schreibtransaktion offen und prüft nach Freigabe, dass
+   beide wartenden Aufträge genau einmal in ihrer Reihenfolge laufen.
 
 Ein Beschleunigungspfad für unveränderte unsignierte SMB-IDs und eine
 Umbenennung auf Mounts mit wechselnden Inodes sind weitere Prüfaufgaben.

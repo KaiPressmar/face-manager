@@ -50,6 +50,7 @@ from .config import (
     get_error_log_path,
     get_frontend_dist_dir,
 )
+from .db.errors import sqlite_is_busy
 from .db.schema import get_conn, init_db
 from .error_logging import (
     DEFAULT_FILE_LOG_LEVEL,
@@ -2010,8 +2011,17 @@ def api_create_import(request: Request, data: dict = Body(...)):
 @safe_cluster_mutation
 def _enqueue_import(folder_path: str):
     path = normalized_source_path(folder_path)
-    import_sources.register(path)
-    return import_queue.enqueue(path)
+    try:
+        import_sources.register(path)
+        return import_queue.enqueue(path)
+    except sqlite3.OperationalError as exc:
+        if not sqlite_is_busy(exc):
+            raise
+        raise HTTPException(
+            status_code=503,
+            detail="Die Bibliothek speichert gerade andere Änderungen. Versuche den Import gleich erneut.",
+            headers={"Retry-After": "2"},
+        ) from exc
 
 
 @app.get("/api/imports")
