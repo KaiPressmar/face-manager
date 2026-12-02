@@ -128,6 +128,7 @@ def main() -> None:
     ):
         raise RuntimeError("Windows release builds must publish one installer")
 
+    run("scripts/test-linux-bundle.py")
     print("Packaging metadata and dependency inventory checks passed.")
 
 

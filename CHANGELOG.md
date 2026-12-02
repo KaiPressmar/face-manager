@@ -13,7 +13,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
-## [0.24.0] - 2026-12-02
+## [0.24.1] - 2026-12-02
 
 ### Neu
 
