@@ -256,9 +256,11 @@ def recover_interrupted_restore(current: Path, validate: SnapshotValidator) -> R
     try:
         try:
             _snapshot(backup)
-            shutil.copyfile(backup, temporary)
-        except (FileNotFoundError, LibraryRecoveryError) as error:
+            source = backup.open("rb")
+        except (FileNotFoundError, PermissionError, LibraryRecoveryError) as error:
             raise RollbackSnapshotUnavailable("The recorded recovery snapshot is unavailable.") from error
+        with source, temporary.open("wb") as destination:
+            shutil.copyfileobj(source, destination)
         if _digest(temporary) != record["sha256"]:
             raise RollbackSnapshotUnavailable("The recovery snapshot changed after it was recorded.")
         validate(temporary)

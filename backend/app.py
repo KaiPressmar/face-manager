@@ -2093,9 +2093,15 @@ def _initialize_restored_library(*, from_backup: bool = True) -> int:
     return rename_quarantined_count
 
 
+def _initialize_interrupted_restore(outcome: RestoreOutcome) -> None:
+    if outcome is RestoreOutcome.EXTERNAL:
+        shared_library_preview.retire_external_library()
+    _initialize_restored_library(from_backup=outcome is RestoreOutcome.EXTERNAL)
+
+
 if _recovered_at_startup is RestoreOutcome.EXTERNAL:
     try:
-        _initialize_restored_library()
+        _initialize_interrupted_restore(_recovered_at_startup)
         commit_restore(_startup_database)
     except (LibraryRecoveryError, OSError, HTTPException, sqlite3.Error):
         logger.exception("The interrupted external restore could not be completed")
@@ -2182,7 +2188,6 @@ def api_import_database(
         if not geo_backfill.stop() or not photo_data_backfill.stop() or not photo_work.drain_background():
             raise HTTPException(409, "Hintergrundarbeiten werden noch beendet. Bitte versuche es erneut.")
 
-        shared_library_preview.prepare_replacement()
         if recovering:
             try:
                 outcome = recover_interrupted_restore(current, validate_database_file)
@@ -2194,14 +2199,17 @@ def api_import_database(
                 backup = arm_external_restore(current, upload, validate_database_file)
                 recovering_from_external = True
             else:
-                _initialize_restored_library(from_backup=outcome is RestoreOutcome.EXTERNAL)
+                _initialize_interrupted_restore(outcome)
                 commit_restore(current)
                 changed = True
                 library.set_recovery_required(False)
                 ensure_database_is_idle()
 
         invalidate_person_suggestion_epoch()
-        if not recovering_from_external:
+        if recovering_from_external:
+            shared_library_preview.retire_external_library()
+        else:
+            shared_library_preview.prepare_replacement()
             if current.exists():
                 backup = _restore_work_file(current, "pre-import-backup")
                 snapshot_database_backup(backup)
@@ -2252,7 +2260,7 @@ def api_import_database(
                 outcome = recover_interrupted_restore(current, validate_database_file)
                 if outcome is None:
                     raise RollbackSnapshotUnavailable("The recovery record is unavailable.")
-                _initialize_restored_library(from_backup=outcome is RestoreOutcome.EXTERNAL)
+                _initialize_interrupted_restore(outcome)
                 commit_restore(current)
                 changed = True
                 library.set_recovery_required(False)

@@ -107,6 +107,23 @@ class LibraryRecoveryTests(unittest.TestCase):
         self.assertTrue(self.marker.is_file())
         self.assertEqual(self.validate(self.backup), "different")
 
+    def test_unreadable_snapshot_allows_external_recovery(self):
+        self.arm()
+        original_open = Path.open
+
+        def guarded_open(path, *args, **kwargs):
+            if path == self.backup:
+                raise PermissionError("unreadable rollback")
+            return original_open(path, *args, **kwargs)
+
+        with patch.object(Path, "open", guarded_open):
+            with self.assertRaises(recovery.RollbackSnapshotUnavailable):
+                recovery.recover_interrupted_restore(self.current, self.validate)
+            recovery.arm_external_restore(self.current, self.incoming, self.validate)
+            self.assertIs(recovery.recover_interrupted_restore(self.current, self.validate), recovery.RestoreOutcome.EXTERNAL)
+        recovery.commit_restore(self.current)
+        self.assertEqual(self.validate(self.current), "incoming")
+
     def test_published_marker_remains_detectable_when_arming_reports_sync_failure(self):
         self.snapshot(self.current, "previous")
         self.snapshot(self.backup, "previous")
@@ -165,6 +182,7 @@ import sys
 from backend.config import DB_PATH
 from backend.db.schema import init_db
 from backend.services.library_recovery import arm_external_restore, arm_restore, replace_restore_database
+from backend.services.shared_sync_journal import ExchangeJournal
 
 init_db()
 current = Path(DB_PATH)
@@ -186,6 +204,11 @@ with closing(sqlite3.connect(current)) as source, source:
         target.commit()
 arm_restore(current, backup, lambda _: None)
 backup.unlink()
+journal = ExchangeJournal(current.with_name('shared-library-witness.sqlite'))
+journal.initialize()
+journal.bind('shared-test', {'version': 1, 'scope': '1' * 32, 'generation': '2' * 32})
+journal.stage('shared-test', [{'photo': 'pending publication'}], local_rows=((1, 4),))
+journal.mark_attempted('shared-test', 1)
 if sys.argv[1] == 'True':
     staged = current.with_name('staged.sqlite')
     shutil.copyfile(external, staged)
@@ -199,6 +222,7 @@ os._exit(23)
                 restarted = subprocess.run([sys.executable, "-c", """
 from contextlib import closing
 from pathlib import Path
+import sqlite3
 import sys
 from time import monotonic, sleep
 
@@ -216,6 +240,7 @@ with TestClient(app.app) as client:
         assert preview.status_code == 200, preview.text
         rejected = client.post('/api/database/import', content=payload, headers=headers)
         assert rejected.status_code == 409, rejected.text
+        assert app.shared_library_preview._started is False
         headers['X-Restore-SHA256'] = preview.json()['checksum']
         restored = client.post('/api/database/import', content=payload, headers=headers)
         assert restored.status_code == 200 and restored.json()['rename_quarantined_count'] == 1, restored.text
@@ -228,6 +253,14 @@ with TestClient(app.app) as client:
         assert conn.execute('SELECT value FROM restore_test').fetchone()[0] == 'external'
         assert conn.execute('SELECT COUNT(*) FROM image_rename_intent').fetchone()[0] == 0
         assert conn.execute('SELECT COUNT(*) FROM image_rename_quarantine').fetchone()[0] == 1
+    journal = Path(app.DB_PATH).with_name('shared-library-witness.sqlite')
+    with closing(sqlite3.connect(journal)) as conn:
+        assert conn.execute('SELECT COUNT(*) FROM shared_publication_receipt').fetchone()[0] == 0
+        assert conn.execute('SELECT COUNT(*) FROM shared_batch').fetchone()[0] == 0
+        assert conn.execute('SELECT rows_json, attempted FROM shared_abandoned_receipt').fetchone() == ('[[1,4]]', 1)
+        producer, payload = conn.execute('SELECT producer, payload FROM shared_abandoned_batch').fetchone()
+        assert payload == '[{"photo":"pending publication"}]'
+        assert producer != conn.execute('SELECT producer FROM shared_scope WHERE id = ?', ('shared-test',)).fetchone()[0]
 """, str(interrupted_external_restore)], env=env, capture_output=True, text=True, timeout=30)
                 self.assertEqual(restarted.returncode, 0, restarted.stdout + restarted.stderr)
                 self.assertFalse((root / "database.sqlite.restore-recovery.json").exists())

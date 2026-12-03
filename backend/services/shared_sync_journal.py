@@ -103,6 +103,15 @@ class ExchangeJournal:
                     payload TEXT NOT NULL,
                     PRIMARY KEY (scope_id, producer, batch_number)
                 );
+                CREATE TABLE IF NOT EXISTS shared_abandoned_receipt (
+                    scope_id TEXT NOT NULL,
+                    producer TEXT NOT NULL,
+                    batch_number INTEGER NOT NULL,
+                    rows_json TEXT NOT NULL,
+                    attempted INTEGER NOT NULL,
+                    acknowledge_rows INTEGER NOT NULL,
+                    PRIMARY KEY (scope_id, producer, batch_number)
+                );
                 CREATE TABLE IF NOT EXISTS shared_latest_photo (
                     scope_id TEXT NOT NULL,
                     producer TEXT NOT NULL,
@@ -205,7 +214,7 @@ class ExchangeJournal:
             ).fetchone()
             return bool(schema and connection.execute("SELECT 1 FROM shared_publication_receipt LIMIT 1").fetchone())
 
-    def rotate_producers(self) -> None:
+    def rotate_producers(self, *, external_rescue: bool = False) -> None:
         """Retain the witnessed history while assigning a restored library a new sender."""
         if not self.path.exists():
             return
@@ -217,7 +226,23 @@ class ExchangeJournal:
                 "SELECT 1 FROM shared_publication_receipt LIMIT 1"
             ).fetchone()
             if receipts or pending:
-                raise SharedStateChanged("Reconcile the previous local publication before rotating identity")
+                if not external_rescue:
+                    raise SharedStateChanged("Reconcile the previous local publication before rotating identity")
+                # The restored library has unrelated row IDs. Keep uncertain
+                # remote slots and receipts without publishing or acknowledging them.
+                connection.execute("""
+                    INSERT INTO shared_abandoned_receipt
+                    SELECT r.scope_id, COALESCE(s.producer, ''), r.batch_number, r.rows_json,
+                           r.attempted, r.acknowledge_rows
+                    FROM shared_publication_receipt r LEFT JOIN shared_scope s ON s.id = r.scope_id
+                """)
+                connection.execute("""
+                    INSERT INTO shared_abandoned_batch
+                    SELECT scope_id, producer, batch_number, first_sequence, payload
+                    FROM shared_batch WHERE digest IS NULL
+                """)
+                connection.execute("DELETE FROM shared_publication_receipt")
+                connection.execute("DELETE FROM shared_batch WHERE digest IS NULL")
             for row in connection.execute("SELECT id FROM shared_scope").fetchall():
                 scope_id, producer = row["id"], uuid.uuid4().hex
                 connection.execute("UPDATE shared_scope SET producer = ? WHERE id = ?", (producer, scope_id))

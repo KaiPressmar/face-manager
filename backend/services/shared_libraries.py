@@ -246,11 +246,12 @@ class SharedLibraries:
             if self._analysis_busy() or any(profile._preparing_backup or (profile._mutating and profile._process.busy)
                                       for profile in self._profiles.values()):
                 return False
-            try:
-                if SharedLibraryPreview._journal().publications_pending():
+            if not (resume and not self._started):
+                try:
+                    if SharedLibraryPreview._journal().publications_pending():
+                        return False
+                except sqlite3.Error:
                     return False
-            except sqlite3.Error:
-                return False
             self.library_changed(restoring=True)
             return True
 
@@ -258,6 +259,11 @@ class SharedLibraries:
         with self._lock:
             if self._restoring:
                 SharedLibraryPreview._journal().rotate_producers()
+
+    def retire_external_library(self) -> None:
+        """Keep old publication state outside the restored library's active outbox."""
+        with self._lock:
+            SharedLibraryPreview._journal().rotate_producers(external_rescue=True)
 
     @staticmethod
     def _link_compatible(child, parent) -> bool:
