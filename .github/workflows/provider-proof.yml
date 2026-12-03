@@ -1,4 +1,4 @@
-name: Verify the native Ubuntu terminal handoff
+name: Verify the pinned model and nested Linux mounts
 on:
   push:
     branches:
@@ -6,68 +6,68 @@ on:
 permissions:
   contents: read
 jobs:
-  ubuntu-terminal:
+  model:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 5
+    steps:
+      - name: Download the immutable public archive and verify its digest
+        run: |
+          set -Eeuo pipefail
+          archive="$RUNNER_TEMP/model.zip"
+          curl --fail --silent --show-error --location --retry 2 --max-time 150 \
+            -o "$archive" 'https://media.githubusercontent.com/media/KaiPressmar/face-manager/2912872c15560f472343ad0cc7dc08b3cfaebbbf/model-assets/siglip2-base-224-block-int8-124a5ea25819.zip'
+          test "$(stat -c %s "$archive")" = 377366538
+          printf '%s  %s\n' 124a5ea25819f276ac9cd1cfe43a82a73e5c14f7f171b5841378a8e2014e320d "$archive" | sha256sum --check
+  mount:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: d45997b352315a645600d1a745e4e50b4ef68741
-      - name: Install an isolated desktop terminal
+          ref: 0a12cb413886b13b2d95244e9a7ff2716bc5d456
+      - name: Check stored mount expectations in two separate processes
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends gnome-terminal xvfb xauth dbus-x11
-      - name: Exercise actual terminal fallback and APT outcome in the runner
-        run: |
-          set -euxo pipefail
-          original="$RUNNER_TEMP/face-manager-terminal-fixture"
-          mkdir -p "$original/package/DEBIAN" "$original/handoff"
-          printf '%s\n' 'Package: face-manager-update-proof' 'Version: 0.0.1' 'Architecture: all' \
-            'Maintainer: Test Fixture <test@example.invalid>' 'Description: Empty package for the automated terminal proof' \
-            > "$original/package/DEBIAN/control"
-          package="$original/handoff/update & proof.deb"
-          chmod 755 "$original" "$original/handoff"
-          dpkg-deb --root-owner-group --build "$original/package" "$package"
-          printf '%s\n' 'APT::Get::Assume-Yes "true";' | sudo tee /etc/apt/apt.conf.d/99-face-manager-runner-proof >/dev/null
-          digest="$(sha256sum "$package" | cut -d' ' -f1)"
-          export FACE_MANAGER_UPDATE_PROOF_PACKAGE="$package" FACE_MANAGER_UPDATE_PROOF_SHA="$digest"
-          export XDG_RUNTIME_DIR="$original/runtime" GDK_BACKEND=x11 GTK_USE_PORTAL=0 TERM=xterm-256color
-          mkdir -m 700 "$XDG_RUNTIME_DIR"
-          xvfb-run -a dbus-run-session -- python3 - <<'PY'
-          import os
-          import subprocess
+          set -Eeuo pipefail
+          python3 -m venv "$RUNNER_TEMP/source-proof-venv"
+          proof_python="$RUNNER_TEMP/source-proof-venv/bin/python"
+          "$proof_python" -m pip --disable-pip-version-check -q install numpy pillow
+          fixture=$(mktemp -d)
+          trap 'sudo umount "$fixture/photos/nested" 2>/dev/null || true; rm -rf "$fixture"' EXIT
+          mkdir -p "$fixture/photos/nested" "$fixture/photos/sibling" "$fixture/volume"
+          sudo mount --bind "$fixture/volume" "$fixture/photos/nested"
+          export FACE_MANAGER_DATA_DIR="$fixture/private"
+          "$proof_python" - "$fixture" <<'PY'
+          import sqlite3
           import sys
-          import time
           from pathlib import Path
-          from backend.services.ubuntu_update import read_ubuntu_install_result
-
-          subprocess.run(["dbus-update-activation-environment", "DISPLAY", "XAUTHORITY"], check=True)
-          server = subprocess.Popen(["/usr/libexec/gnome-terminal-server"])
-          for _ in range(100):
-              bus = subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus",
-                                    "--object-path", "/org/freedesktop/DBus",
-                                    "--method", "org.freedesktop.DBus.NameHasOwner", "org.gnome.Terminal"],
-                                   capture_output=True, text=True, timeout=5)
-              if "true" in bus.stdout:
-                  break
-              if server.poll() is not None:
-                  raise SystemExit(f"The isolated GNOME terminal server exited with {server.returncode}.")
-              time.sleep(0.1)
-          else:
-              raise SystemExit("The isolated GNOME terminal server never connected to the session bus.")
-          package = Path(os.environ["FACE_MANAGER_UPDATE_PROOF_PACKAGE"])
-          for checksum, completion in ((os.environ["FACE_MANAGER_UPDATE_PROOF_SHA"], "installed"), ("0" * 64, "checksum_failed")):
-              package.parent.joinpath("ubuntu-update-result").unlink(missing_ok=True)
-              code = "import sys; from pathlib import Path; from backend.services.ubuntu_update import launch_ubuntu_installer; launch_ubuntu_installer(('/usr/bin/false',), Path(sys.argv[1]), sys.argv[2], '0.0.1')"
-              subprocess.run([sys.executable, "-c", code, str(package), checksum], check=True, timeout=20)
-              for _ in range(90):
-                  result = read_ubuntu_install_result(package.parent)
-                  if result and result["status"] != "pending":
-                      break
-                  time.sleep(0.5)
-              else:
-                  raise SystemExit("Terminal handed off but the installation outcome was not recorded.")
-              print(result)
-              assert result["status"] == completion, result
+          from backend.db.schema import init_db, get_conn
+          from backend.services.photo_source_probe import probe_photo_source_isolated
+          from backend.services.source_availability import SourceExpectation, remember_source_mounts
+          photos = Path(sys.argv[1]) / 'photos'
+          nested = photos / 'nested'
+          assert photos.stat().st_dev == nested.stat().st_dev
+          result = probe_photo_source_isolated(photos, expected=SourceExpectation())
+          assert result.available and str(nested) in result.observed_mounts, result
+          init_db(scan_sources=False)
+          with get_conn() as db:
+              remember_source_mounts(db, result.observed_mounts)
           PY
-          test "$(dpkg-query -W -f '${Version}' face-manager-update-proof)" = 0.0.1
+          sudo umount "$fixture/photos/nested"
+          "$proof_python" - "$fixture" <<'PY'
+          import sys
+          from pathlib import Path
+          from backend.db.schema import get_conn
+          from backend.services.photo_source_probe import probe_photo_source_isolated
+          from backend.services.source_availability import load_photo_source_expectation
+          photos = Path(sys.argv[1]) / 'photos'
+          nested = photos / 'nested'
+          assert nested.is_dir() and nested.stat().st_dev == photos.stat().st_dev
+          for path, available in ((photos, False), (nested, False), (photos / 'sibling', True)):
+              with get_conn() as db:
+                  expectation = load_photo_source_expectation(db, path)
+              result = probe_photo_source_isolated(path, expected=expectation)
+              assert result.available is available, (path, result)
+              if not available:
+                  assert result.mountpoint == str(nested), result
+          print('The persistent mount expectation blocks the missing same-device bind mount and leaves its sibling available.')
+          PY
