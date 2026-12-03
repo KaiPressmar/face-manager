@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from fastapi import HTTPException
@@ -7,6 +8,18 @@ from backend import app
 
 
 class UpdateApiTest(unittest.TestCase):
+    @patch("backend.services.ubuntu_update.read_ubuntu_install_result")
+    @patch("backend.app.get_data_root", return_value=Path("isolated-data"))
+    @patch("backend.app.get_build_variant", return_value="linux")
+    @patch("backend.app.update_manager.download_state", return_value={"status": "idle"})
+    def test_download_status_includes_previous_ubuntu_installation(
+        self, _download, _variant, _root, read_result,
+    ):
+        outcome = {"version": "1.2.0", "status": "apt_failed", "exit_code": 100}
+        read_result.return_value = outcome
+        self.assertEqual(app.api_update_download_state(), {"status": "idle", "ubuntu_installation": outcome})
+        read_result.assert_called_once_with(Path("isolated-data") / "updates")
+
     @patch("backend.app.update_manager.check")
     @patch("backend.app.get_automatic_update_checks", return_value=False)
     def test_disabled_automatic_check_does_not_contact_github(self, _enabled, check):

@@ -26,16 +26,18 @@ Für dieselben vier Stopps in Frankreich und Belgien wurden alle drei Layouts, d
 
 ## Detailstufe im Druck
 
-Die Detailanforderung richtet sich nach dem gerahmten Kartenausschnitt und den tatsächlichen Pixeln der Kartenfläche. Der Export bettet Straßen und Gebäude von OpenFreeMap als Vektorpfade ein. EOX-Satellitenbilder werden in Blöcken von 1.024 × 1.024 Pixeln geladen und direkt in die Vorschau und Druckgrafik eingebettet. Die Detailstufe ist durch die native Satellitenauflösung und das Ladebudget begrenzt. Die Vorschau zeigt fehlende Kacheln und begrenzte Auflösung an. Das Relief der Landschaftskarte stammt aus den mitgelieferten Daten. Beide Online-Optionen gelten für das geöffnete Fotobuch. Die jeweiligen Quellen stehen im Exportbild. [EOxCloudless und Nutzungsrechte](https://cloudless.eox.at/documentation/faq/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+Die Detailanforderung richtet sich nach dem gerahmten Kartenausschnitt und den tatsächlichen Pixeln der Kartenfläche. Der Export bettet Straßen und Gebäude von OpenFreeMap als Vektorpfade ein. EOX-Satellitenbilder werden in Blöcken von 1.024 × 1.024 Pixeln geladen und direkt in die Vorschau und Druckgrafik eingebettet. Die Detailstufe ist durch die native Satellitenauflösung und das Ladebudget begrenzt. Die Vorschau zeigt fehlende Kacheln und begrenzte Auflösung an. Die Landschaftskarte verwendet das mitgelieferte Natural-Earth-Relief bis zu einer Detailstufe von 16.384 × 8.192 Pixeln über die ganze Welt. Beide Online-Optionen gelten für das geöffnete Fotobuch. Die jeweiligen Quellen stehen im Exportbild. [Relief und Quellen](../../frontend/src/components/map/world-land.LICENSE.md) · [EOxCloudless und Nutzungsrechte](https://cloudless.eox.at/documentation/faq/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
 ## Prüfdaten
 
 `UI_SMOKE_JOURNEY_ONLY=1 UI_SMOKE_LARGE_JOURNEY=1 ./scripts/check-ui.sh` verwendet 2.920 Fotos einschließlich 2.835 Reiseaufnahmen aus 81 vorbereiteten Reisen über mehrere Jahre. Der Ablauf prüft die Suche, Jahreswahl, Sortierung, An- und Rückreise, das Reisealbum, bearbeitete und ausgeblendete Stopps, erneutes Öffnen und PNG-Druckparameter.
 
-## Weitere Möglichkeiten
+## Doppelseite
 
-Für ein Panorama-Doppelseitenbild wären frei konfigurierbare Falz- und Sicherheitszonen hilfreich. Die aktuelle Vorschau dient dem Platzieren als einzelnes Bild.
+Das Format 56 × 21 cm erzeugt ein durchgehendes Bild für zwei 28 × 21 cm breite Fotobuchseiten. Bis 300 dpi liegt die Ausgabe unter dem dafür vorgesehenen Pixelbudget. Die einstellbare Falzzone markiert im Editor den mittigen Bereich und meldet dort liegende Kartenmarkierungen. Die Druckdatei enthält nur die Gestaltung. Der unabhängige Review verlangte Tests für beide Ausgabewege und die sichtbare Warnung.
 
 ## Abnahmeergebnis
 
 Der Chromium-Reiseablauf mit 2.920 Fotos öffnet den korrigierten Entwurf erneut, prüft im SVG zwei verbleibende Routenabschnitte und liest aus dem heruntergeladenen PNG 3.307 × 2.480 Pixel sowie den Dichtewert für 300 dpi. Der Test wiederholt den PNG-Export mit eingebetteten Satellitenblöcken. Die Satelliten- und Straßenantworten werden kontrolliert bereitgestellt. In der Cloud-Testumgebung sperrt der Netzwerk-Proxy den Direktzugriff auf EOX. Die kompakten und mehrdeutigen Fälle werden mit einer kontrolliert veränderten Stoppliste geprüft.
+
+Im Folgeschnitt wurde das Natural-Earth-Relief mit den ausgelieferten Daten im Browser gerendert. Die Doppelseite ergab 6.614 × 2.480 Pixel bei 300 dpi. Ein separater GitHub-Lauf rief eine echte EOxCloudless-Kachel als JPEG mit 1.024 × 1.024 Pixeln ab. Ein physischer Probedruck steht aus. [Provider-Abnahme](https://github.com/KaiPressmar/face-manager/actions/runs/47104451419) · [Doppelseite](../screenshots/photobook-spread.webp) · [Relief](../screenshots/photobook-print-relief.webp)

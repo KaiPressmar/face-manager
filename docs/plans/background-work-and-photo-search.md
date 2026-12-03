@@ -56,4 +56,10 @@ Fehlende oder ungültige Einträge in aktivierten Fotosuchen werden erneut berec
 
 ## Modellverteilung
 
-Die Inhaltssuche verwendet weiter das lokal bereitgestellte, geprüfte SigLIP‑2-INT8-ZIP. Eine allgemeine Verteilung braucht eine dauerhaft verfügbare, versionsgebundene Quelle für dieses Paket.
+Das geprüfte SigLIP‑2-INT8-ZIP ist versionsgebunden per Git LFS verfügbar. Die App lädt es auf ausdrückliche Auswahl herunter, prüft Archiv und Modelldateien und veröffentlicht erst das geprüfte Paket lokal. Die manuelle ZIP-Installation bleibt verfügbar. [Paket und Prüfsumme](../../model-assets/README.md)
+
+## Ausbau und unabhängige Prüfung
+
+Der unabhängige Review verlangte einen geprüften Download, den Erhalt eines intakten Pakets bei Installationsfehlern, begrenzte Arbeitsschritte beim Lesen großer Indizes und Tests für die Rückkehr größerer Speicherorte. Der Schnellmodus ermittelt aus CPU-Affinität, Containergrenzen und Arbeitsspeicher höchstens zwölf parallele Fotoaufgaben. Interaktive Arbeit hat Vorrang. Die Beschleunigung kann bis zum Abschluss der aktuellen Vorbereitung laufen.
+
+Die Fotoindizes verarbeiten jetzt auch Einträge jenseits der alten 50.000-Foto-Grenze. Vorhandene gültige Vektoren werden weiterverwendet. Geprüft werden begrenzte Kandidatenstapel und Suchlaufzeiten, Freigabe bei knappem Datenträgerspeicher und der Wiederanlauf nach einem Bibliothekswechsel. Wieder erreichbare Verzeichnisse werden anhand fortlaufender Foto-IDs in begrenzten Stapeln an Indexierung und Vorschauerstellung gemeldet.

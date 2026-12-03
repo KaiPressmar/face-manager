@@ -22,6 +22,7 @@ logger = logging.getLogger("face_manager.face_thumbnail_warmup")
 _CACHE_AUDIT_SECONDS = 300.0
 _GALLERY_BATCH_SIZE = 8
 _MAX_GALLERY_RETRIES = 512
+_MAX_SOURCE_ROOTS = 64
 
 
 def _utc_now() -> str:
@@ -94,6 +95,7 @@ class FaceThumbnailWarmupQueue:
         self._gallery_cursor = 0
         self._gallery_retry_at = 0.0
         self._gallery_targets: set[int] = set()
+        self._gallery_roots: dict[str, int] = {}
 
     def start(self) -> None:
         """Start the daemon worker if it is not already running."""
@@ -160,6 +162,7 @@ class FaceThumbnailWarmupQueue:
             self._gallery_cursor = 0
             self._gallery_retry_at = 0.0
             self._gallery_targets.clear()
+            self._gallery_roots.clear()
             self._visible = True
         self.wake()
 
@@ -175,6 +178,14 @@ class FaceThumbnailWarmupQueue:
                     break
                 if image_id > 0:
                     self._gallery_targets.add(image_id)
+        self.wake()
+
+    def retry_gallery_source(self, root: str) -> None:
+        """Warm all previews on the returned source through a separate keyset cursor."""
+        with self._lock:
+            if root in self._gallery_roots or len(self._gallery_roots) < _MAX_SOURCE_ROOTS:
+                self._gallery_roots[root] = 0
+            self._retry_at = 0.0
         self.wake()
 
     def pause(self) -> dict:
@@ -326,7 +337,10 @@ class FaceThumbnailWarmupQueue:
         self._wake_event.wait(seconds)
         self._wake_event.clear()
 
-    def _warm_gallery(self, generation: int, after: int, targets: tuple[int, ...]) -> None:
+    def _warm_gallery(
+        self, generation: int, after: int, targets: tuple[int, ...],
+        source: tuple[str, int] | None = None,
+    ) -> None:
         def can_continue() -> bool:
             with self._lock:
                 if (generation != self._generation or self._state.user_paused
@@ -335,8 +349,9 @@ class FaceThumbnailWarmupQueue:
             return self._is_idle() and cache_warmup_has_room()
 
         next_id, reached_end = warm_missing_image_thumbnails(
-            after_image_id=0 if targets else after, can_continue=can_continue,
+            after_image_id=0 if targets else source[1] if source else after, can_continue=can_continue,
             source_available=self._source_available, limit=_GALLERY_BATCH_SIZE, image_ids=targets or None,
+            source_root=source[0] if source else None,
         )
         with self._lock:
             if generation != self._generation:
@@ -345,6 +360,13 @@ class FaceThumbnailWarmupQueue:
                 self._gallery_targets.difference_update(
                     image_id for image_id in targets if reached_end or image_id <= next_id
                 )
+            elif source:
+                root, previous_id = source
+                if self._gallery_roots.get(root) == previous_id:
+                    if reached_end:
+                        del self._gallery_roots[root]
+                    else:
+                        self._gallery_roots[root] = next_id
             else:
                 self._gallery_cursor = 0 if reached_end else next_id
                 self._gallery_retry_at = monotonic() + _CACHE_AUDIT_SECONDS if reached_end else 0.0
@@ -379,7 +401,8 @@ class FaceThumbnailWarmupQueue:
                     now = monotonic()
                     skip_faces = signature == self._last_completed_signature and now < self._retry_at
                     gallery_targets = tuple(sorted(self._gallery_targets)[:_GALLERY_BATCH_SIZE])
-                    gallery_due = bool(gallery_targets) or now >= self._gallery_retry_at
+                    gallery_source = next(iter(self._gallery_roots.items()), None) if not gallery_targets else None
+                    gallery_due = bool(gallery_targets or gallery_source) or now >= self._gallery_retry_at
                     gallery_cursor = self._gallery_cursor
                 if skip_faces and not gallery_due:
                     self._set_status("idle")
@@ -413,14 +436,14 @@ class FaceThumbnailWarmupQueue:
                             if not self._record_batch(result, generation):
                                 continue
                         if gallery_due:
-                            self._warm_gallery(generation, gallery_cursor, gallery_targets)
+                            self._warm_gallery(generation, gallery_cursor, gallery_targets, gallery_source)
                     finally:
                         with self._lock:
                             self._active_batch = False
                 if result is None:
                     # Gallery-only batches stay out of face progress accounting.
                     with self._lock:
-                        pending_gallery = bool(self._gallery_cursor or self._gallery_targets)
+                        pending_gallery = bool(self._gallery_cursor or self._gallery_targets or self._gallery_roots)
                     self._wait(self._batch_pause_seconds if pending_gallery else self._idle_poll_seconds)
                     continue
                 cycle_unresolved += result.skipped_missing_source + result.failed_faces

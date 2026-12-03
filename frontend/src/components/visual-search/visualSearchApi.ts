@@ -9,6 +9,7 @@ export interface VisualSearchStatus {
   indexed: number;
   total: number;
   unavailable: number;
+  storage_limited?: boolean;
   limit: number;
   encoder_version: string | null;
 }
@@ -22,6 +23,12 @@ export const visualSearchStateLabels: Record<VisualSearchStatus["state"], string
   partial: "Der vorbereitete Teil der Bibliothek ist durchsuchbar.",
   unavailable: "Das Modell ist gerade nicht verfügbar. Prüfe den Status erneut.",
 };
+
+export function visualSearchStatusLabel(status: VisualSearchStatus) {
+  return status.storage_limited
+    ? "Die Vorbereitung wartet auf freien Speicherplatz. Bereits erfasste Fotos bleiben durchsuchbar."
+    : visualSearchStateLabels[status.state];
+}
 
 export interface VisualSearchMatch {
   id: number;

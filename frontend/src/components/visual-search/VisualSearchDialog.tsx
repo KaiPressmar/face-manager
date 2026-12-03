@@ -6,7 +6,7 @@ import { countWithLabel } from "../../utils/germanFormatting";
 import { VisualSearchNavigationContext } from "./VisualSearchNavigation";
 import {
   clearVisualSearchIndex, fetchVisualSearchStatus, MAX_VISUAL_EXAMPLE_BYTES, searchSimilarPhotos,
-  updateVisualSearchSettings, visualSearchStateLabels, type VisualSearchMatch, type VisualSearchResult, type VisualSearchStatus,
+  updateVisualSearchSettings, visualSearchStatusLabel, type VisualSearchMatch, type VisualSearchResult, type VisualSearchStatus,
 } from "./visualSearchApi";
 import "./visual-search.css";
 
@@ -215,7 +215,7 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
       {status?.enabled && <>
         <section className="visual-search-dialog__status" aria-label="Vorbereitung der Fotos">
           <div>
-            <p role="status">{visualSearchStateLabels[status.state]}</p>
+            <p role="status">{visualSearchStatusLabel(status)}</p>
             {status.total > 0 ? <>
               <p>{status.indexed.toLocaleString("de-DE")} von {countWithLabel(status.total, "Foto", "Fotos")} vorbereitet.</p>
               <progress max={status.total} value={status.indexed} aria-label="Vorbereitete Fotos" />

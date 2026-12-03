@@ -218,8 +218,6 @@
 @media (max-width: 900px) {
   .app-shell {
     flex-direction: column;
-    height: 100vh;
-    height: 100dvh;
   }
 
   .app-main { min-height: 0; }

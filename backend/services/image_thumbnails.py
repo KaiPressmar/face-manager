@@ -21,6 +21,7 @@ from ..db.schema import get_conn
 from .filesystem_paths import filesystem_path
 from .preview_cache import decode_verified_thumbnail, get_image_geometry, orient_image, write_preview_jpeg
 from .preview_cache_budget import preview_exists
+from .source_retry_scope import photo_source_scope
 
 IMAGE_THUMBNAIL_MAX_SIZE = 480
 IMAGE_THUMBNAIL_QUALITY = 85
@@ -89,11 +90,20 @@ def warm_missing_image_thumbnails(
     source_available: Callable[[str], bool],
     limit: int = 8,
     image_ids: tuple[int, ...] | None = None,
+    source_root: str | None = None,
 ) -> tuple[int, bool]:
     """Prepare a bounded batch of missing gallery previews from verified sources."""
     with closing(get_conn()) as conn:
-        scope = " AND id IN (SELECT value FROM json_each(?))" if image_ids is not None else ""
-        params = (after_image_id, json.dumps(image_ids), limit) if image_ids is not None else (after_image_id, limit)
+        scope = ""
+        params = [after_image_id]
+        if image_ids is not None:
+            scope = " AND id IN (SELECT value FROM json_each(?))"
+            params.append(json.dumps(image_ids))
+        if source_root is not None:
+            clause, source_params = photo_source_scope(source_root)
+            scope += " AND " + clause
+            params.extend(source_params)
+        params.append(limit)
         rows = conn.execute(
             f"""SELECT id, content_hash FROM image WHERE id > ?
                 AND content_hash IS NOT NULL AND content_hash <> ''{scope}

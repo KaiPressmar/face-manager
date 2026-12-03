@@ -44,7 +44,7 @@ export const albumAccents = {
   plum: { name: "Pflaume", color: "#713f69" },
 } as const;
 export type AlbumAccent = keyof typeof albumAccents;
-export type AlbumFormat = "a4" | "portrait" | "square" | "square-210" | "square-300" | "book-landscape" | "book-portrait" | "custom";
+export type AlbumFormat = "a4" | "portrait" | "square" | "square-210" | "square-300" | "book-landscape" | "book-portrait" | "book-spread" | "custom";
 export const albumDensities = [150, 240, 300, 400] as const;
 export type AlbumDpi = (typeof albumDensities)[number];
 
@@ -101,6 +101,7 @@ export interface MapAlbumArtworkInput {
   showRoute?: boolean;
   loadDetails?: (bounds: MapBounds, size: AlbumDimensions) => Promise<{ tiles: StreetTileData[]; partial: boolean }>;
   loadSatelliteDetails?: (bounds: MapBounds, size: AlbumDimensions) => Promise<PrintRasterResult>;
+  loadReliefDetails?: MapAlbumArtworkInput["loadSatelliteDetails"];
   showStopsList?: boolean;
   bounds: MapBounds;
   points?: readonly AlbumPoint[];
@@ -121,6 +122,9 @@ export interface MapAlbumPage {
   landscapeFallback?: boolean;
   satelliteSoftAtPrintScale?: boolean;
   onlineSatellite?: PrintRasterResult["status"];
+  printRelief?: MapAlbumPage["onlineSatellite"];
+  printReliefLimited?: boolean;
+  foldMarkers?: readonly { center: number; radius: number }[];
   satelliteResolutionLimited?: boolean;
   onlineDetail?: "ready" | "partial" | "unavailable" | "wide";
   visibleStopCount?: number;
@@ -312,7 +316,7 @@ const layouts = {
   portrait: { width: 2480, height: 3508, margin: 145, mapHeight: 1500, firstStops: 14, continuedStops: 26 },
   square: { width: 3000, height: 3000, margin: 150, mapHeight: 1510, firstStops: 8, continuedStops: 20 },
 } as const;
-export const albumBookDimensions = { "book-landscape": [280, 210], "book-portrait": [210, 280] } as const;
+export const albumBookDimensions = { "book-landscape": [280, 210], "book-portrait": [210, 280], "book-spread": [560, 210] } as const;
 const squareBookSizes = { "square-210": 210, "square-300": 300 } as const;
 type Layout = Record<keyof typeof layouts.a4, number>;
 
@@ -322,9 +326,10 @@ export function albumOutputSize(format: AlbumFormat, dpi: AlbumDpi, dimensions?:
     const side = Math.round(squareBookSizes[format] * dpi / 25.4);
     return side * side <= 16_000_000 ? { width: side, height: side } : null;
   }
-  if (format === "book-landscape" || format === "book-portrait") {
+  if (format === "book-landscape" || format === "book-portrait" || format === "book-spread") {
     const [width, height] = albumBookDimensions[format];
-    return { width: Math.round(width * dpi / 25.4), height: Math.round(height * dpi / 25.4) };
+    const size = { width: Math.round(width * dpi / 25.4), height: Math.round(height * dpi / 25.4) };
+    return format === "book-spread" && size.width * size.height > 18_000_000 ? null : size;
   }
   if (format !== "custom") {
     const { width, height } = layouts[format];
@@ -339,7 +344,7 @@ export function albumOutputSize(format: AlbumFormat, dpi: AlbumDpi, dimensions?:
 
 function drawingLayout(format: AlbumFormat, dimensions: AlbumDimensions, marginStyle: AlbumFormatting["margins"]): Layout {
   const ratio = dimensions.width / dimensions.height;
-  const fitOutputRatio = format === "custom" || format === "book-landscape" || format === "book-portrait";
+  const fitOutputRatio = format === "custom" || format === "book-landscape" || format === "book-portrait" || format === "book-spread";
   const base = layouts[fitOutputRatio ? ratio > 1.2 ? "a4" : ratio < 1 / 1.2 ? "portrait" : "square"
     : format === "square-210" || format === "square-300" ? "square" : format];
   const scale = Math.min(base.width, base.height) / Math.min(dimensions.width, dimensions.height);
@@ -570,7 +575,7 @@ interface Detail {
 }
 
 function baseMap(detail: Detail, frame: Frame, bounds: MapBounds, style: MapStyle, raster: string, palette: Palette,
-  satelliteTiles: PrintRasterTile[]) {
+  satelliteTiles: PrintRasterTile[], reliefTiles: PrintRasterTile[] = []) {
   const scale = 360 / (bounds.east - bounds.west);
   const landscape = style === "landscape";
   const satellite = style === "satellite";
@@ -586,8 +591,7 @@ function baseMap(detail: Detail, frame: Frame, bounds: MapBounds, style: MapStyl
   const base = satellite
     ? `<image data-album-satellite="true" href="${raster}" width="${atlasWidth}" height="${atlasHeight}" preserveAspectRatio="none"/>`
     : `<use href="#album-land" fill="${landscape ? palette.reliefLand : palette.land}" stroke="${palette.shore}" stroke-width="2.4"/>
-      ${raster ? `<image href="${raster}" width="${atlasWidth}" height="${atlasHeight}" preserveAspectRatio="none" clip-path="url(#album-land-clip)" opacity="${reliefOpacity}" style="mix-blend-mode:multiply"/>` : ""}`
-      + waters + lakes;
+      ${raster ? `<image href="${raster}" width="${atlasWidth}" height="${atlasHeight}" preserveAspectRatio="none" clip-path="url(#album-land-clip)" opacity="${reliefOpacity}" style="mix-blend-mode:multiply"/>` : ""}`;
   const border = satellite || satelliteTiles.length ? "#f2e8c8" : palette.border;
   const borders = `<g id="album-atlas-borders">
     <path d="${detail.borders.international}" fill="none" stroke="${border}" stroke-opacity=".75" stroke-width="2" vector-effect="non-scaling-stroke"/>
@@ -605,7 +609,14 @@ function baseMap(detail: Detail, frame: Frame, bounds: MapBounds, style: MapStyl
         <g id="album-atlas">${base}</g>
         ${borders}
       </defs>
-      ${atlasCopies.map((x) => `<use href="#album-atlas" x="${x}"/>`).join("")}
+      ${atlasCopies.map((x) => `<use href="#album-atlas" x="${x}"/>
+        ${landscape && reliefTiles.length ? `<g transform="translate(${x} 0)" clip-path="url(#album-land-clip)" data-album-print-relief="true">
+          ${reliefTiles.filter((tile) => tile.x >= x && tile.x < x + atlasWidth).map(({ x: tileX, y, side, dataUrl }) =>
+            `<rect x="${tileX - x}" y="${y}" width="${side}" height="${side}" fill="${palette.reliefLand}"/>
+            <image x="${tileX - x}" y="${y}" width="${side}" height="${side}" href="${xml(dataUrl)}" preserveAspectRatio="none"
+              opacity=".48" style="mix-blend-mode:multiply"/>`).join("")}
+        </g>` : ""}
+        ${!satellite ? `<g transform="translate(${x} 0)">${waters}${lakes}</g>` : ""}`).join("")}
       ${printSatelliteArtwork(satelliteTiles)}
       ${atlasCopies.map((x) => `<use href="#album-atlas-borders" x="${x}"/>`).join("")}
     </svg>`;
@@ -992,9 +1003,10 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
     width: number(fittedWidth), height: number(fittedHeight) };
   const printSize = { width: frame.width * size.width / width, height: frame.height * size.height / height };
   const canLoadStreet = input.loadDetails && bounds.east - bounds.west <= 2 && bounds.north - bounds.south <= 2;
-  const [loadedStreet, loadedSatellite] = await Promise.all([
+  const [loadedStreet, loadedSatellite, loadedRelief] = await Promise.all([
     canLoadStreet ? input.loadDetails?.(bounds, printSize) : undefined,
     satelliteLoader?.(bounds, printSize),
+    style === "landscape" ? input.loadReliefDetails?.(bounds, printSize) : undefined,
   ]);
   const satelliteTiles = loadedSatellite?.tiles ?? [];
   const hasOnlineSatellite = satelliteTiles.length > 0;
@@ -1020,18 +1032,22 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
     landscapeFallback,
     satelliteFallback: input.style === "satellite" && !raster && loadedSatellite?.status !== "ready",
     onlineSatellite: loadedSatellite?.status,
+    printRelief: input.style === "landscape" && input.loadReliefDetails ? loadedRelief?.status ?? "unavailable" : undefined,
+    printReliefLimited: Boolean(loadedRelief?.tiles.length && loadedRelief.limited),
     satelliteResolutionLimited: hasOnlineSatellite && Boolean(loadedSatellite?.limited),
     satelliteSoftAtPrintScale: style === "satellite" && loadedSatellite?.status !== "ready" &&
       Math.max(printSize.width / (bounds.east - bounds.west), printSize.height / (bounds.north - bounds.south)) > 30,
   } satisfies Partial<MapAlbumPage>;
   const plate = `<defs><clipPath id="album-map-clip">${frameShape(frame, "", !input.fullBleed)}</clipPath></defs>
     <g clip-path="url(#album-map-clip)">
-      ${baseMap(detail, frame, bounds, style, raster, mapPalette, satelliteTiles)}${streetArtwork}
+      ${baseMap(detail, frame, bounds, style, raster, mapPalette, satelliteTiles, loadedRelief?.tiles)}${streetArtwork}
       ${input.showCountryNames ? countryNames(bounds, frame, markers.positions, mapPalette) : ""}
       ${input.showRoute === false ? "" : journeyLines(connections, bounds, frame, palette, clipFrame)}${markers.svg}
     </g>
     ${input.fullBleed ? "" : frameShape(frame, 'fill="none" stroke="#9ead9f" stroke-width="3"')}`;
 
+  const foldMarkers = input.format === "book-spread"
+    ? markers.positions.map(({ x, radius }) => ({ center: x / width, radius: radius / width })) : undefined;
   const sizeStatus = allStops.length ? { visibleStopCount: stops.length }
     : { visiblePhotoCount: points?.reduce((count, point) => count + (point.count ?? 1), 0) ?? 0 };
   if (input.fullBleed) {
@@ -1053,7 +1069,7 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
       ${plate}
       <g><rect x="${number(creditX)}" y="${creditY}" width="${number(creditWidth)}" height="${creditHeight}" rx="8" fill="${palette.paper}" fill-opacity=".94"/>
         ${creditLines.map((line, index) => text(creditX + 21, creditY + 39 + index * 38, line, creditStyle)).join("")}</g>`);
-    return [{ svg, ...size, dpi, number: 1, total: 1, ...sizeStatus, ...mapStatus }];
+    return [{ svg, ...size, dpi, number: 1, total: 1, ...sizeStatus, ...mapStatus, foldMarkers }];
   }
 
   const groups = [listedStops.slice(0, firstStops)];
@@ -1085,7 +1101,7 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
       ${head.svg}${index === 0 ? plate : ""}${stationList(group, layout, listTop, footerRule - 30, continuation, transportOnly,
         palette, markers.markerNumbers, input.formatting)}${footer}`);
     return { svg, ...size, dpi, number: index + 1, total: groups.length, ...(!continuation && mapStatus),
-      ...sizeStatus };
+      ...sizeStatus, foldMarkers: continuation ? undefined : foldMarkers };
   });
 }
 

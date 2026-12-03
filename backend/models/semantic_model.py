@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from http.client import HTTPException as HTTPResponseError
 import logging
 import os
 import re
@@ -10,8 +11,11 @@ import shutil
 import stat
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import BinaryIO
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
 
@@ -22,6 +26,12 @@ from PIL import Image
 SEMANTIC_ENCODER_VERSION = "siglip2-base-patch16-224-block-int8-124a5ea25819"
 SEMANTIC_ARCHIVE_BYTES = 377_366_538
 SEMANTIC_ARCHIVE_SHA256 = "124a5ea25819f276ac9cd1cfe43a82a73e5c14f7f171b5841378a8e2014e320d"
+SEMANTIC_ARCHIVE_FILENAME = f"siglip2-base-224-block-int8-{SEMANTIC_ARCHIVE_SHA256[:12]}.zip"
+_DOWNLOAD_URL = (
+    "https://media.githubusercontent.com/media/KaiPressmar/face-manager/develop/model-assets/"
+    + SEMANTIC_ARCHIVE_FILENAME
+)
+_DOWNLOAD_TIMEOUT = 300
 _IMAGE = "models/image.onnx"
 _TEXT = "models/text.onnx"
 _TOKENIZER = "tokenizer/tokenizer.json"
@@ -34,11 +44,73 @@ _NOTICES = ("LICENSE", "quantization.json")
 _BUNDLE_NAME = re.compile(r"bundle-[a-f0-9]{32}")
 _MARKER_BYTES = len("bundle-") + 32 + 1
 _CHUNK = 1024 * 1024
+_BUNDLE_LOCK = threading.RLock()
+# Hash each file once per on-disk identity. Status polling must not keep reading
+# hundreds of megabytes, and runtime still verifies the exact bytes it loads.
+_HEALTH_CHECKS: dict[Path, tuple[tuple, bool]] = {}
 logger = logging.getLogger(__name__)
 
 
 class SemanticModelError(ValueError):
     """The local model is missing or does not match the supported model pack."""
+
+
+class SemanticModelDownloadError(RuntimeError):
+    """The pinned model could not be downloaded."""
+
+
+class _ModelRedirects(HTTPRedirectHandler):
+    max_redirections = 2
+    max_repeats = 1
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            destination = urlsplit(newurl)
+            trusted = (destination.scheme == "https" and destination.hostname == "media.githubusercontent.com"
+                       and destination.port in (None, 443) and destination.username is None)
+        except ValueError:
+            trusted = False
+        if not trusted:
+            raise SemanticModelDownloadError("Die Modellquelle hat auf eine unerwartete Adresse weitergeleitet.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def download_semantic_model(data_root: Path) -> None:
+    """Fetch only the advertised first-party archive and run the local installer."""
+    data_root.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + _DOWNLOAD_TIMEOUT
+    request = Request(_DOWNLOAD_URL, headers={
+        "User-Agent": "Face Manager model download",
+        "Accept-Encoding": "identity",
+    })
+    opener = build_opener(_ModelRedirects())
+    with tempfile.TemporaryFile(dir=data_root) as archive:
+        try:
+            response = opener.open(request, timeout=15)
+        except (OSError, HTTPResponseError) as exc:
+            raise SemanticModelDownloadError("Das Modellpaket ist gerade nicht erreichbar.") from exc
+        with response:
+            advertised = response.headers.get("Content-Length")
+            if advertised and advertised != str(SEMANTIC_ARCHIVE_BYTES):
+                raise SemanticModelDownloadError("Die Modellquelle liefert eine Datei mit unerwarteter Größe.")
+            if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+                raise SemanticModelDownloadError("Die Modellquelle liefert ein unerwartetes Dateiformat.")
+            received = 0
+            read_chunk = getattr(response, "read1", response.read)
+            while True:
+                try:
+                    chunk = read_chunk(min(_CHUNK, SEMANTIC_ARCHIVE_BYTES + 1 - received))
+                except (OSError, HTTPResponseError) as exc:
+                    raise SemanticModelDownloadError("Der Download des Modellpakets wurde unterbrochen.") from exc
+                if time.monotonic() >= deadline:
+                    raise SemanticModelDownloadError("Das Herunterladen des Modellpakets dauerte zu lange.")
+                if not chunk:
+                    break
+                received += len(chunk)
+                if received > SEMANTIC_ARCHIVE_BYTES:
+                    raise SemanticModelDownloadError("Die heruntergeladene Datei ist zu groß.")
+                archive.write(chunk)
+        install_semantic_model(data_root, archive)
 
 
 def _model_root(data_root: Path) -> Path:
@@ -86,6 +158,47 @@ def semantic_model_installed(data_root: Path) -> bool:
     return True
 
 
+def _file_identity(path: Path) -> tuple:
+    info = path.stat()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def semantic_model_health(data_root: Path) -> str:
+    bundle = _active_bundle(_model_root(data_root))
+    if bundle is None:
+        return "missing"
+    with _BUNDLE_LOCK:
+        # A concurrent installer may have replaced the active bundle.
+        bundle = _active_bundle(_model_root(data_root))
+        if bundle is None:
+            return "missing"
+        try:
+            for name, (size, expected) in _ASSETS.items():
+                path = _asset_path(bundle, name)
+                identity = _file_identity(path)
+                cached = _HEALTH_CHECKS.get(path)
+                if cached is None or cached[0] != identity:
+                    digest = hashlib.sha256()
+                    remaining = size
+                    with path.open("rb") as file:
+                        for chunk in iter(lambda: file.read(_CHUNK), b""):
+                            remaining -= len(chunk)
+                            if remaining < 0:
+                                return "damaged"
+                            digest.update(chunk)
+                    if identity != _file_identity(path):
+                        return "damaged"
+                    if len(_HEALTH_CHECKS) >= 24 and path not in _HEALTH_CHECKS:
+                        _HEALTH_CHECKS.clear()
+                    cached = identity, remaining == 0 and digest.hexdigest() == expected
+                    _HEALTH_CHECKS[path] = cached
+                if not cached[1]:
+                    return "damaged"
+        except OSError:
+            return "damaged"
+    return "ready"
+
+
 def _verified_archive(archive: BinaryIO) -> None:
     archive.seek(0, os.SEEK_END)
     if archive.tell() != SEMANTIC_ARCHIVE_BYTES:
@@ -99,6 +212,20 @@ def _verified_archive(archive: BinaryIO) -> None:
     archive.seek(0)
 
 
+def _sync_directory(path: Path) -> bool:
+    if not hasattr(os, "O_DIRECTORY"):
+        return False
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        return False
+    return True
+
+
 def install_semantic_model(data_root: Path, archive: BinaryIO) -> None:
     """Verify the exact ZIP and publish only complete immutable model bundles."""
     _verified_archive(archive)
@@ -106,7 +233,6 @@ def install_semantic_model(data_root: Path, archive: BinaryIO) -> None:
     if root.is_symlink() or root.parent.is_symlink():
         raise OSError("Model directory is a symbolic link")
     root.mkdir(exist_ok=True, parents=True)
-    previous = _active_bundle(root)
     bundle = root / ("bundle-" + uuid4().hex)
     bundle.mkdir(mode=0o700)
     marker_path = None
@@ -138,8 +264,20 @@ def install_semantic_model(data_root: Path, archive: BinaryIO) -> None:
             marker.write((bundle.name + "\n").encode("ascii"))
             marker.flush()
             os.fsync(marker.fileno())
-        marker_path.replace(root / "active")
-        installed = True
+        directories = (bundle / "models", bundle / "tokenizer", bundle, root, root.parent, root.parent.parent)
+        synced = all([_sync_directory(directory) for directory in directories])
+        with _BUNDLE_LOCK:
+            previous = _active_bundle(root)
+            marker_path.replace(root / "active")
+            installed = True
+            synced = _sync_directory(root) and synced
+            # Keep the previously active bundle when the filesystem cannot
+            # confirm the rename is durable, including on Windows.
+            if synced and previous is not None and previous != bundle:
+                try:
+                    shutil.rmtree(previous)
+                except OSError:
+                    logger.warning("Could not remove the previous semantic model bundle", exc_info=True)
     except (BadZipFile, KeyError) as error:
         raise SemanticModelError("Die ZIP-Datei des Suchmodells ist beschädigt.") from error
     finally:
@@ -147,27 +285,21 @@ def install_semantic_model(data_root: Path, archive: BinaryIO) -> None:
             marker_path.unlink(missing_ok=True)
         if not installed:
             shutil.rmtree(bundle, ignore_errors=True)
-    if previous is not None and previous != bundle:
-        # The replacement has the same verified bytes. A failing cleanup cannot
-        # invalidate the newly installed bundle.
-        try:
-            shutil.rmtree(previous)
-        except OSError:
-            logger.warning("Could not remove the previous semantic model bundle", exc_info=True)
 
 
 def _verified_asset(data_root: Path, name: str) -> bytes:
     # Read the bytes used by the runtime, so the hash also covers changes to
     # a path between validation and opening the ONNX session.
     size, expected = _ASSETS[name]
-    bundle = _active_bundle(_model_root(data_root))
-    if bundle is None:
-        raise SemanticModelError("Installiere zuerst das Suchmodell.")
-    try:
-        with _asset_path(bundle, name).open("rb") as file:
-            content = file.read(size + 1)
-    except OSError as error:
-        raise SemanticModelError("Das Suchmodell fehlt oder ist beschädigt. Installiere es erneut.") from error
+    with _BUNDLE_LOCK:
+        bundle = _active_bundle(_model_root(data_root))
+        if bundle is None:
+            raise SemanticModelError("Installiere zuerst das Suchmodell.")
+        try:
+            with _asset_path(bundle, name).open("rb") as file:
+                content = file.read(size + 1)
+        except OSError as error:
+            raise SemanticModelError("Das Suchmodell fehlt oder ist beschädigt. Installiere es erneut.") from error
     if len(content) != size or hashlib.sha256(content).hexdigest() != expected:
         raise SemanticModelError("Das Suchmodell ist beschädigt. Installiere es erneut.")
     return content

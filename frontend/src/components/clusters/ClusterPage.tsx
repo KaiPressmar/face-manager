@@ -288,6 +288,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const pendingWorkspaceScroll = useRef<Pick<ReviewWorkspace, "scrollTop" | "sidebarTop">>();
   const pendingArchiveScroll = useRef<string>();
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
+  const appendedSectionFocus = useRef<{ key: string; scope: string }>();
   const liveRefreshTimerRef = useRef<number | null>(null);
   const needsCatchUpRefreshRef = useRef(false);
   const getDetailScroller = React.useCallback(
@@ -552,6 +553,15 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         : `Kategorie: ${currentScope?.label || UNKNOWN_PERSON_LABEL}`;
 
   const scopeResetKey = `${workspaceView}:${currentScope?.label ?? ""}:${selectedReviewGroupKey ?? ""}`;
+  useLayoutEffect(() => {
+    const appended = appendedSectionFocus.current;
+    if (!appended) return;
+    appendedSectionFocus.current = undefined;
+    if (active && showDetail && appended.scope === scopeResetKey) {
+      sectionRefs.current[appended.key]?.focus();
+    }
+  }, [active, scopeResetKey, showDetail, visibleSections]);
+
   useEffect(() => {
     setVisibleSectionCount(SECTION_BATCH_SIZE);
   }, [scopeResetKey]);
@@ -2286,6 +2296,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
                         }
                         key={section.key}
                         data-section-key={section.key}
+                        aria-label={section.label}
+                        tabIndex={-1}
                         ref={(node) => {
                           sectionRefs.current[section.key] = node;
                         }}
@@ -2342,9 +2354,12 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
                     <button
                       className="cluster-nav-load-more"
                       type="button"
-                      onClick={() =>
-                        setVisibleSectionCount((count) => count + SECTION_BATCH_SIZE)
-                      }
+                      onClick={() => {
+                        const nextSection = scopedSections[visibleSections.length];
+                        if (!nextSection) return;
+                        appendedSectionFocus.current = { key: nextSection.key, scope: scopeResetKey };
+                        setVisibleSectionCount(visibleSections.length + SECTION_BATCH_SIZE);
+                      }}
                     >
                       Weitere {Math.min(SECTION_BATCH_SIZE, hiddenSectionCount)} Gruppen anzeigen
                     </button>

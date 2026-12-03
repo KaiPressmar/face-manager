@@ -69,7 +69,8 @@ button:disabled {
 
 .app-shell {
   display: flex;
-  height: 100vh;
+  height: calc(100vh / var(--app-view-scale, 1));
+  height: calc(100dvh / var(--app-view-scale, 1));
 }
 
 .app-main {
@@ -1157,8 +1158,9 @@ button:disabled {
   top: calc(100% + 4px);
   left: 0;
   right: 0;
-  max-height: 280px;
+  max-height: min(280px, calc(45dvh / var(--app-view-scale, 1)));
   overflow-y: auto;
+  overscroll-behavior: contain;
   margin: 0;
   padding: 4px;
   list-style: none;

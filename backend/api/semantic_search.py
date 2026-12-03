@@ -15,12 +15,14 @@ from . import library
 from .visual_search import VisualSearchOptions, _with_photo_names
 from ..models.semantic_model import (
     SEMANTIC_ARCHIVE_BYTES,
+    SemanticModelDownloadError,
     SemanticModelError,
+    download_semantic_model,
     install_semantic_model,
-    semantic_model_installed,
+    semantic_model_health,
 )
-from ..services.geo_query import GeoPhotoSelection, photo_selection_sql, validate_photo_selection
-from ..services.visual_search import VisualSearchError, VisualSearchService
+from ..services.geo_query import GeoPhotoSelection, validate_photo_selection
+from ..services.visual_search import PhotoSearchScope, VisualSearchError, VisualSearchService
 
 logger = logging.getLogger(__name__)
 
@@ -33,17 +35,13 @@ class SemanticQuery(BaseModel):
     to_date: date | None = None
 
 
-def _scope(service: VisualSearchService, generation: int, body: SemanticQuery) -> set[int] | None:
+def _scope(body: SemanticQuery) -> PhotoSearchScope | None:
     selection = GeoPhotoSelection(album_id=body.album_id, from_date=body.from_date, to_date=body.to_date)
     try:
         validate_photo_selection(selection)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
-    if not any((selection.album_id, selection.from_date, selection.to_date)):
-        return None
-    where, params = photo_selection_sql(selection)
-    with service.library_read(generation) as conn:
-        return {image_id for (image_id,) in conn.execute(f"SELECT i.id FROM image i WHERE {where}", params)}
+    return PhotoSearchScope(selection) if any((selection.album_id, selection.from_date, selection.to_date)) else None
 
 
 def create_semantic_search_router(service: VisualSearchService, data_root: Path) -> APIRouter:
@@ -53,7 +51,8 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
     data_root = Path(data_root)
 
     def with_model_status(status: dict) -> dict:
-        return {**status, "model_installed": semantic_model_installed(data_root), "model_bytes": SEMANTIC_ARCHIVE_BYTES}
+        health = semantic_model_health(data_root)
+        return {**status, "model_installed": health == "ready", "model_health": health, "model_bytes": SEMANTIC_ARCHIVE_BYTES}
 
     @router.get("/status")
     def status():
@@ -66,7 +65,7 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
     def update_status(options: VisualSearchOptions):
         if options.enabled is not None and options.paused is not None:
             raise HTTPException(422, "Ändere jeweils eine Einstellung der Bildsuche.")
-        if options.enabled is True and not semantic_model_installed(data_root):
+        if options.enabled is True and semantic_model_health(data_root) != "ready":
             raise HTTPException(409, "Installiere zuerst das Suchmodell.")
         try:
             if options.enabled is not None:
@@ -89,7 +88,7 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
         generation = library.get_generation()
         if not service.enabled:
             raise HTTPException(409, "Aktiviere zuerst die Suche nach Beschreibungen.")
-        if not semantic_model_installed(data_root):
+        if semantic_model_health(data_root) != "ready":
             raise HTTPException(409, "Installiere zuerst das Suchmodell.")
         text = body.text.strip()
         if not text:
@@ -97,7 +96,7 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
         if not query_slot.acquire(blocking=False):
             raise HTTPException(409, "Eine Suche nach Beschreibungen läuft bereits. Versuche es gleich erneut.")
         try:
-            eligible = _scope(service, generation, body)
+            eligible = _scope(body)
             library.get_generation(generation)
             result = service.search_text(text, eligible_ids=eligible)
             result = _with_photo_names(service, result, generation)
@@ -141,6 +140,24 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
             raise HTTPException(422, str(error)) from error
         except OSError as error:
             logger.warning("Could not install semantic search model", exc_info=True)
+            raise HTTPException(507, "Das Suchmodell konnte nicht gespeichert werden. Prüfe den freien Speicher.") from error
+        finally:
+            upload_slot.release()
+
+    @router.post("/model/download")
+    async def download_model():
+        if not upload_slot.acquire(blocking=False):
+            raise HTTPException(409, "Das Suchmodell wird bereits installiert.")
+        try:
+            await run_in_threadpool(download_semantic_model, data_root)
+            service.wake()
+            return await run_in_threadpool(status)
+        except SemanticModelDownloadError as error:
+            raise HTTPException(502, str(error)) from error
+        except SemanticModelError as error:
+            raise HTTPException(422, str(error)) from error
+        except OSError as error:
+            logger.warning("Could not save downloaded semantic search model", exc_info=True)
             raise HTTPException(507, "Das Suchmodell konnte nicht gespeichert werden. Prüfe den freien Speicher.") from error
         finally:
             upload_slot.release()

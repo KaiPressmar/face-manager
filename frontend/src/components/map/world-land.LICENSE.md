@@ -62,3 +62,17 @@ enabled. Requests contain tile coordinates and omit photo IDs and timestamps.
 Photobook exports use the bundled offline map as a base. The separately
 enabled OpenFreeMap and EOxCloudless layers carry source attribution in the
 exported image.
+
+## Detailed print relief
+
+Print landscapes use local multiresolution tiles generated from Natural Earth's
+public-domain 1:10m Shaded Relief Basic large v2.0.0. The source is the
+21600 × 10800 EPSG:4326 `SR_HR.tif` at commit
+`f04832c819e7a203d159dffe93cd9245332d6b33`, Git blob
+`0673bab8298a99defac1b61c73da39fd447a9767`, SHA-256
+`18d7e9171f860abd1108a5ac064946d15ad9b5b68d0644e97194e47ee4e93f5a`.
+The crop and print pixel density choose a tile level up to the source pixel
+density. Missing tiles fall back to the bundled overview. Credits remain in
+the printed image. To regenerate with Pillow, run
+`python3 scripts/prepare-print-relief.py /path/to/SR_HR.tif frontend/public/map/print-relief`.
+[Pinned project source](https://github.com/nvkelso/natural-earth-raster/tree/f04832c819e7a203d159dffe93cd9245332d6b33/10m_rasters/SR_HR) · [Natural Earth public-domain terms](https://www.naturalearthdata.com/about/terms-of-use/)

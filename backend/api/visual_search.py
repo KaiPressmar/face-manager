@@ -11,9 +11,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from . import library
-from ..db.schema import FACE_REVIEW_STATUS_ACTIVE
 from ..services.geo_query import GeoPhotoSelection, validate_photo_selection
-from ..services.visual_search import MAX_IMAGE_PIXELS, VisualSearchError, VisualSearchService
+from ..services.visual_search import MAX_IMAGE_PIXELS, PhotoSearchScope, VisualSearchError, VisualSearchService
 
 
 _MAX_EXAMPLE_BYTES = 16 * 1024 * 1024
@@ -31,8 +30,7 @@ class VisualSearchPhoto(BaseModel):
     person_id: int | None = Field(default=None, gt=0, le=2**63 - 1)
 
 
-def _scope(service: VisualSearchService, generation: int, album_id: str | None,
-           person_id: int | None) -> set[int] | None:
+def _scope(album_id: str | None, person_id: int | None) -> PhotoSearchScope | None:
     if album_id is None and person_id is None:
         return None
     selection = GeoPhotoSelection(album_id=album_id)
@@ -40,18 +38,7 @@ def _scope(service: VisualSearchService, generation: int, album_id: str | None,
         validate_photo_selection(selection)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
-    queries = []
-    params = []
-    if album_id is not None:
-        queries.append("SELECT image_id FROM album_photo WHERE album_id = ?")
-        params.append(album_id)
-    if person_id is not None:
-        queries.append("""SELECT DISTINCT f.image_id FROM cluster c
-            JOIN face f ON c.id = f.cluster_id
-            WHERE c.person_id = ? AND f.review_status = ?""")
-        params.extend((person_id, FACE_REVIEW_STATUS_ACTIVE))
-    with service.library_read(generation) as conn:
-        return {row[0] for row in conn.execute(" INTERSECT ".join(queries), params)}
+    return PhotoSearchScope(selection, person_id)
 
 
 def _with_photo_names(service: VisualSearchService, result: dict, generation: int) -> dict:
@@ -108,7 +95,7 @@ def create_visual_search_router(service: VisualSearchService) -> APIRouter:
         if not service.enabled:
             raise HTTPException(409, "Aktiviere zuerst die visuelle Suche.")
         try:
-            result = service.similar(body.image_id, eligible_ids=_scope(service, generation, body.album_id, body.person_id))
+            result = service.similar(body.image_id, eligible_ids=_scope(body.album_id, body.person_id))
             return _with_photo_names(service, result, generation)
         except VisualSearchError as error:
             raise HTTPException(error.status_code, error.detail) from error
@@ -121,7 +108,7 @@ def create_visual_search_router(service: VisualSearchService) -> APIRouter:
                     raise HTTPException(422, "Das Beispielbild darf höchstens 40 Megapixel haben.")
                 if getattr(image, "n_frames", 1) != 1:
                     raise HTTPException(422, "Wähle ein Bild mit einer einzelnen Aufnahme.")
-                result = service.search_image(image, eligible_ids=_scope(service, generation, album_id, person_id))
+                result = service.search_image(image, eligible_ids=_scope(album_id, person_id))
             return _with_photo_names(service, result, generation)
         except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
             raise HTTPException(422, "Wähle ein lesbares JPEG-, PNG- oder WebP-Bild.") from error

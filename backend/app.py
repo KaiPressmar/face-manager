@@ -957,17 +957,9 @@ def _photo_source_returned(generation: int, root: str) -> None:
         import_sources.retry_offline_sources(root)
         photo_data_backfill.wake()
         geo_backfill.retry_unavailable(root)
-        face_thumbnail_warmup_queue.wake()
-        prefix = root.rstrip(os.sep) + os.sep
-        end = prefix[:-1] + chr(ord(os.sep) + 1)
-        with closing(get_conn()) as conn:
-            image_ids = [row[0] for row in conn.execute(
-                "SELECT DISTINCT image_id FROM image_location WHERE path >= ? AND path < ? LIMIT 512",
-                (prefix, end),
-            )]
-        face_thumbnail_warmup_queue.retry_gallery(image_ids)
+        face_thumbnail_warmup_queue.retry_gallery_source(root)
         for service in _photo_indexes():
-            service.retry_unavailable(generation, image_ids)
+            service.retry_source(generation, root)
 
 
 photo_source_monitor = PhotoSourceMonitor(
@@ -997,11 +989,11 @@ geo_backfill.on_unavailable = photo_source_monitor.observe_failure
 async def _watch_photo_work() -> None:
     while True:
         await asyncio.sleep(2)
-        if not photo_work.boosted():
+        boost = photo_work.active_boost()
+        if boost is None:
             continue
         try:
-            if not await run_in_threadpool(_photo_work_pending):
-                photo_work.reset_boost()
+            if not await run_in_threadpool(_photo_work_pending) and photo_work.reset_boost(expected=boost):
                 face_thumbnail_warmup_queue.wake()
         except (HTTPException, sqlite3.Error):
             # A temporary library transition is also observed by each worker.
@@ -1179,19 +1171,19 @@ def recheck_photo_sources():
 
 @app.get("/api/photo-work/status")
 def photo_work_status():
-    status = photo_work.status()
-    if status["boosted"] and not library.restoring and not _photo_work_pending():
-        photo_work.reset_boost()
-        status = photo_work.status()
-    return status
+    boost = photo_work.active_boost()
+    if boost is not None and not library.restoring and not _photo_work_pending():
+        if photo_work.reset_boost(expected=boost):
+            face_thumbnail_warmup_queue.wake()
+    return photo_work.status()
 
 
 @app.post("/api/photo-work/boost")
-def boost_photo_work():
+def boost_photo_work(until_complete: bool = False):
     library.get_generation()
     if not _photo_work_pending():
         raise HTTPException(409, "Aktiviere oder setze zuerst eine Fotosuche fort, die noch vorbereitet wird.")
-    photo_work.boost()
+    photo_work.boost(until_complete=until_complete)
     _wake_photo_indexes()
     return photo_work.status()
 
@@ -1421,7 +1413,12 @@ def api_download_update(data: dict = Body(...)):
 @app.get("/api/updates/download")
 def api_update_download_state():
     """Return progress for the current installer download."""
-    return update_manager.download_state()
+    result = update_manager.download_state()
+    if get_build_variant() == "linux":
+        from .services.ubuntu_update import read_ubuntu_install_result
+
+        result["ubuntu_installation"] = read_ubuntu_install_result(get_data_root() / "updates")
+    return result
 
 
 @app.post("/api/updates/open-release")
@@ -1467,10 +1464,16 @@ def api_runtime():
         Runtime provider details used by the UI badge.
     """
     platform = "windows" if is_windows_host() else "linux"
+    hardware = None
+    if platform == "linux":
+        from .services.linux_hardware import linux_hardware_inventory
+
+        hardware = linux_hardware_inventory()
     return {
         **get_runtime_provider_details(),
         "host_platform": platform,
         "display_platform": platform,
+        "hardware": hardware,
     }
 
 

@@ -185,6 +185,23 @@
 .gps-album-dialog__slider { width: 100%; min-height: 32px; }
 .gps-album-dialog__slider input[type="range"] { width: 145px; min-width: 60px; accent-color: var(--accent); }
 .gps-album-dialog__slider span:last-child { min-width: 3em; font-variant-numeric: tabular-nums; }
+.gps-album-dialog__fold-options { grid-column: 1 / -1; display: grid; gap: 7px; }
+.gps-album-dialog__options .gps-album-dialog__fold-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+.gps-album-dialog__fold-toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
+.gps-album-dialog__options .gps-album-dialog__fold-width {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 5px 10px;
+}
+.gps-album-dialog__fold-width span { grid-column: 1 / -1; }
+.gps-album-dialog__fold-width input { width: 100%; min-width: 0; accent-color: var(--accent); }
+.gps-album-dialog__fold-width output { font-variant-numeric: tabular-nums; }
 .gps-album-dialog__colors fieldset { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .gps-album-dialog__colors button { justify-self: start; grid-column: 1 / -1; }
 .gps-album-dialog__color { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 5px 7px; min-width: 0; }
@@ -208,6 +225,17 @@
   background: var(--surface-2);
 }
 
+.gps-album-dialog__preview-image { position: relative; max-width: 100%; }
+.gps-album-dialog__fold-guide {
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  border-inline: 1px dashed white;
+  background: rgb(25 34 39 / 38%);
+  box-shadow: 0 0 0 1px rgb(25 34 39 / 60%);
+}
 .gps-album-dialog__preview-context { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; color: var(--text-muted); font-size: .8125rem; }
 .gps-album-dialog__feedback { margin: 0; color: var(--text-muted); font-size: .875rem; }
 .gps-album-dialog__feedback[role="alert"] { color: var(--danger-soft-text, var(--text-strong)); }

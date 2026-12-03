@@ -49,6 +49,33 @@ class ImageThumbnailTest(unittest.TestCase):
                     self.assertEqual(rendered.format, "JPEG")
                     self.assertEqual(rendered.size, (200, 150))
 
+    def test_gallery_reconnect_pages_through_registered_aliases(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            database = root / "photos.sqlite"
+            recovered = root / "recovered"
+            sibling = root / "recovered-old"
+            with sqlite3.connect(database) as conn:
+                conn.execute("CREATE TABLE image(id INTEGER PRIMARY KEY, content_hash TEXT)")
+                conn.execute("CREATE TABLE image_location(image_id INTEGER, path TEXT)")
+                conn.executemany("INSERT INTO image VALUES (?, 'hash')", ((i,) for i in range(1, 516)))
+                conn.executemany("INSERT INTO image_location VALUES (?, ?)", (
+                    (i, str((recovered if i < 515 else sibling) / f"{i}.jpg")) for i in range(1, 516)
+                ))
+            with (
+                patch.object(image_thumbnails, "get_conn", side_effect=lambda: sqlite3.connect(database)),
+                patch.object(image_thumbnails, "get_cached_image_thumbnail", return_value=True) as cached,
+            ):
+                options = {"can_continue": lambda: True, "source_available": lambda path: True,
+                           "source_root": str(recovered), "limit": 256}
+                cursor, finished = image_thumbnails.warm_missing_image_thumbnails(after_image_id=0, **options)
+                self.assertEqual((cursor, finished), (256, False))
+                cursor, finished = image_thumbnails.warm_missing_image_thumbnails(after_image_id=cursor, **options)
+                self.assertEqual((cursor, finished), (512, False))
+                self.assertEqual(image_thumbnails.warm_missing_image_thumbnails(after_image_id=cursor, **options),
+                                 (514, True))
+                self.assertEqual(cached.call_count, 514)
+
     def test_registered_preview_rejects_replacement_and_reuses_verified_bytes_offline(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

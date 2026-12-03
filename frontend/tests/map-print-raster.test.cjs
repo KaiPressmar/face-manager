@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const loadTypescript = require('./load-typescript.cjs');
-const { planPrintRasterTiles, rasterSources } = loadTypescript('src/components/map/rasterTiles.ts');
+const { planPrintRasterTiles, planPrintReliefTiles, rasterSources } = loadTypescript('src/components/map/rasterTiles.ts');
 const { loadPrintRaster } = loadTypescript('src/components/map/MapPrintRaster.ts');
 
 const city = { west: 13.023, east: 13.064, south: 47.78, north: 47.810 };
@@ -91,4 +91,48 @@ test('print skips a decodable tile when the provider returns a smaller image', a
   assert.equal(closed, 1);
   assert.equal(result.status, 'unavailable');
   assert.deepEqual(result.tiles, []);
+});
+
+test('local relief tile planning caps detail at the actual provisioned pyramid level', () => {
+  const plan = planPrintReliefTiles(dateline, highDensity, '/map/print-relief/', 3);
+  assert.equal(plan.level, 5);
+  assert.ok(plan.desiredLevel > plan.level);
+  assert.ok(plan.tiles.length > 0 && plan.tiles.length <= 24);
+  assert.ok(plan.tiles.some(({ x }) => x >= 1000));
+  assert.ok(plan.tiles.some(({ x }) => x < 1000));
+  assert.ok(plan.tiles.every(({ url }) => url.startsWith('/map/print-relief/3/')));
+});
+
+test('the shipped Natural Earth catalog reads only local required packs and embeds genuine WebP', async (t) => {
+  const { readFile } = require('node:fs/promises');
+  const { resolve } = require('node:path');
+  const { loadPrintRelief } = loadTypescript('src/components/map/MapPrintRaster.ts');
+  const base = resolve(__dirname, '../public/map/print-relief');
+  const originalFetch = globalThis.fetch;
+  globalThis.document = { baseURI: 'https://face-manager.test/' };
+  const requests = [];
+  t.after(() => { globalThis.fetch = originalFetch; delete globalThis.document; });
+  globalThis.fetch = async (url) => {
+    assert.match(url, /^https:\/\/face-manager\.test\/map\/print-relief\/(?:manifest\.json|[0-3]-[0-3]-[0-1]\.bin)$/);
+    const file = url.split('/').at(-1);
+    requests.push(file);
+    return new Response(await readFile(resolve(base, file)), {
+      headers: { 'content-type': file === 'manifest.json' ? 'application/json' : 'application/octet-stream' },
+    });
+  };
+  const alps = { west: 1, east: 20, south: 39, north: 49 };
+  const result = await loadPrintRelief(alps, highDensity, new AbortController().signal);
+  assert.equal(result.status, 'ready');
+  assert.equal(result.level, 5);
+  assert.ok(result.limited);
+  assert.ok(result.tiles.length > 1);
+  assert.ok(requests.length < result.tiles.length + 1, 'pack reads must be shared between neighboring tiles');
+  assert.equal(new Set(requests).size, requests.length);
+  for (const { dataUrl } of result.tiles) {
+    assert.match(dataUrl, /^data:image\/webp;base64,/);
+    const data = Buffer.from(dataUrl.split(',')[1], 'base64');
+    assert.equal(data.toString('ascii', 0, 4), 'RIFF');
+    assert.equal(data.toString('ascii', 8, 12), 'WEBP');
+    assert.equal(data.readUInt32LE(4) + 8, data.length);
+  }
 });

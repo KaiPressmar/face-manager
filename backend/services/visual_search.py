@@ -5,6 +5,7 @@ from __future__ import annotations
 import heapq
 import json
 import logging
+import shutil
 import os
 import sqlite3
 import stat
@@ -16,6 +17,7 @@ from collections import deque
 from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
+from dataclasses import dataclass
 from itertools import islice
 from math import log
 from pathlib import Path
@@ -26,22 +28,27 @@ from PIL import Image, ImageOps
 
 from ..db import schema
 from ..db.errors import sqlite_is_busy
+from .geo_query import GeoPhotoSelection, photo_selection_sql
+from .photo_work import MAX_PHOTO_WORKERS
+from .source_retry_scope import photo_source_scope
 from .photo_identity import RegisteredPhotoChanged, file_identity, open_registered_photo
 
 logger = logging.getLogger(__name__)
-MAX_INDEX_IMAGES = 50_000
 MAX_IMAGE_PIXELS = 40_000_000
 _MAX_VECTOR_SIZE = 1280
 _MAX_RESULTS = 100
 _IMAGE_EDGE = 768
 _BATCH_SIZE = 12
-_MAX_INDEX_WORKERS = 4
 _DEFERRED = object()
 _SCAN_INTERVAL_SECONDS = 60
 _IDLE_RETRY_SECONDS = 2
 _RETRY_SECONDS = 900
 _VECTOR_AUDIT_SECONDS = 900
 _MAX_SOURCE_RETRIES = 512
+_MAX_RETRY_ROOTS = 64
+_INDEX_CHECK_BATCH = 512
+_MIN_INDEX_DISK_BYTES = 64 * 1024 * 1024
+_MAX_RANK_SECONDS = 5
 _INDEX_DTYPE = np.dtype("<f2")
 _FINGERPRINT_EDGE = 12
 _GRADIENT_EDGE = 9
@@ -145,6 +152,25 @@ def _photo_variant_scores(fingerprints: list[bytes | None], query: bytes) -> np.
     return scores
 
 
+@dataclass(frozen=True)
+class PhotoSearchScope:
+    selection: GeoPhotoSelection
+    person_id: int | None = None
+
+    def sql(self) -> tuple[str, list]:
+        where, params = photo_selection_sql(self.selection)
+        # Geo selection SQL uses a fixed alias, while the registered library
+        # and index queries already use the table name as their alias.
+        filters = [where.replace("i.", "image.")]
+        if self.person_id is not None:
+            filters.append("""EXISTS (
+                SELECT 1 FROM face f JOIN cluster c ON c.id = f.cluster_id
+                WHERE f.image_id = image.id AND c.person_id = ? AND f.review_status = ?
+            )""")
+            params.extend((self.person_id, schema.FACE_REVIEW_STATUS_ACTIVE))
+        return " AND ".join(filters), params
+
+
 class VisualSearchService:
     """Index verified library photos without changing library rows or originals."""
 
@@ -177,6 +203,10 @@ class VisualSearchService:
         self._vector_dimensions = vector_dimensions
         self._next_vector_audit = 0.0
         self._source_retries: tuple[int, frozenset[int]] | None = None
+        self._source_roots: dict[str, tuple[int, int]] = {}
+        self._storage_limited = False
+        self._disk_checked = float("-inf")
+        self._disk_ok = True
         self._fingerprints = fingerprints
         self._parallelism = parallelism
         self._work_slot = work_slot or (lambda: nullcontext(True))
@@ -250,7 +280,8 @@ class VisualSearchService:
                 "indexed": self._indexed if self._enabled else 0,
                 "total": self._total if self._enabled else 0,
                 "unavailable": self._unavailable if self._enabled else 0,
-                "limit": MAX_INDEX_IMAGES,
+                "limit": self._total if self._enabled else 0,
+                "storage_limited": self._storage_limited if self._enabled else False,
                 "encoder_version": (self._encoder.version if self._encoder else self._known_version)
                 if self._enabled else None,
             }
@@ -353,6 +384,16 @@ class VisualSearchService:
             self._source_retries = generation, queued.union(added)
             self.wake()
 
+    def retry_source(self, generation: int, root: str) -> None:
+        """Queue a source cursor rather than truncating its photo IDs."""
+        with self._lock:
+            if not self._enabled or (self._scan_generation is not None and generation < self._scan_generation):
+                return
+            if root not in self._source_roots and len(self._source_roots) >= _MAX_RETRY_ROOTS:
+                return
+            self._source_roots[root] = (generation, 0)
+            self.wake()
+
     def request_stop(self) -> None:
         with self._lock:
             if not self._stop.is_set():
@@ -417,12 +458,12 @@ class VisualSearchService:
         return True
 
     def _worker_limit(self) -> int:
-        return max(1, min(_MAX_INDEX_WORKERS, int(self._parallelism()))) if self._parallelism else 1
+        return max(0, min(MAX_PHOTO_WORKERS, int(self._parallelism()))) if self._parallelism else 1
 
     @contextmanager
     def _inference(self, wait_seconds: float = 0, *, background: bool = False,
                    text: bool = False) -> Iterator[VisualEncoder]:
-        limit = self._worker_limit()
+        limit = max(1, self._worker_limit())
         condition = self._inference_condition
 
         def available():
@@ -619,6 +660,135 @@ class VisualSearchService:
     def _total_photos(conn: sqlite3.Connection) -> int:
         return conn.execute(f"SELECT count(*) FROM image WHERE {_CURRENT_PHOTO}").fetchone()[0]
 
+    def _has_disk_space(self) -> bool:
+        now = time.monotonic()
+        if now - self._disk_checked >= 2:
+            try:
+                self._disk_ok = shutil.disk_usage(self._data_root).free >= _MIN_INDEX_DISK_BYTES
+            except OSError:
+                self._disk_ok = False
+            self._disk_checked = now
+        with self._lock:
+            self._storage_limited = not self._disk_ok
+            if not self._disk_ok:
+                self._state = "partial" if self._indexed else "unavailable"
+        return self._disk_ok
+
+    def _reset_source_retries(self, affected) -> None:
+        with closing(self._connect_index()) as conn, conn:
+            conn.executemany("""
+                UPDATE photo_vector SET retry_after = 0
+                WHERE image_id = ? AND content_hash = ? AND vector IS NULL AND retry_after IS NOT NULL
+            """, affected)
+            if self._fingerprints:
+                conn.executemany("""
+                    UPDATE photo_fingerprint SET retry_after = 0
+                    WHERE image_id = ? AND content_hash = ? AND raster IS NULL AND retry_after IS NOT NULL
+                """, affected)
+
+    def _drain_source_retries(self, request: tuple[int, int]) -> None:
+        while self._wait_until_idle(request):
+            with self._lock:
+                self._check_current(*request)
+                roots = self._source_roots
+                for stale in [root for root, (generation, _) in roots.items() if generation < request[0]]:
+                    del roots[stale]
+                root = next((root for root, (generation, _) in roots.items() if generation == request[0]), None)
+                if root is None:
+                    return
+                target = roots[root]
+            where, params = photo_source_scope(root)
+            with self._read_index(request) as conn:
+                affected = conn.execute(f"""
+                    SELECT image.id, image.content_hash
+                    FROM visual.photo_vector entry JOIN image
+                        ON image.id = entry.image_id AND image.content_hash = entry.content_hash
+                    WHERE entry.image_id > ? AND {_CURRENT_PHOTO} AND {where}
+                       AND (entry.retry_after IS NOT NULL
+                            {"OR EXISTS (SELECT 1 FROM visual.photo_fingerprint signature WHERE "
+                             "signature.image_id = entry.image_id AND signature.content_hash = image.content_hash "
+                             "AND signature.retry_after IS NOT NULL)" if self._fingerprints else ""})
+                    ORDER BY entry.image_id LIMIT ?
+                """, (target[1], *params, _MAX_SOURCE_RETRIES)).fetchall()
+            with self._lock:
+                self._check_current(*request)
+                if roots.get(root) is not target:
+                    continue
+                if affected:
+                    self._reset_source_retries(affected)
+                if len(affected) == _MAX_SOURCE_RETRIES:
+                    roots[root] = (request[0], affected[-1][0])
+                else:
+                    del roots[root]
+
+    def _reconcile_index(self, request: tuple[int, int], version: str, audit: bool) -> tuple[int, int]:
+        last_id = 0
+        indexed = unavailable = 0
+        vector_bytes = (self._vector_dimensions or 0) * _INDEX_DTYPE.itemsize
+        while self._wait_until_idle(request):
+            with self._read_index(request) as conn:
+                rows = conn.execute(f"""
+                    SELECT entry.image_id, image.id, entry.encoder_version, entry.vector IS NOT NULL,
+                           typeof(entry.vector), length(entry.vector),
+                           CASE WHEN ? AND typeof(entry.vector) = 'blob' AND length(entry.vector) <= ?
+                                THEN entry.vector END, entry.retry_after
+                    FROM visual.photo_vector entry LEFT JOIN image
+                        ON image.id = entry.image_id AND image.content_hash = entry.content_hash AND {_CURRENT_PHOTO}
+                    WHERE entry.image_id > ? ORDER BY entry.image_id LIMIT ?
+                """, (audit, _MAX_VECTOR_SIZE * _INDEX_DTYPE.itemsize, last_id, _INDEX_CHECK_BATCH)).fetchall()
+            if not rows:
+                break
+            stale = []
+            for image_id, registered, saved_version, present, kind, size, vector, retry_after in rows:
+                if registered is not None and saved_version == version:
+                    if not present and isinstance(retry_after, int):
+                        unavailable += 1
+                        continue
+                    if (kind == "blob" and 0 < size <= _MAX_VECTOR_SIZE * _INDEX_DTYPE.itemsize
+                            and size % _INDEX_DTYPE.itemsize == 0 and size == (vector_bytes or size)
+                            and (not audit or self._valid_vector_values(vector))):
+                        indexed += 1
+                        continue
+                stale.append(image_id)
+            previous_id, last_id = last_id, rows[-1][0]
+            if stale or self._fingerprints:
+                with self._lock:
+                    self._check_current(*request)
+                    with closing(self._connect_index()) as conn, conn:
+                        ids = json.dumps(stale)
+                        if stale:
+                            conn.execute("DELETE FROM photo_vector WHERE image_id IN (SELECT value FROM json_each(?))", (ids,))
+                        if self._fingerprints:
+                            conn.execute("""
+                                DELETE FROM photo_fingerprint AS signature
+                                WHERE image_id > ? AND image_id <= ? AND (
+                                    NOT EXISTS (
+                                        SELECT 1 FROM photo_vector entry WHERE entry.image_id = signature.image_id
+                                        AND entry.content_hash = signature.content_hash AND entry.vector IS NOT NULL
+                                    ) OR (raster IS NOT NULL AND (typeof(raster) != 'blob' OR length(raster) != ?))
+                                )
+                            """, (previous_id, last_id, _FINGERPRINT_DTYPE.itemsize))
+        if self._fingerprints:
+            self._remove_orphan_fingerprints(request, last_id)
+        return indexed, unavailable
+
+    def _remove_orphan_fingerprints(self, request: tuple[int, int], after_id: int) -> None:
+        while self._wait_until_idle(request):
+            with self._lock:
+                self._check_current(*request)
+                with closing(self._connect_index()) as conn, conn:
+                    results = conn.execute("""
+                        SELECT image_id FROM photo_fingerprint
+                        WHERE image_id > ? ORDER BY image_id LIMIT ?
+                    """, (after_id, _INDEX_CHECK_BATCH)).fetchall()
+                    if not results:
+                        return
+                    last_id = results[-1][0]
+                    conn.execute("""
+                        DELETE FROM photo_fingerprint WHERE image_id > ? AND image_id <= ?
+                    """, (after_id, last_id))
+            after_id = last_id
+
     def _start_scan(self, request: tuple[int, int], version: str) -> int:
         with self._lock:
             self._check_current(*request)
@@ -631,70 +801,21 @@ class VisualSearchService:
             audit = time.monotonic() >= self._next_vector_audit
             retry = self._source_retries
         with self._read_index(request) as conn:
-            conn.execute("BEGIN")
-            total = self._total_photos(conn)
-            max_id = conn.execute(f"""
-                SELECT coalesce(max(id), 0) FROM (
-                    SELECT id FROM image WHERE {_CURRENT_PHOTO} ORDER BY id LIMIT ?
-                )
-                """, (MAX_INDEX_IMAGES,)).fetchone()[0]
-            rows = conn.execute(f"""
-                SELECT entry.image_id, entry.vector IS NOT NULL, typeof(entry.vector), length(entry.vector),
-                       CASE WHEN ? THEN entry.vector END, entry.retry_after
-                FROM visual.photo_vector entry JOIN image
-                    ON image.id = entry.image_id AND image.content_hash = entry.content_hash
-                WHERE image.id <= ? AND entry.encoder_version = ? AND {_CURRENT_PHOTO}
-                """, (audit, max_id, version))
-            match_ids = []
-            indexed = unavailable = 0
-            vector_bytes = (self._vector_dimensions or 0) * _INDEX_DTYPE.itemsize
-            while batch := rows.fetchmany(256):
-                self._check_current(*request)
-                if self._stop.is_set() or not self._is_idle():
-                    raise VisualSearchError(409, "Die Bildanalyse wartet auf freie Ressourcen.")
-                for image_id, present, kind, size, vector, retry_after in batch:
-                    if not present:
-                        if isinstance(retry_after, int):
-                            match_ids.append(image_id)
-                            unavailable += 1
-                        continue
-                    if (kind == "blob" and 0 < size <= _MAX_VECTOR_SIZE * _INDEX_DTYPE.itemsize
-                            and size % _INDEX_DTYPE.itemsize == 0 and size == (vector_bytes or size)
-                            and (not audit or self._valid_vector_values(vector))):
-                        match_ids.append(image_id)
-                        indexed += 1
-            affected = []
-            if retry and retry[0] == request[0]:
-                affected = conn.execute(f"""
-                    SELECT id, content_hash FROM image WHERE id IN (SELECT value FROM json_each(?))
-                        AND {_CURRENT_PHOTO}
-                    """, (json.dumps(list(retry[1])),)).fetchall()
+            total, max_id = conn.execute(f"""
+                SELECT count(*), coalesce(max(id), 0) FROM image WHERE {_CURRENT_PHOTO}
+            """).fetchone()
+            affected = conn.execute(f"""
+                SELECT id, content_hash FROM image WHERE id IN (SELECT value FROM json_each(?)) AND {_CURRENT_PHOTO}
+            """, (json.dumps(list(retry[1])),)).fetchall() if retry and retry[0] == request[0] else []
         with self._lock:
             self._check_current(*request)
-            # Reconcile once per scan so replaced files and old library
-            # contents cannot grow the retained index over the configured cap.
-            with closing(self._connect_index()) as conn, conn:
-                conn.execute(
-                    "DELETE FROM photo_vector WHERE image_id NOT IN (SELECT value FROM json_each(?))",
-                    (json.dumps(match_ids),),
-                )
-                if affected:
-                    conn.executemany("""
-                        UPDATE photo_vector SET retry_after = 0
-                        WHERE image_id = ? AND content_hash = ? AND vector IS NULL AND retry_after IS NOT NULL
-                        """, affected)
-                if self._fingerprints:
-                    if affected:
-                        conn.executemany("""
-                            UPDATE photo_fingerprint SET retry_after = 0
-                            WHERE image_id = ? AND content_hash = ? AND raster IS NULL AND retry_after IS NOT NULL
-                            """, affected)
-                    conn.execute("""
-                        DELETE FROM photo_fingerprint AS signature WHERE NOT EXISTS (
-                            SELECT 1 FROM photo_vector entry WHERE entry.image_id = signature.image_id
-                                AND entry.content_hash = signature.content_hash AND entry.vector IS NOT NULL
-                        ) OR (raster IS NOT NULL AND (typeof(raster) != 'blob' OR length(raster) != ?))
-                    """, (_FINGERPRINT_DTYPE.itemsize,))
+            self._total = total
+        indexed, unavailable = self._reconcile_index(request, version, audit)
+        self._drain_source_retries(request)
+        with self._lock:
+            self._check_current(*request)
+            if affected:
+                self._reset_source_retries(affected)
             if self._source_retries is retry:
                 self._source_retries = None
             if audit:
@@ -707,9 +828,9 @@ class VisualSearchService:
         return max_id
 
     def _coverage_state_locked(self) -> str:
-        if self._indexed >= self._total:
-            return "ready"
-        return "partial" if self._indexed >= MAX_INDEX_IMAGES else "indexing"
+        if self._storage_limited:
+            return "partial" if self._indexed else "unavailable"
+        return "ready" if self._indexed >= self._total else "indexing"
 
     def _pending(self, request: tuple[int, int], version: str, after_id: int, max_id: int):
         with self._read_index(request) as conn:
@@ -906,6 +1027,8 @@ class VisualSearchService:
 
     def _index_cycle(self) -> None:
         request = self._request_state()
+        if not self._has_disk_space():
+            return
         if self._known_version is None and self._encoder is None:
             with self._work_slot() as granted:
                 if not granted:
@@ -915,9 +1038,11 @@ class VisualSearchService:
             version = self._encoder_version()
         max_id = self._start_scan(request, version)
         last_id = 0
-        workers = _MAX_INDEX_WORKERS if self._parallelism else 1
+        workers = MAX_PHOTO_WORKERS if self._parallelism else 1
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix=f"{self._index_name}-encode") as executor:
             while self._wait_until_idle(request):
+                if not self._has_disk_space():
+                    return
                 pending = self._pending(request, version, last_id, max_id)
                 if not pending:
                     with self._lock:
@@ -954,6 +1079,9 @@ class VisualSearchService:
                     # Restore gates can temporarily reject generation reads.
                     # The next idle iteration uses the current library again.
                     logger.debug("Visual index work deferred", exc_info=True)
+                with self._lock:
+                    if self._source_roots and not self._storage_limited:
+                        wait = min(wait, _IDLE_RETRY_SECONDS)
                 self._signal.wait(wait)
         finally:
             with self._lock:
@@ -970,13 +1098,40 @@ class VisualSearchService:
         with self._inference() as encoder:
             return encoder.version
 
+    @staticmethod
+    @contextmanager
+    def _ranking_budget(conn: sqlite3.Connection):
+        deadline = time.monotonic() + _MAX_RANK_SECONDS
+        conn.set_progress_handler(lambda: int(time.monotonic() >= deadline), 4096)
+        try:
+            yield deadline
+        except sqlite3.OperationalError as error:
+            if (getattr(error, "sqlite_errorcode", None) == getattr(sqlite3, "SQLITE_INTERRUPT", 9)
+                    or str(error).lower() == "interrupted"):
+                raise VisualSearchError(503, "Die Suche dauert zu lange. Grenze den Suchbereich ein.") from error
+            raise
+        finally:
+            conn.set_progress_handler(None, 0)
+
     def _rank(self, conn: sqlite3.Connection, query: np.ndarray, version: str, limit: int,
-              eligible_ids: Collection[int] | None, source_id: int | None = None,
-              *, fingerprint: bytes | None = None) -> list[dict]:
+              eligible_ids: Collection[int] | PhotoSearchScope | None, source_id: int | None = None,
+              *, fingerprint: bytes | None = None, request: tuple[int, int] | None = None) -> list[dict]:
+        with self._ranking_budget(conn) as deadline:
+            return self._rank_batches(conn, query, version, limit, eligible_ids, source_id,
+                                      fingerprint=fingerprint, request=request, deadline=deadline)
+
+    def _rank_batches(self, conn: sqlite3.Connection, query: np.ndarray, version: str, limit: int,
+              eligible_ids: Collection[int] | PhotoSearchScope | None, source_id: int | None = None,
+              *, fingerprint: bytes | None, request: tuple[int, int] | None, deadline: float) -> list[dict]:
         limit = max(1, min(int(limit), _MAX_RESULTS))
         sources = "visual.photo_vector entry JOIN image"
         params = [version]
-        if eligible_ids is not None:
+        scope_filter = ""
+        if isinstance(eligible_ids, PhotoSearchScope):
+            clause, scope_params = eligible_ids.sql()
+            scope_filter = f"AND {clause}"
+            params.extend(scope_params)
+        elif eligible_ids is not None:
             ids = sorted({int(image_id) for image_id in eligible_ids})
             if not ids:
                 return []
@@ -991,15 +1146,26 @@ class VisualSearchService:
                              and self._has_fingerprints(conn))
         fingerprint_column, fingerprint_join = (("signature.raster", _FINGERPRINT_JOIN)
                                                 if with_fingerprints else ("NULL", ""))
+        if with_fingerprints:
+            fingerprint_column = (
+                f"CASE WHEN typeof(signature.raster) = 'blob' AND length(signature.raster) = "
+                f"{_FINGERPRINT_DTYPE.itemsize} THEN signature.raster END"
+            )
         rows = conn.execute(f"""
-            SELECT image.id, entry.vector, {fingerprint_column}
+            SELECT image.id,
+                   CASE WHEN typeof(entry.vector) = 'blob' AND length(entry.vector) = {query.size * _INDEX_DTYPE.itemsize}
+                        THEN entry.vector END, {fingerprint_column}
             FROM {sources}
                 ON image.id = entry.image_id AND image.content_hash = entry.content_hash
             {fingerprint_join}
-            WHERE entry.encoder_version = ? AND entry.vector IS NOT NULL AND {_CURRENT_PHOTO}
+            WHERE entry.encoder_version = ? AND entry.vector IS NOT NULL AND {_CURRENT_PHOTO} {scope_filter}
             """, params)
         top: list[tuple[float, float, int]] = []
         while batch := rows.fetchmany(256):
+            if request is not None:
+                self._check_current(*request)
+            if time.monotonic() >= deadline:
+                raise VisualSearchError(503, "Die Suche dauert zu lange. Grenze den Suchbereich ein.")
             candidates = [(image_id, raw, raster) for image_id, raw, raster in batch if image_id != source_id]
             matches = [
                 (image_id, raw, raster) for image_id, raw, raster in candidates
@@ -1037,7 +1203,7 @@ class VisualSearchService:
             return {"items": items, "status": status}
 
     def similar(self, image_id: int, *, limit: int = 24,
-                eligible_ids: Collection[int] | None = None) -> dict:
+                eligible_ids: Collection[int] | PhotoSearchScope | None = None) -> dict:
         request = self._request_state()
         version = self._encoder_version()
         with self._read_index(request) as conn:
@@ -1059,14 +1225,6 @@ class VisualSearchService:
             if row[0] is None:
                 if row[1] is not None:
                     raise VisualSearchError(409, "Dieses Foto konnte nicht vorbereitet werden. Prüfe, ob die Bilddatei verfügbar und lesbar ist.")
-                beyond_limit = conn.execute(f"""
-                    SELECT 1 FROM image WHERE id < ? AND {_CURRENT_PHOTO}
-                    ORDER BY id LIMIT 1 OFFSET ?
-                    """, (image_id, MAX_INDEX_IMAGES - 1)).fetchone()
-                if beyond_limit:
-                    raise VisualSearchError(
-                        409, "Dieses Foto liegt außerhalb der Indexgrenze. Du kannst seine Datei als Beispielbild wählen."
-                    )
                 raise VisualSearchError(409, "Dieses Foto wird noch vorbereitet. Versuche die Suche später erneut.")
             if not self._valid_vector_shape(row[0]):
                 self._mark_vector_audit()
@@ -1076,11 +1234,11 @@ class VisualSearchService:
             if not 0.9 <= norm * norm <= 1.1:
                 self._mark_vector_audit()
                 raise VisualSearchError(409, "Der Indexeintrag des Fotos wird erneut vorbereitet.")
-            items = self._rank(conn, query / norm, version, limit, eligible_ids, image_id, fingerprint=row[2])
+            items = self._rank(conn, query / norm, version, limit, eligible_ids, image_id, fingerprint=row[2], request=request)
         return self._result(items, *request)
 
     def search_image(self, image: Image.Image, *, limit: int = 24,
-                     eligible_ids: Collection[int] | None = None) -> dict:
+                     eligible_ids: Collection[int] | PhotoSearchScope | None = None) -> dict:
         request = self._request_state()
         try:
             with self._inference(wait_seconds=.15) as encoder, _analysis_pixels(image) as pixels:
@@ -1096,12 +1254,12 @@ class VisualSearchService:
             if not self._index_path.is_file():
                 return self._result([], *request)
         with self._read_index(request) as conn:
-            items = self._rank(conn, query, version, limit, eligible_ids, fingerprint=fingerprint)
+            items = self._rank(conn, query, version, limit, eligible_ids, fingerprint=fingerprint, request=request)
         return self._result(items, *request)
 
     @staticmethod
     def _coverage(conn: sqlite3.Connection, version: str | None,
-                  eligible_ids: Collection[int] | None) -> dict:
+                  eligible_ids: Collection[int] | PhotoSearchScope | None) -> dict:
         params = []
         indexed = "0"
         join = ""
@@ -1114,7 +1272,11 @@ class VisualSearchService:
             """
             params.append(version)
         scope = ""
-        if eligible_ids is not None:
+        if isinstance(eligible_ids, PhotoSearchScope):
+            clause, scope_params = eligible_ids.sql()
+            scope = f"AND {clause}"
+            params.extend(scope_params)
+        elif eligible_ids is not None:
             scope = "AND image.id IN (SELECT value FROM json_each(?))"
             params.append(json.dumps(sorted({int(image_id) for image_id in eligible_ids})))
         matched, total = conn.execute(f"""
@@ -1123,7 +1285,7 @@ class VisualSearchService:
         return {"indexed": matched, "total": total}
 
     def search_text(self, text: str, *, limit: int = 24,
-                    eligible_ids: Collection[int] | None = None) -> dict:
+                    eligible_ids: Collection[int] | PhotoSearchScope | None = None) -> dict:
         request = self._request_state()
         text = text.strip()
         if not text:
@@ -1148,10 +1310,12 @@ class VisualSearchService:
         if has_index:
             with self._read_index(request) as conn:
                 conn.execute("BEGIN")
-                items = self._rank(conn, query, version, limit, eligible_ids)
-                coverage = self._coverage(conn, version, eligible_ids)
+                items = self._rank(conn, query, version, limit, eligible_ids, request=request)
+                with self._ranking_budget(conn):
+                    coverage = self._coverage(conn, version, eligible_ids)
         else:
             with self.library_read(*request) as conn:
                 items = []
-                coverage = self._coverage(conn, None, eligible_ids)
+                with self._ranking_budget(conn):
+                    coverage = self._coverage(conn, None, eligible_ids)
         return {**self._result(items, *request), "coverage": coverage}

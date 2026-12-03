@@ -13,14 +13,20 @@ Requests, nicht in diese Versionshinweise.
 - Lade für den Satellitenstil auf Wunsch höher aufgelöste Bilddetails. Kartenausschnitt und Druckauflösung bestimmen die Detailstufe.
 - Verschiebe Stopps auf deiner Fotobuchkarte über einen Ortsvorschlag oder Koordinaten und blende unerwünschte Stopps aus.
 - Gestalte Fotobuchkarten im Format 28 × 21 cm oder 21 × 28 cm und mit der Farbwelt „Tinte & Papier“.
+- Gestalte eine durchgehende Karte für eine Fotobuch-Doppelseite mit einer einstellbaren Falzhilfe.
 - „Aktivitäten“ meldet nicht erreichbare Foto-Speicherorte. Sobald der Datenträger wieder verfügbar ist, setzt Face Manager wartende Aufgaben fort.
 
-- Suche in „Bilder“ mit einem Modellpaket nach Motiven wie „Zug“ oder „Hund“. Die Inhaltssuche läuft lokal auf deinem Rechner.
+- Suche in „Bilder“ nach Motiven wie „Zug“ oder „Hund“. Das Modellpaket kannst du direkt laden oder aus einer ZIP-Datei installieren.
 - Wenn du den Rechner gerade frei hast, kannst du in „Aktivitäten“ die Vorbereitung beider Fotosuchen vorübergehend beschleunigen.
 
 ### Verbessert
 
 - Ältere Bibliotheken ergänzen fehlende Fotodaten, Fotosuchindizes und Vorschauen automatisch im Hintergrund, sobald die Originale erreichbar und überprüfbar sind.
+- Beide Fotosuchen bereiten auch Bibliotheken mit mehr als 50.000 Fotos vor. Die Beschleunigung passt sich der verfügbaren Rechnerleistung an und läuft auf Wunsch bis zum Abschluss.
+- Die Landschaftskarte nutzt im Fotobuch feinere Geländedetails aus lokal mitgelieferten Daten.
+- Wähle aus allen vorhandenen Personennamen und prüfe mehrere Vorschläge für dieselbe Person gemeinsam.
+- Vergrößere die Oberfläche oder die Karte mit Strg und Mausrad.
+- Unter Ubuntu zeigt Face Manager Prozessor und erkannte Grafikkarten schon vor der ersten Analyse. Das Ergebnis einer Update-Installation bleibt in den Einstellungen sichtbar.
 
 - Andere Importe können weiterlaufen, während ein Import pausiert. Beim Fortsetzen bleiben bereits hinzugefügte Fotos und offene Prüfungen erhalten.
 - Karten, Vorschauen und Aktionen erhalten Vorrang, wenn Face Manager gleichzeitig Fotos und Gesichter im Hintergrund verarbeitet.

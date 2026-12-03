@@ -3,6 +3,7 @@ import type { VisualSearchResult, VisualSearchStatus } from "./visualSearchApi";
 
 export interface SemanticSearchStatus extends VisualSearchStatus {
   model_installed: boolean;
+  model_health?: "missing" | "damaged" | "ready";
   model_bytes: number;
 }
 
@@ -19,6 +20,9 @@ export interface SemanticSearchScope {
 export interface PhotoWorkStatus {
   boosted: boolean;
   workers: number;
+  effective_workers?: number;
+  active_workers?: number;
+  admission_paused?: boolean;
   expires_at: number | null;
 }
 
@@ -44,6 +48,11 @@ export const installSemanticSearchModel = (file: File) =>
     method: "POST", headers: { "Content-Type": "application/zip" }, body: file,
   });
 
+export const downloadSemanticSearchModel = () =>
+  request<SemanticSearchStatus>(`${base}/model/download`, "Das Modellpaket konnte nicht heruntergeladen werden.", {
+    method: "POST",
+  });
+
 export const searchPhotoContent = (text: string, scope: SemanticSearchScope, signal: AbortSignal) =>
   request<SemanticSearchResult>(`${base}/query`, "Fotos konnten nicht nach Inhalt durchsucht werden.", {
     method: "POST", ...json({ text, ...scope }), signal,
@@ -53,6 +62,6 @@ export const fetchPhotoWorkStatus = (signal?: AbortSignal) =>
   request<PhotoWorkStatus>("/photo-work/status", "Der Arbeitsstatus konnte nicht geladen werden.", { signal });
 
 export const setPhotoWorkBoost = (active: boolean) =>
-  request<PhotoWorkStatus>("/photo-work/boost", "Die Beschleunigung konnte nicht geändert werden.", {
+  request<PhotoWorkStatus>(active ? "/photo-work/boost?until_complete=true" : "/photo-work/boost", "Die Beschleunigung konnte nicht geändert werden.", {
     method: active ? "POST" : "DELETE",
   });

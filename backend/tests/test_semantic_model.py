@@ -79,6 +79,9 @@ class SearchService:
         pass
 
     def search_text(self, text, *, eligible_ids):
+        if eligible_ids is not None:
+            where, params = eligible_ids.sql()
+            eligible_ids = {row[0] for row in self.conn.execute(f"SELECT id FROM image WHERE {where}", params)}
         self.last_query = text, eligible_ids
         if self.replace_during_query:
             self.generation += 1
@@ -118,11 +121,50 @@ class SemanticModelTest(unittest.TestCase):
         self.assertIsNone(expected_encoder._text)
         corrupted = next(self.root.rglob("image.onnx"))
         corrupted.write_bytes(b"other")
+        self.assertEqual(semantic_model.semantic_model_health(self.root), "damaged")
         with self.assertRaises(semantic_model.SemanticModelError):
             semantic_model._verified_asset(self.root, "models/image.onnx")
         semantic_model.install_semantic_model(self.root, BytesIO(self.zipped))
         self.assertEqual(semantic_model._verified_asset(self.root, "models/image.onnx"), _ASSETS["models/image.onnx"])
-        self.assertFalse(corrupted.exists())
+        self.assertNotEqual(corrupted.parent.parent, semantic_model._active_bundle(semantic_model._model_root(self.root)))
+
+    def test_previous_bundle_is_retained_when_directory_sync_is_unavailable(self):
+        semantic_model.install_semantic_model(self.root, BytesIO(self.zipped))
+        original = next(self.root.rglob("image.onnx"))
+        with patch.object(semantic_model, "_sync_directory", return_value=False):
+            semantic_model.install_semantic_model(self.root, BytesIO(self.zipped))
+        self.assertTrue(original.is_file())
+        self.assertEqual(semantic_model.semantic_model_health(self.root), "ready")
+
+    def test_pinned_download_checks_length_digest_and_preserves_a_valid_model(self):
+        class FakeResponse(BytesIO):
+            def __init__(self, content, length=None):
+                super().__init__(content)
+                self.headers = {"Content-Length": str(length)} if length is not None else {}
+
+        with patch.object(semantic_model, "build_opener") as opener:
+            open_response = opener.return_value.open
+            open_response.side_effect = [
+                FakeResponse(self.zipped, len(self.zipped)),
+                FakeResponse(self.zipped[:-1]),
+                FakeResponse(b"x" * len(self.zipped), len(self.zipped)),
+                FakeResponse(self.zipped + b"x"),
+            ]
+            semantic_model.download_semantic_model(self.root)
+            installed = next(self.root.rglob("image.onnx"))
+            self.assertEqual(open_response.call_args.args[0].full_url, semantic_model._DOWNLOAD_URL)
+            self.assertEqual(semantic_model.semantic_model_health(self.root), "ready")
+            for error in (semantic_model.SemanticModelError, semantic_model.SemanticModelError,
+                          semantic_model.SemanticModelDownloadError):
+                with self.assertRaises(error):
+                    semantic_model.download_semantic_model(self.root)
+                self.assertEqual(list(self.root.rglob("image.onnx")), [installed])
+
+    def test_redirect_to_another_model_host_is_rejected(self):
+        with self.assertRaises(semantic_model.SemanticModelDownloadError):
+            semantic_model._ModelRedirects().redirect_request(
+                None, None, 302, "", {}, "https://example.com/model.zip",
+            )
 
     def test_failed_publication_keeps_previous_model(self):
         semantic_model.install_semantic_model(self.root, BytesIO(self.zipped))
@@ -163,7 +205,14 @@ class SemanticModelTest(unittest.TestCase):
                 asyncio.run(upload(request))
             self.assertEqual(error.exception.status_code, expected)
         response = asyncio.run(upload(RawUpload([self.zipped[:23], self.zipped[23:]])))
-        self.assertEqual(response, {"enabled": False, "model_installed": True, "model_bytes": len(self.zipped)})
+        self.assertEqual(response, {
+            "enabled": False, "model_installed": True, "model_health": "ready", "model_bytes": len(self.zipped),
+        })
+        next(self.root.rglob("image.onnx")).write_bytes(b"other")
+        self.assertEqual(status()["model_health"], "damaged")
+        with patch.object(semantic_search, "download_semantic_model", side_effect=lambda root:
+                          semantic_model.install_semantic_model(root, BytesIO(self.zipped))):
+            self.assertEqual(asyncio.run(routes["POST", "/model/download"]())["model_health"], "ready")
         self.assertTrue(change(semantic_search.VisualSearchOptions(enabled=True))["enabled"])
         for invalid in (
             semantic_search.SemanticQuery(text="  "),

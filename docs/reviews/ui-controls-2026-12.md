@@ -67,3 +67,9 @@ Die folgenden P2-Befunde wurden anschließend umgesetzt.
 - Die Fotosuche prüft die Absendeaktion, Treffer, Verlauf, Sonderzeichen, Leerzustand und Fokus in einer kompakten Ansicht. Ein zusätzlicher Galerie-Test prüft den Wechsel vom Desktop zu einem 375 Pixel breiten Fenster.
 - Die Kartenprüfung öffnet die Positionsgruppe im schmalen Fenster per Tastatur, ändert den Kartenausschnitt und bestätigt, dass dadurch kein Bereichsfilter entsteht. Karten-, Galerie-, Fotobuch- und Reiseabläufe wurden mit isolierten Bibliotheken ausgeführt.
 - README und In-App-Hilfe verwenden die neuen Beschriftungen. Sechs README-Abbildungen wurden nach dem Rendern mit Beispieldaten aktualisiert.
+
+## Bedienung im Folgeschnitt
+
+Die Namensauswahl zeigt alle vorhandenen Personen in einer scrollbaren Liste. Tippfilter und Tastaturnavigation bleiben verfügbar. Vorschläge mit derselben Zielperson stehen zusammen und lassen sich mit der geprüften Auswahl einzelner Gesichter gemeinsam zuordnen. Der unabhängige Review verlangte stabile Personen- und Vorschlags-IDs, eine erneute Prüfung aller betroffenen Vorschläge vor dem gemeinsamen Speichern und den Erhalt der Auswahl bei Konflikten.
+
+„Weitere Gruppen anzeigen“ setzt den Fokus auf die erste neue Gruppe. Beim Wiederholen von Kartenanfragen geht der Fokus auf die Karte oder die Druckvorschau. Strg und Mausrad zoomt über der Karte am Mauszeiger und verändert andernorts die Ansichtsgröße. Strg+0 setzt die Ansichtsgröße zurück. Die Browsertests prüfen die unterschiedlichen Zoomziele, die Fokusrückgabe und den Konfliktfall beim gemeinsamen Zuordnen. [Namensliste](https://github.com/KaiPressmar/face-manager/issues/200) · [Gemeinsame Vorschläge](https://github.com/KaiPressmar/face-manager/issues/201) · [Zoom](https://github.com/KaiPressmar/face-manager/issues/202)

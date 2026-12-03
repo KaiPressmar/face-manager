@@ -1,5 +1,5 @@
 import { loadStreetTiles, visiblePrintStreetTiles, type StreetTileData } from "./streetTiles";
-import { loadPrintRaster } from "./MapPrintRaster";
+import { loadPrintRaster, loadPrintRelief } from "./MapPrintRaster";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { API_BASE, fetchMapPoints, fetchSelectedMapPoints, type MapPoint } from "../../utils/api";
@@ -82,6 +82,7 @@ const MM_PER_INCH = 25.4;
 const formatOptions = [
   ["book-landscape", "Fotobuch quer (28 × 21 cm)"],
   ["book-portrait", "Fotobuch hoch (21 × 28 cm)"],
+  ["book-spread", "Doppelseite (56 × 21 cm)"],
   ["a4", "A4 quer (29,7 × 21 cm)"],
   ["portrait", "A4 hoch (21 × 29,7 cm)"],
   ["square-210", "Quadratisch (21 × 21 cm)"],
@@ -210,6 +211,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const sourceNeedsFetch = Boolean(restoredSource?.journey || restoredSource?.trip);
   const [retry, setRetry] = useState(0);
   const [onlineExportDetails, setOnlineExportDetails] = useState(false);
+  const [localPrintRelief, setLocalPrintRelief] = useState(true);
   const [onlineSatelliteDetails, setOnlineSatelliteDetails] = useState(false);
   const [detailRetry, setDetailRetry] = useState(0);
   const printTiles = useRef(new Map<string, StreetTileData>());
@@ -231,6 +233,8 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const defaultTitle = opening.scopeTitle?.trim().slice(0, 72) || (hasJourney ? "Meine Reise" : "Meine Fotokarte");
   const [title, setTitle] = useState(draft?.title ?? defaultTitle);
   const [subtitle, setSubtitle] = useState(draft?.subtitle ?? "");
+  const [foldGuide, setFoldGuide] = useState(true);
+  const [foldWidth, setFoldWidth] = useState(12);
   const [format, setFormat] = useState<AlbumFormat>(draft?.format ?? recommendedDesign.format);
   const [width, setWidth] = useState(String(draft?.dimensions.width ?? 3000));
   const [height, setHeight] = useState(String(draft?.dimensions.height ?? 3000));
@@ -376,7 +380,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const allStopsHidden = Boolean(stops?.length && !printRoute.stops?.length);
   const unresolvedHiddenStop = annotations.overrides.unresolved.some((id) => stopOverrides[id].hidden);
   const canBuildPreview = canRender && !unresolvedHiddenStop && !allStopsHidden;
-  const renderKey = `${designKey}:${retry}:${onlineExportDetails}:${onlineSatelliteDetails}:${detailRetry}`;
+  const renderKey = `${designKey}:${retry}:${onlineExportDetails}:${onlineSatelliteDetails}:${localPrintRelief}:${detailRetry}`;
   const pages = canBuildPreview && rendered?.key === renderKey && rendered.opening === opening && rendered.data === data
     ? rendered.pages : [];
   const page = pages[pageIndex];
@@ -386,8 +390,11 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const previewPage = unresolvedHiddenStop ? undefined : rendered?.pages[previewIndex];
   const error = sourceResult?.error || dataError || (renderError?.key === renderKey ? renderError.text : "");
   const updatingPreview = (!sourceReady || canBuildPreview && !page) && !error;
+  const foldFraction = foldWidth / albumBookDimensions["book-spread"][0];
+  const foldCollisions = format === "book-spread" && foldGuide
+    ? page?.foldMarkers?.filter(({ center, radius }) => Math.abs(center - .5) <= radius + foldFraction / 2).length ?? 0 : 0;
   const canExport = Boolean(page);
-  const printSize = format === "book-landscape" || format === "book-portrait"
+  const printSize = format === "book-landscape" || format === "book-portrait" || format === "book-spread"
     ? albumBookDimensions[format]
     : size && [size.width / dpi * MM_PER_INCH, size.height / dpi * MM_PER_INCH];
   const selectedOverride = stopToName && overrideFor(stopToName.id);
@@ -472,6 +479,8 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         } : undefined,
         loadSatelliteDetails: style === "satellite" && onlineSatelliteDetails
           ? (frame, size) => loadPrintRaster("satellite", frame, size, controller.signal, API_BASE) : undefined,
+        loadReliefDetails: style === "landscape" && localPrintRelief
+          ? (frame, size) => loadPrintRelief(frame, size, controller.signal) : undefined,
         fitJourney: Boolean(opening.journey && !useViewport), journeyPadding: opening.journeyDetail === "city" ? .014 : .09,
       }).then((pages) => {
         if (current) {
@@ -486,7 +495,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     return () => { current = false; controller.abort(); window.clearTimeout(timer); };
   }, [data, canBuildPreview, fileTitle, format, savedDimensions, dpi, opening, palette, accent, validColors, formatting, style,
     showNames, showPeriod, showStopsList, subtitle, renderKey, bounds, contextPercent, markerScale, printRoute, useViewport,
-    fullBleed, framing, markerStyle, showPlaceNames, showRoute, points, onlineExportDetails, onlineSatelliteDetails]);
+    fullBleed, framing, markerStyle, showPlaceNames, showRoute, points, onlineExportDetails, onlineSatelliteDetails, localPrintRelief]);
 
   useEffect(() => {
     if (!previewPage) {
@@ -738,8 +747,13 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
       <section ref={previewArea} className="gps-album-dialog__preview-area" aria-label="Druckvorschau" tabIndex={-1}>
         {opening.scopeTitle && <p className="gps-album-dialog__feedback gps-album-dialog__scope">{opening.scopeTitle}</p>}
         <div className="gps-album-dialog__preview" data-print-online-detail={page?.onlineDetail} data-print-online-satellite={page?.onlineSatellite}
-          aria-busy={updatingPreview && !allStopsHidden}>
-          {!allStopsHidden && !unresolvedHiddenStop && preview && preview.page === previewPage && <img src={preview.url} alt="Vorschau des Fotobuchbildes" />}
+          data-print-relief={page?.printRelief} aria-busy={updatingPreview && !allStopsHidden}>
+          {!allStopsHidden && !unresolvedHiddenStop && preview && preview.page === previewPage &&
+            <div className="gps-album-dialog__preview-image">
+              <img src={preview.url} alt="Vorschau des Fotobuchbildes" />
+              {format === "book-spread" && foldGuide && previewIndex === 0 && <span className="gps-album-dialog__fold-guide" aria-hidden="true"
+                style={{ width: `${foldFraction * 100}%` }} />}
+            </div>}
           {allStopsHidden ? <p role="alert">Blende mindestens einen Stopp ein, um eine Reisekarte zu exportieren.</p>
             : unresolvedHiddenStop ? <p>Ordne zuerst die ausgeblendeten Stopps zu.</p>
               : !preview && !updatingPreview && <p>Die Druckvorschau erscheint hier.</p>}
@@ -759,6 +773,9 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         {updatingPreview && !allStopsHidden && <p className="gps-album-dialog__feedback" role="status">{sourceResult?.indexing
           ? "Aufnahmeorte und -zeiten werden geprüft. Die Vorschau erscheint danach."
           : preview ? "Vorschau wird aktualisiert …" : "Vorschau wird erstellt …"}</p>}
+        {foldCollisions > 0 && <p className="gps-album-dialog__feedback" role="status">
+          {countWithLabel(foldCollisions, "Kartenmarkierung", "Kartenmarkierungen")} in der Falzzone. Bei Bedarf kannst du den Kartenausschnitt verschieben.
+        </p>}
         {unresolvedHiddenStop && <p className="gps-album-dialog__feedback" role="alert">
           Ordne den ausgeblendeten Stopp unter „Nicht zugeordnete Angaben und Stoppkorrekturen“ neu zu oder entferne die Korrektur. Erst dann ist der Export möglich.
         </p>}
@@ -767,7 +784,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         </p>}
         {(page?.onlineDetail === "partial" || page?.onlineDetail === "unavailable") && <p role="status" className="gps-album-dialog__feedback">
           {page.onlineDetail === "partial" ? "Einige Online-Kartendetails fehlen. Lücken zeigt die Offline-Karte." : "Online-Kartendetails sind gerade nicht verfügbar. Die Vorschau zeigt die Offline-Karte."}{" "}
-          <button type="button" disabled={busy} onClick={() => setDetailRetry((value) => value + 1)}>Online-Kartendetails erneut laden</button>
+          <button type="button" disabled={busy} onClick={() => { previewArea.current?.focus({ preventScroll: true }); setDetailRetry((value) => value + 1); }}>Online-Kartendetails erneut laden</button>
         </p>}
         {!size && <p className="gps-album-dialog__feedback">Prüfe die Bildgröße.</p>}
         {invalidColor && <p className="gps-album-dialog__feedback">Prüfe die Hexcodes unter „Eigene Farben“.</p>}
@@ -779,6 +796,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
             <button type="button" disabled={busy} onClick={fitAllStops}>Ganze Auswahl einrahmen</button>}
         </div>}
         {error && <p className="gps-album-dialog__feedback" role="alert">{error}{" "}<button type="button" onClick={() => {
+          previewArea.current?.focus({ preventScroll: true });
           setData(null); setRenderError(undefined); setRetry((value) => value + 1);
         }}>Erneut versuchen</button></p>}
         {page?.landscapeFallback && <p className="gps-album-dialog__feedback" role="status">Das Relief konnte nicht geladen werden. Die Vorschau zeigt die Standardkarte.</p>}
@@ -786,7 +804,14 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         {(page?.onlineSatellite === "partial" || page?.onlineSatellite === "unavailable") && <p role="status" className="gps-album-dialog__feedback">
           {page.onlineSatellite === "partial" ? "Einige Satellitenkacheln fehlen. Die darunterliegende Karte füllt die Lücken."
             : "Online-Satellitendetails sind gerade nicht verfügbar."}{" "}
-          <button type="button" disabled={busy} onClick={() => setDetailRetry((value) => value + 1)}>Satellitendetails erneut laden</button>
+          <button type="button" disabled={busy} onClick={() => { previewArea.current?.focus({ preventScroll: true }); setDetailRetry((value) => value + 1); }}>Satellitendetails erneut laden</button>
+        </p>}
+        {(page?.printRelief === "partial" || page?.printRelief === "unavailable") && <p className="gps-album-dialog__feedback" role="status">
+          {page.printRelief === "partial" ? "Einige Reliefkacheln fehlen. Die Übersicht füllt die Lücken."
+            : "Die feineren Reliefdaten sind nicht verfügbar. Die Vorschau zeigt die Reliefübersicht."}
+        </p>}
+        {page?.printReliefLimited && <p className="gps-album-dialog__feedback" role="status">
+          Die verfügbaren Reliefdaten liefern für diesen Ausschnitt weniger Details als die gewählte Druckauflösung.
         </p>}
         {page?.satelliteResolutionLimited && <p className="gps-album-dialog__feedback" role="status">
           Die Druckdatei behält ihre Pixelmaße. Die verfügbaren Satellitenkacheln liefern für diesen Ausschnitt weniger Bilddetails als die gewählte Druckauflösung.
@@ -818,6 +843,18 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
             {formatOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             {draft?.format === "square" && <option value="square">Quadratisch (25,4 × 25,4 cm)</option>}
           </select></label>
+          {format === "book-spread" && <div className="gps-album-dialog__fold-options">
+            <label className="gps-album-dialog__fold-toggle">
+              <input type="checkbox" checked={foldGuide} onChange={(event) => setFoldGuide(event.target.checked)} /> Falzzone anzeigen
+            </label>
+            {foldGuide && <label className="gps-album-dialog__fold-width">
+              <span>Breite der Falzzone (mm)</span>
+              <input type="range" min={4} max={30} step={2} value={foldWidth}
+                aria-valuetext={`${foldWidth} mm`} onChange={(event) => setFoldWidth(Number(event.target.value))} />
+              <output aria-hidden="true">{foldWidth} mm</output>
+            </label>}
+            <p className="gps-album-dialog__feedback">Die Falzzone dient als Vorschauhilfe. Prüfe Falz und Beschnitt im Fotobuchprogramm.</p>
+          </div>}
           {format === "custom" && <>
             <label>Einheit der Bildgröße<select value={sizeUnit} onChange={(event) => changeSizeUnit(event.target.value === "mm" ? "mm" : "px")}>
               <option value="px">Pixel (px)</option><option value="mm">Millimeter (mm)</option>
@@ -905,6 +942,8 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
             <label><span id="gps-album-style">Kartenstil</span><select aria-labelledby="gps-album-style" value={style} onChange={(event) => {
               setStyle(event.target.value as MapStyle);
             }}><option value="standard">Standard</option><option value="landscape">Landschaft</option><option value="satellite">Satellit</option></select></label>
+            {style === "landscape" && <label><input type="checkbox" checked={localPrintRelief}
+              onChange={(event) => setLocalPrintRelief(event.target.checked)} /> Feinere Reliefdetails verwenden</label>}
             {style === "satellite" && <>
               <label><input type="checkbox" checked={onlineSatelliteDetails} disabled={unresolvedHiddenStop}
                 aria-describedby="gps-album-satellite-note" onChange={(event) => setOnlineSatelliteDetails(event.target.checked)} />

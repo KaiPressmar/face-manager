@@ -51,7 +51,12 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await page.route('**/api/face-review-groups/not_face/faces', (route) => route.fulfill({
       json: { ...notFace, faces: [makeFace(6201, 201, 'not_face')], assignment_library_id: libraryId },
     }));
-    await page.route('**/api/persons', (route) => route.fulfill({ json: [{ id: 1, name: 'Andrea Beispiel' }] }));
+    const names = [
+      { id: 1, name: 'Andrea Beispiel' },
+      ...Array.from({ length: 10 }, (_, index) => ({ id: index + 10, name: `Beispiel ${index + 1}` })),
+      { id: 30, name: 'Zora Beispiel' },
+    ];
+    await page.route('**/api/persons', (route) => route.fulfill({ json: names }));
     await page.route('**/api/faces/batch', (route) => {
       writes.push(route.request().postDataJSON());
       return route.fulfill({ json: { status: 'ok', cluster_id: 100 } });
@@ -102,6 +107,21 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await page.getByRole('button', { name: 'Auswahl bearbeiten (1)', exact: true }).click();
     const selectedAssignment = page.getByRole('combobox', { name: 'Person suchen oder neuen Namen eingeben' });
     await selectedAssignment.and(page.locator(':focus')).waitFor();
+    const options = page.getByRole('listbox', { name: 'Passende Personen' });
+    await options.waitFor();
+    assert.equal(await options.getByRole('option').count(), names.length);
+    assert.ok(await options.evaluate((element) => element.scrollHeight > element.clientHeight));
+    await selectedAssignment.press('ArrowUp');
+    const lastName = options.getByRole('option', { name: 'Zora Beispiel', exact: true });
+    assert.equal(await selectedAssignment.getAttribute('aria-activedescendant'), await lastName.getAttribute('id'));
+    await selectedAssignment.press('Enter');
+    assert.equal(await selectedAssignment.inputValue(), 'Zora Beispiel');
+    await selectedAssignment.fill('Beispiel 9');
+    assert.equal(await options.getByRole('option').count(), 1);
+    await selectedAssignment.fill('');
+    assert.equal(await options.getByRole('option').count(), names.length);
+    await lastName.click();
+    assert.equal(await selectedAssignment.inputValue(), 'Zora Beispiel');
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Auswahl aufheben', exact: true }).click();
     await pane.evaluate((element) => { element.scrollTop = element.scrollHeight; });
@@ -167,6 +187,11 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await list.waitFor();
     await detail.waitFor();
     assert.equal(await back.count(), 0);
+    await page.goto(`${webBase}${review}/gruppe/30`);
+    const moreGroups = page.getByRole('button', { name: /^Weitere \d+ Gruppen anzeigen$/ });
+    await moreGroups.press('Enter');
+    await page.locator('[data-section-key="cluster-31"]:focus').waitFor();
+    assert.equal(await moreGroups.count(), 0, 'A deep link still left additional groups after one load');
     await page.goto(`${webBase}${review}/kategorie/not_face`);
     await page.getByRole('checkbox', { name: 'Gesicht 6201 auswählen' }).waitFor();
     assert.equal(await page.getByRole('checkbox', { name: 'Gesicht 6100 auswählen' }).count(), 0);
@@ -177,6 +202,8 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
   await suggestionPaginationFlow(browser, errors, newPage, webBase);
   await proposalRefreshRecoveryFlow(browser, errors, newPage, webBase);
   await batchPreviewRecoveryFlow(browser, errors, newPage, webBase);
+  await groupedPersonSuggestionsFlow(browser, errors, newPage, webBase);
+  await appAndMapZoomFlow(browser, errors, newPage, webBase);
 };
 
 async function suggestionPaginationFlow(browser, errors, newPage, webBase) {
@@ -347,6 +374,117 @@ async function batchPreviewRecoveryFlow(browser, errors, newPage, webBase) {
       face_ids: item.preview_face_ids, scope: 'preview',
     })), record_history: true }]);
     console.log('PASS batch preview recovery: repeated failures keep actions guarded and preserve explicit marks');
+  } finally {
+    await page.close();
+  }
+}
+
+async function groupedPersonSuggestionsFlow(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 390, 740, errors);
+  const first = recoveryProposal(3, 1, 'Andrea Beispiel', [16701, 16702]);
+  const second = recoveryProposal(4, 1, 'Andrea Beispiel', [16703, 16704]);
+  const refreshed = { ...second, proposal_token: second.proposal_token + '-refresh' };
+  const other = recoveryProposal(5, 2, 'Andrea Beispiel', [16705]);
+  const received = [];
+  let items = [first, other, second];
+  try {
+    await page.route('**/api/person-suggestions', (route) => route.fulfill({ json: items }));
+    await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
+    await page.route(/\/api\/faces\/1670[1-5]\/crop\?/, (route) =>
+      route.fulfill({ contentType: 'image/svg+xml', body: recoveryCrop }));
+    await page.route('**/api/person-suggestions/accept', (route) => {
+      received.push(route.request().postDataJSON());
+      if (received.length === 1) {
+        items = [first, other, refreshed];
+        return route.fulfill({ status: 409, json: { detail: 'Ein Vorschlag hat sich geändert.' } });
+      }
+      items = [other];
+      return route.fulfill({ json: { status: 'ok', accepted_count: 2 } });
+    });
+    await page.goto(webBase + '/#/gesichter-pruefen/vorschlaege');
+    const group = page.getByRole('region', { name: 'Vorschläge für Andrea Beispiel', exact: true });
+    await group.waitFor();
+    assert.equal(await group.getByRole('article').count(), 2);
+    const openBatch = group.getByRole('button', { name: 'Vorschläge für Andrea Beispiel auswählen', exact: true });
+    await openBatch.click();
+    const bulk = page.getByRole('region', { name: 'Sammelbestätigung', exact: true });
+    await bulk.and(page.locator(':focus')).waitFor();
+    await bulk.getByRole('button', { name: 'Auswahl beenden', exact: true }).click();
+    await openBatch.and(page.locator(':focus')).waitFor();
+    await openBatch.press('Enter');
+    const firstMark = group.getByRole('checkbox', { name: 'Vorschlag 1 für Andrea Beispiel markieren', exact: true });
+    const secondMark = group.getByRole('checkbox', { name: 'Vorschlag 2 für Andrea Beispiel markieren', exact: true });
+    assert.equal(await page.getByRole('checkbox').count(), 2, 'A same-name proposal for another person entered the selection');
+    await firstMark.check();
+    const excluded = group.getByRole('article', { name: 'Personenvorschlag 1 für Andrea Beispiel', exact: true })
+      .getByRole('checkbox', { name: 'Gesicht 2 auswählen', exact: true });
+    await excluded.uncheck();
+    await secondMark.check();
+    await bulk.getByRole('button', { name: '3 Gesichter zuordnen', exact: true }).click();
+    await page.getByText('Ein Vorschlag hat sich geändert.', { exact: true }).waitFor();
+    await secondMark.and(page.locator('input:not(:checked):enabled')).waitFor();
+    assert.equal(await firstMark.isChecked(), true);
+    assert.equal(await excluded.isChecked(), false);
+    assert.equal(await bulk.getByRole('button', { name: '1 Gesicht zuordnen', exact: true }).count(), 1);
+    await secondMark.check();
+    await bulk.getByRole('button', { name: '3 Gesichter zuordnen', exact: true }).click();
+    await page.getByText('3 Gesichter wurden zugeordnet.', { exact: true }).waitFor();
+    const decision = (item, face_ids) => ({
+      cluster_id: item.cluster_id, person_id: item.person_id, proposal_token: item.proposal_token, face_ids, scope: 'preview',
+    });
+    assert.deepEqual(received, [second, refreshed].map((item) => ({
+      assignments: [decision(first, [16701]), decision(item, [16703, 16704])], record_history: true,
+    })));
+    await page.getByRole('button', { name: 'Vorschlag für Andrea Beispiel prüfen', exact: true }).waitFor();
+    console.log('PASS grouped person proposals: exact target, selected face subsets, stale atomic batch and retained marks');
+  } finally {
+    await page.close();
+  }
+}
+
+async function appAndMapZoomFlow(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 390, 740, errors);
+  const scaleIs = (scale) => page.waitForFunction((expected) =>
+    Number(document.documentElement.style.zoom) === expected, scale);
+  const wheel = async (delta) => {
+    await page.keyboard.down('Control');
+    try { await page.mouse.wheel(0, delta); } finally { await page.keyboard.up('Control'); }
+  };
+  try {
+    await page.goto(webBase + '/#/bilder');
+    const shell = page.locator('.app-shell');
+    await shell.waitFor();
+    await page.mouse.move(170, 260);
+    await wheel(-120);
+    await scaleIs(1.1);
+    const size = await shell.evaluate((element) => {
+      const { width, height } = element.getBoundingClientRect();
+      return [width, height];
+    });
+    assert.ok(Math.abs(size[0] - 390) < 1 && Math.abs(size[1] - 740) < 1, `Zoom overflowed the compact shell: ${size}`);
+    await page.reload();
+    await scaleIs(1.1);
+    await wheel(120);
+    await scaleIs(1);
+    await page.keyboard.press('Control+Minus');
+    await scaleIs(0.9);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(webBase + '/#/weltkarte');
+    const map = page.locator('[data-map-zoom]');
+    await map.waitFor();
+    const view = await map.getAttribute('viewBox');
+    await map.hover();
+    await page.mouse.wheel(0, -120);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await map.getAttribute('viewBox'), view, 'Ordinary wheel input zoomed the map');
+    await scaleIs(0.9);
+    await map.hover();
+    await wheel(-120);
+    await page.waitForFunction((before) => document.querySelector('[data-map-zoom]')?.getAttribute('viewBox') !== before, view);
+    await scaleIs(0.9);
+    await page.keyboard.press('Control+0');
+    await scaleIs(1);
+    console.log('PASS workspace zoom: compact dimensions, persistence, keyboard reset and independent map zoom');
   } finally {
     await page.close();
   }

@@ -13,6 +13,7 @@ from threading import Lock
 _TIMEOUT_SECONDS = 30
 _MAX_REPLY_BYTES = 16 * 1024
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_UBUNTU_APP_ROOT = Path("/opt/face-manager")
 _diagnostic_lock = Lock()
 
 
@@ -39,6 +40,12 @@ def run_gpu_diagnostic():
             if getattr(sys, "frozen", False):
                 command = [sys.executable, "--gpu-diagnostic-worker", str(result_path)]
                 env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+                cwd = None
+            elif _PROJECT_ROOT == _UBUNTU_APP_ROOT:
+                command = [
+                    sys.executable, "-I", str(_PROJECT_ROOT / "launch.py"),
+                    "--gpu-diagnostic-worker", str(result_path),
+                ]
                 cwd = None
             else:
                 command = [sys.executable, "-E", "-s", "-m", "backend.services.gpu_diagnostics", str(result_path)]
