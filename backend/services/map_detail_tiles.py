@@ -46,9 +46,11 @@ class MapDetailTile:
     cache_control: str
 
 
-def _provider_url(source: MapDetailSource, z: int, x: int, y: int) -> str:
+def _provider_url(source: MapDetailSource, z: int, x: int, y: int, pixels: int = 256) -> str:
     if source not in _MAX_ZOOM or not 0 <= z <= _MAX_ZOOM[source]:
         raise ValueError("Ungültige Zoomstufe für Kartendetails.")
+    if pixels != 256 and (source != "satellite" or pixels != 1024 or z + 2 > _MAX_ZOOM[source]):
+        raise ValueError("Ungültige Bildgröße für Kartendetails.")
     rows = 1 << z
     columns = rows if source == "street" else 2 * rows
     if not 0 <= x < columns or not 0 <= y < rows:
@@ -64,7 +66,7 @@ def _provider_url(source: MapDetailSource, z: int, x: int, y: int) -> str:
         "LAYERS": _WMS_LAYERS[source], "BBOX": ",".join(format(value, ".15g") for value in (
             west, north - degrees, west + degrees, north,
         )),
-        "WIDTH": 256, "HEIGHT": 256, "FORMAT": "image/jpeg", "STYLES": "",
+        "WIDTH": pixels, "HEIGHT": pixels, "FORMAT": "image/jpeg", "STYLES": "",
     })
     return f"{_WMS_URL}?{query}"
 
@@ -82,8 +84,8 @@ def _cache_control(value: str) -> str:
     return "private, max-age=300"
 
 
-def fetch_map_detail_tile(source: MapDetailSource, z: int, x: int, y: int) -> MapDetailTile:
-    url = _provider_url(source, z, x, y)
+def fetch_map_detail_tile(source: MapDetailSource, z: int, x: int, y: int, pixels: int = 256) -> MapDetailTile:
+    url = _provider_url(source, z, x, y, pixels)
     if not _SLOTS.acquire(blocking=False):
         raise MapDetailBusy
     try:

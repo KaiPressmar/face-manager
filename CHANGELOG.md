@@ -9,6 +9,10 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Bette in kleinen Ausschnitten deiner Fotobuchkarte auf Wunsch Straßen und Gebäude ein.
+- Lade für den Satellitenstil auf Wunsch höher aufgelöste Bilddetails. Kartenausschnitt und Druckauflösung bestimmen die Detailstufe.
+- Verschiebe Stopps auf deiner Fotobuchkarte über einen Ortsvorschlag oder Koordinaten und blende unerwünschte Stopps aus.
+- Gestalte Fotobuchkarten im Format 28 × 21 cm oder 21 × 28 cm und mit der Farbwelt „Tinte & Papier“.
 - „Aktivitäten“ meldet nicht erreichbare Foto-Speicherorte. Sobald der Datenträger wieder verfügbar ist, setzt Face Manager wartende Aufgaben fort.
 
 - Suche in „Bilder“ mit einem Modellpaket nach Motiven wie „Zug“ oder „Hund“. Die Inhaltssuche läuft lokal auf deinem Rechner.
@@ -20,11 +24,14 @@ Requests, nicht in diese Versionshinweise.
 
 - Andere Importe können weiterlaufen, während ein Import pausiert. Beim Fortsetzen bleiben bereits hinzugefügte Fotos und offene Prüfungen erhalten.
 - Karten, Vorschauen und Aktionen erhalten Vorrang, wenn Face Manager gleichzeitig Fotos und Gesichter im Hintergrund verarbeitet.
+- Beim Zoomen blendet die Karte passende Stadtdetails ein, von Hauptstraßen bis zu Wegen und Gebäuden.
 
 - Personen, Profile und Gesichtsgruppen sind mit größeren Porträts, weniger Rahmen und klarer hervorgehobenen Aktionen leichter zu überblicken.
 - Aktive Filter lassen sich in „Bilder“ und „Dateinamen“ direkt entfernen. In „Bilder“ kannst du die Suche mit „Suchen“ sofort anwenden.
 - Die Fotokarte trennt die Ortswahl von der Kartendarstellung. Die Galerie ist bei Fototreffern direkt als erste Aktion sichtbar.
+- Reisevorschläge lassen sich nach Reisejahr eingrenzen und nach Beginn sortieren.
 - Beim Entfernen von Fotos, Trennen gemeinsamer Ordner und Löschen von Verlaufseinträgen zeigt Face Manager im Bestätigungsfenster, was sich ändert.
+- Neue Fotobuchkarten starten im Querformat mit der Farbwelt „Sand & Salbei“ und einer Landschaftskarte. Format und Gestaltung bleiben anpassbar.
 - Im Fotobuch-Editor sind Seiteneinstellungen, Bildausschnitt und Darstellung besser gegliedert. Entwurf und Datei-Export haben eigene Bereiche.
 
 ### Behoben

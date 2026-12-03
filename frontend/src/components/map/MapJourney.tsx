@@ -99,7 +99,7 @@ export default function MapJourney({ journey, onSelect, stopGroup, onClearGroup,
         const leg = showLegDistances && legs.get(stop.id);
         return <li key={stop.id}>
         {index > 0 && stop.section !== visibleStops[index - 1].section && <p className="gps-journey__gap">{areaFiltered
-          ? "Neuer Abschnitt im gewählten Bereich" : "Neuer Abschnitt nach mehr als einem Tag ohne Beobachtung"}</p>}
+          ? "Neuer Abschnitt im gewählten Bereich" : "Neuer Abschnitt im Reiseverlauf"}</p>}
         {leg && leg.fromId === visibleStops[index - 1]?.id && <p className="gps-journey__gap gps-journey__leg">
           <span aria-hidden="true">↓</span> {leg.km < 1 ? "Unter 1 km Luftlinie" : `${numbers.format(Math.round(leg.km))} km Luftlinie`}
         </p>}

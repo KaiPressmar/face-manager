@@ -121,14 +121,26 @@ class _AlbumDraftSource(_AlbumDraftDates):
     trip: _AlbumDraftTrip | None = None
 
 
+class _AlbumDraftStopOverride(_AlbumDraftOptions):
+    latitude: Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False)] | None = None
+    longitude: Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)] | None = None
+    hidden: bool | None = None
+
+    @model_validator(mode="after")
+    def validate_coordinates(self):
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Breitengrad und Längengrad müssen zusammen angegeben werden.")
+        return self
+
+
 class _AlbumLayoutDraftBody(_AlbumDraftOptions):
     version: Literal[1]
     title: Annotated[str, Field(max_length=72)] | None = None
     subtitle: Annotated[str, Field(max_length=100)] | None = None
-    format: Literal["a4", "portrait", "square", "square-210", "square-300", "custom"] | None = None
+    format: Literal["a4", "portrait", "square", "square-210", "square-300", "book-landscape", "book-portrait", "custom"] | None = None
     dimensions: _AlbumDraftDimensions | None = None
     dpi: Literal[150, 240, 300, 400] | None = None
-    palette: Literal["sand", "coast"] | None = None
+    palette: Literal["sand", "coast", "ink"] | None = None
     accent: Literal["automatic", "rust", "ocean", "pine", "plum"] | None = None
     colors: _AlbumDraftColors | None = None
     formatting: _AlbumDraftFormatting | None = None
@@ -155,6 +167,7 @@ class _AlbumLayoutDraftBody(_AlbumDraftOptions):
         Annotated[str, Field(max_length=60)],
     ] | None = None
     stopAnchors: dict[_AlbumDraftStopId, Annotated[list[_AlbumDraftStopId], Field(min_length=1, max_length=8)]] | None = None
+    stopOverrides: Annotated[dict[_AlbumDraftStopId, _AlbumDraftStopOverride], Field(max_length=512)] | None = None
 
 
 _AlbumImageId = Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]

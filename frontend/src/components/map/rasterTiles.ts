@@ -5,6 +5,8 @@ export { rasterSources };
 
 export const RASTER_DETAIL_MIN_MAP_ZOOM = 4;
 const TILE_SIZE = 256;
+const PRINT_TILE_SIZE = 1024;
+const MAX_PRINT_TILES = 24;
 const MAX_TILES = 16;
 const MAX_CONCURRENT_TILES = 4;
 const ATLAS_WIDTH = 1000;
@@ -23,69 +25,94 @@ export interface RasterTilePlan {
   tiles: RasterTile[];
 }
 
-export function planRasterTiles(style: MapStyle, bounds: MapBounds, size: { width: number; height: number },
+type RasterSize = { width: number; height: number };
+export type RasterStyle = Exclude<MapStyle, "standard">;
+export type PrintRasterPlan = RasterTilePlan & { desiredLevel: number };
+
+export function planRasterTiles(style: MapStyle, bounds: MapBounds, size: RasterSize,
   apiBase = "/api"): RasterTilePlan | undefined {
-  if (style === "standard") return undefined;
-  const { west, east, south, north } = bounds;
+  if (style === "standard" || ![bounds.west, bounds.east].every(Number.isFinite)
+    || bounds.east - bounds.west > 360 / RASTER_DETAIL_MIN_MAP_ZOOM) return undefined;
+  return planTiles(style, { ...bounds, west: Math.max(-180, bounds.west), east: Math.min(180, bounds.east) }, size, MAX_TILES, apiBase);
+}
+
+export function planPrintRasterTiles(style: "satellite", bounds: MapBounds, size: RasterSize,
+  apiBase = "/api"): PrintRasterPlan | undefined {
+  return planTiles(style, bounds, size, MAX_PRINT_TILES, apiBase, PRINT_TILE_SIZE, 2);
+}
+
+function planTiles(style: RasterStyle, bounds: MapBounds, size: RasterSize, maxTiles: number,
+  apiBase: string, tilePixels = TILE_SIZE, tileLevelOffset = 0): PrintRasterPlan | undefined {
+  const { west, east } = bounds;
+  const south = Math.max(-90, bounds.south);
+  const north = Math.min(90, bounds.north);
   const longitudeSpan = east - west;
   const latitudeSpan = north - south;
-  if (![west, east, south, north, size.width, size.height].every(Number.isFinite)
-    || longitudeSpan <= 0 || latitudeSpan <= 0 || longitudeSpan > 360 / RASTER_DETAIL_MIN_MAP_ZOOM
-    || size.width <= 0 || size.height <= 0 || east <= -180 || west >= 180 || north <= -90 || south >= 90) return undefined;
+  if (![west, east, bounds.south, bounds.north, size.width, size.height].every(Number.isFinite)
+    || west < -540 || east > 540 || longitudeSpan <= 0 || latitudeSpan <= 0 || longitudeSpan > 360
+    || size.width <= 0 || size.height <= 0) return undefined;
 
-  const source = rasterSources[style];
-  const cssPixelsPerDegree = Math.max(size.width / longitudeSpan, size.height / latitudeSpan);
-  let level = Math.max(0, Math.min(source.maxLevel, Math.ceil(Math.log2(180 * cssPixelsPerDegree / TILE_SIZE))));
+  const pixelsPerDegree = Math.max(size.width / longitudeSpan, size.height / latitudeSpan);
+  const desiredLevel = Math.max(0, Math.ceil(Math.log2(180 * pixelsPerDegree / TILE_SIZE)));
+  let level = Math.max(0, Math.min(rasterSources[style].maxLevel, desiredLevel) - tileLevelOffset);
   const coverageAt = (tileLevel: number) => {
     const degrees = 180 / 2 ** tileLevel;
     return {
       degrees,
-      firstColumn: Math.floor((Math.max(-180, west) + 180) / degrees),
-      lastColumn: Math.ceil((Math.min(180, east) + 180) / degrees) - 1,
-      firstRow: Math.floor((90 - Math.min(90, north)) / degrees),
-      lastRow: Math.ceil((90 - Math.max(-90, south)) / degrees) - 1,
+      firstColumn: Math.floor((west + 180) / degrees),
+      lastColumn: Math.ceil((east + 180) / degrees) - 1,
+      firstRow: Math.floor((90 - north) / degrees),
+      lastRow: Math.ceil((90 - south) / degrees) - 1,
     };
   };
   let coverage = coverageAt(level);
-  while ((coverage.lastColumn - coverage.firstColumn + 1) * (coverage.lastRow - coverage.firstRow + 1) > MAX_TILES) {
+  while (level > 0 && (coverage.lastColumn - coverage.firstColumn + 1) * (coverage.lastRow - coverage.firstRow + 1) > maxTiles) {
     coverage = coverageAt(--level);
   }
 
   const { degrees, firstColumn, lastColumn, firstRow, lastRow } = coverage;
   const tiles: RasterTile[] = [];
+  const columns = 2 ** (level + 1);
+  const side = degrees / 360 * ATLAS_WIDTH;
   for (let row = firstRow; row <= lastRow; row += 1) {
     for (let column = firstColumn; column <= lastColumn; column += 1) {
-      const tileWest = -180 + column * degrees;
-      const tileNorth = 90 - row * degrees;
+      const wrapped = ((column % columns) + columns) % columns;
       tiles.push({
-        url: `${apiBase}/map/detail-tiles/${style}/${level}/${column}/${row}`,
-        x: (tileWest + 180) / 360 * ATLAS_WIDTH,
-        y: (90 - tileNorth) / 180 * ATLAS_HEIGHT,
-        side: degrees / 360 * ATLAS_WIDTH,
+        url: `${apiBase}/map/detail-tiles/${style}/${level}/${wrapped}/${row}${tilePixels === TILE_SIZE ? "" : `?pixels=${tilePixels}`}`,
+        x: column * side,
+        y: row * degrees / 180 * ATLAS_HEIGHT,
+        side,
       });
     }
   }
-  return { key: [apiBase, style, level, firstColumn, lastColumn, firstRow, lastRow].join(":"), level, tiles };
+  if (!tiles.length) return undefined;
+  return {
+    key: [apiBase, style, level, firstColumn, lastColumn, firstRow, lastRow].join(":"),
+    level: level + tileLevelOffset, desiredLevel, tiles,
+  };
 }
 
-export async function fetchRasterTiles(tiles: readonly RasterTile[], signal: AbortSignal, request = fetch) {
-  const loaded: { tile: RasterTile; image: Blob }[] = [];
+export async function fetchRasterTiles(tiles: readonly RasterTile[], signal: AbortSignal, request = fetch,
+  maxBytes = Infinity) {
+  const loaded: ({ tile: RasterTile; image: Blob } | undefined)[] = new Array(tiles.length);
   let next = 0;
   const load = async () => {
     while (!signal.aborted && next < tiles.length) {
-      const tile = tiles[next++];
+      const index = next++;
+      const tile = tiles[index];
       try {
         const response = await request(tile.url, {
           signal, credentials: "same-origin", referrerPolicy: "no-referrer", redirect: "error",
         });
         if (!response.ok || !/^image\/(jpeg|png)(;|$)/i.test(response.headers.get("content-type") ?? "")) continue;
+        if (Number(response.headers.get("content-length")) > maxBytes) continue;
         const image = await response.blob();
-        if (!signal.aborted && image.size > 0) loaded.push({ tile, image });
+        if (!signal.aborted && image.size > 0 && image.size <= maxBytes) loaded[index] = { tile, image };
       } catch {
         // The bundled map remains underneath when a tile fails.
       }
     }
   };
   await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT_TILES, tiles.length) }, load));
-  return loaded;
+  return loaded.filter((entry): entry is { tile: RasterTile; image: Blob } => entry !== undefined);
 }

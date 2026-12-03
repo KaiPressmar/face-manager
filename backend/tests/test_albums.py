@@ -194,7 +194,7 @@ class AlbumsTest(unittest.TestCase):
         for invalid_anchors in ({"1": []}, {"1": ["1"] * 9}, {"1": [1]}, {"1": ["wrong"]}, {"wrong": ["1"]}):
             with self.assertRaises(ValidationError):
                 album_api._AlbumUpdateBody(layout_draft={**anchored, "stopAnchors": invalid_anchors})
-        large = {"version": 1, "transports": {f"{index:019}:{index:019}": "train" for index in range(800)}}
+        large = {"version": 1, "transports": {f"{index:019}:{index:019}": "train" for index in range(6000)}}
         with self.assertRaises(HTTPException) as too_big:
             album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=large))
         self.assertEqual(too_big.exception.status_code, 422)
@@ -216,6 +216,64 @@ class AlbumsTest(unittest.TestCase):
         cleared = album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=None, journey=None))
         self.assertIsNone(cleared["layout_draft"])
         self.assertIsNone(cleared["journey"])
+
+    def test_photobook_stop_overrides_and_book_format_round_trip(self):
+        draft = {
+            "version": 1,
+            "palette": "ink",
+            "format": "book-landscape",
+            "stopAnchors": {"1": ["1", "3"], "2": ["2"]},
+            "stopOverrides": {
+                "1": {"latitude": -90, "longitude": 180, "hidden": True},
+                "2": {"hidden": True},
+                "3": {"latitude": 0.0, "longitude": 0.0},
+            },
+        }
+        created = album_api.create_album(album_api._AlbumCreateBody(name="Buch", layout_draft=draft))
+        self.assertEqual(created["layout_draft"], draft)
+        portrait = {**draft, "format": "book-portrait"}
+        album_api.update_album(created["id"], album_api._AlbumUpdateBody(layout_draft=portrait))
+        self.assertEqual(album_api.get_album(created["id"])["layout_draft"], portrait)
+
+        invalid_overrides = (
+            {"x": {"hidden": True}},
+            {"1": {"latitude": 12}},
+            {"1": {"longitude": 12, "hidden": True}},
+            {"1": {"latitude": 90.01, "longitude": 30}},
+            {"1": {"latitude": 30, "longitude": -180.01}},
+            {"1": {"latitude": float("nan"), "longitude": 30}},
+            {"1": {"latitude": 30, "longitude": float("inf")}},
+            {"1": {"latitude": "30", "longitude": 30}},
+            {"1": {"latitude": True, "longitude": 30}},
+            {"1": {"hidden": "true"}},
+            {"1": {"unknown": True}},
+            {str(index): {"hidden": True} for index in range(513)},
+        )
+        for invalid in invalid_overrides:
+            with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
+                album_api._AlbumUpdateBody(layout_draft={**draft, "stopOverrides": invalid})
+        self.assertEqual(album_api.get_album(created["id"])["layout_draft"], portrait)
+
+    def test_large_photobook_draft_saves_all_stop_corrections_and_anchors(self):
+        stop_ids = range(10**18, 10**18 + 512)
+        draft = {
+            "version": 1,
+            "format": "book-portrait",
+            "palette": "ink",
+            "stopAnchors": {
+                str(stop_id): [str(stop_id * 2 + offset) for offset in range(8)]
+                for stop_id in stop_ids
+            },
+            "stopOverrides": {
+                str(stop_id): {"latitude": 51.123456789, "longitude": -112.456789123, "hidden": True}
+                for stop_id in stop_ids
+            },
+        }
+        created = album_api.create_album(album_api._AlbumCreateBody(name="Große Reise", layout_draft=draft))
+        self.assertEqual(created["layout_draft"], draft)
+        updated = {**draft, "title": "Reise mit vielen Stopps"}
+        album_api.update_album(created["id"], album_api._AlbumUpdateBody(layout_draft=updated))
+        self.assertEqual(album_api.get_album(created["id"])["layout_draft"], updated)
 
     def test_safety_backup_retains_album_reference_and_layout_draft(self):
         self._photos([(1, 0, 0, "2024-01-01T12:00:00")])

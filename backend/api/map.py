@@ -85,10 +85,11 @@ def get_map_detail_tile(
     z: Annotated[int, ApiPath(ge=0, le=14)],
     x: Annotated[int, ApiPath(ge=0, le=32767)],
     y: Annotated[int, ApiPath(ge=0, le=16383)],
+    pixels: Annotated[int, Query(ge=256, le=1024)] = 256,
 ):
     """Relay one requested detail tile without sending library data."""
     try:
-        tile = fetch_map_detail_tile(source, z, x, y)
+        tile = fetch_map_detail_tile(source, z, x, y, pixels)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except MapDetailBusy as exc:

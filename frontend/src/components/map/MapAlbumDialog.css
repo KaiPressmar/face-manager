@@ -292,3 +292,29 @@
     position: static;
   }
 }
+
+.gps-album-dialog .gps-album-dialog__stop-overrides {
+  display: grid;
+  align-items: start;
+  gap: 12px;
+}
+
+.gps-album-dialog__stop-overrides .gps-album-dialog__stop-visibility {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gps-album-dialog__stop-visibility input { width: auto; }
+
+.gps-album-dialog__stop-position {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 8px;
+}
+
+.gps-album-dialog__stop-position > :is(p, div) {
+  grid-column: 1 / -1;
+}
+
+.gps-album-dialog__stop-position input { min-width: 0; width: 100%; }

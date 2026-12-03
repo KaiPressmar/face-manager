@@ -68,7 +68,13 @@ cleanup() {
 trap cleanup EXIT
 cd "$PROJECT_ROOT"
 fixture_options=()
-if [[ "${UI_SMOKE_JOURNEY_ONLY:-0}" == "1" ]]; then fixture_options+=(--journey); fi
+if [[ "${UI_SMOKE_JOURNEY_ONLY:-0}" == "1" ]]; then
+  if [[ "${UI_SMOKE_LARGE_JOURNEY:-0}" == "1" ]]; then
+    fixture_options+=(--large-journey)
+  else
+    fixture_options+=(--journey)
+  fi
+fi
 "$PYTHON" scripts/ui-fixture.py "$SMOKE_TMP/data" "${fixture_options[@]}"
 FACE_MANAGER_DATA_DIR="$SMOKE_TMP/data" "$PYTHON" -m uvicorn backend.app:app --host 127.0.0.1 --port "$API_PORT" >"$SMOKE_TMP/api.log" 2>&1 &
 API_PID=$!

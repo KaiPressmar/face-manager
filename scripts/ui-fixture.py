@@ -10,7 +10,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 
-def seed_journeys(conn, root: Path, now: str) -> int:
+def seed_journeys(conn, root: Path, now: str, *, large: bool = False) -> int:
     paris = ("Paris", 48.8566, 2.3522)
     lyon = ("Lyon", 45.7640, 4.8357)
     marseille = ("Marseille", 43.2965, 5.3698)
@@ -35,6 +35,11 @@ def seed_journeys(conn, root: Path, now: str) -> int:
                         ("Hofburg", 48.2070, 16.3659), ("Heldenplatz", 48.2057, 16.3623),
                         ("Museumsquartier", 48.2037, 16.3593), berlin)),
     )
+    if large:
+        start = datetime(2019, 1, 3)
+        routes = [stops for _, stops in trips[:5]]
+        trips += tuple(((start + timedelta(days=index * 15)).date().isoformat(), routes[index % len(routes)])
+                       for index in range(72))
     count = 0
     for trip, (day, stops) in enumerate(trips, 1):
         start = datetime.fromisoformat(day).replace(tzinfo=timezone.utc)
@@ -46,7 +51,7 @@ def seed_journeys(conn, root: Path, now: str) -> int:
                 coordinates = (None, None) if missing_location else (latitude + picture * .0002, longitude)
                 time_source = "exif_original_offset" if missing_location else "gps_utc"
                 path = root / f"Reise-{trip:02d}-{stop:02d}-{picture + 1}-{city}.jpg"
-                with Image.new("RGB", (320, 240), (42 + 21 * trip, 75 + 13 * stop, 115 + 18 * picture)) as image:
+                with Image.new("RGB", (320, 240), (42 + 21 * ((trip - 1) % 9 + 1), 75 + 13 * stop, 115 + 18 * picture)) as image:
                     ImageDraw.Draw(image).text((18, 34), f"{city} · {captured.date()}", fill="#ffffff")
                     image.save(path, "JPEG")
                 cursor = conn.execute(
@@ -67,8 +72,8 @@ def seed_journeys(conn, root: Path, now: str) -> int:
 
 
 def main() -> None:
-    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] != "--journey"):
-        raise SystemExit("Usage: ui-fixture.py TEMP_DATA_DIRECTORY [--journey]")
+    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] not in {"--journey", "--large-journey"}):
+        raise SystemExit("Usage: ui-fixture.py TEMP_DATA_DIRECTORY [--journey|--large-journey]")
     root = Path(sys.argv[1]).resolve()
     root.mkdir(parents=True, exist_ok=True)
     os.environ["FACE_MANAGER_DATA_DIR"] = str(root)
@@ -126,7 +131,7 @@ def main() -> None:
         [("last_seen_changelog_version", (Path(__file__).resolve().parent.parent / "VERSION").read_text().strip()),
          ("automatic_update_checks", "0")],
     )
-    journey_count = seed_journeys(conn, root, now) if "--journey" in sys.argv[2:] else 0
+    journey_count = seed_journeys(conn, root, now, large="--large-journey" in sys.argv[2:]) if len(sys.argv) == 3 else 0
     conn.commit()
     conn.close()
     print(f"Seeded {85 + journey_count} photos ({journey_count} journey photos), 2 people, 3 clusters, 12 faces in {root}")

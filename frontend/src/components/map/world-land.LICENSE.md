@@ -56,6 +56,9 @@ EOxCloudless by EOX IT Services GmbH provides the Sentinel-2 cloudless 2016
 backdrop with modified Copernicus Sentinel data 2016 and 2017, licensed under
 CC BY 4.0. The source resolution is approximately 10 meters per pixel. [EOX product and permitted integrations](https://cloudless.eox.at/documentation/faq) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
-The app requests tiles only for the visible area after the user enables online
-detail and zooms in. The selected photo IDs and timestamps are omitted from
-requests. Photobook exports use the bundled offline map sources.
+Online detail requests use the visible area in the interactive map or the
+selected crop in the photobook editor, after the corresponding option is
+enabled. Requests contain tile coordinates and omit photo IDs and timestamps.
+Photobook exports use the bundled offline map as a base. The separately
+enabled OpenFreeMap and EOxCloudless layers carry source attribution in the
+exported image.
