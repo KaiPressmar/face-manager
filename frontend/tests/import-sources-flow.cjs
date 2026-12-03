@@ -217,5 +217,5 @@ async function checkWaitingImport(page) {
   job.last_error = 'Die Fotovorbereitung wurde unterbrochen. Setze den Import fort, um die restlichen Bilder hinzuzufügen.';
   await publish();
   await activity.getByText(job.last_error, { exact: true }).waitFor();
-  await activity.getByRole('button', { name: 'Fortsetzen', exact: true }).waitFor();
+  await activity.getByRole('button', { name: 'Bilder aus „Fotos“ hinzufügen fortsetzen', exact: true }).waitFor();
 }
