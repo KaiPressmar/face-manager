@@ -202,7 +202,7 @@ Wenn du einen gemeinsamen Ordner eingerichtet hast, kannst du hier abweichende Z
 <details>
 <summary>Änderungsverlauf und Gesichter manuell markieren</summary>
 
-Im **Änderungsverlauf** siehst du kürzlich ausgeführte Aktionen. Unterstützte Änderungen an der lokalen Bibliothek kannst du mit **Rückgängig** zurücknehmen und mit **Wiederholen** erneut ausführen.
+Im **Änderungsverlauf** siehst du kürzlich ausgeführte Aktionen. In sehr schmalen Prüfansichten öffnest du ihn über **Verlauf**. Unterstützte Änderungen an der lokalen Bibliothek kannst du mit **Rückgängig** zurücknehmen und mit **Wiederholen** erneut ausführen.
 
 ![Dialog mit den zuletzt ausgeführten Änderungen](docs/screenshots/people-history.webp)
 

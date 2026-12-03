@@ -68,13 +68,16 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
 
     await page.goto(`${webBase}${review}/ohne-namen`);
     await list.waitFor();
+    await page.getByRole('button', { name: 'Änderungsverlauf', exact: true }).waitFor();
     const firstGroupButton = list.getByRole('button', { name: /^Testgruppe 1 / });
     const firstGroupElement = await firstGroupButton.elementHandle();
     await page.waitForFunction((button) => {
       const { x, y, width, height } = button.getBoundingClientRect();
       return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
     }, firstGroupElement);
-    await page.getByRole('button', { name: 'Änderungsverlauf', exact: true }).waitFor();
+    const firstGroupBounds = await firstGroupButton.boundingBox();
+    assert.ok(firstGroupBounds && firstGroupBounds.y + firstGroupBounds.height <= page.viewportSize().height,
+      'The first group should fit in the compact viewport without scrolling');
     const enlargedText = await page.addStyleTag({ content: 'html { font-size: 200% }' });
     await ensureReflow();
     await enlargedText.evaluate((element) => element.remove());
