@@ -16,6 +16,7 @@ import { ThemeMode } from "../../utils/theme";
 import type { SettingsSection } from "../../utils/navigation";
 import PreviewCacheSettings from "./PreviewCacheSettings";
 import SharedLibrarySettings from "./SharedLibrarySettings";
+import SemanticSearchSettings from "./SemanticSearchSettings";
 import VisualSearchSettings from "./VisualSearchSettings";
 import type { SharedLibraryController } from "../../hooks/useSharedLibrary";
 import { useModalFocus } from "../../hooks/useModalFocus";
@@ -1379,7 +1380,10 @@ const SettingsPage: React.FC<{
                 disabled={isImporting || cachePolicySaving} onSavingChange={setCachePolicySaving} />}
             </div>
 
-            {active && <VisualSearchSettings key={settings?.library_id} />}
+            {active && <>
+              <VisualSearchSettings key={settings?.library_id} />
+              <SemanticSearchSettings key={settings?.library_id} />
+            </>}
 
             <ArchiveRepair active={active} />
 

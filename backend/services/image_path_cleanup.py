@@ -6,6 +6,7 @@ import logging
 import os
 import sqlite3
 import threading
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from secrets import token_urlsafe
@@ -15,6 +16,7 @@ from ..db.schema import get_conn
 from .cache import app_cache
 from .face_thumbnails import delete_face_thumbnail
 from .filesystem_paths import filesystem_path, is_confirmed_missing
+from .source_availability import load_photo_source_expectation, probe_photo_source
 from .storage import invalidate_image_query_cache
 
 logger = logging.getLogger("face_manager.image_path_cleanup")
@@ -70,6 +72,7 @@ class ImagePathCleanup:
         on_change: Callable[[dict], None] | None = None,
         *,
         before_scan: Callable[[], None] | None = None,
+        work_slot: Callable[[], AbstractContextManager[bool]] = lambda: nullcontext(True),
         batch_size: int = 50,
         check_delay_seconds: float = 0.01,
         retry_seconds: float = 15.0,
@@ -77,6 +80,7 @@ class ImagePathCleanup:
         self._is_idle = is_idle
         self._on_change = on_change
         self._before_scan = before_scan
+        self._work_slot = work_slot
         self._batch_size = max(1, int(batch_size))
         self._check_delay_seconds = max(0.0, check_delay_seconds)
         self._retry_seconds = max(0.1, retry_seconds)
@@ -176,8 +180,7 @@ class ImagePathCleanup:
         with self._lock:
             return dict(self._state)
 
-    def stop(self, timeout: float = 5.0) -> bool:
-        """Request a stop and report whether the current worker has exited."""
+    def request_stop(self) -> None:
         with self._lock:
             self._resume_pending = False
             self._stop_event.set()
@@ -187,6 +190,10 @@ class ImagePathCleanup:
             if self._timer is not None:
                 self._timer.cancel()
                 self._timer = None
+    def stop(self, timeout: float = 5.0) -> bool:
+        """Request a stop and report whether the current worker has exited."""
+        self.request_stop()
+        with self._lock:
             worker = self._worker
         if worker is not None and worker is not threading.current_thread():
             worker.join(timeout=timeout)
@@ -293,41 +300,45 @@ class ImagePathCleanup:
         while not self._stop_event.is_set():
             if not self._wait_until_idle():
                 return None
-            conn = get_conn()
-            try:
-                rows = conn.execute(
-                    """
-                    SELECT id, path
-                    FROM image_location
-                    WHERE id > ?
-                    ORDER BY id
-                    LIMIT ?
-                    """,
-                    (last_id, self._batch_size),
-                ).fetchall()
-            finally:
-                conn.close()
-            if not rows:
-                break
-            last_id = int(rows[-1]["id"])
-            missing_paths = []
-            for row in rows:
-                if self._stop_event.is_set() or not self._wait_until_idle():
-                    return None
-                unavailable = not os.path.isfile(filesystem_path(row["path"]))
-                if generation is not None and unavailable:
-                    missing_paths.append(row["path"])
-                with self._lock:
-                    self._state["scanned_paths"] += 1
-                    self._state["unavailable_paths"] += int(unavailable)
-                if self._check_delay_seconds:
-                    self._stop_event.wait(self._check_delay_seconds)
-            if missing_paths:
+            with self._work_slot() as admitted:
+                if not admitted:
+                    self._stop_event.wait(0.25)
+                    continue
                 conn = get_conn()
                 try:
-                    observed.extend(self._observe_paths(conn, missing_paths, self._stop_event))
+                    rows = conn.execute(
+                        """
+                        SELECT id, path
+                        FROM image_location
+                        WHERE id > ?
+                        ORDER BY id
+                        LIMIT ?
+                        """,
+                        (last_id, self._batch_size),
+                    ).fetchall()
                 finally:
                     conn.close()
+                if not rows:
+                    break
+                last_id = int(rows[-1]["id"])
+                missing_paths = []
+                for row in rows:
+                    if self._stop_event.is_set():
+                        return None
+                    unavailable = not os.path.isfile(filesystem_path(row["path"]))
+                    if generation is not None and unavailable:
+                        missing_paths.append(row["path"])
+                    with self._lock:
+                        self._state["scanned_paths"] += 1
+                        self._state["unavailable_paths"] += int(unavailable)
+                    if self._check_delay_seconds:
+                        self._stop_event.wait(self._check_delay_seconds)
+                if missing_paths:
+                    conn = get_conn()
+                    try:
+                        observed.extend(self._observe_paths(conn, missing_paths, self._stop_event))
+                    finally:
+                        conn.close()
             self._notify(self.snapshot())
         if generation is None or self._stop_event.is_set():
             return None
@@ -355,6 +366,7 @@ class ImagePathCleanup:
         conn: sqlite3.Connection, paths: list[str], stop_event: threading.Event | None,
     ) -> list[sqlite3.Row]:
         observed = []
+        folder_online: dict[str, bool] = {}
         for path in paths:
             if stop_event is not None and stop_event.is_set():
                 break
@@ -363,7 +375,13 @@ class ImagePathCleanup:
                     AND id NOT IN (SELECT location_id FROM image_rename_intent)""",
                 (path,),
             ).fetchone()
-            if row is not None and is_confirmed_missing(path, row["file_device"]):
+            if row is None or not is_confirmed_missing(path, row["file_device"]):
+                continue
+            folder = os.path.dirname(path) or "."
+            if folder not in folder_online:
+                expectation = load_photo_source_expectation(conn, folder)
+                folder_online[folder] = probe_photo_source(folder, expected=expectation, stop=stop_event).available
+            if folder_online[folder]:
                 observed.append(row)
         return observed
 

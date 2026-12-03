@@ -15,6 +15,7 @@ export type EventTopic =
   | "autocluster"
   | "thumbnail-warmup"
   | "background-activities"
+  | "photo-sources"
   | "image-path-cleanup"
   | "update-download"
   | "person-suggestions"
@@ -40,6 +41,7 @@ const ALL_TOPICS: EventTopic[] = [
   "autocluster",
   "thumbnail-warmup",
   "background-activities",
+  "photo-sources",
   "image-path-cleanup",
   "update-download",
   "person-suggestions",

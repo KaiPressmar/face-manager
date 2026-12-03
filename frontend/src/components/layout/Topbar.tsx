@@ -30,6 +30,7 @@ const Topbar: React.FC<{
   const [showImport, setShowImport] = useState(false);
   const [importNotice, setImportNotice] = useState(0);
   const [activitiesRequest, setActivitiesRequest] = useState(0);
+  const [activitiesOpen, setActivitiesOpen] = useState(false);
   const importButton = useRef<HTMLButtonElement | null>(null);
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
 
@@ -122,9 +123,9 @@ const Topbar: React.FC<{
             </span>
           </button>
           <BackgroundTasksStatus sharedLibrary={sharedLibrary} sharedLibraryReadError={sharedLibraryReadError}
-            openRequest={activitiesRequest}
+            openRequest={activitiesRequest} onOpenChange={setActivitiesOpen}
             diagnostics={<RuntimeStatus runtime={runtime} unavailable={runtimeUnavailable} route={route} />} />
-          {importNotice > 0 && (
+          {importNotice > 0 && !activitiesOpen && (
             <div className="topbar-import-notice">
               <span role="status">{importNotice === 1 ? "1 Ordner eingereiht" : `${importNotice} Ordner eingereiht`}</span>
               <button type="button" className="secondary-button" onClick={() => {

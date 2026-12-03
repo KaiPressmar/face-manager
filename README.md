@@ -61,6 +61,8 @@ Beim Entfernen zeigt dir Face Manager den Umfang der Änderung. **Aus Album entf
 
 Mit **Mit Bild suchen** kannst du zum Beispiel einen Ausschnitt aus einem Chat auswählen und ihn mit ähnlichen Fotos aus deiner Bibliothek vergleichen. In der Galerie startest du mit **Ähnliche Fotos** direkt vom geöffneten Bild aus. Die optionale Bildanalyse speichert ihre Ergebnisse auf deinem Gerät und arbeitet im Hintergrund. Du kannst bereits erfasste Fotos durchsuchen und den Index unter **Daten und Wartung** verwalten.
 
+Mit **Fotos nach Inhalt suchen** findest du Fotos anhand von Begriffen. Wähle beim ersten Einrichten das geprüfte SigLIP‑2-Modellpaket als ZIP-Datei und aktiviere die Inhaltssuche. Face Manager wertet deine Fotos lokal aus. Während der Vorbereitung siehst du, wie viele Fotos im Suchbereich bereits erfasst sind. **Aktivitäten → Fotoindizes** zeigt den Fortschritt beider Suchen und bietet eine vorübergehende Beschleunigung an.
+
 ![Fotobibliothek mit der Suche nach Porträt und den passenden Fotos](docs/screenshots/photo-library.webp)
 
 ![Schmale Fotobibliothek mit Fotosuche und geschlossenem Filtermenü](docs/screenshots/photo-library-compact.webp)
@@ -69,11 +71,17 @@ Mit **Mit Bild suchen** kannst du zum Beispiel einen Ausschnitt aus einem Chat a
 
 [Bildvergleich im schmalen Fenster](docs/screenshots/visual-photo-search-compact.webp)
 
+![Inhaltssuche nach Felsbögen in der Wüste mit passenden Nationalparkfotos](docs/screenshots/semantic-photo-search.webp)
+
+[Inhaltssuche im schmalen Fenster](docs/screenshots/semantic-photo-search-compact.webp)
+
 ![Importdialog mit ausgewählten Bilderordnern](docs/screenshots/import-sources.webp)
 
 ![Blick durch North Window auf Turret Arch in der Vollbildgalerie mit geöffneten Bilddetails und der Aktion Ähnliche Fotos](docs/screenshots/photo-gallery.webp)
 
 Unter **Bilder → Ordner verwalten** findest du deine Bilderordner auch nach dem Löschen der Importhistorie. Mit **Jetzt prüfen** suchst du nach neuen Fotos und Unterordnern. Anschließend kannst du **Neue Fotos importieren** wählen oder den automatischen Import für diesen Ordner aktivieren. Für Ordner, die aus einer älteren Importhistorie übernommen wurden, kannst du **Automatisch prüfen** einschalten.
+
+Wenn eine zweite oder externe Festplatte beim Start fehlt, erscheint der Speicherort unter **Aktivitäten**. Binde den Datenträger über den Dateimanager wieder ein. Face Manager prüft die Verbindung automatisch, und mit **Jetzt erneut prüfen** kannst du die Prüfung sofort anstoßen. Falls du den Ordner verschoben hast, verwende **Speicherort ändern** unter **Bilder → Ordner verwalten**.
 
 Mit **Speicherort ändern** prüfst du einen verschobenen Ordner am neuen Pfad. Die Vorschau zeigt verifizierte, unklare und fehlende Fotos. Bestätige den passenden Ordner mit **Neuen Speicherort übernehmen**. Bei mehreren passenden Dateien hilft **Unklare Speicherorte prüfen**. Die gewöhnliche Ordnerprüfung ist wieder verfügbar, sobald du die Vorschau übernommen oder verworfen hast.
 
@@ -311,15 +319,21 @@ Unter **Hilfe** ist ein Thema zur aktuellen Ansicht vorausgewählt. Wähle **Tip
 
 In der Hilfe zu Reisealben öffnet **Verlauf öffnen und weiter** die richtige Kartenansicht. Mit **Reise auswählen** kannst du einen Vorschlag aus deinen Fotos wählen. Danach zeigt dir die Hilfe direkt **Reisealbum erstellen**.
 
-**Aktivitäten** zeigt laufende und abgeschlossene Aufgaben wie Import, Standortprüfung und Updates. **Fotos ansehen** öffnet die bereits verfügbaren Bilder des jeweiligen Imports. Sobald die Gesichter prüfbereit sind, führt **Neue Gesichter prüfen** direkt zu ihnen. Übersprungene Bildformate wie HEIC und WebP stehen direkt im Importergebnis. Nicht erreichbare oder beschädigte Dateien findest du unter **Betroffene Pfade ansehen**. Sind alle betroffenen Einträge sichtbar, kannst du sie gezielt erneut prüfen. Beim Löschen aus der Historie zeigt dir die Bestätigung, ob ein Eintrag oder die gesamte Historie betroffen ist.
+**Aktivitäten** zeigt laufende und abgeschlossene Aufgaben wie Import, Standortprüfung und Updates. **Fotos ansehen** öffnet die bereits verfügbaren Bilder des jeweiligen Imports. Sobald die Gesichter prüfbereit sind, führt **Neue Gesichter prüfen** direkt zu ihnen. Übersprungene Bildformate wie HEIC und WebP stehen direkt im Importergebnis. Nicht erreichbare oder beschädigte Dateien findest du unter **Betroffene Pfade ansehen**. Sind alle betroffenen Einträge sichtbar, kannst du sie gezielt erneut prüfen. Beim Löschen aus der Historie zeigt dir die Bestätigung, ob ein Eintrag oder die gesamte Historie betroffen ist. Pausierte Importe geben ihren Platz für andere Importe frei, sobald das aktuelle Foto sicher abgeschlossen ist. Bereits hinzugefügte Fotos und offene Prüfungen bleiben beim Fortsetzen erhalten.
 
-Unter **Aktivitäten → Hardware** siehst du, ob die Gesichtserkennung den Prozessor (**CPU**) oder die Grafikkarte (**GPU**) nutzt. Einen Wechsel zum Prozessor zeigt die App als **CPU-Ersatzbetrieb** an. Nach der ersten Analyse findest du dort auf dem Computer **Hardware prüfen**.
+Unter **Aktivitäten → Hardware** siehst du, ob die Gesichtserkennung den Prozessor (**CPU**) oder die Grafikkarte (**GPU**) nutzt. Einen Wechsel zum Prozessor zeigt die App als **CPU-Ersatzbetrieb** an. Vor der ersten Prüfung zeigt Face Manager an, wann sie automatisch beginnt und wie du sie selbst startest.
 
 ![Die Hilfe markiert nach der Reiseauswahl die Schaltfläche „Reisealbum erstellen“](docs/screenshots/help.webp)
 
 ![Die Hilfe pausiert im schmalen Fenster, während du einen Reisevorschlag auswählst](docs/screenshots/help-compact.webp)
 
 ![Abgeschlossener Import in den Aktivitäten mit Fotozugriff und Hinweis auf ein übersprungenes Bildformat](docs/screenshots/activities.webp)
+
+![Aktivitäten mit dem Fortschritt beider Fotosuchen und laufender Beschleunigung](docs/screenshots/photo-index-activities.webp)
+
+![Aktivitäten mit Warnung zu einem getrennten Datenträger und einem wartenden Import](docs/screenshots/photo-source-unavailable.webp)
+
+![Dieselbe Speicherwarnung im kompakten Aktivitätenmenü mit der Schaltfläche für die erneute Prüfung](docs/screenshots/photo-source-unavailable-compact.webp)
 
 ![Hardwarestatus der Gesichtserkennung unter Aktivitäten](docs/screenshots/hardware.webp)
 
@@ -354,7 +368,7 @@ Unter **Daten und Wartung → Sicherung** erstellst du eine Sicherung und siehst
 
 ## Daten und Datenschutz
 
-Die Fotoanalyse läuft auf deinem Gerät. Namen, Zuordnungen und Merkmale erkannter Gesichter speichert Face Manager in einer lokalen Bibliothek. Die Bibliothek verweist auf deine Fotoordner. Wenn du einen Ordner verschiebst, verbinde ihn über **Bilder → Ordner verwalten → Speicherort ändern** mit seinem neuen Pfad.
+Die Fotoanalyse läuft auf deinem Gerät. Namen, Zuordnungen und Merkmale erkannter Gesichter speichert Face Manager in einer lokalen Bibliothek. Die Bibliothek verweist auf deine Fotoordner. Face Manager ergänzt fehlende Fotodaten aus überprüfbaren Originalen und füllt aktivierte Fotosuchen und den Vorschau-Speicher im Hintergrund wieder auf. Wenn du einen Ordner verschiebst, verbinde ihn über **Bilder → Ordner verwalten → Speicherort ändern** mit seinem neuen Pfad.
 
 Unter **Einstellungen → Daten und Wartung** kannst du die Bibliothek sichern oder eine frühere Sicherung wiederherstellen. Die Vorschau zeigt, wie viele Fotos, Personen und Alben in der gewählten Datei stehen. Die Darstellung wird aus der Sicherung übernommen. Die Größe des Vorschau-Speichers bleibt eine Einstellung deines Geräts. Nach der Bestätigung kannst du den vorherigen Stand speichern. Offene Importe aus der Sicherung lassen sich unter **Aktivitäten** fortsetzen. Sichere deine Originalfotos separat.
 

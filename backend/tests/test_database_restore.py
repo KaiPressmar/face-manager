@@ -180,6 +180,8 @@ class DatabaseRestoreTest(unittest.TestCase):
 
     def _isolate_restore(self, patches, current):
         patches.enter_context(patch.object(app, "DB_PATH", str(current)))
+        patches.enter_context(patch.object(library, "recovery_required", False))
+        patches.enter_context(patch.object(app.shared_library_preview, "_restoring", False))
         patches.enter_context(patch.object(app, "get_conn", side_effect=lambda: sqlite3.connect(current)))
         patches.enter_context(patch.object(app, "quarantine_restored_rename_intents", return_value=0))
         patches.enter_context(patch.object(app, "list_interrupted_image_renames", return_value={
@@ -283,7 +285,7 @@ class DatabaseRestoreTest(unittest.TestCase):
             original_replace = app.os.replace
 
             def fail_rollback(source, destination):
-                if ".rollback-" in Path(source).name:
+                if ".recovery-copy-" in Path(source).name:
                     raise PermissionError("file is in use")
                 return original_replace(source, destination)
 
@@ -295,7 +297,35 @@ class DatabaseRestoreTest(unittest.TestCase):
             backup, = current.parent.glob("*.pre-import-backup-*.sqlite")
             self.assertEqual(marker_at(backup), "old")
             self.assertIn(str(backup), raised.exception.detail)
+            self.assertTrue(app.has_pending_restore(current))
+            self.assertTrue(library.recovery_required)
+            with self.assertRaises(HTTPException) as unavailable:
+                app.api_library_identity(Response())
+            self.assertEqual(unavailable.exception.status_code, 503)
             app.geo_backfill.start.assert_not_called()
+
+    def test_retry_after_failed_rollback_reopens_the_library(self):
+        with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:
+            current = Path(folder) / "database.sqlite"
+            incoming = Path(folder) / "incoming.sqlite"
+            make_database(current, "old")
+            make_database(incoming, "new")
+            self._isolate_restore(patches, current)
+            patches.enter_context(patch.object(
+                app, "init_db", side_effect=[RuntimeError("new failed"), RuntimeError("old failed"), None, None],
+            ))
+            with self.assertRaises(HTTPException):
+                app.api_import_database(incoming.read_bytes())
+
+            self.assertTrue(library.recovery_required)
+            self.assertTrue(app.has_pending_restore(current))
+            self.assertEqual(app.api_import_database(incoming.read_bytes()), {"status": "imported"})
+            self.assertFalse(library.recovery_required)
+            self.assertFalse(app.has_pending_restore(current))
+            self.assertEqual(marker_at(current), "new")
+            self.assertEqual(marker_at(app._latest_restore_backup()), "old")
+            self.assertFalse(app.person_suggestion_worker.running)
+            self.assertFalse(app.assignment_review_worker.running)
 
     def test_active_path_check_prevents_replacing_database(self):
         with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:

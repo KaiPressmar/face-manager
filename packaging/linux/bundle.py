@@ -25,6 +25,7 @@ EXPECTED_DISTRIBUTIONS = {
     "onnxruntime-gpu": "1.26.0",
     "onnxruntime-ep-openvino": "1.8.1",
     "insightface": "0.7.3",
+    "tokenizers": "0.22.2",
     "nvidia-cuda-runtime-cu12": "12.9.79",
     "nvidia-cuda-nvrtc-cu12": "12.9.86",
     "nvidia-nvjitlink-cu12": "12.9.86",

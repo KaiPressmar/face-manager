@@ -224,3 +224,28 @@
   outline-offset: 2px;
   box-shadow: 0 0 0 2px var(--theme-panel);
 }
+
+.semantic-search-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 12px;
+}
+
+.semantic-search-form label {
+  display: grid;
+  gap: 5px;
+  min-inline-size: 0;
+}
+
+.semantic-search-form :is(input, select) {
+  max-inline-size: 100%;
+  min-block-size: 40px;
+  padding-inline: 8px;
+  color: var(--theme-text);
+  background: var(--theme-canvas);
+  border: 1px solid var(--theme-control-border);
+  border-radius: var(--radius-md);
+}
+
+.semantic-search-form p { flex-basis: 100%; }

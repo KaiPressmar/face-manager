@@ -2,6 +2,7 @@
 /* Run through scripts/check-ui.sh so the API and Vite use an isolated fixture. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const albumLibraryFlow = require('./album-library-flow.cjs');
 const archiveAssignmentFlow = require('./archive-assignment-flow.cjs');
@@ -20,6 +21,7 @@ const { streetTileFixture } = require('./street-tile-fixture.cjs');
 const personDirectoryFlow = require('./person-directory-flow.cjs');
 const photoSearchFlow = require('./photo-search-flow.cjs');
 const visualSearchFlow = require('./visual-search-flow.cjs');
+const semanticSearchFlow = require('./semantic-search-flow.cjs');
 const faceliftWorkspacesFlow = require('./facelift-workspaces-flow.cjs');
 let chromium;
 try {
@@ -177,6 +179,61 @@ async function firstAssignmentFlow(browser, errors) {
     console.log('PASS first assignment: local route, refresh, back and already-mounted review page');
   } finally {
     await page.close();
+  }
+}
+
+async function returningPhotoSourceFlow(browser, errors) {
+  const page = await newPage(browser, 1040, 770, errors, { colorScheme: 'dark' });
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'face-manager-photo-source-'));
+  const root = path.join(temporary, 'Reisefotos');
+  const detached = path.join(temporary, 'detached');
+  fs.mkdirSync(root);
+  let source;
+  let libraryId;
+  let job;
+  const post = (url, body) => page.request.post(`${apiBase}${url}`, { data: body });
+
+  try {
+    libraryId = (await (await page.request.get(`${apiBase}/library-identity`)).json()).library_id;
+    const registered = await post('/import-sources', { folder_path: root, library_id: libraryId });
+    assert.equal(registered.status(), 201);
+    source = await registered.json();
+    fs.renameSync(root, detached);
+    const queued = await post('/imports', { folder_path: root });
+    assert.equal(queued.status(), 202);
+    job = await queued.json();
+    assert.equal((await post('/photo-sources/recheck')).status(), 202);
+    await page.goto(`${webBase}/#/bilder`);
+    await page.getByRole('button', { name: /Aktivitäten \(Speicher nicht erreichbar\)/ }).click();
+    const warning = page.getByRole('region', { name: 'Foto-Speicherorte nicht erreichbar' });
+    await warning.getByText(root, { exact: true }).waitFor();
+    await page.getByText('Der Import wird fortgesetzt, sobald der Ordner wieder erreichbar ist.', { exact: true }).waitFor();
+    if (screenshotDir) {
+      await page.getByRole('region', { name: 'Aktivitäten', exact: true })
+        .screenshot({ path: path.join(screenshotDir, 'photo-source-unavailable.png') });
+    }
+
+    await page.setViewportSize({ width: 390, height: 730 });
+    await warning.getByRole('button', { name: 'Jetzt erneut prüfen' }).waitFor();
+    assert.ok(await warning.evaluate((element) => element.getBoundingClientRect().right <= innerWidth));
+    if (screenshotDir) {
+      await page.getByRole('region', { name: 'Aktivitäten', exact: true })
+        .screenshot({ path: path.join(screenshotDir, 'photo-source-unavailable-compact.png') });
+    }
+
+    fs.renameSync(detached, root);
+    await warning.getByRole('button', { name: 'Jetzt erneut prüfen' }).click();
+    await warning.waitFor({ state: 'hidden' });
+    await page.waitForFunction(async (id) => {
+      const imports = await (await fetch('/api/imports')).json();
+      return imports.jobs.some((entry) => entry.id === id && entry.status === 'completed');
+    }, job.id);
+    console.log('PASS photo source recovery: offline notice, compact recheck, and same import resumes');
+  } finally {
+    if (job?.id) await page.request.delete(`${apiBase}/imports/${job.id}`).catch(() => {});
+    if (source?.id) await page.request.delete(`${apiBase}/import-sources/${source.id}?library_id=${libraryId}`).catch(() => {});
+    await page.close();
+    fs.rmSync(temporary, { recursive: true, force: true });
   }
 }
 
@@ -2077,11 +2134,11 @@ async function suggestionRefreshFlow(browser, errors) {
     preview_face_ids: [601], reference_face_ids: [],
   }));
   let pending = false;
-  let accepted;
+  const accepted = new Set();
   try {
     await page.route('**/api/person-suggestions', (route) => route.fulfill({
       headers: { 'X-Person-Suggestions-Pending': pending ? '1' : '0', 'X-Assignment-Library-Id': 'fixture' },
-      json: pending ? [] : proposals.filter((item) => item.cluster_id !== accepted),
+      json: pending ? [] : proposals.filter((item) => !accepted.has(item.cluster_id)),
     }));
     await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
     await page.route(/\/api\/faces\/601\/crop\?/, (route) => route.fulfill({
@@ -2089,7 +2146,7 @@ async function suggestionRefreshFlow(browser, errors) {
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>',
     }));
     await page.route('**/api/person-suggestions/accept', (route) => {
-      accepted = route.request().postDataJSON().assignments[0].cluster_id;
+      accepted.add(route.request().postDataJSON().assignments[0].cluster_id);
       pending = true;
       return route.fulfill({ json: { accepted_count: 1 } });
     });
@@ -2110,20 +2167,20 @@ async function suggestionRefreshFlow(browser, errors) {
       && response.headers()['x-person-suggestions-pending'] === '1');
     await action.click();
     await (await pendingResponse).finished();
-    await page.getByText('Vorschläge werden aktualisiert …', { exact: true }).waitFor();
+    await page.getByText('Vorschläge werden aktualisiert. Vorhandene Vorschläge kannst du weiter prüfen.', { exact: true }).waitFor();
     await survivor.waitFor();
     assert.equal(await counter.textContent(), '14');
     assert.equal(await page.getByRole('heading', { name: 'Keine Vorschläge offen' }).count(), 0);
     await page.waitForFunction(() => document.querySelector('[data-workspace-page="review"] .page-content').scrollTop > 100);
     await survivor.click();
-    await action.waitFor();
-    assert.ok(await action.isDisabled(), 'A recalculation did not block the next focused suggestion');
+    await action.and(detail.locator("button:enabled")).waitFor();
+    await action.click();
+    await survivor.waitFor({ state: "hidden" });
+    assert.deepEqual([...accepted], [14, 15]);
 
     pending = false;
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await action.and(detail.locator('button:enabled')).waitFor();
-    await detail.getByRole('button', { name: 'Zu den Vorschlägen' }).click();
-    assert.equal(await counter.textContent(), '14');
+    assert.equal(await counter.textContent(), "13");
     assert.equal(await row.count(), 0);
     await page.waitForFunction(() => document.querySelector('[data-workspace-page="review"] .page-content').scrollTop > 100);
     console.log('PASS suggestion refresh: completed card removed, pending list retained, count and scroll stable');
@@ -2148,8 +2205,10 @@ async function suggestionRefreshFlow(browser, errors) {
       previewFlow,
       photoSearch: (browser, errors) => photoSearchFlow(browser, errors, newPage, webBase),
       visualSearch: (browser, errors) => visualSearchFlow(browser, errors, newPage, webBase),
+      semanticSearch: (browser, errors) => semanticSearchFlow(browser, errors, newPage, webBase),
       firstAssignmentFlow,
       collectSourcesFlow,
+      returningPhotoSourceFlow,
       localRecoveryFlow,
       mapFlow,
       mapSelectionAndJourneyFlow,

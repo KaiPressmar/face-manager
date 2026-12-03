@@ -39,6 +39,7 @@ datas += collect_data_files("cv2")
 datas += copy_metadata("insightface")
 datas += copy_metadata("pywebview")
 datas += copy_metadata("onnxruntime-gpu")
+datas += copy_metadata("tokenizers")
 datas += copy_metadata(openvino_runtime["OPENVINO_DISTRIBUTION"])
 datas += openvino_data
 for distribution_name, _ in cuda_runtime["CUDA_COMPONENTS"].values():

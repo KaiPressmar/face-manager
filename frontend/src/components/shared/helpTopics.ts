@@ -69,7 +69,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Ordner im Blick behalten",
-        text: "Unter „Ordner verwalten“ kannst du nach neuen Fotos suchen, den automatischen Import einschalten und einen verschobenen Ordner wieder verbinden.",
+        text: "Unter „Ordner verwalten“ kannst du nach neuen Fotos suchen, den automatischen Import einschalten und einen verschobenen Ordner wieder verbinden. „Aktivitäten“ zeigt dir, wenn ein Datenträger fehlt, und bietet eine erneute Prüfung an.",
         anchors: ["folders"],
       },
       {

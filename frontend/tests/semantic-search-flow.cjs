@@ -1,0 +1,107 @@
+const assert = require('node:assert/strict');
+
+module.exports = async function semanticSearchFlow(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 320, 690, errors);
+  let installed = false;
+  let enabled = false;
+  let boosted = false;
+  let paused = false;
+  let albumId;
+  let query;
+  const zip = Buffer.from('mock pack for the upload contract');
+  const status = () => ({
+    enabled, paused, state: enabled ? paused ? 'paused' : 'indexing' : 'disabled',
+    indexed: enabled ? 2 : 0, total: 85, unavailable: 0, limit: 50000, encoder_version: 'fixture',
+    model_installed: installed, model_bytes: installed ? 396737929 : 0,
+  });
+
+  try {
+    const photos = await page.request.get(`${webBase}/api/images?all_photos=true&limit=2`);
+    const { items: [first, second] } = await photos.json();
+    assert.ok(second);
+    const album = await page.request.post(`${webBase}/api/albums`, {
+      data: { name: 'Inhaltssuche Testalbum', image_ids: [first.id, second.id] },
+    });
+    assert.ok(album.ok(), await album.text());
+    albumId = (await album.json()).id;
+    const items = [first, second].map(({ id, filename }) => ({ id, filename, score: 0.23 }));
+
+    await page.route('**/api/semantic-search/**', (route) => {
+      const request = route.request();
+      const endpoint = new URL(request.url()).pathname.split('/').at(-1);
+      if (endpoint === 'model') {
+        assert.equal(request.method(), 'POST');
+        assert.equal(request.headers()['content-type'], 'application/zip');
+        assert.deepEqual(request.postDataBuffer(), zip);
+        installed = true;
+      } else if (endpoint === 'query') {
+        query = request.postDataJSON();
+        return route.fulfill({ json: { items, status: status(), coverage: { indexed: 2, total: 2 } } });
+      } else if (request.method() === 'PATCH') {
+        const change = request.postDataJSON();
+        if ('enabled' in change) enabled = change.enabled;
+        if ('paused' in change) paused = change.paused;
+      }
+      return route.fulfill({ json: status() });
+    });
+    await page.route('**/api/photo-work/**', (route) => {
+      if (route.request().method() === 'POST') boosted = true;
+      if (route.request().method() === 'DELETE') boosted = false;
+      return route.fulfill({ json: { boosted, workers: boosted ? 4 : 1, expires_at: null } });
+    });
+    await page.route('**/api/runtime', (route) => route.fulfill({
+      json: { provider_state: 'idle', provider_reason: 'not_checked', provider_initialized: false },
+    }));
+    await page.goto(`${webBase}/#/bilder`);
+    await page.getByRole('button', { name: 'Alben', exact: true }).click();
+    await page.getByRole('button', { name: 'Album Inhaltssuche Testalbum anzeigen', exact: true }).click();
+    await page.getByRole('button', { name: /^Filter und Sortierung/ }).click();
+    await page.getByText('Zeitraum', { exact: true }).click();
+    await page.getByLabel('Aufgenommen ab').fill('2000-01-01');
+    await page.getByLabel('Aufgenommen bis').fill('2090-12-31');
+    await page.getByRole('button', { name: 'Zeitraum anwenden' }).click();
+    await page.getByRole('button', { name: 'Aufnahmezeitraum entfernen' }).waitFor();
+    const opener = page.getByRole('button', { name: 'Fotos nach Inhalt suchen', exact: true });
+    const dialog = page.getByRole('dialog', { name: 'Fotos nach Inhalt suchen', exact: true });
+    await opener.click();
+    await dialog.locator('input[type="file"]').setInputFiles({ name: 'Modell.zip', mimeType: 'application/zip', buffer: zip });
+    await dialog.getByRole('button', { name: 'Modellpaket installieren' }).click();
+    await dialog.getByRole('button', { name: 'Inhaltssuche aktivieren' }).click();
+    await dialog.getByRole('searchbox', { name: 'Fotoinhalt beschreiben' }).fill('Hund am Strand');
+    await dialog.getByRole('button', { name: 'Nach Inhalt suchen', exact: true }).click();
+    await dialog.getByRole('button', { name: first.filename, exact: true }).waitFor();
+    assert.deepEqual(query, { text: 'Hund am Strand', album_id: albumId, from_date: '2000-01-01', to_date: '2090-12-31' });
+    assert.equal(await dialog.getByText('Durchsucht wurden die bereits vorbereiteten Fotos.', { exact: false }).count(), 0);
+    assert.ok(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
+    await dialog.getByRole('button', { name: 'Treffer in Bilder öffnen', exact: true }).click();
+    await page.getByRole('button', { name: 'Treffer der Inhaltssuche entfernen' }).waitFor();
+
+    await page.route('**/api/imports', (route) => route.request().method() === 'POST'
+      ? route.fulfill({ json: { id: 'notice-fixture' } }) : route.continue());
+    await page.getByRole('button', { name: 'Bilder hinzufügen', exact: true }).click();
+    const picker = page.getByRole('dialog', { name: 'Bilderordner hinzufügen' });
+    await picker.getByLabel('Pfad zum Bilderordner').fill('/fotos/aktuell');
+    await picker.getByRole('button', { name: 'Zur Liste hinzufügen' }).click();
+    await picker.getByRole('button', { name: 'Bilder hinzufügen', exact: true }).click();
+    await page.getByText('1 Ordner eingereiht', { exact: true }).waitFor();
+    const activities = page.getByRole('button', { name: /^Aktivitäten(?: \(.+\))?$/ });
+    await activities.click();
+    await page.getByText('1 Ordner eingereiht', { exact: true }).waitFor({ state: 'hidden' });
+    const indexActivity = page.getByRole('region', { name: 'Fotoindizes', exact: true });
+    await indexActivity.getByRole('button', { name: 'Fotoindizes vorübergehend beschleunigen' }).click();
+    await indexActivity.getByRole('button', { name: 'Beschleunigung beenden' }).click();
+    await indexActivity.getByRole('button', { name: 'Fotoindizes vorübergehend beschleunigen' }).waitFor();
+    const hardware = page.getByRole('button', { name: 'Hardwarestatus: Noch nicht geprüft', exact: true });
+    await hardware.click();
+    const diagnostics = page.getByRole('region', { name: 'Hardwarestatus', exact: true });
+    await diagnostics.getByText('Du kannst die Prüfung auch hier starten.', { exact: false }).waitFor();
+    assert.ok(await diagnostics.getByRole('button', { name: 'Hardware prüfen', exact: true }).isEnabled());
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await page.getByText('1 Ordner eingereiht', { exact: true }).waitFor();
+    console.log('PASS content search: optional setup, exact album scope, compact photo results, shared boost');
+  } finally {
+    if (albumId) await page.request.delete(`${webBase}/api/albums/${albumId}`);
+    await page.close();
+  }
+};

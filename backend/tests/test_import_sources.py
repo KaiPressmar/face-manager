@@ -16,6 +16,7 @@ from backend.services.import_queue import ImportQueue
 from backend.services import import_sources
 from backend.services.import_sources import ImportSources
 from backend.services.photo_identity import file_identity
+from backend.services.source_availability import load_photo_source_expectation, probe_photo_source
 from backend.services.source_reconciliation import ObservedFile
 
 
@@ -70,6 +71,52 @@ class ImportSourcesTest(unittest.TestCase):
         self.assertIsNotNone(job)
         self.sources._scan(*job)
         return self.sources.list()[0]
+
+    def test_new_empty_root_can_complete_a_managed_scan(self):
+        self.sources.schedule(self.source_id)
+        result = self.run_next()
+        self.assertEqual((result["status"], result["scanned_files"]), ("completed", 0))
+        self.enqueue.assert_not_called()
+
+    def test_remount_requires_original_and_refreshes_location_without_reimport(self):
+        image_id = self.add_photo(self.root / "known.jpg")
+        mountpoint = str(self.root)
+        mounts = {mountpoint}
+        with patch("backend.services.source_availability._linux_mountpoints", side_effect=lambda: mounts):
+            self.sources.schedule(self.source_id)
+            self.assertEqual(self.run_next()["status"], "completed")
+            with closing(schema.get_conn()) as conn, conn:
+                # When a block device is reattached Linux can assign a new st_dev.
+                conn.execute("UPDATE import_source SET device = ? WHERE id = ?",
+                             (str(self.root.stat().st_dev + 1), self.source_id))
+                conn.execute("UPDATE image_location SET file_device = ? WHERE image_id = ?",
+                             (self.root.stat().st_dev + 1, image_id))
+                expected = load_photo_source_expectation(conn, str(self.root))
+            self.assertEqual(expected.mountpoint, mountpoint)
+            original = self.root.rename(self.directory / "detached")
+            self.root.mkdir()
+            mounts.clear()
+            offline = probe_photo_source(self.root, expected=expected)
+            self.assertFalse(offline.available)
+            self.assertEqual(offline.mountpoint, mountpoint)
+            self.sources.schedule(self.source_id, import_new=True)
+            self.assertEqual(self.run_next()["status"], "offline")
+            self.enqueue.assert_not_called()
+
+            mounts.add(mountpoint)
+            (self.root / "known.jpg").write_bytes(b"shadow data")
+            self.assertFalse(probe_photo_source(self.root, expected=expected).available)
+            (self.root / "known.jpg").write_bytes((original / "known.jpg").read_bytes())
+            self.assertTrue(probe_photo_source(self.root, expected=expected).available)
+            self.sources.retry_offline_sources(mountpoint)
+            self.assertEqual(self.run_next()["status"], "completed")
+            self.enqueue.assert_not_called()
+            with closing(schema.get_conn()) as conn:
+                self.assertEqual(tuple(conn.execute("SELECT id, path FROM image").fetchone()),
+                                 (image_id, str(self.root / "known.jpg")))
+                row = conn.execute("SELECT file_device, file_inode FROM image_location WHERE image_id = ?",
+                                   (image_id,)).fetchone()
+                self.assertEqual(tuple(row), file_identity((self.root / "known.jpg").stat())[:2])
 
     def test_discoveries_report_new_files_and_reuse_digests(self):
         self.add_photo(self.root / "known.jpg")

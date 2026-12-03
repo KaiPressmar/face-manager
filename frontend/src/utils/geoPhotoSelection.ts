@@ -4,7 +4,7 @@ export interface GeoPhotoSelection {
   to_date?: string;
   image_ids?: number[];
   /** Presentation marker for an exact selection from the visual search. */
-  visual_search?: true;
+  visual_search?: true | "semantic";
   album_id?: string;
   import_job_id?: string;
 }

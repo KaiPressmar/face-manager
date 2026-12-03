@@ -392,7 +392,8 @@ class GeoApiTest(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as folder:
             thumbnail = Path(folder) / "thumbnails/images/0000/7-00000000000000000001.jpg"
             thumbnail.parent.mkdir(parents=True)
-            thumbnail.write_bytes(b"preview")
+            with Image.new("RGB", (4, 4), "red") as preview:
+                preview.save(thumbnail)
             cached.return_value = thumbnail
             response = await app.get_image_thumbnail(7, Mock(headers={}))
             self.assertEqual(response.media_type, "image/jpeg")
@@ -416,7 +417,8 @@ class GeoApiTest(unittest.IsolatedAsyncioTestCase):
             root.mkdir(parents=True)
             evicted = root / "7-00000000000000000001.jpg"
             recreated = root / "7-00000000000000000002.jpg"
-            recreated.write_bytes(b"preview")
+            with Image.new("RGB", (4, 4), "red") as preview:
+                preview.save(recreated)
             with (
                 patch.object(app, "get_cached_image_thumbnail", side_effect=[evicted, None]),
                 patch.object(app, "_load_registered_preview", return_value=(Mock(), (1, 200, 150))) as load,
@@ -424,7 +426,7 @@ class GeoApiTest(unittest.IsolatedAsyncioTestCase):
                 patch.object(app, "_remember_image_geometry"),
             ):
                 response = await app.get_image_thumbnail(7, Mock(headers={}))
-            self.assertEqual(response.body, b"preview")
+            self.assertEqual(response.body, recreated.read_bytes())
             load.assert_called_once()
             render.assert_called_once()
 

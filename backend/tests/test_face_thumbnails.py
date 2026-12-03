@@ -277,7 +277,7 @@ class FaceThumbnailTest(unittest.TestCase):
     def test_warmup_queue_stops_rescanning_when_fully_warm(self):
         warm_calls = []
 
-        def fake_warm(*, after_face_id, max_created, scan_limit, stop_event=None):
+        def fake_warm(*, after_face_id, **_kwargs):
             warm_calls.append(after_face_id)
             return FaceThumbnailWarmupResult(
                 total_faces=5,
@@ -307,11 +307,45 @@ class FaceThumbnailTest(unittest.TestCase):
         self.assertEqual(len(warm_calls), 1)
         self.assertEqual(queue.snapshot()["task"]["status"], "stopped")
 
+    def test_completed_warmup_redetects_eviction_with_same_library_signature(self):
+        now = [1000.0]
+        first, repaired = Event(), Event()
+
+        def fake_warm(**_kwargs):
+            exists = not first.is_set()
+            (first if exists else repaired).set()
+            return FaceThumbnailWarmupResult(
+                total_faces=1, scanned_faces=1, highest_face_id=1, reached_end=True,
+                created_thumbnails=int(not exists), skipped_existing=int(exists),
+            )
+
+        with (
+            patch("backend.services.face_thumbnail_warmup.monotonic", side_effect=lambda: now[0]),
+            patch("backend.services.face_thumbnail_warmup.cache_warmup_has_room", return_value=True),
+            patch("backend.services.face_thumbnail_warmup.warm_missing_image_thumbnails", return_value=(0, True)),
+            patch("backend.services.face_thumbnail_warmup.get_face_library_signature", return_value=(1, 1)),
+            patch("backend.services.face_thumbnail_warmup.warm_missing_face_thumbnails", side_effect=fake_warm),
+        ):
+            queue = FaceThumbnailWarmupQueue(is_idle=lambda: True, idle_poll_seconds=0.25)
+            queue.start()
+            try:
+                self.assertTrue(first.wait(1))
+                deadline = time.monotonic() + 1
+                while not queue.snapshot()["task"]["cache_complete"] and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertTrue(queue.snapshot()["task"]["cache_complete"])
+                self.assertFalse(repaired.is_set())
+                now[0] += 901
+                queue.wake()
+                self.assertTrue(repaired.wait(1))
+            finally:
+                self.assertTrue(queue.stop())
+
     def test_warmup_queue_rescans_after_library_changes(self):
         warm_calls = []
         signatures = [(5, 5), (6, 6)]
 
-        def fake_warm(*, after_face_id, max_created, scan_limit, stop_event=None):
+        def fake_warm(*, after_face_id, **_kwargs):
             warm_calls.append(after_face_id)
             return FaceThumbnailWarmupResult(
                 total_faces=6,

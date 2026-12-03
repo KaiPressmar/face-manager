@@ -11,8 +11,17 @@ Requests, nicht in diese Versionshinweise.
 
 - Verschiebe Stopps auf deiner Fotobuchkarte über einen Ortsvorschlag oder Koordinaten und blende unerwünschte Stopps aus.
 - Gestalte Fotobuchkarten im Format 28 × 21 cm oder 21 × 28 cm und mit der Farbwelt „Tinte & Papier“.
+- „Aktivitäten“ meldet nicht erreichbare Foto-Speicherorte. Sobald der Datenträger wieder verfügbar ist, setzt Face Manager wartende Aufgaben fort.
+
+- Suche in „Bilder“ mit einem Modellpaket nach Motiven wie „Zug“ oder „Hund“. Die Inhaltssuche läuft lokal auf deinem Rechner.
+- Wenn du den Rechner gerade frei hast, kannst du in „Aktivitäten“ die Vorbereitung beider Fotosuchen vorübergehend beschleunigen.
 
 ### Verbessert
+
+- Ältere Bibliotheken ergänzen fehlende Fotodaten, Fotosuchindizes und Vorschauen automatisch im Hintergrund, sobald die Originale erreichbar und überprüfbar sind.
+
+- Andere Importe können weiterlaufen, während ein Import pausiert. Beim Fortsetzen bleiben bereits hinzugefügte Fotos und offene Prüfungen erhalten.
+- Karten, Vorschauen und Aktionen erhalten Vorrang, wenn Face Manager gleichzeitig Fotos und Gesichter im Hintergrund verarbeitet.
 
 - Personen, Profile und Gesichtsgruppen sind mit größeren Porträts, weniger Rahmen und klarer hervorgehobenen Aktionen leichter zu überblicken.
 - Aktive Filter lassen sich in „Bilder“ und „Dateinamen“ direkt entfernen. In „Bilder“ kannst du die Suche mit „Suchen“ sofort anwenden.
@@ -22,6 +31,11 @@ Requests, nicht in diese Versionshinweise.
 - Im Fotobuch-Editor sind Seiteneinstellungen, Bildausschnitt und Darstellung besser gegliedert. Entwurf und Datei-Export haben eigene Bereiche.
 
 ### Behoben
+
+- Nach einem Abbruch beim Wiederherstellen einer Sicherung kann Face Manager beim nächsten Start den vorherigen Bibliotheksstand laden.
+
+- Bereits angezeigte Personenvorschläge kannst du auch bearbeiten, während Face Manager weitere Vorschläge vorbereitet.
+- Das geöffnete Aktivitätenmenü bleibt während eines Imports vollständig sichtbar und bedienbar.
 
 ## [0.24.1] - 2026-12-02
 

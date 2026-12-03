@@ -504,6 +504,21 @@ export interface ThumbnailWarmupState {
   task: ThumbnailWarmupTask | null;
 }
 
+export interface PhotoSourceAvailability {
+  unavailable: { path: string; folders: string[] }[];
+}
+
+export async function fetchPhotoSourceAvailability(signal: AbortSignal): Promise<PhotoSourceAvailability> {
+  const response = await apiFetch(`${API_BASE}/photo-sources/availability`, { signal });
+  if (!response.ok) throw new Error("Die Foto-Speicherorte konnten nicht geprüft werden.");
+  return await response.json();
+}
+
+export async function recheckPhotoSources(): Promise<void> {
+  const response = await apiFetch(`${API_BASE}/photo-sources/recheck`, { method: "POST" });
+  if (!response.ok) throw new Error(await readApiError(response, "Die Prüfung konnte nicht gestartet werden."));
+}
+
 export async function fetchRuntimeInfo(): Promise<RuntimeInfo> {
   const res = await apiFetch(`${API_BASE}/runtime`);
   if (!res.ok) {
