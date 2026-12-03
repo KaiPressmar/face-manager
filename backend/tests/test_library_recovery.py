@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 import os
 import subprocess
@@ -22,12 +23,12 @@ class LibraryRecoveryTests(unittest.TestCase):
         self.marker = self.root / "database.sqlite.restore-recovery.json"
 
     def snapshot(self, path, value):
-        with sqlite3.connect(path) as database:
+        with closing(sqlite3.connect(path)) as database, database:
             database.execute("CREATE TABLE library (value TEXT NOT NULL)")
             database.execute("INSERT INTO library VALUES (?)", (value,))
 
     def validate(self, path):
-        with sqlite3.connect(path.resolve().as_uri() + "?immutable=1", uri=True) as database:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?immutable=1", uri=True)) as database:
             self.assertEqual(database.execute("PRAGMA quick_check").fetchone(), ("ok",))
             return database.execute("SELECT value FROM library").fetchone()[0]
 
