@@ -8,9 +8,6 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from fastapi import HTTPException
-
-from backend.api import library
 from backend.services import library_recovery as recovery
 
 
@@ -57,50 +54,6 @@ class LibraryRecoveryTests(unittest.TestCase):
         recovery.commit_restore(self.current)
         self.assertFalse(recovery.recover_interrupted_restore(self.current, self.validate))
         self.assertEqual(self.backup.read_bytes(), backup_bytes)
-
-    def test_application_restart_recovers_a_real_interrupted_library(self):
-        env = {**os.environ, "FACE_MANAGER_DATA_DIR": str(self.root)}
-        interrupted = subprocess.run([sys.executable, "-c", """
-from contextlib import closing
-import os
-from pathlib import Path
-import sqlite3
-
-from backend.config import DB_PATH
-from backend.db.schema import init_db
-from backend.services.library_recovery import arm_restore, replace_restore_database
-
-init_db()
-database = Path(DB_PATH)
-backup = database.with_name("database.pre-import-backup-archive.sqlite")
-candidate = database.with_name("replacement.sqlite")
-with closing(sqlite3.connect(database)) as source, source:
-    source.execute("CREATE TABLE restore_test (value TEXT)")
-    source.execute("INSERT INTO restore_test VALUES ('before interruption')")
-    source.commit()
-    with closing(sqlite3.connect(backup)) as target:
-        source.backup(target)
-        target.execute("PRAGMA journal_mode = DELETE")
-    with closing(sqlite3.connect(candidate)) as target:
-        source.backup(target)
-        target.execute("PRAGMA journal_mode = DELETE")
-        target.execute("UPDATE restore_test SET value = 'incoming'")
-        target.commit()
-arm_restore(database, backup, lambda _: None)
-replace_restore_database(database, candidate)
-os._exit(23)
-"""], env=env, capture_output=True, text=True, timeout=30)
-        self.assertEqual(interrupted.returncode, 23, interrupted.stderr)
-        self.assertTrue(self.marker.is_file())
-        restarted = subprocess.run([sys.executable, "-c", """
-from contextlib import closing
-from backend.app import get_conn
-with closing(get_conn()) as conn:
-    assert conn.execute("SELECT value FROM restore_test").fetchone()[0] == "before interruption"
-"""], env=env, capture_output=True, text=True, timeout=30)
-        self.assertEqual(restarted.returncode, 0, restarted.stderr)
-        self.assertFalse(self.marker.exists())
-        self.assertTrue(self.backup.is_file())
 
     def test_failed_rollback_retains_snapshot_and_marker_for_retry(self):
         self.arm()
@@ -177,8 +130,63 @@ with closing(get_conn()) as conn:
         self.assertTrue(self.backup.is_file())
 
 
+class LibraryRecoveryStartupTests(unittest.TestCase):
+    def test_application_restart_recovers_a_real_interrupted_library(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        marker = root / "database.sqlite.restore-recovery.json"
+        backup = root / "database.pre-import-backup-archive.sqlite"
+        env = {**os.environ, "FACE_MANAGER_DATA_DIR": str(root)}
+        interrupted = subprocess.run([sys.executable, "-c", """
+from contextlib import closing
+import os
+from pathlib import Path
+import sqlite3
+
+from backend.config import DB_PATH
+from backend.db.schema import init_db
+from backend.services.library_recovery import arm_restore, replace_restore_database
+
+init_db()
+database = Path(DB_PATH)
+backup = database.with_name("database.pre-import-backup-archive.sqlite")
+candidate = database.with_name("replacement.sqlite")
+with closing(sqlite3.connect(database)) as source, source:
+    source.execute("CREATE TABLE restore_test (value TEXT)")
+    source.execute("INSERT INTO restore_test VALUES ('before interruption')")
+    source.commit()
+    with closing(sqlite3.connect(backup)) as target:
+        source.backup(target)
+        target.execute("PRAGMA journal_mode = DELETE")
+    with closing(sqlite3.connect(candidate)) as target:
+        source.backup(target)
+        target.execute("PRAGMA journal_mode = DELETE")
+        target.execute("UPDATE restore_test SET value = 'incoming'")
+        target.commit()
+arm_restore(database, backup, lambda _: None)
+replace_restore_database(database, candidate)
+os._exit(23)
+"""], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(interrupted.returncode, 23, interrupted.stderr)
+        self.assertTrue(marker.is_file())
+        restarted = subprocess.run([sys.executable, "-c", """
+from contextlib import closing
+from backend.app import get_conn
+with closing(get_conn()) as conn:
+    assert conn.execute("SELECT value FROM restore_test").fetchone()[0] == "before interruption"
+"""], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(restarted.returncode, 0, restarted.stderr)
+        self.assertFalse(marker.exists())
+        self.assertTrue(backup.is_file())
+
+
 class LibraryRecoveryAdmissionTests(unittest.TestCase):
     def test_gate_requires_explicit_recovery_and_invalidates_old_generations(self):
+        from fastapi import HTTPException
+
+        from backend.api import library
+
         with patch.multiple(library, restoring=False, generation=15, recovery_required=False):
             self.assertEqual(library.get_generation(), 15)
             library.set_recovery_required(True)

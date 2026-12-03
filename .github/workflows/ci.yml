@@ -193,4 +193,8 @@ jobs:
         with:
           python-version: '3.12'
           architecture: x64
-      - run: python -m unittest backend.tests.test_preview_cache_budget
+      - name: Test Windows preview cache and recovery file operations
+        run: >-
+          python -m unittest
+          backend.tests.test_preview_cache_budget
+          backend.tests.test_library_recovery.LibraryRecoveryTests
