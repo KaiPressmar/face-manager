@@ -51,11 +51,13 @@ class PhotoSourceMonitor:
         self, *, roots: Callable[[], tuple[int, list[str]]],
         probe: Callable[[int, str, threading.Event], PhotoSourceProbe],
         publish: Callable[[dict], None], recovered: Callable[[int, str], None],
+        media_recovered: Callable[[int, str], None] | None = None,
     ) -> None:
         self._roots = roots
         self._probe = probe
         self._publish = publish
         self._recovered = recovered
+        self._media_recovered = media_recovered
         self._lock = threading.Lock()
         self._signal = threading.Event()
         self._stop = threading.Event()
@@ -223,6 +225,7 @@ class PhotoSourceMonitor:
         except Exception:
             logger.debug("Photo source probe interrupted", exc_info=True)
         resume = False
+        media_scope = path
         with self._lock:
             state = self._sources.get(path)
             if state is not None and revision == self._revision and self._generation == generation and not stop.is_set():
@@ -231,6 +234,8 @@ class PhotoSourceMonitor:
                 if result is None:
                     state.due = now + _FIRST_RETRY
                 elif result.available:
+                    if state.unavailable and state.mountpoint and _contains(path, state.mountpoint):
+                        media_scope = state.mountpoint
                     resume = state.unavailable or (state.resume_pending and now - state.last_resume >= 60.0)
                     state.resume_pending = state.resume_pending or state.unavailable
                     state.unavailable = False
@@ -249,6 +254,8 @@ class PhotoSourceMonitor:
             if resume:
                 self._recovered(generation, path)
                 resumed = True
+                if self._media_recovered is not None:
+                    self._media_recovered(generation, media_scope)
         except Exception:
             logger.debug("Could not wake work for a returning photo source", exc_info=True)
         finally:

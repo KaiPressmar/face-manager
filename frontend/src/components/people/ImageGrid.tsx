@@ -11,6 +11,7 @@ import {
 } from "../../utils/api";
 import { pathBasename } from "../../utils/pathDisplay";
 import { copyTextToClipboard } from "../../utils/clipboard";
+import { photoMediaRequestEpoch, subscribeToPhotoSourceRecovery } from "../../utils/events";
 import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import {
   CARD_GAP, galleryDimensions, photosInWindow, photoWindowBand, PHOTO_WINDOW_BAND, positionPhotos, type CachedPreview,
@@ -117,15 +118,31 @@ const ImageCard = React.memo(function ImageCard({
 }) {
   // Masonry moves cards between columns on resize. Retain their preview state
   // across those remounts, but render thumbnail load/retry updates in each card.
-  const [{ preview, retry }, setCachedPreview] = useState<CachedPreview>(() => previews.get(previewUrl) ?? {});
+  const [{ preview, retry, failureEpoch }, setCachedPreview] = useState<CachedPreview>(() => previews.get(previewUrl) ?? {});
   const previewSrc = imageThumbnailUrl(img.id, retry);
-  const updatePreview = (next: CachedPreview) => {
+  const requestEpoch = useMemo(() => photoMediaRequestEpoch(), [previewSrc]);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const updatePreview = useCallback((next: CachedPreview) => {
     previews.set(previewUrl, next);
     const oldSize = galleryDimensions(img, preview);
     const newSize = galleryDimensions(img, next.preview);
     if ((oldSize?.h ?? 1) / (oldSize?.w ?? 1) !== (newSize?.h ?? 1) / (newSize?.w ?? 1)) onPreviewRatioChanged?.();
     setCachedPreview(next);
-  };
+  }, [img, onPreviewRatioChanged, preview, previewUrl, previews]);
+  const retryPreview = useCallback(() => {
+    const card = cardRef.current;
+    if (card?.querySelector(".image-gallery-card__retry") === document.activeElement) {
+      card.querySelector<HTMLButtonElement>(".image-gallery-card__open")?.focus({ preventScroll: true });
+    }
+    updatePreview({ retry: Math.max(Date.now(), (retry ?? 0) + 1) });
+  }, [retry, updatePreview]);
+
+  useEffect(() => {
+    if (!active || preview !== "error" || failureEpoch === undefined) return;
+    return subscribeToPhotoSourceRecovery(
+      [img.image_path, ...img.locations.map(location => location.path)], failureEpoch, retryPreview,
+    );
+  }, [active, failureEpoch, img, preview, retryPreview]);
 
   useEffect(() => {
     if (active && faceOverlayMode !== "none" && preview && preview !== "error" && needsImageGeometry(img)) {
@@ -141,6 +158,7 @@ const ImageCard = React.memo(function ImageCard({
 
   return (
     <div
+      ref={cardRef}
       data-image-id={img.id}
       className={`image-gallery-card${selected ? " image-gallery-card--selected" : ""}${
         onPreviewRatioChanged ? "" : " image-gallery-card--animate-ratio"
@@ -161,7 +179,7 @@ const ImageCard = React.memo(function ImageCard({
             updatePreview({ retry, preview: { w: naturalWidth, h: naturalHeight } });
           }}
           onError={() => {
-            updatePreview({ retry, preview: "error" });
+            updatePreview({ retry, preview: "error", failureEpoch: requestEpoch });
           }}
           alt={interactionsDisabled ? img.filename || "Foto" : ""}
         />
@@ -183,10 +201,7 @@ const ImageCard = React.memo(function ImageCard({
           className="secondary-button image-gallery-card__retry"
           disabled={interactionsDisabled}
           aria-label={`Vorschau von ${img.filename || "Bild"} erneut laden`}
-          onClick={(event) => {
-            event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(".image-gallery-card__open")?.focus();
-            updatePreview({ retry: Math.max(Date.now(), (retry ?? 0) + 1) });
-          }}
+          onClick={retryPreview}
         >
           Vorschau erneut laden
         </button>

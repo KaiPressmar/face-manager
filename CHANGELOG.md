@@ -43,10 +43,11 @@ Requests, nicht in diese Versionshinweise.
 ### Behoben
 
 - Nach einem Abbruch beim Wiederherstellen einer Sicherung kann Face Manager beim nächsten Start den vorherigen Bibliotheksstand laden.
-- Wenn die lokale Rückrollkopie fehlt, lässt sich eine geprüfte externe Sicherung verwenden.
+- Wenn die lokale Rückrollkopie fehlt, lässt sich eine geprüfte externe Sicherung verwenden. Die Vorschau erklärt, was vom bisherigen Stand auf diesem Gerät erhalten bleibt.
 - Galerien und die geführte Hilfe bleiben auch bei vergrößerter Oberfläche korrekt ausgerichtet.
 - Die Inhaltssuche meldet zu wenig Arbeitsspeicher, bevor sie das Textmodell lädt. Wiederholte Modellinstallationen behalten nur eine Rückfallkopie.
 - Vorübergehend getrennte Datenträger in Unterordnern werden bei Import und Bibliotheksbereinigung berücksichtigt. Eine blockierte Prüfung hält andere Speicherorte nicht auf.
+- Fehlgeschlagene Vorschaubilder werden in der geöffneten Galerie erneut geladen, sobald der zugehörige Fotoordner wieder erreichbar ist.
 - Die Kartenansicht meldet den Ladestand der Detailkacheln zuverlässiger. Im Fotobuch bleibt feines Relief bei einem Ausfall der Übersicht verfügbar.
 - Die Ubuntu-Updateansicht aktualisiert das Installationsergebnis, während sie geöffnet ist.
 

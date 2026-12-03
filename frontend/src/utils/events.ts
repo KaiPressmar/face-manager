@@ -1,4 +1,4 @@
-import { eventsUrl, invalidateLibraryMediaUrls } from "./api";
+import { eventsUrl, invalidateLibraryMediaUrls, type PhotoSourceAvailability } from "./api";
 
 /**
  * Live backend event channel over Server-Sent Events.
@@ -16,6 +16,7 @@ export type EventTopic =
   | "thumbnail-warmup"
   | "background-activities"
   | "photo-sources"
+  | "photo-source-recovered"
   | "image-path-cleanup"
   | "update-download"
   | "person-suggestions"
@@ -42,6 +43,7 @@ const ALL_TOPICS: EventTopic[] = [
   "thumbnail-warmup",
   "background-activities",
   "photo-sources",
+  "photo-source-recovered",
   "image-path-cleanup",
   "update-download",
   "person-suggestions",
@@ -56,9 +58,101 @@ function setStatus(next: ConnectionStatus) {
   }
 }
 
+const sourceRecoveryHandlers = new Set<() => void>();
+const recoveredSourceEpochs = new Map<string, number>();
+let unavailableSourceScopes = new Set<string>();
+let sourceRecoveryEpoch = 0;
+let mediaSourceIds = new Map<string, string>();
+
+function sourcePath(path: string): string {
+  const clean = path.replace(/\\/g, "/").replace(/^\/\/\?\/UNC\//i, "//").replace(/^\/\/\?\//, "");
+  const windows = /^[a-z]:|^\/\//i.test(clean);
+  const normalized = clean.replace(/\/+$/, "") || "/";
+  return windows ? normalized.toLowerCase() : normalized;
+}
+
+function sourceContains(root: string, path: string): boolean {
+  const within = (base: string, value: string) =>
+    value === base || value.startsWith(base.endsWith("/") ? base : base + "/");
+  if (within(root, path)) return true;
+
+  // A Windows client of a WSL server displays drive paths for registered /mnt paths.
+  const asDrive = (value: string) => value.replace(/^\/mnt\/([a-z])(?=\/|$)/i, "$1:").toLowerCase();
+  if (/^[a-z]:/i.test(root) && /^\/mnt\/[a-z](?:\/|$)/i.test(path)) return within(root, asDrive(path));
+  if (/^[a-z]:/i.test(path) && /^\/mnt\/[a-z](?:\/|$)/i.test(root)) return within(asDrive(root), path);
+  return false;
+}
+
+function updatePhotoSourceScopes({ unavailable }: PhotoSourceAvailability) {
+  const next = new Set<string>();
+  for (const source of unavailable) {
+    const mount = sourcePath(source.path);
+    for (const folder of source.folders.length ? source.folders : [source.path]) {
+      const root = sourcePath(folder);
+      // A missing nested mount only blocks its own photos within the registered folder.
+      next.add(sourceContains(root, mount) ? mount : root);
+    }
+  }
+  const recovered = [...unavailableSourceScopes].filter(scope => !next.has(scope));
+  unavailableSourceScopes = next;
+  recordSourceRecovery(recovered);
+}
+
+function recordSourceRecovery(recovered: string[]) {
+  if (!recovered.length) return;
+  sourceRecoveryEpoch += 1;
+  for (const scope of recovered) {
+    recoveredSourceEpochs.delete(scope);
+    recoveredSourceEpochs.set(scope, sourceRecoveryEpoch);
+  }
+  while (recoveredSourceEpochs.size > 128) {
+    const oldest = recoveredSourceEpochs.keys().next();
+    if (oldest.done) break;
+    recoveredSourceEpochs.delete(oldest.value);
+  }
+  for (const callback of sourceRecoveryHandlers) callback();
+}
+
+export function photoMediaRequestEpoch(): number { return sourceRecoveryEpoch; }
+
+export function subscribeToPhotoSourceRecovery(paths: string[], since: number, retry: () => void): () => void {
+  const locations = paths.filter(Boolean).map(sourcePath);
+  const check = () => {
+    const shouldRetry = [...recoveredSourceEpochs].some(([root, epoch]) => epoch > since && locations.some(
+      path => sourceContains(root, path) && ![...unavailableSourceScopes].some(blocked => sourceContains(blocked, path)),
+    ));
+    if (shouldRetry) {
+      sourceRecoveryHandlers.delete(check);
+      retry();
+    }
+  };
+  sourceRecoveryHandlers.add(check);
+  ensureConnection();
+  check();
+  return () => {
+    sourceRecoveryHandlers.delete(check);
+    closeConnectionIfIdle();
+  };
+}
+
 function notifyTopic(topic: EventTopic, payload: unknown) {
   if (topic === "clusters" && (payload as { reason?: string } | null)?.reason === "database_import") {
     invalidateLibraryMediaUrls();
+    unavailableSourceScopes.clear();
+    recoveredSourceEpochs.clear();
+    mediaSourceIds.clear();
+  }
+  if (topic === "photo-sources" && Array.isArray((payload as PhotoSourceAvailability | null)?.unavailable)) {
+    updatePhotoSourceScopes(payload as PhotoSourceAvailability);
+  }
+  if (topic === "photo-source-recovered") {
+    const recovery = payload as { roots?: Record<string, string>; library_id?: string } | null;
+    if (recovery?.library_id && recovery.library_id === currentLibraryId && recovery.roots) {
+      const current = new Map(Object.entries(recovery.roots));
+      const recovered = [...current].filter(([path, id]) => path && id !== mediaSourceIds.get(path));
+      mediaSourceIds = current;
+      recordSourceRecovery(recovered.map(([path]) => sourcePath(path)));
+    }
   }
   for (const handler of topicHandlers.get(topic) ?? []) {
     handler(payload);
@@ -121,7 +215,7 @@ function closeConnectionIfIdle() {
   const hasSubscribers = ALL_TOPICS.some(
     (topic) => (topicHandlers.get(topic)?.size ?? 0) > 0,
   );
-  if (hasSubscribers || !source) return;
+  if (hasSubscribers || sourceRecoveryHandlers.size || !source) return;
   source.close();
   source = null;
   setStatus("closed");

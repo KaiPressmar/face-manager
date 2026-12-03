@@ -1472,6 +1472,7 @@ const SettingsPage: React.FC<{
         </div>
       )}
       {active && pendingRestore && <RestoreConfirmation file={pendingRestore.file} preview={pendingRestore.preview}
+        recovering={settingsLoadError?.recoveryRequired ?? false}
         onClose={() => setPendingRestore(null)} onConfirm={() => void confirmRestore()} />}
     </div>
   );

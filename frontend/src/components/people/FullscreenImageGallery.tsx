@@ -5,12 +5,14 @@ import React, {
   useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type RefObject,
 } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { fetchImageDetail, imageFileUrl, imageThumbnailUrl, openImageLocation, type FaceImage } from "../../utils/api";
+import { photoMediaRequestEpoch, subscribeToPhotoSourceRecovery } from "../../utils/events";
 import { pathBasename } from "../../utils/pathDisplay";
 import FaceOverlay, { type NavigateToFaceGroup } from "./FaceOverlay";
 import { imageAspectRatiosMatch } from "../../utils/imageGeometry";
@@ -50,6 +52,7 @@ interface GalleryMediaState {
   originalUnavailable?: boolean;
   retryingOriginal?: boolean;
   originalRetry?: number;
+  originalFailureEpoch?: number;
   previewStatus?: "loaded" | "error";
   previewRetry?: number;
 }
@@ -185,6 +188,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const originalUnavailable = activeMedia?.originalUnavailable ?? false;
   const originalSrc = imageFileUrl(image.id, activeMedia?.originalRetry);
   const previewSrc = imageThumbnailUrl(image.id, activeMedia?.previewRetry);
+  const originalRequestEpoch = useMemo(() => photoMediaRequestEpoch(), [originalSrc]);
   const naturalSize = measuredImage?.url === originalUrl ? measuredImage : { width: 0, height: 0 };
   const matchingGeometry = Boolean(imageWidth && imageHeight &&
     imageAspectRatiosMatch(imageWidth, imageHeight, naturalSize.width, naturalSize.height));
@@ -193,12 +197,28 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const canMarkFace = !isDeleting && !sequence?.loading && !activeMedia?.retryingOriginal &&
     (Boolean(activeMedia?.originalLoaded && !originalUnavailable) || canUsePreview);
   const nestedDialogOpen = photoToDelete !== undefined || albumPhotoId !== undefined || faceEditor !== undefined || showVisualSearch;
-  const updateMedia = (change: Omit<GalleryMediaState, "url">) => {
+  const updateMedia = useCallback((change: Omit<GalleryMediaState, "url">) => {
     setMedia((current) => ({
       ...(current?.url === originalUrl ? current : { url: originalUrl }),
       ...change,
     }));
-  };
+  }, [originalUrl]);
+  useEffect(() => {
+    if (!activeMedia?.originalUnavailable || activeMedia.retryingOriginal ||
+        activeMedia.originalFailureEpoch === undefined) return;
+    return subscribeToPhotoSourceRecovery(
+      [image.image_path, ...image.locations.map(location => location.path)], activeMedia.originalFailureEpoch, () => {
+        updateMedia({
+          originalRetry: Math.max(Date.now(), (activeMedia.originalRetry ?? 0) + 1),
+          retryingOriginal: true,
+          ...(activeMedia.previewStatus === "error" ? {
+            previewRetry: Math.max(Date.now(), (activeMedia.previewRetry ?? 0) + 1),
+            previewStatus: undefined,
+          } : {}),
+        });
+      },
+    );
+  }, [activeMedia, image, updateMedia]);
   const measureImage = (element: HTMLImageElement) => {
     setMeasuredImage({ url: originalUrl, width: element.naturalWidth, height: element.naturalHeight });
   };
@@ -507,7 +527,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
               updateMedia({ originalLoaded: true, originalUnavailable: false, retryingOriginal: false });
               measureImage(event.currentTarget);
             }}
-            onError={() => updateMedia({ originalLoaded: false, originalUnavailable: true, retryingOriginal: false })}
+            onError={() => updateMedia({ originalLoaded: false, originalUnavailable: true, retryingOriginal: false,
+              originalFailureEpoch: originalRequestEpoch })}
           />
           {originalUnavailable && activeMedia?.previewStatus !== "error" && (
             <img

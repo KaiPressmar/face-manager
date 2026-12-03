@@ -81,7 +81,7 @@ Mit **Fotos nach Inhalt suchen** findest du Fotos anhand von Begriffen. Wähle *
 
 Unter **Bilder → Ordner verwalten** findest du deine Bilderordner auch nach dem Löschen der Importhistorie. Mit **Jetzt prüfen** suchst du nach neuen Fotos und Unterordnern. Anschließend kannst du **Neue Fotos importieren** wählen oder den automatischen Import für diesen Ordner aktivieren. Für Ordner, die aus einer älteren Importhistorie übernommen wurden, kannst du **Automatisch prüfen** einschalten.
 
-Wenn eine zweite oder externe Festplatte beim Start fehlt, erscheint der Speicherort unter **Aktivitäten**. Binde den Datenträger über den Dateimanager wieder ein. Face Manager prüft die Verbindung automatisch, und mit **Jetzt erneut prüfen** kannst du die Prüfung sofort anstoßen. Falls du den Ordner verschoben hast, verwende **Speicherort ändern** unter **Bilder → Ordner verwalten**.
+Wenn eine zweite oder externe Festplatte beim Start fehlt, erscheint der Speicherort unter **Aktivitäten**. Binde den Datenträger über den Dateimanager wieder ein. Face Manager prüft die Verbindung automatisch. Mit **Jetzt erneut prüfen** kannst du die Prüfung sofort anstoßen. Wenn die Quelle wieder erreichbar ist, lädt die offene Galerie fehlgeschlagene Vorschauen von dort erneut. Falls du den Ordner verschoben hast, verwende **Speicherort ändern** unter **Bilder → Ordner verwalten**.
 
 Unter Linux merkt sich Face Manager auch erkannte Datenträger, die innerhalb eines Fotoordners eingebunden sind. Fehlt einer davon, warten die betroffenen Importe, und die Pfadbereinigung erhält die zugehörigen Bildpfade.
 
@@ -391,9 +391,9 @@ Fehlt die interne Rückrollkopie nach einer unterbrochenen Wiederherstellung, f�
 <details>
 <summary>Wiederherstellung bei fehlender Rückrollkopie</summary>
 
-![Einstellungen mit Auswahl einer externen Sicherung nach einer unterbrochenen Wiederherstellung](docs/screenshots/settings-recovery.webp)
+![Bestätigung einer externen Sicherung mit dem Hinweis auf lokal aufbewahrte Bibliotheksdateien](docs/screenshots/settings-recovery.webp)
 
-![Auswahl einer externen Sicherung in der kompakten Ansicht](docs/screenshots/settings-recovery-compact.webp)
+![Bestätigung der externen Sicherung in der kompakten Ansicht](docs/screenshots/settings-recovery-compact.webp)
 
 </details>
 
