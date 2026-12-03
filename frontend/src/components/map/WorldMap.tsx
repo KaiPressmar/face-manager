@@ -5,6 +5,7 @@ import countries from "./world-countries.json";
 import land from "./world-land.json";
 import overviewWater from "./world-water-overview.json";
 import satelliteSource from "./world-satellite.json";
+import { streetAttribution, type StreetDetailLevel, type StreetDetailStatus } from "./streetTiles";
 import type { MapRasterDetailStatus } from "./MapRasterDetail";
 import rasterSources from "./raster-detail-sources.json";
 
@@ -80,6 +81,12 @@ export function mapScale(bounds: MapBounds, width: number) {
   const unit = 10 ** Math.floor(Math.log10(target));
   const meters = (target >= 5 * unit ? 5 : target >= 2 * unit ? 2 : 1) * unit;
   return { meters, pixels: meters / metersPerPixel };
+}
+
+export function streetDetailLevel(metersPerPixel: number): StreetDetailLevel {
+  if (metersPerPixel <= 8) return "street";
+  if (metersPerPixel <= 32) return "district";
+  return "city";
 }
 
 export function boundsForView(view: MapView): MapBounds {
@@ -341,6 +348,7 @@ interface Props {
   onCancelSelection: () => void;
   compactControls?: boolean;
   onlineDetails?: boolean;
+  onEnableOnlineDetails?: () => void;
   style?: MapStyle;
   showCountryNames?: boolean;
   journeyStops?: readonly JourneyStop[];
@@ -388,7 +396,7 @@ function useDetailedLayer<T>(enabled: boolean, load: () => Promise<{ default: T 
 
 const WorldMap: React.FC<Props> = ({
   view, onViewChange, points, grid, onGridChange, selection, onSelectionChange, onMarkerClick,
-  selectionMode, onCancelSelection, compactControls = false, onlineDetails = false, style = "standard", showCountryNames = false,
+  selectionMode, onCancelSelection, compactControls = false, onlineDetails = false, onEnableOnlineDetails, style = "standard", showCountryNames = false,
   journeyStops = noJourneyStops, journeyConnections = noJourneyConnections, activeJourneyStop, onJourneyStopClick, onJourneyGroupClick,
 }) => {
   const landClipId = `gps-map-land-${useId()}`;
@@ -397,7 +405,7 @@ const WorldMap: React.FC<Props> = ({
   const [satelliteState, setSatelliteState] = useState<"loading" | "ready" | "failed">("loading");
   const satelliteVisible = satellite && satelliteState === "ready";
   const [rasterDetailStatus, setRasterDetailStatus] = useState<MapRasterDetailStatus>("offline");
-  const [streetDetailStatus, setStreetDetailStatus] = useState<"loading" | "ready" | "unavailable">("loading");
+  const [streetDetailStatus, setStreetDetailStatus] = useState<StreetDetailStatus>("loading");
   const [detailRetry, setDetailRetry] = useState(0);
   useEffect(() => { if (!satellite) setSatelliteState("loading"); }, [satellite]);
   useEffect(() => {
@@ -461,10 +469,9 @@ const WorldMap: React.FC<Props> = ({
   const detailScale = zoom >= (landscape || satellite ? ONLINE_RASTER_ZOOM : ONLINE_STREET_ZOOM);
   const rasterCredit = style === "standard" ? undefined : rasterSources[style];
   const rasterReady = showRasterDetail && (rasterDetailStatus === "ready" || rasterDetailStatus === "partial");
-  const streetReady = showStreetDetail && streetDetailStatus === "ready";
   const detailLoading = (showStreetDetail && streetDetailStatus === "loading") ||
     (showRasterDetail && rasterDetailStatus === "loading");
-  const detailUnavailable = (showStreetDetail && streetDetailStatus === "unavailable") ||
+  const detailUnavailable = (showStreetDetail && (streetDetailStatus === "unavailable" || streetDetailStatus === "partial")) ||
     (showRasterDetail && (rasterDetailStatus === "unavailable" || rasterDetailStatus === "partial"));
   const overviewPixels = (satellite ? 5400 : 4096) / (zoom * viewportSize.width);
   const reliefOpacity = clamp(overviewPixels * 1.5, 0, .68);
@@ -484,9 +491,11 @@ const WorldMap: React.FC<Props> = ({
   }
   const tabStop = tabbedMarker && markerKeys.includes(tabbedMarker) ? tabbedMarker : markerKeys[0];
   const journeySegments = useMemo(() => journeyConnections.flatMap(journeyConnectionSegments), [journeyConnections]);
+  const markerPositions = [...markers, ...stopPositions].map(({ x, y }) => ({ x: (x - vb.x) / scaleX, y: (y - vb.y) / scaleY }));
+  const streetLevel = streetDetailLevel(scale.meters / scale.pixels);
   const labels = showCountryNames || zoom >= 4 ? layoutMapLabels(
     showCountryNames ? [...countryCandidates, ...cityCandidates] : cityCandidates, zoom, displayBounds, viewportSize,
-    [...markers, ...stopPositions].map(({ x, y }) => ({ x: (x - vb.x) / scaleX, y: (y - vb.y) / scaleY })),
+    markerPositions,
   ) : [];
 
   useLayoutEffect(() => {
@@ -746,17 +755,18 @@ const WorldMap: React.FC<Props> = ({
         {(showRasterDetail || showStreetDetail) && <React.Suspense fallback={null}>
           {showRasterDetail && <MapRasterDetail style={style} bounds={bounds} size={viewportSize}
             retry={detailRetry} onStatusChange={setRasterDetailStatus} />}
-          {showStreetDetail && <MapStreetDetail bounds={bounds} size={viewportSize} style={style} lightBasemap={landscape && rasterReady}
+          {showStreetDetail && <MapStreetDetail bounds={bounds} displayBounds={displayBounds} size={viewportSize} style={style} level={streetLevel} overviewLabels={labels}
+            markerPositions={markerPositions} lightBasemap={landscape && rasterReady}
             retry={detailRetry} onStatus={setStreetDetailStatus} />}
         </React.Suspense>}
-        {!streetReady && <g aria-hidden="true" className="gps-map__labels">
+        <g aria-hidden="true" className="gps-map__labels">
           {labels.map(({ id, name, kind, x, y }) => <g key={id}
             className={`gps-map__place-label gps-map__place-label--${kind}`}
             transform={`translate(${vb.x + x * scaleX} ${vb.y + y * scaleY}) scale(${scaleX} ${scaleY})`}>
             {kind === "city" && <circle r={2} />}
             <text x={kind === "city" ? 6 : 0} textAnchor={kind === "city" ? "start" : "middle"} dominantBaseline="central">{name}</text>
           </g>)}
-        </g>}
+        </g>
         {journeySegments.length > 0 && <g aria-hidden="true" className="gps-map__journey-route">
           {journeySegments.map(({ from, to }, index) => {
             const x1 = projectX(from.longitude), x2 = projectX(to.longitude);
@@ -817,14 +827,19 @@ const WorldMap: React.FC<Props> = ({
       </div>
       {compactControls && mapControls}
       {detailScale && <div className="gps-map__details-info">
-        {!onlineDetails && <span>Offline-Übersicht · Straßen und feinere Kartenbilder sind online verfügbar.</span>}
+        {!onlineDetails && <>
+          <span>Offline-Übersicht · Straßen und feinere Kartenbilder sind online verfügbar.</span>
+          {onEnableOnlineDetails && <button type="button" onClick={() => { onEnableOnlineDetails(); svgRef.current?.focus({ preventScroll: true }); }}
+            aria-describedby={`${landClipId}-online-note`}>Online-Kartendetails einblenden</button>}
+          {onEnableOnlineDetails && <span id={`${landClipId}-online-note`}>Lädt den sichtbaren Bereich bei Kartenanbietern.</span>}
+        </>}
         {detailLoading && <span role="status">Kartendetails werden geladen …</span>}
         {detailUnavailable && <><span role="status">Kartendetails sind gerade nur teilweise oder offline verfügbar.</span>
           <button type="button" onClick={() => { setStreetDetailStatus("loading"); setRasterDetailStatus("loading"); setDetailRetry((value) => value + 1); }}>Kartendetails erneut laden</button></>}
         {showRasterDetail && rasterCredit && <a href={rasterCredit.creditUrl} target="_blank" rel="noreferrer">{rasterCredit.credit}</a>}
-        {showStreetDetail && <span><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap-Mitwirkende</a>
-          {" · "}<a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a>
-          {" · "}<a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">OpenMapTiles</a></span>}
+        {showStreetDetail && <span>{streetAttribution.map(({ label, url }, index) => <React.Fragment key={url}>
+          {index > 0 && " · "}<a href={url} target="_blank" rel="noreferrer">{label}</a>
+        </React.Fragment>)}</span>}
       </div>}
       {satellite && satelliteState === "failed" && !rasterReady && <p role="status" className="gps-map__raster-status">
         Satellitenbild nicht verfügbar. Die Standardkarte wird angezeigt.

@@ -1,3 +1,5 @@
+import { streetAttribution, type StreetPath, type StreetTileData } from "./streetTiles";
+import type { PrintRasterResult, PrintRasterTile } from "./MapPrintRaster";
 import type { JourneyConnection, MapBounds, MapStyle } from "./WorldMap";
 import countries from "./world-countries.json";
 import satelliteSource from "./world-satellite.json";
@@ -97,6 +99,8 @@ export interface MapAlbumArtworkInput {
   showCountryNames?: boolean;
   showPlaceNames?: boolean;
   showRoute?: boolean;
+  loadDetails?: (bounds: MapBounds, size: AlbumDimensions) => Promise<{ tiles: StreetTileData[]; partial: boolean }>;
+  loadSatelliteDetails?: (bounds: MapBounds, size: AlbumDimensions) => Promise<PrintRasterResult>;
   showStopsList?: boolean;
   bounds: MapBounds;
   points?: readonly AlbumPoint[];
@@ -114,6 +118,11 @@ export interface MapAlbumPage {
   total: number;
   dpi: AlbumDpi;
   satelliteFallback?: boolean;
+  landscapeFallback?: boolean;
+  satelliteSoftAtPrintScale?: boolean;
+  onlineSatellite?: PrintRasterResult["status"];
+  satelliteResolutionLimited?: boolean;
+  onlineDetail?: "ready" | "partial" | "unavailable" | "wide";
   visibleStopCount?: number;
   visiblePhotoCount?: number;
 }
@@ -196,11 +205,15 @@ export function readAlbumStopAnchors(value?: AlbumStopAnchors): AlbumStopAnchors
   }));
 }
 
-export function albumStopAnchors(stop: AlbumAnchorStop) {
+function trustedAlbumStopMembers(stop: AlbumAnchorStop) {
   const inferred = new Set(stop.inferred_image_ids);
   const images = stop.image_ids.filter((id) => Number.isSafeInteger(id) && id > 0 && !inferred.has(id))
     .sort((left, right) => left - right).map(String);
-  return [...new Set([stop.id, ...images])].filter((id) => albumStopId.test(id)).slice(0, anchorLimit);
+  return new Set([stop.id, ...images].filter((id) => albumStopId.test(id) && !inferred.has(Number(id))));
+}
+
+export function albumStopAnchors(stop: AlbumAnchorStop) {
+  return [...trustedAlbumStopMembers(stop)].slice(0, anchorLimit);
 }
 
 export function resolveAlbumAnnotations(
@@ -210,8 +223,7 @@ export function resolveAlbumAnnotations(
 ) {
   const memberships = new Map<string, Set<string>>();
   for (const stop of stops) {
-    const members = new Set([stop.id, ...stop.image_ids.filter(Number.isSafeInteger).map(String)]);
-    for (const image of members) {
+    for (const image of trustedAlbumStopMembers(stop)) {
       if (!memberships.has(image)) memberships.set(image, new Set());
       memberships.get(image)!.add(stop.id);
     }
@@ -557,7 +569,8 @@ interface Detail {
   rivers: typeof import("./world-detail-rivers.json");
 }
 
-function baseMap(detail: Detail, frame: Frame, bounds: MapBounds, style: MapStyle, raster: string, palette: Palette) {
+function baseMap(detail: Detail, frame: Frame, bounds: MapBounds, style: MapStyle, raster: string, palette: Palette,
+  satelliteTiles: PrintRasterTile[]) {
   const scale = 360 / (bounds.east - bounds.west);
   const landscape = style === "landscape";
   const satellite = style === "satellite";
@@ -575,26 +588,35 @@ function baseMap(detail: Detail, frame: Frame, bounds: MapBounds, style: MapStyl
     : `<use href="#album-land" fill="${landscape ? palette.reliefLand : palette.land}" stroke="${palette.shore}" stroke-width="2.4"/>
       ${raster ? `<image href="${raster}" width="${atlasWidth}" height="${atlasHeight}" preserveAspectRatio="none" clip-path="url(#album-land-clip)" opacity="${reliefOpacity}" style="mix-blend-mode:multiply"/>` : ""}`
       + waters + lakes;
-  const border = satellite ? "#f2e8c8" : palette.border;
-  const tile = `<g id="album-atlas">
-    ${base}
+  const border = satellite || satelliteTiles.length ? "#f2e8c8" : palette.border;
+  const borders = `<g id="album-atlas-borders">
     <path d="${detail.borders.international}" fill="none" stroke="${border}" stroke-opacity=".75" stroke-width="2" vector-effect="non-scaling-stroke"/>
     <path d="${detail.borders.other}" fill="none" stroke="${border}" stroke-opacity=".58" stroke-width="1.7" stroke-dasharray="6 6" vector-effect="non-scaling-stroke"/>
   </g>`;
   const minTile = Math.floor((bounds.west + 180) / 360);
   const maxTile = Math.ceil((bounds.east + 180) / 360) - 1;
-  const tiles = Array.from({ length: maxTile - minTile + 1 }, (_, i) =>
-    `<use href="#album-atlas" x="${(minTile + i) * atlasWidth}"/>`).join("");
+  const atlasCopies = Array.from({ length: maxTile - minTile + 1 }, (_, i) => (minTile + i) * atlasWidth);
   return `${frameShape(frame, `fill="${palette.sea}"`)}
     <svg x="${frame.x}" y="${frame.y}" width="${frame.width}" height="${frame.height}"
       viewBox="${atlasX(bounds.west)} ${atlasY(bounds.north)} ${atlasX(bounds.east) - atlasX(bounds.west)} ${atlasY(bounds.south) - atlasY(bounds.north)}" preserveAspectRatio="none">
       <defs>
         ${!satellite ? `<path id="album-land" d="${detail.land}" fill-rule="evenodd" clip-rule="evenodd" vector-effect="non-scaling-stroke"/>` : ""}
         ${landscape ? `<clipPath id="album-land-clip"><use href="#album-land"/></clipPath>` : ""}
-        ${tile}
+        <g id="album-atlas">${base}</g>
+        ${borders}
       </defs>
-      ${tiles}
+      ${atlasCopies.map((x) => `<use href="#album-atlas" x="${x}"/>`).join("")}
+      ${printSatelliteArtwork(satelliteTiles)}
+      ${atlasCopies.map((x) => `<use href="#album-atlas-borders" x="${x}"/>`).join("")}
     </svg>`;
+}
+
+function printSatelliteArtwork(tiles: PrintRasterTile[]) {
+  if (!tiles.length) return "";
+  return `<g data-album-online-satellite="true">
+    ${tiles.map(({ x, y, side, dataUrl }) =>
+      `<image x="${x}" y="${y}" width="${side}" height="${side}" href="${xml(dataUrl)}" preserveAspectRatio="none"/>`).join("")}
+    </g>`;
 }
 
 function clipLine(start: Pixel, end: Pixel, frame: Frame): [Pixel, Pixel] | null {
@@ -788,15 +810,13 @@ async function embedMapRaster(style: "landscape" | "satellite") {
   const response = await fetch(new URL(asset, document.baseURI));
   if (!response.ok) throw new Error("Die Kartenebene konnte nicht geladen werden.");
   const data = await response.blob();
-  if (style === "satellite") {
-    const url = URL.createObjectURL(data);
-    try {
-      const image = new Image();
-      image.src = url;
-      await image.decode();
-    } finally {
-      URL.revokeObjectURL(url);
-    }
+  const url = URL.createObjectURL(data);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+  } finally {
+    URL.revokeObjectURL(url);
   }
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -815,6 +835,83 @@ function readMapRaster(style: "landscape" | "satellite") {
   });
   embeddedRasters.set(style, embedded);
   return embedded;
+}
+
+const streetCredit = [
+  streetAttribution[0].label, streetAttribution[0].url.replace("https://www.", ""),
+  ...streetAttribution.slice(1).map(({ label }) => label),
+].join(" · ");
+const onlineSatelliteCredits = [
+  "EOxCloudless · EOX IT Services GmbH · cloudless.eox.at",
+  "Modifizierte Copernicus-Sentinel-Daten 2016/2017 · Ausschnitt bearbeitet",
+  "CC BY 4.0 · creativecommons.org/licenses/by/4.0",
+];
+
+function wrapCredits(lines: string[], width: number, fontSize: number) {
+  return lines.flatMap((line) => {
+    const wrapped: string[] = [];
+    let current = "";
+    for (const word of line.split(" ")) {
+      const next = current ? `${current} ${word}` : word;
+      if (current && textWidth(next, fontSize) > width) {
+        wrapped.push(current);
+        current = word;
+      } else {
+        current = next;
+      }
+    }
+    if (current) wrapped.push(current);
+    return wrapped;
+  });
+}
+const printStreetLayers: [StreetPath, string, number][] = [
+  ["green", "#a3b58b", 0], ["water", "#a9c5d0", 0], ["building", "#bcb1a3", 0],
+  ["waterway", "#82aab9", 2], ["rail", "#746968", 2], ["trail", "#b0a99b", 2],
+  ["street", "#f7f3e7", 4], ["mainRoad", "#d5a467", 8],
+];
+
+function printStreetArtwork(tiles: StreetTileData[], bounds: MapBounds, frame: Frame, palette: Palette,
+  markers: readonly (Pixel & { radius: number })[]) {
+  const scaleX = frame.width * 360 / (1000 * (bounds.east - bounds.west));
+  const scaleY = frame.height * 180 / (500 * (bounds.north - bounds.south));
+  const tilesInFrame = tiles.map(({ rectangle, paths }, index) => {
+    const longitude = (rectangle.x + rectangle.width / 2) * 360 / 1000 - 180;
+    const wrapped = nearLongitude(longitude, (bounds.west + bounds.east) / 2) - longitude;
+    const origin = mapPixel(bounds, frame, -180 + wrapped, 90);
+    const clip = `album-street-${index}`;
+    return `<g transform="translate(${origin.x} ${origin.y}) scale(${scaleX} ${scaleY})">
+      <defs><clipPath id="${clip}"><rect x="${rectangle.x}" y="${rectangle.y}" width="${rectangle.width}" height="${rectangle.height}"/></clipPath></defs>
+      <g clip-path="url(#${clip})">${printStreetLayers.map(([kind, color, width]) => {
+        const path = paths[kind];
+        if (!path) return "";
+        const attributes = `data-album-street-kind="${kind}" d="${path}"`;
+        // Atlas units must scale into drawing units before the SVG scales to output DPI.
+        return width ? `<path ${attributes} fill="none" stroke="${color}" stroke-width="${width / scaleX}" stroke-linecap="round"/>`
+          : `<path ${attributes} fill="${color}" fill-opacity=".72" fill-rule="evenodd"/>`;
+      }).join("")}</g></g>`;
+  }).join("");
+  if (!tilesInFrame) return "";
+  const boxes = markers.map(({ x, y, radius }) => ({
+    left: x - radius - 36, right: x + radius + 36, top: y - radius - 12, bottom: y + radius + 12,
+  }));
+  const names = new Set<string>();
+  const labels: string[] = [];
+  const center = (bounds.west + bounds.east) / 2;
+  for (const label of tiles.flatMap((tile) => tile.labels).sort((a, b) => b.priority - a.priority)) {
+    if (names.has(label.name) || (label.priority < 1 && bounds.east - bounds.west > .16)) continue;
+    const pos = mapPixel(bounds, frame, nearLongitude(label.x * 360 / 1000 - 180, center), 90 - label.y * 180 / 500);
+    const font = label.priority > 1 ? 36 : 28;
+    const half = textWidth(label.name, font) / 2 + 8;
+    const box = { left: pos.x - half, right: pos.x + half, top: pos.y - font, bottom: pos.y + 8 };
+    if (box.left < frame.x || box.top < frame.y || box.right > frame.x + frame.width || box.bottom > frame.y + frame.height ||
+      boxes.some((other) => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top)) continue;
+    boxes.push(box);
+    names.add(label.name);
+    labels.push(text(pos.x, pos.y, label.name, `fill="${palette.ink}" stroke="${palette.paper}" stroke-width="5"
+      stroke-linejoin="round" paint-order="stroke" font-family="${sans}" font-size="${font}" text-anchor="middle"`));
+    if (labels.length >= 24) break;
+  }
+  return `<g data-album-online-detail="true">${tilesInFrame}${labels.join("")}</g>`;
 }
 
 export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise<MapAlbumPage[]> {
@@ -849,21 +946,28 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
     import("./world-detail-borders.json"),
     import("./world-detail-lakes.json"),
     import("./world-detail-rivers.json"),
-    input.style === "satellite" ? readMapRaster("satellite").catch(() => "")
-      : input.style === "landscape" ? readMapRaster("landscape") : Promise.resolve(""),
+    input.style === "standard" ? Promise.resolve("") : readMapRaster(input.style).catch(() => ""),
   ]);
   const detail: Detail = { land, borders, lakes, rivers };
-  const satelliteFallback = input.style === "satellite" && !raster;
-  const style = satelliteFallback ? "standard" : input.style;
-  const mapPalette = style === "satellite" ? { ...palette, labelInk: "#f4f0de", labelHalo: "#17211b" } : palette;
+  const style = raster ? input.style : "standard";
+  const landscapeFallback = input.style === "landscape" && !raster;
+  const frameWidth = width - 2 * margin;
+  const satelliteLoader = input.style === "satellite" ? input.loadSatelliteDetails : undefined;
+  const creditWidthForLayout = input.fullBleed ? width - 126 : frameWidth;
+  const creditSize = input.fullBleed ? 33 : 31;
+  const extraCredits = wrapCredits([
+    ...(style === "satellite" ? [`Satellitenbild von ${satelliteSource.name}`] : []),
+    ...(input.loadDetails ? [streetCredit] : []),
+    ...(satelliteLoader ? onlineSatelliteCredits : []),
+  ], creditWidthForLayout, creditSize);
+  const footerExtra = Math.max(0, extraCredits.length - 1) * 38;
   const head = header(input, layout, palette);
   const columns = input.formatting?.listColumns ?? 2;
-  const availableRows = Math.max(1, Math.floor((height - 305 - head.mapTop - mapHeight) / 112));
+  const availableRows = Math.max(1, Math.floor((height - 305 - footerExtra - head.mapTop - mapHeight) / 112));
   const firstStops = Math.min(availableRows, Math.ceil(layout.firstStops / 2)) * columns;
   const continuedStops = Math.min(Math.ceil(layout.continuedStops / 2), Math.floor((height - 299 - head.mapTop) / 112)) * columns;
   const listedStops = input.fullBleed ? [] : transportOnly ? stops.filter((stop) => stop.arrivalMode).slice(0, firstStops) : stops;
-  const availableHeight = height - head.mapTop - 245;
-  const frameWidth = width - 2 * margin;
+  const availableHeight = height - head.mapTop - 245 - footerExtra;
   const coverRows = Math.ceil(Math.min(listedStops.length, firstStops) / columns);
   const frameHeight = coverRows
     ? Math.max(mapHeight, Math.min(frameWidth * 1.05, availableHeight - 72 - coverRows * 142))
@@ -886,14 +990,43 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
   const frame = { x: number(frameArea.x + (frameArea.width - fittedWidth) / 2),
     y: number(frameArea.y + (frameArea.height - fittedHeight) / 2),
     width: number(fittedWidth), height: number(fittedHeight) };
+  const printSize = { width: frame.width * size.width / width, height: frame.height * size.height / height };
+  const canLoadStreet = input.loadDetails && bounds.east - bounds.west <= 2 && bounds.north - bounds.south <= 2;
+  const [loadedStreet, loadedSatellite] = await Promise.all([
+    canLoadStreet ? input.loadDetails?.(bounds, printSize) : undefined,
+    satelliteLoader?.(bounds, printSize),
+  ]);
+  const satelliteTiles = loadedSatellite?.tiles ?? [];
+  const hasOnlineSatellite = satelliteTiles.length > 0;
+  const mapPalette = style === "satellite" || hasOnlineSatellite
+    ? { ...palette, labelInk: "#f4f0de", labelHalo: "#17211b" } : palette;
   const markers = albumMarkers({ ...input, points }, stops, bounds, frame, mapPalette);
   const cropStart = mapPixel(bounds, frame, subject.west, subject.north);
   const cropEnd = mapPixel(bounds, frame, subject.east, subject.south);
   const clipFrame = cropJourney
     ? { ...cropStart, width: cropEnd.x - cropStart.x, height: cropEnd.y - cropStart.y } : frame;
+  const streetArtwork = loadedStreet
+    ? printStreetArtwork(loadedStreet.tiles.filter((tile) => Object.keys(tile.paths).length > 0), bounds, frame, palette, markers.positions) : "";
+  const onlineDetail = input.loadDetails
+    ? !loadedStreet ? "wide" : !streetArtwork ? "unavailable" : loadedStreet.partial ? "partial" : "ready"
+    : undefined;
+  const credits = wrapCredits([
+    ...(style === "satellite" ? [`Satellitenbild von ${satelliteSource.name}`] : []),
+    ...(streetArtwork ? [streetCredit] : []),
+    ...(hasOnlineSatellite ? onlineSatelliteCredits : []),
+  ], creditWidthForLayout, creditSize);
+  const mapStatus = {
+    onlineDetail,
+    landscapeFallback,
+    satelliteFallback: input.style === "satellite" && !raster && loadedSatellite?.status !== "ready",
+    onlineSatellite: loadedSatellite?.status,
+    satelliteResolutionLimited: hasOnlineSatellite && Boolean(loadedSatellite?.limited),
+    satelliteSoftAtPrintScale: style === "satellite" && loadedSatellite?.status !== "ready" &&
+      Math.max(printSize.width / (bounds.east - bounds.west), printSize.height / (bounds.north - bounds.south)) > 30,
+  } satisfies Partial<MapAlbumPage>;
   const plate = `<defs><clipPath id="album-map-clip">${frameShape(frame, "", !input.fullBleed)}</clipPath></defs>
     <g clip-path="url(#album-map-clip)">
-      ${baseMap(detail, frame, bounds, style, raster, mapPalette)}
+      ${baseMap(detail, frame, bounds, style, raster, mapPalette, satelliteTiles)}${streetArtwork}
       ${input.showCountryNames ? countryNames(bounds, frame, markers.positions, mapPalette) : ""}
       ${input.showRoute === false ? "" : journeyLines(connections, bounds, frame, palette, clipFrame)}${markers.svg}
     </g>
@@ -902,10 +1035,9 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
   const sizeStatus = allStops.length ? { visibleStopCount: stops.length }
     : { visiblePhotoCount: points?.reduce((count, point) => count + (point.count ?? 1), 0) ?? 0 };
   if (input.fullBleed) {
-    const credit = "Kartendaten von Natural Earth";
-    const satelliteCredit = style === "satellite" ? satelliteSource.name : "";
-    const creditWidth = Math.max(textWidth(credit, 33), textWidth(satelliteCredit, 33)) + 42;
-    const creditHeight = satelliteCredit ? 96 : 58;
+    const creditLines = ["Kartendaten von Natural Earth", ...credits];
+    const creditWidth = Math.max(...creditLines.map((line) => textWidth(line, creditSize))) + 42;
+    const creditHeight = 58 + credits.length * 38;
     const corners = [
       { x: width - creditWidth - 42, y: height - creditHeight - 42 },
       { x: 42, y: height - creditHeight - 42 },
@@ -920,9 +1052,8 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
       <rect data-album-bleed="true" width="${width}" height="${height}" fill="${mapPalette.sea}"/>
       ${plate}
       <g><rect x="${number(creditX)}" y="${creditY}" width="${number(creditWidth)}" height="${creditHeight}" rx="8" fill="${palette.paper}" fill-opacity=".94"/>
-        ${text(creditX + 21, creditY + 39, credit, creditStyle)}
-        ${satelliteCredit ? text(creditX + 21, creditY + 77, satelliteCredit, creditStyle) : ""}</g>`);
-    return [{ svg, ...size, dpi, number: 1, total: 1, ...sizeStatus, ...(satelliteFallback && { satelliteFallback }) }];
+        ${creditLines.map((line, index) => text(creditX + 21, creditY + 39 + index * 38, line, creditStyle)).join("")}</g>`);
+    return [{ svg, ...size, dpi, number: 1, total: 1, ...sizeStatus, ...mapStatus }];
   }
 
   const groups = [listedStops.slice(0, firstStops)];
@@ -940,16 +1071,20 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
     const routeLegend = connections.length && input.showRoute !== false ? "Gestrichelte Linien verbinden Aufnahmeorte." : "";
     const legend = continuation ? "" : [markerLegend, routeLegend].filter(Boolean).join(" ");
     const pageNumber = groups.length > 1 ? `${index + 1} / ${groups.length}` : "";
-    const footer = `<line x1="${margin}" x2="${width - margin}" y1="${height - 147}" y2="${height - 147}" stroke="${palette.rule}" stroke-width="2"/>
-      ${text(margin, height - 92, continuation ? "Fotokarte · Stationen" : "Kartendaten von Natural Earth", `fill="${palette.muted}" font-family="${sans}" font-size="31"`)}
-      ${legend ? text(margin + 515, height - 92, legend, `fill="${palette.muted}" font-family="${sans}" font-size="31"`) : ""}
-      ${!continuation && style === "satellite" ? text(margin, height - 47, `Satellitenbild von ${satelliteSource.name}`,
-        `fill="${palette.muted}" font-family="${sans}" font-size="31"`) : ""}
-      ${pageNumber ? text(width - margin, height - 92, pageNumber, `fill="${palette.ink}" font-family="${sans}" font-size="31" text-anchor="end"`) : ""}`;
+    const footerLines = continuation ? [] : credits;
+    const footerBaseline = height - Math.max(92, 47 + footerLines.length * 38);
+    const footerRule = Math.min(height - 147, footerBaseline - 18);
+    const footerText = `fill="${palette.muted}" font-family="${sans}" font-size="31"`;
+    const legendFont = Math.min(31, (frameWidth - 660) / Math.max(1, textWidth(legend, 1)));
+    const footer = `<line x1="${margin}" x2="${width - margin}" y1="${footerRule}" y2="${footerRule}" stroke="${palette.rule}" stroke-width="2"/>
+      ${text(margin, footerBaseline, continuation ? "Fotokarte · Stationen" : "Kartendaten von Natural Earth", footerText)}
+      ${legend ? text(margin + 515, footerBaseline, legend, `fill="${palette.muted}" font-family="${sans}" font-size="${legendFont}"`) : ""}
+      ${footerLines.map((line, lineIndex) => text(margin, height - 47 - (footerLines.length - lineIndex - 1) * 38, line, footerText)).join("")}
+      ${pageNumber ? text(width - margin, footerBaseline, pageNumber, `fill="${palette.ink}" font-family="${sans}" font-size="31" text-anchor="end"`) : ""}`;
     const svg = albumPageSvg(size, layout, input.title, `
-      ${head.svg}${index === 0 ? plate : ""}${stationList(group, layout, listTop, height - 177, continuation, transportOnly,
+      ${head.svg}${index === 0 ? plate : ""}${stationList(group, layout, listTop, footerRule - 30, continuation, transportOnly,
         palette, markers.markerNumbers, input.formatting)}${footer}`);
-    return { svg, ...size, dpi, number: index + 1, total: groups.length, ...(!continuation && satelliteFallback && { satelliteFallback }),
+    return { svg, ...size, dpi, number: index + 1, total: groups.length, ...(!continuation && mapStatus),
       ...sizeStatus };
   });
 }

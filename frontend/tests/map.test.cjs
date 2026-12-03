@@ -1,7 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { boundsForDrag, boundsForView, countryLabels, gridForSize, groupJourneyStops, journeyConnectionSegments, layoutMapLabels, mapScale, markerPixelPosition, normalizedView } =
+const { boundsForDrag, boundsForView, countryLabels, gridForSize, groupJourneyStops, journeyConnectionSegments, layoutMapLabels, mapScale, markerPixelPosition, normalizedView, streetDetailLevel } =
   require('./load-typescript.cjs')('src/components/map/WorldMap.tsx');
+
+test('street detail switches by meters per visible pixel', () => {
+  assert.deepEqual([70, 32, 12, 8, 2].map(streetDetailLevel), ['city', 'district', 'district', 'street', 'street']);
+});
 
 function assertValidBounds(bounds) {
   assert.ok(Number.isFinite(bounds.west) && Number.isFinite(bounds.east));
@@ -157,4 +161,44 @@ test('journey markers group return visits without losing their stop IDs', () => 
   const ids = ({ stops }) => stops.map(({ id }) => id);
   assert.deepEqual(groupJourneyStops(stops, wide, size).map(ids), [['1', '3', '4'], ['2']]);
   assert.deepEqual(groupJourneyStops(stops, close, size).map(ids), [['1', '4'], ['3']]);
+});
+
+test('print streets align across the date line and preserve stroke proportions at different densities', async () => {
+  const { buildMapAlbumArtwork } = require('./load-typescript.cjs')('src/components/map/MapAlbumArtwork.ts');
+  const bounds = { west: 179.8, east: 180.2, north: 52.65, south: 52.35 };
+  const tiles = [
+    { key: 'west', rectangle: { x: 999.5, y: 103.5, width: .5, height: 1 }, paths: { mainRoad: 'M999.5 104 1000 104' }, labels: [] },
+    { key: 'east', rectangle: { x: 0, y: 103.5, width: .5, height: 1 }, paths: { mainRoad: 'M0 104 .5 104' }, labels: [] },
+  ];
+  const render = async (dpi) => (await buildMapAlbumArtwork({
+    format: 'book-landscape', title: 'Datumsgrenze', style: 'satellite', bounds, dpi,
+    loadDetails: async () => ({ tiles, partial: false }),
+  }))[0];
+  const [low, high] = await Promise.all([render(150), render(400)]);
+  assert.equal(low.onlineDetail, 'ready');
+  assert.ok(high.width > low.width * 2);
+  assert.match(high.svg, /openstreetmap.org\/copyright · OpenFreeMap · OpenMapTiles/);
+  const road = /data-album-street-kind="mainRoad"[^>]+stroke-width="([0-9.]+)"[^>]*>/g;
+  const strokes = (page) => [...page.svg.matchAll(road)].map(([, width]) => Number(width));
+  assert.equal(strokes(low).length, 2);
+  assert.equal(strokes(high).length, 2);
+  assert.ok(strokes(high).every((width, index) => width > 0 && width < 1 && Math.abs(width - strokes(low)[index]) < 1e-10));
+  assert.doesNotMatch(high.svg.match(road)[0], /non-scaling-stroke/);
+  const transforms = [...high.svg.matchAll(/translate\(([-0-9.]+) [-0-9.]+\) scale\(([-0-9.]+) [-0-9.]+\)">\s*<defs><clipPath id="album-street-/g)];
+  assert.equal(transforms.length, 2);
+  const [[, westOrigin, westScale], [, eastOrigin, eastScale]] = transforms;
+  assert.ok(Math.abs((Number(westOrigin) + 1000 * Number(westScale)) - Number(eastOrigin)) < .001);
+  assert.equal(westScale, eastScale);
+});
+
+test('inferred photo matches cannot move a hidden stop override', () => {
+  const { albumStopAnchors, resolveAlbumAnnotations } = require('./load-typescript.cjs')('src/components/map/MapAlbumArtwork.ts');
+  const stops = [
+    { id: '17', image_ids: [17, 25], inferred_image_ids: [25] },
+    { id: '42', image_ids: [42, 17], inferred_image_ids: [17, 42] },
+  ];
+  assert.deepEqual(albumStopAnchors(stops[1]), []);
+  const resolved = resolveAlbumAnnotations(stops, new Set(), {}, {}, { 7: ['17'], 25: ['25'] },
+    { 7: { hidden: true }, 25: { hidden: true } });
+  assert.deepEqual(resolved.overrides, { keys: { 17: '7' }, unresolved: ['25'] });
 });

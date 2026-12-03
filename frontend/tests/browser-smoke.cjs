@@ -777,18 +777,34 @@ async function onlineMapDetailsFlow(browser, errors) {
     await page.getByText(/Offline-Übersicht · Straßen/).waitFor();
     assert.equal(requested.length, 0, 'Zooming contacted a map provider before opt-in');
     await page.getByRole('img', { name: /^Maßstab .* (m|km)$/ }).waitFor();
-    await online.check();
+    await page.getByRole('button', { name: 'Online-Kartendetails einblenden' }).click();
+    assert.equal(await online.isChecked(), true);
     const landscape = maps.locator('[data-map-raster-detail="landscape"] image').first();
     const roads = maps.locator('.gps-map__street-detail path').first();
     await landscape.waitFor();
-    await roads.waitFor();
+    await roads.waitFor({ state: "attached" });
     await page.getByRole('link', { name: 'OpenFreeMap' }).waitFor();
     assert.ok(requested.some((tile) => tile.source === 'street' && tile.z >= 11));
+
+    const layers = maps.locator('.gps-map__street-detail');
+    const buildings = layers.locator('[data-street-kind="building"]');
+    const controls = page.getByRole('group', { name: 'Kartensteuerung' });
+    const closer = controls.getByRole('button', { name: 'Vergrößern', exact: true });
+    const farther = controls.getByRole('button', { name: 'Verkleinern', exact: true });
+    for (let steps = 0; await layers.getAttribute('data-street-level') !== 'street' && steps < 10; steps++) {
+      await closer.click();
+    }
+    await buildings.first().waitFor();
+    for (let steps = 0; await layers.getAttribute('data-street-level') === 'street' && steps < 6; steps++) {
+      await farther.click();
+    }
+    await buildings.first().waitFor({ state: 'detached' });
+    await layers.locator('[data-street-kind="mainRoad"]').first().waitFor({ state: 'attached' });
 
     await style.selectOption('satellite');
     const retry = page.getByRole('button', { name: 'Kartendetails erneut laden' });
     await retry.waitFor();
-    await roads.waitFor();
+    await roads.waitFor({ state: "attached" });
     await maps.locator('.gps-map__satellite[visibility="visible"]').waitFor({ state: 'attached' });
     satelliteAvailable = true;
     await retry.click();
@@ -1837,10 +1853,24 @@ async function denseJourneyReview(browser, errors) {
     const order = discovery.getByLabel('Reihenfolge', { exact: true });
     await proposalDates.first().waitFor();
     const newest = await proposalDates.first().getAttribute('datetime');
-    const oldest = await proposalDates.last().getAttribute('datetime');
-    assert.ok(newest > oldest);
+    const oldestInitiallyVisible = await proposalDates.last().getAttribute('datetime');
+    assert.ok(newest > oldestInitiallyVisible);
+    const moreTrips = discovery.getByRole('button', { name: 'Weitere Reisevorschläge anzeigen' });
+    const hasMoreTrips = await moreTrips.isVisible();
+    if (process.env.UI_SMOKE_LARGE_JOURNEY === '1') assert.ok(hasMoreTrips, 'Expected the large fixture to span trip batches');
+    if (hasMoreTrips) {
+      assert.equal(await proposalDates.count(), 24, 'Initial trip batch should be bounded');
+      await moreTrips.press('Enter');
+      await proposals.getByRole('button').nth(24).and(page.locator(':focus')).waitFor();
+      const expandedTripCount = await proposalDates.count();
+      assert.ok(expandedTripCount > 24 && expandedTripCount <= 48);
+      if (process.env.UI_SMOKE_LARGE_JOURNEY === '1') assert.equal(expandedTripCount, 48);
+    }
     await order.selectOption('oldest');
-    assert.equal(await proposalDates.first().getAttribute('datetime'), oldest);
+    const oldest = await proposalDates.first().getAttribute('datetime');
+    assert.ok(oldest <= oldestInitiallyVisible, 'Sort must consider trips beyond the displayed batch');
+    if (hasMoreTrips) assert.equal(await proposalDates.count(), 24, 'Changing sort should reset the displayed batch');
+    else assert.equal(oldest, oldestInitiallyVisible);
     await year.selectOption('2024');
     const filteredDates = await proposalDates.evaluateAll((dates) => dates.map((item) => item.dateTime));
     assert.ok(filteredDates.length > 0 && filteredDates.every((value) => value.startsWith('2024')));
@@ -1851,6 +1881,13 @@ async function denseJourneyReview(browser, errors) {
     await year.selectOption('');
     await order.selectOption('newest');
     assert.equal(await proposalDates.first().getAttribute('datetime'), newest);
+    if (hasMoreTrips) {
+      await tripSearch.fill(oldest);
+      const olderTrip = proposals.locator(`time:first-child[datetime="${oldest}"]`).first();
+      await olderTrip.waitFor();
+      await tripSearch.clear();
+      assert.equal(await proposalDates.count(), 24, 'Clearing search should restore the first batch');
+    }
     await discovery.getByText('Reisen entdecken', { exact: true }).click();
     await scope.selectOption('Europa');
     await page.getByLabel('Zeitraum', { exact: true }).selectOption('custom');
@@ -1879,6 +1916,12 @@ async function denseJourneyReview(browser, errors) {
     await page.getByRole('group', { name: 'Kartenansicht' }).getByRole('button', { name: 'Stopps', exact: true }).click();
     await page.getByRole('button', { name: 'Fotobuchbild gestalten' }).click();
     const album = page.getByRole('dialog', { name: 'Fotobuchbild erstellen' });
+    assert.equal(await album.getByLabel('Layout', { exact: true }).inputValue(), 'map');
+    assert.equal(await album.getByLabel('Format', { exact: true }).inputValue(), 'book-landscape');
+    assert.equal(await album.getByLabel('Farbwelt', { exact: true }).inputValue(), 'sand');
+    await album.getByText('Darstellung', { exact: true }).click();
+    assert.equal(await album.getByLabel('Kartenstil', { exact: true }).inputValue(), 'landscape');
+    await album.getByText('Darstellung', { exact: true }).click();
     await album.getByLabel('Layout', { exact: true }).selectOption('list');
     await album.getByLabel('Format', { exact: true }).selectOption({ label: 'Eigene Größe' });
     await album.getByLabel('Breite (px)', { exact: true }).fill('2400');
@@ -2007,12 +2050,80 @@ async function denseJourneyReview(browser, errors) {
     assert.match(printSvg, /Unser Wiener Kaffeehaus/);
     assert.equal((printSvg.match(/data-album-connection=/g) ?? []).length, 2,
       'The print view should omit both incident lines without bridging the hidden stop');
+    let detailAvailability = 'offline';
+    let firstDetailUrl;
+    await page.route('**/api/map/detail-tiles/street/**', (route) => {
+      const url = route.request().url();
+      if (detailAvailability === 'partial') firstDetailUrl ??= url;
+      return detailAvailability === 'ready' || (detailAvailability === 'partial' && url === firstDetailUrl)
+        ? route.fulfill({ contentType: 'application/vnd.mapbox-vector-tile', body: streetTileFixture() })
+        : route.fulfill({ status: 503 });
+    });
+    await album.getByText('Darstellung', { exact: true }).click();
+    const printDetails = album.getByRole('checkbox', { name: 'Straßen und Gebäude einbetten' });
+    assert.equal(await printDetails.isChecked(), false);
+    await printDetails.check();
+    const retryDetails = album.getByRole('button', { name: 'Online-Kartendetails erneut laden' });
+    await retryDetails.waitFor();
+    detailAvailability = 'partial';
+    await retryDetails.click();
+    await album.locator('[data-print-online-detail="partial"][aria-busy="false"] img').waitFor();
+    await album.getByText('Einige Online-Kartendetails fehlen. Lücken zeigt die Offline-Karte.', { exact: false }).waitFor();
+    detailAvailability = 'ready';
+    await retryDetails.click();
+    const onlineArtwork = album.locator('[data-print-online-detail="ready"][aria-busy="false"] img');
+    await onlineArtwork.waitFor();
+    const onlineSvg = await onlineArtwork.evaluate((image) => fetch(image.src).then((response) => response.text()));
+    assert.match(onlineSvg, /data-album-online-detail/);
+    assert.match(onlineSvg, /openstreetmap.org\/copyright/);
+    assert.match(onlineSvg, /OpenMapTiles/);
     await screenshot(page, 'fotobuch-reisekarte-korrigiert');
     const printed = page.waitForEvent('download');
     await album.getByRole('button', { name: 'PNG speichern', exact: true }).click();
     const printPng = fs.readFileSync(await (await printed).path());
     assert.deepEqual([printPng.readUInt32BE(16), printPng.readUInt32BE(20)], [3307, 2480]);
     assert.equal(printPng.readUInt32BE(printPng.indexOf(Buffer.from('pHYs')) + 4), 11811);
+    await printDetails.uncheck();
+    const printStyle = album.getByLabel('Kartenstil', { exact: true });
+    const satelliteDetails = album.getByRole('checkbox', { name: 'Hochauflösende Satellitendetails einbetten' });
+    const satelliteImage = Buffer.from(await page.evaluate(() => {
+      const tile = document.createElement('canvas');
+      tile.width = tile.height = 1024;
+      const paint = tile.getContext('2d');
+      paint.fillStyle = '#778d70';
+      paint.fillRect(0, 0, tile.width, tile.height);
+      return tile.toDataURL('image/png').split(',')[1];
+    }), 'base64');
+    let satelliteRequests = 0;
+    let satelliteAvailable = false;
+    await page.route('**/api/map/detail-tiles/satellite/**', (route) => {
+      satelliteRequests++;
+      const request = new URL(route.request().url());
+      assert.deepEqual([...request.searchParams], [['pixels', '1024']]);
+      return satelliteAvailable ? route.fulfill({ contentType: 'image/png', body: satelliteImage }) : route.fulfill({ status: 503 });
+    });
+    await printStyle.selectOption('satellite');
+    assert.equal(await satelliteDetails.isChecked(), false);
+    await album.getByText('Die Offline-Satellitenübersicht wirkt bei dieser Vergrößerung weich.', { exact: false }).waitFor();
+    assert.equal(satelliteRequests, 0);
+    await satelliteDetails.check();
+    const retrySatellite = album.getByRole('button', { name: 'Satellitendetails erneut laden' });
+    await retrySatellite.waitFor();
+    satelliteAvailable = true;
+    await retrySatellite.click();
+    const satellitePreview = album.locator('[data-print-online-satellite="ready"][aria-busy="false"] img');
+    await satellitePreview.waitFor();
+    const satelliteSvg = await satellitePreview.evaluate((image) => fetch(image.src).then((response) => response.text()));
+    assert.match(satelliteSvg, /data-album-online-satellite="true"/);
+    assert.match(satelliteSvg, /data:image\/png;base64,/);
+    assert.match(satelliteSvg, /Copernicus-Sentinel-Daten 2016\/2017/);
+    assert.match(satelliteSvg, /creativecommons.org\/licenses\/by\/4.0/);
+    assert.doesNotMatch(satelliteSvg, /\/api\/map\/detail-tiles\/satellite/);
+    const satelliteDownload = page.waitForEvent('download');
+    await album.getByRole('button', { name: 'PNG speichern', exact: true }).click();
+    const satellitePng = fs.readFileSync(await (await satelliteDownload).path());
+    assert.deepEqual([satellitePng.readUInt32BE(16), satellitePng.readUInt32BE(20)], [3307, 2480]);
+    assert.equal(satellitePng.readUInt32BE(satellitePng.indexOf(Buffer.from('pHYs')) + 4), 11811);
     await album.getByRole('button', { name: 'Entwurf im Album speichern', exact: true }).click();
     await album.getByText('Entwurf im Album gespeichert.', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
@@ -2020,6 +2131,9 @@ async function denseJourneyReview(browser, errors) {
     await page.getByText('5 Stopps · 25 Fotos', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Fotobuchentwurf öffnen' }).click();
     await album.getByText('Stopps beschriften', { exact: true }).click();
+    await album.getByText('Darstellung', { exact: true }).click();
+    assert.equal(await printDetails.isChecked(), false);
+    assert.equal(await satelliteDetails.isChecked(), false);
     await printStop.selectOption(movedId);
     assert.equal(await album.getByLabel('Breitengrad').inputValue(), '48.21');
     assert.equal(await album.getByLabel('Eigener Ortsname').inputValue(), 'Unser Wiener Kaffeehaus');

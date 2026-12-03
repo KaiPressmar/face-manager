@@ -48,6 +48,21 @@ class MapDetailTilesTest(unittest.TestCase):
         self.assertIsNone(redirect_handler.redirect_request(None, None, 302, "Found", {}, "https://elsewhere.invalid"))
 
     @patch.object(tiles, "build_opener")
+    def test_print_blocks_request_larger_satellite_images_within_native_resolution(self, opener):
+        jpeg = b"\xff\xd8\xffpreview"
+        opener.return_value.open.return_value = ProviderResponse(jpeg, "image/jpeg")
+        for source, zoom, pixels in (("satellite", 12, 1024), ("satellite", 11, 768),
+                                     ("landscape", 11, 1024), ("street", 11, 1024)):
+            with self.assertRaises(HTTPException) as failure:
+                get_map_detail_tile(source, zoom, 0, 0, pixels)
+            self.assertEqual(failure.exception.status_code, 422)
+        opener.assert_not_called()
+        self.assertEqual(get_map_detail_tile("satellite", 11, 2048, 1023, 1024).body, jpeg)
+        query = parse_qs(urlsplit(opener.return_value.open.call_args.args[0].full_url).query)
+        self.assertEqual((query["WIDTH"], query["HEIGHT"]), (["1024"], ["1024"]))
+        self.assertEqual(query["BBOX"], ["0,0,0.087890625,0.087890625"])
+
+    @patch.object(tiles, "build_opener")
     def test_vector_gzip_is_decompressed_with_a_size_limit(self, opener):
         vector_bytes = b"\x1a\x03map"
         provider = opener.return_value.open

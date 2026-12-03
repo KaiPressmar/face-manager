@@ -34,10 +34,10 @@ module.exports = async function albumDraftAnnotationsFlow(browser, errors, newPa
     const book = page.getByRole('dialog', { name: 'Fotobuchbild erstellen' });
     const close = () => book.getByRole('button', { name: 'Schließen', exact: true }).click();
     const preview = book.locator('.gps-album-dialog__preview[aria-busy="false"] img');
-    const open = async () => {
+    const open = async ({ ready = true } = {}) => {
       await page.goto(`${webBase}/#/weltkarte/album/${albumId}`);
       await page.getByRole('button', { name: /^(Fotobuchbild gestalten|Fotobuchentwurf öffnen)$/ }).click();
-      await preview.waitFor();
+      if (ready) await preview.waitFor();
     };
     const sections = async () => {
       await book.getByText('Stopps beschriften', { exact: true }).click();
@@ -194,9 +194,18 @@ module.exports = async function albumDraftAnnotationsFlow(browser, errors, newPa
       },
     } });
     assert.ok(patched.ok(), await patched.text());
-    await open();
+    let tileRequests = 0;
+    await page.route('**/api/map/detail-tiles/street/**', (route) => {
+      tileRequests += 1;
+      return route.fulfill({ status: 503 });
+    });
+    await open({ ready: false });
     await book.getByRole('alert').getByText(/Erst dann ist der Export möglich/).waitFor();
+    await book.getByText('Darstellung', { exact: true }).click();
+    assert.ok(await book.getByRole('checkbox', { name: 'Straßen und Gebäude einbetten' }).isDisabled());
     assert.ok(await book.getByRole('button', { name: 'PNG speichern', exact: true }).isDisabled());
+    assert.equal(await preview.count(), 0, 'A hidden stop with uncertain membership appeared in the preview');
+    assert.equal(tileRequests, 0, 'The map requested online tiles before the hidden stop could be resolved');
     console.log('PASS photobook draft normalization, print position and visibility, responsive editing, and ambiguity recovery');
   } finally {
     if (albumId) await page.request.delete(`${apiBase}/albums/${albumId}`);

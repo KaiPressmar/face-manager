@@ -177,7 +177,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Gestaltung weiterverwenden",
         text: "Wähle Format und Layout. Mit „Ausschnitt anpassen“ kannst du die Karte in der Vorschau verschieben und vergrößern. Unter „Stopps beschriften“ kannst du Namen und Position von Stopps ändern oder sie ausblenden. Unter „Datei exportieren“ speicherst du einzelne Seiten als PNG oder mehrere als ZIP.",
-        note: "Mit „Entwurf im Album speichern“ kannst du später unter „Bilder → Alben“ weiterarbeiten.",
+        note: "Unter „Darstellung“ kannst du für kleine Ausschnitte Straßen und Gebäude einbetten. Im Satellitenstil kannst du höher aufgelöste Satellitendetails für den Druck laden. Mit „Entwurf im Album speichern“ kannst du später unter „Bilder → Alben“ weiterarbeiten.",
         anchors: ["photobook"],
       },
     ],

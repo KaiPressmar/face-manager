@@ -1,6 +1,8 @@
+import { loadStreetTiles, visiblePrintStreetTiles, type StreetTileData } from "./streetTiles";
+import { loadPrintRaster } from "./MapPrintRaster";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
-import { fetchMapPoints, fetchSelectedMapPoints, type MapPoint } from "../../utils/api";
+import { API_BASE, fetchMapPoints, fetchSelectedMapPoints, type MapPoint } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
 import type { Journey, JourneyDetail } from "./mapData";
 import { describeJourneyPlaces, findNearbyPlace, loadJourneyPlaces, type JourneyPlace } from "./journeyPlaces";
@@ -88,6 +90,14 @@ const formatOptions = [
 ] as const;
 const searchKey = (value: string) => value.toLocaleLowerCase("de").normalize("NFD").replace(/\p{Diacritic}/gu, "");
 const colorFields = [["paper", "Papierfarbe"], ["accent", "Akzentfarbe"], ["land", "Landfarbe"], ["water", "Wasserfarbe"]] as const;
+const recommendedDesign = {
+  format: "book-landscape",
+  layout: "map",
+  palette: "sand",
+  style: "landscape",
+  dpi: 300,
+  showCountryNames: false,
+} as const;
 const defaultCustomDimensions = { width: 3000, height: 3000 };
 const normalizedColors = (colors?: AlbumCustomColors): AlbumCustomColors => Object.fromEntries(colorFields.flatMap(([field]) => {
   const value = colors?.[field];
@@ -199,6 +209,10 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const restoredSource = draft?.source ?? (initialOpening.replaySource ? initialOpening.source : undefined);
   const sourceNeedsFetch = Boolean(restoredSource?.journey || restoredSource?.trip);
   const [retry, setRetry] = useState(0);
+  const [onlineExportDetails, setOnlineExportDetails] = useState(false);
+  const [onlineSatelliteDetails, setOnlineSatelliteDetails] = useState(false);
+  const [detailRetry, setDetailRetry] = useState(0);
+  const printTiles = useRef(new Map<string, StreetTileData>());
   const [restored, setRestored] = useState<{
     source: MapDraftSource; retry: number;
     result?: Exclude<Awaited<ReturnType<typeof fetchMapDraftSource>>, { indexing: true }>;
@@ -217,13 +231,13 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const defaultTitle = opening.scopeTitle?.trim().slice(0, 72) || (hasJourney ? "Meine Reise" : "Meine Fotokarte");
   const [title, setTitle] = useState(draft?.title ?? defaultTitle);
   const [subtitle, setSubtitle] = useState(draft?.subtitle ?? "");
-  const [format, setFormat] = useState<AlbumFormat>(draft?.format ?? "a4");
+  const [format, setFormat] = useState<AlbumFormat>(draft?.format ?? recommendedDesign.format);
   const [width, setWidth] = useState(String(draft?.dimensions.width ?? 3000));
   const [height, setHeight] = useState(String(draft?.dimensions.height ?? 3000));
   const [sizeUnit, setSizeUnit] = useState<"px" | "mm">("px");
-  const [dpi, setDpi] = useState<AlbumDpi>(draft?.dpi ?? 300);
+  const [dpi, setDpi] = useState<AlbumDpi>(draft?.dpi ?? recommendedDesign.dpi);
   const [lastCustomDimensions, setLastCustomDimensions] = useState(draft?.dimensions ?? defaultCustomDimensions);
-  const [palette, setPalette] = useState<AlbumPalette>(draft?.palette ?? "sand");
+  const [palette, setPalette] = useState<AlbumPalette>(draft?.palette ?? recommendedDesign.palette);
   const [accent, setAccent] = useState<AlbumAccent>(draft?.accent ?? "automatic");
   const [colors, setColors] = useState<AlbumCustomColors>(draft?.colors ?? {});
   const [formatting, setFormatting] = useState<AlbumFormatting>(draft?.formatting ?? {});
@@ -234,10 +248,10 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const [useViewport, setUseViewport] = useState(Boolean(canChangeArea && draft?.useViewport));
   const [viewportSnapshot, setViewportSnapshot] = useState(draft?.viewportSnapshot ?? opening.viewport);
   const [transports, setTransports] = useState<Partial<Record<string, AlbumTransport>>>(draft?.transports ?? {});
-  const [style, setStyle] = useState(draft?.style ?? opening.style);
-  const [showNames, setShowNames] = useState(draft?.showNames ?? opening.showCountryNames);
+  const [style, setStyle] = useState<MapStyle>(draft?.style ?? (draft ? opening.style : recommendedDesign.style));
+  const [showNames, setShowNames] = useState(draft?.showNames ?? (draft ? opening.showCountryNames : recommendedDesign.showCountryNames));
   const [showPeriod, setShowPeriod] = useState(draft?.showPeriod ?? true);
-  const [layout, setLayout] = useState<AlbumLayout>(draft?.fullBleed ? "bleed" : draft?.showStopsList && hasJourney ? "list" : "map");
+  const [layout, setLayout] = useState<AlbumLayout>(draft?.fullBleed ? "bleed" : draft?.showStopsList && hasJourney ? "list" : recommendedDesign.layout);
   const [markerStyle, setMarkerStyle] = useState<AlbumMarkerStyle>(draft?.markerStyle ?? "standard");
   const [showPlaceNames, setShowPlaceNames] = useState(draft?.showPlaceNames ?? hasJourney);
   const [showRoute, setShowRoute] = useState(draft?.showRoute ?? true);
@@ -301,16 +315,6 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const draftStatus = dirty ? "Änderungen am Entwurf sind noch nicht gespeichert."
     : draftPersisted ? "Entwurf im Album gespeichert." : "Für dieses Album ist noch kein Entwurf gespeichert.";
   const defaultColors = albumPaletteColors(palette, accent, Boolean(opening.journey), style);
-  const renderKey = `${designKey}:${retry}`;
-  const pages = canRender && rendered?.key === renderKey && rendered.opening === opening && rendered.data === data
-    ? rendered.pages : [];
-  const page = pages[pageIndex];
-  const previewCount = rendered?.pages.length ?? 0;
-  const canExportArchive = previewCount > 1 && previewCount <= MAX_ALBUM_ARCHIVE_PAGES;
-  const previewIndex = Math.min(pageIndex, Math.max(0, previewCount - 1));
-  const previewPage = rendered?.pages[previewIndex];
-  const error = sourceResult?.error || dataError || (renderError?.key === renderKey ? renderError.text : "");
-  const updatingPreview = (!sourceReady || canRender && !page) && !error;
   const stops = useMemo(() => {
     if (!opening.journey) return undefined;
     const places = describeJourneyPlaces(opening.journey.stops, data?.places);
@@ -371,7 +375,18 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   }, [stops, stopOverrides, annotationOverrides, placeNames, annotationStopNames, placeIndex, opening.journey, transports, annotationLegs]);
   const allStopsHidden = Boolean(stops?.length && !printRoute.stops?.length);
   const unresolvedHiddenStop = annotations.overrides.unresolved.some((id) => stopOverrides[id].hidden);
-  const canExport = Boolean(page && !unresolvedHiddenStop);
+  const canBuildPreview = canRender && !unresolvedHiddenStop && !allStopsHidden;
+  const renderKey = `${designKey}:${retry}:${onlineExportDetails}:${onlineSatelliteDetails}:${detailRetry}`;
+  const pages = canBuildPreview && rendered?.key === renderKey && rendered.opening === opening && rendered.data === data
+    ? rendered.pages : [];
+  const page = pages[pageIndex];
+  const previewCount = unresolvedHiddenStop ? 0 : rendered?.pages.length ?? 0;
+  const canExportArchive = previewCount > 1 && previewCount <= MAX_ALBUM_ARCHIVE_PAGES;
+  const previewIndex = Math.min(pageIndex, Math.max(0, previewCount - 1));
+  const previewPage = unresolvedHiddenStop ? undefined : rendered?.pages[previewIndex];
+  const error = sourceResult?.error || dataError || (renderError?.key === renderKey ? renderError.text : "");
+  const updatingPreview = (!sourceReady || canBuildPreview && !page) && !error;
+  const canExport = Boolean(page);
   const printSize = format === "book-landscape" || format === "book-portrait"
     ? albumBookDimensions[format]
     : size && [size.width / dpi * MM_PER_INCH, size.height / dpi * MM_PER_INCH];
@@ -441,14 +456,22 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   }, [opening, bounds, queryBounds, queryingCrop, retry, sourceReady]);
 
   useEffect(() => {
-    if (!data || !canRender || allStopsHidden) return;
+    if (!data || !canBuildPreview) return;
     let current = true;
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void buildMapAlbumArtwork({
         format, dimensions: savedDimensions, dpi, title: fileTitle, subtitle: subtitle.trim(), period: showPeriod ? albumPeriod(opening) : undefined,
         palette, accent, colors: validColors, formatting, style, showCountryNames: showNames, showStopsList, bounds, contextPercent, markerScale,
         fullBleed, framing, markerStyle, showPlaceNames, showRoute, points,
         stops: printRoute.stops, connections: printRoute.connections,
+        loadDetails: onlineExportDetails ? async (frame, size) => {
+          const requested = visiblePrintStreetTiles(frame, size);
+          const tiles = await loadStreetTiles(requested, printTiles.current, controller.signal, API_BASE);
+          return { tiles, partial: tiles.length < requested.length };
+        } : undefined,
+        loadSatelliteDetails: style === "satellite" && onlineSatelliteDetails
+          ? (frame, size) => loadPrintRaster("satellite", frame, size, controller.signal, API_BASE) : undefined,
         fitJourney: Boolean(opening.journey && !useViewport), journeyPadding: opening.journeyDetail === "city" ? .014 : .09,
       }).then((pages) => {
         if (current) {
@@ -460,13 +483,16 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         if (current) setRenderError({ key: renderKey, text: failure instanceof Error ? failure.message : "Die Vorschau konnte nicht erstellt werden." });
       });
     }, 120);
-    return () => { current = false; window.clearTimeout(timer); };
-  }, [data, canRender, fileTitle, format, savedDimensions, dpi, opening, palette, accent, validColors, formatting, style,
-    showNames, showPeriod, showStopsList, subtitle, renderKey, bounds, contextPercent, markerScale, printRoute, useViewport, allStopsHidden,
-    fullBleed, framing, markerStyle, showPlaceNames, showRoute, points]);
+    return () => { current = false; controller.abort(); window.clearTimeout(timer); };
+  }, [data, canBuildPreview, fileTitle, format, savedDimensions, dpi, opening, palette, accent, validColors, formatting, style,
+    showNames, showPeriod, showStopsList, subtitle, renderKey, bounds, contextPercent, markerScale, printRoute, useViewport,
+    fullBleed, framing, markerStyle, showPlaceNames, showRoute, points, onlineExportDetails, onlineSatelliteDetails]);
 
   useEffect(() => {
-    if (!previewPage) return;
+    if (!previewPage) {
+      setPreview(undefined);
+      return;
+    }
     const url = URL.createObjectURL(new Blob([previewPage.svg], { type: "image/svg+xml;charset=utf-8" }));
     setPreview({ page: previewPage, url });
     return () => URL.revokeObjectURL(url);
@@ -711,10 +737,12 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
       <div className="gps-album-dialog__body">
       <section ref={previewArea} className="gps-album-dialog__preview-area" aria-label="Druckvorschau" tabIndex={-1}>
         {opening.scopeTitle && <p className="gps-album-dialog__feedback gps-album-dialog__scope">{opening.scopeTitle}</p>}
-        <div className="gps-album-dialog__preview" aria-busy={updatingPreview && !allStopsHidden}>
-          {!allStopsHidden && preview && preview.page === previewPage && <img src={preview.url} alt="Vorschau des Fotobuchbildes" />}
+        <div className="gps-album-dialog__preview" data-print-online-detail={page?.onlineDetail} data-print-online-satellite={page?.onlineSatellite}
+          aria-busy={updatingPreview && !allStopsHidden}>
+          {!allStopsHidden && !unresolvedHiddenStop && preview && preview.page === previewPage && <img src={preview.url} alt="Vorschau des Fotobuchbildes" />}
           {allStopsHidden ? <p role="alert">Blende mindestens einen Stopp ein, um eine Reisekarte zu exportieren.</p>
-            : !preview && !updatingPreview && <p>Die Druckvorschau erscheint hier.</p>}
+            : unresolvedHiddenStop ? <p>Ordne zuerst die ausgeblendeten Stopps zu.</p>
+              : !preview && !updatingPreview && <p>Die Druckvorschau erscheint hier.</p>}
         </div>
         <div className="gps-album-dialog__preview-context">
           {previewCount > 1 && <div role="group" aria-label="Fotobuchseiten" className="gps-album-dialog__pages">
@@ -734,6 +762,13 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         {unresolvedHiddenStop && <p className="gps-album-dialog__feedback" role="alert">
           Ordne den ausgeblendeten Stopp unter „Nicht zugeordnete Angaben und Stoppkorrekturen“ neu zu oder entferne die Korrektur. Erst dann ist der Export möglich.
         </p>}
+        {page?.onlineDetail === "wide" && <p role="status" className="gps-album-dialog__feedback">
+          Wähle einen kleineren Kartenausschnitt, um Straßen und Gebäude einzubetten.
+        </p>}
+        {(page?.onlineDetail === "partial" || page?.onlineDetail === "unavailable") && <p role="status" className="gps-album-dialog__feedback">
+          {page.onlineDetail === "partial" ? "Einige Online-Kartendetails fehlen. Lücken zeigt die Offline-Karte." : "Online-Kartendetails sind gerade nicht verfügbar. Die Vorschau zeigt die Offline-Karte."}{" "}
+          <button type="button" disabled={busy} onClick={() => setDetailRetry((value) => value + 1)}>Online-Kartendetails erneut laden</button>
+        </p>}
         {!size && <p className="gps-album-dialog__feedback">Prüfe die Bildgröße.</p>}
         {invalidColor && <p className="gps-album-dialog__feedback">Prüfe die Hexcodes unter „Eigene Farben“.</p>}
         {page && <div className="gps-album-dialog__coverage">
@@ -746,11 +781,23 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         {error && <p className="gps-album-dialog__feedback" role="alert">{error}{" "}<button type="button" onClick={() => {
           setData(null); setRenderError(undefined); setRetry((value) => value + 1);
         }}>Erneut versuchen</button></p>}
-        {page?.satelliteFallback && <p className="gps-album-dialog__feedback" role="status">Satellitenbild nicht verfügbar. Die Standardkarte wird verwendet.</p>}
+        {page?.landscapeFallback && <p className="gps-album-dialog__feedback" role="status">Das Relief konnte nicht geladen werden. Die Vorschau zeigt die Standardkarte.</p>}
+        {page?.satelliteFallback && <p className="gps-album-dialog__feedback" role="status">Die Satellitenübersicht konnte nicht geladen werden. Die Standardkarte füllt die fehlenden Bereiche.</p>}
+        {(page?.onlineSatellite === "partial" || page?.onlineSatellite === "unavailable") && <p role="status" className="gps-album-dialog__feedback">
+          {page.onlineSatellite === "partial" ? "Einige Satellitenkacheln fehlen. Die darunterliegende Karte füllt die Lücken."
+            : "Online-Satellitendetails sind gerade nicht verfügbar."}{" "}
+          <button type="button" disabled={busy} onClick={() => setDetailRetry((value) => value + 1)}>Satellitendetails erneut laden</button>
+        </p>}
+        {page?.satelliteResolutionLimited && <p className="gps-album-dialog__feedback" role="status">
+          Die Druckdatei behält ihre Pixelmaße. Die verfügbaren Satellitenkacheln liefern für diesen Ausschnitt weniger Bilddetails als die gewählte Druckauflösung.
+        </p>}
+        {page?.satelliteSoftAtPrintScale && !onlineSatelliteDetails && <p className="gps-album-dialog__feedback" role="status">
+          Die Offline-Satellitenübersicht wirkt bei dieser Vergrößerung weich. Feine Satellitendetails kannst du unter „Darstellung“ einbetten.
+        </p>}
         {style === "satellite" && page?.number === 1 && !page.satelliteFallback &&
           <a className="gps-map__credit" href={satelliteSource.url} target="_blank" rel="noreferrer">{satelliteSource.name}</a>}
         <p className="gps-album-dialog__usage">Füge das PNG als Foto in dein Fotobuch ein. Prüfe Größe, Beschnitt und Falz in der Vorschau des Fotobuchprogramms.</p>
-        {previewCount > MAX_ALBUM_ARCHIVE_PAGES && <p className="gps-album-dialog__feedback">Mehr als {MAX_ALBUM_ARCHIVE_PAGES} Seiten lassen sich einzeln als PNG speichern.</p>}
+        {previewCount > MAX_ALBUM_ARCHIVE_PAGES && <p className="gps-album-dialog__feedback">Das ZIP-Archiv umfasst bis zu {MAX_ALBUM_ARCHIVE_PAGES} Seiten. Hier kannst du jede Seite einzeln als PNG speichern.</p>}
       </section>
       <div className="gps-album-dialog__editor">
         <section className="gps-album-dialog__option-group" aria-labelledby="gps-album-page-group">
@@ -858,6 +905,15 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
             <label><span id="gps-album-style">Kartenstil</span><select aria-labelledby="gps-album-style" value={style} onChange={(event) => {
               setStyle(event.target.value as MapStyle);
             }}><option value="standard">Standard</option><option value="landscape">Landschaft</option><option value="satellite">Satellit</option></select></label>
+            {style === "satellite" && <>
+              <label><input type="checkbox" checked={onlineSatelliteDetails} disabled={unresolvedHiddenStop}
+                aria-describedby="gps-album-satellite-note" onChange={(event) => setOnlineSatelliteDetails(event.target.checked)} />
+                Hochauflösende Satellitendetails einbetten</label>
+              <p id="gps-album-satellite-note">Lädt bei EOX Satellitenkacheln für den Druckausschnitt. Die Auswahl gilt für dieses geöffnete Fotobuch.</p>
+            </>}
+            <label><input type="checkbox" checked={onlineExportDetails} disabled={unresolvedHiddenStop} aria-describedby="gps-album-online-note"
+              onChange={(event) => setOnlineExportDetails(event.target.checked)} /> Straßen und Gebäude einbetten</label>
+            <p id="gps-album-online-note">Ruft bei kleinen Ausschnitten die sichtbaren Kartenkacheln bei OpenFreeMap ab. Die Auswahl gilt für dieses geöffnete Fotobuch.</p>
             {!showStopsList && <label>Markierungen<select value={markerStyle} onChange={(event) => {
               setMarkerStyle(event.target.value as AlbumMarkerStyle);
             }}><option value="standard">{opening.journey ? "Stopps und Anzahl bei Wiederbesuchen" : "Fotoanzahl"}</option>

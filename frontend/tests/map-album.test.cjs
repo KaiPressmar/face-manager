@@ -89,6 +89,38 @@ test('unavailable satellite imagery falls back to attributed vector artwork', as
   assert.match(page.svg, /data-album-marker="5"/);
 });
 
+test('print detail loaders receive final drawing pixels and satellite imagery is self-contained', async () => {
+  const bounds = { west: 179.85, east: -179.95, north: 48.21, south: 48.08 };
+  const calls = [];
+  for (const dpi of [150, 300]) {
+    const [page] = await buildMapAlbumArtwork({
+      ...artwork, bounds, dpi, style: 'satellite', fullBleed: true,
+      loadDetails: async (frame, size) => {
+        calls.push({ frame, size });
+        return { tiles: [], partial: true };
+      },
+      loadSatelliteDetails: async (frame, size) => {
+        assert.deepEqual(calls.at(-1), { frame, size });
+        assert.ok(frame.west < 180 && frame.east > 180);
+        assert.ok(size.width <= pageWidth(dpi) && size.width >= pageWidth(dpi) - 1);
+        return { tiles: [{ x: 1000, y: 115, side: 1, dataUrl: 'data:image/jpeg;base64,abc=' }],
+          status: dpi === 300 ? 'ready' : 'partial', limited: true };
+      },
+    });
+    assert.equal(page.onlineSatellite, dpi === 300 ? 'ready' : 'partial');
+    assert.equal(page.satelliteFallback, dpi !== 300);
+    assert.equal(page.satelliteResolutionLimited, true);
+    assert.match(page.svg, /data-album-online-satellite="true"[\s\S]*?<image x="1000" y="115" width="1" height="1" href="data:image\/jpeg;base64,abc="[\s\S]*?<use href="#album-atlas-borders"/);
+    assert.match(page.svg, /EOxCloudless · EOX IT Services GmbH/);
+    assert.match(page.svg, /CC BY 4\.0 · creativecommons.org\/licenses\/by\/4\.0/);
+  }
+  function pageWidth(dpi) { return albumOutputSize('a4', dpi).width; }
+  assert.ok(calls[1].size.width >= 2 * calls[0].size.width - 1);
+  const [reliefFallback] = await buildMapAlbumArtwork({ ...artwork, style: 'landscape' });
+  assert.equal(reliefFallback.landscapeFallback, true);
+  assert.match(reliefFallback.svg, /Kartendaten von Natural Earth/);
+});
+
 test('print presets preserve physical dimensions across resolutions and constrain custom sizes', async () => {
   assert.deepEqual(albumOutputSize('a4', 150), { width: 1754, height: 1240 });
   assert.deepEqual(albumOutputSize('portrait', 400), { width: 3307, height: 4677 });

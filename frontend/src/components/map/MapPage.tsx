@@ -1242,6 +1242,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
           showCountryNames={showNames}
           compactControls={compactLayout}
           onlineDetails={onlineDetails && active && (!compactLayout || compactPane === "map")}
+          onEnableOnlineDetails={() => setOnlineDetails(true)}
           journeyStops={journey?.stops}
           journeyConnections={journey?.connections}
           activeJourneyStop={journeyStopId}

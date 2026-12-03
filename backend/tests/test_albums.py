@@ -194,7 +194,7 @@ class AlbumsTest(unittest.TestCase):
         for invalid_anchors in ({"1": []}, {"1": ["1"] * 9}, {"1": [1]}, {"1": ["wrong"]}, {"wrong": ["1"]}):
             with self.assertRaises(ValidationError):
                 album_api._AlbumUpdateBody(layout_draft={**anchored, "stopAnchors": invalid_anchors})
-        large = {"version": 1, "transports": {f"{index:019}:{index:019}": "train" for index in range(800)}}
+        large = {"version": 1, "transports": {f"{index:019}:{index:019}": "train" for index in range(6000)}}
         with self.assertRaises(HTTPException) as too_big:
             album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft=large))
         self.assertEqual(too_big.exception.status_code, 422)
@@ -253,6 +253,27 @@ class AlbumsTest(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
                 album_api._AlbumUpdateBody(layout_draft={**draft, "stopOverrides": invalid})
         self.assertEqual(album_api.get_album(created["id"])["layout_draft"], portrait)
+
+    def test_large_photobook_draft_saves_all_stop_corrections_and_anchors(self):
+        stop_ids = range(10**18, 10**18 + 512)
+        draft = {
+            "version": 1,
+            "format": "book-portrait",
+            "palette": "ink",
+            "stopAnchors": {
+                str(stop_id): [str(stop_id * 2 + offset) for offset in range(8)]
+                for stop_id in stop_ids
+            },
+            "stopOverrides": {
+                str(stop_id): {"latitude": 51.123456789, "longitude": -112.456789123, "hidden": True}
+                for stop_id in stop_ids
+            },
+        }
+        created = album_api.create_album(album_api._AlbumCreateBody(name="Große Reise", layout_draft=draft))
+        self.assertEqual(created["layout_draft"], draft)
+        updated = {**draft, "title": "Reise mit vielen Stopps"}
+        album_api.update_album(created["id"], album_api._AlbumUpdateBody(layout_draft=updated))
+        self.assertEqual(album_api.get_album(created["id"])["layout_draft"], updated)
 
     def test_safety_backup_retains_album_reference_and_layout_draft(self):
         self._photos([(1, 0, 0, "2024-01-01T12:00:00")])
