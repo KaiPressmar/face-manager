@@ -109,6 +109,10 @@ def _is_private_import_directory(name: str) -> bool:
     return name == ".fm" or name.startswith(".face-manager-rename-")
 
 
+class ImportHashingInterrupted(Exception):
+    """The executor stopped accepting hash work before the import was complete."""
+
+
 class ImportCancelled(Exception):
     """Signal that an import job was cancelled by the user."""
 
@@ -368,6 +372,17 @@ class ImagePreparer:
                         )
                 yield path, future
 
+    def _submit_hash(self, executor: ThreadPoolExecutor, path: Path) -> Future[HashedImage]:
+        try:
+            return executor.submit(self._hash_input, path)
+        except RuntimeError as error:
+            if str(error) not in {
+                "cannot schedule new futures after shutdown",
+                "cannot schedule new futures after interpreter shutdown",
+            }:
+                raise
+            raise ImportHashingInterrupted(str(error)) from error
+
     def iter_hashed_completed(
         self,
         paths: Iterable[Path],
@@ -396,7 +411,7 @@ class ImagePreparer:
                     path = next(iterator)
                 except StopIteration:
                     break
-                future = executor.submit(self._hash_input, path)
+                future = self._submit_hash(executor, path)
                 pending[future] = path
 
             while pending:
@@ -414,7 +429,7 @@ class ImagePreparer:
                         next_path = next(iterator)
                     except StopIteration:
                         continue
-                    next_future = executor.submit(self._hash_input, next_path)
+                    next_future = self._submit_hash(executor, next_path)
                     pending[next_future] = next_path
 
 
@@ -635,6 +650,7 @@ class ImportProcessor:
 
         conn = get_conn()
         processing_slot_acquired = False
+        candidates = None
         try:
             cursor = conn.cursor()
             worker_count = get_import_worker_count(get_compute_mode())
@@ -675,20 +691,21 @@ class ImportProcessor:
             deferred = deque()
 
             def import_candidates():
-                ready = preparer.iter_hashed_completed(paths_to_hash, cancel_event)
-                can_announce = getattr(self.shared_analysis, "can_announce_for_import", None)
-                if callable(can_announce) and can_announce(str(folder)):
-                    while batch := list(islice(ready, _SHARED_ANNOUNCEMENT_LOOKAHEAD)):
-                        self._announce_ready_images(cursor, batch, cancel_event)
-                        for candidate in batch:
+                with closing(preparer.iter_hashed_completed(paths_to_hash, cancel_event)) as ready:
+                    can_announce = getattr(self.shared_analysis, "can_announce_for_import", None)
+                    if callable(can_announce) and can_announce(str(folder)):
+                        while batch := list(islice(ready, _SHARED_ANNOUNCEMENT_LOOKAHEAD)):
+                            self._announce_ready_images(cursor, batch, cancel_event)
+                            for candidate in batch:
+                                yield *candidate, None, None
+                    else:
+                        for candidate in ready:
                             yield *candidate, None, None
-                else:
-                    for candidate in ready:
-                        yield *candidate, None, None
                 while deferred:
                     yield deferred.popleft()
 
-            for image_path, future, hashed, expiry in import_candidates():
+            candidates = import_candidates()
+            for image_path, future, hashed, expiry in candidates:
                 self._raise_if_cancelled(cancel_event)
                 postponed = False
                 try:
@@ -872,9 +889,13 @@ class ImportProcessor:
                 }
             )
         finally:
-            if processing_slot_acquired:
-                self._release_processing_slot()
-            conn.close()
+            try:
+                if candidates is not None:
+                    candidates.close()
+            finally:
+                if processing_slot_acquired:
+                    self._release_processing_slot()
+                conn.close()
 
     @staticmethod
     def _computed_hash(future):

@@ -578,7 +578,7 @@ export async function acknowledgeCurrentReleaseNotes(): Promise<void> {
     method: "POST",
   });
   if (!res.ok) {
-    throw new Error("Die Versionshinweise konnten nicht bestätigt werden.");
+    throw new Error(await readApiError(res, "Die Versionshinweise konnten nicht bestätigt werden."));
   }
 }
 

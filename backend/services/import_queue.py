@@ -25,6 +25,7 @@ from .pipeline import (
     IMPORT_ISSUE_MESSAGES,
     RECOGNIZED_PHOTO_SUFFIXES,
     ImportCancelled,
+    ImportHashingInterrupted,
     ImportProcessor,
     ImportSourceUnavailable,
     UnsupportedFormatScan,
@@ -35,6 +36,7 @@ from .task_control import ImportPaused, ImportTaskControl
 
 configure_error_logging()
 logger = logging.getLogger("face_manager.import_queue")
+_HASHING_INTERRUPTED_MESSAGE = "Die Fotovorbereitung wurde unterbrochen. Setze den Import fort, um die restlichen Bilder hinzuzufügen."
 MAX_IMPORT_ISSUES = 40
 WAITING_FOR_SOURCE = "waiting_for_source"
 IMPORT_TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
@@ -1702,7 +1704,10 @@ class ImportQueue:
             job = self._jobs.get(job_id)
             if job is None or job.status not in {"paused", WAITING_FOR_SOURCE}:
                 return None
-            last_error = None if job.status == WAITING_FOR_SOURCE else job.last_error
+            last_error = (
+                None if job.status == WAITING_FOR_SOURCE or job.last_error == _HASHING_INTERRUPTED_MESSAGE
+                else job.last_error
+            )
             self._repository.update(replace(job, status="queued", last_error=last_error))
             job.status, job.last_error = "queued", last_error
             self._source_retries.pop(job_id, None)
@@ -1721,13 +1726,14 @@ class ImportQueue:
             job = self._jobs.get(job_id)
             if job is None or job.status in self.TERMINAL_STATUSES:
                 return None
+            last_error = None if job.last_error == _HASHING_INTERRUPTED_MESSAGE else job.last_error
             if job_id in self._active_job_ids:
-                job.status = "cancelling"
-                self._repository.update(job)
+                self._repository.update(replace(job, status="cancelling", last_error=last_error))
+                job.status, job.last_error = "cancelling", last_error
                 self._cancel_events[job_id].set()
                 result = {"id": job_id, "status": "cancelling"}
             else:
-                cancelled = replace(job, status="cancelled", finished_at=_utc_now(), current_file=None)
+                cancelled = replace(job, status="cancelled", finished_at=_utc_now(), current_file=None, last_error=last_error)
                 self._repository.update(cancelled)
                 self._jobs[job_id] = cancelled
                 if job_id in self._pending:
@@ -1913,6 +1919,20 @@ class ImportQueue:
             return "cancelled", None
         except ImportPaused:
             return "paused", None
+        except ImportHashingInterrupted as exc:
+            with self._condition:
+                status, stage = job.status, job.stage
+            shutdown = self._shutdown.is_set()
+            logger.warning(
+                "Hash executor interrupted import %s (status=%s, stage=%s, shutdown=%s): %s",
+                job_id, status, stage, shutdown, exc,
+            )
+            try:
+                if cancel_event.wait_if_paused():
+                    return "cancelled", None
+            except ImportPaused:
+                return "paused", None
+            return "paused", None if status == "queued" else _HASHING_INTERRUPTED_MESSAGE
         except ImportSourceUnavailable as exc:
             return WAITING_FOR_SOURCE, str(exc)
         except Exception as exc:  # pragma: no cover - safety net

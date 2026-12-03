@@ -157,6 +157,25 @@ def get_cluster_distance_threshold() -> float:
         return _read_cluster_distance_threshold(conn)
 
 
+@contextmanager
+def library_settings_transaction(*, renames_changed: bool = False):
+    """Commit one settings update and publish cache invalidations together."""
+    with closing(get_conn()) as conn, conn:
+        yield conn
+    tags = (QUERY_CACHE_TAG_SETTINGS, QUERY_CACHE_TAG_RENAMES) if renames_changed else (QUERY_CACHE_TAG_SETTINGS,)
+    invalidate_query_cache_tags(*tags)
+
+
+def _write_app_settings(rows, *, conn=None, renames_changed: bool = False) -> None:
+    sql = """INSERT INTO app_settings(key, value) VALUES(?, ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value"""
+    if conn is not None:
+        conn.executemany(sql, rows)
+    else:
+        with library_settings_transaction(renames_changed=renames_changed) as connection:
+            connection.executemany(sql, rows)
+
+
 def _read_cluster_distance_threshold(conn) -> float:
     try:
         row = conn.execute(
@@ -229,16 +248,7 @@ def set_last_seen_changelog_version(version: str) -> str:
     normalized = str(version).strip()
     if not normalized:
         raise ValueError("Missing changelog version")
-    conn = get_conn()
-    conn.execute(
-        """
-        INSERT INTO app_settings(key, value) VALUES(?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        ("last_seen_changelog_version", normalized),
-    )
-    conn.commit()
-    conn.close()
+    _write_app_settings([("last_seen_changelog_version", normalized)])
     return normalized
 
 
@@ -259,21 +269,11 @@ def get_automatic_update_checks() -> bool:
     return str(row["value"]).strip().lower() not in {"0", "false", "no", "off"}
 
 
-def set_automatic_update_checks(enabled: bool) -> bool:
+def set_automatic_update_checks(enabled: bool, *, conn=None) -> bool:
     """Persist the opt-out switch for automatic GitHub update checks."""
     if not isinstance(enabled, bool):
         raise ValueError("automatic_update_checks must be a boolean")
-    conn = get_conn()
-    conn.execute(
-        """
-        INSERT INTO app_settings(key, value) VALUES(?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        ("automatic_update_checks", "1" if enabled else "0"),
-    )
-    conn.commit()
-    conn.close()
-    invalidate_query_cache_tags(QUERY_CACHE_TAG_SETTINGS)
+    _write_app_settings([("automatic_update_checks", "1" if enabled else "0")], conn=conn)
     return enabled
 
 
@@ -375,7 +375,7 @@ def get_clustering_profile(conn=None) -> dict[str, float]:
     return profile
 
 
-def _persist_clustering_profile(profile: dict[str, float]) -> dict[str, float]:
+def _persist_clustering_profile(profile: dict[str, float], *, conn=None) -> dict[str, float]:
     """Persist all internal thresholds as one atomic profile update."""
     settings = {
         "cluster_distance_threshold": profile["neighbor_threshold"],
@@ -385,28 +385,16 @@ def _persist_clustering_profile(profile: dict[str, float]) -> dict[str, float]:
         "cluster_support_ratio": profile["cluster_support_ratio"],
         "cluster_outlier_threshold": profile["outlier_threshold"],
     }
-    conn = get_conn()
-    conn.executemany(
-        """
-        INSERT INTO app_settings(key, value) VALUES(?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        [(key, str(float(value))) for key, value in settings.items()],
-    )
-    conn.commit()
-    conn.close()
-    invalidate_query_cache_tags(QUERY_CACHE_TAG_SETTINGS)
-    return get_clustering_profile()
-
+    _write_app_settings([(key, str(float(value))) for key, value in settings.items()], conn=conn)
+    return get_clustering_profile(conn) if conn is not None else get_clustering_profile()
 
 def get_filename_person_suffix_format() -> str:
     """Return the persisted filename suffix format used for person names."""
-    conn = get_conn()
-    row = conn.execute(
-        "SELECT value FROM app_settings WHERE key = ?",
-        ("filename_person_suffix_format",),
-    ).fetchone()
-    conn.close()
+    with closing(get_conn()) as conn:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?",
+            ("filename_person_suffix_format",),
+        ).fetchone()
     if not row:
         return DEFAULT_FILENAME_PERSON_SUFFIX_FORMAT
     value = (row["value"] or "").strip()
@@ -417,12 +405,11 @@ def get_filename_person_suffix_format() -> str:
 
 def get_filename_person_joiner() -> str:
     """Return the separator used between multiple person names."""
-    conn = get_conn()
-    row = conn.execute(
-        "SELECT value FROM app_settings WHERE key = ?",
-        ("filename_person_joiner",),
-    ).fetchone()
-    conn.close()
+    with closing(get_conn()) as conn:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?",
+            ("filename_person_joiner",),
+        ).fetchone()
     if not row:
         return DEFAULT_FILENAME_PERSON_JOINER
     return row["value"] if row["value"] is not None else DEFAULT_FILENAME_PERSON_JOINER
@@ -430,12 +417,11 @@ def get_filename_person_joiner() -> str:
 
 def get_filename_person_block_separator() -> str:
     """Return the separator between filename and appended person names."""
-    conn = get_conn()
-    row = conn.execute(
-        "SELECT value FROM app_settings WHERE key = ?",
-        ("filename_person_block_separator",),
-    ).fetchone()
-    conn.close()
+    with closing(get_conn()) as conn:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?",
+            ("filename_person_block_separator",),
+        ).fetchone()
     if not row:
         return DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR
     return (
@@ -447,12 +433,11 @@ def get_filename_person_block_separator() -> str:
 
 def get_file_log_level() -> str:
     """Return the persisted log level used for the local error file."""
-    conn = get_conn()
-    row = conn.execute(
-        "SELECT value FROM app_settings WHERE key = ?",
-        ("file_log_level",),
-    ).fetchone()
-    conn.close()
+    with closing(get_conn()) as conn:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?",
+            ("file_log_level",),
+        ).fetchone()
     if not row:
         return DEFAULT_PERSISTED_FILE_LOG_LEVEL
     try:
@@ -475,12 +460,11 @@ def normalize_ui_theme(value: str | None) -> str:
 
 def get_ui_theme() -> str:
     """Return the persisted UI theme preference (system, light or dark)."""
-    conn = get_conn()
-    row = conn.execute(
-        "SELECT value FROM app_settings WHERE key = ?",
-        ("ui_theme",),
-    ).fetchone()
-    conn.close()
+    with closing(get_conn()) as conn:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?",
+            ("ui_theme",),
+        ).fetchone()
     if not row:
         return DEFAULT_UI_THEME
     try:
@@ -489,18 +473,18 @@ def get_ui_theme() -> str:
         return DEFAULT_UI_THEME
 
 
-def set_cluster_distance_threshold(value: float) -> float:
+def set_cluster_distance_threshold(value: float, *, conn=None) -> float:
     """Persist legacy threshold and reset dependent values coherently."""
     threshold = float(value)
-    _persist_clustering_profile(_derive_clustering_profile(threshold))
+    _persist_clustering_profile(_derive_clustering_profile(threshold), conn=conn)
     return threshold
 
 
-def set_clustering_strictness(value: float) -> dict[str, float]:
+def set_clustering_strictness(value: float, *, conn=None) -> dict[str, float]:
     """Map one user-facing strictness control to the complete safe profile."""
     strictness = float(np.clip(value, 0.0, 1.0))
     return _persist_clustering_profile(
-        _derive_clustering_profile(1.0 - strictness)
+        _derive_clustering_profile(1.0 - strictness), conn=conn
     )
 
 
@@ -720,97 +704,42 @@ def auto_tune_cluster_distance_threshold() -> dict:
     return result
 
 
-def set_filename_person_suffix_format(value: str) -> str:
+def set_filename_person_suffix_format(value: str, *, conn=None) -> str:
     """Persist the filename suffix format used for detected person names."""
     suffix_format = (value or "").strip()
     if not suffix_format or "{names}" not in suffix_format:
         raise ValueError("Filename suffix format must contain the {names} placeholder.")
-    conn = get_conn()
-    conn.execute(
-        """
-        INSERT INTO app_settings(key, value)
-        VALUES(?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        ("filename_person_suffix_format", suffix_format),
-    )
-    conn.commit()
-    conn.close()
-    invalidate_query_cache_tags(QUERY_CACHE_TAG_SETTINGS, QUERY_CACHE_TAG_RENAMES)
+    _write_app_settings([("filename_person_suffix_format", suffix_format)], conn=conn, renames_changed=True)
     return suffix_format
 
 
-def set_filename_person_joiner(value: str) -> str:
+def set_filename_person_joiner(value: str, *, conn=None) -> str:
     """Persist the separator used between person names."""
     joiner = value if value is not None else DEFAULT_FILENAME_PERSON_JOINER
-    conn = get_conn()
-    conn.execute(
-        """
-        INSERT INTO app_settings(key, value)
-        VALUES(?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        ("filename_person_joiner", joiner),
-    )
-    conn.commit()
-    conn.close()
-    invalidate_query_cache_tags(QUERY_CACHE_TAG_SETTINGS, QUERY_CACHE_TAG_RENAMES)
+    _write_app_settings([("filename_person_joiner", joiner)], conn=conn, renames_changed=True)
     return joiner
 
 
-def set_filename_person_block_separator(value: str) -> str:
+def set_filename_person_block_separator(value: str, *, conn=None) -> str:
     """Persist the separator between filename and appended person names."""
     separator = (
         value if value is not None else DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR
     )
-    conn = get_conn()
-    conn.execute(
-        """
-        INSERT INTO app_settings(key, value)
-        VALUES(?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        ("filename_person_block_separator", separator),
-    )
-    conn.commit()
-    conn.close()
-    invalidate_query_cache_tags(QUERY_CACHE_TAG_SETTINGS, QUERY_CACHE_TAG_RENAMES)
+    _write_app_settings([("filename_person_block_separator", separator)], conn=conn, renames_changed=True)
     return separator
 
 
-def set_file_log_level(value: str) -> str:
+def set_file_log_level(value: str, *, conn=None) -> str:
     """Persist the log level used for the local rotating error log."""
     normalized = normalize_file_log_level(value)
-    conn = get_conn()
-    conn.execute(
-        """
-        INSERT INTO app_settings(key, value)
-        VALUES(?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        ("file_log_level", normalized),
-    )
-    conn.commit()
-    conn.close()
-    invalidate_query_cache_tags(QUERY_CACHE_TAG_SETTINGS)
+    _write_app_settings([("file_log_level", normalized)], conn=conn)
     return normalized
 
 
-def set_ui_theme(value: str) -> str:
+def set_ui_theme(value: str, *, conn=None) -> str:
     """Persist the UI theme preference (system, light or dark)."""
     normalized = normalize_ui_theme(value)
-    conn = get_conn()
-    conn.execute(
-        """
-        INSERT INTO app_settings(key, value)
-        VALUES(?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        ("ui_theme", normalized),
-    )
-    conn.commit()
-    conn.close()
-    invalidate_query_cache_tags(QUERY_CACHE_TAG_SETTINGS)
+    _write_app_settings([("ui_theme", normalized)], conn=conn)
     return normalized
 
 

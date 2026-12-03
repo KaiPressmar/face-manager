@@ -158,6 +158,9 @@ const App: React.FC = () => {
   );
   const [unseenReleases, setUnseenReleases] = useState<ReleaseNotes[]>([]);
   const [showReleaseNotes, setShowReleaseNotes] = useState(false);
+  const [releaseNotesSaveError, setReleaseNotesSaveError] = useState<string>();
+  const [releaseNotesSaving, setReleaseNotesSaving] = useState(false);
+  const releaseNotesSaveInFlight = useRef(false);
   const [changelog, setChangelog] = useState<Changelog>({ status: "idle" });
   const changelogInFlight = useRef(false);
   const changelogFromRelease = useRef(false);
@@ -319,13 +322,20 @@ const App: React.FC = () => {
   }, []);
 
   const closeReleaseNotes = useCallback((restoreFocus = true) => {
-    if (unseenReleases.length > 0) {
-      void acknowledgeCurrentReleaseNotes().catch(() => {
-        // If persistence fails, the notes reappear next time instead of being lost.
-      });
+    if (unseenReleases.length > 0 && !releaseNotesSaveInFlight.current) {
+      releaseNotesSaveInFlight.current = true;
+      setReleaseNotesSaveError(undefined);
+      setReleaseNotesSaving(true);
+      void acknowledgeCurrentReleaseNotes()
+        .then(() => setUnseenReleases([]))
+        .catch((error: unknown) => setReleaseNotesSaveError(error instanceof Error
+          ? error.message : "Die Versionshinweise konnten nicht bestätigt werden."))
+        .finally(() => {
+          releaseNotesSaveInFlight.current = false;
+          setReleaseNotesSaving(false);
+        });
     }
     setShowReleaseNotes(false);
-    setUnseenReleases([]);
     if (restoreFocus) {
       window.requestAnimationFrame(() => document.getElementById("app-workspace")?.focus({ preventScroll: true }));
     }
@@ -579,11 +589,14 @@ const App: React.FC = () => {
               <button type="button" onClick={closeHelp}>Tour beenden</button>
             </div>
           </aside>}
-          {navigation.ready && unseenReleases.length > 0 && !showReleaseNotes && !helpView && !importDialogOpen && !showChangelog && !showUpdate && (
+          {navigation.ready && unseenReleases.length > 0 && !releaseNotesSaving && !showReleaseNotes && !helpView && !importDialogOpen && !showChangelog && !showUpdate && (
             <aside className="release-notice" aria-label="Neue Version">
-              <span role="status">Face Manager wurde aktualisiert.</span>
+              {releaseNotesSaveError ? <span role="alert">{releaseNotesSaveError}</span>
+                : <span role="status">Face Manager wurde aktualisiert.</span>}
               <button type="button" className="secondary-button" onClick={() => setShowReleaseNotes(true)}>Was ist neu?</button>
-              <button type="button" className="release-notice__dismiss" aria-label="Versionshinweis schließen" onClick={() => closeReleaseNotes()}>×</button>
+              {releaseNotesSaveError
+                ? <button type="button" className="secondary-button" onClick={() => closeReleaseNotes()}>Erneut versuchen</button>
+                : <button type="button" className="release-notice__dismiss" aria-label="Versionshinweis schließen" onClick={() => closeReleaseNotes()}>×</button>}
             </aside>
           )}
           {libraryNeedsRecovery && page !== "settings" && <div className="workspace-history__notice" role="alert">
