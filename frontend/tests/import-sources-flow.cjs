@@ -2,8 +2,8 @@ const assert = require('node:assert/strict');
 
 const libraryId = 'source-library';
 const oldPath = '/mnt/extern/Fotos';
-const newPath = '/mnt/ersatz/Fotos';
-const extraPath = '/mnt/sicherung/Fotos';
+const newPath = '/mnt/ersatz/Fotos ';
+const extraPath = '/mnt/sicherung/Fotos ';
 const originalPhoto = `${newPath}/vorher.jpg`;
 const candidatePaths = [`${newPath}/Veranstaltung/Foto.jpg`, `${newPath}/Kopie/Foto.jpg`];
 
@@ -146,6 +146,7 @@ module.exports = async function importSourcesFlow(browser, errors, newPage, webB
     finishRelink();
     const moved = dialog.getByRole('listitem', { name: newPath, exact: true });
     await moved.waitFor();
+    assert.equal(await moved.locator('.managed-sources__identity .managed-sources__path').textContent(), newPath);
     assert.equal(await original.count(), 0);
     await moved.getByText('Unklare Speicherorte prüfen', { exact: true }).click();
     const choices = moved.getByRole('group', { name: `Bisheriger Speicherort: ${originalPhoto}` });
@@ -162,6 +163,7 @@ module.exports = async function importSourcesFlow(browser, errors, newPage, webB
     await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
     const extra = dialog.getByRole('listitem', { name: extraPath, exact: true });
     await extra.waitFor();
+    assert.equal(await extra.locator('.managed-sources__identity .managed-sources__path').textContent(), extraPath);
     await extra.getByRole('button', { name: `Aus der Verwaltung entfernen: ${extraPath}` }).click();
     await extra.getByRole('button', { name: 'Ordner entfernen', exact: true }).click();
     await extra.waitFor({ state: 'hidden' });

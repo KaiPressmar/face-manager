@@ -2016,9 +2016,9 @@ def _latest_restore_backup() -> Path | None:
 
 
 @app.post("/api/database/restore-preview")
-def api_preview_database_restore(payload: bytes = Body(..., media_type="application/octet-stream")):
+def api_preview_database_restore(payload: bytes | None = Body(None, media_type="application/octet-stream")):
     if not payload:
-        raise HTTPException(status_code=400, detail="Es wurde keine Sicherungsdatei ausgewählt.")
+        raise HTTPException(status_code=400, detail="Die ausgewählte Sicherungsdatei ist leer.")
     path = _restore_work_file(Path(DB_PATH), "restore-preview")
     try:
         path.write_bytes(payload)

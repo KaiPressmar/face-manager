@@ -64,9 +64,10 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
       return route.fulfill({ json: { ...previous, ui_theme: 'light' } });
     });
 
-    await page.route('**/api/database/restore-preview', (route) => route.fulfill({ json: {
-      photos: 1, people: 0, albums: 0, checksum: 'a'.repeat(64),
-    } }));
+    await page.route('**/api/database/restore-preview', (route) => {
+      if (!route.request().postDataBuffer()?.length) return route.continue();
+      return route.fulfill({ json: { photos: 1, people: 0, albums: 0, checksum: 'a'.repeat(64) } });
+    });
     await page.route('**/api/database/import', (route) => {
       confirmedChecksum = route.request().headers()['x-restore-sha256'];
       if (snapshot === null) verifiedLibraryId = restored.library_id;
@@ -79,6 +80,13 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
     const theme = page.getByRole('combobox', { name: 'Farbschema der Anwendung' });
     await cache.waitFor();
     assert.equal(await cache.inputValue(), '768');
+    const backupInput = page.locator('input[type=file][accept*=".sqlite"]').first();
+    await backupInput.setInputFiles({
+      name: 'LeereSicherung.sqlite', mimeType: 'application/octet-stream', buffer: Buffer.alloc(0),
+    });
+    await page.getByText('Die ausgewählte Sicherungsdatei ist leer.', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('dialog', { name: 'Bibliothek aus Sicherung wiederherstellen?' }).count(), 0);
+
     await theme.selectOption('light');
     await themeWriteStarted;
     await theme.selectOption('system');

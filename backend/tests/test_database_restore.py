@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from fastapi import HTTPException, Response
+from fastapi.testclient import TestClient
 
 from backend import app
 from backend.api import library
@@ -127,6 +128,18 @@ class DatabaseRestoreTest(unittest.TestCase):
                   patch.object(app, "to_display_path", side_effect=lambda path: "converted:" + path)):
                 recovery = app.api_list_interrupted_image_renames(None)
             self.assertEqual(recovery["quarantined"][0]["source_path"], "converted:/mnt/c/Trip.jpg")
+
+    def test_empty_restore_preview_returns_actionable_http_error_without_staging(self):
+        client = TestClient(app.app)
+        self.addCleanup(client.close)
+        with patch.object(app, "_restore_work_file") as create_staging_file:
+            response = client.post(
+                "/api/database/restore-preview", content=b"",
+                headers={"Content-Type": "application/octet-stream"},
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"detail": "Die ausgewählte Sicherungsdatei ist leer."})
+        create_staging_file.assert_not_called()
 
     def test_restore_preview_checks_schema_and_checksum_before_replacement(self):
         with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:
