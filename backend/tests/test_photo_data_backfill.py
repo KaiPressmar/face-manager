@@ -26,7 +26,7 @@ class PhotoDataBackfillTest(unittest.TestCase):
         self.notifications = []
         self.worker = repair.PhotoDataBackfill(
             generation=self._generation, write_lock=threading.RLock(),
-            on_change=lambda: self.notifications.append(True),
+            on_change=self.notifications.append,
         )
 
     def _generation(self, expected=None):
@@ -92,7 +92,7 @@ class PhotoDataBackfillTest(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT image_id FROM album_photo").fetchone()[0], 8)
             self.assertTrue(conn.execute("SELECT created_at FROM image_location").fetchone()[0])
             self.assertTrue(conn.execute("SELECT visual_hash FROM image").fetchone()[0])
-        self.assertEqual(self.notifications, [True])
+        self.assertEqual(self.notifications, [8])
 
     def test_independent_alias_hash_is_verified_without_changing_primary_photo_geometry(self):
         original = self._photo("primary.jpg", orientation=6)

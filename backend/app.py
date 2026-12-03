@@ -976,6 +976,11 @@ photo_source_monitor = PhotoSourceMonitor(
     recovered=_photo_source_returned,
 )
 
+def _photo_data_ready_for_derivatives(image_id: int) -> None:
+    face_thumbnail_warmup_queue.retry_gallery((image_id,))
+    _wake_photo_indexes()
+
+
 photo_data_backfill = PhotoDataBackfill(
     generation=library.get_generation,
     write_lock=library.write_lock,
@@ -983,7 +988,7 @@ photo_data_backfill = PhotoDataBackfill(
         "photo-data-backfill", lambda: _source_scan_idle() and not photo_work.boosted(),
         cost=WorkCost(memory_mib=384, io=1),
     ),
-    on_change=_wake_photo_indexes,
+    on_change=_photo_data_ready_for_derivatives,
     on_unavailable=photo_source_monitor.observe_failure,
 )
 geo_backfill.on_unavailable = photo_source_monitor.observe_failure

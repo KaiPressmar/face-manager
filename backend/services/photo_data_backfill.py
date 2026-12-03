@@ -283,7 +283,7 @@ class PhotoDataBackfill:
         finally:
             self._write_lock.release()
         if changed and self._on_change is not None:
-            self._on_change()
+            self._on_change(row["image_id"])
         return True
 
     @staticmethod

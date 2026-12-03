@@ -703,8 +703,13 @@ class VisualSearchService:
             self._indexed = indexed
             self._unavailable = unavailable
             self._counts_loaded = True
-            self._state = "indexing" if self._indexed < min(total, MAX_INDEX_IMAGES) else "ready"
+            self._state = self._coverage_state_locked()
         return max_id
+
+    def _coverage_state_locked(self) -> str:
+        if self._indexed >= self._total:
+            return "ready"
+        return "partial" if self._indexed >= MAX_INDEX_IMAGES else "indexing"
 
     def _pending(self, request: tuple[int, int], version: str, after_id: int, max_id: int):
         with self._read_index(request) as conn:
@@ -799,6 +804,7 @@ class VisualSearchService:
                 self._check_current(*request)
             self._indexed += vector is not None
             self._unavailable += int(vector is None) - int(was_unavailable)
+            self._state = self._coverage_state_locked()
 
     def _backfill_fingerprints(self, request: tuple[int, int], version: str, max_id: int) -> None:
         """Extend older indexes in the background without rerunning the encoder."""
@@ -841,7 +847,7 @@ class VisualSearchService:
             if self._is_idle():
                 with self._lock:
                     self._check_current(*request)
-                    self._state = "indexing"
+                    self._state = self._coverage_state_locked()
                 return True
             with self._lock:
                 self._state = "pending"
