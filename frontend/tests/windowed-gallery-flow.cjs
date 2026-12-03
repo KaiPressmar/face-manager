@@ -12,9 +12,13 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
   }));
   photos[1].locations = [
     { path: '/fixture/2.jpg', filename: '2.jpg', directory: '/fixture' },
-    { path: '/backup/2.jpg', filename: '2.jpg', directory: '/backup' },
+    { path: 'D:\\Backup\\2.jpg', filename: '2.jpg', directory: 'D:\\Backup' },
   ];
   photos[1].location_count = 2;
+  photos[2].image_path = 'D:\\Backup-old\\3.jpg';
+  photos[3].image_path = '/series/4.jpg';
+  const unavailableThumbnails = new Set([1002, 1003, 1004]);
+  const thumbnailRequests = new Map();
   const outOfWindow = new Set();
   const deleted = new Set();
   try {
@@ -42,8 +46,20 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
       return route.fulfill({ json: { items, offset: 0, limit: ids.length, total: items.length,
         has_more: false, available_persons: [] } });
     });
-    await page.route(/\/api\/images\/\d+\/(thumbnail|file)(\?.*)?$/, (route) =>
-      route.fulfill({ contentType: 'image/svg+xml', body: thumbnail }));
+    await page.route(/\/api\/images\/\d+\/(thumbnail|file)(\?.*)?$/, (route) => {
+      const url = new URL(route.request().url());
+      const [, id, endpoint] = /\/images\/(\d+)\/(thumbnail|file)$/.exec(url.pathname);
+      if (endpoint === 'thumbnail') {
+        const imageId = Number(id);
+        const requests = thumbnailRequests.get(imageId) ?? [];
+        requests.push(url.searchParams.get('retry'));
+        thumbnailRequests.set(imageId, requests);
+        if (unavailableThumbnails.has(imageId)) {
+          return route.fulfill({ status: 503, headers: { 'cache-control': 'no-store' }, body: 'Source offline' });
+        }
+      }
+      return route.fulfill({ contentType: 'image/svg+xml', body: thumbnail });
+    });
     await page.goto(`${webBase}/#/bilder`);
 
     const first = page.getByRole('button', { name: 'Foto 1 in Galerie öffnen', exact: true });
@@ -73,10 +89,10 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     assert.equal(await gallery.getByRole('button', { name: /^Speicherort öffnen:/ }).count(), 2);
     assert.equal(await gallery.getByRole('button', { name: /^Pfad kopieren:/ }).count(), 2);
     await page.route('**/api/images/1002/open-location', (route) => {
-      assert.deepEqual(route.request().postDataJSON(), { image_path: '/backup/2.jpg' });
+      assert.deepEqual(route.request().postDataJSON(), { image_path: 'D:\\Backup\\2.jpg' });
       return route.fulfill({ status: 204 });
     });
-    await gallery.getByRole('button', { name: 'Speicherort öffnen: /backup/2.jpg', exact: true }).click();
+    await gallery.getByRole('button', { name: 'Speicherort öffnen: D:\\Backup\\2.jpg', exact: true }).click();
     await gallery.getByRole('status').filter({ hasText: 'Dateispeicherort geöffnet' }).waitFor();
     assert.equal(await page.evaluate(() => window.faceManagerBack()), true);
     await details.and(page.locator(':focus')).waitFor();
@@ -100,6 +116,49 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
       return Array.from(element.querySelectorAll('[data-image-id]'), (card) => card.dataset.imageId);
     }, top);
     await scroll(0);
+
+    const failedCard = page.locator('[data-image-id="1002"]');
+    const siblingCard = page.locator('[data-image-id="1003"]');
+    await failedCard.getByText('Vorschau nicht verfügbar').waitFor();
+    await siblingCard.getByText('Vorschau nicht verfügbar').waitFor();
+    const publishAvailability = (unavailable) => page.evaluate((payload) => {
+      window.galleryEvents.dispatchEvent(new MessageEvent('photo-sources', { data: JSON.stringify(payload) }));
+    }, { unavailable });
+    await publishAvailability([{ path: '/mnt/d/Backup', folders: ['/mnt/d/Backup'] }]);
+    await failedCard.getByRole('button', { name: 'Vorschau von Foto 2 erneut laden' }).click();
+    await failedCard.getByText('Vorschau nicht verfügbar').waitFor();
+    const manualRetry = thumbnailRequests.get(1002).at(-1);
+    assert.ok(manualRetry, 'Manual retry must bypass the original failed URL');
+    const siblingAttempts = thumbnailRequests.get(1003).length;
+    await page.evaluate(() => document.activeElement?.blur());
+    await scroll(await pane.evaluate(element => Math.floor(element.scrollHeight * 0.7)));
+    await failedCard.waitFor({ state: 'detached' });
+    const retainedScroll = await pane.evaluate(element => element.scrollTop);
+    unavailableThumbnails.delete(1002);
+    await publishAvailability([]);
+    assert.equal(await pane.evaluate(element => element.scrollTop), retainedScroll);
+    await scroll(0);
+    await failedCard.locator('img').waitFor();
+    await page.waitForFunction(() => document.querySelector('[data-image-id="1002"] img')?.naturalWidth > 0);
+    assert.notEqual(thumbnailRequests.get(1002).at(-1), manualRetry);
+    await siblingCard.getByText('Vorschau nicht verfügbar').waitFor();
+    assert.equal(thumbnailRequests.get(1003).length, siblingAttempts);
+
+    const transientCard = page.locator('[data-image-id="1004"]');
+    await transientCard.getByText('Vorschau nicht verfügbar').waitFor();
+    unavailableThumbnails.delete(1003);
+    unavailableThumbnails.delete(1004);
+    const library = await (await page.request.get(webBase + '/api/library-identity')).json();
+    await page.evaluate((library_id) => {
+      window.galleryEvents.dispatchEvent(new MessageEvent('photo-source-recovered', { data: JSON.stringify({
+        library_id, roots: { '/mnt/d/Backup-old': 'return-1', '/series': 'return-2' },
+      }) }));
+    }, library.library_id);
+    for (const id of [1003, 1004]) {
+      await page.waitForFunction(imageId =>
+        document.querySelector(`[data-image-id="${imageId}"] img`)?.naturalWidth > 0, id);
+      assert.ok(thumbnailRequests.get(id).at(-1), 'Transient recovery snapshot reuses no failed URL');
+    }
 
     // Cross an exact overscan boundary that sits inside a single render band.
     // Pixel-based updates would unmount that card, even though both viewports fit in the band.

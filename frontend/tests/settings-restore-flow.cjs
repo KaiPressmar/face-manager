@@ -87,6 +87,8 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
       name: 'Beispielsicherung.sqlite', mimeType: 'application/octet-stream', buffer: Buffer.from('fixture'),
     });
     const confirmation = page.getByRole('dialog', { name: 'Bibliothek aus Sicherung wiederherstellen?' });
+    await confirmation.getByText('Du kannst ihn anschließend über „Vorherige Bibliothek“ speichern.', { exact: false }).waitFor();
+    assert.equal(await confirmation.getByText('in einem Wiederherstellungsordner', { exact: false }).count(), 0);
     await confirmation.getByRole('button', { name: 'Bibliothek wiederherstellen' }).click();
     await page.getByText('Die Sicherung wurde wiederhergestellt.', { exact: true }).waitFor();
     assert.ok(restoredReads > 0);
@@ -150,6 +152,9 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
     await (await chooserPromise).setFiles({
       name: 'ExterneSicherung.sqlite', mimeType: 'application/octet-stream', buffer: Buffer.from('fixture'),
     });
+    await confirmation.getByText('in einem Wiederherstellungsordner zur späteren Prüfung', { exact: false }).waitFor();
+    assert.equal(await confirmation.getByText('Du kannst ihn anschließend über „Vorherige Bibliothek“ speichern.', { exact: false }).count(), 0);
+    await confirmation.getByText('Offene Importe aus der Sicherung bleiben pausiert.', { exact: true }).waitFor();
     await confirmation.getByRole('button', { name: 'Bibliothek wiederherstellen' }).click();
     await page.getByText('Die Sicherung wurde wiederhergestellt.', { exact: true }).waitFor();
     await cache.waitFor();

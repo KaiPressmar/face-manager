@@ -62,6 +62,37 @@ class PhotoSourceMonitorTest(unittest.TestCase):
             finally:
                 monitor.stop()
 
+    def test_transient_source_retry_emits_recovery_without_an_offline_snapshot(self):
+        started = threading.Event()
+        resumed = threading.Event()
+        publications = []
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = str(Path(temporary.name) / "transient")
+
+        def probe(*_):
+            started.set()
+            return PhotoSourceProbe(True)
+
+        def transient(generation, path):
+            publications.append((generation, path))
+            resumed.set()
+
+        monitor = PhotoSourceMonitor(
+            roots=lambda: (4, [root]), probe=probe, publish=lambda *_: None,
+            recovered=lambda *_: None, media_recovered=transient,
+        )
+        monitor.start()
+        try:
+            self.assertTrue(started.wait(3))
+            monitor.observe_failure(str(Path(root) / "photo.jpg"), retry_on_reachable=True)
+            monitor.retry()
+            self.assertTrue(resumed.wait(3))
+            self.assertEqual(publications, [(4, root)])
+            self.assertEqual(monitor.snapshot(), {"unavailable": []})
+        finally:
+            monitor.stop()
+
     def test_temporary_resume_failure_is_retried_after_the_source_is_healthy(self):
         with TemporaryDirectory() as directory:
             source = Path(directory) / "Photos"

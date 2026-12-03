@@ -17,6 +17,7 @@ from io import BytesIO
 from pathlib import Path
 from queue import Full, Queue
 from time import monotonic, sleep
+from uuid import uuid4
 from typing import Annotated, List, Literal
 
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request
@@ -979,10 +980,31 @@ def _photo_source_returned(generation: int, root: str) -> None:
             service.retry_source(generation, root)
 
 
+# SSE coalesces snapshots, so retain recent returns from distinct sources.
+_photo_media_source_generation: int | None = None
+_photo_media_sources: dict[str, str] = {}
+
+
+def _photo_media_source_returned(generation: int, root: str) -> None:
+    global _photo_media_source_generation
+    with library.write_lock:
+        library.get_generation(generation)
+        if generation != _photo_media_source_generation:
+            _photo_media_sources.clear()
+            _photo_media_source_generation = generation
+        _photo_media_sources.pop(root, None)
+        _photo_media_sources[root] = uuid4().hex
+        if len(_photo_media_sources) > 128:
+            del _photo_media_sources[next(iter(_photo_media_sources))]
+        event_hub.publish("photo-source-recovered", {
+            "roots": dict(_photo_media_sources), "library_id": get_person_suggestion_epoch(),
+        })
+
 photo_source_monitor = PhotoSourceMonitor(
     roots=_photo_source_roots, probe=_probe_library_source,
     publish=lambda payload: event_hub.publish("photo-sources", payload),
     recovered=_photo_source_returned,
+    media_recovered=_photo_media_source_returned,
 )
 
 def _photo_data_ready_for_derivatives(image_id: int) -> None:
@@ -1284,7 +1306,12 @@ async def log_unhandled_request_errors(request: Request, call_next):
                 if error.status_code == 503 and library.recovery_required:
                     content["code"] = "library_recovery_required"
                 return JSONResponse(status_code=error.status_code, content=content)
-        return await call_next(request)
+        response = await call_next(request)
+        if (response.status_code >= 400 and request.method in {"GET", "HEAD"}
+                and re.fullmatch(r"/api/images/[^/]+/(file|thumbnail)", path)):
+            # An absent source or queue saturation can clear at any time.
+            response.headers["Cache-Control"] = "no-store"
+        return response
     except HTTPException:
         raise
     except Exception:
@@ -3684,10 +3711,11 @@ def _note_photo_source_failure(path: str, error: OSError) -> bool:
     if isinstance(error, RegisteredPhotoChanged):
         return False
     if isinstance(error, (FileNotFoundError, NotADirectoryError)):
-        photo_source_monitor.observe_failure(path)
-        return photo_source_monitor.is_unavailable(path) or not os.path.isdir(
+        unavailable = photo_source_monitor.is_unavailable(path) or not os.path.isdir(
             filesystem_path(os.path.dirname(path) or ".")
         )
+        photo_source_monitor.observe_failure(path, retry_on_reachable=unavailable)
+        return unavailable
     if error.errno is not None or getattr(error, "winerror", None) is not None:
         photo_source_monitor.observe_failure(path, retry_on_reachable=True)
         return True
