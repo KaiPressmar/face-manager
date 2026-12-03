@@ -533,11 +533,12 @@ const SHARED_ACTIVITY_STATUS = {
 
 const BackgroundTasksStatus: React.FC<{
   diagnostics?: React.ReactNode;
-  openRequest?: number;
-  onOpenChange?: (open: boolean) => void;
+  open: boolean;
+  focusRequest: number;
+  onOpenChange: (open: boolean) => void;
   sharedLibrary?: SharedLibraryState | null;
   sharedLibraryReadError?: string | null;
-}> = ({ diagnostics, sharedLibrary, sharedLibraryReadError, openRequest, onOpenChange }) => {
+}> = ({ diagnostics, sharedLibrary, sharedLibraryReadError, open, focusRequest, onOpenChange }) => {
   const [queue, setQueue] = useState<ImportQueueState | null>(null);
   const queueRevision = useRef(0);
   const [clustering, setClustering] = useState<AutoClusterTask | null>(null);
@@ -549,7 +550,6 @@ const BackgroundTasksStatus: React.FC<{
   const [updateDownload, setUpdateDownload] = useState<UpdateDownloadState | null>(null);
   const [sessionHistory, setSessionHistory] = useState<BackgroundTaskView[]>([]);
   const [connectionError, setConnectionError] = useState(false);
-  const [isPinned, setIsPinned] = useState(false);
   const [unseenFinished, setUnseenFinished] = useState(0);
   const [retriedImports, setRetriedImports] = useState<Set<string>>(() => new Set());
   const [actionNotice, setActionNotice] = useState<string | null>(null);
@@ -730,8 +730,6 @@ const BackgroundTasksStatus: React.FC<{
   const runningCount = activeTasks.filter((task) => task.tone === "active").length;
   const waitingCount = activeTasks.length - runningCount;
   const parallelImports = queue?.running_count ?? queue?.active_job_ids?.length ?? 0;
-  const open = isPinned;
-  useEffect(() => onOpenChange?.(open), [onOpenChange, open]);
   const hasReadyImport = queue?.jobs.some((job) => job.review_ready === true);
   useEffect(() => {
     if (!open || !hasReadyImport) return;
@@ -743,11 +741,8 @@ const BackgroundTasksStatus: React.FC<{
     return () => { active = false; };
   }, [open, hasReadyImport]);
   useEffect(() => {
-    if (openRequest) {
-      setIsPinned(true);
-      triggerRef.current?.focus();
-    }
-  }, [openRequest]);
+    if (focusRequest) triggerRef.current?.focus();
+  }, [focusRequest]);
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const retryInFlight = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -886,14 +881,14 @@ const BackgroundTasksStatus: React.FC<{
   }, [history.length, open]);
 
   useEffect(() => {
-    if (!isPinned) return undefined;
+    if (!open) return undefined;
     const closeOnOutsideClick = (event: PointerEvent) => {
       if (historyConfirmation) return;
-      if (!rootRef.current?.contains(event.target as Node | null)) setIsPinned(false);
+      if (!rootRef.current?.contains(event.target as Node | null)) onOpenChange(false);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || historyConfirmation || event.defaultPrevented) return;
-      setIsPinned(false);
+      onOpenChange(false);
       if (rootRef.current?.contains(document.activeElement)) triggerRef.current?.focus();
     };
     document.addEventListener("pointerdown", closeOnOutsideClick);
@@ -902,7 +897,7 @@ const BackgroundTasksStatus: React.FC<{
       document.removeEventListener("pointerdown", closeOnOutsideClick);
       document.removeEventListener("keydown", closeOnEscape);
     };
-  }, [historyConfirmation, isPinned]);
+  }, [historyConfirmation, onOpenChange, open]);
 
   const sharedFolders = sharedLibraryFolders(sharedLibrary);
   const sharedCount = sharedFolders.length;
@@ -929,7 +924,7 @@ const BackgroundTasksStatus: React.FC<{
       event.preventDefault();
       triggerRef.current?.focus();
     }
-    setIsPinned(false);
+    onOpenChange(false);
   };
 
   return (
@@ -945,7 +940,7 @@ const BackgroundTasksStatus: React.FC<{
         aria-expanded={open}
         aria-controls="activity-center-popover"
         aria-label={activeTasks.length || photoSourcesOffline ? `Aktivitäten (${compactLabel})` : "Aktivitäten"}
-        onClick={() => setIsPinned((current) => !current)}
+        onClick={() => onOpenChange(!open)}
         title="Aktivitäten öffnen"
       >
         <span className="activity-center__indicator" aria-hidden="true" />
@@ -973,7 +968,7 @@ const BackgroundTasksStatus: React.FC<{
               className="activity-center__close"
               aria-label="Aktivitäten schließen"
               onClick={() => {
-                setIsPinned(false);
+                onOpenChange(false);
                 triggerRef.current?.focus();
               }}
             >Schließen</button>

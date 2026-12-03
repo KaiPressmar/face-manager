@@ -19,6 +19,8 @@ Wähle unter **Assets** das Paket für dein System. Zu den Installationspaketen 
 
 Ersetze unter Ubuntu im Download-Ordner `X.Y.Z` durch die Version im Dateinamen. Für ein manuelles Update schließt du zuerst Face Manager und verwendest denselben Befehl mit der neuen Datei.
 
+Ubuntu App Center zeigt beim Öffnen einer lokalen `.deb`-Datei den Paketnamen `face-manager`, die Kurzbeschreibung und ein allgemeines Paketsymbol. Nach der Installation erscheint Face Manager mit seinem eigenen Symbol im Anwendungsmenü. [Quellcode der lokalen Paketansicht](https://github.com/ubuntu/app-center/blob/203f985b128142350011a1a389b0087c257919d8/packages/app_center/lib/apps/app_title_bar.dart#L53-L64)
+
 ```bash
 sudo apt install ./face-manager_X.Y.Z_amd64.deb
 ```
@@ -117,6 +119,8 @@ Suche eine Person nach Namen und öffne ihr Profil. Dort siehst du ihre Fotos. *
 Öffne einen Vorschlag, um die Gesichter mit bereits bestätigten Fotos zu vergleichen. Die Ansicht zeigt, wie viele Gesichter geladen und markiert sind. Prüfe die Anzahl in der Aktion, bevor du die markierten Gesichter zuordnest. Unter **Weitere Aktionen** kannst du die Gesichtsgruppe öffnen oder den Vorschlag verwerfen.
 
 Mit **Mehrere auswählen** kannst du gut belegte Gruppenvorschläge gemeinsam bestätigen. Vorschläge mit demselben Zielprofil stehen zusammen. Über **Vorschläge auswählen** kannst du die Auswahl gemeinsam prüfen und einzelne Gesichter herausnehmen. Hinweise zu einzelnen ähnlichen Gesichtern prüfst du im Detail. Bei der manuellen Zuordnung kannst du durch alle vorhandenen Personennamen scrollen oder die Liste durch Tippen filtern. Nach der ersten Namensvergabe führt **Weitere passende Gesichter prüfen** zurück zu den Vorschlägen. Bestätigte Vorschläge kannst du über den lokalen Änderungsverlauf rückgängig machen.
+
+Ein laufender Import lässt gültige Vorschläge bedienbar. Ist eine Zuordnung vorübergehend gesperrt, zeigt Face Manager den Grund bei der jeweiligen Aktion an.
 
 ![Übersicht mit zwei Personenvorschlägen und Vorschaubildern](docs/screenshots/people-review.webp)
 

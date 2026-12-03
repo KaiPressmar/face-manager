@@ -1157,9 +1157,11 @@ export async function fetchPersonSuggestions(signal?: AbortSignal) {
   const items: PersonSuggestion[] = Array.isArray(payload)
     ? payload.filter((item) => typeof item?.proposal_token === "string" && Array.isArray(item.face_ids))
     : [];
+  const reviewable = res.headers.get("X-Person-Suggestions-Reviewable");
   return {
     items,
     pending: res.headers.get("X-Person-Suggestions-Pending") === "1",
+    reviewable: reviewable === null ? undefined : reviewable === "1",
     libraryId: res.headers.get("X-Assignment-Library-Id"),
   };
 }

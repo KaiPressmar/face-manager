@@ -2,14 +2,17 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from shutil import copyfile
 from unittest.mock import Mock, patch
 
 import numpy as np
+from PIL import Image
 
 from backend.db import schema
 from backend.services.capture_evidence import capture_evidence, same_capture
 from backend.services import face_action_history as history
 from backend.services import storage
+from backend.services.pipeline import ImagePreparer, ImportProcessor, SourceChangedError
 
 
 class PersonSuggestionTest(unittest.TestCase):
@@ -21,6 +24,7 @@ class PersonSuggestionTest(unittest.TestCase):
         self.addCleanup(database.stop)
         schema.init_db()
         self.image_number = 0
+        self.photos = Path(directory.name)
 
     def _group(self, name=None):
         with closing(schema.get_conn()) as conn, conn:
@@ -77,6 +81,26 @@ class PersonSuggestionTest(unittest.TestCase):
                 f"UPDATE image SET {values} WHERE id = (SELECT image_id FROM face WHERE id = ?)",
                 (*fields.values(), face_id),
             )
+
+    def _import_photo(self, path, cluster_id, color, *, replace_during_import=False):
+        Image.new("RGB", (32, 32), color=color).save(path)
+        source = ImagePreparer.hash_image(path)
+        ImagePreparer.decode(path, source)
+        embedding = np.zeros(512, dtype=np.float32)
+        embedding[0] = 1
+        clusterer = Mock()
+
+        def place_face(*_args, **_kwargs):
+            if replace_during_import:
+                Image.new("RGB", (64, 64), color="orange").save(path)
+            return np.array([cluster_id]), None
+
+        clusterer.add_and_assign.side_effect = place_face
+        with closing(schema.get_conn()) as conn:
+            return ImportProcessor()._commit_faces(
+                conn.cursor(), conn, None, [{"bbox": (1, 2, 10, 12), "embedding": embedding}],
+                clusterer, 0.4, source,
+            )[0]
 
     @staticmethod
     def _decision(proposal, face_ids=None, scope="preview"):
@@ -140,20 +164,121 @@ class PersonSuggestionTest(unittest.TestCase):
         self._faces(first, [(1, 0)] * 3)
         self._faces(second, [(1, 0)] * 3)
         self.assertTrue(storage.refresh_pending_person_suggestions())
-        proposals, pending, library_id = storage.get_person_suggestion_snapshot()
+        proposals, pending, library_id, reviewable = storage.get_person_suggestion_snapshot()
         self.assertFalse(pending)
+        self.assertTrue(reviewable)
         self.assertEqual(len(proposals), 2)
 
         storage.accept_person_suggestion_assignments([self._decision(proposals[0])])
-        self.assertEqual(storage.get_person_suggestion_snapshot(), ([], True, library_id))
+        self.assertEqual(storage.get_person_suggestion_snapshot(), ([], True, library_id, False))
 
         remaining = self._refresh()
         self.assertEqual(len(remaining), 1)
-        self.assertEqual(storage.get_person_suggestion_snapshot(), (remaining, False, library_id))
+        self.assertEqual(storage.get_person_suggestion_snapshot(), (remaining, False, library_id, True))
         storage.accept_person_suggestion_assignments([self._decision(remaining[0])])
-        self.assertEqual(storage.get_person_suggestion_snapshot(), ([], True, library_id))
+        self.assertEqual(storage.get_person_suggestion_snapshot(), ([], True, library_id, False))
         self.assertTrue(storage.refresh_pending_person_suggestions())
-        self.assertEqual(storage.get_person_suggestion_snapshot(), ([], False, library_id))
+        self.assertEqual(storage.get_person_suggestion_snapshot(), ([], False, library_id, True))
+
+    def test_import_appends_leave_only_unchanged_published_suggestions_reviewable(self):
+        person_id, confirmed = self._group("Anna")
+        _, changed = self._group()
+        _, assignable = self._group()
+        _, dismissible = self._group()
+        self._faces(confirmed, [(1, 0)] * 2)
+        for cluster in (changed, assignable, dismissible):
+            self._faces(cluster, [(1, 0)] * 3)
+        proposals = {proposal["cluster_id"]: proposal for proposal in self._refresh()}
+        library_id = storage.get_person_suggestion_epoch()
+
+        self._import_photo(self.photos / "first-photo.jpg", changed, "darkred")
+        self._import_photo(self.photos / "second-photo.jpg", changed, "navy")
+        self.assertEqual(
+            storage.get_person_suggestion_snapshot(),
+            ([proposals[assignable], proposals[dismissible]], True, library_id, True),
+        )
+        with self.assertRaises(storage.StalePersonSuggestionError):
+            storage.dismiss_person_suggestion(changed, proposals[changed]["proposal_token"])
+        before = self._membership()
+        with self.assertRaises(storage.StalePersonSuggestionError):
+            storage.accept_person_suggestion_assignments([
+                self._decision(proposals[assignable]), self._decision(proposals[changed]),
+            ])
+        self.assertEqual(self._membership(), before)
+
+        storage.dismiss_person_suggestion(dismissible, proposals[dismissible]["proposal_token"])
+        self.assertEqual(storage.list_person_suggestions(), [proposals[assignable]])
+        [selected, *_] = proposals[assignable]["preview_face_ids"]
+        self.assertEqual(storage.accept_person_suggestion_assignments([
+            self._decision(proposals[assignable], [selected]),
+        ]), 1)
+        self.assertEqual(self._membership()[selected][1], person_id)
+
+        self._import_photo(self.photos / "third-photo.jpg", changed, "gold")
+        self.assertEqual(storage.get_person_suggestion_snapshot(), ([], True, library_id, False))
+
+    def test_rolled_back_import_and_existing_path_do_not_extend_append_horizon(self):
+        _, confirmed = self._group("Anna")
+        _, open_group = self._group()
+        _, unrelated = self._group()
+        self._faces(confirmed, [(1, 0)] * 2)
+        self._faces(open_group, [(1, 0)] * 3)
+        canonical = self.photos / "original.jpg"
+        image_id = self._import_photo(canonical, unrelated, "navy")
+        alternate = self.photos / "alternate.jpg"
+        copyfile(canonical, alternate)
+        with closing(schema.get_conn()) as conn, conn:
+            ImportProcessor._attach_location(conn.cursor(), image_id, ImagePreparer.hash_image(alternate))
+        initial = self._refresh()
+        library_id = storage.get_person_suggestion_epoch()
+        generation = self._state()
+        membership = self._membership()
+
+        with self.assertRaises(SourceChangedError):
+            self._import_photo(self.photos / "interrupted.jpg", unrelated, "darkred", replace_during_import=True)
+        self.assertEqual(self._state(), generation)
+        self.assertEqual(self._membership(), membership)
+        self.assertEqual(storage.get_person_suggestion_snapshot(), (initial, False, library_id, True))
+
+        self._import_photo(canonical, unrelated, "gold")
+        self._import_photo(self.photos / "new.jpg", unrelated, "green")
+        self.assertEqual(storage.get_person_suggestion_snapshot(), ([], True, library_id, False))
+
+    def test_existing_pending_snapshot_remains_blocked_after_append_horizon_migration(self):
+        _, confirmed = self._group("Anna")
+        _, candidate = self._group()
+        self._faces(confirmed, [(1, 0)] * 2)
+        self._faces(candidate, [(1, 0)] * 3)
+        [proposal] = self._refresh()
+        self._faces(candidate, [(1, 0)])
+        before = self._membership()
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("DROP TABLE person_suggestion_append_state")
+
+        schema.init_db()
+        self.assertEqual(storage.get_person_suggestion_snapshot()[:2], ([], True))
+        with self.assertRaises(storage.StalePersonSuggestionError):
+            storage.dismiss_person_suggestion(candidate, proposal["proposal_token"])
+        self.assertEqual(self._membership(), before)
+
+    def test_old_writer_invalidates_an_append_horizon_without_changing_legacy_schema(self):
+        _, confirmed = self._group("Anna")
+        _, candidate = self._group()
+        _, unrelated = self._group()
+        self._faces(confirmed, [(1, 0)] * 2)
+        self._faces(candidate, [(1, 0)] * 3)
+        [proposal] = self._refresh()
+        self._import_photo(self.photos / "first-photo.jpg", unrelated, "darkred")
+        self.assertEqual(storage.get_person_suggestion_snapshot()[3], True)
+
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("INSERT OR IGNORE INTO person_suggestion_state VALUES (1, 1, 0)")
+            conn.execute("UPDATE person_suggestion_state SET generation = generation + 1 WHERE id = 1")
+        self._import_photo(self.photos / "second-photo.jpg", unrelated, "navy")
+
+        self.assertEqual(storage.get_person_suggestion_snapshot()[3], False)
+        with self.assertRaises(storage.StalePersonSuggestionError):
+            storage.accept_person_suggestion_assignments([self._decision(proposal)])
 
     def test_proposal_needs_support_from_three_distinct_canonical_photos(self):
         _, confirmed = self._group("Anna")

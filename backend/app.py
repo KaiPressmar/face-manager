@@ -340,6 +340,7 @@ _IMAGE_GEOMETRY_RETRY_SECONDS = 1.0
 _IMAGE_GEOMETRY_RETRY_BATCH = 32
 _MAX_PENDING_IMAGE_GEOMETRY = 1024
 PERSON_SUGGESTIONS_PENDING_HEADER = "X-Person-Suggestions-Pending"
+PERSON_SUGGESTIONS_REVIEWABLE_HEADER = "X-Person-Suggestions-Reviewable"
 ASSIGNMENT_LIBRARY_ID_HEADER = "X-Assignment-Library-Id"
 
 
@@ -1205,7 +1206,7 @@ def configure_cors(application: FastAPI) -> None:
         allow_headers=["*"],
         expose_headers=[
             PREVIEW_PROOF_HEADER, PREVIEW_ORIGINAL_HEADER,
-            PERSON_SUGGESTIONS_PENDING_HEADER, ASSIGNMENT_LIBRARY_ID_HEADER,
+            PERSON_SUGGESTIONS_PENDING_HEADER, PERSON_SUGGESTIONS_REVIEWABLE_HEADER, ASSIGNMENT_LIBRARY_ID_HEADER,
         ],
     )
 
@@ -2695,9 +2696,10 @@ def api_person_suggestions(response: Response):
     """List conservative, reviewable matches for existing people."""
     generation = library.get_generation()
     with library.write_lock:
-        suggestions, pending, library_id = get_person_suggestion_snapshot()
+        suggestions, pending, library_id, reviewable = get_person_suggestion_snapshot()
     library.get_generation(generation)
     response.headers[PERSON_SUGGESTIONS_PENDING_HEADER] = "1" if pending else "0"
+    response.headers[PERSON_SUGGESTIONS_REVIEWABLE_HEADER] = "1" if reviewable else "0"
     response.headers[ASSIGNMENT_LIBRARY_ID_HEADER] = library_id
     response.headers["Cache-Control"] = "no-store"
     return suggestions
@@ -2743,7 +2745,7 @@ def api_dismiss_person_suggestion(cluster_id: int, data: dict | None = Body(defa
     try:
         dismiss_person_suggestion(cluster_id, token)
     except StalePersonSuggestionError as exc:
-        raise HTTPException(status_code=409, detail="Der Vorschlag hat sich geändert. Lade ihn neu.") from exc
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     notify_clusters_changed("dismiss_person_suggestion")
     return {"status": "ok"}
 

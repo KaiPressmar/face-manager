@@ -223,6 +223,14 @@
   font-weight: 600;
 }
 
+.review-action-reason {
+  display: block;
+  margin-block-start: 4px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
 .review-page .review-inbox-bulk > div:last-child {
   flex: 0 1 auto;
   flex-wrap: wrap;

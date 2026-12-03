@@ -204,6 +204,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const [reviewSuggestions, setReviewSuggestions] = useState<ReviewSuggestion[]>([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(true);
   const [suggestionsPending, setSuggestionsPending] = useState(false);
+  const [personSuggestionsBlocked, setPersonSuggestionsBlocked] = useState(false);
   const [suggestionsError, setSuggestionsError] = useState<string | null>(null);
   const autoReviewToken = useRef<number>();
   const [workflowFeedback, setWorkflowFeedback] = useState<ReviewFeedback | null>(null);
@@ -784,7 +785,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       captureSuggestionAnchor();
       const sameLibrary = people.libraryId === suggestionLibrary.current;
       suggestionLibrary.current = people.libraryId;
-      if (!people.pending || !sameLibrary) setPersonSuggestions(people.items);
+      if (!people.pending || !sameLibrary || people.reviewable) setPersonSuggestions(people.items);
+      setPersonSuggestionsBlocked(people.reviewable === false);
       setReviewSuggestions(people.libraryId ? reviews.filter((item) => item.library_id === people.libraryId) : reviews);
       setSuggestionsPending(people.pending);
       setSuggestionsError(null);
@@ -941,6 +943,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     setWorkflowFeedback(null);
     setAssignmentRevision((value) => value + 1);
     setPersonSuggestions([]);
+    setPersonSuggestionsBlocked(false);
     setReviewSuggestions([]);
     setSuggestionsPending(false);
     setSuggestionsError(null);
@@ -1537,6 +1540,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   };
 
   const handleAcceptSelectedPeople = (assignments: PersonSuggestionDecision[]) => {
+    if (personSuggestionsBlocked) return Promise.resolve(false);
     return runSuggestionAction(async () => {
       const { signal } = libraryRequests.current;
       const result = await acceptPersonSuggestionsWithHistory(assignments);
@@ -1549,6 +1553,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   };
 
   const handleDismissSuggestion = (item: PersonSuggestion) => {
+    if (personSuggestionsBlocked) return Promise.resolve(false);
     return runSuggestionAction(async () => {
       const { signal } = libraryRequests.current;
       await dismissPersonSuggestion(item);
@@ -2069,6 +2074,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           personSuggestions={personSuggestions}
           reviewSuggestions={reviewSuggestions}
           busy={isMutating}
+          personSuggestionsBlocked={personSuggestionsBlocked}
           loading={suggestionsLoading || suggestionsPending}
           error={suggestionsError}
           onRetry={loadSuggestions}

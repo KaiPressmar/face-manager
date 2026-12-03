@@ -858,6 +858,13 @@ def _create_person_suggestion_generation(cur):
            )"""
     )
     cur.execute("INSERT OR IGNORE INTO person_suggestion_state VALUES (1, 1, 0)")
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS person_suggestion_append_state (
+               id INTEGER PRIMARY KEY CHECK (id = 1),
+               generation INTEGER NOT NULL
+           )"""
+    )
+    cur.execute("INSERT OR IGNORE INTO person_suggestion_append_state VALUES (1, 0)")
     if capture_evidence_migration:
         cur.execute("DELETE FROM cluster_person_suggestion WHERE status = 'pending'")
         cur.execute("UPDATE person_suggestion_state SET generation = generation + 1 WHERE id = 1")

@@ -65,6 +65,7 @@ install -Dm 0755 "$packaging_dir/face-manager" "$staging/usr/bin/face-manager"
 install -Dm 0644 "$packaging_dir/face-manager.desktop" "$staging/usr/share/applications/face-manager.desktop"
 install -Dm 0644 "$project_root/packaging/windows/assets/face-manager-icon.svg" \
     "$staging/usr/share/icons/hicolor/scalable/apps/face-manager.svg"
+/usr/bin/python3.14 "$packaging_dir/bundle.py" metainfo "$staging" "$version"
 # Checkouts may be private. The package installs its read-only code as root,
 # so application files and directories also need normal desktop-user access.
 chmod -R a+rX "$app_dir"
@@ -86,10 +87,10 @@ Installed-Size: $installed_size
 Depends: $depends
 Recommends: xwayland
 Homepage: https://github.com/KaiPressmar/face-manager
-Description: Manage a local photo library by the people in it
- Face Manager identifies faces and helps review local photo collections.
- This Ubuntu desktop package supports CPU inference and compatible graphics
- hardware through bundled CUDA and OpenVINO userspace runtimes.
+Description: Face Manager organizes local photos by people and places
+ Browse photos by person or place, compare similar photos, and organize
+ images into albums. Face Manager can show photo locations and create maps
+ for photo books. Your photos stay on your computer.
 EOF
 
 artifact="face-manager_${version}_amd64.deb"

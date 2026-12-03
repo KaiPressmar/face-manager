@@ -69,12 +69,11 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await page.goto(`${webBase}${review}/ohne-namen`);
     await list.waitFor();
     const firstGroupButton = list.getByRole('button', { name: /^Testgruppe 1 / });
-    await firstGroupButton.waitFor();
-    assert.ok(await firstGroupButton.evaluate((button) => {
+    const firstGroupElement = await firstGroupButton.elementHandle();
+    await page.waitForFunction((button) => {
       const { x, y, width, height } = button.getBoundingClientRect();
       return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
-    }),
-      'First group requires scrolling in the initial 320×568 list');
+    }, firstGroupElement);
     await page.getByRole('button', { name: 'Änderungsverlauf', exact: true }).waitFor();
     const enlargedText = await page.addStyleTag({ content: 'html { font-size: 200% }' });
     await ensureReflow();
@@ -201,6 +200,7 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
   }
   await suggestionPaginationFlow(browser, errors, newPage, webBase);
   await proposalRefreshRecoveryFlow(browser, errors, newPage, webBase);
+  await proposalImportAvailabilityFlow(browser, errors, newPage, webBase);
   await batchPreviewRecoveryFlow(browser, errors, newPage, webBase);
   await groupedPersonSuggestionsFlow(browser, errors, newPage, webBase);
   await appAndMapZoomFlow(browser, errors, newPage, webBase);
@@ -249,7 +249,8 @@ async function suggestionPaginationFlow(browser, errors, newPage, webBase) {
     assert.equal(await face(1).isChecked(), false, 'A previously excluded candidate was selected again');
     assert.equal(await face(2).isChecked(), false, 'A recovered candidate was preselected');
     await detail.getByRole('button', { name: 'Auswahl aufheben' }).click();
-    assert.ok(await detail.getByRole('button', { name: 'Gesichter zuordnen', exact: true }).isDisabled());
+    await assertDisabledReason(detail.getByRole('button', { name: 'Gesichter zuordnen', exact: true }),
+      'Wähle mindestens ein geladenes Gesicht aus.');
     await face(26).press('Space');
     await detail.getByRole('button', { name: '1 ausgewähltes Gesicht zuordnen', exact: true }).click();
     await detail.waitFor({ state: 'hidden' });
@@ -261,6 +262,14 @@ async function suggestionPaginationFlow(browser, errors, newPage, webBase) {
 }
 
 const recoveryCrop = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#456"/></svg>';
+
+async function assertDisabledReason(control, expected) {
+  await control.page().getByText(expected, { exact: true }).waitFor();
+  assert.ok(await control.isDisabled());
+  const reason = await control.evaluate((element) =>
+    document.getElementById(element.getAttribute('aria-describedby'))?.textContent);
+  assert.equal(reason, expected);
+}
 
 function recoveryProposal(clusterId, personId, personName, faceIds) {
   return {
@@ -303,7 +312,7 @@ async function proposalRefreshRecoveryFlow(browser, errors, newPage, webBase) {
     await failedRefresh;
     const error = detail.getByRole('alert').filter({ hasText: 'Die Vorschläge konnten nicht geladen werden.' });
     await error.waitFor();
-    assert.ok(await assign.isDisabled());
+    await assertDisabledReason(assign, 'Lade die Vorschläge erneut, um die Prüfung fortzusetzen.');
 
     failing = false;
     await detail.getByRole('button', { name: 'Erneut laden', exact: true }).press('Enter');
@@ -379,6 +388,87 @@ async function batchPreviewRecoveryFlow(browser, errors, newPage, webBase) {
   }
 }
 
+async function proposalImportAvailabilityFlow(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 390, 740, errors);
+  const proposal = recoveryProposal(3, 1, 'Andrea Beispiel', [16801]);
+  const refreshed = { ...proposal, proposal_token: proposal.proposal_token + '-refresh' };
+  const libraryId = 'import-review-availability';
+  const writes = [];
+  let published = proposal;
+  let pending = false;
+  let reviewable = true;
+  let finishPreview;
+  const previewReady = new Promise((resolve) => { finishPreview = resolve; });
+  let finishWrite;
+  const writeReady = new Promise((resolve) => { finishWrite = resolve; });
+  try {
+    await page.route('**/api/person-suggestions', (route) => route.fulfill({
+      headers: {
+        'X-Person-Suggestions-Pending': pending ? '1' : '0',
+        'X-Person-Suggestions-Reviewable': reviewable ? '1' : '0',
+        'X-Assignment-Library-Id': libraryId,
+      },
+      json: published && reviewable ? [published] : [],
+    }));
+    await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
+    await page.route(/\/api\/faces\/16801\/crop\?/, async (route) => {
+      await previewReady;
+      return route.fulfill({ contentType: 'image/svg+xml', body: recoveryCrop });
+    });
+    await page.route('**/api/person-suggestions/accept', async (route) => {
+      writes.push(route.request().postDataJSON().assignments);
+      await writeReady;
+      published = null;
+      return route.fulfill({ json: { status: 'ok', accepted_count: 1 } });
+    });
+    const refresh = async (result) => {
+      const read = page.waitForResponse((response) =>
+        response.url().endsWith('/api/person-suggestions') &&
+        response.headers()['x-person-suggestions-reviewable'] === result);
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await (await read).finished();
+    };
+    await page.goto(webBase + '/#/gesichter-pruefen/vorschlaege/person/3', { waitUntil: 'domcontentloaded' });
+    const detail = page.getByRole('region', { name: 'Gruppe prüfen' });
+    const assign = detail.getByRole('button', { name: '1 ausgewähltes Gesicht zuordnen', exact: true });
+    await assertDisabledReason(detail.getByRole('button', { name: 'Gesichter zuordnen', exact: true }),
+      'Warte, bis die Vorschauen geladen sind.');
+    finishPreview();
+    await assign.and(page.locator('button:enabled')).waitFor();
+
+    pending = true;
+    await refresh('1');
+    await assign.and(page.locator('button:enabled')).waitFor();
+    reviewable = false;
+    await refresh('0');
+    await detail.getByText('Die Prüfdaten haben sich geändert.', { exact: false }).waitFor();
+    await assertDisabledReason(assign,
+      'Die Prüfdaten haben sich geändert. Sobald die Vorschläge aktualisiert sind, kannst du sie erneut prüfen.');
+    assert.deepEqual(writes, []);
+
+    published = refreshed;
+    pending = false;
+    reviewable = true;
+    await refresh('1');
+    await assertDisabledReason(assign, 'Lade den aktuellen Vorschlag, um die Zuordnung zu prüfen.');
+    await detail.getByRole('button', { name: 'Aktuellen Vorschlag laden', exact: true }).click();
+    await assign.and(page.locator('button:enabled')).waitFor();
+    await assign.click();
+    await assertDisabledReason(assign, 'Die Änderung wird gespeichert. Danach kannst du weiter prüfen.');
+    finishWrite();
+    await detail.waitFor({ state: 'hidden' });
+    assert.deepEqual(writes, [[{
+      cluster_id: refreshed.cluster_id, person_id: refreshed.person_id, proposal_token: refreshed.proposal_token,
+      face_ids: refreshed.face_ids, scope: 'detail',
+    }]]);
+    console.log('PASS proposal availability: pending import, strict refresh, reasons on disabled controls and reviewed recovery');
+  } finally {
+    finishPreview();
+    finishWrite();
+    await page.close();
+  }
+}
+
 async function groupedPersonSuggestionsFlow(browser, errors, newPage, webBase) {
   const page = await newPage(browser, 390, 740, errors);
   const first = recoveryProposal(3, 1, 'Andrea Beispiel', [16701, 16702]);
@@ -414,6 +504,9 @@ async function groupedPersonSuggestionsFlow(browser, errors, newPage, webBase) {
     await openBatch.press('Enter');
     const firstMark = group.getByRole('checkbox', { name: 'Vorschlag 1 für Andrea Beispiel markieren', exact: true });
     const secondMark = group.getByRole('checkbox', { name: 'Vorschlag 2 für Andrea Beispiel markieren', exact: true });
+    await firstMark.and(page.locator('input:enabled')).waitFor();
+    await assertDisabledReason(bulk.getByRole('button', { name: '0 Gesichter zuordnen', exact: true }),
+      'Markiere einen Vorschlag und wähle mindestens ein Gesicht aus.');
     assert.equal(await page.getByRole('checkbox').count(), 2, 'A same-name proposal for another person entered the selection');
     await firstMark.check();
     const excluded = group.getByRole('article', { name: 'Personenvorschlag 1 für Andrea Beispiel', exact: true })

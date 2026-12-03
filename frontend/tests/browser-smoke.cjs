@@ -15,6 +15,7 @@ const importReviewFlow = require('./import-review-flow.cjs');
 const settingsRestoreFlow = require('./settings-restore-flow.cjs');
 const manualFaceFlow = require('./manual-face-flow.cjs');
 const workspaceNavigationFlow = require('./workspace-navigation-flow.cjs');
+const activityNoticeFlow = require('./activity-notice-flow.cjs');
 const windowedGalleryFlow = require('./windowed-gallery-flow.cjs');
 const mapFaceliftFlow = require('./map-facelift-flow.cjs');
 const { streetTileFixture } = require('./street-tile-fixture.cjs');
@@ -2325,6 +2326,7 @@ async function suggestionRefreshFlow(browser, errors) {
       firstAssignmentFlow,
       collectSourcesFlow,
       returningPhotoSourceFlow,
+      activityNotice: (browser, errors) => activityNoticeFlow(browser, errors, newPage, webBase),
       localRecoveryFlow,
       mapFlow,
       mapSelectionAndJourneyFlow,
