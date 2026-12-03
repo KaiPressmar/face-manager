@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { registerNavigationDialog, topNavigationDialog as activeModal } from "../utils/navigationOverlays";
 
 const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), details > summary:first-of-type, [tabindex]:not([tabindex="-1"])';
 
 const isVisible = (element: HTMLElement) =>
   element.getClientRects().length > 0 &&
@@ -31,6 +31,7 @@ export function useModalFocus(
   active = true,
   deferEscape?: (target: EventTarget | null) => boolean,
   dismissInnerLayer?: () => boolean,
+  returnFocusRef?: RefObject<HTMLElement>,
 ) {
   const onCloseRef = useRef(onClose);
   const canCloseRef = useRef(canClose);
@@ -99,9 +100,11 @@ export function useModalFocus(
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("focusin", onFocusIn, true);
       const opener = openerRef.current;
-      if (opener?.isConnected && canFocus(opener)) opener.focus({ preventScroll: true });
+      const fallback = returnFocusRef?.current;
+      const target = opener?.isConnected && canFocus(opener) ? opener : fallback;
+      if (target?.isConnected && canFocus(target)) target.focus({ preventScroll: true });
     };
-  }, [dialogRef, active]);
+  }, [dialogRef, active, returnFocusRef]);
 
   // Run after each render to cover a delayed dialog mount as well as focus
   // lost when a save temporarily disables the focused input.

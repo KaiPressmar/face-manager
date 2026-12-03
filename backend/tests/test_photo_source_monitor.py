@@ -1,0 +1,160 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import threading
+import unittest
+
+from backend.services.photo_source_monitor import PhotoSourceMonitor
+from backend.services.source_availability import PhotoSourceProbe, probe_photo_source
+
+
+class PhotoSourceMonitorTest(unittest.TestCase):
+    def test_returning_folder_clears_warning_and_wakes_waiting_work(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "Photos"
+            warning = threading.Event()
+            resumed = threading.Event()
+            recovered = []
+
+            def publish(snapshot):
+                if snapshot["unavailable"]:
+                    warning.set()
+
+            def on_return(generation, path):
+                recovered.append((generation, path))
+                resumed.set()
+
+            monitor = PhotoSourceMonitor(
+                roots=lambda: (4, [str(source)]),
+                probe=lambda _generation, path, stop: probe_photo_source(path, stop=stop),
+                publish=publish, recovered=on_return,
+            )
+            monitor.start()
+            try:
+                self.assertTrue(warning.wait(3))
+                self.assertTrue(monitor.is_unavailable(str(source / "sample.jpg")))
+                self.assertEqual(monitor.snapshot(), {
+                    "unavailable": [{"path": str(source), "folders": [str(source)]}],
+                })
+                source.mkdir()
+                monitor.retry()
+                self.assertTrue(resumed.wait(3))
+                self.assertEqual(monitor.snapshot(), {"unavailable": []})
+                self.assertEqual(recovered, [(4, str(source))])
+            finally:
+                self.assertTrue(monitor.stop())
+
+    def test_missing_nested_mount_gates_only_its_photos(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "Photos"
+            nested = source / "Archive"
+            warning = threading.Event()
+            monitor = PhotoSourceMonitor(
+                roots=lambda: (4, [str(source)]),
+                probe=lambda *_: PhotoSourceProbe(False, mountpoint=str(nested)),
+                recovered=lambda *_: None,
+                publish=lambda status: warning.set() if status["unavailable"] else None,
+            )
+            monitor.start()
+            try:
+                self.assertTrue(warning.wait(3))
+                self.assertTrue(monitor.is_unavailable(str(nested / "original.jpg")))
+                self.assertFalse(monitor.is_unavailable(str(source / "other.jpg")))
+            finally:
+                monitor.stop()
+
+    def test_transient_source_retry_emits_recovery_without_an_offline_snapshot(self):
+        started = threading.Event()
+        resumed = threading.Event()
+        publications = []
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = str(Path(temporary.name) / "transient")
+
+        def probe(*_):
+            started.set()
+            return PhotoSourceProbe(True)
+
+        def transient(generation, path):
+            publications.append((generation, path))
+            resumed.set()
+
+        monitor = PhotoSourceMonitor(
+            roots=lambda: (4, [root]), probe=probe, publish=lambda *_: None,
+            recovered=lambda *_: None, media_recovered=transient,
+        )
+        monitor.start()
+        try:
+            self.assertTrue(started.wait(3))
+            monitor.observe_failure(str(Path(root) / "photo.jpg"), retry_on_reachable=True)
+            monitor.retry()
+            self.assertTrue(resumed.wait(3))
+            self.assertEqual(publications, [(4, root)])
+            self.assertEqual(monitor.snapshot(), {"unavailable": []})
+        finally:
+            monitor.stop()
+
+    def test_temporary_resume_failure_is_retried_after_the_source_is_healthy(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "Photos"
+            warning = threading.Event()
+            resumed = threading.Event()
+            attempts = []
+
+            def publish(snapshot):
+                if snapshot["unavailable"]:
+                    warning.set()
+
+            def on_return(generation, path):
+                attempts.append((generation, path))
+                if len(attempts) == 1:
+                    raise OSError("Temporary database busy")
+                resumed.set()
+
+            monitor = PhotoSourceMonitor(
+                roots=lambda: (4, [str(source)]),
+                probe=lambda _generation, path, stop: probe_photo_source(path, stop=stop),
+                publish=publish, recovered=on_return,
+            )
+            monitor.start()
+            try:
+                self.assertTrue(warning.wait(3))
+                source.mkdir()
+                monitor.retry()
+                self.assertTrue(resumed.wait(6))
+                self.assertEqual(monitor.snapshot(), {"unavailable": []})
+                self.assertEqual(attempts, [(4, str(source)), (4, str(source))])
+            finally:
+                monitor.stop()
+
+    def test_late_probe_result_cannot_reappear_after_library_restore(self):
+        generation = 1
+        release_old = threading.Event()
+        old_started = threading.Event()
+        new_checked = threading.Event()
+        warnings = []
+
+        def probe(expected, path, _stop):
+            if expected == 1:
+                old_started.set()
+                release_old.wait(5)
+                return PhotoSourceProbe(False)
+            new_checked.set()
+            return PhotoSourceProbe(True)
+
+        monitor = PhotoSourceMonitor(
+            roots=lambda: (generation, [f"/test-source-{generation}"]), probe=probe,
+            publish=warnings.append, recovered=lambda *_: None,
+        )
+        monitor.start()
+        try:
+            self.assertTrue(old_started.wait(3))
+            generation = 2
+            monitor.invalidate()
+            self.assertTrue(new_checked.wait(3))
+            release_old.set()
+            monitor.stop()
+            self.assertEqual(warnings, [])
+            self.assertEqual(monitor.snapshot(), {"unavailable": []})
+        finally:
+            release_old.set()
+            monitor.stop()

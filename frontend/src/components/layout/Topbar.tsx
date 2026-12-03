@@ -29,7 +29,8 @@ const Topbar: React.FC<{
   // lives here and is reachable from every view instead of behind a page.
   const [showImport, setShowImport] = useState(false);
   const [importNotice, setImportNotice] = useState(0);
-  const [activitiesRequest, setActivitiesRequest] = useState(0);
+  const [activitiesFocusRequest, setActivitiesFocusRequest] = useState(0);
+  const [activitiesOpen, setActivitiesOpen] = useState(false);
   const importButton = useRef<HTMLButtonElement | null>(null);
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
 
@@ -38,27 +39,43 @@ const Topbar: React.FC<{
       importButton.current?.focus();
       setShowImport(true);
     } else if (action?.destination === "activities") {
-      setActivitiesRequest((value) => value + 1);
+      setActivitiesOpen(true);
+      setActivitiesFocusRequest((value) => value + 1);
     }
   }, [action]);
 
   useEffect(() => {
     let cancelled = false;
-    let requestGeneration = 0;
+    let runtimeRequest: AbortController | undefined;
+    let refreshPending = false;
     let timer: number | undefined;
     let runtimePoll: number | undefined;
     const checkedCheckpoints = new Map<string, string>();
 
     const refreshRuntime = () => {
-      const request = ++requestGeneration;
-      void fetchRuntimeInfo()
+      if (runtimeRequest) {
+        refreshPending = true;
+        return;
+      }
+      const request = new AbortController();
+      runtimeRequest = request;
+      const timeout = window.setTimeout(() => request.abort(), 8000);
+      void fetchRuntimeInfo(request.signal)
         .then((info) => {
-          if (cancelled || request !== requestGeneration) return;
+          if (cancelled) return;
           setRuntime(info);
           setRuntimeUnavailable(false);
         })
         .catch(() => {
-          if (!cancelled && request === requestGeneration) setRuntimeUnavailable(true);
+          if (!cancelled) setRuntimeUnavailable(true);
+        })
+        .finally(() => {
+          window.clearTimeout(timeout);
+          runtimeRequest = undefined;
+          if (!cancelled && refreshPending) {
+            refreshPending = false;
+            refreshRuntime();
+          }
         });
     };
 
@@ -94,6 +111,7 @@ const Topbar: React.FC<{
 
     return () => {
       cancelled = true;
+      runtimeRequest?.abort();
       window.clearTimeout(timer);
       window.clearInterval(runtimePoll);
       unsubscribe();
@@ -118,18 +136,19 @@ const Topbar: React.FC<{
             <span className="topbar-import-button__icon" aria-hidden="true">＋</span>
             <span className="topbar-import-button__label" aria-hidden="true">
               <span className="topbar-import-button__full-label">Bilder hinzufügen</span>
-              <span className="topbar-import-button__short-label">Bilder</span>
+              <span className="topbar-import-button__short-label">Import</span>
             </span>
           </button>
           <BackgroundTasksStatus sharedLibrary={sharedLibrary} sharedLibraryReadError={sharedLibraryReadError}
-            openRequest={activitiesRequest}
+            open={activitiesOpen} focusRequest={activitiesFocusRequest} onOpenChange={setActivitiesOpen}
             diagnostics={<RuntimeStatus runtime={runtime} unavailable={runtimeUnavailable} route={route} />} />
-          {importNotice > 0 && (
+          {importNotice > 0 && !activitiesOpen && (
             <div className="topbar-import-notice">
               <span role="status">{importNotice === 1 ? "1 Ordner eingereiht" : `${importNotice} Ordner eingereiht`}</span>
               <button type="button" className="secondary-button" onClick={() => {
                 setImportNotice(0);
-                setActivitiesRequest((value) => value + 1);
+                setActivitiesOpen(true);
+                setActivitiesFocusRequest((value) => value + 1);
               }}>Aktivitäten öffnen</button>
               <button type="button" className="modal-close-button" aria-label="Importhinweis schließen" onClick={() => {
                 setImportNotice(0);

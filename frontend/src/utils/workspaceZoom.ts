@@ -1,0 +1,86 @@
+const STORAGE_KEY = "face-manager:workspace-zoom";
+const SCALE_LEVELS = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+const DEFAULT_LEVEL = SCALE_LEVELS.indexOf(1);
+const WHEEL_STEP_PIXELS = 40;
+const WHEEL_IDLE_MS = 180;
+
+/** Divide viewport geometry by this scale to get the layout units used by scrollTop and offsetWidth. */
+export function workspaceLayoutScale() {
+  const scale = Number(document.documentElement.style.getPropertyValue("--app-view-scale"));
+  return Number.isFinite(scale) && scale > 0 ? scale : 1;
+}
+
+function readLevel() {
+  try {
+    const stored = window.localStorage.getItem(STORAGE_KEY);
+    const level = stored === null ? -1 : SCALE_LEVELS.indexOf(Number(stored));
+    if (level >= 0) return level;
+  } catch {
+    // The shortcut remains available when the browser blocks storage.
+  }
+  return DEFAULT_LEVEL;
+}
+
+function maximumLevel() {
+  const { innerWidth, innerHeight } = window;
+  // CSS zoom changes control dimensions without changing media queries. Leave
+  // room for the layout selected by the real viewport width.
+  const layoutWidth = innerWidth > 900 ? 760 : 320;
+  const limit = Math.max(1, Math.min(innerWidth / layoutWidth, innerHeight / 320));
+  const firstAboveLimit = SCALE_LEVELS.findIndex((scale) => scale > limit);
+  return firstAboveLimit < 0 ? SCALE_LEVELS.length - 1 : firstAboveLimit - 1;
+}
+
+export function installWorkspaceZoom(): void {
+  if (!CSS.supports("zoom", "1.1")) return;
+  const root = document.documentElement;
+  let preferredLevel = readLevel();
+  let appliedLevel = DEFAULT_LEVEL;
+  let wheelDelta = 0;
+  let lastWheelEvent = 0;
+
+  const applyScale = () => {
+    appliedLevel = Math.min(preferredLevel, maximumLevel());
+    const scale = String(SCALE_LEVELS[appliedLevel]);
+    root.style.zoom = scale;
+    root.style.setProperty("--app-view-scale", scale);
+  };
+
+  const selectLevel = (level: number) => {
+    const next = Math.max(0, Math.min(level, maximumLevel()));
+    if (next === appliedLevel && level !== DEFAULT_LEVEL) return;
+    preferredLevel = next;
+    applyScale();
+    try {
+      window.localStorage.setItem(STORAGE_KEY, String(SCALE_LEVELS[preferredLevel]));
+    } catch {
+      // The in-memory choice is still active.
+    }
+  };
+
+  applyScale();
+  window.addEventListener("resize", applyScale);
+  window.addEventListener("wheel", (event) => {
+    if (!event.ctrlKey || event.defaultPrevented || !event.deltaY ||
+        event.composedPath().some((node) => node instanceof Element && node.hasAttribute("data-map-zoom"))) return;
+    event.preventDefault();
+    if (event.timeStamp - lastWheelEvent > WHEEL_IDLE_MS || Math.sign(event.deltaY) !== Math.sign(wheelDelta)) wheelDelta = 0;
+    lastWheelEvent = event.timeStamp;
+    wheelDelta += event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1);
+    if (Math.abs(wheelDelta) >= WHEEL_STEP_PIXELS) {
+      selectLevel(appliedLevel - Math.sign(wheelDelta));
+      wheelDelta = 0;
+    }
+  }, { passive: false });
+
+  window.addEventListener("keydown", (event) => {
+    if (!event.ctrlKey || event.altKey || event.metaKey || event.isComposing || event.defaultPrevented) return;
+    if (event.key === "0") {
+      event.preventDefault();
+      selectLevel(DEFAULT_LEVEL);
+    } else if (event.key === "+" || event.key === "=" || event.key === "-") {
+      event.preventDefault();
+      selectLevel(appliedLevel + (event.key === "-" ? -1 : 1));
+    }
+  });
+}

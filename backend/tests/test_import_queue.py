@@ -747,28 +747,32 @@ class ImportQueueTest(unittest.TestCase):
         self.assertIsNone(etas["finalizing"])
         self.assertFalse(self.queue._has_reliable_job_eta(job))
 
-    def test_resume_rebases_live_eta_sample_after_pause(self):
-        job = self.queue.enqueue("/photos/paused-eta")
-        self.wait_for(lambda: self.processor.started == ["/photos/paused-eta"])
-        stored_job = self.queue._jobs[job["id"]]
-        tracker = LiveStageTiming(
-            stage="processing",
-            last_progress=stored_job.processed_images,
-            last_sample_at=10.0,
-            samples=[1.0, 1.0, 1.0],
-        )
-        self.queue._live_stage_timing[job["id"]] = tracker
-        stable_eta = StableEta(seconds=120.0, updated_at=10.0)
-        self.queue._stable_etas[(job["id"], "job")] = stable_eta
+    def test_resume_during_pause_unwind_does_not_dispatch_twice(self):
+        reached_checkpoint = threading.Event()
+        leave_checkpoint = threading.Event()
+        attempts = []
 
-        self.queue.pause(job["id"])
-        with patch("backend.services.import_queue.time.monotonic", return_value=1000.0):
-            self.queue.resume(job["id"])
+        def process(path, _progress, control):
+            attempts.append(path)
+            if len(attempts) == 1:
+                try:
+                    self.assertTrue(reached_checkpoint.wait(2))
+                    control.wait_if_paused()
+                finally:
+                    leave_checkpoint.wait(2)
 
-        self.assertEqual(tracker.last_sample_at, 1000.0)
-        self.assertEqual(tracker.seconds_per_unit, 1.0)
-        self.assertEqual(stable_eta.updated_at, 1000.0)
-        self.assertEqual(stable_eta.seconds, 120.0)
+        with patch.object(self.processor, "process", side_effect=process):
+            job = self.queue.enqueue("/photos/resume")
+            self.wait_for(lambda: len(attempts) == 1)
+            self.queue.pause(job["id"])
+            reached_checkpoint.set()
+            try:
+                self.assertEqual(self.queue.resume(job["id"])["status"], "queued")
+                self.assertEqual(len(attempts), 1)
+            finally:
+                leave_checkpoint.set()
+            self.wait_for(lambda: self.queue.snapshot()["jobs"][0]["status"] == "completed")
+        self.assertEqual(attempts, ["/photos/resume", "/photos/resume"])
 
     def test_on_change_fires_on_enqueue_and_progress(self):
         self.processor.release.clear()
@@ -823,12 +827,12 @@ class ImportQueueTest(unittest.TestCase):
         self.assertEqual(self.queue.snapshot()["jobs"][0]["status"], "paused")
 
         resumed = self.queue.resume(job["id"])
-        self.assertEqual(resumed["status"], "running")
-        self.assertEqual(self.queue.snapshot()["jobs"][0]["status"], "running")
+        self.assertEqual(resumed["status"], "queued")
+        self.wait_for(lambda: self.processor.started == ["/photos/running", "/photos/running"])
 
         self.queue.pause(job["id"])
         cancelling = self.queue.cancel(job["id"])
-        self.assertEqual(cancelling["status"], "cancelling")
+        self.assertIn(cancelling["status"], {"cancelling", "cancelled"})
         self.wait_for(lambda: self.queue.snapshot()["jobs"][0]["status"] == "cancelled")
 
     def test_paused_queued_job_keeps_its_place_until_resumed(self):
@@ -967,6 +971,28 @@ class ImportQueueTest(unittest.TestCase):
         jobs, pending = self.repository.load()
         self.assertEqual([(job.id, job.status) for job in jobs], [(job["id"], "paused")])
         self.assertEqual(pending, [])
+
+    def test_stop_deadline_does_not_wait_for_uninterruptible_worker(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow_process(*_args):
+            entered.set()
+            release.wait(5)
+
+        with patch.object(self.processor, "process", side_effect=slow_process):
+            job = self.queue.enqueue("/photos/blocked")
+            self.assertTrue(entered.wait(2))
+            started = time.monotonic()
+            try:
+                self.assertFalse(self.queue.stop(timeout=.05))
+                self.assertLess(time.monotonic() - started, .5)
+            finally:
+                release.set()
+            self.assertTrue(self.queue.stop(timeout=2))
+        jobs, pending = self.repository.load()
+        self.assertEqual([(item.id, item.status) for item in jobs], [(job["id"], "queued")])
+        self.assertEqual(pending, [job["id"]])
 
     def test_interrupted_explicit_cancellation_remains_cancelled(self):
         self.repository.insert(ImportJob(id="cancelled", folder_path="/photos/cancelled", status="cancelling"))

@@ -62,14 +62,14 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Ordner importieren",
-        text: "Öffne „Bilder hinzufügen“ und nutze „Ordner auswählen“. Prüfe die Liste und starte den Import. In den Aktivitäten kannst du den Fortschritt verfolgen.",
+        text: "Öffne „Bilder hinzufügen“ (im schmalen Fenster „Import“) und nutze „Ordner auswählen“. Prüfe die Liste und starte den Import. In den Aktivitäten kannst du den Fortschritt verfolgen.",
         note: "Wenn du einen Pfad eingibst, übernimm ihn mit „Zur Liste hinzufügen“.",
         action: openImport,
         anchors: ["import"],
       },
       {
         title: "Ordner im Blick behalten",
-        text: "Unter „Ordner verwalten“ kannst du nach neuen Fotos suchen, den automatischen Import einschalten und einen verschobenen Ordner wieder verbinden.",
+        text: "Unter „Ordner verwalten“ kannst du nach neuen Fotos suchen, den automatischen Import einschalten und einen verschobenen Ordner wieder verbinden. „Aktivitäten“ zeigt dir, wenn ein Datenträger fehlt, und bietet eine erneute Prüfung an.",
         anchors: ["folders"],
       },
       {
@@ -80,7 +80,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Fotos suchen",
-        text: "Gib einen Teil des Dateinamens oder des Ordnerpfads in „Fotos suchen“ ein. Die Suche lässt sich mit Filtern für Personen, Alben und Aufnahmezeiträume kombinieren.",
+        text: "Gib einen Teil des Dateinamens oder des Ordnerpfads in das Suchfeld „Dateiname oder Ordner“ ein. Über „Suchen“ wendest du die Eingabe sofort an. Die Suche lässt sich mit Filtern für Personen, Alben und Aufnahmezeiträume kombinieren.",
         emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du das Suchfeld über dem Fotoraster.",
         anchors: ["photo-search"],
       },
@@ -122,7 +122,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Fotostandorte ansehen",
-        text: "Wähle „Standorte“ und tippe einen Punkt auf der Karte an, um Fotos von diesem Ort zu sehen. Auf dem Touchscreen kannst du mit zwei Fingern zoomen.",
+        text: "Wähle „Standorte“ und tippe einen Punkt auf der Karte an, um Fotos von diesem Ort zu sehen. Unter „Karte positionieren“ springst du zu einem Land. Auf dem Touchscreen kannst du mit zwei Fingern zoomen.",
         anchors: ["map-locations"],
       },
       {
@@ -137,7 +137,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Kartenausschnitt auswählen",
-        text: "Wähle „Bereich wählen“ und ziehe ein Rechteck auf der Karte. Mit „Sichtbaren Bereich wählen“ übernimmst du den ganzen sichtbaren Ausschnitt.",
+        text: "Mit „Sichtbaren Bereich wählen“ übernimmst du den ganzen sichtbaren Ausschnitt. Wähle „Bereich wählen“ und ziehe ein Rechteck für einen eigenen Ausschnitt.",
         anchors: ["map-area"],
       },
     ],
@@ -154,7 +154,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Eine Reise aus den Vorschlägen wählen",
-        text: "Unter „Reisen entdecken“ kannst du eine Reise aus deinen Fotos auswählen. Nach der Auswahl geht die Hilfe beim Speichern als Album weiter.",
+        text: "Unter „Reisen entdecken“ grenzt du Reisevorschläge nach Ort oder Jahr ein. Nach der Auswahl geht die Hilfe beim Speichern als Album weiter.",
         anchors: ["map-trips"],
         advance: { destination: "choose-trip", label: "Reise auswählen" },
       },
@@ -176,8 +176,8 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Gestaltung weiterverwenden",
-        text: "Wähle Format und Layout. Mit „Ausschnitt anpassen“ kannst du die Karte in der Vorschau verschieben und vergrößern. Speichere einzelne Seiten als PNG oder mehrere als ZIP.",
-        note: "Mit „Entwurf im Album speichern“ kannst du später unter „Bilder → Alben“ weiterarbeiten.",
+        text: "Wähle Format und Layout. Mit „Ausschnitt anpassen“ kannst du die Karte in der Vorschau verschieben und vergrößern. Unter „Stopps beschriften“ kannst du Namen und Position von Stopps ändern oder sie ausblenden. Unter „Datei exportieren“ speicherst du einzelne Seiten als PNG oder mehrere als ZIP.",
+        note: "Bei „Doppelseite“ ist die Falzzone als Vorschauhilfe einstellbar. Die Landschaftskarte nutzt feinere lokale Geländedetails. Unter „Darstellung“ kannst du Straßen, Gebäude und beim Satellitenstil höher aufgelöste Satellitenbilder einbetten. Mit „Entwurf im Album speichern“ kannst du später unter „Bilder → Alben“ weiterarbeiten.",
         anchors: ["photobook"],
       },
     ],

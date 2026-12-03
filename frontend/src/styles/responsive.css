@@ -2,7 +2,6 @@
 @media (max-width: 760px) {
   .app-shell {
     flex-direction: column;
-    height: 100dvh;
   }
 
   .sidebar {

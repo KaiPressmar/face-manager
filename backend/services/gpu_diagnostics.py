@@ -10,9 +10,12 @@ import tempfile
 from pathlib import Path
 from threading import Lock
 
+from .linux_hardware import linux_hardware_inventory
+
 _TIMEOUT_SECONDS = 30
 _MAX_REPLY_BYTES = 16 * 1024
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_UBUNTU_APP_ROOT = Path("/opt/face-manager")
 _diagnostic_lock = Lock()
 
 
@@ -28,10 +31,7 @@ def _error(reason):
     }
 
 
-def run_gpu_diagnostic():
-    """Check the installed models with a fresh runtime and bounded wait."""
-    if not _diagnostic_lock.acquire(blocking=False):
-        return _error("diagnostic_busy")
+def _run_diagnostic_worker():
     try:
         with tempfile.TemporaryDirectory(prefix="face-manager-gpu-") as folder:
             result_path = Path(folder) / "result.json"
@@ -39,6 +39,12 @@ def run_gpu_diagnostic():
             if getattr(sys, "frozen", False):
                 command = [sys.executable, "--gpu-diagnostic-worker", str(result_path)]
                 env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+                cwd = None
+            elif _PROJECT_ROOT == _UBUNTU_APP_ROOT:
+                command = [
+                    sys.executable, "-I", str(_PROJECT_ROOT / "launch.py"),
+                    "--gpu-diagnostic-worker", str(result_path),
+                ]
                 cwd = None
             else:
                 command = [sys.executable, "-E", "-s", "-m", "backend.services.gpu_diagnostics", str(result_path)]
@@ -58,6 +64,17 @@ def run_gpu_diagnostic():
         return _error("diagnostic_timeout")
     except (OSError, ValueError):
         return _error("diagnostic_worker_failed")
+
+
+def run_gpu_diagnostic():
+    """Check the installed models with a fresh runtime and bounded wait."""
+    if not _diagnostic_lock.acquire(blocking=False):
+        return _error("diagnostic_busy")
+    try:
+        result = _run_diagnostic_worker()
+        if sys.platform == "linux":
+            result["hardware"] = linux_hardware_inventory(refresh=True)
+        return result
     finally:
         _diagnostic_lock.release()
 

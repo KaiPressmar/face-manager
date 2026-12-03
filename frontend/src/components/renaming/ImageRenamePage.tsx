@@ -144,6 +144,7 @@ const ImageRenamePage: React.FC<{
   const [selectionMode, setSelectionMode] = useState<"manual" | "all">("manual");
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
   const [excludedPaths, setExcludedPaths] = useState<Set<string>>(new Set());
+  const [selectionReset, setSelectionReset] = useState(false);
   const [renameReview, setRenameReview] = useState<RenameReview | null>(null);
   const [reviewPreview, setReviewPreview] = useState<ImageRenamePreview | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -379,10 +380,6 @@ const ImageRenamePage: React.FC<{
     void loadData(lastOffset);
   }, [total, pageOutOfRange, isLoading, isTotalLoading, loadError, pageSize]);
 
-  useEffect(() => {
-    handleClearSelection();
-  }, [selectedFolders, selectedPersons]);
-
   const selectedCount = useMemo(() => {
     if (selectionMode === "all") {
       return total === null ? 0 : Math.max(total - excludedPaths.size, 0);
@@ -404,6 +401,7 @@ const ImageRenamePage: React.FC<{
   const canReview = selectedCount > 0 && !isLoading && !loadError && !isSubmitting;
 
   const toggleItem = (path: string) => {
+    setSelectionReset(false);
     setMessage(null);
     setActionError(null);
     if (selectionMode === "all") {
@@ -431,8 +429,13 @@ const ImageRenamePage: React.FC<{
   };
 
   const handleSelectPage = () => {
-    setSelectionMode("manual");
-    setExcludedPaths(new Set());
+    setSelectionReset(false);
+    if (selectionMode === "all") {
+      const pagePaths = new Set(selectableItems.map((item) => item.path));
+      setExcludedPaths((current) => new Set([...current].filter((path) => !pagePaths.has(path))));
+      return;
+    }
+
     setSelectedPaths((current) => new Set([
       ...current,
       ...selectableItems.map((item) => item.path),
@@ -440,15 +443,29 @@ const ImageRenamePage: React.FC<{
   };
 
   const handleSelectAll = () => {
+    setSelectionReset(false);
     setSelectionMode("all");
     setSelectedPaths(new Set());
     setExcludedPaths(new Set());
   };
 
   const handleClearSelection = () => {
+    setSelectionReset(false);
     setSelectionMode("manual");
     setSelectedPaths(new Set());
     setExcludedPaths(new Set());
+  };
+
+  const changeFilters = (folders: string[], persons: string[]) => {
+    const foldersChanged = folders.length !== selectedFolders.length || folders.some((folder) => !selectedFolders.includes(folder));
+    const personsChanged = persons.length !== selectedPersons.length || persons.some((person) => !selectedPersons.includes(person));
+    if (!foldersChanged && !personsChanged) return;
+
+    pendingResume.current = undefined;
+    handleClearSelection();
+    setSelectionReset(selectedCount > 0);
+    if (foldersChanged) setSelectedFolders(folders);
+    if (personsChanged) setSelectedPersons(persons);
   };
 
   useEffect(() => {
@@ -725,7 +742,7 @@ const ImageRenamePage: React.FC<{
       aria-label={position === "top" ? "Seitennavigation oben" : "Seitennavigation unten"}
     >
       <div className="rename-pagination__summary">
-        <span>
+        <span className="rename-pagination__range">
           {number.format(pageStart)}–{number.format(pageEnd)}
           {total === null ? " von …" : ` von ${number.format(total)}`}
         </span>
@@ -915,49 +932,23 @@ const ImageRenamePage: React.FC<{
       <LibraryFilterBar
         persons={availablePersons}
         selectedPersons={selectedPersons}
-        onPersonsChange={setSelectedPersons}
+        onPersonsChange={(persons) => changeFilters(selectedFolders, persons)}
         sortBy={groupingMode}
         sortDirection={sortDirection}
         onSortChange={(nextSortBy, nextDirection) => {
           setGroupingMode(nextSortBy);
           setSortDirection(nextDirection);
         }}
-        selectedFolderCount={selectedFolders.length}
+        selectedFolders={selectedFolders}
+        onRemoveFolder={(folder) => changeFilters(selectedFolders.filter((entry) => entry !== folder), selectedPersons)}
         onOpenFolderFilter={() => setShowFolderFilter(true)}
         resultCount={total}
         totalCount={libraryTotal}
         resultNoun="Dateien"
         resultSingular="Datei"
         resultsUnavailable={Boolean(loadError)}
-        onResetFilters={selectedFolders.length || selectedPersons.length ? () => {
-          pendingResume.current = undefined;
-          setSelectedFolders([]);
-          setSelectedPersons([]);
-        } : undefined}
+        onResetFilters={hasFilters ? () => changeFilters([], []) : undefined}
       />
-
-      {selectedFolders.length > 0 && (
-        <div className="active-folder-filters">
-          <span>Ausgewählte Ordner</span>
-          {selectedFolders.map((folder) => (
-            <button
-              key={folder}
-              title={folder}
-              onClick={() =>
-                setSelectedFolders((current) =>
-                  current.filter((path) => path !== folder),
-                )
-              }
-            >
-              {pathBasename(folder)}
-              <b>×</b>
-            </button>
-          ))}
-          <button className="clear-folder-filters" onClick={() => setSelectedFolders([])}>
-            Ordnerfilter entfernen
-          </button>
-        </div>
-      )}
 
       {loadError && (
         <div className="rename-empty-state" role="alert">
@@ -999,21 +990,23 @@ const ImageRenamePage: React.FC<{
             Auswahl{selectedCount > 0 ? ` (${number.format(selectedCount)})` : ""}
           </button>
           <div id={bulkActionsId} className="settings-actions rename-toolbar__bulk" data-open={bulkActionsOpen}>
-            <button className="neon-card" onClick={handleSelectPage} disabled={selectableItems.length === 0 || isLoading || isSubmitting}>
+            <button type="button" className="neon-card" onClick={handleSelectPage} disabled={selectableItems.length === 0 || isLoading || isSubmitting}>
               Diese Seite auswählen ({number.format(selectableItems.length)})
             </button>
             <button
+              type="button"
               className="neon-card"
               onClick={handleSelectAll}
               disabled={total === null || total === 0 || isTotalLoading || isLoading || isSubmitting}
             >
               Alle Filtertreffer auswählen ({total === null ? "…" : number.format(total)})
             </button>
-            <button className="neon-card" onClick={handleClearSelection} disabled={selectedCount === 0 || isSubmitting}>
+            <button type="button" className="neon-card" onClick={handleClearSelection} disabled={selectedCount === 0 || isSubmitting}>
               Auswahl aufheben
             </button>
           </div>
           <button
+            type="button"
             className="neon-button rename-toolbar__apply"
             data-help-anchor="rename-review"
             onClick={openRenameReview}
@@ -1023,6 +1016,7 @@ const ImageRenamePage: React.FC<{
           </button>
         </div>
       </section>
+      {selectionReset && <p className="rename-selection-notice" role="status">Die Dateiauswahl wurde durch den Filterwechsel aufgehoben.</p>}
 
       {renderRenameReport()}
       {(message || actionError) && (
@@ -1055,51 +1049,58 @@ const ImageRenamePage: React.FC<{
           <div className="rename-list-shell">
             {showLoadingOverlay && <div className="rename-list-overlay" aria-hidden="true" />}
             <div className="rename-list">
-              {items.map((item) => (
-                <div className="rename-row" key={item.path} data-selected={isSelectable(item) && isSelected(item.path)}>
-                  <label className="rename-row__select" title={`${item.current_filename} auswählen`}>
+              <div className="rename-list__head" aria-hidden="true">
+                <div className="rename-list__columns rename-file-names">
+                  <span>Aktueller Name</span>
+                  <span>Vorgeschlagener Name</span>
+                </div>
+                <span>Dateiaktionen</span>
+              </div>
+              {items.map((item) => {
+                const selectable = isSelectable(item);
+                const warning = filenameWarning(item);
+                return <div className="rename-row" key={item.path} data-selected={selectable && isSelected(item.path)}>
+                  <label className="rename-row__select">
                     <input
                       type="checkbox"
-                      checked={isSelectable(item) && isSelected(item.path)}
+                      checked={selectable && isSelected(item.path)}
                       onChange={() => toggleItem(item.path)}
-                      disabled={!isSelectable(item) || isLoading || isSubmitting}
+                      disabled={!selectable || isLoading || isSubmitting}
                       aria-label={`${item.current_filename} auswählen`}
                     />
+                    <span className="rename-row__content">
+                      <span className="rename-row__meta rename-file-names">
+                        <span><small>Aktueller Name</small><code>{item.current_filename}</code></span>
+                        <span className="rename-file-names__arrow" aria-hidden="true">→</span>
+                        <span><small>Vorgeschlagener Name</small><strong>{item.proposed_filename}</strong></span>
+                      </span>
+                      <span className="rename-row__details">
+                        <span className="rename-row__path" title={item.directory ?? item.path}>{item.directory ?? item.path}</span>
+                        <span className="rename-row__people">{item.detected_person_names.join(", ")}</span>
+                      </span>
+                      {warning && <span className="rename-row__unavailable">{warning}</span>}
+                    </span>
                   </label>
-                  <div className="rename-row__content">
-                    <div className="rename-row__meta rename-file-names">
-                      <div><small>Aktueller Name</small><code>{item.current_filename}</code></div>
-                      <span className="rename-file-names__arrow" aria-hidden="true">→</span>
-                      <div><small>Vorgeschlagener Name</small><strong>{item.proposed_filename}</strong></div>
-                    </div>
-                    <div className="rename-row__path" title={item.directory ?? item.path}>{item.directory ?? item.path}</div>
-                    {filenameWarning(item) && <span className="rename-row__unavailable">
-                      {filenameWarning(item)}
-                    </span>}
-                    <div className="rename-row__people">
-                      Personen: {item.detected_person_names.join(", ")}
-                    </div>
-                    <div className="rename-row__file-actions">
-                      <button
-                        type="button"
-                        onClick={(event) => void copyCandidatePath(event, item.path)}
-                        onKeyDown={(event) => event.stopPropagation()}
-                        title="Vollständigen Dateipfad kopieren"
-                      >
-                        Pfad kopieren
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(event) => void revealCandidate(event, item)}
-                        onKeyDown={(event) => event.stopPropagation()}
-                        title="Datei im Explorer oder Dateimanager anzeigen"
-                      >
-                        Speicherort öffnen
-                      </button>
-                    </div>
+                  <div className="rename-row__file-actions">
+                    <button
+                      type="button"
+                      onClick={(event) => void copyCandidatePath(event, item.path)}
+                      onKeyDown={(event) => event.stopPropagation()}
+                      title="Vollständigen Dateipfad kopieren"
+                    >
+                      Pfad kopieren
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(event) => void revealCandidate(event, item)}
+                      onKeyDown={(event) => event.stopPropagation()}
+                      title="Datei im Explorer oder Dateimanager anzeigen"
+                    >
+                      Speicherort öffnen
+                    </button>
                   </div>
-                </div>
-              ))}
+                </div>;
+              })}
             </div>
           </div>
         )}
@@ -1195,7 +1196,7 @@ const ImageRenamePage: React.FC<{
           selected={selectedFolders}
           onClose={() => setShowFolderFilter(false)}
           onApply={(folders) => {
-            setSelectedFolders(folders);
+            changeFilters(folders, selectedPersons);
             setShowFolderFilter(false);
           }}
         />

@@ -1,6 +1,7 @@
 import React, { useId, useMemo, useRef, useState } from "react";
 import { identityColor } from "../../utils/colors";
 import { countWithLabel } from "../../utils/germanFormatting";
+import { pathBasename } from "../../utils/pathDisplay";
 
 export type LibrarySortBy = "date" | "folder";
 export type LibrarySortDirection = "desc" | "asc";
@@ -58,7 +59,8 @@ interface LibraryFilterBarProps {
   sortDirection: LibrarySortDirection;
   onSortChange: (sortBy: LibrarySortBy, direction: LibrarySortDirection) => void;
 
-  selectedFolderCount: number;
+  selectedFolders: string[];
+  onRemoveFolder: (folder: string) => void;
   onOpenFolderFilter: () => void;
 
   /** Matches for the active filter. `null` while still loading. */
@@ -89,7 +91,8 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
   sortBy,
   sortDirection,
   onSortChange,
-  selectedFolderCount,
+  selectedFolders,
+  onRemoveFolder,
   onOpenFolderFilter,
   resultCount,
   totalCount = null,
@@ -114,19 +117,12 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
 
   const selectedSet = useMemo(() => new Set(selectedPersons), [selectedPersons]);
 
-  // Selected persons first, then the rest alphabetically — so an active filter
-  // stays visible no matter how long the list grows.
   const orderedPersons = useMemo(() => {
     const all = Array.from(new Set([...persons, ...selectedPersons])).filter(
       (person) => person !== UNASSIGNED_FILTER_VALUE,
     );
-    return all.sort((a, b) => {
-      const aSelected = selectedSet.has(a);
-      const bSelected = selectedSet.has(b);
-      if (aSelected !== bSelected) return aSelected ? -1 : 1;
-      return a.localeCompare(b, "de", { sensitivity: "base" });
-    });
-  }, [persons, selectedPersons, selectedSet]);
+    return all.sort((a, b) => a.localeCompare(b, "de", { sensitivity: "base" }));
+  }, [persons, selectedPersons]);
 
   const query = search.trim().toLocaleLowerCase("de");
   const filteredPersons = useMemo(
@@ -139,13 +135,11 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
     [orderedPersons, query, selectedSet],
   );
 
-  // Never hide an active selection behind the collapse.
-  const visibleLimit = Math.max(COLLAPSED_LIMIT, selectedPersons.length);
   const showAll = expanded || query !== "";
   const visiblePersons = showAll
     ? filteredPersons
-    : filteredPersons.slice(0, visibleLimit);
-  const hiddenCount = filteredPersons.length - visiblePersons.length;
+    : filteredPersons.slice(0, COLLAPSED_LIMIT);
+  const additionalCount = filteredPersons.length - COLLAPSED_LIMIT;
 
   const togglePerson = (person: string) => {
     if (selectedSet.has(person)) {
@@ -156,12 +150,13 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
   };
 
   const activeSortValue = `${sortBy}:${sortDirection}`;
+  const selectedFolderCount = selectedFolders.length;
   const activeFilterCount = selectedFolderCount + selectedPersons.length + (faceStatuses?.length ?? 0);
   const activeStatuses = STATUS_FILTERS.filter((status) => faceStatuses?.includes(status.value));
 
   return (
     <section className={photoTools ? "filter-bar filter-bar--photos" : "filter-bar"}
-      aria-label="Filter und Sortierung" data-filters-open={filtersOpen}>
+      aria-label="Filter und Sortierung">
       {photoSearch}
       <div className="filter-bar__controls">
         <div className="filter-bar__result" aria-live="polite">
@@ -174,8 +169,12 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
         <div className="filter-bar__actions">
           {actions}
           <button ref={filtersToggle} type="button" className="filter-bar__control filter-bar__toggle"
-            aria-expanded={filtersOpen} aria-controls={filtersId} onClick={() => setFiltersOpen((open) => !open)}>
-            Filter und Sortierung{activeFilterCount > 0 && <b>{activeFilterCount}</b>}
+            aria-label="Filter und Sortierung" aria-expanded={filtersOpen} aria-controls={filtersId}
+            aria-description={activeFilterCount > 0 ? countWithLabel(activeFilterCount, "aktiver Filter", "aktive Filter") : undefined}
+            onClick={() => setFiltersOpen((open) => !open)}>
+            <span className="filter-bar__toggle-label">Filter und Sortierung</span>
+            <span className="filter-bar__toggle-label--compact">Filter</span>
+            {activeFilterCount > 0 && <b aria-hidden="true">{activeFilterCount}</b>}
           </button>
         </div>
       </div>
@@ -184,24 +183,13 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
         <div className="filter-bar__tools">
           <div className="filter-bar__tool-group">
             <div className="filter-bar__tool-group-controls">
-              {orderedPersons.length > SEARCH_THRESHOLD && (
-                <input
-                  className="filter-bar__search"
-                  aria-label="Person suchen"
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Person suchen"
-                  type="search"
-                  value={search}
-                />
-              )}
-
               <button
                 type="button"
                 className={`filter-bar__control${
                   selectedFolderCount ? " filter-bar__control--active" : ""
                 }`}
                 onClick={onOpenFolderFilter}
-                title="Nach Ordnern filtern"
+                aria-haspopup="dialog"
               >
                 <span className="folder-icon" aria-hidden="true" />
                 Ordner
@@ -239,11 +227,20 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
               <div className="filter-bar__tool-group-controls">{children}</div>
             </details>
           )}
-          {onResetFilters && !photoTools && <button type="button" className="filter-bar__control" onClick={onResetFilters}>Filter zurücksetzen</button>}
         </div>
         <div className="filter-bar__person-options">
           <div className="filter-bar__chips" role="group" aria-label="Nach Personen filtern">
             <span className="filter-bar__row-label">Personen</span>
+            {orderedPersons.length > SEARCH_THRESHOLD && (
+              <input
+                className="filter-bar__search filter-bar__person-search"
+                aria-label="Person suchen"
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Person suchen"
+                type="search"
+                value={search}
+              />
+            )}
             <button
               className={
                 selectedPersons.length === 0
@@ -274,23 +271,14 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
               </button>
             ))}
 
-            {hiddenCount > 0 && (
+            {!query && additionalCount > 0 && (
               <button
                 className="person-filter__chip person-filter__chip--more"
-                onClick={() => setExpanded(true)}
+                aria-expanded={expanded}
+                onClick={() => setExpanded((open) => !open)}
                 type="button"
               >
-                ＋ {hiddenCount} weitere
-              </button>
-            )}
-
-            {expanded && !query && filteredPersons.length > COLLAPSED_LIMIT && (
-              <button
-                className="person-filter__chip person-filter__chip--more"
-                onClick={() => setExpanded(false)}
-                type="button"
-              >
-                Weniger
+                {expanded ? "Weniger Personen" : `${additionalCount} weitere Personen`}
               </button>
             )}
 
@@ -342,18 +330,25 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
           )}
         </div>
       </div>
-      {(activeFilters || selectedPersons.length > 0 || activeStatuses.length > 0) && photoTools && (
+      {(activeFilters || activeFilterCount > 0 || onResetFilters) && (
         <div className="library-active-filters" role="group" aria-label="Aktive Filter" onClick={(event) => {
-          const trigger = (event.target as Element).closest("button[data-remove-filter]");
+          const trigger = (event.target as Element).closest<HTMLButtonElement>("button[data-remove-filter]");
           if (!trigger || document.activeElement !== trigger) return;
           const toggle = filtersToggle.current;
+          const remaining = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button[data-remove-filter]:not(.library-active-filters__action)"));
+          const index = remaining.indexOf(trigger);
+          const adjacent = index >= 0 ? remaining[index + 1] ?? remaining[index - 1] : undefined;
           const fallback = toggle?.getClientRects().length ? toggle : sortControl.current;
-          fallback?.focus({ preventScroll: true });
+          (adjacent ?? fallback)?.focus({ preventScroll: true });
         }}>
           {activeFilters}
+          {selectedFolders.map((folder) => <button key={folder} type="button" data-remove-filter title={folder}
+            aria-label={`Ordnerfilter entfernen: ${folder}`} onClick={() => onRemoveFolder(folder)}>
+            {pathBasename(folder)} <span aria-hidden="true">×</span>
+          </button>)}
           {selectedPersons.map((person) => {
             const label = person === UNASSIGNED_FILTER_VALUE ? UNASSIGNED_FILTER_LABEL : person;
-            return <button key={person} className="library-active-filters__panel-choice" type="button" data-remove-filter
+            return <button key={person} type="button" data-remove-filter
               onClick={() => togglePerson(person)} aria-label={`Personenfilter entfernen: ${label}`}>
               {label} <span aria-hidden="true">×</span>
             </button>;

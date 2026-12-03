@@ -1,5 +1,5 @@
 .workflow-sidebar {
-  width: clamp(204px, 18.5vw, 248px);
+  width: clamp(188px, 16vw, 224px);
   flex-shrink: 0;
 }
 
@@ -17,6 +17,7 @@
 .workflow-sidebar .sidebar__nav { gap: 4px; }
 
 .workflow-sidebar .sidebar__nav .neon-card {
+  min-height: 42px;
   border-color: transparent;
   background: transparent;
   box-shadow: none;
@@ -29,7 +30,6 @@
 
 .workflow-sidebar .sidebar__nav .neon-card::before { background: var(--focus-color); }
 .workflow-sidebar .sidebar__nav .neon-card strong { font-size: .875rem; }
-.workflow-sidebar .sidebar__nav .neon-card small { font-size: .75rem; }
 
 .people-page-heading {
   margin-bottom: 14px;
@@ -133,15 +133,68 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--toolbar-gap);
 }
 
 .filter-bar .filter-bar__toggle { display: none; }
-.filter-bar__panel { display: grid; gap: 9px; min-width: 0; }
-.filter-bar__panel > .filter-bar__tools { justify-content: flex-start; }
+.filter-bar__toggle-label--compact { display: none; }
+.filter-bar__panel { display: grid; gap: var(--toolbar-gap); min-width: 0; }
+.filter-bar__panel > .filter-bar__tools { align-items: center; justify-content: flex-start; gap: var(--toolbar-gap); }
+
+.library-active-filters {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--toolbar-gap);
+}
+
+.library-active-filters > button {
+  min-height: 32px;
+  max-width: 100%;
+  padding: 4px 9px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--accent-border);
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: .8125rem;
+}
+
+.library-active-filters > .library-active-filters__action {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.library-active-filters > button:hover { border-color: var(--accent); }
+
+@media (min-width: 1041px) {
+  .filter-bar:not(.filter-bar--photos) {
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: center;
+    column-gap: 1rem;
+  }
+
+  .filter-bar:not(.filter-bar--photos) > .filter-bar__controls {
+    display: flex;
+    align-items: center;
+  }
+
+  .filter-bar:not(.filter-bar--photos) > .filter-bar__panel { display: contents; }
+
+  .filter-bar:not(.filter-bar--photos) :is(.filter-bar__person-options, .library-active-filters) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (pointer: coarse) {
+  .library-active-filters > button { min-height: 44px; }
+}
 
 @media (max-width: 1040px) {
-  .filter-bar .filter-bar__controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  .filter-bar .filter-bar__controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--toolbar-gap); }
   .filter-bar .filter-bar__toggle { display: inline-flex; }
   .filter-bar__panel[data-open="false"] { display: none; }
   .filter-bar__panel { padding-top: 9px; border-top: 1px solid var(--border); }
@@ -185,8 +238,6 @@
 @media (max-width: 900px) {
   .app-shell {
     flex-direction: column;
-    height: 100vh;
-    height: 100dvh;
   }
 
   .app-main { min-height: 0; }
@@ -207,7 +258,6 @@
   .workflow-sidebar .sidebar__header { gap: 8px; }
   .workflow-sidebar .sidebar__brand-mark { width: 28px; height: 28px; flex-basis: 28px; }
   .workflow-sidebar .sidebar__title { font-size: 16px; }
-  .workflow-sidebar .sidebar__subtitle,
   .workflow-sidebar .sidebar__section-label { display: none; }
   .workflow-sidebar .sidebar__brand-meta { display: flex; }
 
@@ -220,7 +270,7 @@
     padding: 0;
   }
 
-  .workflow-sidebar__nav .neon-card {
+  .workflow-sidebar .sidebar__nav .neon-card {
     min-height: 44px;
     display: flex;
     justify-content: center;
@@ -229,10 +279,6 @@
     margin: 0;
     padding: 6px 3px;
     text-align: center;
-  }
-
-  .workflow-sidebar__nav .neon-card small {
-    display: none;
   }
 
   .workflow-sidebar__nav .workflow-sidebar__more {

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+from contextlib import nullcontext
 import stat
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -13,7 +14,8 @@ from threading import Event
 
 from ..db.schema import HASH_CHUNK_SIZE
 from .filesystem_paths import filesystem_path, stored_path
-from .photo_identity import file_identity, open_registered_photo
+from .photo_identity import file_identity
+from .source_availability import SOURCE_WITNESS_LIMIT, SourceExpectation, SourceWitness, missing_source_mount, probe_photo_source
 
 logger = logging.getLogger("face_manager.import_sources")
 Identity = tuple[int, int, int, int, int]
@@ -51,6 +53,8 @@ class Inventory:
     files: dict[str, ObservedFile] = field(default_factory=dict)
     failed_paths: set[str] = field(default_factory=set)
     conflicts: int = 0
+    mountpoint: str | None = None
+    observed_mounts: tuple[str, ...] = ()
 
 
 @dataclass
@@ -61,6 +65,7 @@ class Reconciliation:
     ambiguities: int = 0
     choices: list[dict] = field(default_factory=list)
     verified: int = 0
+    refreshed: list[tuple[Location, ObservedFile]] = field(default_factory=list)
 
 
 def path_key(path: str) -> str:
@@ -114,20 +119,6 @@ def _identity(path: str, info: os.stat_result) -> Identity:
     return file_identity(info)
 
 
-def _has_verified_original(locations: dict[str, Location], stop: Event) -> bool:
-    for location in islice(locations.values(), 8):
-        _raise_if_stopped(stop)
-        if not location.digest:
-            continue
-        try:
-            stream, _ = open_registered_photo(location.path, location.digest, None)
-        except OSError:
-            continue
-        stream.close()
-        return True
-    return False
-
-
 def inspect_source(
     root: str,
     locations: dict[str, Location],
@@ -137,11 +128,20 @@ def inspect_source(
     progress,
     *,
     expected_root: tuple[int, int] | None = None,
+    expected_mountpoint: str | None = None,
+    known_mounts: tuple[str, ...] = (),
+    work_slot=lambda: nullcontext(True),
 ) -> Inventory:
-    anchor = root_identity(root)
-    if expected_root is not None and anchor != expected_root and not _has_verified_original(locations, stop):
-        raise SourceUnavailable("Der Speicherort wurde geändert. Prüfe den Ordner oder wähle den neuen Speicherort.")
-    inventory = Inventory(anchor)
+    expected = SourceExpectation(expected_root, expected_mountpoint, tuple(
+        SourceWitness(location.path, location.digest, location.identity[0])
+        for location in islice(locations.values(), SOURCE_WITNESS_LIMIT)
+    ), known_mounts)
+    probe = probe_photo_source(root, expected=expected, stop=stop)
+    _raise_if_stopped(stop)
+    if not probe.available or probe.root_identity is None:
+        raise SourceUnavailable(probe.reason or "Der Bilderordner ist nicht erreichbar.")
+    anchor = probe.root_identity
+    inventory = Inventory(anchor, mountpoint=probe.mountpoint, observed_mounts=probe.observed_mounts)
 
     def on_error(error: OSError) -> None:
         path = stored_path(error.filename or root)
@@ -176,9 +176,16 @@ def inspect_source(
                 if known and known.identity == identity:
                     continue
                 previous = cached.get(key)
-                digest = previous.digest if previous and previous.identity == identity else _read_digest(
-                    filesystem_path(path), identity, stop,
-                )
+                if previous and previous.identity == identity:
+                    digest = previous.digest
+                else:
+                    while True:
+                        _raise_if_stopped(stop)
+                        with work_slot() as admitted:
+                            if admitted:
+                                digest = _read_digest(filesystem_path(path), identity, stop)
+                                break
+                        stop.wait(0.25)
                 if known and digest != known.digest:
                     inventory.conflicts += 1
                 inventory.files[key] = ObservedFile(path, identity, digest)
@@ -186,7 +193,7 @@ def inspect_source(
                 inventory.failed_paths.add(key)
         progress(len(inventory.seen))
 
-    if root_identity(root) != anchor:
+    if missing_source_mount((*known_mounts, *probe.observed_mounts)) or root_identity(root) != anchor:
         raise SourceUnavailable("Der Bilderordner wurde während der Prüfung getrennt oder ersetzt.")
     return inventory
 
@@ -202,6 +209,7 @@ def find_moves(
     replacing_root = path_key(source) != path_key(destination)
     originals: dict[str, list[Location]] = defaultdict(list)
     candidates: dict[str, list[ObservedFile]] = defaultdict(list)
+    result = Reconciliation()
     missing = 0
     verified_existing = 0
     for location in known_locations:
@@ -210,6 +218,9 @@ def find_moves(
             observed = inventory.files.get(key)
             if key in inventory.seen and (observed is None or observed.digest == location.digest):
                 verified_existing += bool(location.digest)
+                if observed is not None and observed.identity != location.identity and observed.path == location.path:
+                    result.refreshed.append((location, observed))
+                    result.matched.add(key)
                 continue
             ancestor = key
             while ancestor not in inventory.failed_paths and os.path.dirname(ancestor) != ancestor:
@@ -223,7 +234,6 @@ def find_moves(
         if key not in destination_locations:
             candidates[photo.digest].append(photo)
 
-    result = Reconciliation()
     verified_destinations = 0
     ambiguities = 0
     for digest, old_locations in originals.items():

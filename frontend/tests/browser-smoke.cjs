@@ -2,6 +2,7 @@
 /* Run through scripts/check-ui.sh so the API and Vite use an isolated fixture. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const albumLibraryFlow = require('./album-library-flow.cjs');
 const archiveAssignmentFlow = require('./archive-assignment-flow.cjs');
@@ -14,12 +15,15 @@ const importReviewFlow = require('./import-review-flow.cjs');
 const settingsRestoreFlow = require('./settings-restore-flow.cjs');
 const manualFaceFlow = require('./manual-face-flow.cjs');
 const workspaceNavigationFlow = require('./workspace-navigation-flow.cjs');
+const activityNoticeFlow = require('./activity-notice-flow.cjs');
 const windowedGalleryFlow = require('./windowed-gallery-flow.cjs');
 const mapFaceliftFlow = require('./map-facelift-flow.cjs');
 const { streetTileFixture } = require('./street-tile-fixture.cjs');
 const personDirectoryFlow = require('./person-directory-flow.cjs');
 const photoSearchFlow = require('./photo-search-flow.cjs');
 const visualSearchFlow = require('./visual-search-flow.cjs');
+const semanticSearchFlow = require('./semantic-search-flow.cjs');
+const ubuntuStatusFlow = require('./ubuntu-status-flow.cjs');
 const faceliftWorkspacesFlow = require('./facelift-workspaces-flow.cjs');
 let chromium;
 try {
@@ -180,6 +184,61 @@ async function firstAssignmentFlow(browser, errors) {
   }
 }
 
+async function returningPhotoSourceFlow(browser, errors) {
+  const page = await newPage(browser, 1040, 770, errors, { colorScheme: 'dark' });
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'face-manager-photo-source-'));
+  const root = path.join(temporary, 'Reisefotos');
+  const detached = path.join(temporary, 'detached');
+  fs.mkdirSync(root);
+  let source;
+  let libraryId;
+  let job;
+  const post = (url, body) => page.request.post(`${apiBase}${url}`, { data: body });
+
+  try {
+    libraryId = (await (await page.request.get(`${apiBase}/library-identity`)).json()).library_id;
+    const registered = await post('/import-sources', { folder_path: root, library_id: libraryId });
+    assert.equal(registered.status(), 201);
+    source = await registered.json();
+    fs.renameSync(root, detached);
+    const queued = await post('/imports', { folder_path: root });
+    assert.equal(queued.status(), 202);
+    job = await queued.json();
+    assert.equal((await post('/photo-sources/recheck')).status(), 202);
+    await page.goto(`${webBase}/#/bilder`);
+    await page.getByRole('button', { name: /Aktivitäten \(Speicher nicht erreichbar\)/ }).click();
+    const warning = page.getByRole('region', { name: 'Foto-Speicherorte nicht erreichbar' });
+    await warning.getByText(root, { exact: true }).waitFor();
+    await page.getByText('Der Import wird fortgesetzt, sobald der Ordner wieder erreichbar ist.', { exact: true }).waitFor();
+    if (screenshotDir) {
+      await page.getByRole('region', { name: 'Aktivitäten', exact: true })
+        .screenshot({ path: path.join(screenshotDir, 'photo-source-unavailable.png') });
+    }
+
+    await page.setViewportSize({ width: 390, height: 730 });
+    await warning.getByRole('button', { name: 'Jetzt erneut prüfen' }).waitFor();
+    assert.ok(await warning.evaluate((element) => element.getBoundingClientRect().right <= innerWidth));
+    if (screenshotDir) {
+      await page.getByRole('region', { name: 'Aktivitäten', exact: true })
+        .screenshot({ path: path.join(screenshotDir, 'photo-source-unavailable-compact.png') });
+    }
+
+    fs.renameSync(detached, root);
+    await warning.getByRole('button', { name: 'Jetzt erneut prüfen' }).click();
+    await warning.waitFor({ state: 'hidden' });
+    await page.waitForFunction(async (id) => {
+      const imports = await (await fetch('/api/imports')).json();
+      return imports.jobs.some((entry) => entry.id === id && entry.status === 'completed');
+    }, job.id);
+    console.log('PASS photo source recovery: offline notice, compact recheck, and same import resumes');
+  } finally {
+    if (job?.id) await page.request.delete(`${apiBase}/imports/${job.id}`).catch(() => {});
+    if (source?.id) await page.request.delete(`${apiBase}/import-sources/${source.id}?library_id=${libraryId}`).catch(() => {});
+    await page.close();
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+}
+
 async function localRecoveryFlow(browser, errors) {
   const page = await newPage(browser, 390, 844, errors);
   const firstBackup = gate();
@@ -211,6 +270,7 @@ async function localRecoveryFlow(browser, errors) {
       assert.equal(route.request().headers()['x-restore-sha256'], 'preview-checksum');
       return route.fulfill({ json: { status: 'restored', rename_quarantined_count: 2 } });
     });
+    await page.route('**/api/database/restore-backup', (route) => route.fulfill({ json: { available: restores > 0 } }));
     await page.route('**/api/imports', async (route) => {
       if (route.request().method() !== 'POST') return route.continue();
       retryPaths.push(route.request().postDataJSON().folder_path);
@@ -319,6 +379,8 @@ async function localRecoveryFlow(browser, errors) {
 async function collectSourcesFlow(browser, errors) {
   const page = await newPage(browser, 390, 844, errors);
   const queuedPaths = [];
+  const firstSource = '/fixtures/fotos';
+  const secondSource = '/fixtures/fotos ';
   try {
     await page.route('**/api/images?**', (route) => {
       const query = new URL(route.request().url()).searchParams;
@@ -331,7 +393,7 @@ async function collectSourcesFlow(browser, errors) {
       if (route.request().method() !== 'POST') return route.continue();
       const path = route.request().postDataJSON().folder_path;
       queuedPaths.push(path);
-      if (path === '/fixtures/usb' && queuedPaths.length === 2) {
+      if (path === secondSource && queuedPaths.length === 2) {
         return route.fulfill({ status: 422, json: { detail: 'Das Testlaufwerk fehlt.' } });
       }
       return route.fulfill({ status: 202, json: { id: path, status: 'queued' } });
@@ -341,16 +403,15 @@ async function collectSourcesFlow(browser, errors) {
     await page.getByRole('button', { name: 'Bilderordner auswählen' }).click();
     const dialog = page.getByRole('dialog', { name: 'Bilderordner hinzufügen' });
     const pathInput = dialog.getByRole('textbox', { name: 'Pfad zum Bilderordner' });
-    await pathInput.fill('/fixtures/fotos');
+    await pathInput.fill(firstSource);
     await pathInput.press('Enter');
-    await pathInput.fill('/fixtures/usb');
-    await pathInput.press('Enter');
+    await pathInput.fill(secondSource);
     await dialog.getByRole('button', { name: '2 Ordner importieren' }).click();
     await dialog.getByText('Das Testlaufwerk fehlt.').waitFor();
-    assert.equal(await dialog.getByText('/fixtures/fotos', { exact: true }).count(), 0);
+    assert.deepEqual(await dialog.locator('.import-sources__source-name > span').allTextContents(), [secondSource]);
     await dialog.getByRole('button', { name: 'Ausstehende Ordner erneut versuchen' }).click();
     await dialog.waitFor({ state: 'hidden' });
-    assert.deepEqual(queuedPaths, ['/fixtures/fotos', '/fixtures/usb', '/fixtures/usb']);
+    assert.deepEqual(queuedPaths, [firstSource, secondSource, secondSource]);
     console.log('PASS collecting photos: onboarding, two sources, partial import retry');
   } finally {
     await page.close();
@@ -720,18 +781,34 @@ async function onlineMapDetailsFlow(browser, errors) {
     await page.getByText(/Offline-Übersicht · Straßen/).waitFor();
     assert.equal(requested.length, 0, 'Zooming contacted a map provider before opt-in');
     await page.getByRole('img', { name: /^Maßstab .* (m|km)$/ }).waitFor();
-    await online.check();
+    await page.getByRole('button', { name: 'Online-Kartendetails einblenden' }).click();
+    assert.equal(await online.isChecked(), true);
     const landscape = maps.locator('[data-map-raster-detail="landscape"] image').first();
     const roads = maps.locator('.gps-map__street-detail path').first();
     await landscape.waitFor();
-    await roads.waitFor();
+    await roads.waitFor({ state: "attached" });
     await page.getByRole('link', { name: 'OpenFreeMap' }).waitFor();
     assert.ok(requested.some((tile) => tile.source === 'street' && tile.z >= 11));
+
+    const layers = maps.locator('.gps-map__street-detail');
+    const buildings = layers.locator('[data-street-kind="building"]');
+    const controls = page.getByRole('group', { name: 'Kartensteuerung' });
+    const closer = controls.getByRole('button', { name: 'Vergrößern', exact: true });
+    const farther = controls.getByRole('button', { name: 'Verkleinern', exact: true });
+    for (let steps = 0; await layers.getAttribute('data-street-level') !== 'street' && steps < 10; steps++) {
+      await closer.click();
+    }
+    await buildings.first().waitFor();
+    for (let steps = 0; await layers.getAttribute('data-street-level') === 'street' && steps < 6; steps++) {
+      await farther.click();
+    }
+    await buildings.first().waitFor({ state: 'detached' });
+    await layers.locator('[data-street-kind="mainRoad"]').first().waitFor({ state: 'attached' });
 
     await style.selectOption('satellite');
     const retry = page.getByRole('button', { name: 'Kartendetails erneut laden' });
     await retry.waitFor();
-    await roads.waitFor();
+    await roads.waitFor({ state: "attached" });
     await maps.locator('.gps-map__satellite[visibility="visible"]').waitFor({ state: 'attached' });
     satelliteAvailable = true;
     await retry.click();
@@ -875,6 +952,7 @@ async function mapSelectionAndJourneyFlow(browser, errors) {
     await book.getByLabel('Kartenbereich', { exact: true }).selectOption('viewport');
     assert.deepEqual((await visibleBounds).postDataJSON().selection.bounds, exportRequest.postDataJSON().selection.bounds,
       'Choosing the current viewport should still restrict exported photos to the fixed selection');
+    await book.getByText('Ausschnitt anpassen', { exact: true }).click();
     await book.getByLabel('Bildausschnitt', { exact: true }).selectOption('wide');
     await book.getByLabel('Markerfarbe', { exact: true }).selectOption('ocean');
     await bookPreview.waitFor();
@@ -1283,6 +1361,12 @@ async function liveWorkflowFlow(browser, errors) {
     await page.goto(`${webBase}/#/dateinamen`);
     const pagination = page.locator('.rename-pagination--top');
     await pagination.getByText('Seite 1 von 2').waitFor();
+    const fileSelection = page.getByRole('region', { name: 'Dateiauswahl' });
+    const selectionStatus = fileSelection.getByRole('status');
+    await fileSelection.getByRole('button', { name: 'Alle Filtertreffer auswählen (27)', exact: true }).click();
+    await page.getByText('foto-1.jpg', { exact: true }).click();
+    assert.equal(await page.getByRole('checkbox', { name: 'foto-1.jpg auswählen', exact: true }).isChecked(), false);
+    assert.equal(await selectionStatus.textContent(), '26 von 27 Filtertreffern ausgewählt');
     try {
       const openingNextPage = page.waitForRequest((request) => {
         const url = new URL(request.url());
@@ -1299,7 +1383,15 @@ async function liveWorkflowFlow(browser, errors) {
     } finally {
       nextPageGate.release();
     }
-    await page.getByRole('button', { name: 'Diese Seite auswählen (2)' }).click();
+    const selectPage = fileSelection.getByRole('button', { name: 'Diese Seite auswählen (2)', exact: true });
+    const secondPageFile = page.getByRole('checkbox', { name: 'foto-26.jpg auswählen', exact: true });
+    await secondPageFile.uncheck();
+    assert.equal(await selectionStatus.textContent(), '25 von 27 Filtertreffern ausgewählt');
+    await selectPage.click();
+    assert.equal(await secondPageFile.isChecked(), true);
+    assert.equal(await selectionStatus.textContent(), '26 von 27 Filtertreffern ausgewählt');
+    await fileSelection.getByRole('button', { name: 'Auswahl aufheben', exact: true }).click();
+    await selectPage.click();
     await page.getByRole('combobox', { name: 'Sortierung', exact: true }).selectOption({ label: 'Älteste zuerst' });
     const pageSize = pagination.getByRole('combobox', { name: 'Pro Seite', exact: true });
     await pageSize.selectOption('50');
@@ -1342,19 +1434,23 @@ async function settingsFlow(browser, errors) {
     const themes = page.getByRole('radiogroup', { name: 'Darstellung' });
     await themes.waitFor();
     const theme = (label) => themes.getByRole('radio', { name: label, exact: true });
+    const canvasColor = () => page.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor);
     await theme('Hell').click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+    const lightCanvas = await canvasColor();
     await theme('Hell').press('ArrowRight');
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
     assert.ok(await theme('Dunkel').isChecked());
+    const darkCanvas = await canvasColor();
+    assert.notEqual(lightCanvas, darkCanvas);
     await theme('System').click();
     assert.ok(await theme('System').isChecked());
     await page.emulateMedia({ colorScheme: 'light' });
     await page.waitForFunction(() => document.documentElement.dataset.colorScheme === 'light');
-    assert.equal(await page.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor), 'rgb(243, 244, 242)');
+    assert.equal(await canvasColor(), lightCanvas);
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.waitForFunction(() => document.documentElement.dataset.colorScheme === 'dark');
-    assert.equal(await page.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor), 'rgb(18, 23, 25)');
+    assert.equal(await canvasColor(), darkCanvas);
     await theme('Hell').click();
     await page.waitForFunction(() => document.documentElement.dataset.colorScheme === 'light');
     await page.emulateMedia({ colorScheme: 'light' });
@@ -1760,7 +1856,7 @@ async function selectReviewFaces(dialog, proposal, selection) {
 }
 
 async function denseJourneyReview(browser, errors) {
-  const page = await newPage(browser, 1420, 1000, errors);
+  const page = await newPage(browser, 1420, 1000, errors, { colorScheme: 'dark' });
   const scope = page.getByLabel('Verlaufsbereich', { exact: true });
   const results = page.locator('#gps-map-results');
   try {
@@ -1771,6 +1867,50 @@ async function denseJourneyReview(browser, errors) {
     await results.getByRole('button', { name: /Bei Paris/ }).first().waitFor();
     assert.ok(await results.getByRole('button', { name: /Bei Paris/ }).count() >= 8);
     await search.clear();
+    const discovery = page.locator('.gps-map-trips');
+    await discovery.getByText('Reisen entdecken', { exact: true }).click();
+    const proposals = discovery.getByRole('group', { name: 'Reisevorschläge', exact: true });
+    const proposalDates = proposals.getByRole('button').locator('time:first-child');
+    const year = discovery.getByLabel('Reisejahr', { exact: true });
+    const order = discovery.getByLabel('Reihenfolge', { exact: true });
+    await proposalDates.first().waitFor();
+    const newest = await proposalDates.first().getAttribute('datetime');
+    const oldestInitiallyVisible = await proposalDates.last().getAttribute('datetime');
+    assert.ok(newest > oldestInitiallyVisible);
+    const moreTrips = discovery.getByRole('button', { name: 'Weitere Reisevorschläge anzeigen' });
+    const hasMoreTrips = await moreTrips.isVisible();
+    if (process.env.UI_SMOKE_LARGE_JOURNEY === '1') assert.ok(hasMoreTrips, 'Expected the large fixture to span trip batches');
+    if (hasMoreTrips) {
+      assert.equal(await proposalDates.count(), 24, 'Initial trip batch should be bounded');
+      await moreTrips.press('Enter');
+      await proposals.getByRole('button').nth(24).and(page.locator(':focus')).waitFor();
+      const expandedTripCount = await proposalDates.count();
+      assert.ok(expandedTripCount > 24 && expandedTripCount <= 48);
+      if (process.env.UI_SMOKE_LARGE_JOURNEY === '1') assert.equal(expandedTripCount, 48);
+    }
+    await order.selectOption('oldest');
+    const oldest = await proposalDates.first().getAttribute('datetime');
+    assert.ok(oldest <= oldestInitiallyVisible, 'Sort must consider trips beyond the displayed batch');
+    if (hasMoreTrips) assert.equal(await proposalDates.count(), 24, 'Changing sort should reset the displayed batch');
+    else assert.equal(oldest, oldestInitiallyVisible);
+    await year.selectOption('2024');
+    const filteredDates = await proposalDates.evaluateAll((dates) => dates.map((item) => item.dateTime));
+    assert.ok(filteredDates.length > 0 && filteredDates.every((value) => value.startsWith('2024')));
+    const tripSearch = discovery.getByRole('searchbox', { name: 'Reisen suchen' });
+    await tripSearch.fill('Unbekanntes Reiseziel');
+    await discovery.getByRole('status').getByText('Keine Reise passt zu den gewählten Filtern.', { exact: true }).waitFor();
+    await tripSearch.clear();
+    await year.selectOption('');
+    await order.selectOption('newest');
+    assert.equal(await proposalDates.first().getAttribute('datetime'), newest);
+    if (hasMoreTrips) {
+      await tripSearch.fill(oldest);
+      const olderTrip = proposals.locator(`time:first-child[datetime="${oldest}"]`).first();
+      await olderTrip.waitFor();
+      await tripSearch.clear();
+      assert.equal(await proposalDates.count(), 24, 'Clearing search should restore the first batch');
+    }
+    await discovery.getByText('Reisen entdecken', { exact: true }).click();
     await scope.selectOption('Europa');
     await page.getByLabel('Zeitraum', { exact: true }).selectOption('custom');
     await page.getByLabel('Von', { exact: true }).fill('2024-07-13');
@@ -1798,6 +1938,12 @@ async function denseJourneyReview(browser, errors) {
     await page.getByRole('group', { name: 'Kartenansicht' }).getByRole('button', { name: 'Stopps', exact: true }).click();
     await page.getByRole('button', { name: 'Fotobuchbild gestalten' }).click();
     const album = page.getByRole('dialog', { name: 'Fotobuchbild erstellen' });
+    assert.equal(await album.getByLabel('Layout', { exact: true }).inputValue(), 'map');
+    assert.equal(await album.getByLabel('Format', { exact: true }).inputValue(), 'book-landscape');
+    assert.equal(await album.getByLabel('Farbwelt', { exact: true }).inputValue(), 'sand');
+    await album.getByText('Darstellung', { exact: true }).click();
+    assert.equal(await album.getByLabel('Kartenstil', { exact: true }).inputValue(), 'landscape');
+    await album.getByText('Darstellung', { exact: true }).click();
     await album.getByLabel('Layout', { exact: true }).selectOption('list');
     await album.getByLabel('Format', { exact: true }).selectOption({ label: 'Eigene Größe' });
     await album.getByLabel('Breite (px)', { exact: true }).fill('2400');
@@ -1880,7 +2026,6 @@ async function denseJourneyReview(browser, errors) {
     await page.getByRole('searchbox', { name: 'Fotoorte suchen' }).fill('Berlin');
     await page.getByRole('button', { name: 'Berlin als Heimatort wählen' }).click();
     await page.getByText('Reisen entdecken', { exact: true }).click();
-    const discovery = page.locator('.gps-map-trips');
     await discovery.getByRole('button', { name: /5 Stopps/ }).click();
     await page.getByText('5 Stopps · 25 Fotos', { exact: true }).waitFor();
     await page.getByRole('region', { name: 'Ausgewählte Reise' }).getByText(/5 Stopps/).waitFor();
@@ -1907,7 +2052,116 @@ async function denseJourneyReview(browser, errors) {
     await album.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Fotobuchentwurf öffnen' }).click();
     assert.equal(await album.getByLabel('Titel', { exact: true }).inputValue(), 'Wiener Spaziergang');
-    console.log('PASS dense journey fixture: 9 trips, inferred photo, city and transport hints, separate transfers, journey album and draft reload');
+    await album.getByLabel('Format', { exact: true }).selectOption('book-landscape');
+    await album.getByLabel('Farbwelt', { exact: true }).selectOption('ink');
+    await album.getByLabel('Layout', { exact: true }).selectOption('list');
+    await album.getByText('Stopps beschriften', { exact: true }).click();
+    const printStop = album.getByLabel('Stopp', { exact: true });
+    await printStop.selectOption({ index: 1 });
+    const movedId = await printStop.inputValue();
+    await album.getByLabel('Eigener Ortsname').fill('Unser Wiener Kaffeehaus');
+    await album.getByLabel('Breitengrad').fill('48,21');
+    await album.getByLabel('Längengrad').fill('16,37');
+    await album.getByRole('button', { name: 'Position übernehmen' }).click();
+    await printStop.selectOption({ index: 2 });
+    const hiddenId = await printStop.inputValue();
+    await album.getByRole('checkbox', { name: 'Stopp im Fotobuch ausblenden' }).check();
+    await album.getByText('4 von 4 Stopps im Kartenausschnitt', { exact: true }).waitFor();
+    await preview.waitFor();
+    const printSvg = await preview.evaluate((image) => fetch(image.src).then((response) => response.text()));
+    assert.match(printSvg, /Unser Wiener Kaffeehaus/);
+    assert.equal((printSvg.match(/data-album-connection=/g) ?? []).length, 2,
+      'The print view should omit both incident lines without bridging the hidden stop');
+    let detailAvailability = 'offline';
+    let firstDetailUrl;
+    await page.route('**/api/map/detail-tiles/street/**', (route) => {
+      const url = route.request().url();
+      if (detailAvailability === 'partial') firstDetailUrl ??= url;
+      return detailAvailability === 'ready' || (detailAvailability === 'partial' && url === firstDetailUrl)
+        ? route.fulfill({ contentType: 'application/vnd.mapbox-vector-tile', body: streetTileFixture() })
+        : route.fulfill({ status: 503 });
+    });
+    await album.getByText('Darstellung', { exact: true }).click();
+    const printDetails = album.getByRole('checkbox', { name: 'Straßen und Gebäude einbetten' });
+    assert.equal(await printDetails.isChecked(), false);
+    await printDetails.check();
+    const retryDetails = album.getByRole('button', { name: 'Online-Kartendetails erneut laden' });
+    await retryDetails.waitFor();
+    detailAvailability = 'partial';
+    await retryDetails.click();
+    await album.locator('[data-print-online-detail="partial"][aria-busy="false"] img').waitFor();
+    await album.getByText('Einige Online-Kartendetails fehlen. Lücken zeigt die Offline-Karte.', { exact: false }).waitFor();
+    detailAvailability = 'ready';
+    await retryDetails.click();
+    const onlineArtwork = album.locator('[data-print-online-detail="ready"][aria-busy="false"] img');
+    await onlineArtwork.waitFor();
+    const onlineSvg = await onlineArtwork.evaluate((image) => fetch(image.src).then((response) => response.text()));
+    assert.match(onlineSvg, /data-album-online-detail/);
+    assert.match(onlineSvg, /openstreetmap.org\/copyright/);
+    assert.match(onlineSvg, /OpenMapTiles/);
+    await screenshot(page, 'fotobuch-reisekarte-korrigiert');
+    const printed = page.waitForEvent('download');
+    await album.getByRole('button', { name: 'PNG speichern', exact: true }).click();
+    const printPng = fs.readFileSync(await (await printed).path());
+    assert.deepEqual([printPng.readUInt32BE(16), printPng.readUInt32BE(20)], [3307, 2480]);
+    assert.equal(printPng.readUInt32BE(printPng.indexOf(Buffer.from('pHYs')) + 4), 11811);
+    await printDetails.uncheck();
+    const printStyle = album.getByLabel('Kartenstil', { exact: true });
+    const satelliteDetails = album.getByRole('checkbox', { name: 'Hochauflösende Satellitendetails einbetten' });
+    const satelliteImage = Buffer.from(await page.evaluate(() => {
+      const tile = document.createElement('canvas');
+      tile.width = tile.height = 1024;
+      const paint = tile.getContext('2d');
+      paint.fillStyle = '#778d70';
+      paint.fillRect(0, 0, tile.width, tile.height);
+      return tile.toDataURL('image/png').split(',')[1];
+    }), 'base64');
+    let satelliteRequests = 0;
+    let satelliteAvailable = false;
+    await page.route('**/api/map/detail-tiles/satellite/**', (route) => {
+      satelliteRequests++;
+      const request = new URL(route.request().url());
+      assert.deepEqual([...request.searchParams], [['pixels', '1024']]);
+      return satelliteAvailable ? route.fulfill({ contentType: 'image/png', body: satelliteImage }) : route.fulfill({ status: 503 });
+    });
+    await printStyle.selectOption('satellite');
+    assert.equal(await satelliteDetails.isChecked(), false);
+    await album.getByText('Die Offline-Satellitenübersicht wirkt bei dieser Vergrößerung weich.', { exact: false }).waitFor();
+    assert.equal(satelliteRequests, 0);
+    await satelliteDetails.check();
+    const retrySatellite = album.getByRole('button', { name: 'Satellitendetails erneut laden' });
+    await retrySatellite.waitFor();
+    satelliteAvailable = true;
+    await retrySatellite.click();
+    const satellitePreview = album.locator('[data-print-online-satellite="ready"][aria-busy="false"] img');
+    await satellitePreview.waitFor();
+    const satelliteSvg = await satellitePreview.evaluate((image) => fetch(image.src).then((response) => response.text()));
+    assert.match(satelliteSvg, /data-album-online-satellite="true"/);
+    assert.match(satelliteSvg, /data:image\/png;base64,/);
+    assert.match(satelliteSvg, /Copernicus-Sentinel-Daten 2016\/2017/);
+    assert.match(satelliteSvg, /creativecommons.org\/licenses\/by\/4.0/);
+    assert.doesNotMatch(satelliteSvg, /\/api\/map\/detail-tiles\/satellite/);
+    const satelliteDownload = page.waitForEvent('download');
+    await album.getByRole('button', { name: 'PNG speichern', exact: true }).click();
+    const satellitePng = fs.readFileSync(await (await satelliteDownload).path());
+    assert.deepEqual([satellitePng.readUInt32BE(16), satellitePng.readUInt32BE(20)], [3307, 2480]);
+    assert.equal(satellitePng.readUInt32BE(satellitePng.indexOf(Buffer.from('pHYs')) + 4), 11811);
+    await album.getByRole('button', { name: 'Entwurf im Album speichern', exact: true }).click();
+    await album.getByText('Entwurf im Album gespeichert.', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await album.waitFor({ state: 'hidden' });
+    await page.getByText('5 Stopps · 25 Fotos', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Fotobuchentwurf öffnen' }).click();
+    await album.getByText('Stopps beschriften', { exact: true }).click();
+    await album.getByText('Darstellung', { exact: true }).click();
+    assert.equal(await printDetails.isChecked(), false);
+    assert.equal(await satelliteDetails.isChecked(), false);
+    await printStop.selectOption(movedId);
+    assert.equal(await album.getByLabel('Breitengrad').inputValue(), '48.21');
+    assert.equal(await album.getByLabel('Eigener Ortsname').inputValue(), 'Unser Wiener Kaffeehaus');
+    await printStop.selectOption(hiddenId);
+    assert.equal(await album.getByRole('checkbox', { name: 'Stopp im Fotobuch ausblenden' }).isChecked(), true);
+    console.log('PASS dense journey fixture: sorting, year, inferred photo, transfers, photo album, corrected print route and PNG');
   } finally {
     await page.close();
   }
@@ -1974,6 +2228,16 @@ async function freshInstallFlow(browser, errors) {
         { version: '0.17.1', date: null, sections: [{ title: 'Verbessert', items: ['Fotos einfacher finden.'] }] },
       ] },
     }));
+    await page.unroute('**/api/changelog/current/acknowledge');
+    let acknowledgementAttempts = 0;
+    await page.route('**/api/changelog/current/acknowledge', (route) => {
+      acknowledgementAttempts += 1;
+      if (acknowledgementAttempts === 1) return route.fulfill({
+        status: 503, headers: { 'Retry-After': '2' },
+        json: { detail: 'Die Bibliothek speichert gerade andere Änderungen. Versuche es gleich erneut.' },
+      });
+      return route.fulfill({ json: { seen: true } });
+    });
     await page.reload();
     const news = page.getByRole('button', { name: 'Was ist neu?' });
     await news.waitFor();
@@ -1982,15 +2246,18 @@ async function freshInstallFlow(browser, errors) {
     await news.click();
     const release = page.getByRole('dialog', { name: /Neu in Face Manager/ });
     await release.waitFor();
-    const dismissed = page.waitForResponse((response) => response.url().endsWith('/api/changelog/current/acknowledge') && response.ok());
     await release.getByRole('button', { name: 'Gesamtes Änderungsprotokoll anzeigen' }).click();
-    await dismissed;
     const changelog = page.getByRole('dialog', { name: 'Änderungsprotokoll' });
     await changelog.waitFor();
     await page.keyboard.press('Escape');
     await changelog.waitFor({ state: 'hidden' });
     await page.locator('#app-workspace:focus').waitFor();
+    const notice = page.getByRole('complementary', { name: 'Neue Version' });
+    await notice.getByRole('alert').getByText('Die Bibliothek speichert gerade andere Änderungen. Versuche es gleich erneut.').waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+    await notice.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
     await news.waitFor({ state: 'hidden' });
+    assert.equal(acknowledgementAttempts, 2);
     const activity = page.getByRole('button', { name: /^Aktivitäten(?: \(\d+ Aufgaben?\))?$/ });
     await activity.click();
     await page.getByRole('button', { name: /^Hardwarestatus:/ }).click();
@@ -2010,17 +2277,17 @@ async function freshInstallFlow(browser, errors) {
 async function suggestionRefreshFlow(browser, errors) {
   const page = await newPage(browser, 1580, 740, errors);
   const proposals = Array.from({ length: 15 }, (_, index) => ({
-    cluster_id: index + 1, person_id: 1, person_name: `Person ${index + 1}`,
+    cluster_id: index + 1, person_id: index + 1, person_name: `Person ${index + 1}`,
     confidence: 0.95, support_count: 1, face_count: 1, recommended: true,
     proposal_token: `proposal-${index + 1}`, face_ids: [601],
     preview_face_ids: [601], reference_face_ids: [],
   }));
   let pending = false;
-  let accepted;
+  const accepted = new Set();
   try {
     await page.route('**/api/person-suggestions', (route) => route.fulfill({
       headers: { 'X-Person-Suggestions-Pending': pending ? '1' : '0', 'X-Assignment-Library-Id': 'fixture' },
-      json: pending ? [] : proposals.filter((item) => item.cluster_id !== accepted),
+      json: pending ? [] : proposals.filter((item) => !accepted.has(item.cluster_id)),
     }));
     await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
     await page.route(/\/api\/faces\/601\/crop\?/, (route) => route.fulfill({
@@ -2028,7 +2295,7 @@ async function suggestionRefreshFlow(browser, errors) {
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>',
     }));
     await page.route('**/api/person-suggestions/accept', (route) => {
-      accepted = route.request().postDataJSON().assignments[0].cluster_id;
+      accepted.add(route.request().postDataJSON().assignments[0].cluster_id);
       pending = true;
       return route.fulfill({ json: { accepted_count: 1 } });
     });
@@ -2049,20 +2316,20 @@ async function suggestionRefreshFlow(browser, errors) {
       && response.headers()['x-person-suggestions-pending'] === '1');
     await action.click();
     await (await pendingResponse).finished();
-    await page.getByText('Vorschläge werden aktualisiert …', { exact: true }).waitFor();
+    await page.getByText('Vorschläge werden aktualisiert. Vorhandene Vorschläge kannst du weiter prüfen.', { exact: true }).waitFor();
     await survivor.waitFor();
     assert.equal(await counter.textContent(), '14');
     assert.equal(await page.getByRole('heading', { name: 'Keine Vorschläge offen' }).count(), 0);
     await page.waitForFunction(() => document.querySelector('[data-workspace-page="review"] .page-content').scrollTop > 100);
     await survivor.click();
-    await action.waitFor();
-    assert.ok(await action.isDisabled(), 'A recalculation did not block the next focused suggestion');
+    await action.and(detail.locator("button:enabled")).waitFor();
+    await action.click();
+    await survivor.waitFor({ state: "hidden" });
+    assert.deepEqual([...accepted], [14, 15]);
 
     pending = false;
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await action.and(detail.locator('button:enabled')).waitFor();
-    await detail.getByRole('button', { name: 'Zu den Vorschlägen' }).click();
-    assert.equal(await counter.textContent(), '14');
+    assert.equal(await counter.textContent(), "13");
     assert.equal(await row.count(), 0);
     await page.waitForFunction(() => document.querySelector('[data-workspace-page="review"] .page-content').scrollTop > 100);
     console.log('PASS suggestion refresh: completed card removed, pending list retained, count and scroll stable');
@@ -2087,8 +2354,11 @@ async function suggestionRefreshFlow(browser, errors) {
       previewFlow,
       photoSearch: (browser, errors) => photoSearchFlow(browser, errors, newPage, webBase),
       visualSearch: (browser, errors) => visualSearchFlow(browser, errors, newPage, webBase),
+      semanticSearch: (browser, errors) => semanticSearchFlow(browser, errors, newPage, webBase),
       firstAssignmentFlow,
       collectSourcesFlow,
+      returningPhotoSourceFlow,
+      activityNotice: (browser, errors) => activityNoticeFlow(browser, errors, newPage, webBase),
       localRecoveryFlow,
       mapFlow,
       mapSelectionAndJourneyFlow,
@@ -2102,6 +2372,7 @@ async function suggestionRefreshFlow(browser, errors) {
       clusterSafety: (browser, errors) => clusterSafetyFlow(browser, errors, newPage, webBase),
       existingFlow,
       settingsFlow,
+      ubuntuStatus: (browser, errors) => ubuntuStatusFlow(browser, errors, newPage, webBase),
       settingsRestore: (browser, errors) => settingsRestoreFlow(browser, errors, newPage, webBase),
       previewCacheSettingsFlow,
       responsiveFlow,

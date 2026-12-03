@@ -9,7 +9,7 @@ import os
 import re
 import sqlite3
 import threading
-from contextlib import closing
+from contextlib import AbstractContextManager, closing, nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Callable, NamedTuple
 from uuid import uuid4
@@ -175,8 +175,9 @@ def record_image_metadata(cursor, image_id, path, *, metadata=None):
     _save_capture_metadata(cursor, image_id, capture)
 
 
-def _save_capture_metadata(connection, image_id, metadata: CaptureMetadata) -> int:
+def _save_capture_metadata(connection, image_id, metadata: CaptureMetadata, *, expected=None) -> int:
     scanned_at = "missing" if metadata.capture_time_source == "unavailable" else datetime.now().isoformat()
+    guard = " AND path IS ? AND content_hash IS ?" if expected is not None else ""
     return connection.execute(
         """UPDATE image SET latitude = COALESCE(latitude, ?),
                   longitude = COALESCE(longitude, ?), captured_at = COALESCE(captured_at, ?),
@@ -189,10 +190,10 @@ def _save_capture_metadata(connection, image_id, metadata: CaptureMetadata) -> i
                                              THEN ? ELSE metadata_scanned_at END
            WHERE id = ?
              AND (metadata_scanned_at IS NULL OR metadata_scanned_at = 'missing'
-                  OR capture_time_source IS NULL OR capture_time_source = 'unavailable')""",
+                  OR capture_time_source IS NULL OR capture_time_source = 'unavailable')""" + guard,
         (metadata.latitude, metadata.longitude, metadata.captured_at, metadata.captured_at,
          metadata.captured_at_utc, metadata.captured_at, metadata.capture_time_source,
-         metadata.capture_time_source, scanned_at, image_id),
+         metadata.capture_time_source, scanned_at, image_id, *(expected or ())),
     ).rowcount
 
 
@@ -200,7 +201,7 @@ def _source_identity(stat):
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-def _legacy_capture(row, candidates, stop_event: threading.Event) -> CaptureMetadata:
+def _legacy_capture(row, candidates, stop_event: threading.Event, on_unavailable=lambda _path, **_options: None) -> CaptureMetadata:
     """Read a new clock only from verified bytes or a registered file identity."""
     unavailable = False
     for path, recorded_identity, source_hash in candidates:
@@ -217,6 +218,7 @@ def _legacy_capture(row, candidates, stop_event: threading.Event) -> CaptureMeta
                 metadata = _with_timing(extract_image_metadata(source, include_timing=True))
                 if metadata.capture_time_source == "unavailable":
                     unavailable = True
+                    on_unavailable(path, retry_on_reachable=True)
                     continue
                 if metadata.captured_at_utc is None and row["captured_at"] is not None:
                     # Historic wall time already exists. Only verify full
@@ -232,8 +234,9 @@ def _legacy_capture(row, candidates, stop_event: threading.Event) -> CaptureMeta
                         continue
                 if _source_identity(os.fstat(source.fileno())) == original:
                     return metadata
-        except OSError:
+        except OSError as error:
             unavailable = True
+            on_unavailable(path, retry_on_reachable=not isinstance(error, FileNotFoundError))
     source = "unavailable" if unavailable else ("local" if row["captured_at"] else "missing")
     return CaptureMetadata(None, None, row["captured_at"], None, source)
 
@@ -241,8 +244,16 @@ def _legacy_capture(row, candidates, stop_event: threading.Event) -> CaptureMeta
 class GeoBackfill:
     """Low priority, resumable scan of legacy images in small transactions."""
 
-    def __init__(self, activities: BackgroundActivities | None = None):
+    def __init__(
+        self, activities: BackgroundActivities | None = None, *,
+        work_slot: Callable[[], AbstractContextManager[bool]] = lambda: nullcontext(True),
+    ):
+        self.work_slot = work_slot
+        self.on_unavailable: Callable[..., None] = lambda _path, **_options: None
         self._stop = threading.Event()
+        self._lifecycle = threading.Lock()
+        self._restart_on_exit = False
+        self._retry_roots: set[str] = set()
         self._thread = None
         self._activities = activities
 
@@ -251,18 +262,72 @@ class GeoBackfill:
         return self._thread is not None and self._thread.is_alive()
 
     def start(self):
-        if self.indexing:
-            return
+        with self._lifecycle:
+            if self._thread is not None:
+                self._restart_on_exit = self._stop.is_set()
+                return
+            self._start_locked()
+
+    def retry_unavailable(self, root: str) -> None:
+        """Run another pass for formerly unavailable photos under the returning folder."""
+        with self._lifecycle:
+            if self._thread is None:
+                self._retry_roots.add(root)
+                self._start_locked(retry_all=False)
+            elif not self._stop.is_set():
+                self._retry_roots.add(root)
+                self._restart_on_exit = True
+
+    def _start_locked(self, *, retry_all: bool = True) -> None:
+        self._restart_on_exit = False
         self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="geo-backfill", daemon=True)
+        self._thread = threading.Thread(
+            target=self._run_worker, args=(retry_all,), name="geo-backfill", daemon=True,
+        )
         self._thread.start()
 
-    def stop(self):
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join()
+    def request_stop(self) -> None:
+        with self._lifecycle:
+            self._restart_on_exit = False
+            self._retry_roots.clear()
+            self._stop.set()
 
-    def _run(self):
+    def stop(self, timeout: float = 2.0) -> bool:
+        self.request_stop()
+        with self._lifecycle:
+            thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+        return thread is None or not thread.is_alive()
+
+    def _run_worker(self, retry_all: bool) -> None:
+        try:
+            self._run(retry_all=retry_all)
+        finally:
+            with self._lifecycle:
+                self._thread = None
+                if self._restart_on_exit:
+                    self._start_locked(retry_all=not self._retry_roots)
+
+    @staticmethod
+    def _reset_unavailable(conn, roots: set[str] | None) -> None:
+        scopes = [("", ())] if roots is None else []
+        for root in roots or ():
+            prefix = root.rstrip(os.sep) + os.sep
+            end = prefix[:-1] + chr(ord(os.sep) + 1)
+            scopes.append((
+                " AND id IN (SELECT image_id FROM image_location WHERE path >= ? AND path < ?)",
+                (prefix, end),
+            ))
+        for scope, args in scopes:
+            conn.execute("UPDATE image SET metadata_scanned_at = NULL WHERE metadata_scanned_at = 'missing'" + scope, args)
+            conn.execute("UPDATE image SET capture_time_source = NULL WHERE capture_time_source = 'unavailable'" + scope, args)
+        conn.commit()
+
+    def _run(self, *, retry_all: bool = True):
+        with self._lifecycle:
+            retry_roots = self._retry_roots
+            self._retry_roots = set()
         activity_id = None
         processed = total = unavailable = 0
         status: ActivityStatus = "completed"
@@ -288,26 +353,22 @@ class GeoBackfill:
         try:
             while not self._stop.is_set():
                 try:
-                    with closing(get_conn()) as conn:
-                        if retry_missing:
-                            # Retry unavailable files once each run, for example
-                            # after a disconnected library volume returns.
-                            conn.execute(
-                                "UPDATE image SET metadata_scanned_at = NULL WHERE metadata_scanned_at = 'missing'"
-                            )
-                            conn.execute(
-                                "UPDATE image SET capture_time_source = NULL WHERE capture_time_source = 'unavailable'"
-                            )
-                            conn.commit()
-                            retry_missing = False
-                        if not counted_pending:
-                            total = conn.execute(f"SELECT COUNT(*) FROM image WHERE {_PENDING_METADATA}").fetchone()[0]
-                            counted_pending = True
-                            if total:
-                                activity_id = uuid4().hex
-                                publish("running")
-                        if not self._scan_batch(conn, committed):
-                            break
+                    with self.work_slot() as admitted:
+                        if not admitted:
+                            self._stop.wait(0.25)
+                            continue
+                        with closing(get_conn()) as conn:
+                            if retry_missing:
+                                self._reset_unavailable(conn, None if retry_all else retry_roots)
+                                retry_missing = False
+                            if not counted_pending:
+                                total = conn.execute(f"SELECT COUNT(*) FROM image WHERE {_PENDING_METADATA}").fetchone()[0]
+                                counted_pending = True
+                                if total:
+                                    activity_id = uuid4().hex
+                                    publish("running")
+                            if not self._scan_batch(conn, committed):
+                                break
                 except sqlite3.OperationalError as exc:
                     # Leave work pending when a competing writer times out the scan.
                     code = getattr(exc, "sqlite_errorcode", None)
@@ -356,13 +417,20 @@ class GeoBackfill:
                 candidates.append((row["path"], None, None))
             if (row["content_hash"] or row["metadata_scanned_at"] is not None
                     or (row["latitude"] is not None and row["longitude"] is not None)):
-                metadata = _legacy_capture(row, candidates, self._stop)
+                metadata = _legacy_capture(row, candidates, self._stop, self.on_unavailable)
             else:
-                available = next((path for path, _, _ in candidates if os.path.isfile(filesystem_path(path))), None)
+                available = None
+                for path, _, _ in candidates:
+                    if os.path.isfile(filesystem_path(path)):
+                        available = path
+                        break
+                    self.on_unavailable(path)
                 metadata = (
                     _with_timing(extract_image_metadata(available, include_timing=True))
                     if available else CaptureMetadata(None, None, None, None, "unavailable")
                 )
+                if available and metadata.capture_time_source == "unavailable":
+                    self.on_unavailable(available, retry_on_reachable=True)
             if (row["latitude"] is not None and row["longitude"] is not None and
                     metadata.latitude is not None and metadata.longitude is not None and
                     (abs(row["latitude"] - metadata.latitude) > 0.000001 or
@@ -372,7 +440,9 @@ class GeoBackfill:
                 metadata = CaptureMetadata(None, None, row["captured_at"], None, "conflict")
             if self._stop.is_set():
                 break
-            changed_rows = _save_capture_metadata(conn, row["id"], metadata)
+            changed_rows = _save_capture_metadata(
+                conn, row["id"], metadata, expected=(row["path"], row["content_hash"]),
+            )
             conn.commit()
             if changed_rows:
                 committed(metadata.capture_time_source == "unavailable")

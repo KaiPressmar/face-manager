@@ -5,17 +5,21 @@ import React, {
   useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
+  type RefObject,
 } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { fetchImageDetail, imageFileUrl, imageThumbnailUrl, openImageLocation, type FaceImage } from "../../utils/api";
+import { photoMediaRequestEpoch, subscribeToPhotoSourceRecovery } from "../../utils/events";
 import { pathBasename } from "../../utils/pathDisplay";
 import FaceOverlay, { type NavigateToFaceGroup } from "./FaceOverlay";
 import { imageAspectRatiosMatch } from "../../utils/imageGeometry";
 import { assignLabelLanes } from "../../utils/faceLabels";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import type { NormalizedFaceRectangle, SavedManualFace } from "../../utils/manualFaces";
+import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import AlbumPickerDialog from "../shared/AlbumPickerDialog";
 import ManualFaceEditor, { type ManualFaceEditorSource } from "./ManualFaceEditor";
 import { fetchMapSelection } from "../map/mapData";
@@ -48,6 +52,7 @@ interface GalleryMediaState {
   originalUnavailable?: boolean;
   retryingOriginal?: boolean;
   originalRetry?: number;
+  originalFailureEpoch?: number;
   previewStatus?: "loaded" | "error";
   previewRetry?: number;
 }
@@ -81,7 +86,8 @@ interface FullscreenImageGalleryProps {
   onChange: (index: number) => void;
   onClose: () => void;
   closeLabel?: string;
-  onDelete?: (image: GalleryImage) => Promise<boolean>;
+  returnFocusRef?: RefObject<HTMLElement>;
+  onDelete?: (image: GalleryImage) => Promise<void>;
   onManualFaceSaved?: (detail: FaceImage, faceId: number) => void;
   onOpenPhotoMap?: (id: number) => void;
   visualSearchScope?: VisualSearchScope;
@@ -133,6 +139,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   onChange,
   onClose,
   closeLabel = "Galerie schließen",
+  returnFocusRef,
   onDelete,
   onManualFaceSaved,
   onOpenPhotoMap,
@@ -145,6 +152,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const [measuredImage, setMeasuredImage] = useState<{ url: string; width: number; height: number } | null>(null);
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const [isDeleting, setIsDeleting] = useState(false);
+  const [photoToDelete, setPhotoToDelete] = useState<GalleryImage>();
   const [albumPhotoId, setAlbumPhotoId] = useState<number>();
   const [showVisualSearch, setShowVisualSearch] = useState(false);
   const openVisualPhotos = useContext(VisualSearchNavigationContext);
@@ -160,7 +168,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     setDetailsOpen(false);
     detailsToggle.current?.focus();
     return true;
-  });
+  }, returnFocusRef);
   const image = images[activeIndex];
   const [locatedPhotoId, setLocatedPhotoId] = useState<number>();
   useEffect(() => {
@@ -180,6 +188,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const originalUnavailable = activeMedia?.originalUnavailable ?? false;
   const originalSrc = imageFileUrl(image.id, activeMedia?.originalRetry);
   const previewSrc = imageThumbnailUrl(image.id, activeMedia?.previewRetry);
+  const originalRequestEpoch = useMemo(() => photoMediaRequestEpoch(), [originalSrc]);
   const naturalSize = measuredImage?.url === originalUrl ? measuredImage : { width: 0, height: 0 };
   const matchingGeometry = Boolean(imageWidth && imageHeight &&
     imageAspectRatiosMatch(imageWidth, imageHeight, naturalSize.width, naturalSize.height));
@@ -187,13 +196,29 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     image.content_hash && matchingGeometry);
   const canMarkFace = !isDeleting && !sequence?.loading && !activeMedia?.retryingOriginal &&
     (Boolean(activeMedia?.originalLoaded && !originalUnavailable) || canUsePreview);
-  const nestedDialogOpen = albumPhotoId !== undefined || faceEditor !== undefined || showVisualSearch;
-  const updateMedia = (change: Omit<GalleryMediaState, "url">) => {
+  const nestedDialogOpen = photoToDelete !== undefined || albumPhotoId !== undefined || faceEditor !== undefined || showVisualSearch;
+  const updateMedia = useCallback((change: Omit<GalleryMediaState, "url">) => {
     setMedia((current) => ({
       ...(current?.url === originalUrl ? current : { url: originalUrl }),
       ...change,
     }));
-  };
+  }, [originalUrl]);
+  useEffect(() => {
+    if (!activeMedia?.originalUnavailable || activeMedia.retryingOriginal ||
+        activeMedia.originalFailureEpoch === undefined) return;
+    return subscribeToPhotoSourceRecovery(
+      [image.image_path, ...image.locations.map(location => location.path)], activeMedia.originalFailureEpoch, () => {
+        updateMedia({
+          originalRetry: Math.max(Date.now(), (activeMedia.originalRetry ?? 0) + 1),
+          retryingOriginal: true,
+          ...(activeMedia.previewStatus === "error" ? {
+            previewRetry: Math.max(Date.now(), (activeMedia.previewRetry ?? 0) + 1),
+            previewStatus: undefined,
+          } : {}),
+        });
+      },
+    );
+  }, [activeMedia, image, updateMedia]);
   const measureImage = (element: HTMLImageElement) => {
     setMeasuredImage({ url: originalUrl, width: element.naturalWidth, height: element.naturalHeight });
   };
@@ -287,10 +312,12 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   };
 
   const removeCurrentImage = async () => {
-    if (!onDelete || isDeleting) return false;
+    if (!onDelete || !photoToDelete || isDeleting) return;
     setIsDeleting(true);
     try {
-      return await onDelete(image);
+      await onDelete(photoToDelete);
+      setDetailsOpen(false);
+      setMessage("Foto aus der Bibliothek entfernt.");
     } finally {
       setIsDeleting(false);
     }
@@ -362,11 +389,9 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
         move(event.key === "ArrowLeft" ? -1 : 1);
       }}
       onMouseDown={(event) => {
-        if (!isDeleting && event.target === event.currentTarget) onClose();
+        if (!isDeleting && !nestedDialogOpen && event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="gallery-ambient" aria-hidden="true" />
-
       <header className="gallery-header">
         <div className="gallery-title">
           <strong>{image.filename || pathBasename(image.image_path)}</strong>
@@ -414,11 +439,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
               </button>
               <button type="button" onClick={copyImage} disabled={originalUnavailable}>Bild kopieren</button>
               {onDelete && !sequence && (
-                <button type="button" className="gallery-delete-action" onClick={async () => {
-                  if (!await removeCurrentImage()) return;
-                  setDetailsOpen(false);
-                  detailsToggle.current?.focus();
-                }} disabled={isDeleting}>
+                <button type="button" className="gallery-delete-action" onClick={() => setPhotoToDelete(image)}
+                  disabled={isDeleting}>
                   {isDeleting ? "Wird entfernt …" : "Aus Bibliothek entfernen"}
                 </button>
               )}
@@ -469,7 +491,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
         ref={stageRef}
         className="gallery-stage"
         onMouseDown={(event) => {
-          if (!isDeleting && event.target === event.currentTarget) onClose();
+          if (!isDeleting && !nestedDialogOpen && event.target === event.currentTarget) onClose();
         }}
       >
         {navigationLength > 1 && (
@@ -503,7 +525,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
               updateMedia({ originalLoaded: true, originalUnavailable: false, retryingOriginal: false });
               measureImage(event.currentTarget);
             }}
-            onError={() => updateMedia({ originalLoaded: false, originalUnavailable: true, retryingOriginal: false })}
+            onError={() => updateMedia({ originalLoaded: false, originalUnavailable: true, retryingOriginal: false,
+              originalFailureEpoch: originalRequestEpoch })}
           />
           {originalUnavailable && activeMedia?.previewStatus !== "error" && (
             <img
@@ -590,6 +613,12 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
         </div>
       )}
     </div>
+    {photoToDelete && <ConfirmActionDialog title="Foto aus der Bibliothek entfernen?"
+      confirmLabel="Foto entfernen" onConfirm={removeCurrentImage} onClose={() => setPhotoToDelete(undefined)}
+      returnFocusRef={detailsToggle} errorMessage="Das Foto konnte nicht entfernt werden.">
+      <p>„{photoToDelete.filename || pathBasename(photoToDelete.image_path) || "Foto"}“ und seine Personenzuordnungen werden aus Face Manager entfernt.</p>
+      <p>Deine Originaldatei bleibt am Speicherort.</p>
+    </ConfirmActionDialog>}
     {albumPhotoId !== undefined && <AlbumPickerDialog imageIds={[albumPhotoId]}
       onClose={() => setAlbumPhotoId(undefined)} onSaved={(album) => setMessage(`Im Album „${album.name}“ gespeichert`)} />}
     {faceEditor && <ManualFaceEditor source={faceEditor} onClose={() => setFaceEditor(undefined)}

@@ -32,6 +32,19 @@
   margin: 7px 0;
 }
 
+.runtime-status__devices {
+  margin: 0 0 12px;
+}
+
+.runtime-status__devices dt {
+  font-weight: 600;
+}
+
+.runtime-status__devices dd {
+  margin: 0 0 7px;
+  overflow-wrap: anywhere;
+}
+
 .runtime-status__timings {
   margin-bottom: 9px;
   font-size: .875rem;

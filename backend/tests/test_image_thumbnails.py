@@ -1,5 +1,6 @@
 import hashlib
 import os
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -15,6 +16,66 @@ from backend.services.preview_cache import decode_verified_preview
 
 
 class ImageThumbnailTest(unittest.TestCase):
+    def test_warm_gallery_skips_known_offline_roots_and_repairs_corrupt_variants(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            online = root / "photo.jpg"
+            offline = str(root / "closed" / "photo.jpg")
+            with Image.new("RGB", (200, 150), "red") as preview:
+                preview.save(online)
+            digest = hashlib.sha256(online.read_bytes()).hexdigest()
+            database = root / "photos.sqlite"
+            with sqlite3.connect(database) as conn:
+                conn.execute("CREATE TABLE image(id INTEGER PRIMARY KEY, content_hash TEXT)")
+                conn.execute("CREATE TABLE image_location(id INTEGER PRIMARY KEY, image_id INTEGER, path TEXT, content_hash TEXT)")
+                conn.execute("INSERT INTO image VALUES (1, ?), (2, NULL)", (digest,))
+                conn.execute("INSERT INTO image_location VALUES (1, 1, ?, NULL), (2, 1, ?, NULL)", (offline, str(online)))
+            with (
+                patch.object(image_thumbnails, "get_conn", side_effect=lambda: sqlite3.connect(database)),
+                patch.object(image_thumbnails, "get_data_root", return_value=root),
+                patch.object(image_thumbnails, "decode_verified_thumbnail", wraps=image_thumbnails.decode_verified_thumbnail) as decode,
+            ):
+                options = {"after_image_id": 0, "can_continue": lambda: True, "source_available": lambda path: path != offline}
+                self.assertEqual(image_thumbnails.warm_missing_image_thumbnails(**options), (1, True))
+                decode.assert_called_once_with(str(online), digest, image_thumbnails.IMAGE_THUMBNAIL_MAX_SIZE)
+                thumbnail = image_thumbnails.get_cached_image_thumbnail(1, digest)
+                self.assertIsNotNone(thumbnail)
+                thumbnail.write_bytes(b"broken preview")
+                self.assertEqual(image_thumbnails.warm_missing_image_thumbnails(**options, image_ids=(2,)), (0, True))
+                self.assertEqual(decode.call_count, 1)
+                self.assertEqual(image_thumbnails.warm_missing_image_thumbnails(**options, image_ids=(1,)), (1, True))
+                self.assertEqual(decode.call_count, 2)
+                with Image.open(thumbnail) as rendered:
+                    self.assertEqual(rendered.format, "JPEG")
+                    self.assertEqual(rendered.size, (200, 150))
+
+    def test_gallery_reconnect_pages_through_registered_aliases(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            database = root / "photos.sqlite"
+            recovered = root / "recovered"
+            sibling = root / "recovered-old"
+            with sqlite3.connect(database) as conn:
+                conn.execute("CREATE TABLE image(id INTEGER PRIMARY KEY, content_hash TEXT)")
+                conn.execute("CREATE TABLE image_location(image_id INTEGER, path TEXT)")
+                conn.executemany("INSERT INTO image VALUES (?, 'hash')", ((i,) for i in range(1, 516)))
+                conn.executemany("INSERT INTO image_location VALUES (?, ?)", (
+                    (i, str((recovered if i < 515 else sibling) / f"{i}.jpg")) for i in range(1, 516)
+                ))
+            with (
+                patch.object(image_thumbnails, "get_conn", side_effect=lambda: sqlite3.connect(database)),
+                patch.object(image_thumbnails, "get_cached_image_thumbnail", return_value=True) as cached,
+            ):
+                options = {"can_continue": lambda: True, "source_available": lambda path: True,
+                           "source_root": str(recovered), "limit": 256}
+                cursor, finished = image_thumbnails.warm_missing_image_thumbnails(after_image_id=0, **options)
+                self.assertEqual((cursor, finished), (256, False))
+                cursor, finished = image_thumbnails.warm_missing_image_thumbnails(after_image_id=cursor, **options)
+                self.assertEqual((cursor, finished), (512, False))
+                self.assertEqual(image_thumbnails.warm_missing_image_thumbnails(after_image_id=cursor, **options),
+                                 (514, True))
+                self.assertEqual(cached.call_count, 514)
+
     def test_registered_preview_rejects_replacement_and_reuses_verified_bytes_offline(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

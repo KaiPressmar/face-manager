@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict, deque
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timezone
@@ -25,16 +25,18 @@ from .pipeline import (
     IMPORT_ISSUE_MESSAGES,
     RECOGNIZED_PHOTO_SUFFIXES,
     ImportCancelled,
+    ImportHashingInterrupted,
     ImportProcessor,
     ImportSourceUnavailable,
     UnsupportedFormatScan,
-    check_import_source,
+    check_waiting_import_source as check_import_source,
     configure_processing_slots,
 )
-from .task_control import BackgroundTaskControl
+from .task_control import ImportPaused, ImportTaskControl
 
 configure_error_logging()
 logger = logging.getLogger("face_manager.import_queue")
+_HASHING_INTERRUPTED_MESSAGE = "Die Fotovorbereitung wurde unterbrochen. Setze den Import fort, um die restlichen Bilder hinzuzufügen."
 MAX_IMPORT_ISSUES = 40
 WAITING_FOR_SOURCE = "waiting_for_source"
 IMPORT_TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
@@ -363,21 +365,23 @@ class ImportJob:
             and len(self.issues) == sum(self.issue_counts.values())
         )
 
-    def reset_progress(self) -> None:
+    def reset_progress(self, *, preserve_issues: bool = False) -> None:
         # A restarted scan sees committed photos as already known. Keep the
         # completed work from earlier passes separate from the new scan's totals.
         self.has_earlier_run |= self.started_at is not None
         self.earlier_runs_added_images += self.added_images or 0
         self.earlier_runs_processed_faces += self.processed_faces
         self.started_at = self.finished_at = self.stage_started_at = None
-        self.stage = self.current_file = self.last_error = None
+        self.stage = self.current_file = None
         self.total_images = self.hashed_images = self.processed_images = 0
         self.unavailable_images = self.unreadable_images = 0
         self.added_images = self.known_images = None
         self.total_faces = self.processed_faces = 0
         self.stage_current = self.stage_total = 0
-        self.issue_counts.clear()
-        self.issues.clear()
+        if not preserve_issues:
+            self.last_error = None
+            self.issue_counts.clear()
+            self.issues.clear()
         self.unsupported_format_scan = None
 
     def to_dict(
@@ -452,14 +456,16 @@ class ImportJobRepository:
         connection_factory: Callable returning a configured SQLite connection.
     """
 
-    def __init__(self, connection_factory: Callable = get_conn):
-        """Initialize the repository and ensure its table exists.
+    def __init__(self, connection_factory: Callable = get_conn, *, ensure_schema: bool = True):
+        """Initialize the repository and optionally create its table.
 
         Args:
             connection_factory: Callable returning a SQLite connection.
+            ensure_schema: Create the table for standalone use.
         """
         self._connection_factory = connection_factory
-        self._ensure_schema()
+        if ensure_schema:
+            self._ensure_schema()
 
     def load(self, *, pause_pending: bool = False) -> tuple[list[ImportJob], list[str]]:
         """Load visible jobs and recover interrupted work.
@@ -485,7 +491,7 @@ class ImportJobRepository:
                 job = self._row_to_job(row)
                 if job.status in {"running", "queued"}:
                     job.status = "paused" if pause_pending else "queued"
-                    job.reset_progress()
+                    job.reset_progress(preserve_issues=True)
                     self._save(connection, job, row["queue_order"])
                 elif pause_pending and job.status == WAITING_FOR_SOURCE:
                     job.status = "paused"
@@ -931,6 +937,8 @@ class ImportQueue:
         on_before_terminal: Optional[Callable[[], None]] = None,
         on_after_terminal: Optional[Callable[[], None]] = None,
         source_resume_lock: ContextManager[object] | None = None,
+        may_dispatch: Callable[[], bool] | None = None,
+        load_existing: bool = True,
     ):
         """Initialize queue state and optionally start its worker.
 
@@ -948,13 +956,16 @@ class ImportQueue:
             on_after_terminal: Releases that guard after terminal state and
                 notifications have been published.
             source_resume_lock: Serializes automatic requeues with library replacement.
+            may_dispatch: Whether maintenance permits dispatch and automatic requeue.
+            load_existing: Load persisted jobs immediately if the library is usable.
         """
         self._on_change = on_change
         self._on_before_terminal = on_before_terminal
         self._on_after_terminal = on_after_terminal
         self._source_resume_lock = source_resume_lock or nullcontext()
+        self._may_dispatch = may_dispatch or (lambda: True)
         self._processor = processor or ImportProcessor()
-        self._repository = repository or ImportJobRepository()
+        self._repository = repository or ImportJobRepository(ensure_schema=load_existing)
         self._history_limit = history_limit
         compute_mode = get_compute_mode()
         default_job_concurrency = (
@@ -974,7 +985,7 @@ class ImportQueue:
         self._active_job_ids: set[str] = set()
         self._source_retries: dict[str, tuple[float, float]] = {}
         self._source_probes: set[str] = set()
-        self._cancel_events: dict[str, BackgroundTaskControl] = {}
+        self._cancel_events: dict[str, ImportTaskControl] = {}
         self._last_progress_persisted: dict[str, float] = {}
         self._worker: Optional[threading.Thread] = None
         self._executor: Optional[ThreadPoolExecutor] = None
@@ -985,17 +996,18 @@ class ImportQueue:
         self._live_stage_timing: dict[str, LiveStageTiming] = {}
         self._stable_etas: dict[tuple[str, str], StableEta] = {}
         self._avg_images_per_completed_job: Optional[float] = None
-        self._stopping = False
-        self._load_jobs()
+        self._shutdown = threading.Event()
+        if load_existing:
+            self._load_jobs()
         if auto_start:
             self.start()
 
     def start(self) -> None:
         """Start the queue dispatcher if it is not running."""
         with self._condition:
-            if self._worker and self._worker.is_alive():
+            if self._futures or self._source_probes or (self._worker and self._worker.is_alive()):
                 return
-            self._stopping = False
+            self._shutdown.clear()
             self._executor = ThreadPoolExecutor(
                 max_workers=self._max_concurrent_jobs,
                 thread_name_prefix="face-import-job",
@@ -1012,7 +1024,7 @@ class ImportQueue:
         self._jobs = OrderedDict((job.id, job) for job in jobs)
         self._pending = deque(pending_ids)
         self._cancel_events = {
-            job.id: BackgroundTaskControl() for job in jobs if job.status not in self.TERMINAL_STATUSES
+            job.id: ImportTaskControl(self._shutdown) for job in jobs if job.status not in self.TERMINAL_STATUSES
         }
         deadline = time.monotonic() + self.SOURCE_PROBE_INITIAL_DELAY
         self._source_retries = {
@@ -1032,28 +1044,35 @@ class ImportQueue:
             self._stage_stats = {stage: StageTimingStats() for stage in self.STAGE_ORDER}
             self._avg_images_per_completed_job = None
 
-    def stop(self, timeout: float = 2.0) -> None:
-        """Request dispatcher shutdown without cancelling active jobs.
+    def request_stop(self) -> None:
+        """Stop dispatch and signal checkpoints without waiting for SQLite."""
+        self._shutdown.set()
+        if self._condition.acquire(blocking=False):
+            try:
+                self._condition.notify_all()
+            finally:
+                self._condition.release()
 
-        Args:
-            timeout: Maximum seconds to wait for worker termination.
-        """
-        with self._condition:
-            self._stopping = True
-            for job_id in self._active_job_ids:
-                self._cancel_events[job_id].set()
-            self._condition.notify_all()
-            worker = self._worker
+    def stop(self, timeout: float = 2.0) -> bool:
+        """Drain callbacks within one deadline. Unfinished work remains durable."""
+        deadline = time.monotonic() + max(0.0, timeout)
+        self.request_stop()
+        worker = self._worker
+        if worker is threading.current_thread():
+            return False
         if worker:
-            worker.join(timeout)
-        with self._condition:
-            executor = self._executor
-            self._executor = None
-            futures = tuple(self._futures.values())
-        if futures:
-            wait(futures, timeout=timeout)
-        if executor:
-            executor.shutdown(wait=True, cancel_futures=False)
+            worker.join(max(0.0, deadline - time.monotonic()))
+            if worker.is_alive():
+                return False
+        if not self._condition.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            return False
+        try:
+            return self._condition.wait_for(
+                lambda: not (self._futures or self._active_job_ids or self._source_probes),
+                timeout=max(0.0, deadline - time.monotonic()),
+            )
+        finally:
+            self._condition.release()
 
     def _notify_change(self) -> None:
         """Notify the change subscriber, isolating it from worker failures."""
@@ -1083,7 +1102,7 @@ class ImportQueue:
             self._repository.insert(job)
             self._jobs[job.id] = job
             self._pending.append(job.id)
-            self._cancel_events[job.id] = BackgroundTaskControl()
+            self._cancel_events[job.id] = ImportTaskControl(self._shutdown)
             position = len(self._pending)
             self._condition.notify()
         self._notify_change()
@@ -1137,7 +1156,7 @@ class ImportQueue:
             for job in moved:
                 self._jobs[job.id] = job
                 self._source_retries.pop(job.id, None)
-                self._cancel_events[job.id] = BackgroundTaskControl()
+                self._cancel_events[job.id] = ImportTaskControl(self._shutdown)
                 if job.status == "queued" and job.id not in self._pending:
                     self._queue_dormant_job(job.id)
             self._condition.notify_all()
@@ -1153,6 +1172,18 @@ class ImportQueue:
                 or self._pending
                 or (include_paused and any(job.status == "paused" for job in self._jobs.values()))
             )
+
+    def retry_waiting_sources(self, root: str | None = None) -> None:
+        """Probe existing waiting jobs now. Leave paused jobs and new work alone."""
+        with self._condition:
+            now = time.monotonic()
+            normalized = os.path.normcase(os.path.normpath(root)) if root is not None else None
+            for job_id, (_, delay) in self._source_retries.items():
+                folder = os.path.normcase(os.path.normpath(self._jobs[job_id].folder_path))
+                if (normalized is None or folder == normalized
+                        or folder.startswith(normalized.rstrip(os.sep) + os.sep)):
+                    self._source_retries[job_id] = (now, delay)
+            self._condition.notify_all()
 
     def snapshot(self) -> dict:
         """Return current, queued, and retained terminal jobs.
@@ -1524,12 +1555,6 @@ class ImportQueue:
             return target
         return state.update(target, observed_at)
 
-    def _rebase_stable_etas(self, job_id: str, observed_at: float) -> None:
-        """Prevent a pause from consuming the displayed remaining time."""
-        for (eta_job_id, _key), state in self._stable_etas.items():
-            if eta_job_id == job_id:
-                state.rebase(observed_at)
-
     def _drop_stable_etas(self, job_id: str) -> None:
         """Discard smoothing state once an import is no longer live."""
         for state_key in [key for key in self._stable_etas if key[0] == job_id]:
@@ -1635,21 +1660,23 @@ class ImportQueue:
                 return None
 
             if job_id in self._active_job_ids:
-                job.status = "cancelling"
-                self._repository.update(job)
+                cancelling = replace(job, status="cancelling")
+                self._repository.update(cancelling)
+                self._jobs[job_id] = cancelling
                 self._cancel_events[job_id].set()
-                self._notify_change()
-                return {"id": job_id, "status": "cancelling"}
-
-            if job_id in self._pending:
-                self._pending.remove(job_id)
-            self._repository.delete(job_id)
-            del self._jobs[job_id]
-            self._cancel_events.pop(job_id, None)
-            self._source_retries.pop(job_id, None)
-            self._drop_stable_etas(job_id)
-            self._notify_change()
-            return {"id": job_id, "status": "removed"}
+                status = "cancelling"
+            else:
+                self._repository.delete(job_id)
+                if job_id in self._pending:
+                    self._pending.remove(job_id)
+                del self._jobs[job_id]
+                self._cancel_events.pop(job_id, None)
+                self._source_retries.pop(job_id, None)
+                self._drop_stable_etas(job_id)
+                status = "removed"
+            self._condition.notify_all()
+        self._notify_change()
+        return {"id": job_id, "status": status}
 
     def pause(self, job_id: str) -> Optional[dict]:
         """Pause a queued or running import at its next safe checkpoint."""
@@ -1677,28 +1704,21 @@ class ImportQueue:
             job = self._jobs.get(job_id)
             if job is None or job.status not in {"paused", WAITING_FOR_SOURCE}:
                 return None
-            next_status = "running" if job_id in self._active_job_ids else "queued"
-            last_error = None if job.status == WAITING_FOR_SOURCE else job.last_error
-            self._repository.update(replace(job, status=next_status, last_error=last_error))
-            job.status, job.last_error = next_status, last_error
+            last_error = (
+                None if job.status == WAITING_FOR_SOURCE or job.last_error == _HASHING_INTERRUPTED_MESSAGE
+                else job.last_error
+            )
+            self._repository.update(replace(job, status="queued", last_error=last_error))
+            job.status, job.last_error = "queued", last_error
             self._source_retries.pop(job_id, None)
-            control = self._cancel_events.setdefault(job_id, BackgroundTaskControl())
-            if next_status == "running":
-                control.resume()
-                resumed_at = time.monotonic()
-                tracker = self._live_stage_timing.get(job_id)
-                if tracker is not None and tracker.stage == job.stage:
-                    tracker.rebase(
-                        self._stage_progress(job),
-                        resumed_at,
-                        self._stage_outcomes(job),
-                    )
-                self._rebase_stable_etas(job_id, resumed_at)
-            else:
+            # A worker may already be unwinding at its pause checkpoint.
+            # Its completion callback queues the same job after releasing it.
+            if job_id not in self._active_job_ids:
+                self._cancel_events.setdefault(job_id, ImportTaskControl(self._shutdown))
                 self._queue_dormant_job(job_id)
             self._condition.notify_all()
         self._notify_change()
-        return {"id": job_id, "status": next_status}
+        return {"id": job_id, "status": "queued"}
 
     def cancel(self, job_id: str) -> Optional[dict]:
         """Cancel an import while retaining a terminal history entry."""
@@ -1706,13 +1726,14 @@ class ImportQueue:
             job = self._jobs.get(job_id)
             if job is None or job.status in self.TERMINAL_STATUSES:
                 return None
+            last_error = None if job.last_error == _HASHING_INTERRUPTED_MESSAGE else job.last_error
             if job_id in self._active_job_ids:
-                job.status = "cancelling"
-                self._repository.update(job)
+                self._repository.update(replace(job, status="cancelling", last_error=last_error))
+                job.status, job.last_error = "cancelling", last_error
                 self._cancel_events[job_id].set()
                 result = {"id": job_id, "status": "cancelling"}
             else:
-                cancelled = replace(job, status="cancelled", finished_at=_utc_now(), current_file=None)
+                cancelled = replace(job, status="cancelled", finished_at=_utc_now(), current_file=None, last_error=last_error)
                 self._repository.update(cancelled)
                 self._jobs[job_id] = cancelled
                 if job_id in self._pending:
@@ -1750,21 +1771,35 @@ class ImportQueue:
 
     def _worker_loop(self) -> None:
         """Dispatch queued jobs while respecting concurrency limits."""
+        try:
+            self._dispatch_jobs()
+        finally:
+            with self._condition:
+                executor = self._executor
+                self._executor = None
+            if executor is not None:
+                executor.shutdown(wait=False, cancel_futures=False)
+
+    def _dispatch_jobs(self) -> None:
         while True:
             with self._condition:
-                while not self._stopping:
+                while not self._shutdown.is_set():
+                    if not self._may_dispatch():
+                        self._condition.wait(0.25)
+                        continue
                     probe_delay = self._launch_due_source_probes()
-                    if self._pending and len(self._active_job_ids) < self._max_concurrent_jobs:
+                    if (self._pending and self._pending[0] not in self._futures
+                            and len(self._active_job_ids) < self._max_concurrent_jobs):
                         break
-                    self._condition.wait(probe_delay)
-                if self._stopping:
+                    self._condition.wait(.25 if probe_delay is None else min(.25, probe_delay))
+                if self._shutdown.is_set():
                     return
 
                 job_id = self._pending[0]
                 # Prepare the transition separately so a database lock cannot
                 # lose the queued import or clear its previous run details.
-                job = replace(self._jobs[job_id], issue_counts={}, issues=[])
-                job.reset_progress()
+                job = replace(self._jobs[job_id])
+                job.reset_progress(preserve_issues=True)
                 job.status = "running"
                 job.started_at = _utc_now()
                 job.stage = "scanning"
@@ -1823,13 +1858,13 @@ class ImportQueue:
             self._source_probes.add(job_id)
             threading.Thread(
                 target=self._probe_source,
-                args=(job_id, self._jobs[job_id].folder_path, self._cancel_events[job_id]),
+                args=(job_id, self._jobs[job_id].folder_path, self._cancel_events[job_id], deadline),
                 name="face-import-source-probe",
                 daemon=True,
             ).start()
         return None
 
-    def _probe_source(self, job_id: str, folder_path: str, control: BackgroundTaskControl) -> None:
+    def _probe_source(self, job_id: str, folder_path: str, control: ImportTaskControl, deadline: float) -> None:
         available = False
         try:
             check_import_source(folder_path)
@@ -1844,7 +1879,7 @@ class ImportQueue:
             self._condition.notify_all()
             job = self._jobs.get(job_id)
             if (
-                self._stopping or job is None or job.status != WAITING_FOR_SOURCE
+                self._shutdown.is_set() or not self._may_dispatch() or job is None or job.status != WAITING_FOR_SOURCE
                 or self._cancel_events.get(job_id) is not control
             ):
                 return
@@ -1859,16 +1894,19 @@ class ImportQueue:
                     self._source_retries.pop(job_id, None)
                     self._queue_dormant_job(job_id)
             if job_id in self._source_retries:
-                _, delay = self._source_retries[job_id]
-                delay = min(self.SOURCE_PROBE_MAX_DELAY, delay * 2)
-                self._source_retries[job_id] = (time.monotonic() + delay, delay)
+                due, delay = self._source_retries[job_id]
+                if due == deadline:
+                    delay = min(self.SOURCE_PROBE_MAX_DELAY, delay * 2)
+                    self._source_retries[job_id] = (time.monotonic() + delay, delay)
                 return
         self._notify_change()
 
-    def _run_job(self, job_id: str, cancel_event: threading.Event) -> tuple[str, Optional[str]]:
+    def _run_job(self, job_id: str, cancel_event: ImportTaskControl) -> tuple[str, Optional[str]]:
         """Execute one job and return its outcome with an optional error."""
         job = self._jobs[job_id]
         try:
+            if cancel_event.wait_if_paused():
+                return "cancelled", None
             args = (job.folder_path, self._progress_callback(job_id), cancel_event)
             options = {}
             if job.retry_paths:
@@ -1879,6 +1917,22 @@ class ImportQueue:
             self._processor.process(*args, **options)
         except ImportCancelled:
             return "cancelled", None
+        except ImportPaused:
+            return "paused", None
+        except ImportHashingInterrupted as exc:
+            with self._condition:
+                status, stage = job.status, job.stage
+            shutdown = self._shutdown.is_set()
+            logger.warning(
+                "Hash executor interrupted import %s (status=%s, stage=%s, shutdown=%s): %s",
+                job_id, status, stage, shutdown, exc,
+            )
+            try:
+                if cancel_event.wait_if_paused():
+                    return "cancelled", None
+            except ImportPaused:
+                return "paused", None
+            return "paused", None if status == "queued" else _HASHING_INTERRUPTED_MESSAGE
         except ImportSourceUnavailable as exc:
             return WAITING_FOR_SOURCE, str(exc)
         except Exception as exc:  # pragma: no cover - safety net
@@ -1888,6 +1942,14 @@ class ImportQueue:
 
     def _on_job_done(self, job_id: str, future: Future) -> None:
         """Persist the job state after its worker exits."""
+        try:
+            self._finish_job(job_id, future)
+        finally:
+            with self._condition:
+                self._futures.pop(job_id, None)
+                self._condition.notify_all()
+
+    def _finish_job(self, job_id: str, future: Future) -> None:
         try:
             final_status, error_message = future.result()
         except Exception as exc:  # pragma: no cover - callback safety
@@ -1903,9 +1965,9 @@ class ImportQueue:
 
                 if job.status == "cancelling":
                     final_status, error_message = "cancelled", None
-                elif final_status == WAITING_FOR_SOURCE and job.status == "paused":
-                    final_status = "paused"
-                interrupted = final_status == "cancelled" and self._stopping and job.status != "cancelling"
+                elif final_status in {"paused", WAITING_FOR_SOURCE} and job.status in {"paused", "queued"}:
+                    final_status = job.status
+                interrupted = final_status == "cancelled" and self._shutdown.is_set() and job.status != "cancelling"
                 if interrupted:
                     final_status = "paused" if job.status == "paused" else "queued"
                 if final_status != WAITING_FOR_SOURCE:
@@ -1915,7 +1977,7 @@ class ImportQueue:
                 job.status = final_status
                 job.finished_at = _utc_now() if final_status in self.TERMINAL_STATUSES else None
                 if final_status == "queued":
-                    job.reset_progress()
+                    job.reset_progress(preserve_issues=True)
                 if final_status == "completed":
                     job.stage = "completed"
                     if job.total_images > 0:
@@ -1939,9 +2001,8 @@ class ImportQueue:
                     self._last_progress_persisted.pop(job_id, None)
                     self._live_stage_timing.pop(job_id, None)
                     self._drop_stable_etas(job_id)
-                    self._futures.pop(job_id, None)
                     if job.status not in self.TERMINAL_STATUSES:
-                        self._cancel_events[job_id] = BackgroundTaskControl()
+                        self._cancel_events[job_id] = ImportTaskControl(self._shutdown)
                     if job.status == "queued":
                         self._queue_dormant_job(job_id)
                     if job.status == WAITING_FOR_SOURCE:
@@ -2039,7 +2100,7 @@ class ImportQueue:
                     return
                 update_values = dict(changes)
                 issue = update_values.pop("issue", None)
-                if issue:
+                if issue and issue not in job.issues:
                     kind = issue["kind"]
                     job.issue_counts[kind] = job.issue_counts.get(kind, 0) + 1
                     if len(job.issues) < MAX_IMPORT_ISSUES:

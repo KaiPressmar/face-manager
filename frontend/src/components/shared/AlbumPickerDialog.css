@@ -5,7 +5,7 @@
   display: grid;
   place-items: center;
   padding: 12px;
-  background: rgb(7 15 24 / .72);
+  background: var(--theme-scrim);
 }
 
 .photo-album-overlay[inert] {
@@ -17,11 +17,11 @@
   max-height: min(740px, calc(100dvh - 24px));
   overflow: auto;
   padding: clamp(12px, 3vw, 24px);
-  border: 1px solid var(--border-strong);
-  border-radius: 16px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-xl);
   color: var(--text);
   background: var(--surface-1);
-  box-shadow: 0 14px 48px rgb(0 0 0 / .25);
+  box-shadow: var(--shadow-dialog);
 }
 
 .photo-album-dialog header,
@@ -36,7 +36,8 @@
 
 .photo-album-dialog h2 {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: 1.375rem;
+  letter-spacing: -.025em;
 }
 
 .photo-album-form,
@@ -51,12 +52,20 @@
 .photo-album-dialog select {
   min-height: 40px;
   padding: 6px 9px;
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  background: var(--surface-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--theme-group);
   color: var(--text);
   font: inherit;
 }
+
+.photo-album-dialog :is(input, select) {
+  border-color: var(--theme-control-border);
+  background: var(--theme-canvas);
+}
+
+.photo-album-dialog button:not(.neon-button):hover:not(:disabled) { background: var(--wash-3); }
+.photo-album-dialog header > button:not(.neon-button) { background: transparent; }
 
 .photo-album-dialog button:disabled {
   opacity: .65;
@@ -74,16 +83,13 @@
 
 .photo-album-library ul {
   display: grid;
-  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .photo-album-library li {
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border-block-start: 1px solid var(--theme-border);
 }
 
 .photo-album-library__item {
@@ -91,14 +97,14 @@
   gap: 8px;
   flex-wrap: wrap;
   align-items: center;
-  padding: 8px;
+  padding: 10px 0;
 }
 
 .photo-album-library__item img {
   width: 52px;
   height: 44px;
   object-fit: cover;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
 }
 
 .photo-album-library__metadata {

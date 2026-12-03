@@ -158,6 +158,9 @@ const App: React.FC = () => {
   );
   const [unseenReleases, setUnseenReleases] = useState<ReleaseNotes[]>([]);
   const [showReleaseNotes, setShowReleaseNotes] = useState(false);
+  const [releaseNotesSaveError, setReleaseNotesSaveError] = useState<string>();
+  const [releaseNotesSaving, setReleaseNotesSaving] = useState(false);
+  const releaseNotesSaveInFlight = useRef(false);
   const [changelog, setChangelog] = useState<Changelog>({ status: "idle" });
   const changelogInFlight = useRef(false);
   const changelogFromRelease = useRef(false);
@@ -168,6 +171,7 @@ const App: React.FC = () => {
   const [initialNotesChecked, setInitialNotesChecked] = useState(false);
   const { values: { help_introduction_seen: introSeen, help_introduction_v2: introProgress }, loading: preferencesLoading,
     failure: preferenceFailure, setPreference, retry: retryPreferences } = useUiPreferences();
+  const libraryNeedsRecovery = preferenceFailure === "library-recovery";
   const [helpView, setHelpView] = useState<"menu" | "introduction" | null>(null);
   const [emptyPhotoLibrary, setEmptyPhotoLibrary] = useState(false);
   const [helpMapAction, setHelpMapAction] = useState<HelpMapAction>();
@@ -318,13 +322,20 @@ const App: React.FC = () => {
   }, []);
 
   const closeReleaseNotes = useCallback((restoreFocus = true) => {
-    if (unseenReleases.length > 0) {
-      void acknowledgeCurrentReleaseNotes().catch(() => {
-        // If persistence fails, the notes reappear next time instead of being lost.
-      });
+    if (unseenReleases.length > 0 && !releaseNotesSaveInFlight.current) {
+      releaseNotesSaveInFlight.current = true;
+      setReleaseNotesSaveError(undefined);
+      setReleaseNotesSaving(true);
+      void acknowledgeCurrentReleaseNotes()
+        .then(() => setUnseenReleases([]))
+        .catch((error: unknown) => setReleaseNotesSaveError(error instanceof Error
+          ? error.message : "Die Versionshinweise konnten nicht bestätigt werden."))
+        .finally(() => {
+          releaseNotesSaveInFlight.current = false;
+          setReleaseNotesSaving(false);
+        });
     }
     setShowReleaseNotes(false);
-    setUnseenReleases([]);
     if (restoreFocus) {
       window.requestAnimationFrame(() => document.getElementById("app-workspace")?.focus({ preventScroll: true }));
     }
@@ -353,8 +364,8 @@ const App: React.FC = () => {
   const handleOpenImages = useCallback((selection: GeoPhotoSelection) => {
     navigate(photoEntry(selection));
   }, [navigate]);
-  const openVisualMatches = useCallback((imageIds: number[]) => {
-    handleOpenImages({ image_ids: imageIds, visual_search: true });
+  const openVisualMatches = useCallback((imageIds: number[], kind?: "semantic") => {
+    handleOpenImages({ image_ids: imageIds, visual_search: kind ?? true });
   }, [handleOpenImages]);
 
   const handleChangeGeoSelection = useCallback((selection?: GeoPhotoSelection) => {
@@ -578,14 +589,22 @@ const App: React.FC = () => {
               <button type="button" onClick={closeHelp}>Tour beenden</button>
             </div>
           </aside>}
-          {navigation.ready && unseenReleases.length > 0 && !showReleaseNotes && !helpView && !importDialogOpen && !showChangelog && !showUpdate && (
+          {navigation.ready && unseenReleases.length > 0 && !releaseNotesSaving && !showReleaseNotes && !helpView && !importDialogOpen && !showChangelog && !showUpdate && (
             <aside className="release-notice" aria-label="Neue Version">
-              <span role="status">Face Manager wurde aktualisiert.</span>
+              {releaseNotesSaveError ? <span role="alert">{releaseNotesSaveError}</span>
+                : <span role="status">Face Manager wurde aktualisiert.</span>}
               <button type="button" className="secondary-button" onClick={() => setShowReleaseNotes(true)}>Was ist neu?</button>
-              <button type="button" className="release-notice__dismiss" aria-label="Versionshinweis schließen" onClick={() => closeReleaseNotes()}>×</button>
+              {releaseNotesSaveError
+                ? <button type="button" className="secondary-button" onClick={() => closeReleaseNotes()}>Erneut versuchen</button>
+                : <button type="button" className="release-notice__dismiss" aria-label="Versionshinweis schließen" onClick={() => closeReleaseNotes()}>×</button>}
             </aside>
           )}
-          {preferenceFailure && <div className="workspace-history__notice" role="alert">
+          {libraryNeedsRecovery && page !== "settings" && <div className="workspace-history__notice" role="alert">
+            Die Bibliothek muss nach einer unterbrochenen Wiederherstellung repariert werden.{" "}
+            <button type="button" className="secondary-button"
+              onClick={() => handleNavigateSettingsSection("daten")}>Wiederherstellung öffnen</button>
+          </div>}
+          {preferenceFailure && !libraryNeedsRecovery && <div className="workspace-history__notice" role="alert">
             {preferenceFailure === "load" ? "Die Ansichts- und Hilfeeinstellungen konnten nicht geladen werden."
               : "Die Ansichts- und Hilfeeinstellungen konnten nicht gespeichert werden."}{" "}
             <button type="button" className="secondary-button" onClick={retryPreferences}>Erneut versuchen</button>
@@ -596,8 +615,9 @@ const App: React.FC = () => {
           </div>}
         </>}
       >
-        {!navigation.ready && <p className="workspace-history__notice" role="status">Bibliothek wird geprüft …</p>}
-        {navigation.ready && PAGE_ORDER.filter((target) => visitedRef.current.has(target)).map(
+        {!navigation.ready && !libraryNeedsRecovery && <p className="workspace-history__notice" role="status">Bibliothek wird geprüft …</p>}
+        {PAGE_ORDER.filter((target) => visitedRef.current.has(target)
+          && (navigation.ready || (libraryNeedsRecovery && target === "settings"))).map(
           (target) => {
             const active = target === page;
             return (

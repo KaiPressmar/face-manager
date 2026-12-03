@@ -1,11 +1,14 @@
+import sys
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 from backend import app
 from backend.db import schema
@@ -58,6 +61,48 @@ class ImportApiTest(unittest.TestCase):
             )
 
         self.assertEqual(raised.exception.status_code, 400)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux directory identity")
+    def test_selected_folder_with_trailing_space_is_persisted_and_scanned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            chosen, nearby = root / "Urlaub ", root / "Urlaub"
+            for folder, filename in ((chosen, "gewaehlt.heic"), (nearby, "nachbar.webp")):
+                folder.mkdir()
+                (folder / filename).touch()
+            with patch.object(schema, "DB_PATH", str(root / "library.sqlite")):
+                schema.init_db(scan_sources=False)
+                queue = ImportQueue(repository=ImportJobRepository(schema.get_conn), auto_start=False)
+                with patch.object(app, "import_queue", queue), closing(TestClient(app.app)) as client:
+                    with patch.object(app, "pick_folder", return_value=str(chosen)):
+                        picked = client.post("/api/system/select-folder")
+                    self.assertEqual(picked.json(), {"folder_path": str(chosen)})
+                    missing = root / "Fehlt "
+                    rejected = client.post("/api/imports", json={"folder_path": str(missing)})
+                    self.assertEqual(rejected.status_code, 400)
+                    self.assertTrue(rejected.json()["detail"].endswith(str(missing)))
+                    for folder in (chosen, nearby):
+                        response = client.post("/api/imports", json={"folder_path": str(folder)})
+                        self.assertEqual(response.status_code, 202, response.text)
+                        self.assertEqual(response.json()["folder_path"], str(folder))
+                    queue.start()
+                    try:
+                        deadline = monotonic() + 10
+                        jobs = queue.snapshot()["jobs"]
+                        while any(job["status"] != "completed" for job in jobs) and monotonic() < deadline:
+                            sleep(0.02)
+                            jobs = queue.snapshot()["jobs"]
+                        by_path = {job["folder_path"]: job for job in jobs}
+                        for folder, format_name in ((chosen, "heic"), (nearby, "webp")):
+                            job = by_path[str(folder)]
+                            self.assertEqual(job["status"], "completed", job)
+                            self.assertEqual(job["unsupported_format_scan"]["counts"], {format_name: 1})
+                    finally:
+                        queue.stop()
+                    with closing(schema.get_conn()) as conn:
+                        for table in ("import_source", "import_job"):
+                            recorded_paths = {row[0] for row in conn.execute(f"SELECT folder_path FROM {table}")}
+                            self.assertEqual(recorded_paths, {str(chosen), str(nearby)})
 
     def test_locked_import_registration_and_queue_retry_create_one_job(self):
         def nonblocking_connection():

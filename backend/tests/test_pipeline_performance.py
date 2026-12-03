@@ -4,7 +4,8 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -17,18 +18,23 @@ from backend.services import storage
 from backend.services.face_image_quality import LIMITED_COMPARISON_QUALITY
 from backend.services.face_thumbnails import get_cached_face_thumbnail
 from backend.services.image_thumbnails import get_cached_image_thumbnail
+from backend.services.import_queue import ImportQueue
 from backend.services.person_suggestion_worker import PersonSuggestionWorker
+from backend.services.source_availability import probe_photo_source
 from backend.services.pipeline import (
     ImagePreparer,
     ImportCancelled,
     ImportFailed,
+    ImportHashingInterrupted,
     ImportProcessor,
     ImportResources,
     ImportSourceUnavailable,
     _file_identity,
+    _IMPORT_INDEX_LOCK,
     _filesystem_path,
     _matches_imported_identity,
     _stored_filesystem_path,
+    check_import_source,
     get_import_worker_count,
 )
 
@@ -121,8 +127,10 @@ class ImportDiscoveryTest(unittest.TestCase):
                 if changes.get("current_file") == str(root) and "stage" not in changes:
                     cancel_event.set()
 
-            with self.assertRaises(ImportCancelled):
-                ImportProcessor().process(str(root), progress, cancel_event)
+            with patch.object(schema, "DB_PATH", str(root / "library.sqlite")):
+                schema.init_db(scan_sources=False)
+                with self.assertRaises(ImportCancelled):
+                    ImportProcessor().process(str(root), progress, cancel_event)
 
             self.assertEqual(result["unsupported_format_scan"], {
                 "counts": {"webp": 1}, "scope": "folder", "complete": False,
@@ -259,7 +267,451 @@ class HashedImageIteratorTest(unittest.TestCase):
         )
 
 
+    def test_hash_submission_only_recovers_executor_shutdown_errors(self):
+        executor = Mock()
+        path = Path("photo.png")
+        preparer = ImagePreparer(1)
+        unrelated = RuntimeError("an unrelated submission failure")
+        executor.submit.side_effect = unrelated
+        with self.assertRaises(RuntimeError) as caught:
+            preparer._submit_hash(executor, path)
+        self.assertIs(caught.exception, unrelated)
+        interpreter_shutdown = RuntimeError("cannot schedule new futures after interpreter shutdown")
+        executor.submit.side_effect = interpreter_shutdown
+        with self.assertRaises(ImportHashingInterrupted) as interrupted:
+            preparer._submit_hash(executor, path)
+        self.assertIs(interrupted.exception.__cause__, interpreter_shutdown)
+
+
 class ParallelImportIntegrationTest(unittest.TestCase):
+    def test_clusterer_invalidation_does_not_wait_for_the_index_loader(self):
+        resources = ImportResources()
+        loading = threading.Event()
+        release = threading.Event()
+
+        def delayed_connection():
+            loading.set()
+            if not release.wait(5):
+                raise TimeoutError("Index load was not released")
+            return schema.get_conn()
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(schema, "DB_PATH", str(Path(directory) / "library.sqlite")):
+                schema.init_db(scan_sources=False)
+                with (patch("backend.services.pipeline.get_conn", side_effect=delayed_connection),
+                      ThreadPoolExecutor(max_workers=2) as executor):
+                    load = executor.submit(resources.get_clusterer)
+                    try:
+                        self.assertTrue(loading.wait(3))
+                        executor.submit(resources.reset_clusterer).result(timeout=2)
+                    finally:
+                        release.set()
+                    previous = load.result(timeout=3)
+                    self.assertIsNot(resources.get_clusterer(), previous)
+
+    def test_executor_shutdown_between_hashes_preserves_work_across_restart(self):
+        for interruption in ("unexpected", "shutdown", "pause", "cancel"):
+            with self.subTest(interruption=interruption):
+                self.check_executor_shutdown_recovery(interruption)
+
+    def check_executor_shutdown_recovery(self, interruption):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            photos = root / "photos"
+            photos.mkdir()
+            for filename, color in (("first.png", "red"), ("second.png", "green")):
+                Image.new("RGB", (32, 32), color).save(photos / filename)
+            resources = ImportResources()
+            model = Mock()
+            model.detect_and_embed.return_value = [{
+                "bbox": (4, 4, 20, 20), "embedding": np.eye(1, 512, dtype=np.float32)[0],
+            }]
+            failed_submit = threading.Event()
+
+            class InterruptExecutor(ThreadPoolExecutor):
+                submitted = 0
+
+                def submit(self, fn, /, *args, **kwargs):
+                    self.submitted += 1
+                    if self.submitted == 2:
+                        if interruption == "shutdown":
+                            queue.request_stop()
+                        elif interruption == "pause":
+                            queue.pause(queue.snapshot()["active_job_id"])
+                        self.shutdown()
+                        failed_submit.set()
+                    return super().submit(fn, *args, **kwargs)
+
+            def wait_for_status(job_id, status):
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    snapshot = queue.snapshot()
+                    job = next(item for item in snapshot["jobs"] if item["id"] == job_id)
+                    if job["status"] == status and job_id not in snapshot["active_job_ids"]:
+                        return job
+                    time.sleep(.02)
+                self.fail(f"Expected {status} for {job_id}, found {snapshot}")
+
+            with (
+                patch.object(schema, "DB_PATH", str(root / "library.sqlite")),
+                patch.object(resources, "get_model", return_value=model),
+                patch("backend.services.pipeline.get_import_worker_count", return_value=1),
+            ):
+                schema.init_db(scan_sources=False)
+                processor = ImportProcessor(resources)
+                queue = ImportQueue(processor, auto_start=False, max_concurrent_jobs=1, processing_slots=1)
+                job_id = queue.enqueue(str(photos))["id"]
+                expected = "queued" if interruption == "shutdown" else "paused"
+                try:
+                    with (
+                        patch("backend.services.pipeline.ThreadPoolExecutor", InterruptExecutor),
+                        self.assertLogs("face_manager.import_queue", level="WARNING") as logs,
+                    ):
+                        queue.start()
+                        self.assertTrue(failed_submit.wait(5))
+                        state = wait_for_status(job_id, expected)
+                        self.assertTrue(any("cannot schedule new futures after shutdown" in entry and
+                                            f"shutdown={interruption == 'shutdown'}" in entry for entry in logs.output))
+                    self.assertIsNone(state["finished_at"])
+                    if interruption in {"unexpected", "cancel"}:
+                        self.assertIn("Setze den Import fort", state["last_error"])
+                    else:
+                        self.assertIsNone(state["last_error"])
+                    self.assertTrue(queue.stop())
+
+                    with closing(schema.get_conn()) as conn:
+                        self.assertEqual(conn.execute("SELECT status FROM import_job WHERE id = ?", (job_id,)).fetchone()[0],
+                                         expected)
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 1)
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM face").fetchone()[0], 1)
+
+                    queue = ImportQueue(processor, auto_start=False, max_concurrent_jobs=1, processing_slots=1)
+                    self.assertEqual(wait_for_status(job_id, expected)["status"], expected)
+                    if interruption == "cancel":
+                        self.assertEqual(queue.cancel(job_id)["status"], "cancelled")
+                        self.assertIsNone(wait_for_status(job_id, "cancelled")["last_error"])
+                        return
+                    if expected == "paused":
+                        self.assertEqual(queue.resume(job_id)["status"], "queued")
+                    queue.start()
+                    completed = wait_for_status(job_id, "completed")
+                    self.assertIsNone(completed["last_error"])
+                    self.assertEqual(completed["earlier_runs_added_images"], 1)
+                    self.assertEqual(completed["added_images"], 1)
+                    self.assertEqual(model.detect_and_embed.call_count, 2)
+                    with closing(schema.get_conn()) as conn:
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 2)
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM face").fetchone()[0], 2)
+                        self.assertEqual(conn.execute(
+                            "SELECT COUNT(*) FROM import_photo WHERE job_id = ?", (job_id,),
+                        ).fetchone()[0], 2)
+                finally:
+                    self.assertTrue(queue.stop())
+
+    def test_import_write_admission_parks_without_writer_and_resumes_once(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            originals, copies = root / "originals", root / "copies"
+            originals.mkdir()
+            copies.mkdir()
+            original = originals / "photo.png"
+            alias = copies / "copy.png"
+            Image.new("RGB", (32, 32), "red").save(original)
+            alias.write_bytes(original.read_bytes())
+            denied = threading.Event()
+            allow_write = threading.Event()
+            loading_index = threading.Event()
+            release_index = threading.Event()
+
+            @contextmanager
+            def write_slot():
+                granted = allow_write.is_set()
+                if not granted:
+                    denied.set()
+                yield granted
+
+            def wait_for_status(job_id, status):
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    snapshot = queue.snapshot()
+                    job = next(item for item in snapshot["jobs"] if item["id"] == job_id)
+                    if job["status"] == status and job_id not in snapshot["active_job_ids"]:
+                        return
+                    time.sleep(.02)
+                self.fail(f"Expected {status} for {job_id}, found {snapshot}")
+
+            def foreground_can_write(message):
+                with closing(schema.get_conn()) as conn, conn:
+                    conn.execute("PRAGMA busy_timeout = 100")
+                    conn.execute("BEGIN IMMEDIATE")
+                    conn.execute("INSERT INTO person(name) VALUES (?)", (message,))
+
+            def assert_parked_without_locks(message):
+                self.assertTrue(denied.wait(5))
+                self.assertTrue(_IMPORT_INDEX_LOCK.acquire(timeout=1))
+                _IMPORT_INDEX_LOCK.release()
+                foreground_can_write(message)
+
+            resources = ImportResources()
+            real_get_clusterer = resources.get_clusterer
+
+            def slow_get_clusterer():
+                loading_index.set()
+                if not release_index.wait(5):
+                    raise AssertionError("Cold index load was not released")
+                return real_get_clusterer()
+
+            model = Mock()
+            model.detect_and_embed.return_value = [{
+                "bbox": (4, 4, 20, 20), "embedding": np.eye(1, 512, dtype=np.float32)[0],
+            }]
+            with (
+                patch.object(schema, "DB_PATH", str(root / "library.sqlite")),
+                patch.object(resources, "get_model", return_value=model),
+                patch.object(resources, "get_clusterer", side_effect=slow_get_clusterer),
+                patch("backend.services.pipeline.get_import_worker_count", return_value=1),
+            ):
+                schema.init_db(scan_sources=False)
+                processor = ImportProcessor(resources, write_slot=write_slot)
+                queue = ImportQueue(processor, max_concurrent_jobs=1, processing_slots=1)
+                try:
+                    first_id = queue.enqueue(str(originals))["id"]
+                    self.assertTrue(loading_index.wait(5))
+                    self.assertFalse(denied.is_set(), "Writer permit was requested during cold index preparation")
+                    foreground_can_write("foreground during index preparation")
+                    release_index.set()
+                    assert_parked_without_locks("foreground before analysis write")
+                    queue.pause(first_id)
+                    wait_for_status(first_id, "paused")
+                    with closing(schema.get_conn()) as conn:
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 0)
+                    allow_write.set()
+                    queue.resume(first_id)
+                    wait_for_status(first_id, "completed")
+
+                    denied.clear()
+                    allow_write.clear()
+                    alias_id = queue.enqueue(str(copies))["id"]
+                    assert_parked_without_locks("foreground before duplicate attach")
+                    queue.cancel(alias_id)
+                    wait_for_status(alias_id, "cancelled")
+                    with closing(schema.get_conn()) as conn:
+                        self.assertEqual(conn.execute("SELECT path FROM image_location").fetchone()[0], str(original))
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM image_location").fetchone()[0], 1)
+
+                    denied.clear()
+                    retry_id = queue.enqueue(str(copies))["id"]
+                    self.assertTrue(denied.wait(5))
+                    allow_write.set()
+                    wait_for_status(retry_id, "completed")
+                    with closing(schema.get_conn()) as conn:
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 1)
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM face").fetchone()[0], 1)
+                        self.assertEqual(
+                            {row[0] for row in conn.execute("SELECT path FROM image_location")},
+                            {str(original), str(alias)},
+                        )
+                    self.assertEqual(model.detect_and_embed.call_count, 2)
+                finally:
+                    release_index.set()
+                    self.assertTrue(queue.stop())
+
+    def test_waiting_mount_does_not_block_other_imports_and_only_resumes_verified_root(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            volume, other = root / "volume", root / "other"
+            for directory in (volume, other):
+                directory.mkdir()
+            Image.new("RGB", (20, 20), "red").save(volume / "photo.png")
+            Image.new("RGB", (20, 20), "blue").save(other / "photo.png")
+            original = volume / "photo.png"
+            mounts = {str(volume)}
+            model = Mock()
+            model.detect_and_embed.return_value = []
+            resources = ImportResources()
+
+            def wait_for_status(job_id, status):
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    job = next(item for item in queue.snapshot()["jobs"] if item["id"] == job_id)
+                    if job["status"] == status:
+                        return
+                    time.sleep(.025)
+                self.fail(f"Expected {status} for {job_id}, found {job['status']}")
+
+            with (patch.object(schema, "DB_PATH", str(root / "db.sqlite")),
+                  patch.object(resources, "get_model", return_value=model),
+                  patch("backend.services.source_availability._linux_mountpoints", side_effect=lambda: mounts),
+                  patch("backend.services.pipeline.probe_photo_source_isolated",
+                        side_effect=probe_photo_source)):
+                schema.init_db(scan_sources=False)
+                processor = ImportProcessor(resources)
+                processor.process(str(volume), lambda _updates: None, threading.Event())
+                info = volume.stat()
+                with closing(schema.get_conn()) as conn, conn:
+                    image_id = conn.execute("SELECT id FROM image").fetchone()[0]
+                    conn.execute(
+                        "INSERT INTO import_source(id, folder_path, device, inode, mountpoint) VALUES (?, ?, ?, ?, ?)",
+                        ("external", str(volume), str(info.st_dev), str(info.st_ino), str(volume)),
+                    )
+                detached = volume.rename(root / "removed-volume")
+                volume.mkdir()
+                mounts.clear()
+                queue = ImportQueue(processor, max_concurrent_jobs=1, processing_slots=1)
+                try:
+                    missing_job = queue.enqueue(str(volume))["id"]
+                    other_job = queue.enqueue(str(other))["id"]
+                    wait_for_status(missing_job, "waiting_for_source")
+                    wait_for_status(other_job, "completed")
+                    model.detect_and_embed.assert_called()
+                    self.assertEqual(model.detect_and_embed.call_count, 2)
+
+                    Image.new("RGB", (20, 20), "green").save(original)
+                    mounts.add(str(volume))
+                    probed = threading.Event()
+                    rejected = []
+
+                    def observe_probe(path):
+                        try:
+                            return check_import_source(path)
+                        except ImportSourceUnavailable as error:
+                            rejected.append(error)
+                            raise
+                        finally:
+                            probed.set()
+
+                    with patch("backend.services.import_queue.check_import_source", side_effect=observe_probe) as probe:
+                        queue.retry_waiting_sources(str(volume))
+                        self.assertTrue(probed.wait(2))
+                        probe.assert_called_once_with(str(volume))
+                        self.assertEqual(len(rejected), 1)
+                    wait_for_status(missing_job, "waiting_for_source")
+                    self.assertEqual(model.detect_and_embed.call_count, 2)
+
+                    original.write_bytes((detached / "photo.png").read_bytes())
+                    queue.retry_waiting_sources(str(volume))
+                    wait_for_status(missing_job, "completed")
+                    self.assertEqual(model.detect_and_embed.call_count, 2)
+                    with closing(schema.get_conn()) as conn:
+                        self.assertEqual(conn.execute("SELECT id FROM image WHERE path = ?",
+                                                      (str(original),)).fetchone()[0], image_id)
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 2)
+                finally:
+                    self.assertTrue(queue.stop())
+
+    def test_duplicate_import_does_not_prune_shadow_file_on_other_device(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            volume, other = root / "volume", root / "other"
+            volume.mkdir()
+            other.mkdir()
+            original, duplicate = volume / "photo.png", other / "copy.png"
+            Image.new("RGB", (20, 20), "red").save(original)
+            duplicate.write_bytes(original.read_bytes())
+            model = Mock()
+            model.detect_and_embed.return_value = []
+            resources = ImportResources()
+            with (patch.object(schema, "DB_PATH", str(root / "db.sqlite")),
+                  patch.object(resources, "get_model", return_value=model)):
+                schema.init_db(scan_sources=False)
+                processor = ImportProcessor(resources)
+                processor.process(str(volume), lambda _updates: None, threading.Event())
+                with closing(schema.get_conn()) as conn, conn:
+                    conn.execute("UPDATE image_location SET file_device = ? WHERE path = ?",
+                                 (original.stat().st_dev + 1, str(original)))
+                Image.new("RGB", (20, 20), "green").save(original)
+                processor.process(str(other), lambda _updates: None, threading.Event())
+                with closing(schema.get_conn()) as conn:
+                    self.assertEqual({row[0] for row in conn.execute("SELECT path FROM image_location")},
+                                     {str(original), str(duplicate)})
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 1)
+
+    def test_paused_import_releases_worker_and_permit_then_resumes_review(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            first, second = root / "first", root / "second"
+            first.mkdir()
+            second.mkdir()
+            (first / "0-corrupt.png").write_bytes(b"not an image")
+            for path, red in [(first / "1.png", 50), (first / "2.png", 100), (second / "3.png", 150)]:
+                Image.new("RGB", (32, 32), (red, 40, 20)).save(path)
+
+            entered = threading.Event()
+            release = threading.Event()
+            permit = threading.BoundedSemaphore()
+            calls = []
+
+            @contextmanager
+            def work_slot():
+                granted = permit.acquire(blocking=False)
+                try:
+                    yield granted
+                finally:
+                    if granted:
+                        permit.release()
+
+            def detect(pixels):
+                self.assertFalse(permit.acquire(blocking=False))
+                red = int(pixels[0, 0, 0])
+                calls.append(red)
+                if red == 50:
+                    entered.set()
+                    self.assertTrue(release.wait(5))
+                embedding = np.eye(1, 512, dtype=np.float32)[0]
+                return [{"bbox": (4, 4, 20, 20), "embedding": embedding}]
+
+            def wait_for_status(job_id, status):
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    snapshot = queue.snapshot()
+                    job = next(item for item in snapshot["jobs"] if item["id"] == job_id)
+                    if job["status"] == status and job_id not in snapshot["active_job_ids"]:
+                        return job
+                    time.sleep(.02)
+                self.fail(f"Expected {status} for {job_id}, found {snapshot}")
+
+            model = Mock()
+            model.detect_and_embed.side_effect = detect
+            resources = ImportResources()
+            with (patch.object(schema, "DB_PATH", str(root / "db.sqlite")),
+                  patch.object(resources, "get_model", return_value=model),
+                  patch("backend.services.pipeline.get_import_worker_count", return_value=1)):
+                schema.init_db(scan_sources=False)
+                processor = ImportProcessor(resources, work_slot=work_slot)
+                queue = ImportQueue(processor, max_concurrent_jobs=1, processing_slots=1)
+                try:
+                    first_id = queue.enqueue(str(first))["id"]
+                    self.assertTrue(entered.wait(5))
+                    second_id = queue.enqueue(str(second))["id"]
+                    queue.pause(first_id)
+                    release.set()
+                    paused = wait_for_status(first_id, "paused")
+                    self.assertEqual(paused["added_images"], 1)
+                    self.assertEqual(paused["issue_counts"], {"image_unreadable": 1})
+                    wait_for_status(second_id, "completed")
+                    self.assertEqual(calls, [50, 150])
+                    self.assertTrue(queue.stop())
+                    queue = ImportQueue(processor, max_concurrent_jobs=1, processing_slots=1)
+                    self.assertEqual(wait_for_status(first_id, "paused")["added_images"], 1)
+                    self.assertEqual(queue.resume(first_id)["status"], "queued")
+                    completed = wait_for_status(first_id, "completed")
+                    self.assertEqual(completed["earlier_runs_added_images"], 1)
+                    self.assertEqual(completed["earlier_runs_processed_faces"], 1)
+                    self.assertEqual(completed["added_images"], 1)
+                    self.assertEqual(completed["issue_counts"], paused["issue_counts"])
+                    self.assertEqual(calls, [50, 150, 100])
+                    with closing(schema.get_conn()) as conn:
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 3)
+                        self.assertEqual(conn.execute(
+                            "SELECT COUNT(*) FROM import_photo WHERE job_id = ?", (first_id,),
+                        ).fetchone()[0], 2)
+                        self.assertEqual(conn.execute(
+                            "SELECT ready FROM import_review_run WHERE job_id = ?", (first_id,),
+                        ).fetchone()[0], 1)
+                finally:
+                    release.set()
+                    self.assertTrue(queue.stop())
+
     def test_exact_copy_backfill_reloads_the_live_index(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -307,9 +759,31 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 state="reused", faces=[{"bbox": (15, 15, 20, 20), "embedding": embedding}], geometry=(1, 64, 64),
             )
             resources = ImportResources()
-            with patch.object(schema, "DB_PATH", str(root / "db.sqlite")), patch.object(resources, "get_model") as model:
+            slot_state = threading.local()
+            real_decode = ImagePreparer.decode
+
+            @contextmanager
+            def input_slot():
+                slot_state.admitted = True
+                try:
+                    yield True
+                finally:
+                    slot_state.admitted = False
+
+            def decode_in_slot(*args):
+                self.assertTrue(slot_state.admitted)
+                return real_decode(*args)
+
+            with (
+                patch.object(schema, "DB_PATH", str(root / "db.sqlite")),
+                patch.object(resources, "get_model") as model,
+                patch.object(ImagePreparer, "decode", side_effect=decode_in_slot) as decoder,
+            ):
                 schema.init_db(scan_sources=False)
-                ImportProcessor(resources, shared_analysis=shared).process(str(root), lambda _: None, threading.Event())
+                ImportProcessor(resources, shared_analysis=shared, input_slot=input_slot).process(
+                    str(root), lambda _: None, threading.Event(),
+                )
+                decoder.assert_called_once()
                 with closing(schema.get_conn()) as conn:
                     result = conn.execute("SELECT visual_hash, comparison_quality FROM image JOIN face ON image.id = face.image_id").fetchone()
             self.assertTrue(result[0])
@@ -1242,7 +1716,12 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     self.assertIsNotNone(conn.execute("SELECT processed_at FROM image").fetchone()[0])
                     self.assertEqual(conn.execute("SELECT name FROM person").fetchone()[0], "Interactive")
 
-    def test_new_location_removes_old_path_with_changed_content(self):
+    def test_new_location_removes_only_verified_old_path_with_changed_content(self):
+        for recorded_device in (True, False):
+            with self.subTest(recorded_device=recorded_device):
+                self.check_new_location_with_changed_old_path(recorded_device)
+
+    def check_new_location_with_changed_old_path(self, recorded_device):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             first_dir = root / "first"
@@ -1275,6 +1754,9 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     lambda changes: None,
                     threading.Event(),
                 )
+                if not recorded_device:
+                    with closing(schema.get_conn()) as conn, conn:
+                        conn.execute("UPDATE image_location SET file_device = NULL WHERE path = ?", (str(first),))
                 Image.new("RGB", (32, 32), color=(200, 20, 30)).save(first)
                 copy.write_bytes(original_bytes)
                 processor.process(
@@ -1292,7 +1774,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 conn.close()
 
             self.assertEqual(model.detect_and_embed.call_count, 1)
-            self.assertEqual(locations, [str(copy)])
+            self.assertEqual(set(locations), {str(copy)} if recorded_device else {str(first), str(copy)})
 
     def test_changed_file_at_only_location_preserves_registered_photo(self):
         with tempfile.TemporaryDirectory() as temp_dir:

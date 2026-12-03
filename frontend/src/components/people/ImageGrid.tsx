@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import Masonry from "react-masonry-css";
 import FaceOverlay, { type NavigateToFaceGroup } from "./FaceOverlay";
 import { assignLabelLanes } from "../../utils/faceLabels";
@@ -11,6 +11,8 @@ import {
 } from "../../utils/api";
 import { pathBasename } from "../../utils/pathDisplay";
 import { copyTextToClipboard } from "../../utils/clipboard";
+import { photoMediaRequestEpoch, subscribeToPhotoSourceRecovery } from "../../utils/events";
+import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import {
   CARD_GAP, galleryDimensions, photosInWindow, photoWindowBand, PHOTO_WINDOW_BAND, positionPhotos, type CachedPreview,
 } from "./photoGridLayout";
@@ -41,13 +43,12 @@ interface ImageGridProps {
   onOpenPhotoMap?: (id: number) => void;
   visualSearchScope?: VisualSearchScope;
   onGalleryOpenChange: (open: boolean) => void;
+  galleryReturnFocusRef: RefObject<HTMLElement>;
   onLoadMore: () => void;
   onImageGeometryNeeded: (image: FaceImage) => void;
-  hasActiveFilters: boolean;
-  onResetFilters: () => void;
   onImageDeleted: (imageId: number) => void;
   onManualFaceSaved: (detail: FaceImage, faceId: number) => void;
-  photoSelection?: { ids: ReadonlySet<number>; onToggle: (id: number) => void };
+  photoSelection?: { ids: ReadonlySet<number>; onToggle: (id: number, extend: boolean) => void };
 }
 
 const BREAKPOINT_COLUMNS: Record<ImageGridSize, Record<string, number>> = {
@@ -108,7 +109,7 @@ const ImageCard = React.memo(function ImageCard({
   onNavigateToCluster: NavigateToFaceGroup;
   onImageGeometryNeeded: (image: FaceImage) => void;
   onOpen: (imageId: number) => void;
-  onTogglePhoto?: (imageId: number) => void;
+  onTogglePhoto?: (imageId: number, extend: boolean) => void;
   selected: boolean;
   copyImagePath: (event: React.MouseEvent<HTMLButtonElement>, image: FaceImage) => Promise<void>;
   revealImage: (event: React.MouseEvent<HTMLButtonElement>, image: FaceImage) => Promise<void>;
@@ -117,15 +118,31 @@ const ImageCard = React.memo(function ImageCard({
 }) {
   // Masonry moves cards between columns on resize. Retain their preview state
   // across those remounts, but render thumbnail load/retry updates in each card.
-  const [{ preview, retry }, setCachedPreview] = useState<CachedPreview>(() => previews.get(previewUrl) ?? {});
+  const [{ preview, retry, failureEpoch }, setCachedPreview] = useState<CachedPreview>(() => previews.get(previewUrl) ?? {});
   const previewSrc = imageThumbnailUrl(img.id, retry);
-  const updatePreview = (next: CachedPreview) => {
+  const requestEpoch = useMemo(() => photoMediaRequestEpoch(), [previewSrc]);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const updatePreview = useCallback((next: CachedPreview) => {
     previews.set(previewUrl, next);
     const oldSize = galleryDimensions(img, preview);
     const newSize = galleryDimensions(img, next.preview);
     if ((oldSize?.h ?? 1) / (oldSize?.w ?? 1) !== (newSize?.h ?? 1) / (newSize?.w ?? 1)) onPreviewRatioChanged?.();
     setCachedPreview(next);
-  };
+  }, [img, onPreviewRatioChanged, preview, previewUrl, previews]);
+  const retryPreview = useCallback(() => {
+    const card = cardRef.current;
+    if (card?.querySelector(".image-gallery-card__retry") === document.activeElement) {
+      card.querySelector<HTMLButtonElement>(".image-gallery-card__open")?.focus({ preventScroll: true });
+    }
+    updatePreview({ retry: Math.max(Date.now(), (retry ?? 0) + 1) });
+  }, [retry, updatePreview]);
+
+  useEffect(() => {
+    if (!active || preview !== "error" || failureEpoch === undefined) return;
+    return subscribeToPhotoSourceRecovery(
+      [img.image_path, ...img.locations.map(location => location.path)], failureEpoch, retryPreview,
+    );
+  }, [active, failureEpoch, img, preview, retryPreview]);
 
   useEffect(() => {
     if (active && faceOverlayMode !== "none" && preview && preview !== "error" && needsImageGeometry(img)) {
@@ -141,6 +158,7 @@ const ImageCard = React.memo(function ImageCard({
 
   return (
     <div
+      ref={cardRef}
       data-image-id={img.id}
       className={`image-gallery-card${selected ? " image-gallery-card--selected" : ""}${
         onPreviewRatioChanged ? "" : " image-gallery-card--animate-ratio"
@@ -161,7 +179,7 @@ const ImageCard = React.memo(function ImageCard({
             updatePreview({ retry, preview: { w: naturalWidth, h: naturalHeight } });
           }}
           onError={() => {
-            updatePreview({ retry, preview: "error" });
+            updatePreview({ retry, preview: "error", failureEpoch: requestEpoch });
           }}
           alt={interactionsDisabled ? img.filename || "Foto" : ""}
         />
@@ -173,20 +191,25 @@ const ImageCard = React.memo(function ImageCard({
         aria-label={onTogglePhoto ? `${img.filename || "Bild"} auswählen` : `${img.filename || "Bild"} in Galerie öffnen`}
         aria-pressed={onTogglePhoto ? selected : undefined}
         disabled={interactionsDisabled}
-        onClick={() => onTogglePhoto ? onTogglePhoto(img.id) : onOpen(img.id)}
+        onClick={(event) => onTogglePhoto ? onTogglePhoto(img.id, event.shiftKey) : onOpen(img.id)}
       >{onTogglePhoto && <span className="image-gallery-card__selection" aria-hidden="true">
-        {selected ? "✓" : "+"}
+        {selected && "✓"}
       </span>}</button>
-      {preview === "error" && !onTogglePhoto && (
+      {onTogglePhoto && <button
+        type="button"
+        className="image-gallery-card__preview"
+        aria-label={`${img.filename || "Bild"} in Galerie öffnen`}
+        title="In Galerie öffnen"
+        disabled={interactionsDisabled}
+        onClick={() => onOpen(img.id)}
+      />}
+      {preview === "error" && (
         <button
           type="button"
           className="secondary-button image-gallery-card__retry"
           disabled={interactionsDisabled}
           aria-label={`Vorschau von ${img.filename || "Bild"} erneut laden`}
-          onClick={(event) => {
-            event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(".image-gallery-card__open")?.focus();
-            updatePreview({ retry: Math.max(Date.now(), (retry ?? 0) + 1) });
-          }}
+          onClick={retryPreview}
         >
           Vorschau erneut laden
         </button>
@@ -268,10 +291,9 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   onOpenPhotoMap,
   visualSearchScope,
   onGalleryOpenChange,
+  galleryReturnFocusRef,
   onLoadMore,
   onImageGeometryNeeded,
-  hasActiveFilters,
-  onResetFilters,
   onImageDeleted,
   onManualFaceSaved,
   photoSelection,
@@ -370,10 +392,11 @@ const ImageGrid: React.FC<ImageGridProps> = ({
 
     const check = () => {
       frame = 0;
+      const scale = workspaceLayoutScale();
       const containerRect = scrollContainer.getBoundingClientRect();
       const viewportHeight = scrollContainer.clientHeight;
       const gridRect = grid.getBoundingClientRect();
-      const top = containerRect.top - gridRect.top;
+      const top = (containerRect.top - gridRect.top) / scale;
       if (windowed) {
         const breakpoint = Object.keys(breakpointCols).map(Number)
           .filter((width) => window.innerWidth <= width).sort((left, right) => left - right)[0];
@@ -386,11 +409,11 @@ const ImageGrid: React.FC<ImageGridProps> = ({
       }
 
       if (isLoading || isLoadingMore || !hasMore || (windowed && !positioned)) return;
-      const gridRemaining = gridRect.bottom - containerRect.bottom;
+      const gridRemaining = (gridRect.bottom - containerRect.bottom) / scale;
       const shortestColumnRemaining = positioned
         ? positioned.shortestColumn - top - viewportHeight
-        : Math.min(...Array.from(grid.querySelectorAll(".masonry-column"), (column) =>
-          column.lastElementChild?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY)) - containerRect.bottom;
+        : (Math.min(...Array.from(grid.querySelectorAll(".masonry-column"), (column) =>
+          column.lastElementChild?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY)) - containerRect.bottom) / scale;
       if (shortestColumnRemaining <= viewportHeight * COLUMN_PRELOAD_VIEWPORTS ||
         gridRemaining <= viewportHeight * GRID_PRELOAD_VIEWPORTS) {
         onLoadMoreRef.current();
@@ -422,29 +445,13 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     if (active && image && needsImageGeometry(image)) onImageGeometryNeeded(image);
   }, [active, galleryIndex, images, onImageGeometryNeeded]);
 
-  const removeImage = async (image: FaceImage) => {
-    const filename = image.filename || pathBasename(image.image_path) || "Bild";
-    const confirmed = window.confirm(
-      `„${filename}“ aus Face Manager entfernen?\n\nDadurch werden auch seine Personenzuordnungen entfernt. Deine Originaldateien findest du weiterhin an ihren Speicherorten.`,
-    );
-    if (!confirmed) return false;
-
-    try {
-      await deleteImage(image.id);
-      const currentImages = currentImagesRef.current;
-      const deletedIndex = currentImages.findIndex((item) => item.id === image.id);
-      const adjacent = deletedIndex < 0 ? null : currentImages[deletedIndex + 1] ?? currentImages[deletedIndex - 1];
-      setGalleryImageId((current) => current === image.id ? adjacent?.id ?? null : current);
-      onImageDeleted(image.id);
-      return true;
-    } catch (error) {
-      window.alert(
-        error instanceof Error
-          ? error.message
-          : "Das Bild konnte nicht entfernt werden.",
-      );
-      return false;
-    }
+  const removeImage = async (imageId: number) => {
+    await deleteImage(imageId);
+    const currentImages = currentImagesRef.current;
+    const deletedIndex = currentImages.findIndex((item) => item.id === imageId);
+    const adjacent = deletedIndex < 0 ? null : currentImages[deletedIndex + 1] ?? currentImages[deletedIndex - 1];
+    setGalleryImageId((current) => current === imageId ? adjacent?.id ?? null : current);
+    onImageDeleted(imageId);
   };
 
   const showFileActionMessage = useCallback((message: string) => {
@@ -519,11 +526,6 @@ const ImageGrid: React.FC<ImageGridProps> = ({
         <span className="folder-icon" aria-hidden="true" />
         <h3>Keine Bilder in dieser Auswahl</h3>
         <p>Ändere die aktiven Filter, um andere Bilder zu sehen.</p>
-        {hasActiveFilters && (
-          <button className="neon-card" type="button" onClick={onResetFilters}>
-            Alle Filter zurücksetzen
-          </button>
-        )}
       </div>
     );
   }
@@ -551,10 +553,20 @@ const ImageGrid: React.FC<ImageGridProps> = ({
 
   return (
     <>
-      <div ref={gridRef} aria-busy={isUpdating || isLoadingMore}
+      <div ref={gridRef} className="image-grid-viewport" aria-busy={isUpdating || isLoadingMore}
         onFocusCapture={(event) => {
           const photo = (event.target as HTMLElement).closest<HTMLElement>("[data-image-id]");
-          if (photo) setFocusedPhotoId(Number(photo.dataset.imageId));
+          if (!photo) return;
+          setFocusedPhotoId(Number(photo.dataset.imageId));
+          if (!photoSelection || !(event.target instanceof HTMLElement) || !event.target.matches(":focus-visible")) return;
+          const viewport = event.currentTarget.closest<HTMLElement>(".page-content");
+          const toolbar = viewport?.querySelector<HTMLElement>(".photo-selection-toolbar");
+          if (!viewport || !toolbar || getComputedStyle(toolbar).position !== "sticky") return;
+          const panelTop = viewport.getBoundingClientRect().top;
+          const toolbarBounds = toolbar.getBoundingClientRect();
+          if (toolbarBounds.top <= panelTop + 1 && event.target.getBoundingClientRect().top < toolbarBounds.bottom) {
+            event.target.scrollIntoView({ block: "nearest" });
+          }
         }}
         onBlurCapture={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) setFocusedPhotoId(null);
@@ -603,7 +615,8 @@ const ImageGrid: React.FC<ImageGridProps> = ({
           visualSearchScope={visualSearchScope}
           onChange={(index) => setGalleryImageId(images[index]?.id ?? null)}
           onClose={closeGallery}
-          onDelete={(image) => removeImage(image as FaceImage)}
+          returnFocusRef={galleryReturnFocusRef}
+          onDelete={(image) => removeImage(image.id)}
           onManualFaceSaved={onManualFaceSaved}
         />
       )}

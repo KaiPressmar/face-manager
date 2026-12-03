@@ -1,14 +1,16 @@
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from fastapi import HTTPException
 from types import SimpleNamespace
 
 from backend import app
 from backend.services.cache import app_cache
-from backend.services import preview_cache_budget as budget
+from backend.services import preview_cache_budget as budget, storage
 
 
 class SettingsApiTest(unittest.TestCase):
@@ -128,7 +130,7 @@ class SettingsApiTest(unittest.TestCase):
     ):
         result = app.api_update_settings({"cluster_distance_threshold": 0.61})
 
-        set_threshold.assert_called_once_with(0.61)
+        set_threshold.assert_called_once_with(0.61, conn=ANY)
         schedule_full_recluster.assert_not_called()
         self.assertEqual(result["cluster_distance_threshold"], 0.61)
 
@@ -142,21 +144,21 @@ class SettingsApiTest(unittest.TestCase):
         with patch("backend.app.get_cluster_distance_threshold", return_value=0.5):
             result = app.api_update_settings({"cluster_distance_threshold": 0.5})
 
-        set_threshold.assert_called_once_with(0.5)
+        set_threshold.assert_called_once_with(0.5, conn=ANY)
         schedule_full_recluster.assert_not_called()
         self.assertEqual(result["cluster_distance_threshold"], 0.5)
 
-    @patch("backend.app.apply_persisted_file_log_level", return_value="DEBUG")
+    @patch("backend.error_logging.set_runtime_file_log_level", return_value="DEBUG")
     @patch("backend.app.set_file_log_level", return_value="DEBUG")
     def test_update_settings_persists_file_log_level(
         self,
         set_file_log_level,
-        apply_persisted_file_log_level,
+        set_runtime_file_log_level,
     ):
         result = app.api_update_settings({"file_log_level": "debug"})
 
-        set_file_log_level.assert_called_once_with("debug")
-        apply_persisted_file_log_level.assert_called_once_with()
+        set_file_log_level.assert_called_once_with("debug", conn=ANY)
+        set_runtime_file_log_level.assert_called_once_with("DEBUG")
         self.assertEqual(result["file_log_level"], "DEBUG")
 
     @patch("backend.app.set_automatic_update_checks", return_value=False)
@@ -166,7 +168,7 @@ class SettingsApiTest(unittest.TestCase):
     ):
         result = app.api_update_settings({"automatic_update_checks": False})
 
-        set_automatic_update_checks.assert_called_once_with(False)
+        set_automatic_update_checks.assert_called_once_with(False, conn=ANY)
         self.assertFalse(result["automatic_update_checks"])
 
     @patch("backend.app.set_filename_person_block_separator", return_value=" - ")
@@ -192,8 +194,8 @@ class SettingsApiTest(unittest.TestCase):
         get_threshold.assert_called_once_with()
         get_joiner.assert_called_once_with()
         get_block_separator.assert_called_once_with()
-        set_joiner.assert_called_once_with(" / ")
-        set_block_separator.assert_called_once_with(" - ")
+        set_joiner.assert_called_once_with(" / ", conn=ANY)
+        set_block_separator.assert_called_once_with(" - ", conn=ANY)
         self.assertEqual(result["filename_person_joiner"], " / ")
         self.assertEqual(result["filename_person_block_separator"], " - ")
 
@@ -209,7 +211,7 @@ class SettingsApiTest(unittest.TestCase):
     def test_update_settings_persists_ui_theme(self, set_ui_theme):
         result = app.api_update_settings({"ui_theme": "light"})
 
-        set_ui_theme.assert_called_once_with("light")
+        set_ui_theme.assert_called_once_with("light", conn=ANY)
         self.assertEqual(result["ui_theme"], "light")
         self.assertEqual(result["ui_theme_default"], app.DEFAULT_UI_THEME)
 
@@ -373,7 +375,9 @@ class SettingsApiTest(unittest.TestCase):
     @patch("backend.app.validate_database_file")
     @patch("backend.app.reset_import_resources")
     @patch("backend.app.init_db")
-    @patch("backend.app.os.replace")
+    @patch("backend.app.commit_restore")
+    @patch("backend.app.arm_restore")
+    @patch("backend.app.replace_restore_database")
     @patch("backend.app.import_queue")
     @patch("backend.app.os.close")
     @patch("backend.app.tempfile.mkstemp")
@@ -383,6 +387,8 @@ class SettingsApiTest(unittest.TestCase):
         _,
         import_queue,
         replace,
+        arm,
+        commit,
         init_db,
         reset_import_resources,
         validate_database_file,
@@ -399,8 +405,79 @@ class SettingsApiTest(unittest.TestCase):
 
         write_bytes.assert_called_once_with(b"sqlite")
         validate_database_file.assert_called_once()
-        replace.assert_called_once_with(app.Path("/tmp/import.sqlite"), app.Path(app.DB_PATH))
+        arm.assert_called_once_with(app.Path(app.DB_PATH), None, validate_database_file)
+        replace.assert_called_once_with(app.Path(app.DB_PATH), app.Path("/tmp/import.sqlite"))
+        commit.assert_called_once_with(app.Path(app.DB_PATH))
         init_db.assert_called_once_with(recover=False, scan_sources=False)
         schedule_version_clustering_upgrade.assert_called_once_with()
         reset_import_resources.assert_called_once_with()
         self.assertEqual(result, {"status": "imported"})
+
+
+class SettingsAtomicityTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.database = Path(temporary.name) / "settings.sqlite"
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            connection.execute("CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        connection_patch = patch.object(storage, "get_conn", side_effect=self.connect)
+        connection_patch.start()
+        self.addCleanup(connection_patch.stop)
+
+    def connect(self):
+        connection = sqlite3.connect(self.database)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    def values(self):
+        with closing(sqlite3.connect(self.database)) as connection:
+            return dict(connection.execute("SELECT key, value FROM app_settings"))
+
+    def test_invalid_last_value_rolls_back_earlier_keys_and_side_effects(self):
+        with (
+            patch.object(storage, "invalidate_query_cache_tags") as invalidate,
+            patch("backend.error_logging.set_runtime_file_log_level") as runtime_level,
+            self.assertRaises(HTTPException) as raised,
+        ):
+            app.api_update_settings({"filename_person_joiner": "-", "file_log_level": "debug",
+                                     "ui_theme": "dark", "automatic_update_checks": "invalid"})
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertEqual(self.values(), {})
+        invalidate.assert_not_called()
+        runtime_level.assert_not_called()
+
+    def test_failed_sqlite_statement_keeps_prior_values_and_releases_writer(self):
+        with closing(self.connect()) as connection, connection:
+            connection.execute("INSERT INTO app_settings VALUES ('filename_person_joiner', 'original')")
+            connection.execute("""
+                CREATE TRIGGER reject_theme BEFORE INSERT ON app_settings
+                WHEN NEW.key = 'ui_theme' BEGIN SELECT RAISE(ABORT, 'fixture rejects theme'); END
+            """)
+        with patch.object(storage, "invalidate_query_cache_tags") as invalidate:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "fixture rejects theme"):
+                app.api_update_settings({"filename_person_joiner": "-", "ui_theme": "dark"})
+            invalidate.assert_not_called()
+        self.assertEqual(self.values(), {"filename_person_joiner": "original"})
+        self.assertEqual(storage.set_filename_person_joiner("standalone"), "standalone")
+        self.assertEqual(self.values(), {"filename_person_joiner": "standalone"})
+
+    def test_runtime_and_cache_observe_committed_settings(self):
+        observed = []
+        expected = {"filename_person_joiner": "-", "file_log_level": "DEBUG",
+                    "ui_theme": "dark", "automatic_update_checks": "0"}
+        with (
+            patch.object(storage, "invalidate_query_cache_tags", side_effect=lambda *tags: observed.append((tags, self.values()))),
+            patch("backend.error_logging.set_runtime_file_log_level", side_effect=lambda level: observed.append((level, self.values()))),
+        ):
+            result = app.api_update_settings({"filename_person_joiner": "-", "file_log_level": "debug",
+                                              "ui_theme": "dark", "automatic_update_checks": False})
+        self.assertEqual(self.values(), expected)
+        self.assertEqual(observed, [(("settings", "renames"), expected), ("DEBUG", expected)])
+        self.assertEqual(result["ui_theme"], "dark")
+        self.assertFalse(result["automatic_update_checks"])
+
+    def test_profile_and_legacy_threshold_preserve_strictness_precedence(self):
+        result = app.api_update_settings({"cluster_distance_threshold": .5, "clustering_strictness": .4})
+        self.assertAlmostEqual(result["cluster_distance_threshold"], .6)
+        self.assertAlmostEqual(float(self.values()["cluster_distance_threshold"]), .6)

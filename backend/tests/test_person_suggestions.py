@@ -2,14 +2,17 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from shutil import copyfile
 from unittest.mock import Mock, patch
 
 import numpy as np
+from PIL import Image
 
 from backend.db import schema
 from backend.services.capture_evidence import capture_evidence, same_capture
 from backend.services import face_action_history as history
 from backend.services import storage
+from backend.services.pipeline import ImagePreparer, ImportProcessor, SourceChangedError
 
 
 class PersonSuggestionTest(unittest.TestCase):
@@ -21,6 +24,7 @@ class PersonSuggestionTest(unittest.TestCase):
         self.addCleanup(database.stop)
         schema.init_db()
         self.image_number = 0
+        self.photos = Path(directory.name)
 
     def _group(self, name=None):
         with closing(schema.get_conn()) as conn, conn:
@@ -77,6 +81,26 @@ class PersonSuggestionTest(unittest.TestCase):
                 f"UPDATE image SET {values} WHERE id = (SELECT image_id FROM face WHERE id = ?)",
                 (*fields.values(), face_id),
             )
+
+    def _import_photo(self, path, cluster_id, color, *, replace_during_import=False):
+        Image.new("RGB", (32, 32), color=color).save(path)
+        source = ImagePreparer.hash_image(path)
+        ImagePreparer.decode(path, source)
+        embedding = np.zeros(512, dtype=np.float32)
+        embedding[0] = 1
+        clusterer = Mock()
+
+        def place_face(*_args, **_kwargs):
+            if replace_during_import:
+                Image.new("RGB", (64, 64), color="orange").save(path)
+            return np.array([cluster_id]), None
+
+        clusterer.add_and_assign.side_effect = place_face
+        with closing(schema.get_conn()) as conn:
+            return ImportProcessor()._commit_faces(
+                conn.cursor(), conn, None, [{"bbox": (1, 2, 10, 12), "embedding": embedding}],
+                clusterer, 0.4, source,
+            )[0]
 
     @staticmethod
     def _decision(proposal, face_ids=None, scope="preview"):
@@ -140,20 +164,245 @@ class PersonSuggestionTest(unittest.TestCase):
         self._faces(first, [(1, 0)] * 3)
         self._faces(second, [(1, 0)] * 3)
         self.assertTrue(storage.refresh_pending_person_suggestions())
-        proposals, pending, library_id = storage.get_person_suggestion_snapshot()
+        proposals, pending, library_id, reviewable = storage.get_person_suggestion_snapshot()
         self.assertFalse(pending)
+        self.assertTrue(reviewable)
         self.assertEqual(len(proposals), 2)
 
         storage.accept_person_suggestion_assignments([self._decision(proposals[0])])
-        self.assertEqual(storage.get_person_suggestion_snapshot(), ([], True, library_id))
+        self.assertEqual(storage.get_person_suggestion_snapshot(), ([proposals[1]], True, library_id, True))
 
         remaining = self._refresh()
         self.assertEqual(len(remaining), 1)
-        self.assertEqual(storage.get_person_suggestion_snapshot(), (remaining, False, library_id))
+        self.assertEqual(storage.get_person_suggestion_snapshot(), (remaining, False, library_id, True))
         storage.accept_person_suggestion_assignments([self._decision(remaining[0])])
-        self.assertEqual(storage.get_person_suggestion_snapshot(), ([], True, library_id))
+        self.assertEqual(storage.get_person_suggestion_snapshot(), ([], True, library_id, True))
         self.assertTrue(storage.refresh_pending_person_suggestions())
-        self.assertEqual(storage.get_person_suggestion_snapshot(), ([], False, library_id))
+        self.assertEqual(storage.get_person_suggestion_snapshot(), ([], False, library_id, True))
+
+    def test_next_approval_stays_available_before_and_after_a_witnessed_refresh(self):
+        anna, anna_reference = self._group("Anna")
+        bob, bob_reference = self._group("Bob")
+        _, first = self._group()
+        _, second = self._group()
+        _, third = self._group()
+        self._faces(anna_reference, [(1, 0)] * 2)
+        self._faces(bob_reference, [(0, 1)] * 2)
+        [selected_first, *_] = self._faces(first, [(1, 0)] * 3)
+        [selected_second, *_] = self._faces(second, [(0, 1)] * 3)
+        [selected_third, *_] = self._faces(third, [(0, 1)] * 3)
+        proposals = {proposal["cluster_id"]: proposal for proposal in self._refresh()}
+        library_id = storage.get_person_suggestion_epoch()
+
+        self.assertEqual(storage.accept_person_suggestion_assignments([
+            self._decision(proposals[first], [selected_first]),
+        ], record_history=True)[0], 1)
+        self.assertEqual(storage.get_person_suggestion_snapshot(),
+                         ([proposals[second], proposals[third]], True, library_id, True))
+        self.assertEqual(storage.accept_person_suggestion_assignments([
+            self._decision(proposals[second], [selected_second]),
+        ]), 1)
+
+        refreshed = next(proposal for proposal in self._refresh() if proposal["cluster_id"] == third)
+        self.assertEqual(refreshed, proposals[third])
+        self.assertEqual(storage.accept_person_suggestion_assignments([
+            self._decision(proposals[third], [selected_third]),
+        ]), 1)
+        decisions = {face_id: self._membership()[face_id][1] for face_id in (selected_first, selected_second, selected_third)}
+        self.assertEqual(decisions, {selected_first: anna, selected_second: bob, selected_third: bob})
+
+    def test_new_competitor_blocks_only_affected_proposals_and_keeps_mixed_batches_atomic(self):
+        _, anna_reference = self._group("Anna")
+        _, bob_reference = self._group("Bob")
+        clara, clara_reference = self._group("Clara")
+        _, anna_proposal = self._group()
+        _, bob_proposal = self._group()
+        _, clara_proposal = self._group()
+        self._faces(anna_reference, [(1, 0)] * 2)
+        self._faces(bob_reference, [(0.5, 0.866)] * 2)
+        self._faces(clara_reference, [(0, -1)] * 2)
+        self._faces(anna_proposal, [(0.978, 0.208)] * 3)
+        self._faces(bob_proposal, [(0.799, 0.602)] * 3)
+        [selected_clara, *_] = self._faces(clara_proposal, [(0, -1)] * 3)
+        proposals = {proposal["cluster_id"]: proposal for proposal in self._refresh()}
+
+        self.assertEqual(storage.accept_person_suggestion_assignments([
+            self._decision(proposals[bob_proposal]),
+        ]), 1)
+        before = self._membership()
+        with self.assertRaisesRegex(storage.StalePersonSuggestionError, "kann zu denselben Gesichtern passen"):
+            storage.dismiss_person_suggestion(anna_proposal, proposals[anna_proposal]["proposal_token"])
+        with self.assertRaisesRegex(storage.StalePersonSuggestionError, "kann zu denselben Gesichtern passen"):
+            storage.accept_person_suggestion_assignments([
+                self._decision(proposals[clara_proposal]), self._decision(proposals[anna_proposal]),
+            ])
+        self.assertEqual(self._membership(), before)
+        self.assertEqual(storage.accept_person_suggestion_assignments([
+            self._decision(proposals[clara_proposal], [selected_clara]),
+        ]), 1)
+        self.assertEqual(self._membership()[selected_clara][1], clara)
+
+    def test_recomputed_review_replaces_token_when_competitor_changes_the_margin(self):
+        _, anna_reference = self._group("Anna")
+        _, bob_reference = self._group("Bob")
+        _, anna_proposal = self._group()
+        _, bob_proposal = self._group()
+        self._faces(anna_reference, [(1, 0)] * 2)
+        self._faces(bob_reference, [(0.5, 0.866)] * 2)
+        self._faces(anna_proposal, [(1, 0)] * 3)
+        self._faces(bob_proposal, [(0.766, 0.643)] * 3)
+        first, second = self._refresh()
+        self.assertEqual((first["cluster_id"], second["cluster_id"]), (anna_proposal, bob_proposal))
+
+        self.assertEqual(storage.accept_person_suggestion_assignments([self._decision(second)]), 1)
+        with self.assertRaises(storage.StalePersonSuggestionError):
+            storage.accept_person_suggestion_assignments([self._decision(first)])
+        [refreshed] = self._refresh()
+        self.assertEqual(refreshed["face_ids"], first["face_ids"])
+        self.assertLess(refreshed["runner_up_margin"], first["runner_up_margin"])
+        self.assertNotEqual(refreshed["proposal_token"], first["proposal_token"])
+        with self.assertRaises(storage.StalePersonSuggestionError):
+            storage.accept_person_suggestion_assignments([self._decision(first)])
+        self.assertEqual(storage.accept_person_suggestion_assignments([self._decision(refreshed)]), 1)
+
+    def test_review_continuation_never_omits_competing_evidence_past_its_limit(self):
+        _, reference = self._group("Anna")
+        clusters = [self._group()[1] for _ in range(3)]
+        self._faces(reference, [(1, 0)] * 2)
+        for cluster in clusters:
+            self._faces(cluster, [(1, 0)] * 3)
+        first, second, third = self._refresh()
+
+        with patch.object(storage, "_PERSON_SUGGESTION_REVIEW_FACE_LIMIT", 1):
+            for proposal in (first, second):
+                self.assertEqual(storage.accept_person_suggestion_assignments([
+                    self._decision(proposal, proposal["preview_face_ids"][:1]),
+                ]), 1)
+
+        self.assertFalse(storage.get_person_suggestion_snapshot()[3])
+        with self.assertRaises(storage.StalePersonSuggestionError):
+            storage.accept_person_suggestion_assignments([self._decision(third)])
+
+    def test_unrelated_mutation_breaks_review_continuation(self):
+        _, reference = self._group("Anna")
+        _, first = self._group()
+        _, second = self._group()
+        self._faces(reference, [(1, 0)] * 2)
+        self._faces(first, [(1, 0)] * 3)
+        self._faces(second, [(1, 0)] * 3)
+        accepted, remaining = self._refresh()
+        self.assertEqual(storage.accept_person_suggestion_assignments([self._decision(accepted)]), 1)
+        self.assertTrue(storage.get_person_suggestion_snapshot()[3])
+
+        self._group("Zoe")
+
+        self.assertFalse(storage.get_person_suggestion_snapshot()[3])
+        with self.assertRaises(storage.StalePersonSuggestionError):
+            storage.accept_person_suggestion_assignments([self._decision(remaining)])
+        [refreshed] = self._refresh()
+        self.assertNotEqual(refreshed["proposal_token"], remaining["proposal_token"])
+
+    def test_import_appends_leave_only_unchanged_published_suggestions_reviewable(self):
+        person_id, confirmed = self._group("Anna")
+        _, changed = self._group()
+        _, assignable = self._group()
+        _, dismissible = self._group()
+        _, next_assignment = self._group()
+        self._faces(confirmed, [(1, 0)] * 2)
+        for cluster in (changed, assignable, dismissible, next_assignment):
+            self._faces(cluster, [(1, 0)] * 3)
+        proposals = {proposal["cluster_id"]: proposal for proposal in self._refresh()}
+        library_id = storage.get_person_suggestion_epoch()
+
+        self._import_photo(self.photos / "first-photo.jpg", changed, "darkred")
+        self._import_photo(self.photos / "second-photo.jpg", changed, "navy")
+        self.assertEqual(
+            storage.get_person_suggestion_snapshot(),
+            ([proposals[assignable], proposals[dismissible], proposals[next_assignment]], True, library_id, True),
+        )
+        with self.assertRaises(storage.StalePersonSuggestionError):
+            storage.dismiss_person_suggestion(changed, proposals[changed]["proposal_token"])
+        before = self._membership()
+        with self.assertRaises(storage.StalePersonSuggestionError):
+            storage.accept_person_suggestion_assignments([
+                self._decision(proposals[assignable]), self._decision(proposals[changed]),
+            ])
+        self.assertEqual(self._membership(), before)
+
+        storage.dismiss_person_suggestion(dismissible, proposals[dismissible]["proposal_token"])
+        self.assertEqual(storage.list_person_suggestions(), [proposals[assignable], proposals[next_assignment]])
+        [selected, *_] = proposals[assignable]["preview_face_ids"]
+        self.assertEqual(storage.accept_person_suggestion_assignments([
+            self._decision(proposals[assignable], [selected]),
+        ]), 1)
+        self.assertEqual(self._membership()[selected][1], person_id)
+
+        self._import_photo(self.photos / "third-photo.jpg", changed, "gold")
+        self.assertEqual(storage.get_person_suggestion_snapshot(), ([proposals[next_assignment]], True, library_id, True))
+        self.assertEqual(storage.accept_person_suggestion_assignments([self._decision(proposals[next_assignment])]), 1)
+
+    def test_rolled_back_import_and_existing_path_do_not_extend_append_horizon(self):
+        _, confirmed = self._group("Anna")
+        _, open_group = self._group()
+        _, unrelated = self._group()
+        self._faces(confirmed, [(1, 0)] * 2)
+        self._faces(open_group, [(1, 0)] * 3)
+        canonical = self.photos / "original.jpg"
+        image_id = self._import_photo(canonical, unrelated, "navy")
+        alternate = self.photos / "alternate.jpg"
+        copyfile(canonical, alternate)
+        with closing(schema.get_conn()) as conn, conn:
+            ImportProcessor._attach_location(conn.cursor(), image_id, ImagePreparer.hash_image(alternate))
+        initial = self._refresh()
+        library_id = storage.get_person_suggestion_epoch()
+        generation = self._state()
+        membership = self._membership()
+
+        with self.assertRaises(SourceChangedError):
+            self._import_photo(self.photos / "interrupted.jpg", unrelated, "darkred", replace_during_import=True)
+        self.assertEqual(self._state(), generation)
+        self.assertEqual(self._membership(), membership)
+        self.assertEqual(storage.get_person_suggestion_snapshot(), (initial, False, library_id, True))
+
+        self._import_photo(canonical, unrelated, "gold")
+        self._import_photo(self.photos / "new.jpg", unrelated, "green")
+        self.assertEqual(storage.get_person_suggestion_snapshot(), ([], True, library_id, False))
+
+    def test_existing_pending_snapshot_remains_blocked_after_append_horizon_migration(self):
+        _, confirmed = self._group("Anna")
+        _, candidate = self._group()
+        self._faces(confirmed, [(1, 0)] * 2)
+        self._faces(candidate, [(1, 0)] * 3)
+        [proposal] = self._refresh()
+        self._faces(candidate, [(1, 0)])
+        before = self._membership()
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("DROP TABLE person_suggestion_append_state")
+
+        schema.init_db()
+        self.assertEqual(storage.get_person_suggestion_snapshot()[:2], ([], True))
+        with self.assertRaises(storage.StalePersonSuggestionError):
+            storage.dismiss_person_suggestion(candidate, proposal["proposal_token"])
+        self.assertEqual(self._membership(), before)
+
+    def test_old_writer_invalidates_an_append_horizon_without_changing_legacy_schema(self):
+        _, confirmed = self._group("Anna")
+        _, candidate = self._group()
+        _, unrelated = self._group()
+        self._faces(confirmed, [(1, 0)] * 2)
+        self._faces(candidate, [(1, 0)] * 3)
+        [proposal] = self._refresh()
+        self._import_photo(self.photos / "first-photo.jpg", unrelated, "darkred")
+        self.assertEqual(storage.get_person_suggestion_snapshot()[3], True)
+
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("INSERT OR IGNORE INTO person_suggestion_state VALUES (1, 1, 0)")
+            conn.execute("UPDATE person_suggestion_state SET generation = generation + 1 WHERE id = 1")
+        self._import_photo(self.photos / "second-photo.jpg", unrelated, "navy")
+
+        self.assertEqual(storage.get_person_suggestion_snapshot()[3], False)
+        with self.assertRaises(storage.StalePersonSuggestionError):
+            storage.accept_person_suggestion_assignments([self._decision(proposal)])
 
     def test_proposal_needs_support_from_three_distinct_canonical_photos(self):
         _, confirmed = self._group("Anna")

@@ -68,8 +68,28 @@
 .shared-library__toggle {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-height: 44px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--theme-group);
+}
+
+.shared-library__toggle:has(:enabled) {
+  cursor: pointer;
+}
+
+.shared-library__toggle:has(:checked) {
+  color: var(--theme-selected-text);
+  background: var(--theme-selected);
+}
+
+.shared-library__toggle > input {
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+  margin: 0;
+  accent-color: var(--theme-action);
 }
 
 .shared-library__decisions {
@@ -80,9 +100,8 @@
 
 .shared-library__decision,
 .shared-library__case-list li {
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  padding: 10px 0;
+  border-block-start: 1px solid var(--theme-border);
 }
 
 .shared-library__decision img {
@@ -136,9 +155,8 @@
 }
 
 .shared-library__folder {
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  padding: 12px 0;
+  border-block-start: 1px solid var(--theme-border);
 }
 
 .shared-library__overview {

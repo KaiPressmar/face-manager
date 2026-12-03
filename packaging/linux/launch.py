@@ -49,7 +49,11 @@ def check_runtime() -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--version"]:
+    if sys.argv[1:2] == ["--gpu-diagnostic-worker"]:
+        from backend.services.gpu_diagnostics import diagnostic_worker_main
+
+        sys.exit(diagnostic_worker_main(sys.argv[2:]))
+    elif sys.argv[1:] == ["--version"]:
         print((ROOT / "VERSION").read_text(encoding="utf-8").strip())
     elif sys.argv[1:] == ["--check-runtime"]:
         check_runtime()

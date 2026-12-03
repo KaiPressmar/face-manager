@@ -9,7 +9,7 @@ export function photoWindowBand(top: number) {
 }
 
 type PreviewState = { w: number; h: number } | "error";
-export type CachedPreview = { preview?: PreviewState; retry?: number };
+export type CachedPreview = { preview?: PreviewState; retry?: number; failureEpoch?: number };
 
 export function galleryDimensions(image: FaceImage, preview?: PreviewState) {
   const previewSize = preview === "error" ? undefined : preview;

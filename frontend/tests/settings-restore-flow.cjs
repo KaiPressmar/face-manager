@@ -18,6 +18,7 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
     let verifiedLibraryId = previous.library_id;
     let restoredReads = 0;
     let retryReads = 0;
+    let confirmedChecksum;
     const themeWrites = [];
     let noteThemeWrite;
     const themeWriteStarted = new Promise((resolve) => { noteThemeWrite = resolve; });
@@ -33,9 +34,14 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
         close() {}
       };
     });
-    await page.route('**/api/library-identity', (route) => route.fulfill({ json: { library_id: verifiedLibraryId } }));
+    const recoveryError = { detail: 'Die Bibliothek muss repariert werden.', code: 'library_recovery_required' };
+    await page.route('**/api/library-identity', (route) => snapshot === null
+      ? route.fulfill({ status: 503, json: recoveryError }) : route.fulfill({ json: { library_id: verifiedLibraryId } }));
+    await page.route('**/api/ui-preferences', (route) => snapshot === null
+      ? route.fulfill({ status: 503, json: recoveryError }) : route.continue());
     await page.route('**/api/settings', async (route) => {
       if (route.request().method() === 'GET') {
+        if (snapshot === null) return route.fulfill({ status: 503, json: recoveryError });
         if (snapshot === restored) restoredReads++;
         if (snapshot === retryRestore && retryReads++ === 0) {
           return route.fulfill({ status: 503, json: { detail: 'Einstellungen kurz nicht verfügbar' } });
@@ -58,10 +64,13 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
       return route.fulfill({ json: { ...previous, ui_theme: 'light' } });
     });
 
-    await page.route('**/api/database/restore-preview', (route) => route.fulfill({ json: {
-      photos: 1, people: 0, albums: 0, checksum: 'a'.repeat(64),
-    } }));
+    await page.route('**/api/database/restore-preview', (route) => {
+      if (!route.request().postDataBuffer()?.length) return route.continue();
+      return route.fulfill({ json: { photos: 1, people: 0, albums: 0, checksum: 'a'.repeat(64) } });
+    });
     await page.route('**/api/database/import', (route) => {
+      confirmedChecksum = route.request().headers()['x-restore-sha256'];
+      if (snapshot === null) verifiedLibraryId = restored.library_id;
       snapshot = restored;
       return route.fulfill({ json: { status: 'imported' } });
     });
@@ -71,6 +80,13 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
     const theme = page.getByRole('combobox', { name: 'Farbschema der Anwendung' });
     await cache.waitFor();
     assert.equal(await cache.inputValue(), '768');
+    const backupInput = page.locator('input[type=file][accept*=".sqlite"]').first();
+    await backupInput.setInputFiles({
+      name: 'LeereSicherung.sqlite', mimeType: 'application/octet-stream', buffer: Buffer.alloc(0),
+    });
+    await page.getByText('Die ausgewählte Sicherungsdatei ist leer.', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('dialog', { name: 'Bibliothek aus Sicherung wiederherstellen?' }).count(), 0);
+
     await theme.selectOption('light');
     await themeWriteStarted;
     await theme.selectOption('system');
@@ -79,6 +95,8 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
       name: 'Beispielsicherung.sqlite', mimeType: 'application/octet-stream', buffer: Buffer.from('fixture'),
     });
     const confirmation = page.getByRole('dialog', { name: 'Bibliothek aus Sicherung wiederherstellen?' });
+    await confirmation.getByText('Du kannst ihn anschließend über „Vorherige Bibliothek“ speichern.', { exact: false }).waitFor();
+    assert.equal(await confirmation.getByText('in einem Wiederherstellungsordner', { exact: false }).count(), 0);
     await confirmation.getByRole('button', { name: 'Bibliothek wiederherstellen' }).click();
     await page.getByText('Die Sicherung wurde wiederhergestellt.', { exact: true }).waitFor();
     assert.ok(restoredReads > 0);
@@ -131,7 +149,25 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
     }, verifiedLibraryId);
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
     assert.equal(retryReads, 2, 'Theme should retry the transient failure without opening Settings');
-    console.log('PASS restore settings: restored cache and theme, stale queued write skipped, concurrent edit preserved and transient failure retried from Bilder');
+
+    snapshot = null;
+    confirmedChecksum = undefined;
+    await page.reload();
+    await page.getByRole('button', { name: 'Wiederherstellung öffnen' }).click();
+    await page.getByText('Die Bibliothek muss repariert werden.', { exact: true }).waitFor();
+    const chooserPromise = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Sicherung wiederherstellen', exact: true }).click();
+    await (await chooserPromise).setFiles({
+      name: 'ExterneSicherung.sqlite', mimeType: 'application/octet-stream', buffer: Buffer.from('fixture'),
+    });
+    await confirmation.getByText('in einem Wiederherstellungsordner zur späteren Prüfung', { exact: false }).waitFor();
+    assert.equal(await confirmation.getByText('Du kannst ihn anschließend über „Vorherige Bibliothek“ speichern.', { exact: false }).count(), 0);
+    await confirmation.getByText('Offene Importe aus der Sicherung bleiben pausiert.', { exact: true }).waitFor();
+    await confirmation.getByRole('button', { name: 'Bibliothek wiederherstellen' }).click();
+    await page.getByText('Die Sicherung wurde wiederhergestellt.', { exact: true }).waitFor();
+    await cache.waitFor();
+    assert.equal(confirmedChecksum, 'a'.repeat(64));
+    console.log('PASS restore settings: restored preferences, stale writes blocked, transient failure retried, and external rescue accessible');
   } finally {
     releaseThemeWrite?.();
     releaseExternalRead?.();

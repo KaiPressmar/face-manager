@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from contextlib import AbstractContextManager, nullcontext
 from typing import Callable
 
 
@@ -21,45 +22,60 @@ class PersonSuggestionWorker:
         *,
         interval_seconds: float = 5.0,
         name: str = "person-suggestions",
+        work_slot: Callable[[], AbstractContextManager[bool]] = lambda: nullcontext(True),
     ) -> None:
         self._is_ready = is_ready
         self._refresh = refresh
         self._on_publish = on_publish
         self._interval = max(0.01, interval_seconds)
         self._name = name
+        self._work_slot = work_slot
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._restart_on_exit = False
         self.active = False
 
     def start(self) -> None:
         """Start polling and check for work left by a previous process."""
         with self._lock:
             if self._thread is not None:
+                self._restart_on_exit = self._stop.is_set()
                 return
-            self._stop.clear()
-            thread = threading.Thread(
-                target=self._run, name=f"{self._name}-worker", daemon=True
-            )
-            thread.start()
-            self._thread = thread
+            self._start_locked()
+
+    def _start_locked(self) -> None:
+        self._restart_on_exit = False
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._run, name=f"{self._name}-worker", daemon=True
+        )
+        self._thread.start()
 
     def wake(self) -> None:
         """Ask for an early check after the surrounding state changes."""
         self._wake.set()
 
-    def stop(self) -> bool:
-        """Stop polling and report whether there was a worker to stop."""
+    @property
+    def running(self) -> bool:
         with self._lock:
-            thread = self._thread
-            if thread is None:
-                return False
+            return self._thread is not None
+
+    def request_stop(self) -> None:
+        with self._lock:
+            self._restart_on_exit = False
             self._stop.set()
             self._wake.set()
-        if thread is not threading.current_thread():
-            thread.join()
-        return True
+
+    def stop(self, timeout: float = 2.0) -> bool:
+        """Report whether a running worker stopped before the timeout."""
+        self.request_stop()
+        with self._lock:
+            thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout)
+        return thread is not None and not thread.is_alive()
 
     def _run(self) -> None:
         publish_pending = False
@@ -70,12 +86,14 @@ class PersonSuggestionWorker:
                     return
                 try:
                     if self._is_ready() and not self._stop.is_set():
-                        self.active = True
-                        try:
-                            if self._refresh():
-                                publish_pending = True
-                        finally:
-                            self.active = False
+                        with self._work_slot() as admitted:
+                            if admitted:
+                                self.active = True
+                                try:
+                                    if self._refresh():
+                                        publish_pending = True
+                                finally:
+                                    self.active = False
                         if publish_pending and not self._stop.is_set():
                             self._on_publish()
                             publish_pending = False
@@ -85,3 +103,5 @@ class PersonSuggestionWorker:
         finally:
             with self._lock:
                 self._thread = None
+                if self._restart_on_exit:
+                    self._start_locked()

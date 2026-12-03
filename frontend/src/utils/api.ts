@@ -75,6 +75,14 @@ export function eventsUrl() {
   return `${API_BASE}/events`;
 }
 
+export class LibraryRecoveryRequired extends Error {}
+
+export async function requiresLibraryRecovery(response: Response) {
+  if (response.status !== 503) return false;
+  const body = await response.clone().json().catch(() => null);
+  return body?.code === "library_recovery_required";
+}
+
 let libraryMediaRevision = 0;
 
 export function invalidateLibraryMediaUrls() {
@@ -122,6 +130,12 @@ export interface RuntimeInfo {
   provider_initialized?: boolean;
   host_platform: "windows" | "linux";
   display_platform?: "windows" | "linux";
+  hardware?: {
+    cpu_name: string | null;
+    architecture: string;
+    graphics: { vendor: string; pci_id: string }[];
+    graphics_complete: boolean;
+  } | null;
 }
 
 export interface ReleaseNotesSection {
@@ -165,6 +179,13 @@ export interface UpdateDownloadState {
   total_bytes?: number | null;
   sha256?: string;
   error?: string;
+  ubuntu_installation?: UbuntuInstallResult | null;
+}
+
+export interface UbuntuInstallResult {
+  version: string;
+  status: "pending" | "installed" | "shutdown_timeout" | "checksum_failed" | "apt_failed";
+  exit_code: number;
 }
 
 export interface AppSettings {
@@ -504,8 +525,23 @@ export interface ThumbnailWarmupState {
   task: ThumbnailWarmupTask | null;
 }
 
-export async function fetchRuntimeInfo(): Promise<RuntimeInfo> {
-  const res = await apiFetch(`${API_BASE}/runtime`);
+export interface PhotoSourceAvailability {
+  unavailable: { path: string; folders: string[] }[];
+}
+
+export async function fetchPhotoSourceAvailability(signal: AbortSignal): Promise<PhotoSourceAvailability> {
+  const response = await apiFetch(`${API_BASE}/photo-sources/availability`, { signal });
+  if (!response.ok) throw new Error("Die Foto-Speicherorte konnten nicht geprüft werden.");
+  return await response.json();
+}
+
+export async function recheckPhotoSources(): Promise<void> {
+  const response = await apiFetch(`${API_BASE}/photo-sources/recheck`, { method: "POST" });
+  if (!response.ok) throw new Error(await readApiError(response, "Die Prüfung konnte nicht gestartet werden."));
+}
+
+export async function fetchRuntimeInfo(signal?: AbortSignal): Promise<RuntimeInfo> {
+  const res = await apiFetch(`${API_BASE}/runtime`, { signal });
   if (!res.ok) {
     throw new Error("Informationen zur Bilderkennung sind nicht verfügbar.");
   }
@@ -542,7 +578,7 @@ export async function acknowledgeCurrentReleaseNotes(): Promise<void> {
     method: "POST",
   });
   if (!res.ok) {
-    throw new Error("Die Versionshinweise konnten nicht bestätigt werden.");
+    throw new Error(await readApiError(res, "Die Versionshinweise konnten nicht bestätigt werden."));
   }
 }
 
@@ -577,8 +613,8 @@ export async function startUpdateDownload(version: string): Promise<UpdateDownlo
   return await res.json();
 }
 
-export async function fetchUpdateDownloadState(): Promise<UpdateDownloadState> {
-  const res = await apiFetch(`${API_BASE}/updates/download`);
+export async function fetchUpdateDownloadState(signal?: AbortSignal): Promise<UpdateDownloadState> {
+  const res = await apiFetch(`${API_BASE}/updates/download`, { signal });
   if (!res.ok) {
     throw new Error("Der Downloadstatus ist nicht verfügbar.");
   }
@@ -610,7 +646,10 @@ export async function installDownloadedUpdate(version: string): Promise<void> {
 export async function fetchSettings(): Promise<AppSettings> {
   const res = await apiFetch(`${API_BASE}/settings`);
   if (!res.ok) {
-    throw new Error("Die Einstellungen sind nicht verfügbar.");
+    const recoveryRequired = await requiresLibraryRecovery(res);
+    const message = await readApiError(res, "Die Einstellungen sind nicht verfügbar.");
+    if (recoveryRequired) throw new LibraryRecoveryRequired(message);
+    throw new Error(message);
   }
   return await res.json();
 }
@@ -1118,9 +1157,11 @@ export async function fetchPersonSuggestions(signal?: AbortSignal) {
   const items: PersonSuggestion[] = Array.isArray(payload)
     ? payload.filter((item) => typeof item?.proposal_token === "string" && Array.isArray(item.face_ids))
     : [];
+  const reviewable = res.headers.get("X-Person-Suggestions-Reviewable");
   return {
     items,
     pending: res.headers.get("X-Person-Suggestions-Pending") === "1",
+    reviewable: reviewable === null ? undefined : reviewable === "1",
     libraryId: res.headers.get("X-Assignment-Library-Id"),
   };
 }

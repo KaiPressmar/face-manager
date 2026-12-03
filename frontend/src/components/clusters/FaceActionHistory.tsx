@@ -126,8 +126,10 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
     <div className="face-action-history__tools">
       {compact && !open && recentUndo && renderUndo(true)}
       {!compact && controls}
-      {history && <button ref={historyButton} type="button" className="secondary-button face-action-history__open" onClick={() => setOpen(true)}>
-        Änderungsverlauf
+      {history && <button ref={historyButton} type="button" className="secondary-button face-action-history__open"
+        aria-label="Änderungsverlauf" onClick={() => setOpen(true)}>
+        <span className="face-action-history__label">Änderungsverlauf</span>
+        <span className="face-action-history__label-compact">Verlauf</span>
       </button>}
     </div>
     {history && open && <div className="modal-backdrop" onMouseDown={(event) => {

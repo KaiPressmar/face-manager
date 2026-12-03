@@ -32,6 +32,7 @@ import {
 } from "../../utils/api";
 import { subscribeToTopic } from "../../utils/events";
 import { countWithLabel } from "../../utils/germanFormatting";
+import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import ClusterFacesGrid from "./ClusterFacesGrid";
 import FaceGroupGallery from "./FaceGroupGallery";
 import ClusterList from "./ClusterList";
@@ -203,6 +204,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const [reviewSuggestions, setReviewSuggestions] = useState<ReviewSuggestion[]>([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(true);
   const [suggestionsPending, setSuggestionsPending] = useState(false);
+  const [personSuggestionsBlocked, setPersonSuggestionsBlocked] = useState(false);
   const [suggestionsError, setSuggestionsError] = useState<string | null>(null);
   const autoReviewToken = useRef<number>();
   const [workflowFeedback, setWorkflowFeedback] = useState<ReviewFeedback | null>(null);
@@ -280,6 +282,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const sidebarRef = useRef<HTMLElement>(null);
   const reviewPageRef = useRef<HTMLDivElement>(null);
   const compactBackRef = useRef<HTMLButtonElement>(null);
+  const compactNavigationRef = useRef<HTMLDivElement>(null);
   const compactSidebarScroll = useRef<Partial<Record<ReviewWorkspaceView, number>>>({});
   const compactListOpener = useRef<HTMLElement | null>(null);
   const compactFocus = useRef<"list" | "detail">();
@@ -288,6 +291,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const pendingWorkspaceScroll = useRef<Pick<ReviewWorkspace, "scrollTop" | "sidebarTop">>();
   const pendingArchiveScroll = useRef<string>();
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
+  const appendedSectionFocus = useRef<{ key: string; scope: string }>();
   const liveRefreshTimerRef = useRef<number | null>(null);
   const needsCatchUpRefreshRef = useRef(false);
   const getDetailScroller = React.useCallback(
@@ -552,6 +556,15 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         : `Kategorie: ${currentScope?.label || UNKNOWN_PERSON_LABEL}`;
 
   const scopeResetKey = `${workspaceView}:${currentScope?.label ?? ""}:${selectedReviewGroupKey ?? ""}`;
+  useLayoutEffect(() => {
+    const appended = appendedSectionFocus.current;
+    if (!appended) return;
+    appendedSectionFocus.current = undefined;
+    if (active && showDetail && appended.scope === scopeResetKey) {
+      sectionRefs.current[appended.key]?.focus();
+    }
+  }, [active, scopeResetKey, showDetail, visibleSections]);
+
   useEffect(() => {
     setVisibleSectionCount(SECTION_BATCH_SIZE);
   }, [scopeResetKey]);
@@ -568,11 +581,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     }
     // A direct compact route already shows only its selected group.
     if (compactDetail && activeSectionKey === sectionKey) return true;
-    const nextTop =
-      scroller.scrollTop +
-      node.getBoundingClientRect().top -
-      scroller.getBoundingClientRect().top -
-      8;
+    const offset = (node.getBoundingClientRect().top - scroller.getBoundingClientRect().top) / workspaceLayoutScale();
+    const nextTop = scroller.scrollTop + offset - 8;
     scroller.scrollTo({ top: Math.max(0, nextTop), behavior });
     return true;
   }, [activeSectionKey, compactDetail, getDetailScroller]);
@@ -595,7 +605,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     if (!anchor) return null;
     return {
       key: anchor.key,
-      offset: anchor.node.getBoundingClientRect().top - scrollerTop,
+      offset: (anchor.node.getBoundingClientRect().top - scrollerTop) / workspaceLayoutScale(),
     };
   }, [getDetailScroller, showDetail]);
 
@@ -609,8 +619,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           if (!scroller || !node || pendingMainScrollClusterIdRef.current !== null) {
             return;
           }
-          const nextOffset =
-            node.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+          const nextOffset = (node.getBoundingClientRect().top - scroller.getBoundingClientRect().top) / workspaceLayoutScale();
           scroller.scrollTop += nextOffset - anchor.offset;
         });
       });
@@ -738,11 +747,12 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     const scroller = pane?.closest<HTMLElement>(".page-content");
     if (!pane || pane.hidden || !scroller?.scrollTop || suggestionAnchor.current) return;
     const viewport = scroller.getBoundingClientRect();
+    const scale = workspaceLayoutScale();
     const cards = Array.from(pane.querySelectorAll<HTMLElement>("[data-suggestion-anchor]"))
       .flatMap((card) => {
         const { top, bottom } = card.getBoundingClientRect();
         return bottom > viewport.top && top < viewport.bottom
-          ? [{ key: card.dataset.suggestionAnchor!, top }]
+          ? [{ key: card.dataset.suggestionAnchor!, top: (top - viewport.top) / scale }]
           : [];
       });
     suggestionAnchor.current = { scroller, cards };
@@ -757,7 +767,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     for (const { key, top } of anchor.cards) {
       const card = cards.get(key);
       if (!card) continue;
-      anchor.scroller.scrollTop += card.getBoundingClientRect().top - top;
+      const offset = (card.getBoundingClientRect().top - anchor.scroller.getBoundingClientRect().top) / workspaceLayoutScale();
+      anchor.scroller.scrollTop += offset - top;
       break;
     }
   });
@@ -775,7 +786,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       captureSuggestionAnchor();
       const sameLibrary = people.libraryId === suggestionLibrary.current;
       suggestionLibrary.current = people.libraryId;
-      if (!people.pending || !sameLibrary) setPersonSuggestions(people.items);
+      if (!people.pending || !sameLibrary || people.reviewable) setPersonSuggestions(people.items);
+      setPersonSuggestionsBlocked(people.reviewable === false);
       setReviewSuggestions(people.libraryId ? reviews.filter((item) => item.library_id === people.libraryId) : reviews);
       setSuggestionsPending(people.pending);
       setSuggestionsError(null);
@@ -932,6 +944,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     setWorkflowFeedback(null);
     setAssignmentRevision((value) => value + 1);
     setPersonSuggestions([]);
+    setPersonSuggestionsBlocked(false);
     setReviewSuggestions([]);
     setSuggestionsPending(false);
     setSuggestionsError(null);
@@ -1483,7 +1496,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   }, [loadSidebarData, loadTargetDetails, selectedTarget]);
 
   const runSuggestionAction = async (save: () => Promise<Omit<ReviewFeedback, "kind">>) => {
-    if (suggestionMutation.current || isMutating || suggestionsLoading || suggestionsPending || suggestionsError) return false;
+    if (suggestionMutation.current || isMutating || suggestionsError) return false;
     const { signal } = libraryRequests.current;
     suggestionMutation.current = signal;
     suggestionRequest.current?.abort();
@@ -1528,6 +1541,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   };
 
   const handleAcceptSelectedPeople = (assignments: PersonSuggestionDecision[]) => {
+    if (personSuggestionsBlocked) return Promise.resolve(false);
     return runSuggestionAction(async () => {
       const { signal } = libraryRequests.current;
       const result = await acceptPersonSuggestionsWithHistory(assignments);
@@ -1540,6 +1554,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   };
 
   const handleDismissSuggestion = (item: PersonSuggestion) => {
+    if (personSuggestionsBlocked) return Promise.resolve(false);
     return runSuggestionAction(async () => {
       const { signal } = libraryRequests.current;
       await dismissPersonSuggestion(item);
@@ -1963,6 +1978,19 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
 
   const hasCompactDetail = compactDetail && workspaceView !== "suggestions" && !sharedReviewActive;
   const hasCompactList = compact && !compactDetail && !profileCorrection && workspaceView !== "suggestions" && !sharedReviewActive;
+  useLayoutEffect(() => {
+    const navigation = compactNavigationRef.current;
+    const scroller = getDetailScroller();
+    if (!navigation || !scroller) return;
+
+    const update = () => navigation.toggleAttribute("data-unpinned", navigation.offsetHeight * 2 > scroller.clientHeight);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(navigation);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [getDetailScroller, hasCompactDetail]);
+
   return (
     <div
       ref={reviewPageRef}
@@ -1977,15 +2005,39 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           : "review-page review-page--workspace"
       }
     >
-      <header className="review-page__header" hidden={!!proposalDetail}>
-        <h1>{profileCorrection && profileName ? `Zuordnungen von ${profileName}` : "Gesichter prüfen"}</h1>
-        {navigationTarget?.autoReview && autoReviewToken.current === navigationTarget.token &&
-          (suggestionsLoading || suggestionsPending || isListLoading || (!listReady && !listError)) &&
-          <p role="status">Prüfbereiche werden geladen …</p>}
-        {workspaceView === "suggestions" && !sharedReviewActive && suggestionsPending && suggestionCount > 0 && (
-          <p role="status">Vorschläge werden aktualisiert …</p>
-        )}
-      </header>
+      <div className="review-page__heading" hidden={!!proposalDetail}>
+        <header className="review-page__header">
+          <h1>{profileCorrection && profileName ? `Zuordnungen von ${profileName}` : "Gesichter prüfen"}</h1>
+          {navigationTarget?.autoReview && autoReviewToken.current === navigationTarget.token &&
+            (suggestionsLoading || suggestionsPending || isListLoading || (!listReady && !listError)) &&
+            <p role="status">Prüfbereiche werden geladen …</p>}
+        </header>
+        {!sharedReviewActive && !proposalDetail && <div
+          ref={hasCompactDetail ? compactNavigationRef : undefined}
+          className={hasCompactDetail ? "cluster-compact-navigation" : "cluster-workspace-navigation"}>
+          {hasCompactDetail && <button type="button" className="secondary-button cluster-compact-back" ref={compactBackRef} onClick={() => {
+            compactFocus.current = "list";
+            selectWorkspaceView(workspaceView, true);
+          }}><span aria-hidden="true">←</span> Zur Gruppenliste</button>}
+          {hasCompactDetail && hasFaceSelection && (
+            <button className="secondary-button cluster-compact-selection" type="button" onClick={() => {
+              const header = headerRef.current;
+              header?.scrollIntoView({ block: "start" });
+              header?.querySelector<HTMLInputElement>('[role="combobox"]')?.focus({ preventScroll: true });
+            }}>Auswahl bearbeiten ({checkedFaceIds.length})</button>
+          )}
+          <FaceActionHistory active={active} busy={isMutating} compact={compact} revision={assignmentRevision}
+            recentActionId={workflowFeedback?.undoActionId}
+            recentActionDescription={workflowFeedbackId}
+            onBusy={setIsMutating} onChanged={async () => {
+              setSelectedFaceIds([]);
+              setWorkflowFeedback(null);
+              setAssignmentRevision((value) => value + 1);
+              ensurePersonsLoaded(true);
+              await Promise.all([refreshAllData(), loadSuggestions()]);
+            }} />
+        </div>}
+      </div>
 
       {profileCorrection ? <div className="person-review-return">
         <button className="secondary-button" type="button" onClick={() => onNavigateReview?.({ reviewView: "directory", personId: profileId })}>
@@ -2032,29 +2084,6 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
             onClick={() => void loadSidebarData(false, true)}>Gesichtsgruppen erneut laden</button>
         </div>
       )}
-      {!sharedReviewActive && !proposalDetail && <div className={hasCompactDetail ? "cluster-compact-navigation" : "cluster-workspace-navigation"}>
-        {hasCompactDetail && <button type="button" className="secondary-button cluster-compact-back" ref={compactBackRef} onClick={() => {
-          compactFocus.current = "list";
-          selectWorkspaceView(workspaceView, true);
-        }}><span aria-hidden="true">←</span> Zur Gruppenliste</button>}
-        {hasCompactDetail && hasFaceSelection && (
-          <button className="secondary-button cluster-compact-selection" type="button" onClick={() => {
-            const header = headerRef.current;
-            header?.scrollIntoView({ block: "start" });
-            header?.querySelector<HTMLInputElement>('[role="combobox"]')?.focus({ preventScroll: true });
-          }}>Auswahl bearbeiten ({checkedFaceIds.length})</button>
-        )}
-        <FaceActionHistory active={active} busy={isMutating} compact={compact} revision={assignmentRevision}
-          recentActionId={workflowFeedback?.undoActionId}
-          recentActionDescription={workflowFeedbackId}
-          onBusy={setIsMutating} onChanged={async () => {
-            setSelectedFaceIds([]);
-            setWorkflowFeedback(null);
-            setAssignmentRevision((value) => value + 1);
-            ensurePersonsLoaded(true);
-            await Promise.all([refreshAllData(), loadSuggestions()]);
-          }} />
-      </div>}
 
       <div ref={suggestionPane} hidden={workspaceView !== "suggestions" || sharedReviewActive}>
         <ReviewInbox
@@ -2063,6 +2092,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           personSuggestions={personSuggestions}
           reviewSuggestions={reviewSuggestions}
           busy={isMutating}
+          personSuggestionsBlocked={personSuggestionsBlocked}
           loading={suggestionsLoading || suggestionsPending}
           error={suggestionsError}
           onRetry={loadSuggestions}
@@ -2280,6 +2310,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
                       sectionFaceIds.every((id) => selectedFaceIdSet.has(id));
                     const isActiveSection = activeSectionKey === section.key;
                     const loadError = section.clusterId === null ? "" : clusterErrors[section.clusterId];
+                    const sectionTitle = <>
+                      <strong>{section.label}</strong>
+                      <span>{countWithLabel(section.faceCount, "Gesicht", "Gesichter")}{newCount > 0 && ` · ${newCount} neu`}</span>
+                    </>;
                     return (
                       <section
                         className={
@@ -2289,28 +2323,26 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
                         }
                         key={section.key}
                         data-section-key={section.key}
+                        aria-label={section.label}
+                        tabIndex={-1}
                         ref={(node) => {
                           sectionRefs.current[section.key] = node;
                         }}
-                        onClick={() => {
-                          if (section.clusterId != null && !isActiveSection) {
-                            selectCluster(section.clusterId, { source: "explicit" });
-                          }
-                        }}
                       >
                         <header className="cluster-group-card__header">
-                          <div>
-                            <strong>{section.label}</strong>
-                            <span>{countWithLabel(section.faceCount, "Gesicht", "Gesichter")}{newCount > 0 && ` · ${newCount} neu`}</span>
-                          </div>
+                          {section.clusterId === null ? <div>{sectionTitle}</div> :
+                            <button className="cluster-group-card__title" type="button" aria-current={isActiveSection || undefined}
+                              tabIndex={isActiveSection ? -1 : undefined}
+                              onClick={() => {
+                                if (section.clusterId !== null && !isActiveSection) {
+                                  selectCluster(section.clusterId, { source: "explicit" });
+                                }
+                              }}>{sectionTitle}</button>}
                           <button
                             className="cluster-selection-status__link"
                             type="button"
                             disabled={!section.loaded || sectionFaceIds.length === 0}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setFaceGroupSelection(sectionFaceIds, !allMarked);
-                            }}
+                            onClick={() => setFaceGroupSelection(sectionFaceIds, !allMarked)}
                           >
                             {allMarked ? "Markierung entfernen" : importJobId ? "Neue auswählen" : "Alle auswählen"}
                           </button>
@@ -2345,9 +2377,12 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
                     <button
                       className="cluster-nav-load-more"
                       type="button"
-                      onClick={() =>
-                        setVisibleSectionCount((count) => count + SECTION_BATCH_SIZE)
-                      }
+                      onClick={() => {
+                        const nextSection = scopedSections[visibleSections.length];
+                        if (!nextSection) return;
+                        appendedSectionFocus.current = { key: nextSection.key, scope: scopeResetKey };
+                        setVisibleSectionCount(visibleSections.length + SECTION_BATCH_SIZE);
+                      }}
                     >
                       Weitere {Math.min(SECTION_BATCH_SIZE, hiddenSectionCount)} Gruppen anzeigen
                     </button>

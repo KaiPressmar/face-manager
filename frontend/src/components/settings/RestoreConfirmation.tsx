@@ -7,11 +7,12 @@ import "./LibraryMaintenance.css";
 interface Props {
   file: File;
   preview: RestorePreview;
+  recovering: boolean;
   onClose: () => void;
   onConfirm: () => void;
 }
 
-export default function RestoreConfirmation({ file, preview, onClose, onConfirm }: Props) {
+export default function RestoreConfirmation({ file, preview, recovering, onClose, onConfirm }: Props) {
   const dialog = useRef<HTMLElement>(null);
   useModalFocus(dialog, onClose);
   return <div className="modal-backdrop">
@@ -24,7 +25,9 @@ export default function RestoreConfirmation({ file, preview, onClose, onConfirm 
       })}</p>}
       <p>{countWithLabel(preview.photos, "Foto", "Fotos")} · {countWithLabel(preview.people, "Person", "Personen")} · {countWithLabel(preview.albums, "Album", "Alben")}</p>
       <p>Die Sicherung ersetzt deine aktuellen Zuordnungen, Alben und Einstellungen. Deine Fotodateien bleiben an ihren Speicherorten.</p>
-      <p>Face Manager sichert den bisherigen Stand. Du kannst ihn anschließend über „Vorherige Bibliothek“ speichern. Offene Importe aus der Sicherung bleiben pausiert.</p>
+      {recovering ? <p>Falls die Rückrollkopie nicht verfügbar ist, bewahrt Face Manager die vorhandenen Bibliotheksdateien lokal in einem Wiederherstellungsordner zur späteren Prüfung auf.</p>
+        : <p>Face Manager sichert den bisherigen Stand. Du kannst ihn anschließend über „Vorherige Bibliothek“ speichern.</p>}
+      <p>Offene Importe aus der Sicherung bleiben pausiert.</p>
       <div className="settings-actions">
         <button type="button" className="secondary-button" data-initial-focus onClick={onClose}>Abbrechen</button>
         <button type="button" className="primary-button" onClick={onConfirm}>Bibliothek wiederherstellen</button>

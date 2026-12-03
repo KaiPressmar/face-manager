@@ -339,6 +339,32 @@ class ImagePathCleanupTest(unittest.TestCase):
                 review = self.finish_task(cleanup, "manual_review", generation=1)["review"]
                 self.assertEqual(review["paths"], 0)
 
+    def test_cleanup_protects_lost_nested_mount_on_the_same_device(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            bind = root / "archive"
+            bind.mkdir()
+            path = bind / "original.jpg"
+            with (
+                patch.object(schema, "DB_PATH", str(root / "database.sqlite")),
+                patch("backend.services.source_availability._linux_mountpoints", return_value=set()),
+            ):
+                schema.init_db(scan_sources=False)
+                with schema.get_conn() as conn:
+                    image_id = conn.execute(
+                        "INSERT INTO image(path, directory, filename) VALUES (?, ?, ?)",
+                        (str(path), str(bind), path.name),
+                    ).lastrowid
+                    conn.execute(
+                        "INSERT INTO image_location(image_id, path, directory, filename, file_device) VALUES (?, ?, ?, ?, ?)",
+                        (image_id, str(path), str(bind), path.name, bind.stat().st_dev),
+                    )
+                    conn.execute("INSERT INTO photo_source_mount(path) VALUES (?)", (str(bind),))
+                conn.close()
+                cleanup = ImagePathCleanup(is_idle=lambda: True, check_delay_seconds=0)
+                review = self.finish_task(cleanup, "manual_review", generation=1)["review"]
+                self.assertEqual(review["paths"], 0)
+
     def test_no_writer_during_checks_and_changed_location_is_preserved(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

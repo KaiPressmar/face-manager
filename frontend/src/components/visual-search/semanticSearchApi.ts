@@ -1,0 +1,67 @@
+import { API_BASE, readApiError } from "../../utils/api";
+import type { VisualSearchResult, VisualSearchStatus } from "./visualSearchApi";
+
+export interface SemanticSearchStatus extends VisualSearchStatus {
+  model_installed: boolean;
+  model_health?: "missing" | "damaged" | "ready";
+  model_bytes: number;
+}
+
+export interface SemanticSearchResult extends VisualSearchResult {
+  coverage?: { total: number; indexed?: number };
+}
+
+export interface SemanticSearchScope {
+  album_id?: string;
+  from_date?: string;
+  to_date?: string;
+}
+
+export interface PhotoWorkStatus {
+  boosted: boolean;
+  workers: number;
+  effective_workers?: number;
+  active_workers?: number;
+  admission_paused?: boolean;
+  expires_at: number | null;
+}
+
+async function request<T>(path: string, fallback: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, init);
+  if (!response.ok) throw new Error(await readApiError(response, fallback));
+  return response.json();
+}
+
+const base = "/semantic-search";
+const json = (body: object) => ({ headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+export const fetchSemanticSearchStatus = (signal?: AbortSignal) =>
+  request<SemanticSearchStatus>(`${base}/status`, "Inhaltssuche konnte nicht geladen werden.", { signal });
+
+export const updateSemanticSearch = (change: { enabled: boolean } | { paused: boolean }) =>
+  request<SemanticSearchStatus>(`${base}/status`, "Die Einstellung konnte nicht gespeichert werden.", { method: "PATCH", ...json(change) });
+
+export const clearSemanticSearchIndex = () =>
+  request<SemanticSearchStatus>(`${base}/index`, "Der Inhaltsindex konnte nicht gelöscht werden.", { method: "DELETE" });
+
+export const installSemanticSearchModel = (file: File) =>
+  request<SemanticSearchStatus>(`${base}/model`, "Das Modellpaket konnte nicht installiert werden.", {
+    method: "POST", headers: { "Content-Type": "application/zip" }, body: file,
+  });
+
+export const downloadSemanticSearchModel = () =>
+  request<SemanticSearchStatus>(`${base}/model/download`, "Das Modellpaket konnte nicht heruntergeladen werden.", {
+    method: "POST",
+  });
+
+export const searchPhotoContent = (text: string, scope: SemanticSearchScope, signal: AbortSignal) =>
+  request<SemanticSearchResult>(`${base}/query`, "Fotos konnten nicht nach Inhalt durchsucht werden.", {
+    method: "POST", ...json({ text, ...scope }), signal,
+  });
+
+export const fetchPhotoWorkStatus = (signal?: AbortSignal) =>
+  request<PhotoWorkStatus>("/photo-work/status", "Der Arbeitsstatus konnte nicht geladen werden.", { signal });
+
+export const setPhotoWorkBoost = (active: boolean) =>
+  request<PhotoWorkStatus>(active ? "/photo-work/boost?until_complete=true" : "/photo-work/boost", "Die Beschleunigung konnte nicht geändert werden.", {
+    method: active ? "POST" : "DELETE",
+  });

@@ -4,7 +4,6 @@ import hmac
 import logging
 import os
 import re
-import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -12,12 +11,13 @@ import threading
 from collections import OrderedDict
 from concurrent.futures import Future
 from functools import partial, wraps
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager, closing, contextmanager
 from datetime import date, datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from queue import Full, Queue
-from time import monotonic
+from time import monotonic, sleep
+from uuid import uuid4
 from typing import Annotated, List, Literal
 
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request
@@ -39,6 +39,7 @@ from .api.albums import router as albums_router
 from .api.import_sources import create_import_sources_router, normalized_source_path
 from .api.map import router as map_router
 from .api.photo_selection import _GeoSelectionBody, optional_map_bounds, validated_photo_selection
+from .api.semantic_search import create_semantic_search_router
 from .api.visual_search import create_visual_search_router
 from .changelog import ChangelogError, find_release, load_changelog, released_versions
 from .config import (
@@ -51,14 +52,14 @@ from .config import (
     get_frontend_dist_dir,
 )
 from .db.errors import sqlite_is_busy
-from .db.schema import get_conn, init_db
+from .db.schema import get_conn, init_db, sqlite_busy_timeout
 from .error_logging import (
     DEFAULT_FILE_LOG_LEVEL,
-    apply_persisted_file_log_level,
     configure_error_logging,
     install_global_exception_hooks,
 )
-from .models.face_model import get_runtime_provider_details
+from .models.face_model import get_compute_mode, get_runtime_provider_details
+from .models.semantic_model import SEMANTIC_ENCODER_VERSION, load_semantic_encoder
 from .models.visual_model import VISUAL_ENCODER_VERSION, load_visual_encoder
 from .services.archive_repair import (
     apply_archive_repair,
@@ -131,7 +132,17 @@ from .services.filename_format import (
     build_filename_person_format_summary,
 )
 from .services.filesystem_paths import filesystem_path
+from .services.photo_data_backfill import PhotoDataBackfill
 from .services.photo_identity import RegisteredPhotoChanged, file_identity
+from .services.photo_source_monitor import PhotoSourceMonitor
+from .services.source_availability import load_photo_source_expectation, remember_source_mounts
+from .services.photo_source_probe import probe_photo_source_isolated
+from .services.photo_work import PhotoWork, WorkCost
+from .services.library_recovery import (
+    LibraryRecoveryError, RestoreOutcome, RollbackSnapshotUnavailable,
+    arm_external_restore, arm_restore, commit_restore, has_pending_restore,
+    recover_interrupted_restore, replace_restore_database,
+)
 from .services.face_thumbnail_warmup import FaceThumbnailWarmupQueue
 from .services.face_action_history import FaceActionConflict, face_action_history, replay_face_action
 from .services.cache import app_cache
@@ -171,6 +182,7 @@ from .services.storage import (
     DEFAULT_UI_THEME,
     ManualFaceConflictError,
     StaleFaceAssignmentError,
+    PersonSuggestionBusyError,
     StalePersonSuggestionError,
     _safe_float,
     assign_cluster_to_person,
@@ -243,6 +255,7 @@ from .services.storage import (
     count_reclusterable_faces,
     count_scoped_reclusterable_faces,
     recluster_all_active_faces,
+    repair_active_inbox_faces,
     refresh_pending_person_suggestions,
     set_cluster_distance_threshold,
     set_trusted_assignment_examples,
@@ -262,7 +275,58 @@ configure_error_logging()
 install_global_exception_hooks()
 logger = logging.getLogger("face_manager.api")
 
-init_db(scan_sources=False)
+def validate_database_file(path: Path) -> dict[str, int]:
+    """Verify a SQLite snapshot without modifying it and return its summary."""
+    required = {
+        "image": {"id", "path", "directory", "filename"},
+        "face": {"id", "image_id", "cluster_id", "bbox_x", "bbox_y", "bbox_w", "bbox_h"},
+        "cluster": {"id", "label", "person_id"},
+        "person": {"id", "name"},
+    }
+    conn = None
+    try:
+        conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+        conn.execute("PRAGMA trusted_schema = OFF")
+        rows = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+        if conn.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+            raise sqlite3.DatabaseError("Database integrity check failed")
+        table_names = {row[0] for row in rows}
+        if any(table not in table_names or not columns.issubset({
+            row[1] for row in conn.execute(f"PRAGMA table_info({table})")
+        }) for table, columns in required.items()):
+            raise HTTPException(
+                status_code=400,
+                detail="In der ausgewählten Datei fehlen benötigte Face-Manager-Daten.",
+            )
+        return {
+            "photos": conn.execute("SELECT COUNT(*) FROM image").fetchone()[0],
+            "people": conn.execute("SELECT COUNT(*) FROM person").fetchone()[0],
+            "albums": conn.execute("SELECT COUNT(*) FROM album").fetchone()[0] if "album" in table_names else 0,
+        }
+    except sqlite3.DatabaseError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Die ausgewählte Datei ist keine gültige Face-Manager-Sicherung.",
+        ) from exc
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+_startup_database = Path(DB_PATH)
+_recovered_at_startup = None
+try:
+    _recovered_at_startup = recover_interrupted_restore(_startup_database, validate_database_file)
+    if _recovered_at_startup is RestoreOutcome.ROLLBACK:
+        init_db(recover=False, scan_sources=False)
+        commit_restore(_startup_database)
+except (LibraryRecoveryError, OSError, HTTPException, sqlite3.Error):
+    logger.exception("The interrupted library restore requires attention")
+    library.set_recovery_required(True)
+if not library.recovery_required and _recovered_at_startup is None:
+    init_db(scan_sources=False)
 
 _import_activity_lock = threading.Lock()
 _import_was_busy = False
@@ -276,6 +340,7 @@ _IMAGE_GEOMETRY_RETRY_SECONDS = 1.0
 _IMAGE_GEOMETRY_RETRY_BATCH = 32
 _MAX_PENDING_IMAGE_GEOMETRY = 1024
 PERSON_SUGGESTIONS_PENDING_HEADER = "X-Person-Suggestions-Pending"
+PERSON_SUGGESTIONS_REVIEWABLE_HEADER = "X-Person-Suggestions-Reviewable"
 ASSIGNMENT_LIBRARY_ID_HEADER = "X-Assignment-Library-Id"
 
 
@@ -309,9 +374,47 @@ def _describe_background_activity() -> str | None:
 
 # How long an interactive write waits for a background pass to step aside.
 CLUSTER_YIELD_TIMEOUT_SECONDS = 2.0
+INTERACTIVE_LIBRARY_LOCK_TIMEOUT_SECONDS = .15
+INTERACTIVE_SQLITE_BUSY_TIMEOUT_MS = 250
 
 
-def safe_cluster_mutation(function):
+def _library_write_busy() -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail="Die Bibliothek speichert gerade andere Änderungen. Versuche es gleich erneut.",
+        headers={"Retry-After": "2"},
+    )
+
+
+def _raise_if_sqlite_write_busy(error: sqlite3.OperationalError) -> None:
+    if sqlite_is_busy(error):
+        raise _library_write_busy() from error
+
+
+@contextmanager
+def _handle_sqlite_write_contention():
+    """Report a busy write after its transaction has rolled back."""
+    try:
+        yield
+    except PersonSuggestionBusyError as error:
+        raise _library_write_busy() from error
+    except sqlite3.OperationalError as error:
+        _raise_if_sqlite_write_busy(error)
+        raise
+
+
+@contextmanager
+def _interactive_library_write():
+    if not library.write_lock.acquire(timeout=INTERACTIVE_LIBRARY_LOCK_TIMEOUT_SECONDS):
+        raise _library_write_busy()
+    try:
+        with sqlite_busy_timeout(INTERACTIVE_SQLITE_BUSY_TIMEOUT_MS):
+            yield
+    finally:
+        library.write_lock.release()
+
+
+def safe_cluster_mutation(function=None, *, interactive=False):
     """Give interactive writes priority over background clustering.
 
     Reclustering is a low-priority optimisation, so it must never block the
@@ -320,11 +423,14 @@ def safe_cluster_mutation(function):
     over the writer slot. Nothing is lost: unfinished groups keep their dirty
     markers and are rebuilt on the next idle run.
     """
+    if function is None:
+        return partial(safe_cluster_mutation, interactive=interactive)
+
     @wraps(function)
     def guarded(*args, **kwargs):
         generation = library.get_generation()
-        auto_cluster_queue.request_cancel(timeout=CLUSTER_YIELD_TIMEOUT_SECONDS)
-        with library.write_lock:
+        auto_cluster_queue.request_cancel(timeout=0 if interactive else CLUSTER_YIELD_TIMEOUT_SECONDS)
+        with (_interactive_library_write() if interactive else library.write_lock):
             library.get_generation(generation)
             return function(*args, **kwargs)
 
@@ -408,8 +514,7 @@ def _end_import_finalization() -> None:
     # Finalization no longer blocks the writer; start any deferred clustering.
     auto_cluster_queue.notify_ready()
     person_suggestion_worker.wake()
-    if visual_search.enabled:
-        visual_search.wake()
+    _wake_photo_indexes()
 
 
 def notify_clusters_changed(reason: str) -> None:
@@ -452,7 +557,31 @@ _shared_analysis = SharedImportAnalysis(
     shared_library_preview.analysis_share, available_shares=shared_library_preview.analysis_shares,
     on_reused=shared_library_preview.note_analysis_peer, dispatch=shared_library_preview.dispatch_analysis,
 )
-_import_processor = ImportProcessor(shared_analysis=_shared_analysis)
+photo_work = PhotoWork()
+
+
+def _library_work_allowed() -> bool:
+    return not library.restoring and not library.recovery_required and not photo_work.installing
+
+
+def _import_compute_slot():
+    return photo_work.slot(
+        "import-inference", _library_work_allowed,
+        cost=WorkCost(memory_mib=192, gpu=int(get_compute_mode() == "gpu")),
+        foreground_job=True, yield_to_foreground=True,
+    )
+
+
+_import_processor = ImportProcessor(
+    shared_analysis=_shared_analysis, work_slot=_import_compute_slot,
+    input_slot=lambda: photo_work.slot(
+        "import-source", _library_work_allowed,
+        cost=WorkCost(cpu=0, memory_mib=96, io=1), foreground_job=True, yield_to_foreground=True,
+    ),
+    write_slot=lambda: photo_work.import_writer_slot(_library_work_allowed),
+    observe=partial(photo_work.observe, "import-image"),
+)
+
 
 import_queue = ImportQueue(
     auto_start=False,
@@ -461,13 +590,21 @@ import_queue = ImportQueue(
     on_before_terminal=_begin_import_finalization,
     on_after_terminal=_end_import_finalization,
     source_resume_lock=library.write_lock,
+    may_dispatch=_library_work_allowed,
+    load_existing=not library.recovery_required and _recovered_at_startup is not RestoreOutcome.EXTERNAL,
 )
 
 
 def _source_scan_idle() -> bool:
-    if library.restoring or _imports_finalizing:
+    if not _library_work_allowed() or _imports_finalizing:
         return False
     return not import_queue.has_work(include_paused=False)
+
+
+def _source_scan_generation(expected=None):
+    if photo_work.installing:
+        raise HTTPException(409, "Face Manager wird für das Update geschlossen.")
+    return library.get_generation(expected)
 
 
 def _publish_import_source_scan(source_id, status, processed, unavailable=0) -> None:
@@ -486,10 +623,13 @@ def _source_locations_changed() -> None:
 
 
 import_sources = ImportSources(
-    library_lock=library.write_lock, generation=library.get_generation, is_idle=_source_scan_idle,
+    library_lock=library.write_lock, generation=_source_scan_generation, is_idle=_source_scan_idle,
     enqueue=lambda path, **options: import_queue.enqueue(path, **options),
     relocate=lambda old, new, **options: import_queue.relocate_source(old, new, **options),
     suffixes=ImportProcessor.IMAGE_SUFFIXES, publish=_publish_import_source_scan, changed=_source_locations_changed,
+    work_slot=lambda: photo_work.slot(
+        "source-inventory", _source_scan_idle, cost=WorkCost(memory_mib=32, io=1),
+    ),
 )
 
 
@@ -507,16 +647,24 @@ def _handle_autocluster_success(_repaired_faces: int) -> None:
 def _reclustering_writer_available() -> bool:
     """Return whether the single SQLite writer is free for a clustering pass.
 
-    Reclustering shares the writer with imports, so a queued clustering task
-    must wait while an import is running, queued, paused, or finalizing. It does not
-    consult the auto-cluster queue itself, which serialises its own tasks.
+    Active imports and their finalization take priority. Parked jobs do
+    not occupy a worker or hold a database connection.
     """
-    if _imports_finalizing > 0 or library.restoring:
-        return False
-    return not import_queue.has_work()
+    return _source_scan_idle()
+
+
+def _recluster_work_slot(*, manual: bool = False):
+    return photo_work.slot(
+        "recluster", _reclustering_writer_available, cost=WorkCost(memory_mib=256),
+        foreground_job=manual,
+    )
 
 
 auto_cluster_queue = AutoClusterQueue(
+    repair_callable=partial(
+        repair_active_inbox_faces, work_slot=_recluster_work_slot,
+        observe=partial(photo_work.observe, "inbox-repair"),
+    ),
     on_success=_handle_autocluster_success,
     on_change=_publish_autocluster_throttled,
     ready_gate=_reclustering_writer_available,
@@ -525,7 +673,7 @@ auto_cluster_queue = AutoClusterQueue(
 
 def is_backend_idle_for_thumbnail_warmup() -> bool:
     """Return whether low-priority thumbnail warming may run."""
-    if library.restoring or import_queue.has_work():
+    if not _source_scan_idle():
         return False
 
     auto_cluster_snapshot = auto_cluster_queue.snapshot()
@@ -536,8 +684,12 @@ def is_backend_idle_for_thumbnail_warmup() -> bool:
 
 
 face_thumbnail_warmup_queue = FaceThumbnailWarmupQueue(
-    is_idle=is_backend_idle_for_thumbnail_warmup,
+    is_idle=lambda: is_backend_idle_for_thumbnail_warmup() and not photo_work.boosted(),
     on_change=_publish_thumbnail_warmup,
+    source_available=lambda path: not photo_source_monitor.is_unavailable(path),
+    work_slot=lambda: photo_work.slot(
+        "thumbnail-warmup", _source_scan_idle, cost=WorkCost(memory_mib=96, io=1),
+    ),
 )
 
 
@@ -573,6 +725,9 @@ image_path_cleanup = ImagePathCleanup(
     is_idle=is_backend_idle_for_path_cleanup,
     on_change=_publish_image_path_cleanup,
     before_scan=_recover_renames_before_path_cleanup,
+    work_slot=lambda: photo_work.slot(
+        "path-check", _source_scan_idle, cost=WorkCost(cpu=0, memory_mib=32, io=1),
+    ),
 )
 
 
@@ -613,17 +768,11 @@ def schedule_full_recluster(
         count_callable=(
             count_scoped_reclusterable_faces if scoped else count_reclusterable_faces
         ),
-        repair_callable=(
-            partial(
-                recluster_all_active_faces,
-                scoped=True,
-                commit_callback=_notify_recluster_commit,
-            )
-            if scoped
-            else partial(
-                recluster_all_active_faces,
-                commit_callback=_notify_recluster_commit,
-            )
+        repair_callable=partial(
+            recluster_all_active_faces, scoped=scoped,
+            commit_callback=_notify_recluster_commit,
+            work_slot=partial(_recluster_work_slot, manual=not scoped),
+            observe=partial(photo_work.observe, "recluster"),
         ),
         priority=priority,
     )
@@ -637,30 +786,31 @@ def schedule_full_recluster(
     return task
 
 
-def _apply_version_clustering_upgrade(progress_callback=None) -> int:
-    """Tune, rebuild, then atomically mark this software version as applied."""
-    try:
-        auto_tune_cluster_distance_threshold()
-    except ValueError as exc:
-        # A fresh or sparsely labelled installation cannot be calibrated yet.
-        # Re-clustering with the safe current/default profile is still required.
-        logger.info("Skipped version-start clustering auto-tune: %s", exc)
-    except Exception:
-        # Tuning is an optimization. A tuning defect must not prevent faces
-        # from being rebuilt with the newest clustering implementation.
-        logger.exception(
-            "Version-start clustering auto-tune failed; continuing with current profile"
-        )
+def _apply_version_clustering_upgrade(progress_callback=None, cancel_token=None) -> int:
+    """Tune, rebuild, then mark the version only after a completed pass."""
+    while cancel_token is None or not cancel_token.wait_if_paused():
+        with _recluster_work_slot() as admitted:
+            if admitted:
+                try:
+                    auto_tune_cluster_distance_threshold()
+                except ValueError as exc:
+                    logger.info("Skipped version-start clustering auto-tune: %s", exc)
+                except Exception:
+                    logger.exception("Version-start clustering auto-tune failed; continuing with current profile")
+                break
+        sleep(0.1)
+    if cancel_token is not None and cancel_token.is_set():
+        return 0
     rebuilt_faces = recluster_all_active_faces(
         progress_callback=progress_callback,
+        cancel_token=cancel_token,
         commit_callback=_notify_recluster_commit,
+        work_slot=_recluster_work_slot,
+        observe=partial(photo_work.observe, "recluster"),
     )
-    set_applied_clustering_version(APP_VERSION)
-    logger.info(
-        "Applied clustering algorithm for software version %s to %s faces",
-        APP_VERSION,
-        rebuilt_faces,
-    )
+    if cancel_token is None or not cancel_token.is_set():
+        set_applied_clustering_version(APP_VERSION)
+        logger.info("Applied clustering algorithm for software version %s to %s faces", APP_VERSION, rebuilt_faces)
     return rebuilt_faces
 
 
@@ -677,7 +827,7 @@ def schedule_version_clustering_upgrade() -> bool:
             _version_clustering_pending = False
             return False
 
-        if import_queue.has_work():
+        if import_queue.has_work(include_paused=False):
             _version_clustering_pending = True
             logger.info(
                 "Deferred clustering upgrade for version %s until imports are idle",
@@ -716,7 +866,7 @@ def schedule_version_clustering_upgrade() -> bool:
 
 def is_backend_idle_for_reclustering() -> bool:
     """Return whether low-priority assignment-triggered clustering may start."""
-    if import_queue.has_work():
+    if not _source_scan_idle():
         return False
     task = auto_cluster_queue.snapshot().get("task")
     return not (
@@ -738,16 +888,25 @@ idle_recluster_scheduler = IdleReclusterScheduler(
 
 def _person_suggestion_work_ready() -> bool:
     return (
-        not library.restoring
-        and not _imports_finalizing
-        and is_backend_idle_for_reclustering()
+        photo_work.may_start() and is_backend_idle_for_reclustering()
     )
+
+
+def _refresh_person_suggestions_in_background() -> bool:
+    with sqlite_busy_timeout(100):
+        try:
+            return refresh_pending_person_suggestions(can_publish=_person_suggestion_work_ready)
+        except sqlite3.OperationalError as error:
+            if not sqlite_is_busy(error):
+                raise
+            return False
 
 
 person_suggestion_worker = PersonSuggestionWorker(
     _person_suggestion_work_ready,
-    lambda: refresh_pending_person_suggestions(can_publish=_person_suggestion_work_ready),
+    _refresh_person_suggestions_in_background,
     lambda: event_hub.publish("person-suggestions", {}),
+    work_slot=lambda: photo_work.slot("person-suggestions", _person_suggestion_work_ready),
 )
 _next_face_calibration_check = 0.0
 
@@ -769,16 +928,22 @@ assignment_review_worker = PersonSuggestionWorker(
     lambda: event_hub.publish("assignment-review", {}),
     interval_seconds=1.0,
     name="assignment-review",
+    work_slot=lambda: photo_work.slot(
+        "assignment-review", _person_suggestion_work_ready, cost=WorkCost(memory_mib=128),
+    ),
 )
 
-_visual_foreground_active = 0
-_visual_foreground_last = 0.0
-_shared_photo_analysis_active = threading.Event()
+geo_backfill.work_slot = lambda: photo_work.slot(
+    "photo-metadata", lambda: _source_scan_idle() and not photo_work.boosted(),
+    cost=WorkCost(memory_mib=64, io=1),
+)
+
 _VISUAL_FOREGROUND_PREFIXES = (
     "/api/images", "/api/map", "/api/albums", "/api/clusters", "/api/faces",
     "/api/person-directory", "/api/face-review-groups", "/api/person-suggestions",
     "/api/review-suggestions", "/api/image-renames", "/api/assignment-review",
     "/api/maintenance", "/api/database", "/api/visual-search/query", "/api/visual-search/example",
+    "/api/semantic-search/query",
 )
 _VISUAL_BACKGROUND_POLLING = {
     "/api/assignment-review/status", "/api/maintenance/image-paths", "/api/database/export-status",
@@ -786,17 +951,9 @@ _VISUAL_BACKGROUND_POLLING = {
 
 
 def _visual_analysis_may_run() -> bool:
-    return (
-        not _visual_foreground_active
-        and monotonic() - _visual_foreground_last >= 1.0
-        and not _imports_finalizing
-        and not _shared_photo_analysis_active.is_set()
-        and not person_suggestion_worker.active
-        and not assignment_review_worker.active
-        and not geo_backfill.indexing
-        and is_backend_idle_for_path_cleanup()
-        and image_path_cleanup.snapshot().get("status") != "running"
-    )
+    if not photo_work.may_start():
+        return False
+    return is_backend_idle_for_thumbnail_warmup()
 
 
 visual_search = VisualSearchService(
@@ -804,8 +961,135 @@ visual_search = VisualSearchService(
     is_idle=_visual_analysis_may_run,
     generation=library.get_generation,
     model_loader=lambda: load_visual_encoder(get_data_root()),
-    encoder_version=VISUAL_ENCODER_VERSION,
+    encoder_version=VISUAL_ENCODER_VERSION, vector_dimensions=1280,
+    on_unavailable=lambda path: photo_source_monitor.observe_failure(path),
+    source_available=lambda path: not photo_source_monitor.is_unavailable(path),
+    parallelism=photo_work.parallelism,
+    work_slot=lambda: photo_work.background_slot(_visual_analysis_may_run, "similarity-index"),
 )
+semantic_search = VisualSearchService(
+    get_data_root(), index_name="semantic-search", fingerprints=False,
+    is_idle=_visual_analysis_may_run,
+    generation=library.get_generation,
+    model_loader=lambda: load_semantic_encoder(get_data_root(), reserve_memory=photo_work.reserve_model_memory),
+    encoder_version=SEMANTIC_ENCODER_VERSION, vector_dimensions=768,
+    on_unavailable=lambda path: photo_source_monitor.observe_failure(path),
+    source_available=lambda path: not photo_source_monitor.is_unavailable(path),
+    parallelism=photo_work.parallelism,
+    work_slot=lambda: photo_work.background_slot(_visual_analysis_may_run, "semantic-index"),
+)
+
+
+def _photo_indexes():
+    return visual_search, semantic_search
+
+
+def _wake_photo_indexes() -> None:
+    for service in _photo_indexes():
+        service.wake()
+
+
+def _photo_source_roots() -> tuple[int, list[str]]:
+    library.start_read()
+    try:
+        generation = library.get_generation()
+        with closing(get_conn()) as conn:
+            return generation, [row[0] for row in conn.execute("SELECT folder_path FROM import_source")]
+    finally:
+        library.finish_read()
+
+
+def _probe_library_source(generation: int, path: str, stop: threading.Event):
+    library.start_read()
+    try:
+        library.get_generation(generation)
+        with closing(get_conn()) as conn:
+            expected = load_photo_source_expectation(conn, path)
+    finally:
+        library.finish_read()
+    result = probe_photo_source_isolated(path, expected=expected, stop=stop)
+    library.get_generation(generation)
+    new_mounts = tuple(mount for mount in result.observed_mounts if mount not in expected.known_mounts)
+    if result.available and new_mounts and not stop.is_set():
+        # A read-only filesystem probe must finish before taking the writer.
+        with library.write_lock:
+            library.get_generation(generation)
+            with closing(get_conn()) as conn, conn:
+                remember_source_mounts(conn, new_mounts)
+    return result
+
+
+def _photo_source_returned(generation: int, root: str) -> None:
+    with library.write_lock:
+        library.get_generation(generation)
+        if not photo_source_monitor.running:
+            return
+        import_queue.retry_waiting_sources(root)
+        import_sources.retry_offline_sources(root)
+        photo_data_backfill.wake()
+        geo_backfill.retry_unavailable(root)
+        face_thumbnail_warmup_queue.retry_gallery_source(root)
+        for service in _photo_indexes():
+            service.retry_source(generation, root)
+
+
+# SSE coalesces snapshots, so retain recent returns from distinct sources.
+_photo_media_source_generation: int | None = None
+_photo_media_sources: dict[str, str] = {}
+
+
+def _photo_media_source_returned(generation: int, root: str) -> None:
+    global _photo_media_source_generation
+    with library.write_lock:
+        library.get_generation(generation)
+        if generation != _photo_media_source_generation:
+            _photo_media_sources.clear()
+            _photo_media_source_generation = generation
+        _photo_media_sources.pop(root, None)
+        _photo_media_sources[root] = uuid4().hex
+        if len(_photo_media_sources) > 128:
+            del _photo_media_sources[next(iter(_photo_media_sources))]
+        event_hub.publish("photo-source-recovered", {
+            "roots": dict(_photo_media_sources), "library_id": get_person_suggestion_epoch(),
+        })
+
+photo_source_monitor = PhotoSourceMonitor(
+    roots=_photo_source_roots, probe=_probe_library_source,
+    publish=lambda payload: event_hub.publish("photo-sources", payload),
+    recovered=_photo_source_returned,
+    media_recovered=_photo_media_source_returned,
+)
+
+def _photo_data_ready_for_derivatives(image_id: int) -> None:
+    face_thumbnail_warmup_queue.retry_gallery((image_id,))
+    _wake_photo_indexes()
+
+
+photo_data_backfill = PhotoDataBackfill(
+    generation=library.get_generation,
+    write_lock=library.write_lock,
+    work_slot=lambda: photo_work.slot(
+        "photo-data-backfill", lambda: _source_scan_idle() and not photo_work.boosted(),
+        cost=WorkCost(memory_mib=384, io=1),
+    ),
+    on_change=_photo_data_ready_for_derivatives,
+    on_unavailable=photo_source_monitor.observe_failure,
+)
+geo_backfill.on_unavailable = photo_source_monitor.observe_failure
+
+
+async def _watch_photo_work() -> None:
+    while True:
+        await asyncio.sleep(2)
+        boost = photo_work.active_boost()
+        if boost is None:
+            continue
+        try:
+            if not await run_in_threadpool(_photo_work_pending) and photo_work.reset_boost(expected=boost):
+                face_thumbnail_warmup_queue.wake()
+        except (HTTPException, sqlite3.Error):
+            # A temporary library transition is also observed by each worker.
+            continue
 
 
 def mark_cluster_assignments_dirty(reason: str) -> None:
@@ -828,14 +1112,14 @@ def _assist_shared_imports(stop: threading.Event) -> None:
         try:
             _import_processor._acquire_processing_slot(stop)
             try:
-                if _reclustering_writer_available():
-                    _shared_photo_analysis_active.set()
-                    try:
+                with photo_work.slot(
+                    "shared-analysis", _reclustering_writer_available,
+                    cost=WorkCost(memory_mib=192, gpu=int(get_compute_mode() == "gpu"), io=1),
+                ) as admitted:
+                    if admitted:
                         progress = _shared_analysis.assist(binding, _import_processor.resources.get_model, limit=1)
                         if progress["more"]:
                             delay = 0.25
-                    finally:
-                        _shared_photo_analysis_active.clear()
             finally:
                 _import_processor._release_processing_slot()
         except ImportCancelled:
@@ -843,6 +1127,41 @@ def _assist_shared_imports(stop: threading.Event) -> None:
         except Exception:
             logger.warning("Could not assist a shared import", exc_info=True)
             stop.wait(5)
+
+
+def _stop_background_workers(assist_thread: threading.Thread | None, timeout: float = 7.0) -> None:
+    deadline = monotonic() + timeout
+    workers = (
+        import_queue, import_sources, auto_cluster_queue, *_photo_indexes(),
+        person_suggestion_worker, assignment_review_worker, geo_backfill,
+        image_path_cleanup, face_thumbnail_warmup_queue, shared_library_preview,
+        photo_data_backfill, photo_source_monitor,
+    )
+    idle_recluster_scheduler.stop()
+    for worker in workers:
+        worker.request_stop()
+    with library.state_lock:
+        global _image_geometry_timer
+        if _image_geometry_timer is not None:
+            _image_geometry_timer.cancel()
+            _image_geometry_timer = None
+        _pending_image_geometry.clear()
+    for worker in workers:
+        try:
+            stopped = worker.stop(timeout=max(0.0, deadline - monotonic()))
+            if stopped is False and getattr(worker, "running", True):
+                logger.warning("Shutdown deadline reached for %s", type(worker).__name__)
+        except Exception:
+            logger.exception("Could not stop %s cleanly during shutdown", type(worker).__name__)
+    if assist_thread is not None:
+        assist_thread.join(timeout=max(0.0, deadline - monotonic()))
+        if assist_thread.is_alive():
+            logger.warning("Shared photo analysis did not finish before shutdown")
+    for publish in (
+        _publish_imports_throttled, _publish_autocluster_throttled,
+        _publish_background_cluster_progress_throttled,
+    ):
+        publish.flush()
 
 
 @asynccontextmanager
@@ -857,66 +1176,72 @@ async def lifespan(_app: FastAPI):
     """
     assist_stop = threading.Event()
     assist_thread = None
+    photo_work_watch = None
+    recovery_watch = None
+
+    def start_library_workers() -> None:
+        nonlocal assist_thread, photo_work_watch
+        auto_cluster_queue.resume_after_shutdown()
+        idle_recluster_scheduler.start()
+        _publish_imports(library_replaced=True)
+        import_queue.start()
+        import_sources.start()
+        photo_source_monitor.start()
+        photo_data_backfill.start()
+        if not schedule_version_clustering_upgrade():
+            run_startup_repairs()
+        face_thumbnail_warmup_queue.start()
+        person_suggestion_worker.start()
+        assignment_review_worker.start()
+        shared_library_preview.start()
+        if shared_library_preview.analysis_available():
+            assist_thread = threading.Thread(
+                target=_assist_shared_imports, args=(assist_stop,), name="shared-photo-analysis", daemon=True,
+            )
+            assist_thread.start()
+        geo_backfill.start()
+        image_path_cleanup.resume()
+        pending_renames = list_interrupted_image_renames()["pending_count"]
+        image_path_cleanup.schedule("startup", delay_seconds=0.0 if pending_renames else 60.0)
+        _wake_photo_indexes()
+        photo_work_watch = asyncio.create_task(_watch_photo_work())
+
+    async def start_after_recovery() -> None:
+        while True:
+            if not library.recovery_required and library.write_lock.acquire(blocking=False):
+                try:
+                    if not library.restoring and not library.recovery_required:
+                        start_library_workers()
+                        notify_clusters_changed("database_import")
+                        return
+                finally:
+                    library.write_lock.release()
+            await asyncio.sleep(0.25)
+
+    photo_work.reopen()
     try:
         try:
             event_hub.bind_loop(asyncio.get_running_loop())
             schedule_preview_cache_cleanup()
             update_manager.cleanup_cache(get_data_root() / "updates", APP_VERSION)
-            auto_cluster_queue.resume_after_shutdown()
-            idle_recluster_scheduler.start()
-            _publish_imports(library_replaced=True)
-            import_queue.start()
-            import_sources.start()
-            if not schedule_version_clustering_upgrade():
-                run_startup_repairs()
-            face_thumbnail_warmup_queue.start()
-            person_suggestion_worker.start()
-            assignment_review_worker.start()
-            shared_library_preview.start()
-            if shared_library_preview.analysis_available():
-                assist_thread = threading.Thread(
-                    target=_assist_shared_imports, args=(assist_stop,), name="shared-photo-analysis", daemon=True,
-                )
-                assist_thread.start()
-            geo_backfill.start()
-            image_path_cleanup.resume()
-            pending_renames = list_interrupted_image_renames()["pending_count"]
-            image_path_cleanup.schedule("startup", delay_seconds=0.0 if pending_renames else 60.0)
-            visual_search.wake()
+            if library.recovery_required:
+                recovery_watch = asyncio.create_task(start_after_recovery())
+            else:
+                start_library_workers()
         except Exception:
             logger.exception("Could not start import queue during application startup")
             raise
         yield
     finally:
+        photo_work.close()
         assist_stop.set()
-        visual_search.stop()
-        import_sources.stop()
-        shared_library_preview.stop()
-        if assist_thread is not None:
-            assist_thread.join(timeout=1)
-        person_suggestion_worker.stop()
-        assignment_review_worker.stop()
-        idle_recluster_scheduler.stop()
-        clustering_shutdown_error = None
-        try:
-            auto_cluster_queue.stop()
-        except Exception as exc:
-            logger.exception("Could not stop clustering cleanly during shutdown")
-            clustering_shutdown_error = exc
-        geo_backfill.stop()
-        image_path_cleanup.stop()
-        _publish_imports_throttled.flush()
-        _publish_autocluster_throttled.flush()
-        try:
-            face_thumbnail_warmup_queue.stop()
-        except Exception:
-            logger.exception("Could not stop thumbnail warmup cleanly during shutdown")
-        try:
-            import_queue.stop()
-        except Exception:
-            logger.exception("Could not stop import queue cleanly during shutdown")
-        if clustering_shutdown_error is not None:
-            raise clustering_shutdown_error
+        if recovery_watch is not None:
+            recovery_watch.cancel()
+            await asyncio.gather(recovery_watch, return_exceptions=True)
+        if photo_work_watch is not None:
+            photo_work_watch.cancel()
+            await asyncio.gather(photo_work_watch, return_exceptions=True)
+        await run_in_threadpool(_stop_background_workers, assist_thread)
 
 
 def configure_cors(application: FastAPI) -> None:
@@ -933,7 +1258,7 @@ def configure_cors(application: FastAPI) -> None:
         allow_headers=["*"],
         expose_headers=[
             PREVIEW_PROOF_HEADER, PREVIEW_ORIGINAL_HEADER,
-            PERSON_SUGGESTIONS_PENDING_HEADER, ASSIGNMENT_LIBRARY_ID_HEADER,
+            PERSON_SUGGESTIONS_PENDING_HEADER, PERSON_SUGGESTIONS_REVIEWABLE_HEADER, ASSIGNMENT_LIBRARY_ID_HEADER,
         ],
     )
 
@@ -941,22 +1266,105 @@ def configure_cors(application: FastAPI) -> None:
 app = FastAPI(title="Face Manager API", version=APP_VERSION, lifespan=lifespan)
 configure_cors(app)
 app.include_router(create_visual_search_router(visual_search))
+app.include_router(create_semantic_search_router(semantic_search, get_data_root()))
+
+
+def _photo_work_pending() -> bool:
+    return any(service.background_pending() for service in _photo_indexes())
+
+
+@app.get("/api/photo-sources/availability")
+def photo_source_status(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return photo_source_monitor.snapshot()
+
+
+@app.post("/api/photo-sources/recheck", status_code=202)
+def recheck_photo_sources():
+    photo_source_monitor.retry()
+    return {"scheduled": True}
+
+
+@app.get("/api/photo-work/status")
+def photo_work_status():
+    boost = photo_work.active_boost()
+    if boost is not None and not library.restoring and not _photo_work_pending():
+        if photo_work.reset_boost(expected=boost):
+            face_thumbnail_warmup_queue.wake()
+    return photo_work.status()
+
+
+@app.post("/api/photo-work/boost")
+def boost_photo_work(until_complete: bool = False):
+    library.get_generation()
+    if not _photo_work_pending():
+        raise HTTPException(409, "Aktiviere oder setze zuerst eine Fotosuche fort, die noch vorbereitet wird.")
+    photo_work.boost(until_complete=until_complete)
+    _wake_photo_indexes()
+    return photo_work.status()
+
+
+@app.delete("/api/photo-work/boost")
+def stop_photo_work_boost():
+    photo_work.reset_boost()
+    face_thumbnail_warmup_queue.wake()
+    return photo_work.status()
+
+
+@app.get("/api/photo-work/metrics")
+def photo_work_metrics(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return photo_work.measurements()
+
+
+_RECOVERY_ENDPOINTS = {
+    "/api/version", "/api/photo-work/metrics", "/api/database/import",
+    "/api/database/restore-preview", "/api/database/restore-backup", "/api/database/restore-backup/file",
+}
+
+
+def _request_metric(path: str, method: str) -> str:
+    if path.startswith("/api/map"):
+        return "map"
+    if method in {"GET", "HEAD"} and (
+        "thumbnail" in path or "preview" in path or path.endswith(("/content", "/file", "/original"))
+    ):
+        return "preview"
+    return "library-read" if method in {"GET", "HEAD"} else "library-action"
 
 
 @app.middleware("http")
 async def log_unhandled_request_errors(request: Request, call_next):
     """Log unexpected request failures and return a stable JSON response."""
-    global _visual_foreground_active, _visual_foreground_last
-    track_foreground = False
-    if visual_search.enabled:
-        path = request.scope["path"]
-        track_foreground = path.startswith(_VISUAL_FOREGROUND_PREFIXES) and (
-            request.method != "GET" or path not in _VISUAL_BACKGROUND_POLLING
-        )
-    if track_foreground:
-        _visual_foreground_active += 1
+    path = request.scope["path"]
+    track_foreground = path.startswith(_VISUAL_FOREGROUND_PREFIXES) and (
+        request.method != "GET" or path not in _VISUAL_BACKGROUND_POLLING
+    )
+    mutation = (path.startswith("/api/") and request.method in {"POST", "PUT", "PATCH", "DELETE"}
+                and path != "/api/updates/install")
+    if not photo_work.begin_request(foreground=track_foreground, mutation=mutation):
+        return JSONResponse(status_code=409, content={"detail": "Face Manager wird geschlossen."})
+    started = monotonic()
+    read_admitted = False
     try:
-        return await call_next(request)
+        if path.startswith("/api/") and path not in _RECOVERY_ENDPOINTS:
+            try:
+                if request.method in {"GET", "HEAD"}:
+                    library.start_read()
+                    read_admitted = True
+                else:
+                    library.get_generation()
+            except HTTPException as error:
+                content = {"detail": error.detail}
+                if error.status_code == 503 and library.recovery_required:
+                    content["code"] = "library_recovery_required"
+                return JSONResponse(status_code=error.status_code, content=content)
+        response = await call_next(request)
+        if (response.status_code >= 400 and request.method in {"GET", "HEAD"}
+                and re.fullmatch(r"/api/images/[^/]+/(file|thumbnail)", path)):
+            # An absent source or queue saturation can clear at any time.
+            response.headers["Cache-Control"] = "no-store"
+        return response
     except HTTPException:
         raise
     except Exception:
@@ -975,9 +1383,11 @@ async def log_unhandled_request_errors(request: Request, call_next):
             status_code=500,
         )
     finally:
+        if read_admitted:
+            library.finish_read()
         if track_foreground:
-            _visual_foreground_last = monotonic()
-            _visual_foreground_active -= 1
+            photo_work.observe(_request_metric(path, request.method), "response", monotonic() - started)
+        photo_work.end_request(foreground=track_foreground, mutation=mutation)
 
 # -----------------------------
 # PROCESSING
@@ -1068,7 +1478,9 @@ def api_full_changelog():
 @app.post("/api/changelog/current/acknowledge")
 def api_acknowledge_current_changelog():
     """Remember that the running version's notes were dismissed."""
-    with library.write_lock:
+    generation = library.get_generation()
+    with _handle_sqlite_write_contention(), _interactive_library_write():
+        library.get_generation(generation)
         set_last_seen_changelog_version(APP_VERSION)
     return {"version": APP_VERSION, "seen": True}
 
@@ -1127,7 +1539,12 @@ def api_download_update(data: dict = Body(...)):
 @app.get("/api/updates/download")
 def api_update_download_state():
     """Return progress for the current installer download."""
-    return update_manager.download_state()
+    result = update_manager.download_state()
+    if get_build_variant() == "linux":
+        from .services.ubuntu_update import read_ubuntu_install_result
+
+        result["ubuntu_installation"] = read_ubuntu_install_result(get_data_root() / "updates")
+    return result
 
 
 @app.post("/api/updates/open-release")
@@ -1143,21 +1560,25 @@ def api_open_update_release(data: dict = Body(...)):
 @app.post("/api/updates/install")
 def api_install_update(data: dict = Body(...)):
     """Hand off a verified installer and close the desktop app when required."""
-    activity = _describe_background_activity()
-    if activity is not None:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "Das Update kann erst gestartet werden, wenn die laufende "
-                f"Hintergrundarbeit abgeschlossen ist: {activity}"
-            ),
-        )
     version = str(data.get("version") or "").strip()
+    with library.write_lock:
+        library.get_generation()
+        if not photo_work.reserve_installer():
+            raise HTTPException(409, "Face Manager beendet gerade noch einen Arbeitsschritt. Versuche es gleich erneut.")
     try:
+        activity = _describe_background_activity()
+        if activity is not None:
+            raise HTTPException(409, f"Das Update wartet auf laufende Hintergrundarbeit. {activity}")
+        if not photo_work.drain_background():
+            raise HTTPException(409, "Die Fotosuche schließt noch einen Arbeitsschritt ab. Versuche es gleich erneut.")
         update_manager.launch_downloaded_installer(version)
+        schedule_process_exit()
     except (OSError, UpdateError) as exc:
+        photo_work.release_installer()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    schedule_process_exit()
+    except Exception:
+        photo_work.release_installer()
+        raise
     return {"installing": True, "version": version}
 
 
@@ -1169,10 +1590,16 @@ def api_runtime():
         Runtime provider details used by the UI badge.
     """
     platform = "windows" if is_windows_host() else "linux"
+    hardware = None
+    if platform == "linux":
+        from .services.linux_hardware import linux_hardware_inventory
+
+        hardware = linux_hardware_inventory()
     return {
         **get_runtime_provider_details(),
         "host_platform": platform,
         "display_platform": platform,
+        "hardware": hardware,
     }
 
 
@@ -1297,46 +1724,6 @@ def validate_cluster_distance_threshold(value: float) -> float:
     return threshold
 
 
-def validate_database_file(path: Path) -> dict[str, int]:
-    """Verify a SQLite snapshot without modifying it and return its summary."""
-    required = {
-        "image": {"id", "path", "directory", "filename"},
-        "face": {"id", "image_id", "cluster_id", "bbox_x", "bbox_y", "bbox_w", "bbox_h"},
-        "cluster": {"id", "label", "person_id"},
-        "person": {"id", "name"},
-    }
-    conn = None
-    try:
-        conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
-        conn.execute("PRAGMA trusted_schema = OFF")
-        rows = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table'"
-        ).fetchall()
-        if conn.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
-            raise sqlite3.DatabaseError("Database integrity check failed")
-        table_names = {row[0] for row in rows}
-        if any(table not in table_names or not columns.issubset({
-            row[1] for row in conn.execute(f"PRAGMA table_info({table})")
-        }) for table, columns in required.items()):
-            raise HTTPException(
-                status_code=400,
-                detail="In der ausgewählten Datei fehlen benötigte Face-Manager-Daten.",
-            )
-        return {
-            "photos": conn.execute("SELECT COUNT(*) FROM image").fetchone()[0],
-            "people": conn.execute("SELECT COUNT(*) FROM person").fetchone()[0],
-            "albums": conn.execute("SELECT COUNT(*) FROM album").fetchone()[0] if "album" in table_names else 0,
-        }
-    except sqlite3.DatabaseError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail="Die ausgewählte Datei ist keine gültige Face-Manager-Sicherung.",
-        ) from exc
-    finally:
-        if conn is not None:
-            conn.close()
-
-
 def snapshot_database_backup(target_path: Path) -> None:
     """Save the live SQLite state, including WAL, without copying OS metadata."""
     source = get_conn()
@@ -1350,12 +1737,6 @@ def snapshot_database_backup(target_path: Path) -> None:
         if target is not None:
             target.close()
         source.close()
-
-
-def remove_database_sidecars(database_path: Path) -> None:
-    """Discard WAL state belonging to the database file being replaced."""
-    for suffix in ("-wal", "-shm"):
-        database_path.with_name(database_path.name + suffix).unlink(missing_ok=True)
 
 
 @app.post("/api/system/select-folder")
@@ -1511,73 +1892,66 @@ def _save_preview_cache_limit(value: object) -> int | None:
     return limit
 
 
-@safe_cluster_mutation
+@safe_cluster_mutation(interactive=True)
 def _update_library_settings(data: dict, expected_library_id: str | None = None):
+    from .error_logging import set_runtime_file_log_level
+    from .services.storage import library_settings_transaction
+
     identity = get_person_suggestion_epoch()
     if expected_library_id is not None and expected_library_id != identity:
         raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Einstellungen neu.")
-    threshold = get_cluster_distance_threshold()
-    clustering_profile = get_clustering_profile()
-    block_separator = get_filename_person_block_separator()
-    joiner = get_filename_person_joiner()
-    file_log_level = get_file_log_level()
-    ui_theme = get_ui_theme()
-    automatic_update_checks = get_automatic_update_checks()
 
-    if "cluster_distance_threshold" in data:
-        threshold = validate_cluster_distance_threshold(data["cluster_distance_threshold"])
-        threshold = set_cluster_distance_threshold(threshold)
-        clustering_profile = get_clustering_profile()
-    if "clustering_strictness" in data:
-        strictness = validate_cluster_distance_threshold(data["clustering_strictness"])
-        clustering_profile = set_clustering_strictness(strictness)
-        threshold = clustering_profile["neighbor_threshold"]
-    if "filename_person_block_separator" in data:
-        block_separator = set_filename_person_block_separator(
-            str(data["filename_person_block_separator"])
-        )
-    if "filename_person_joiner" in data:
-        joiner = set_filename_person_joiner(str(data["filename_person_joiner"]))
-    if "filename_person_suffix_format" in data:
-        try:
-            set_filename_person_suffix_format(
-                str(data["filename_person_suffix_format"])
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if "file_log_level" in data:
-        try:
-            file_log_level = set_file_log_level(str(data["file_log_level"]))
-            apply_persisted_file_log_level()
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if "ui_theme" in data:
-        try:
-            ui_theme = set_ui_theme(str(data["ui_theme"]))
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if "automatic_update_checks" in data:
-        try:
-            automatic_update_checks = set_automatic_update_checks(
-                data["automatic_update_checks"]
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    if (
-        "cluster_distance_threshold" not in data
-        and "clustering_strictness" not in data
-        and "filename_person_block_separator" not in data
-        and "filename_person_joiner" not in data
-        and "filename_person_suffix_format" not in data
-        and "file_log_level" not in data
-        and "ui_theme" not in data
-        and "automatic_update_checks" not in data
-    ):
+    rename_keys = {"filename_person_block_separator", "filename_person_joiner", "filename_person_suffix_format"}
+    if not data.keys() & (rename_keys | {
+        "cluster_distance_threshold", "clustering_strictness", "file_log_level", "ui_theme", "automatic_update_checks",
+    }):
         raise HTTPException(
             status_code=400,
             detail="Es wurde keine Einstellung zum Speichern übermittelt.",
         )
+
+    requested_threshold = (
+        validate_cluster_distance_threshold(data["cluster_distance_threshold"])
+        if "cluster_distance_threshold" in data else None
+    )
+    requested_strictness = (
+        validate_cluster_distance_threshold(data["clustering_strictness"])
+        if "clustering_strictness" in data else None
+    )
+    with _handle_sqlite_write_contention():
+        threshold = get_cluster_distance_threshold()
+        clustering_profile = get_clustering_profile()
+        block_separator = get_filename_person_block_separator()
+        joiner = get_filename_person_joiner()
+        file_log_level = get_file_log_level()
+        ui_theme = get_ui_theme()
+        automatic_update_checks = get_automatic_update_checks()
+
+        try:
+            with library_settings_transaction(renames_changed=bool(data.keys() & rename_keys)) as conn:
+                if requested_strictness is not None:
+                    clustering_profile = set_clustering_strictness(requested_strictness, conn=conn)
+                    threshold = clustering_profile["neighbor_threshold"]
+                elif requested_threshold is not None:
+                    threshold = set_cluster_distance_threshold(requested_threshold, conn=conn)
+                    clustering_profile = get_clustering_profile(conn)
+                if "filename_person_block_separator" in data:
+                    block_separator = set_filename_person_block_separator(str(data["filename_person_block_separator"]), conn=conn)
+                if "filename_person_joiner" in data:
+                    joiner = set_filename_person_joiner(str(data["filename_person_joiner"]), conn=conn)
+                if "filename_person_suffix_format" in data:
+                    set_filename_person_suffix_format(str(data["filename_person_suffix_format"]), conn=conn)
+                if "file_log_level" in data:
+                    file_log_level = set_file_log_level(str(data["file_log_level"]), conn=conn)
+                if "ui_theme" in data:
+                    ui_theme = set_ui_theme(str(data["ui_theme"]), conn=conn)
+                if "automatic_update_checks" in data:
+                    automatic_update_checks = set_automatic_update_checks(data["automatic_update_checks"], conn=conn)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if "file_log_level" in data:
+        set_runtime_file_log_level(file_log_level)
 
     return {
         "library_id": identity,
@@ -1689,9 +2063,9 @@ def _latest_restore_backup() -> Path | None:
 
 
 @app.post("/api/database/restore-preview")
-def api_preview_database_restore(payload: bytes = Body(..., media_type="application/octet-stream")):
+def api_preview_database_restore(payload: bytes | None = Body(None, media_type="application/octet-stream")):
     if not payload:
-        raise HTTPException(status_code=400, detail="Es wurde keine Sicherungsdatei ausgewählt.")
+        raise HTTPException(status_code=400, detail="Die ausgewählte Sicherungsdatei ist leer.")
     path = _restore_work_file(Path(DB_PATH), "restore-preview")
     try:
         path.write_bytes(payload)
@@ -1794,14 +2168,42 @@ def _initialize_restored_library(*, from_backup: bool = True) -> int:
     return rename_quarantined_count
 
 
+def _initialize_interrupted_restore(outcome: RestoreOutcome) -> None:
+    if outcome is RestoreOutcome.EXTERNAL:
+        shared_library_preview.retire_external_library()
+    _initialize_restored_library(from_backup=outcome is RestoreOutcome.EXTERNAL)
+
+
+if _recovered_at_startup is RestoreOutcome.EXTERNAL:
+    try:
+        _initialize_interrupted_restore(_recovered_at_startup)
+        commit_restore(_startup_database)
+    except (LibraryRecoveryError, OSError, HTTPException, sqlite3.Error):
+        logger.exception("The interrupted external restore could not be completed")
+        library.set_recovery_required(True)
+
+
+def guard_database_restore(function):
+    @wraps(function)
+    def guarded(*args, **kwargs):
+        with library.reserve_restore():
+            auto_cluster_queue.request_cancel(timeout=CLUSTER_YIELD_TIMEOUT_SECONDS)
+            with library.write_lock:
+                return function(*args, **kwargs)
+    return guarded
+
+
 @app.post("/api/database/import")
-@safe_cluster_mutation
+@guard_database_restore
 def api_import_database(
     payload: bytes = Body(..., media_type="application/octet-stream"),
     preview_checksum: Annotated[str | None, Header(alias="X-Restore-SHA256")] = None,
 ):
-    """Replace the active library, keeping its snapshot until recovery is verified."""
-    ensure_database_is_idle()
+    """Replace the library only with a durable recovery snapshot in place."""
+    recovering = library.recovery_required
+    resume_application_workers = recovering and photo_source_monitor.running
+    if not recovering:
+        ensure_database_is_idle()
     if not payload:
         raise HTTPException(status_code=400, detail="Es wurde keine Sicherungsdatei ausgewählt.")
     if preview_checksum is not None and (
@@ -1811,9 +2213,10 @@ def api_import_database(
         raise HTTPException(status_code=409, detail="Die Sicherungsdatei wurde geändert. Wähle sie erneut aus.")
 
     current = Path(DB_PATH)
-    upload = backup = rollback_copy = None
-    backup_ready = replaced = library_ready = False
+    upload = backup = None
+    changed = committing = recovering_from_external = False
     restore_gate = drain_started = geo_stopped = suggestion_worker_stopped = review_worker_stopped = False
+    photo_data_was_running = False
     rename_quarantined_count = 0
 
     try:
@@ -1826,9 +2229,11 @@ def api_import_database(
             library.restoring = restore_gate = True
             library.generation += 1
             _pending_image_geometry.clear()
-        if not visual_search.drain_library_reads():
+        photo_source_monitor.invalidate()
+        photo_work.reset_boost()
+        if not all(service.drain_library_reads() for service in _photo_indexes()):
             raise HTTPException(409, "Die Bildsuche schließt noch eine Anfrage. Bitte versuche es erneut.")
-        if not shared_library_preview.begin_restore():
+        if not shared_library_preview.begin_restore(resume=recovering):
             raise HTTPException(
                 status_code=409, detail="Eine Freigabeänderung wird noch bestätigt. Bitte versuche es erneut.",
             )
@@ -1840,88 +2245,141 @@ def api_import_database(
             raise HTTPException(
                 status_code=409, detail="Hintergrundarbeiten werden noch beendet. Bitte versuche es erneut."
             )
-        suggestion_worker_stopped = person_suggestion_worker.stop()
-        review_worker_stopped = assignment_review_worker.stop()
+        restart_suggestions = person_suggestion_worker.running
+        restart_review = assignment_review_worker.running
+        suggestions_drained = person_suggestion_worker.stop()
+        review_drained = assignment_review_worker.stop()
+        suggestion_worker_stopped = restart_suggestions or suggestions_drained
+        review_worker_stopped = restart_review or review_drained
+        if (not suggestions_drained and person_suggestion_worker.running) or (
+            not review_drained and assignment_review_worker.running
+        ):
+            raise HTTPException(409, "Die Vorschlagsberechnung wird noch beendet. Bitte versuche es erneut.")
         drain_started = True
         if not image_path_cleanup.stop():
-            raise HTTPException(status_code=409, detail="Die Pfadprüfung läuft noch. Bitte versuche es erneut.")
-        geo_backfill.stop()
+            raise HTTPException(409, "Die Pfadprüfung läuft noch. Bitte versuche es erneut.")
         geo_stopped = True
+        photo_data_was_running = photo_data_backfill.indexing
+        if not geo_backfill.stop() or not photo_data_backfill.stop() or not photo_work.drain_background():
+            raise HTTPException(409, "Hintergrundarbeiten werden noch beendet. Bitte versuche es erneut.")
 
-        if current.exists():
-            backup = _restore_work_file(current, "pre-import-backup")
-            snapshot_database_backup(backup)
-            validate_database_file(backup)
-            backup_ready = True
+        if recovering:
+            try:
+                outcome = recover_interrupted_restore(current, validate_database_file)
+                if outcome is None:
+                    raise RollbackSnapshotUnavailable("The recovery record is unavailable.")
+            except RollbackSnapshotUnavailable:
+                if preview_checksum is None:
+                    raise
+                backup = arm_external_restore(current, upload, validate_database_file)
+                recovering_from_external = True
+            else:
+                _initialize_interrupted_restore(outcome)
+                commit_restore(current)
+                changed = True
+                library.set_recovery_required(False)
+                ensure_database_is_idle()
 
-        shared_library_preview.prepare_replacement()
         invalidate_person_suggestion_epoch()
-        os.replace(upload, current)
-        replaced = True
-        remove_database_sidecars(current)
+        if recovering_from_external:
+            shared_library_preview.retire_external_library()
+        else:
+            shared_library_preview.prepare_replacement()
+            if current.exists():
+                backup = _restore_work_file(current, "pre-import-backup")
+                snapshot_database_backup(backup)
+            arm_restore(current, backup, validate_database_file)
+        replace_restore_database(current, upload)
         rename_quarantined_count = _initialize_restored_library()
-        if backup_ready:
-            recovery_folder = current.parent / "restore-backups"
-            recovery_folder.mkdir(exist_ok=True)
-            if recovery_folder.is_symlink():
-                raise OSError("The restore backup directory must be local")
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
-            suffix = backup.stem.rsplit("-", 1)[-1]
-            os.replace(backup, recovery_folder / f"database-before-restore-{stamp}-{suffix}.sqlite")
+        committing = True
+        commit_restore(current)
+        changed = True
+        if recovering_from_external:
+            library.set_recovery_required(False)
+
+        if backup is not None and not recovering_from_external:
+            try:
+                recovery_folder = current.parent / "restore-backups"
+                recovery_folder.mkdir(exist_ok=True)
+                if recovery_folder.is_symlink():
+                    raise OSError("The restore backup directory must be local")
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+                suffix = backup.stem.rsplit("-", 1)[-1]
+                os.replace(backup, recovery_folder / f"database-before-restore-{stamp}-{suffix}.sqlite")
+            except OSError:
+                logger.warning("Previous library retained at %s", backup, exc_info=True)
             backup = None
-        library_ready = True
+    except RollbackSnapshotUnavailable as exc:
+        raise HTTPException(
+            409, "Die bisherige Rückrollkopie ist nicht verfügbar. Wähle eine intakte Sicherung und bestätige ihre Vorschau.",
+        ) from exc
     except Exception as exc:
-        if not replaced and isinstance(exc, HTTPException):
+        try:
+            pending = restore_gate and has_pending_restore(current)
+        except OSError:
+            # When the marker cannot be read, keep the backup and deny library access.
+            pending = restore_gate
+        if not pending and isinstance(exc, HTTPException):
             raise
         logger.exception("Database import failed")
-        if replaced:
+        if committing and not pending:
+            # The live library reopened, but the removal of its marker failed
+            # durability confirmation. Retain the original snapshot at its
+            # recorded path even if the marker reappears after a power loss.
+            logger.warning("Restore durability unconfirmed; original snapshot retained at %s", backup)
+            backup = None
+            changed = True
+            raise HTTPException(500, "Die Bibliothek wurde geöffnet, konnte aber nicht abschließend gespeichert werden.") from exc
+        if pending:
             try:
-                if backup_ready:
-                    # Keep the independent snapshot even if reinitializing its copy fails.
-                    rollback_copy = _restore_work_file(current, "rollback")
-                    shutil.copyfile(backup, rollback_copy)
-                    os.replace(rollback_copy, current)
-                else:
-                    current.unlink(missing_ok=True)
-                remove_database_sidecars(current)
-                _initialize_restored_library(from_backup=False)
-                library_ready = True
+                outcome = recover_interrupted_restore(current, validate_database_file)
+                if outcome is None:
+                    raise RollbackSnapshotUnavailable("The recovery record is unavailable.")
+                _initialize_interrupted_restore(outcome)
+                commit_restore(current)
+                changed = True
+                library.set_recovery_required(False)
             except Exception:
+                library.set_recovery_required(True)
                 logger.exception("Database rollback failed; previous snapshot retained at %s", backup)
         detail = "Die Sicherung konnte nicht wiederhergestellt werden."
-        if not replaced or (library_ready and backup_ready):
+        if not library.recovery_required and recovering_from_external and changed:
+            detail += " Die gewählte Sicherung ist jetzt wieder verfügbar."
+        elif not library.recovery_required:
             detail += " Der vorherige Stand wurde beibehalten."
-        elif backup_ready:
+        elif backup is not None:
             detail += f" Die vorherige Bibliothek ist gesichert unter {backup}."
         raise HTTPException(status_code=500, detail=detail) from exc
     finally:
         if restore_gate:
-            if replaced:
+            if changed or library.recovery_required:
                 invalidate_person_suggestion_epoch()
                 background_activities.discard(PHOTO_METADATA_ACTIVITY)
             face_thumbnail_warmup_queue.invalidate_library()
             with library.state_lock:
                 library.restoring = False
                 library.generation += 1
-            shared_library_preview.library_changed(restoring=False)
-            face_thumbnail_warmup_queue.wake()
-            if visual_search.enabled:
-                visual_search.wake()
-        disposable_backup = backup if not (replaced and backup_ready and not library_ready) else None
-        for path in (upload, rollback_copy, disposable_backup):
+            if not library.recovery_required:
+                shared_library_preview.library_changed(restoring=False)
+                face_thumbnail_warmup_queue.wake()
+                _wake_photo_indexes()
+                photo_source_monitor.retry()
+                if photo_data_was_running or resume_application_workers:
+                    photo_data_backfill.start()
+        for path in (upload, None if library.recovery_required else backup):
             if path is not None:
                 try:
                     path.unlink(missing_ok=True)
                 except OSError:
                     logger.warning("Could not remove database restore work file %s", path, exc_info=True)
-        if not replaced or library_ready:
-            if suggestion_worker_stopped:
+        if not library.recovery_required and (not recovering or resume_application_workers):
+            if suggestion_worker_stopped or resume_application_workers:
                 person_suggestion_worker.start()
-            if review_worker_stopped:
+            if review_worker_stopped or resume_application_workers:
                 assignment_review_worker.start()
             if drain_started:
                 image_path_cleanup.resume()
-                if library_ready and list_interrupted_image_renames()["pending_count"]:
+                if changed and list_interrupted_image_renames()["pending_count"]:
                     image_path_cleanup.schedule("database_restore", delay_seconds=0.0)
             if geo_stopped:
                 try:
@@ -1934,7 +2392,7 @@ def api_import_database(
                 except sqlite3.Error:
                     logger.exception("Could not resume source checks after database import")
                 auto_cluster_queue.notify_ready()
-        if library_ready:
+        if changed and not library.recovery_required and (not recovering or resume_application_workers):
             _publish_imports(library_replaced=True)
             notify_clusters_changed("database_import")
             person_suggestion_worker.wake()
@@ -1995,7 +2453,11 @@ def api_create_import(request: Request, data: dict = Body(...)):
 
     folder_path = normalize_import_folder_path(data["folder_path"])
 
-    defer_check = folder_path.startswith(("\\\\", "//")) or shared_library_preview.contains_source(folder_path)
+    with closing(get_conn()) as conn:
+        registered_source = conn.execute(
+            "SELECT 1 FROM import_source WHERE folder_path = ?", (folder_path,),
+        ).fetchone() is not None
+    defer_check = registered_source or folder_path.startswith(("\\\\", "//")) or shared_library_preview.contains_source(folder_path)
     if not defer_check and not os.path.isdir(folder_path):
         raise HTTPException(
             status_code=400,
@@ -2281,16 +2743,17 @@ def api_person_suggestions(response: Response):
     """List conservative, reviewable matches for existing people."""
     generation = library.get_generation()
     with library.write_lock:
-        suggestions, pending, library_id = get_person_suggestion_snapshot()
+        suggestions, pending, library_id, reviewable = get_person_suggestion_snapshot()
     library.get_generation(generation)
     response.headers[PERSON_SUGGESTIONS_PENDING_HEADER] = "1" if pending else "0"
+    response.headers[PERSON_SUGGESTIONS_REVIEWABLE_HEADER] = "1" if reviewable else "0"
     response.headers[ASSIGNMENT_LIBRARY_ID_HEADER] = library_id
     response.headers["Cache-Control"] = "no-store"
     return suggestions
 
 
 @app.post("/api/person-suggestions/accept")
-@safe_cluster_mutation
+@safe_cluster_mutation(interactive=True)
 def api_accept_person_suggestions(data: dict = Body(...)):
     """Confirm one or several proposals in a single user action."""
     assignments = data.get("assignments")
@@ -2304,7 +2767,7 @@ def api_accept_person_suggestions(data: dict = Body(...)):
         )
     try:
         history_action = None
-        with shared_library_preview.local_face_history_allowed() as history_available:
+        with _handle_sqlite_write_contention(), shared_library_preview.local_face_history_allowed() as history_available:
             if data.get("record_history") is True and history_available:
                 updated, history_action = accept_person_suggestion_assignments(assignments, record_history=True)
             else:
@@ -2320,16 +2783,17 @@ def api_accept_person_suggestions(data: dict = Body(...)):
 
 
 @app.post("/api/person-suggestions/{cluster_id}/dismiss")
-@safe_cluster_mutation
+@safe_cluster_mutation(interactive=True)
 def api_dismiss_person_suggestion(cluster_id: int, data: dict | None = Body(default=None)):
     """Dismiss a proposal while leaving its cluster unassigned."""
     token = (data or {}).get("proposal_token")
     if not isinstance(token, str) or not token:
         raise HTTPException(status_code=409, detail="Lade die Vorschläge neu und versuche es erneut.")
     try:
-        dismiss_person_suggestion(cluster_id, token)
+        with _handle_sqlite_write_contention():
+            dismiss_person_suggestion(cluster_id, token)
     except StalePersonSuggestionError as exc:
-        raise HTTPException(status_code=409, detail="Der Vorschlag hat sich geändert. Lade ihn neu.") from exc
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     notify_clusters_changed("dismiss_person_suggestion")
     return {"status": "ok"}
 
@@ -2599,7 +3063,7 @@ def _expected_review_face_metadata(rows: list[dict]) -> dict[int, tuple[str, boo
 
 
 @app.post("/api/faces/batch")
-@safe_cluster_mutation
+@safe_cluster_mutation(interactive=True)
 def api_batch_update_faces(data: dict = Body(...)):
     """Apply one batch review action to selected faces."""
     action = str(data.get("action") or "").strip()
@@ -2680,6 +3144,9 @@ def api_batch_update_faces(data: dict = Body(...)):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except sqlite3.OperationalError as error:
+        _raise_if_sqlite_write_busy(error)
+        raise
     reset_import_resources()
     mark_cluster_assignments_dirty(f"faces_batch:{action}")
     notify_clusters_changed(f"faces_batch:{action}")
@@ -3162,13 +3629,17 @@ _preview_requests = PreviewRequests(_SOURCE_WORKER_COUNT + _source_work_queue.ma
 def _source_worker() -> None:
     """Keep potentially blocked source I/O out of the shared HTTP worker pool."""
     while True:
-        future, operation = _source_work_queue.get()
+        future, operation, enqueued_at = _source_work_queue.get()
         if not future.set_running_or_notify_cancel():
             continue
+        started = monotonic()
+        photo_work.observe("photo-source", "queue_wait", started - enqueued_at)
         try:
             future.set_result(operation())
         except Exception as exc:
             future.set_exception(exc)
+        finally:
+            photo_work.observe("photo-source", "execution", monotonic() - started)
 
 
 async def _run_source_work(operation, *, discard=None):
@@ -3182,7 +3653,7 @@ async def _run_source_work(operation, *, discard=None):
             _source_workers_started = True
         future: Future = Future()
         try:
-            _source_work_queue.put_nowait((future, operation))
+            _source_work_queue.put_nowait((future, operation, monotonic()))
         except Full as exc:
             raise HTTPException(
                 status_code=503,
@@ -3289,12 +3760,47 @@ def _close_open_photo(available):
         available[1].close()
 
 
+def _note_photo_source_failure(path: str, error: OSError) -> bool:
+    if isinstance(error, RegisteredPhotoChanged):
+        return False
+    if isinstance(error, (FileNotFoundError, NotADirectoryError)):
+        unavailable = photo_source_monitor.is_unavailable(path) or not os.path.isdir(
+            filesystem_path(os.path.dirname(path) or ".")
+        )
+        photo_source_monitor.observe_failure(path, retry_on_reachable=unavailable)
+        return unavailable
+    if error.errno is not None or getattr(error, "winerror", None) is not None:
+        photo_source_monitor.observe_failure(path, retry_on_reachable=True)
+        return True
+    return False
+
+
+def _photo_source_unavailable() -> HTTPException:
+    return HTTPException(
+        503, "Der Speicherort des Fotos ist gerade nicht erreichbar. Binde den Datenträger ein und versuche es erneut.",
+        headers={"Retry-After": "3"},
+    )
+
+
+def _open_photo_for_download(image_id: int):
+    unavailable = False
+
+    def note_failure(path: str, error: OSError) -> None:
+        nonlocal unavailable
+        unavailable = _note_photo_source_failure(path, error) or unavailable
+
+    available = open_available_image_file(image_id, on_unavailable=note_failure)
+    if available is None and unavailable:
+        raise _photo_source_unavailable()
+    return available
+
+
 @app.get("/api/images/{image_id}/file")
 async def get_image(image_id: int, request: Request = None):
     """Stream the same open file that was verified against the library."""
     generation = library.get_generation()
     try:
-        available = await _run_source_work(partial(open_available_image_file, image_id), discard=_close_open_photo)
+        available = await _run_source_work(partial(_open_photo_for_download, image_id), discard=_close_open_photo)
     except RegisteredPhotoChanged as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if available is None:
@@ -3373,7 +3879,7 @@ def _retry_image_geometry() -> None:
     global _image_geometry_timer
     with library.state_lock:
         _image_geometry_timer = None
-        if library.restoring:
+        if library.restoring or library.recovery_required:
             return
         for key in list(_pending_image_geometry)[:_IMAGE_GEOMETRY_RETRY_BATCH]:
             if not _try_save_image_geometry(key, _pending_image_geometry[key]):
@@ -3388,7 +3894,7 @@ def _remember_image_geometry(
 ) -> None:
     key = (image_id, content_hash)
     with library.state_lock:
-        if library.restoring or generation != library.generation:
+        if library.restoring or library.recovery_required or generation != library.generation:
             return
         if not _pending_image_geometry and _try_save_image_geometry(key, geometry):
             return
@@ -3401,18 +3907,20 @@ def _remember_image_geometry(
 def _load_registered_preview(image_id: int, content_hash: str, generation: int):
     library.get_generation(generation)
     locations = list_image_locations([image_id], include_source_hash=True).get(image_id, ())
-    failed = False
+    failed = unavailable = False
     for location in locations:
         library.get_generation(generation)
         source = location["path"]
         try:
             return decode_verified_preview(source, location.get("source_hash", content_hash))
-        except FileNotFoundError:
-            continue
-        except (OSError, ValueError, Image.DecompressionBombError):
+        except OSError as error:
+            unavailable = _note_photo_source_failure(source, error) or unavailable
+            failed = failed or not isinstance(error, FileNotFoundError)
+        except (ValueError, Image.DecompressionBombError):
             failed = True
-            continue
 
+    if unavailable:
+        raise _photo_source_unavailable()
     if failed:
         raise HTTPException(status_code=422, detail="Das Vorschaubild konnte nicht erstellt werden.")
     raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
@@ -3420,17 +3928,20 @@ def _load_registered_preview(image_id: int, content_hash: str, generation: int):
 
 def _render_legacy_preview(request: PreviewRequest, image_id: int, generation: int) -> Path:
     library.get_generation(generation)
-    failed = False
+    failed = unavailable = False
     for location in list_image_locations([image_id]).get(image_id, ()):
         library.get_generation(generation)
         try:
             if request.box is not None:
                 return ensure_face_thumbnail(request.preview_id, location["path"], request.box)
             return Path(ensure_image_thumbnail(request.preview_id, location["path"]))
-        except FileNotFoundError:
-            continue
-        except (OSError, ValueError, Image.DecompressionBombError):
+        except OSError as error:
+            unavailable = _note_photo_source_failure(location["path"], error) or unavailable
+            failed = failed or not isinstance(error, FileNotFoundError)
+        except (ValueError, Image.DecompressionBombError):
             failed = True
+    if unavailable:
+        raise _photo_source_unavailable()
     if failed:
         raise HTTPException(status_code=422, detail="Das Vorschaubild konnte nicht erstellt werden.")
     raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")

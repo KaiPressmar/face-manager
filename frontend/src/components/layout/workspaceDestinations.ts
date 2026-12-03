@@ -15,5 +15,5 @@ export const PRIMARY_ITEMS: WorkspaceDestination[] = [
 
 export const SECONDARY_ITEMS: WorkspaceDestination[] = [
   { page: "renaming", icon: "Aa", label: "Dateinamen", hint: "Personennamen ergänzen" },
-  { page: "settings", icon: "⚙", label: "Einstellungen", hint: "Face Manager verwalten" },
+  { page: "settings", icon: "⚙︎", label: "Einstellungen", hint: "Face Manager verwalten" },
 ];

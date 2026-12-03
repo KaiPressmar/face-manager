@@ -1,23 +1,26 @@
 import React, { Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FaceImage, fetchImageDetail, fetchImages, fetchImportQueue, ImagePage, type ImportQueueState } from "../../utils/api";
-import { pathBasename } from "../../utils/pathDisplay";
 import type { GeoPhotoSelection } from "../../utils/geoPhotoSelection";
 import LibraryFilterBar from "../shared/LibraryFilterBar";
 import ImageGrid, {
   type FaceOverlayMode,
   type ImageGridSize,
 } from "./ImageGrid";
+import ConfirmActionDialog from "../shared/ConfirmActionDialog";
+import { countWithLabel } from "../../utils/germanFormatting";
 import FolderFilterModal from "../shared/FolderFilterModal";
 import FolderPickerModal from "../shared/FolderPickerModal";
 import ImportSourcesDialog from "../import/ImportSourcesDialog";
 import AlbumPickerDialog, { AlbumLibraryDialog } from "../shared/AlbumPickerDialog";
 import { removePhotoAlbumImages, updatePhotoAlbum, usePhotoAlbums, type PhotoAlbum } from "../../utils/photoAlbums";
 import { subscribeToTopic } from "../../utils/events";
+import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import type { NavigateToFaceGroup } from "./FaceOverlay";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { useUiPreferences } from "../../hooks/useUiPreferences";
 import "../visual-search/visual-search-entry.css";
 
+const SemanticSearchDialog = lazy(() => import("../visual-search/SemanticSearchDialog"));
 const VisualSearchDialog = lazy(() => import("../visual-search/VisualSearchDialog"));
 
 export type ImageGroupingMode = "date" | "folder";
@@ -159,7 +162,6 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const [photoSearch, setPhotoSearch] = useState("");
   const [displayedPhotoSearch, setDisplayedPhotoSearch] = useState("");
   const photoSearchInput = useRef<HTMLInputElement>(null);
-  const photoSearchId = useId();
   const [showFolderFilter, setShowFolderFilter] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showImportSources, setShowImportSources] = useState(false);
@@ -167,9 +169,17 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const [selectedFolders, setSelectedFolders] = useState<string[]>([]);
   const [showAlbumLibrary, setShowAlbumLibrary] = useState(false);
   const [showVisualSearch, setShowVisualSearch] = useState(false);
+  const [showSemanticSearch, setShowSemanticSearch] = useState(false);
   const [albumPickerIds, setAlbumPickerIds] = useState<readonly number[] | null>(null);
+  const [albumRemoval, setAlbumRemoval] = useState<{ albumId: string; name: string; ids: number[] } | null>(null);
+  const albumLibraryButton = useRef<HTMLButtonElement>(null);
+  const albumSelectionButton = useRef<HTMLButtonElement>(null);
+  const albumSelectionToolbar = useRef<HTMLDivElement>(null);
+  const selectLoadedPhotosButton = useRef<HTMLButtonElement>(null);
   const [selectedAlbumImages, setSelectedAlbumImages] = useState<ReadonlySet<number> | null>(null);
   const selectedAlbumImagesRef = useRef(selectedAlbumImages);
+  const selectionAnchor = useRef<number | null>(null);
+  const photoSelectionActive = selectedAlbumImages !== null;
   const [albumStatus, setAlbumStatus] = useState<{ text: string; error?: boolean }>();
   const [albumPending, setAlbumPending] = useState(false);
   const albumMutation = useRef(false);
@@ -239,6 +249,25 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
     selectedAlbumImagesRef.current = selectedAlbumImages;
   }, [selectedAlbumImages]);
 
+  useLayoutEffect(() => {
+    selectionAnchor.current = null;
+  }, [requestedQueryKey]);
+
+  useLayoutEffect(() => {
+    const toolbar = albumSelectionToolbar.current;
+    const viewport = toolbar?.closest<HTMLElement>(".page-content");
+    if (!active || !photoSelectionActive || !toolbar || !viewport) return;
+
+    const measure = () => viewport.style.setProperty("--photo-selection-height", `${toolbar.offsetHeight}px`);
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+    observer?.observe(toolbar);
+    return () => {
+      observer?.disconnect();
+      viewport.style.removeProperty("--photo-selection-height");
+    };
+  }, [active, photoSelectionActive]);
+
   const removeMissingAlbumPhotos = useCallback((missing: ReadonlySet<number>) => {
     if (!missing.size) return;
     setSelectedAlbumImages((current) => {
@@ -281,6 +310,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       setAlbumPickerIds(null);
       setShowAlbumLibrary(false);
       setShowVisualSearch(false);
+      setShowSemanticSearch(false);
       setShowFolderFilter(false);
       setShowImport(false);
       setShowImportSources(false);
@@ -302,7 +332,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
     if (!active || !anchor || latestQueryRef.current !== anchor.requestId) return;
     const card = anchor.scroller.querySelector<HTMLElement>(`[data-image-id="${anchor.imageId}"]`);
     if (!card) return;
-    const offset = card.getBoundingClientRect().top - anchor.scroller.getBoundingClientRect().top;
+    const offset = (card.getBoundingClientRect().top - anchor.scroller.getBoundingClientRect().top) / workspaceLayoutScale();
     anchor.scroller.scrollTop += offset - anchor.offset;
   }, [active, images]);
 
@@ -582,12 +612,13 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         return null;
       }
       const viewport = scroller.getBoundingClientRect();
+      const scale = workspaceLayoutScale();
       for (const card of scroller.querySelectorAll<HTMLElement>("[data-image-id]")) {
         const imageId = card.dataset.imageId ?? "";
         if (!fresh.has(Number(imageId))) continue;
         const { top, bottom } = card.getBoundingClientRect();
         if (bottom > viewport.top && top < viewport.bottom) {
-          return { scroller, imageId, offset: top - viewport.top, requestId };
+          return { scroller, imageId, offset: (top - viewport.top) / scale, requestId };
         }
       }
       return null;
@@ -940,12 +971,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const pageHeader = (
     <header ref={pageHeaderRef} className="people-page-heading people-page-heading--with-actions">
       <h1>Bilder</h1>
-      <div className="visual-search-entry-actions">
-        {!libraryIsEmpty && <button type="button" className="secondary-button" data-help-anchor="visual-photo-search"
-          onClick={() => setShowVisualSearch(true)}>Mit Bild suchen</button>}
-        <button type="button" className="secondary-button" data-help-anchor="folders"
-          onClick={() => setShowImportSources(true)}>Ordner verwalten</button>
-      </div>
+      <button type="button" className="secondary-button" data-help-anchor="folders"
+        onClick={() => setShowImportSources(true)}>Ordner verwalten</button>
     </header>
   );
   const visualSearchScope = activeAlbum ? { albumId: activeAlbum.id, label: `Album „${activeAlbum.name}“` } : undefined;
@@ -992,7 +1019,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
     onChangeGeoSelection({ ...geoSelection, from_date: from, to_date: to });
   };
   const activeFilterChips = (geoSelection?.import_job_id || albumId || geoSelection?.bounds || startDate || endDate ||
-    geoSelection?.image_ids || selectedFolders.length > 0) ? <>
+    geoSelection?.image_ids) ? <>
       {geoSelection?.import_job_id && <button type="button" data-remove-filter aria-label="Importfilter entfernen"
         onClick={() => onChangeGeoSelection({ ...geoSelection, import_job_id: undefined })}>
         Ausgewählter Import <b aria-hidden="true">×</b>
@@ -1011,18 +1038,25 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         {dateRange} <b aria-hidden="true">×</b>
       </button>}
       {geoSelection?.image_ids && <button type="button" data-remove-filter
-        aria-label={geoSelection.visual_search ? "Filter für ähnliche Fotos entfernen" : "Reisestopp entfernen"}
+        aria-label={geoSelection.visual_search === "semantic" ? "Treffer der Inhaltssuche entfernen"
+          : geoSelection.visual_search ? "Filter für ähnliche Fotos entfernen" : "Reisestopp entfernen"}
         onClick={() => onChangeGeoSelection({ ...geoSelection, image_ids: undefined, visual_search: undefined })}>
-        {geoSelection.visual_search ? "Ähnliche Fotos" : "Reisestopp"} <b aria-hidden="true">×</b>
+        {geoSelection.visual_search === "semantic" ? "Inhaltssuche" : geoSelection.visual_search ? "Ähnliche Fotos" : "Reisestopp"} <b aria-hidden="true">×</b>
       </button>}
-      {selectedFolders.map((folder) => <button key={folder} type="button" data-remove-filter title={folder}
-        aria-label={`Ordnerfilter entfernen: ${pathBasename(folder)}`}
-        onClick={() => setSelectedFolders((current) => current.filter((entry) => entry !== folder))}>
-        {pathBasename(folder)} <b aria-hidden="true">×</b>
-      </button>)}
     </> : undefined;
   const selectedCount = selectedAlbumImages?.size ?? 0;
-  const toggleAlbumPhoto = useCallback((id: number) => {
+  const toggleAlbumPhoto = useCallback((id: number, extend: boolean) => {
+    if (extend && selectionAnchor.current !== null) {
+      const start = images.findIndex((image) => image.id === selectionAnchor.current);
+      const end = images.findIndex((image) => image.id === id);
+      if (start >= 0 && end >= 0) {
+        const range = images.slice(Math.min(start, end), Math.max(start, end) + 1);
+        setSelectedAlbumImages((current) => current && new Set([...current, ...range.map((image) => image.id)]));
+        return;
+      }
+    }
+
+    selectionAnchor.current = id;
     setSelectedAlbumImages((current) => {
       if (!current) return null;
       const next = new Set(current);
@@ -1030,19 +1064,20 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       else next.add(id);
       return next;
     });
-  }, []);
-  const updateActiveAlbum = async (action: "cover" | "remove") => {
-    if (!albumId || !selectedAlbumImages?.size || albumMutation.current || staleResults || isLoading || loadError) return;
-    const ids = [...selectedAlbumImages];
-    if (action === "cover" && ids.length !== 1) return;
-    if (action === "remove" && !window.confirm(
-      `Ausgewählte Fotos aus „${activeAlbum?.name ?? "Album"}“ entfernen? Sie bleiben in der Bibliothek.`,
-    )) return;
+  }, [images]);
+  const updateActiveAlbum = async (removal?: NonNullable<typeof albumRemoval>) => {
+    if (!albumId || albumMutation.current || staleResults || isLoading || loadError ||
+        (removal && removal.albumId !== albumId)) {
+      if (removal) throw new Error("Die Albumauswahl ist nicht verfügbar. Lade die Fotos erneut.");
+      return;
+    }
+    const ids = removal?.ids ?? [...(selectedAlbumImages ?? [])];
+    if (!removal && ids.length !== 1) return;
     albumMutation.current = true;
     setAlbumPending(true);
     setAlbumStatus(undefined);
     try {
-      if (action === "cover") {
+      if (!removal) {
         await updatePhotoAlbum(albumId, { cover_image_id: ids[0] });
         setAlbumStatus({ text: "Titelbild gespeichert." });
       } else {
@@ -1052,6 +1087,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       }
       setSelectedAlbumImages(null);
     } catch (error) {
+      if (removal) throw error;
       setAlbumStatus({ text: error instanceof Error ? error.message : "Das Album konnte nicht bearbeitet werden.", error: true });
     } finally {
       albumMutation.current = false;
@@ -1059,6 +1095,12 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
     }
   };
   const albumDialogs = <>
+    {albumRemoval && <ConfirmActionDialog title="Fotos aus dem Album entfernen?"
+      confirmLabel="Fotos entfernen" onConfirm={() => updateActiveAlbum(albumRemoval)}
+      onClose={() => setAlbumRemoval(null)} returnFocusRef={albumLibraryButton}
+      errorMessage="Die Fotos konnten nicht aus dem Album entfernt werden.">
+      <p>{countWithLabel(albumRemoval.ids.length, "Foto", "Fotos")} aus „{albumRemoval.name}“ entfernen? Die Fotos bleiben in der Bibliothek.</p>
+    </ConfirmActionDialog>}
     {showAlbumLibrary && <AlbumLibraryDialog suspended={albumPickerIds !== null}
       albums={albums} loading={albumsLoading} error={albumsError} reload={reloadAlbums} activeAlbumId={albumId}
       onClose={() => setShowAlbumLibrary(false)} onSelect={(album) => setAlbumFilter(album, true)}
@@ -1135,29 +1177,46 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
           setGroupingMode(nextSortBy);
           setSortDirection(nextDirection);
         }}
-        selectedFolderCount={selectedFolders.length}
+        selectedFolders={selectedFolders}
+        onRemoveFolder={(folder) => setSelectedFolders((current) => current.filter((entry) => entry !== folder))}
         onOpenFolderFilter={() => setShowFolderFilter(true)}
         resultCount={isLoading || staleResults || loadError ? null : totalImages}
         totalCount={libraryTotal}
         resultNoun="Bilder"
         resultSingular="Bild"
         resultsUnavailable={loadError}
-        photoSearch={<form className="filter-bar__photo-search" role="search" aria-label="Fotobibliothek" data-help-anchor="photo-search"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setPhotoSearch(photoSearchDraft.trim());
-          }}>
-          <label htmlFor={photoSearchId}>Fotos suchen</label>
-          <input ref={photoSearchInput} id={photoSearchId} className="filter-bar__search" type="search"
-            autoComplete="off" maxLength={PHOTO_SEARCH_MAX_LENGTH} placeholder="Dateiname oder Ordner"
-            value={photoSearchDraft} onChange={(event) => setPhotoSearchDraft(event.target.value)} />
-          {photoSearchDraft && <button type="button" className="filter-bar__control" aria-label="Suche leeren"
-            title="Suche leeren" onClick={() => {
-            setPhotoSearchDraft("");
-            setPhotoSearch("");
-            photoSearchInput.current?.focus({ preventScroll: true });
-          }}>×</button>}
-        </form>}
+        photoSearch={<div className="photo-library-search">
+          <form className="filter-bar__photo-search" role="search" aria-label="Fotobibliothek" data-help-anchor="photo-search"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setPhotoSearch(photoSearchDraft.trim());
+            }}>
+            <div className="photo-library-search__field">
+              <input ref={photoSearchInput} className="filter-bar__search" type="search" aria-label="Fotos suchen"
+                autoComplete="off" maxLength={PHOTO_SEARCH_MAX_LENGTH} placeholder="Dateiname oder Ordner"
+                value={photoSearchDraft} onChange={(event) => setPhotoSearchDraft(event.target.value)} />
+              {photoSearchDraft && <button type="button" className="photo-library-search__clear" aria-label="Suche leeren"
+                title="Suche leeren" onClick={() => {
+                  setPhotoSearchDraft("");
+                  setPhotoSearch("");
+                  photoSearchInput.current?.focus({ preventScroll: true });
+                }}>×</button>}
+            </div>
+            <button type="submit" className="filter-bar__control">Suchen</button>
+          </form>
+          <div className="visual-search-entry-actions" role="group" aria-label="Weitere Fotosuchen">
+            <button type="button" className="filter-bar__control" data-help-anchor="visual-photo-search" aria-haspopup="dialog"
+              aria-label="Mit Bild suchen" onClick={() => setShowVisualSearch(true)}>
+              <span className="visual-search-entry-actions__full">Mit Bild suchen</span>
+              <span className="visual-search-entry-actions__compact">Mit Bild</span>
+            </button>
+            <button type="button" className="filter-bar__control" aria-haspopup="dialog"
+              aria-label="Fotos nach Inhalt suchen" onClick={() => setShowSemanticSearch(true)}>
+              <span className="visual-search-entry-actions__full">Fotos nach Inhalt suchen</span>
+              <span className="visual-search-entry-actions__compact">Nach Inhalt</span>
+            </button>
+          </div>
+        </div>}
         faceStatuses={faceStatuses}
         onFaceStatusesChange={setFaceStatuses}
         onResetFilters={hasActiveFilters ? resetFilters : undefined}
@@ -1165,13 +1224,14 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         activeFilters={activeFilterChips}
         actions={<>
           <button type="button" className={`filter-bar__control${albumId ? " filter-bar__control--active" : ""}`}
-            onClick={openAlbumLibrary}>Alben</button>
-          {images.length > 0 && <button type="button" className="filter-bar__control"
-            aria-pressed={selectedAlbumImages !== null} disabled={albumPending || staleResults || isLoading || loadError}
+            ref={albumLibraryButton} onClick={openAlbumLibrary}>Alben</button>
+          {(images.length > 0 || selectedAlbumImages !== null) && <button type="button" className="filter-bar__control"
+            ref={albumSelectionButton} aria-pressed={selectedAlbumImages !== null} disabled={albumPending || staleResults || isLoading || loadError}
             onClick={() => {
               setAlbumStatus(undefined);
+              selectionAnchor.current = null;
               setSelectedAlbumImages(selectedAlbumImages ? null : new Set());
-            }}>{selectedAlbumImages ? "Auswahl beenden" : "Fotos auswählen"}</button>}
+            }}>Fotos auswählen</button>}
         </>}
       >
         <label
@@ -1229,18 +1289,46 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         </select>
       </LibraryFilterBar>
 
-      {selectedAlbumImages && <div className="photo-selection-toolbar" role="group" aria-label="Fotoauswahl für Alben">
-        <span role="status">{selectedCount.toLocaleString("de-DE")} ausgewählt</span>
-        <button type="button" className="neon-button" disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
-          onClick={() => setAlbumPickerIds([...selectedAlbumImages])}>Zum Album hinzufügen</button>
-        <button type="button" className="secondary-button" disabled={albumPending || staleResults || isLoading || loadError}
-          onClick={() => setSelectedAlbumImages(new Set(images.map((image) => image.id)))}>Geladene Fotos auswählen</button>
-        {albumId && <>
-          {selectedCount === 1 && <button type="button" className="secondary-button" disabled={albumPending || staleResults || isLoading || loadError}
-            onClick={() => void updateActiveAlbum("cover")}>Als Titelbild festlegen</button>}
-          <button type="button" className="secondary-button" disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
-            onClick={() => void updateActiveAlbum("remove")}>Aus Album entfernen</button>
-        </>}
+      {selectedAlbumImages && <div ref={albumSelectionToolbar} className="photo-selection-toolbar" role="group" aria-label="Fotoauswahl für Alben">
+        <span className="photo-selection-toolbar__count" role="status">{selectedCount.toLocaleString("de-DE")} ausgewählt</span>
+        <button type="button" className="neon-button" aria-label="Zum Album hinzufügen"
+          disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
+          onClick={() => setAlbumPickerIds([...selectedAlbumImages])}>
+          <span>Zum Album<span className="photo-selection-toolbar__album-label-suffix"> hinzufügen</span></span>
+        </button>
+        <div className="photo-selection-toolbar__actions">
+          <button ref={selectLoadedPhotosButton} type="button" className="secondary-button"
+            disabled={albumPending || staleResults || isLoading || loadError}
+            aria-label={`Geladene Fotos auswählen (${images.length.toLocaleString("de-DE")})`}
+            onClick={() => {
+              selectionAnchor.current = null;
+              setSelectedAlbumImages((current) => current && new Set([...current, ...images.map((image) => image.id)]));
+            }}>Geladene wählen ({images.length.toLocaleString("de-DE")})</button>
+          <button type="button" className="secondary-button"
+            disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
+            onClick={() => {
+              selectLoadedPhotosButton.current?.focus({ preventScroll: true });
+              selectionAnchor.current = null;
+              setSelectedAlbumImages(new Set());
+            }}>Auswahl aufheben</button>
+          {albumId && <>
+            {selectedCount === 1 && <button type="button" className="secondary-button" disabled={albumPending || staleResults || isLoading || loadError}
+              onClick={() => void updateActiveAlbum()}>Als Titelbild festlegen</button>}
+            <button type="button" className="secondary-button photo-selection-toolbar__remove"
+              disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
+              onClick={() => setAlbumRemoval({ albumId, name: activeAlbum?.name ?? "Album", ids: [...selectedAlbumImages] })}>
+              Aus Album entfernen
+            </button>
+          </>}
+        </div>
+        <button type="button" className="secondary-button photo-selection-toolbar__close" aria-label="Auswahl beenden"
+          title="Auswahl beenden" disabled={albumPending} onClick={() => {
+          const focusTarget = images.length > 0 && !staleResults && !isLoading && !loadError
+            ? albumSelectionButton.current : albumLibraryButton.current;
+          focusTarget?.focus();
+          setAlbumStatus(undefined);
+          setSelectedAlbumImages(null);
+        }}>×</button>
       </div>}
       {albumStatus && <p className="image-grid-status" role={albumStatus.error ? "alert" : "status"}>{albumStatus.text}</p>}
 
@@ -1287,10 +1375,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         onOpenPhotoMap={onOpenPhotoMap}
         visualSearchScope={visualSearchScope}
         onGalleryOpenChange={onGalleryOpenChange}
+        galleryReturnFocusRef={albumLibraryButton}
         onLoadMore={loadMoreImages}
         onImageGeometryNeeded={requestImageGeometry}
-        hasActiveFilters={hasActiveFilters}
-        onResetFilters={resetFilters}
         photoSelection={selectedAlbumImages ? { ids: selectedAlbumImages, onToggle: toggleAlbumPhoto } : undefined}
         onManualFaceSaved={(detail, faceId) => {
           if (faceStatuses.length && !faceStatuses.includes("active")) return;
@@ -1329,6 +1416,11 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       {importDialog}
       {importSourcesDialog}
       {albumDialogs}
+      {active && showSemanticSearch && <Suspense fallback={null}>
+        <SemanticSearchDialog scope={albumId || startDate || endDate
+          ? { album_id: albumId, from_date: startDate, to_date: endDate } : undefined}
+          onClose={() => setShowSemanticSearch(false)} />
+      </Suspense>}
       {active && showVisualSearch && <Suspense fallback={null}>
         <VisualSearchDialog scope={visualSearchScope} onClose={() => setShowVisualSearch(false)} />
       </Suspense>}

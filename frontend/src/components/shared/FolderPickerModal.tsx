@@ -40,15 +40,14 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose }) => {
     return () => { current = false; };
   }, []);
 
-  const trimmedDraft = draftPath.trim();
+  const hasDraft = Boolean(draftPath.trim());
   const hasSource = (path: string) => queuedPaths.current.has(path) || sources.some((source) => source.path === path);
-  const draftIsNew = Boolean(trimmedDraft && !hasSource(trimmedDraft));
+  const draftIsNew = hasDraft && !hasSource(draftPath);
   const pendingCount = sources.length + Number(draftIsNew);
   const hasSourceError = sources.some((source) => Boolean(source.error));
 
-  const addSource = (input: string) => {
-    const path = input.trim();
-    if (!path) return;
+  const addSource = (path: string) => {
+    if (!path.trim()) return;
     if (hasSource(path)) {
       setError("Dieser Ordner ist bereits in deiner Auswahl oder wurde schon eingereiht.");
       return;
@@ -83,7 +82,7 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose }) => {
     setIsStarting(true);
     setError(null);
     setBrowseCancelled(false);
-    const pending = draftIsNew ? [...sources, { path: trimmedDraft }] : sources;
+    const pending = draftIsNew ? [...sources, { path: draftPath }] : sources;
     const failed: ImportSource[] = [];
     setSources(pending);
     setDraftPath("");
@@ -159,7 +158,7 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose }) => {
                     autoComplete="off"
                     spellCheck={false}
                   />
-                  <button type="submit" className="secondary-button" disabled={!trimmedDraft || busy}>Zur Liste hinzufügen</button>
+                  <button type="submit" className="secondary-button" disabled={!hasDraft || busy}>Zur Liste hinzufügen</button>
                 </div>
                 <p>{IS_DEVELOPMENT
                   ? "Verwende einen Pfad, auf den der Entwicklungsserver zugreifen kann."
@@ -175,7 +174,7 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose }) => {
                     <li key={source.path}>
                       <div className="import-sources__source-name">
                         <strong>{pathBasename(source.path)}</strong>
-                        <span>{source.path}</span>
+                        <span title={source.path}>{source.path}</span>
                         {source.error && <p className="import-sources__source-error" role="alert">{source.error}</p>}
                       </div>
                       <button

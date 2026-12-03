@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { albumOutputSize, albumPhotoQueryBounds, albumStopAnchors, buildMapAlbumArtwork, fitAlbumJourney, normalizeAlbumColor,
-  readAlbumStopAnchors, resolveAlbumAnnotations, setMapAlbumPngDensity } =
+  MAX_ALBUM_STOP_OVERRIDES, readAlbumStopAnchors, readAlbumStopOverrides, resolveAlbumAnnotations, setMapAlbumPngDensity } =
   require('./load-typescript.cjs')('src/components/map/MapAlbumArtwork.ts');
 const { archiveMapAlbumPages } = require('./load-typescript.cjs')('src/components/map/mapAlbumArchive.ts');
 
@@ -33,6 +33,51 @@ test('split, merged, missing or nonadjacent anchors leave the original annotatio
   assert.deepEqual(merged.places, { keys: {}, unresolved: ['10', '25'] });
 });
 
+test('print stop overrides preserve hide flags and require a finite, bounded coordinate pair', () => {
+  const values = {
+    1: { latitude: 0, longitude: 0 },
+    2: { latitude: 90, longitude: -180, hidden: true },
+    3: { latitude: -90, longitude: 180, hidden: false },
+    4: { latitude: 25, hidden: true },
+    5: { latitude: 91, longitude: 25 },
+    6: { latitude: 15, longitude: Infinity },
+    7: { latitude: NaN, longitude: 47 },
+    8: { latitude: "12", longitude: 45, hidden: "true" },
+    9: { hidden: false },
+    invalid: { hidden: true },
+  };
+  assert.deepEqual(readAlbumStopOverrides(values), {
+    1: { latitude: 0, longitude: 0 },
+    2: { latitude: 90, longitude: -180, hidden: true },
+    3: { latitude: -90, longitude: 180 },
+    4: { hidden: true },
+  });
+  assert.deepEqual(readAlbumStopOverrides(null), {});
+  assert.deepEqual(readAlbumStopOverrides([{ hidden: true }]), {});
+  const many = Object.fromEntries(Array.from({ length: MAX_ALBUM_STOP_OVERRIDES + 2 }, (_, index) => [index, { hidden: true }]));
+  assert.equal(Object.keys(readAlbumStopOverrides(many)).length, MAX_ALBUM_STOP_OVERRIDES);
+});
+
+test('print stop overrides follow existing anchors and expose ambiguous matches for recovery', () => {
+  const stops = [
+    { id: '5', image_ids: [5, 10, 11] },
+    { id: '15', image_ids: [15, 20, 21] },
+    { id: '22', image_ids: [22] },
+  ];
+  const overrides = { 10: { latitude: 50, longitude: 10 }, 20: { hidden: true } };
+  const anchor = { 10: ['10', '11'], 20: ['20', '21'] };
+  const resolve = (currentStops, overrides, anchors = anchor) =>
+    resolveAlbumAnnotations(currentStops, new Set(), {}, {}, anchors, overrides).overrides;
+  assert.deepEqual(resolve(stops, overrides), { keys: { 5: '10', 15: '20' }, unresolved: [] });
+  assert.deepEqual(resolve(stops, { ...overrides, 91: { hidden: true } }), {
+    keys: { 5: '10', 15: '20' }, unresolved: ['91'],
+  });
+  const split = [{ id: '5', image_ids: [5, 10] }, { id: '11', image_ids: [11] }, ...stops.slice(1)];
+  assert.deepEqual(resolve(split, overrides), { keys: { 15: '20' }, unresolved: ['10'] });
+  const merged = [{ id: '5', image_ids: [5, 10, 11, 15, 20, 21] }, stops[2]];
+  assert.deepEqual(resolve(merged, overrides), { keys: {}, unresolved: ['10', '20'] });
+});
+
 test('unavailable satellite imagery falls back to attributed vector artwork', async () => {
   // No browser raster decoder is available in this runner.
   const [page] = await buildMapAlbumArtwork({ ...artwork, style: 'satellite',
@@ -42,6 +87,38 @@ test('unavailable satellite imagery falls back to attributed vector artwork', as
   assert.match(page.svg, /Kartendaten von Natural Earth/);
   assert.doesNotMatch(page.svg, /NASA Earth Observatory|data-album-satellite/);
   assert.match(page.svg, /data-album-marker="5"/);
+});
+
+test('print detail loaders receive final drawing pixels and satellite imagery is self-contained', async () => {
+  const bounds = { west: 179.85, east: -179.95, north: 48.21, south: 48.08 };
+  const calls = [];
+  for (const dpi of [150, 300]) {
+    const [page] = await buildMapAlbumArtwork({
+      ...artwork, bounds, dpi, style: 'satellite', fullBleed: true,
+      loadDetails: async (frame, size) => {
+        calls.push({ frame, size });
+        return { tiles: [], partial: true };
+      },
+      loadSatelliteDetails: async (frame, size) => {
+        assert.deepEqual(calls.at(-1), { frame, size });
+        assert.ok(frame.west < 180 && frame.east > 180);
+        assert.ok(size.width <= pageWidth(dpi) && size.width >= pageWidth(dpi) - 1);
+        return { tiles: [{ x: 1000, y: 115, side: 1, dataUrl: 'data:image/jpeg;base64,abc=' }],
+          status: dpi === 300 ? 'ready' : 'partial', limited: true };
+      },
+    });
+    assert.equal(page.onlineSatellite, dpi === 300 ? 'ready' : 'partial');
+    assert.equal(page.satelliteFallback, dpi !== 300);
+    assert.equal(page.satelliteResolutionLimited, true);
+    assert.match(page.svg, /data-album-online-satellite="true"[\s\S]*?<image x="1000" y="115" width="1" height="1" href="data:image\/jpeg;base64,abc="[\s\S]*?<use href="#album-atlas-borders"/);
+    assert.match(page.svg, /EOxCloudless · EOX IT Services GmbH/);
+    assert.match(page.svg, /CC BY 4\.0 · creativecommons.org\/licenses\/by\/4\.0/);
+  }
+  function pageWidth(dpi) { return albumOutputSize('a4', dpi).width; }
+  assert.ok(calls[1].size.width >= 2 * calls[0].size.width - 1);
+  const [reliefFallback] = await buildMapAlbumArtwork({ ...artwork, style: 'landscape' });
+  assert.equal(reliefFallback.landscapeFallback, true);
+  assert.match(reliefFallback.svg, /Kartendaten von Natural Earth/);
 });
 
 test('print presets preserve physical dimensions across resolutions and constrain custom sizes', async () => {
@@ -59,6 +136,19 @@ test('print presets preserve physical dimensions across resolutions and constrai
   const [page] = await buildMapAlbumArtwork({ ...artwork, format: 'custom', dimensions, dpi: 240 });
   assert.deepEqual([page.width, page.height, page.dpi], [3600, 2200, 240]);
   assert.match(page.svg, /width="3600" height="2200" viewBox="0 0 \d+ 2480"/);
+});
+
+test('book-sized portrait and landscape layouts preserve the physical aspect ratio', async () => {
+  assert.deepEqual(albumOutputSize('book-landscape', 150), { width: 1654, height: 1240 });
+  assert.deepEqual(albumOutputSize('book-landscape', 300), { width: 3307, height: 2480 });
+  assert.deepEqual(albumOutputSize('book-portrait', 300), { width: 2480, height: 3307 });
+  assert.deepEqual(albumOutputSize('book-portrait', 400), { width: 3307, height: 4409 });
+  for (const [format, width, height] of [['book-landscape', 3307, 2480], ['book-portrait', 2480, 3307]]) {
+    const [page] = await buildMapAlbumArtwork({ ...artwork, format, dpi: 300, palette: 'ink' });
+    assert.deepEqual([page.width, page.height, page.dpi], [width, height, 300]);
+    assert.match(page.svg, new RegExp(`width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"`));
+    assert.match(page.svg, /fill="#fcfcfa"/);
+  }
 });
 
 test('custom colors retain exact swatches while paper labels and markers stay legible', async () => {
@@ -305,6 +395,9 @@ test('PNG print density replaces rather than duplicates an existing physical-siz
   assert.equal(result.readUInt32BE(41), 9449);
   assert.equal(result.readUInt32BE(45), 9449);
   assert.equal(result[49], 1);
+  const bookDpi = Buffer.from(await (await setMapAlbumPngDensity(second, 400)).arrayBuffer());
+  assert.equal(bookDpi.readUInt32BE(41), 15748);
+  assert.equal(bookDpi.readUInt32BE(45), 15748);
 });
 
 test('ZIP keeps checksums and stored entries intact across a checksum chunk boundary', async () => {
@@ -323,4 +416,53 @@ test('ZIP keeps checksums and stored entries intact across a checksum chunk boun
   }
   assert.equal(zip.readUInt32LE(offset), 0x02014b50);
   assert.equal(zip.readUInt16LE(zip.length - 12), pages.length);
+});
+
+test('the panoramic spread exports one correctly sized PNG artwork without a fold guide', async () => {
+  assert.deepEqual(albumOutputSize('book-spread', 150), { width: 3307, height: 1240 });
+  assert.deepEqual(albumOutputSize('book-spread', 240), { width: 5291, height: 1984 });
+  assert.deepEqual(albumOutputSize('book-spread', 300), { width: 6614, height: 2480 });
+  assert.equal(albumOutputSize('book-spread', 400), null);
+  const pages = await buildMapAlbumArtwork({ ...artwork, format: 'book-spread', dpi: 300, points: [
+    { latitude: 0, longitude: 0, count: 1 },
+  ] });
+  assert.equal(pages.length, 1);
+  assert.match(pages[0].svg, /width="6614" height="2480"/);
+  assert.doesNotMatch(pages[0].svg, /fold-guide|Falzzone/);
+  assert.ok(pages[0].foldMarkers.some(({ center }) => Math.abs(center - .5) < .001));
+});
+
+test('street coverage is independent of geometry and label-only tiles preserve attribution', async () => {
+  const bounds = { west: 12.9, east: 13.1, north: 52.1, south: 51.9 };
+  const tile = { key: 'valid', rectangle: { x: 535, y: 104, width: 2, height: 2 }, paths: {}, labels: [] };
+  const draw = async (tiles, partial) => (await buildMapAlbumArtwork({
+    ...artwork, bounds, loadDetails: async () => ({ tiles, partial }),
+  }))[0];
+  const empty = await draw([tile], false);
+  assert.equal(empty.onlineDetail, 'ready');
+  assert.doesNotMatch(empty.svg, /data-album-online-detail|OpenFreeMap/);
+  const incomplete = await draw([tile], true);
+  assert.equal(incomplete.onlineDetail, 'partial');
+  assert.equal((await draw([], true)).onlineDetail, 'unavailable');
+  const labelOnly = await draw([{ ...tile, labels: [{
+    name: 'Beispielort', priority: 2, x: (13 + 180) * 1000 / 360, y: (90 - 52) * 500 / 180,
+  }] }], false);
+  assert.equal(labelOnly.onlineDetail, 'ready');
+  assert.match(labelOnly.svg, /data-album-online-detail="true"[\s\S]*Beispielort/);
+  assert.match(labelOnly.svg, /OpenStreetMap-Mitwirkende/);
+});
+
+test('high-resolution landscape relief is independent of the unavailable overview', async () => {
+  // The missing browser raster decoder forces the overview into its failure path.
+  const tile = { x: 500, y: 100, side: 10, dataUrl: 'data:image/webp;base64,abc=' };
+  for (const status of ['ready', 'partial']) {
+    const [page] = await buildMapAlbumArtwork({ ...artwork, style: 'landscape',
+      loadReliefDetails: async () => ({ tiles: [tile], status, limited: false }),
+    });
+    assert.equal(page.printRelief, status);
+    assert.equal(page.landscapeFallback, status === 'partial');
+    assert.match(page.svg, /<clipPath id="album-land-clip">/);
+    assert.match(page.svg, /data-album-print-relief="true"[\s\S]*data:image\/webp;base64,abc=/);
+    assert.match(page.svg, /Kartendaten von Natural Earth/);
+  }
 });

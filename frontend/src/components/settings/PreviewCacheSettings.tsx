@@ -133,7 +133,7 @@ const PreviewCacheSettings: React.FC<{
             : "Bei einer Begrenzung entfernt Face Manager Vorschauen nach 90 Tagen ohne Nutzung, auch wenn noch Platz ist. Wird die Größe überschritten, räumt die App zuerst die am längsten ungenutzten Vorschauen auf."}
         </p>
         <div className="settings-actions">
-          <button type="submit" className="neon-card" disabled={!canSave || saving || disabled}>Cache-Einstellung speichern</button>
+          <button type="submit" className="primary-button" disabled={!canSave || saving || disabled}>Cache-Einstellung speichern</button>
         </div>
         {canSave && !saving && !feedback && <p className="settings-card__copy">Die gewählte Größe gilt nach dem Speichern.</p>}
         {saving && <p className="settings-feedback" role="status">Cache-Einstellung wird gespeichert …</p>}

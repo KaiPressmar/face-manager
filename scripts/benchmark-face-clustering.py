@@ -625,9 +625,9 @@ def measure_proposals(args):
                 started = perf_counter()
                 if not storage.refresh_pending_person_suggestions():
                     raise RuntimeError("The seeded suggestions were not published")
-                proposals, pending, _ = storage.get_person_suggestion_snapshot()
-                if pending:
-                    raise RuntimeError("The seeded snapshot is unexpectedly pending")
+                proposals, pending, _, reviewable = storage.get_person_suggestion_snapshot()
+                if pending or not reviewable:
+                    raise RuntimeError("The seeded snapshot is not ready for review")
                 result["results"][split] = {**proposal_summary(proposals, known),
                                            "seconds": round(perf_counter() - started, 3)}
     print(json.dumps(result, indent=2))

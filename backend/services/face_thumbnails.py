@@ -348,6 +348,7 @@ def warm_missing_face_thumbnails(
     max_created: int = 128,
     scan_limit: int = 1024,
     stop_event: Event | None = None,
+    source_available: Callable[[str], bool] = lambda _path: True,
 ) -> FaceThumbnailWarmupResult:
     """Create a bounded batch of missing face thumbnails.
 
@@ -433,10 +434,14 @@ def warm_missing_face_thumbnails(
             if get_cached_face_thumbnail(face_id, content_hash, bbox, touch=False) is not None:
                 skipped_existing += 1
                 continue
-            registered_groups[(content_hash, tuple(image_locations))].append((face_id, bbox))
+            accessible = tuple(location for location in image_locations if source_available(location[0]))
+            if not accessible:
+                skipped_missing_source += 1
+                continue
+            registered_groups[(content_hash, accessible)].append((face_id, bbox))
         else:
             image_path = next(
-                (path for path, _ in image_locations if os.path.isfile(filesystem_path(path))),
+                (path for path, _ in image_locations if source_available(path) and os.path.isfile(filesystem_path(path))),
                 None,
             )
             if image_path is None:

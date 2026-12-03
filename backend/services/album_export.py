@@ -25,6 +25,8 @@ logger = logging.getLogger("face_manager.album_export")
 _MIN_PAGE_EDGE = 1200
 _MAX_PAGE_EDGE = 4800
 _MAX_PAGE_PIXELS = 16_000_000
+# 560 × 210 mm at the three supported spread densities (150, 240 and 300 dpi).
+_SUPPORTED_SPREADS = {(3307, 1240), (5291, 1984), (6614, 2480)}
 _MAX_PNG_BYTES = 40 * 1024 * 1024
 _MAX_ENCODED_LENGTH = ((_MAX_PNG_BYTES + 2) // 3) * 4
 _MAX_ZIP_PAGES = 32
@@ -55,8 +57,9 @@ def _decode_album_png(encoded: str) -> bytes:
         with Image.open(BytesIO(data), formats=("PNG",)) as image:
             width, height = image.size
             short, long = sorted((width, height))
-            if not (_MIN_PAGE_EDGE <= short <= long <= _MAX_PAGE_EDGE
-                    and long <= 2 * short and width * height <= _MAX_PAGE_PIXELS):
+            ordinary_page = (_MIN_PAGE_EDGE <= short <= long <= _MAX_PAGE_EDGE
+                             and long <= 2 * short and width * height <= _MAX_PAGE_PIXELS)
+            if not ordinary_page and (width, height) not in _SUPPORTED_SPREADS:
                 raise ValueError("Invalid album page dimensions")
             image.verify()
         return data

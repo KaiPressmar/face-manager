@@ -531,7 +531,7 @@ class UpdateManager:
                 terminal = _ubuntu_terminal()
                 if terminal is None:
                     raise UpdateError("Für die Ubuntu-Installation ist kein unterstütztes Terminal verfügbar.")
-                launch_ubuntu_installer(terminal, installer_path, checksum)
+                launch_ubuntu_installer(terminal, installer_path, checksum, version)
             self._desktop_install_started = True
 
     def open_release_page(self, version: str) -> None:

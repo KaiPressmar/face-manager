@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from contextlib import closing
+import json
 import hashlib
+from itertools import islice
 import os
 import re
 import stat
 import time
-from itertools import islice
 from pathlib import Path
 from threading import Lock, Semaphore
 from typing import Callable
@@ -15,9 +17,11 @@ from typing import Callable
 from PIL import Image, ImageOps
 
 from ..config import get_data_root
+from ..db.schema import get_conn
 from .filesystem_paths import filesystem_path
-from .preview_cache import get_image_geometry, orient_image, write_preview_jpeg
+from .preview_cache import decode_verified_thumbnail, get_image_geometry, orient_image, write_preview_jpeg
 from .preview_cache_budget import preview_exists
+from .source_retry_scope import photo_source_scope
 
 IMAGE_THUMBNAIL_MAX_SIZE = 480
 IMAGE_THUMBNAIL_QUALITY = 85
@@ -55,10 +59,10 @@ def _registered_thumbnail_path(image_id: int, content_hash: str) -> Path:
     return _thumbnail_root() / f"{image_id // 1000:04d}" / f"{image_id}-{digest}.jpg"
 
 
-def get_cached_image_thumbnail(image_id: int, content_hash: str) -> Path | None:
+def get_cached_image_thumbnail(image_id: int, content_hash: str, *, touch: bool = True) -> Path | None:
     """Look up a thumbnail of registered content without touching the original."""
     destination = _registered_thumbnail_path(image_id, content_hash)
-    return destination if preview_exists(destination) else None
+    return destination if preview_exists(destination, touch=touch) else None
 
 
 def write_image_thumbnail(
@@ -77,6 +81,77 @@ def write_image_thumbnail(
             )
         thumbnail = orient_image(thumbnail, orientation)
         return write_preview_jpeg(thumbnail, destination, IMAGE_THUMBNAIL_QUALITY, before_publish=before_publish)
+
+
+def warm_missing_image_thumbnails(
+    *,
+    after_image_id: int,
+    can_continue: Callable[[], bool],
+    source_available: Callable[[str], bool],
+    limit: int = 8,
+    image_ids: tuple[int, ...] | None = None,
+    source_root: str | None = None,
+) -> tuple[int, bool]:
+    """Prepare a bounded batch of missing gallery previews from verified sources."""
+    with closing(get_conn()) as conn:
+        scope = ""
+        params = [after_image_id]
+        if image_ids is not None:
+            scope = " AND id IN (SELECT value FROM json_each(?))"
+            params.append(json.dumps(image_ids))
+        if source_root is not None:
+            clause, source_params = photo_source_scope(source_root)
+            scope += " AND " + clause
+            params.extend(source_params)
+        params.append(limit)
+        rows = conn.execute(
+            f"""SELECT id, content_hash FROM image WHERE id > ?
+                AND content_hash IS NOT NULL AND content_hash <> ''{scope}
+                ORDER BY id LIMIT ?""",
+            params,
+        ).fetchall()
+
+    latest = after_image_id
+    for image_id, content_hash in rows:
+        if not can_continue():
+            return latest, False
+        if get_cached_image_thumbnail(image_id, content_hash, touch=False) is not None:
+            latest = image_id
+            continue
+        with closing(get_conn()) as conn:
+            sources = conn.execute(
+                """SELECT path, coalesce(content_hash, ?) FROM image_location
+                   WHERE image_id = ? ORDER BY id""",
+                (content_hash, image_id),
+            ).fetchall()
+
+        def before_publish():
+            if not can_continue():
+                raise OSError("Preview work is no longer admitted")
+            with closing(get_conn()) as conn:
+                if conn.execute(
+                    "SELECT 1 FROM image WHERE id = ? AND content_hash = ?", (image_id, content_hash)
+                ).fetchone() is None:
+                    raise OSError("The registered preview source changed")
+
+        for path, digest in sources:
+            if not can_continue():
+                return latest, False
+            if not source_available(path):
+                continue
+            try:
+                image, geometry = decode_verified_thumbnail(path, digest, IMAGE_THUMBNAIL_MAX_SIZE)
+                with image:
+                    write_image_thumbnail(
+                        image_id, content_hash, image, geometry[0], before_publish=before_publish,
+                    )
+                break
+            except (OSError, ValueError, Image.DecompressionBombError):
+                if not can_continue():
+                    return latest, False
+                continue
+        latest = image_id
+    return latest, len(rows) < limit
 
 
 def _is_directory(path: Path) -> bool:

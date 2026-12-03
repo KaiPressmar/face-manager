@@ -10,6 +10,8 @@ import {
 } from "../../utils/api";
 
 import { useModalFocus } from "../../hooks/useModalFocus";
+import { useUbuntuUpdateOutcome } from "../../hooks/useUbuntuUpdateOutcome";
+import UbuntuUpdateOutcome from "./UbuntuUpdateOutcome";
 
 interface Props {
   update: AvailableUpdate;
@@ -33,6 +35,7 @@ const UpdateAvailableModal: React.FC<Props> = ({ update, onClose, onSkip }) => {
   const isLinux = update.build_variant === "linux";
   const canDownload = update.can_install && update.download_available;
   const isDownloading = download.status === "downloading";
+  const ubuntuOutcome = useUbuntuUpdateOutcome(isLinux, version);
 
   useEffect(() => {
     if (!canDownload) return;
@@ -161,6 +164,7 @@ const UpdateAvailableModal: React.FC<Props> = ({ update, onClose, onSkip }) => {
           {(error || (download.status === "error" && download.error)) && (
             <div className="update-modal__error" role="alert">{error || download.error}</div>
           )}
+          <UbuntuUpdateOutcome result={ubuntuOutcome} />
 
           {confirmInstall && (
             <div className="update-confirm">

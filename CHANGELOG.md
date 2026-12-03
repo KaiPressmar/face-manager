@@ -13,6 +13,63 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
+## [0.25.0] - 2026-12-03
+
+### Neu
+
+- Bette in kleinen Ausschnitten deiner Fotobuchkarte auf Wunsch Straßen und Gebäude ein.
+- Lade für den Satellitenstil auf Wunsch höher aufgelöste Bilddetails. Kartenausschnitt und Druckauflösung bestimmen die Detailstufe.
+- Verschiebe Stopps auf deiner Fotobuchkarte über einen Ortsvorschlag oder Koordinaten und blende unerwünschte Stopps aus.
+- Gestalte Fotobuchkarten im Format 28 × 21 cm oder 21 × 28 cm und mit der Farbwelt „Tinte & Papier“.
+- Gestalte eine durchgehende Karte für eine Fotobuch-Doppelseite mit einer einstellbaren Falzhilfe.
+- „Aktivitäten“ meldet nicht erreichbare Foto-Speicherorte. Sobald der Datenträger wieder verfügbar ist, setzt Face Manager wartende Aufgaben fort.
+- Suche in „Bilder“ nach Motiven wie „Zug“ oder „Hund“. Das Modellpaket kannst du direkt laden oder aus einer ZIP-Datei installieren.
+- Wenn du den Rechner gerade frei hast, kannst du in „Aktivitäten“ die Vorbereitung beider Fotosuchen vorübergehend beschleunigen.
+
+### Verbessert
+
+- Navigation, Arbeitsbereiche und Dialoge haben in beiden Farbschemata weniger Rahmen. Suchfelder, Filter und Aktionen sind in klaren Reihen angeordnet und lassen sich auch in schmalen Fenstern leichter finden.
+- Markiere in „Bilder“ zusammenhängende Fotos mit Umschalt-Klick und öffne ein Foto, während die Auswahl bestehen bleibt.
+- Face Manager ergänzt bei älteren Bibliotheken fehlende Fotodaten und Vorschauen im Hintergrund und bereitet die Fotos für die Suche vor, sobald die Originale wieder erreichbar und überprüfbar sind.
+- Beide Fotosuchen bereiten auch Bibliotheken mit mehr als 50.000 Fotos vor. Die Beschleunigung passt sich der verfügbaren Rechnerleistung an und läuft auf Wunsch bis zum Abschluss.
+- Die Landschaftskarte nutzt im Fotobuch feinere Geländedetails aus lokal mitgelieferten Daten.
+- Wähle aus allen vorhandenen Personennamen und prüfe mehrere Vorschläge für dieselbe Person gemeinsam.
+- Vergrößere die Oberfläche oder die Karte mit Strg und Mausrad.
+- Unter Ubuntu zeigt Face Manager Prozessor und erkannte Grafikkarten schon vor der ersten Analyse. Das Ergebnis einer Update-Installation bleibt in den Einstellungen sichtbar.
+- Das Ubuntu-Paket zeigt vor der Installation eine klarere Beschreibung von Face Manager und liefert Anwendungsinformationen für unterstützte Software-Kataloge.
+- Andere Importe können weiterlaufen, während ein Import pausiert. Beim Fortsetzen bleiben bereits hinzugefügte Fotos und offene Prüfungen erhalten.
+- Karten, Vorschauen und Aktionen erhalten Vorrang, wenn Face Manager gleichzeitig Fotos und Gesichter im Hintergrund verarbeitet.
+- Beim Zoomen blendet die Karte passende Stadtdetails ein, von Hauptstraßen bis zu Wegen und Gebäuden.
+- Personen, Profile und Gesichtsgruppen sind mit größeren Porträts, weniger Rahmen und klarer hervorgehobenen Aktionen leichter zu überblicken.
+- Aktive Filter lassen sich in „Bilder“ und „Dateinamen“ direkt entfernen. In „Bilder“ kannst du die Suche mit „Suchen“ sofort anwenden.
+- Die Fotokarte trennt die Ortswahl von der Kartendarstellung. Die Galerie ist bei Fototreffern direkt als erste Aktion sichtbar.
+- Übernimm den sichtbaren Kartenausschnitt direkt und springe bei einem gesperrten Fotobuchexport zur betroffenen Stoppkorrektur.
+- Reisevorschläge lassen sich nach Reisejahr eingrenzen und nach Beginn sortieren.
+- Beim Entfernen von Fotos, Trennen gemeinsamer Ordner und Löschen von Verlaufseinträgen zeigt Face Manager im Bestätigungsfenster, was sich ändert.
+- Neue Fotobuchkarten starten im Querformat mit der Farbwelt „Sand & Salbei“ und einer Landschaftskarte. Format und Gestaltung bleiben anpassbar.
+- Im Fotobuch-Editor sind Seiteneinstellungen, Bildausschnitt und Darstellung besser gegliedert. Entwurf und Datei-Export haben eigene Bereiche.
+
+### Behoben
+
+- „Diese Seite auswählen“ erhält Markierungen auf anderen Dateinamensseiten. Beim Wechsel zu anderen Filtern meldet Face Manager, wenn die Auswahl zurückgesetzt wird.
+- Beim Öffnen und Beenden der Sammelauswahl für Gesichter bleibt der Tastaturfokus bei der passenden Aktion.
+- Nach einem Abbruch beim Wiederherstellen einer Sicherung kann Face Manager beim nächsten Start den vorherigen Bibliotheksstand laden.
+- Wenn die auf diesem Gerät angelegte Sicherung fehlt, kannst du eine geprüfte externe Sicherung verwenden. Die Vorschau erklärt, was vom bisherigen Stand auf diesem Gerät erhalten bleibt.
+- Galerien und die geführte Hilfe bleiben auch bei vergrößerter Oberfläche korrekt ausgerichtet.
+- Die Suche nach Bildinhalten meldet frühzeitig, wenn der Arbeitsspeicher nicht ausreicht. Bei der erneuten Installation des Modellpakets bleibt eine Sicherung der vorherigen Installation erhalten.
+- Vorübergehend getrennte Datenträger in Unterordnern werden bei Import und Bibliotheksbereinigung berücksichtigt. Eine blockierte Prüfung hält andere Speicherorte nicht auf.
+- Fehlgeschlagene Vorschaubilder werden in der geöffneten Galerie erneut geladen, sobald der zugehörige Fotoordner wieder erreichbar ist.
+- Die Karte zeigt zuverlässiger an, wann zusätzliche Details geladen sind. Im Fotobuch bleiben feine Geländedetails auch bei einer Störung der Kartenübersicht verfügbar.
+- Die Ubuntu-Updateansicht aktualisiert das Installationsergebnis, während sie geöffnet ist.
+- Gültige Personenvorschläge kannst du während eines Imports bestätigen. Bei einer vorübergehenden Sperre steht der Grund direkt an der Aktion.
+- Der Importhinweis gibt beim Öffnen des Aktivitätenmenüs sofort Platz frei.
+- Beim Import bleiben Leerzeichen am Ende von Linux-Ordnernamen erhalten. So wird der gewählte Ordner gescannt.
+- Die Wiederherstellungsvorschau meldet direkt, wenn eine ausgewählte Sicherungsdatei leer ist.
+- Wenn Face Manager gerade andere Änderungen speichert, bleiben deine Auswahlen erhalten und du kannst Zuordnungen, Einstellungen oder die Bestätigung der Versionshinweise erneut speichern.
+- Ein unterbrochener Import lässt sich mit den bereits gespeicherten Fotos und Gesichtern fortsetzen.
+- Im Normalbetrieb warten neue Importarbeiten, während du Fotos ansiehst oder Änderungen speicherst. Bei der bewussten Beschleunigung kann die Analyse mehr Leistung nutzen.
+- Nach einer bestätigten Zuordnung kannst du weitere gültige Personenvorschläge sofort prüfen, während Face Manager die Liste im Hintergrund aktualisiert.
+
 ## [0.24.1] - 2026-12-02
 
 ### Neu

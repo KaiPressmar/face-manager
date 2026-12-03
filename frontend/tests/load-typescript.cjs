@@ -4,15 +4,29 @@ const path = require('node:path');
 const Module = require('node:module');
 const ts = require('../node_modules/typescript');
 
-module.exports = function loadTypeScript(relativePath) {
-  const filename = path.resolve(__dirname, '..', relativePath);
+function compile(loaded, filename) {
   const compiled = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
     fileName: filename,
   });
+  loaded._compile(compiled.outputText, filename);
+}
+
+module.exports = function loadTypeScript(relativePath) {
+  const filename = path.resolve(__dirname, '..', relativePath);
   const loaded = new Module(filename, module);
   loaded.filename = filename;
   loaded.paths = Module._nodeModulePaths(path.dirname(filename));
-  loaded._compile(compiled.outputText, filename);
+  const extensions = ['.ts', '.tsx'];
+  const original = extensions.map((extension) => Module._extensions[extension]);
+  try {
+    for (const extension of extensions) Module._extensions[extension] = compile;
+    compile(loaded, filename);
+  } finally {
+    extensions.forEach((extension, index) => {
+      if (original[index]) Module._extensions[extension] = original[index];
+      else delete Module._extensions[extension];
+    });
+  }
   return loaded.exports;
 };

@@ -11,10 +11,31 @@ const decoder = new TextDecoder();
 
 export type StreetTile = { z: number; x: number; y: number };
 export type StreetMapSize = { width: number; height: number };
-export type StreetDetailStatus = "loading" | "ready" | "unavailable";
+export type StreetDetailStatus = "loading" | "ready" | "partial" | "unavailable";
+export const streetAttribution = [
+  { label: "© OpenStreetMap-Mitwirkende", url: "https://www.openstreetmap.org/copyright" },
+  { label: "OpenFreeMap", url: "https://openfreemap.org/" },
+  { label: "OpenMapTiles", url: "https://openmaptiles.org/" },
+] as const;
 type Point = { x: number; y: number };
 type AtlasRect = Point & { width: number; height: number };
 export type StreetPath = "water" | "building" | "green" | "waterway" | "rail" | "trail" | "street" | "mainRoad";
+export type StreetDetailLevel = "city" | "district" | "street";
+
+const pathLevels: Record<StreetPath, StreetDetailLevel> = {
+  green: "city", water: "city", waterway: "city", rail: "district",
+  trail: "street", building: "street", street: "district", mainRoad: "city",
+};
+const detailOrder: Record<StreetDetailLevel, number> = { city: 0, district: 1, street: 2 };
+
+export function showsStreetPath(kind: StreetPath, level: StreetDetailLevel) {
+  return detailOrder[level] >= detailOrder[pathLevels[kind]];
+}
+
+export function showsStreetLabel(priority: number, level: StreetDetailLevel) {
+  return priority >= (level === "city" ? 2 : level === "district" ? 1 : 0);
+}
+
 export type StreetLabel = Point & { name: string; priority: number };
 export type StreetTileData = {
   key: string;
@@ -32,10 +53,19 @@ const mercatorY = (latitude: number) => {
 export function streetTileKey({ z, x, y }: StreetTile) { return `${z}/${x}/${y}`; }
 
 export function visibleStreetTiles(bounds: MapBounds, size: StreetMapSize): StreetTile[] {
-  const west = clamp(bounds.west, -180, 180);
-  const east = clamp(bounds.east, -180, 180);
-  const left = (west + 180) / 360;
-  const right = (east + 180) / 360;
+  const left = (clamp(bounds.west, -180, 180) + 180) / 360;
+  const right = (clamp(bounds.east, -180, 180) + 180) / 360;
+  return planStreetTiles(left, right, bounds, size);
+}
+
+export function visiblePrintStreetTiles(bounds: MapBounds, size: StreetMapSize): StreetTile[] {
+  const offset = (bounds.west + 180) / 360;
+  const left = offset - Math.floor(offset);
+  const right = left + Math.min(1, (bounds.east - bounds.west) / 360);
+  return planStreetTiles(left, right, bounds, size);
+}
+
+function planStreetTiles(left: number, right: number, bounds: MapBounds, size: StreetMapSize): StreetTile[] {
   const top = mercatorY(bounds.north);
   const bottom = mercatorY(bounds.south);
   if (!(right > left && bottom > top && size.width > 0 && size.height > 0)) return [];
@@ -44,18 +74,25 @@ export function visibleStreetTiles(bounds: MapBounds, size: StreetMapSize): Stre
 
   for (; z >= 0; z -= 1) {
     const count = 2 ** z;
-    const xMin = clamp(Math.floor(left * count), 0, count - 1);
-    const xMax = clamp(Math.ceil(right * count) - 1, 0, count - 1);
+    const xMin = Math.floor(left * count);
+    const columns = Math.min(count, Math.ceil(right * count) - xMin);
     const yMin = clamp(Math.floor(top * count), 0, count - 1);
     const yMax = clamp(Math.ceil(bottom * count) - 1, 0, count - 1);
-    if ((xMax - xMin + 1) * (yMax - yMin + 1) > MAX_VISIBLE_TILES) continue;
+    if (columns * (yMax - yMin + 1) > MAX_VISIBLE_TILES) continue;
     const tiles: StreetTile[] = [];
     for (let y = yMin; y <= yMax; y += 1) {
-      for (let x = xMin; x <= xMax; x += 1) tiles.push({ z, x, y });
+      for (let column = 0; column < columns; column += 1) {
+        tiles.push({ z, x: (xMin + column) % count, y });
+      }
     }
     return tiles;
   }
   return [];
+}
+
+export function streetTileCoverage(requested: number, loaded: number): Exclude<StreetDetailStatus, "loading"> {
+  if (!requested || !loaded) return "unavailable";
+  return loaded < requested ? "partial" : "ready";
 }
 
 function atlasPoint(tile: StreetTile, extent: number, x: number, y: number): Point {
@@ -325,17 +362,14 @@ async function requestTile(tile: StreetTile, cache: TileCache, signal: AbortSign
     const response = await fetch(`${apiBase}/map/detail-tiles/street/${key}`, {
       signal, credentials: "same-origin", referrerPolicy: "no-referrer", cache: "no-store",
     });
-    if (!(response.ok || response.status === 404)) return;
+    if (!response.ok) return;
     if (Number(response.headers.get("Content-Length")) > MAX_TILE_BYTES) return;
-    const data = response.status === 404 ? EMPTY_BYTES : await readTileBody(response);
+    const data = await readTileBody(response);
     if (signal.aborted) return;
     const decoded = decodeStreetTile(tile, data);
-    // A transient missing tile should be attempted again on explicit retry.
-    if (response.ok) {
-      cache.set(key, decoded);
-      const oldest = cache.keys().next().value;
-      if (cache.size > MAX_TILE_CACHE && oldest !== undefined) cache.delete(oldest);
-    }
+    cache.set(key, decoded);
+    const oldest = cache.keys().next().value;
+    if (cache.size > MAX_TILE_CACHE && oldest !== undefined) cache.delete(oldest);
     return decoded;
   } catch {
     return undefined;
@@ -348,17 +382,17 @@ export async function loadStreetTiles(tiles: StreetTile[], cache: TileCache, sig
   const cancel = () => controller.abort();
   signal.addEventListener("abort", cancel, { once: true });
   const timeout = setTimeout(cancel, VIEWPORT_TIMEOUT_MS);
-  const loaded: StreetTileData[] = [];
+  const loaded: (StreetTileData | undefined)[] = new Array(tiles.length);
   try {
     let next = 0;
     const workers = Array.from({ length: Math.min(tiles.length, CONCURRENT_REQUESTS) }, async () => {
       while (!controller.signal.aborted && next < tiles.length) {
-        const tile = await requestTile(tiles[next++], cache, controller.signal, apiBase);
-        if (tile) loaded.push(tile);
+        const index = next++;
+        loaded[index] = await requestTile(tiles[index], cache, controller.signal, apiBase);
       }
     });
     await Promise.all(workers);
-    return loaded;
+    return loaded.filter((tile): tile is StreetTileData => tile !== undefined);
   } finally {
     clearTimeout(timeout);
     signal.removeEventListener("abort", cancel);

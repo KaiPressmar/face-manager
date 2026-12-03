@@ -14,7 +14,7 @@ type ProviderDetails = {
 export type RuntimeStatusInfo = RuntimeInfo & ProviderDetails;
 
 const REASONS: Record<string, string> = {
-  not_checked: "Die Hardware wird beim ersten Import geprüft.",
+  not_checked: "Die Hardware wird beim ersten Import automatisch geprüft. Du kannst die Prüfung auch hier starten.",
   initializing: "Gesichtserkennung wird vorbereitet.",
   checking_cuda: "NVIDIA-Grafik wird mit den Modellen geprüft.",
   checking_intel: "Intel-Grafik wird mit den Modellen geprüft.",
@@ -88,10 +88,13 @@ export default function RuntimeStatus({ runtime, unavailable, route }: {
   const panelId = useId();
   const [checking, setChecking] = useState(false);
   const [diagnostic, setDiagnostic] = useState<ProviderDetails | null>(null);
+  const [diagnosticHardware, setDiagnosticHardware] = useState<RuntimeInfo["hardware"]>(null);
   const [diagnosticError, setDiagnosticError] = useState("");
   const state = runtime?.provider_state ?? (runtime?.provider_initialized === false ? "idle" : runtime ? "active" : "checking");
   const mode = !unavailable && (state === "active" || state === "fallback") ? runtime?.compute_mode : undefined;
-  const label = unavailable ? "Nicht verfügbar" : state === "idle" ? "Wartet" : state === "checking" ? "Wird geprüft"
+  const hardware = diagnosticHardware ?? runtime?.hardware;
+  const label = unavailable ? "Nicht verfügbar" : state === "idle" ? hardware ? "Geräteübersicht" : "Noch nicht geprüft"
+    : state === "checking" ? "Wird geprüft"
     : state === "error" ? "Fehler" : state === "fallback" ? "CPU-Ersatzbetrieb" : (mode?.toUpperCase() ?? "Wird geprüft");
   const reason = unavailable ? "Der aktuelle Hardwarestatus ist nicht erreichbar."
     : mode === "gpu" && runtime ? `Gesichtserkennung verwendet ${providerName(runtime)}.`
@@ -126,9 +129,13 @@ export default function RuntimeStatus({ runtime, unavailable, route }: {
     setDiagnostic(null);
     setDiagnosticError("");
     try {
-      const response = await apiFetch(`${API_BASE}/runtime/gpu-diagnostic`, { method: "POST" });
+      const response = await apiFetch(`${API_BASE}/runtime/gpu-diagnostic`, {
+        method: "POST", signal: AbortSignal.timeout(35_000),
+      });
       if (!response.ok) throw new Error(await readApiError(response, "Der Hardwaretest ist gerade nicht verfügbar."));
-      setDiagnostic(await response.json());
+      const result: ProviderDetails & Pick<RuntimeInfo, "hardware"> = await response.json();
+      setDiagnostic(result);
+      if (result.hardware) setDiagnosticHardware(result.hardware);
     } catch (error) {
       setDiagnosticError(error instanceof Error ? error.message : "Der Hardwaretest konnte nicht abgeschlossen werden.");
     } finally {
@@ -153,6 +160,14 @@ export default function RuntimeStatus({ runtime, unavailable, route }: {
       </span>
     </button>
     <section className="runtime-status__panel" id={panelId} ref={panel} tabIndex={-1} hidden={!open} aria-label="Hardwarestatus">
+      {hardware && <dl className="runtime-status__devices">
+        <dt>Prozessor</dt>
+        <dd>{hardware.cpu_name || hardware.architecture || "Unbekannt"}</dd>
+        <dt>Grafik</dt>
+        {hardware.graphics.map(({ vendor, pci_id }, index) => <dd key={`${pci_id}-${index}`}>{vendor} · PCI {pci_id}</dd>)}
+        {!hardware.graphics.length && hardware.graphics_complete && <dd>Kein PCI-Grafikgerät erkannt.</dd>}
+        {!hardware.graphics_complete && <dd>Die Grafikgeräte konnten nur teilweise geprüft werden.</dd>}
+      </dl>}
       <strong>Gesichtserkennung</strong>
       <p>{reason}</p>
       <Timings details={runtime} />

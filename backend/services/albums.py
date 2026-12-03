@@ -14,6 +14,9 @@ from .geo_query import GeoPhotoSelection, photo_selection_sql
 
 MAX_ALBUM_NAME = 120
 MAX_ALBUM_SETTINGS_BYTES = 32 * 1024
+# A layout can include 512 stop corrections with up to eight 19-digit photo
+# anchors each, plus existing labels, route choices and page settings.
+MAX_ALBUM_LAYOUT_DRAFT_BYTES = 256 * 1024
 _ALBUM_SUMMARY = """SELECT a.id, a.name, a.journey, a.layout_draft, a.created_at, a.updated_at,
                           (SELECT COUNT(*) FROM album_photo WHERE album_id = a.id) AS photo_count,
                           COALESCE(a.cover_image_id, (
@@ -42,11 +45,11 @@ def _name(value: str) -> str:
     return title
 
 
-def _settings(value: dict | None) -> str | None:
+def _settings(value: dict | None, *, max_bytes: int = MAX_ALBUM_SETTINGS_BYTES) -> str | None:
     if value is None:
         return None
     serialized = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-    if len(serialized.encode("utf-8")) > MAX_ALBUM_SETTINGS_BYTES:
+    if len(serialized.encode("utf-8")) > max_bytes:
         raise ValueError("Die Album-Einstellungen sind zu groß.")
     return serialized
 
@@ -140,7 +143,8 @@ def create_album(
         conn.execute(
             """INSERT INTO album(id, name, journey, layout_draft, created_at, updated_at)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            (album_id, _name(name), _settings(journey), _settings(layout_draft), timestamp, timestamp),
+            (album_id, _name(name), _settings(journey),
+             _settings(layout_draft, max_bytes=MAX_ALBUM_LAYOUT_DRAFT_BYTES), timestamp, timestamp),
         )
         _insert_photos(conn, album_id, image_ids, selection)
         return _get_album(conn, album_id)
@@ -159,9 +163,10 @@ def update_album(album_id: str, changes: dict) -> dict:
             ).fetchone():
                 raise ValueError("Das Titelbild muss zum Album gehören.")
             values["cover_image_id"] = cover
-        for key in ("journey", "layout_draft"):
-            if key in changes:
-                values[key] = _settings(changes[key])
+        if "journey" in changes:
+            values["journey"] = _settings(changes["journey"])
+        if "layout_draft" in changes:
+            values["layout_draft"] = _settings(changes["layout_draft"], max_bytes=MAX_ALBUM_LAYOUT_DRAFT_BYTES)
         if not values:
             return current
         values["updated_at"] = _now()

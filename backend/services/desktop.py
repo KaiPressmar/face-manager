@@ -103,15 +103,12 @@ def is_windows_path(path: str) -> bool:
 
 def translate_windows_path(path: str) -> str:
     """Translate a Windows path for the current host when needed."""
-    normalized = path.strip()
-    if not normalized:
-        return normalized
-    if is_windows_host():
-        return os.path.normpath(normalized)
-    if not is_windows_path(normalized):
-        return os.path.normpath(normalized)
+    if not path.strip():
+        return ""
+    if is_windows_host() or not is_windows_path(path):
+        return os.path.normpath(path)
 
-    forward_slashes = normalized.replace("\\", "/")
+    forward_slashes = path.replace("\\", "/")
     if forward_slashes.startswith("//"):
         return os.path.normpath(forward_slashes)
 
@@ -123,18 +120,17 @@ def translate_windows_path(path: str) -> str:
 
 def normalize_import_folder_path(path: str) -> str:
     """Normalize user input for folder imports across Windows and Linux/WSL."""
-    return translate_windows_path(path.strip())
+    return translate_windows_path(path)
 
 
 def to_display_path(path: str) -> str:
     """Convert an internal path to the UI display format for the current host."""
-    normalized = path.strip()
-    if not normalized or not is_wsl_host():
-        return normalized
+    if not path or not is_wsl_host():
+        return path
 
-    match = WSL_DRIVE_PATH.match(normalized.replace("\\", "/"))
+    match = WSL_DRIVE_PATH.fullmatch(path.replace("\\", "/"))
     if not match:
-        return normalized
+        return path
 
     drive_letter = match.group(1).upper()
     suffix = match.group(2) or ""
@@ -163,7 +159,8 @@ def pick_folder(prefer_windows_dialog: bool = False) -> str | None:
             capture_output=True,
             text=True,
         )
-        selected = result.stdout.strip()
+        terminator = "\r\n" if result.stdout.endswith("\r\n") else "\n"
+        selected = result.stdout.removesuffix(terminator)
         return selected or None
 
     if sys.platform == "linux":

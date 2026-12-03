@@ -12,11 +12,11 @@ import struct
 import sys
 import unicodedata
 from collections import defaultdict
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from functools import lru_cache
 from itertools import groupby, islice
 from threading import Lock
-from time import monotonic
+from time import monotonic, sleep
 from typing import List, Tuple
 from uuid import uuid4
 
@@ -157,6 +157,25 @@ def get_cluster_distance_threshold() -> float:
         return _read_cluster_distance_threshold(conn)
 
 
+@contextmanager
+def library_settings_transaction(*, renames_changed: bool = False):
+    """Commit one settings update and publish cache invalidations together."""
+    with closing(get_conn()) as conn, conn:
+        yield conn
+    tags = (QUERY_CACHE_TAG_SETTINGS, QUERY_CACHE_TAG_RENAMES) if renames_changed else (QUERY_CACHE_TAG_SETTINGS,)
+    invalidate_query_cache_tags(*tags)
+
+
+def _write_app_settings(rows, *, conn=None, renames_changed: bool = False) -> None:
+    sql = """INSERT INTO app_settings(key, value) VALUES(?, ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value"""
+    if conn is not None:
+        conn.executemany(sql, rows)
+    else:
+        with library_settings_transaction(renames_changed=renames_changed) as connection:
+            connection.executemany(sql, rows)
+
+
 def _read_cluster_distance_threshold(conn) -> float:
     try:
         row = conn.execute(
@@ -229,16 +248,7 @@ def set_last_seen_changelog_version(version: str) -> str:
     normalized = str(version).strip()
     if not normalized:
         raise ValueError("Missing changelog version")
-    conn = get_conn()
-    conn.execute(
-        """
-        INSERT INTO app_settings(key, value) VALUES(?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        ("last_seen_changelog_version", normalized),
-    )
-    conn.commit()
-    conn.close()
+    _write_app_settings([("last_seen_changelog_version", normalized)])
     return normalized
 
 
@@ -259,21 +269,11 @@ def get_automatic_update_checks() -> bool:
     return str(row["value"]).strip().lower() not in {"0", "false", "no", "off"}
 
 
-def set_automatic_update_checks(enabled: bool) -> bool:
+def set_automatic_update_checks(enabled: bool, *, conn=None) -> bool:
     """Persist the opt-out switch for automatic GitHub update checks."""
     if not isinstance(enabled, bool):
         raise ValueError("automatic_update_checks must be a boolean")
-    conn = get_conn()
-    conn.execute(
-        """
-        INSERT INTO app_settings(key, value) VALUES(?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        ("automatic_update_checks", "1" if enabled else "0"),
-    )
-    conn.commit()
-    conn.close()
-    invalidate_query_cache_tags(QUERY_CACHE_TAG_SETTINGS)
+    _write_app_settings([("automatic_update_checks", "1" if enabled else "0")], conn=conn)
     return enabled
 
 
@@ -375,7 +375,7 @@ def get_clustering_profile(conn=None) -> dict[str, float]:
     return profile
 
 
-def _persist_clustering_profile(profile: dict[str, float]) -> dict[str, float]:
+def _persist_clustering_profile(profile: dict[str, float], *, conn=None) -> dict[str, float]:
     """Persist all internal thresholds as one atomic profile update."""
     settings = {
         "cluster_distance_threshold": profile["neighbor_threshold"],
@@ -385,28 +385,16 @@ def _persist_clustering_profile(profile: dict[str, float]) -> dict[str, float]:
         "cluster_support_ratio": profile["cluster_support_ratio"],
         "cluster_outlier_threshold": profile["outlier_threshold"],
     }
-    conn = get_conn()
-    conn.executemany(
-        """
-        INSERT INTO app_settings(key, value) VALUES(?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        [(key, str(float(value))) for key, value in settings.items()],
-    )
-    conn.commit()
-    conn.close()
-    invalidate_query_cache_tags(QUERY_CACHE_TAG_SETTINGS)
-    return get_clustering_profile()
-
+    _write_app_settings([(key, str(float(value))) for key, value in settings.items()], conn=conn)
+    return get_clustering_profile(conn) if conn is not None else get_clustering_profile()
 
 def get_filename_person_suffix_format() -> str:
     """Return the persisted filename suffix format used for person names."""
-    conn = get_conn()
-    row = conn.execute(
-        "SELECT value FROM app_settings WHERE key = ?",
-        ("filename_person_suffix_format",),
-    ).fetchone()
-    conn.close()
+    with closing(get_conn()) as conn:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?",
+            ("filename_person_suffix_format",),
+        ).fetchone()
     if not row:
         return DEFAULT_FILENAME_PERSON_SUFFIX_FORMAT
     value = (row["value"] or "").strip()
@@ -417,12 +405,11 @@ def get_filename_person_suffix_format() -> str:
 
 def get_filename_person_joiner() -> str:
     """Return the separator used between multiple person names."""
-    conn = get_conn()
-    row = conn.execute(
-        "SELECT value FROM app_settings WHERE key = ?",
-        ("filename_person_joiner",),
-    ).fetchone()
-    conn.close()
+    with closing(get_conn()) as conn:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?",
+            ("filename_person_joiner",),
+        ).fetchone()
     if not row:
         return DEFAULT_FILENAME_PERSON_JOINER
     return row["value"] if row["value"] is not None else DEFAULT_FILENAME_PERSON_JOINER
@@ -430,12 +417,11 @@ def get_filename_person_joiner() -> str:
 
 def get_filename_person_block_separator() -> str:
     """Return the separator between filename and appended person names."""
-    conn = get_conn()
-    row = conn.execute(
-        "SELECT value FROM app_settings WHERE key = ?",
-        ("filename_person_block_separator",),
-    ).fetchone()
-    conn.close()
+    with closing(get_conn()) as conn:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?",
+            ("filename_person_block_separator",),
+        ).fetchone()
     if not row:
         return DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR
     return (
@@ -447,12 +433,11 @@ def get_filename_person_block_separator() -> str:
 
 def get_file_log_level() -> str:
     """Return the persisted log level used for the local error file."""
-    conn = get_conn()
-    row = conn.execute(
-        "SELECT value FROM app_settings WHERE key = ?",
-        ("file_log_level",),
-    ).fetchone()
-    conn.close()
+    with closing(get_conn()) as conn:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?",
+            ("file_log_level",),
+        ).fetchone()
     if not row:
         return DEFAULT_PERSISTED_FILE_LOG_LEVEL
     try:
@@ -475,12 +460,11 @@ def normalize_ui_theme(value: str | None) -> str:
 
 def get_ui_theme() -> str:
     """Return the persisted UI theme preference (system, light or dark)."""
-    conn = get_conn()
-    row = conn.execute(
-        "SELECT value FROM app_settings WHERE key = ?",
-        ("ui_theme",),
-    ).fetchone()
-    conn.close()
+    with closing(get_conn()) as conn:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?",
+            ("ui_theme",),
+        ).fetchone()
     if not row:
         return DEFAULT_UI_THEME
     try:
@@ -489,18 +473,18 @@ def get_ui_theme() -> str:
         return DEFAULT_UI_THEME
 
 
-def set_cluster_distance_threshold(value: float) -> float:
+def set_cluster_distance_threshold(value: float, *, conn=None) -> float:
     """Persist legacy threshold and reset dependent values coherently."""
     threshold = float(value)
-    _persist_clustering_profile(_derive_clustering_profile(threshold))
+    _persist_clustering_profile(_derive_clustering_profile(threshold), conn=conn)
     return threshold
 
 
-def set_clustering_strictness(value: float) -> dict[str, float]:
+def set_clustering_strictness(value: float, *, conn=None) -> dict[str, float]:
     """Map one user-facing strictness control to the complete safe profile."""
     strictness = float(np.clip(value, 0.0, 1.0))
     return _persist_clustering_profile(
-        _derive_clustering_profile(1.0 - strictness)
+        _derive_clustering_profile(1.0 - strictness), conn=conn
     )
 
 
@@ -720,97 +704,42 @@ def auto_tune_cluster_distance_threshold() -> dict:
     return result
 
 
-def set_filename_person_suffix_format(value: str) -> str:
+def set_filename_person_suffix_format(value: str, *, conn=None) -> str:
     """Persist the filename suffix format used for detected person names."""
     suffix_format = (value or "").strip()
     if not suffix_format or "{names}" not in suffix_format:
         raise ValueError("Filename suffix format must contain the {names} placeholder.")
-    conn = get_conn()
-    conn.execute(
-        """
-        INSERT INTO app_settings(key, value)
-        VALUES(?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        ("filename_person_suffix_format", suffix_format),
-    )
-    conn.commit()
-    conn.close()
-    invalidate_query_cache_tags(QUERY_CACHE_TAG_SETTINGS, QUERY_CACHE_TAG_RENAMES)
+    _write_app_settings([("filename_person_suffix_format", suffix_format)], conn=conn, renames_changed=True)
     return suffix_format
 
 
-def set_filename_person_joiner(value: str) -> str:
+def set_filename_person_joiner(value: str, *, conn=None) -> str:
     """Persist the separator used between person names."""
     joiner = value if value is not None else DEFAULT_FILENAME_PERSON_JOINER
-    conn = get_conn()
-    conn.execute(
-        """
-        INSERT INTO app_settings(key, value)
-        VALUES(?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        ("filename_person_joiner", joiner),
-    )
-    conn.commit()
-    conn.close()
-    invalidate_query_cache_tags(QUERY_CACHE_TAG_SETTINGS, QUERY_CACHE_TAG_RENAMES)
+    _write_app_settings([("filename_person_joiner", joiner)], conn=conn, renames_changed=True)
     return joiner
 
 
-def set_filename_person_block_separator(value: str) -> str:
+def set_filename_person_block_separator(value: str, *, conn=None) -> str:
     """Persist the separator between filename and appended person names."""
     separator = (
         value if value is not None else DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR
     )
-    conn = get_conn()
-    conn.execute(
-        """
-        INSERT INTO app_settings(key, value)
-        VALUES(?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        ("filename_person_block_separator", separator),
-    )
-    conn.commit()
-    conn.close()
-    invalidate_query_cache_tags(QUERY_CACHE_TAG_SETTINGS, QUERY_CACHE_TAG_RENAMES)
+    _write_app_settings([("filename_person_block_separator", separator)], conn=conn, renames_changed=True)
     return separator
 
 
-def set_file_log_level(value: str) -> str:
+def set_file_log_level(value: str, *, conn=None) -> str:
     """Persist the log level used for the local rotating error log."""
     normalized = normalize_file_log_level(value)
-    conn = get_conn()
-    conn.execute(
-        """
-        INSERT INTO app_settings(key, value)
-        VALUES(?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        ("file_log_level", normalized),
-    )
-    conn.commit()
-    conn.close()
-    invalidate_query_cache_tags(QUERY_CACHE_TAG_SETTINGS)
+    _write_app_settings([("file_log_level", normalized)], conn=conn)
     return normalized
 
 
-def set_ui_theme(value: str) -> str:
+def set_ui_theme(value: str, *, conn=None) -> str:
     """Persist the UI theme preference (system, light or dark)."""
     normalized = normalize_ui_theme(value)
-    conn = get_conn()
-    conn.execute(
-        """
-        INSERT INTO app_settings(key, value)
-        VALUES(?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        ("ui_theme", normalized),
-    )
-    conn.commit()
-    conn.close()
-    invalidate_query_cache_tags(QUERY_CACHE_TAG_SETTINGS)
+    _write_app_settings([("ui_theme", normalized)], conn=conn)
     return normalized
 
 
@@ -1249,6 +1178,85 @@ def _move_faces_to_hidden_review_status(
     )
 
 
+def _recluster_capture_projection(cur) -> tuple[str, str]:
+    available_image_fields = {row["name"] for row in cur.execute("PRAGMA table_info(image)").fetchall()}
+    capture_fields = [
+        f"i.{field}" if field in available_image_fields else f"NULL AS {field}"
+        for field in _CAPTURE_FIELD_NAMES
+    ]
+    capture_projection = ", ".join(capture_fields)
+    image_join = "LEFT JOIN image i ON i.id = f.image_id" if available_image_fields else ""
+    return capture_projection, image_join
+
+
+def _load_recluster_target_rows(cur, projection, image_join, *, unclaimed_only=True):
+    unclaimed = "AND f.cluster_id IS NULL" if unclaimed_only else ""
+    return cur.execute(
+        f"""
+        SELECT f.id, f.embedding, f.image_id, {_FACE_BOX_FIELDS}, {projection}
+        FROM face f
+        JOIN {_RECLUSTER_FACE_IDS_TABLE} target ON target.id = f.id
+        {image_join}
+        WHERE f.review_status = ? {unclaimed}
+        ORDER BY f.id ASC
+        """,
+        (FACE_REVIEW_STATUS_ACTIVE,),
+    ).fetchall()
+
+
+def _plan_fresh_inbox_clusters(target_rows, profile, progress_callback=None):
+    """Compute a fresh group partition without mutating SQLite."""
+    from ..models.clustering import cluster_inbox_faces
+
+    target_with_embeddings, matrix = _valid_face_vectors(target_rows)
+    face_ids = [row["id"] for row in target_with_embeddings]
+    usable = set(face_ids)
+    without_embeddings = [row["id"] for row in target_rows if row["id"] not in usable]
+    labels = cluster_inbox_faces(
+        matrix, profile["neighbor_threshold"], **_clustering_capture_context(target_with_embeddings),
+        stable_ids=face_ids, cohesion_threshold=profile["cohesion_threshold"],
+        outlier_threshold=profile["outlier_threshold"], progress_callback=progress_callback,
+    ) if face_ids else []
+    return face_ids, labels, without_embeddings
+
+
+def _apply_inbox_partition(
+    cur, normalized_face_ids, partition, *, enforce_separations, existing_cluster_ids=(),
+    person_id=None, only_unclaimed=True,
+) -> None:
+    target_face_ids, target_logical_cluster_ids, faces_without_embeddings = partition
+    resolved_cluster_ids: dict[int, int] = {}
+    grouped_face_ids: defaultdict[int, list[int]] = defaultdict(list)
+    existing_cluster_id_set = set(existing_cluster_ids)
+    for face_id, logical_cluster_id in zip(
+        target_face_ids,
+        target_logical_cluster_ids,
+    ):
+        if logical_cluster_id in resolved_cluster_ids:
+            cluster_id = resolved_cluster_ids[logical_cluster_id]
+        elif logical_cluster_id in existing_cluster_id_set:
+            cluster_id = logical_cluster_id
+            resolved_cluster_ids[logical_cluster_id] = cluster_id
+        else:
+            cur.execute(
+                "INSERT INTO cluster(label, person_id) VALUES (?, ?)",
+                (None, person_id),
+            )
+            cluster_id = int(cur.lastrowid)
+            resolved_cluster_ids[logical_cluster_id] = cluster_id
+
+        grouped_face_ids[cluster_id].append(face_id)
+
+    for face_id in faces_without_embeddings:
+        cluster_id = _create_cluster_for_faces(cur, [face_id], person_id)
+        grouped_face_ids[cluster_id].append(face_id)
+
+    for cluster_id, grouped_ids in grouped_face_ids.items():
+        _assign_faces_to_cluster(cur, grouped_ids, cluster_id, only_unclaimed=only_unclaimed)
+    if enforce_separations:
+        enforce_unnamed_pair_separations(cur, grouped_face_ids.keys(), movable_face_ids=normalized_face_ids)
+
+
 def _recluster_active_faces_into_inbox(
     cur,
     face_ids: list[int],
@@ -1274,27 +1282,35 @@ def _recluster_active_faces_into_inbox(
         _RECLUSTER_FACE_IDS_TABLE,
         normalized_face_ids,
     )
-    available_image_fields = {row["name"] for row in cur.execute("PRAGMA table_info(image)").fetchall()}
-    capture_fields = [
-        f"i.{field}" if field in available_image_fields else f"NULL AS {field}"
-        for field in _CAPTURE_FIELD_NAMES
-    ]
-    capture_projection = ", ".join(capture_fields)
-    image_join = "LEFT JOIN image i ON i.id = f.image_id" if available_image_fields else ""
-    target_rows = cur.execute(
-        f"""
-        SELECT f.id, f.embedding, f.image_id, {_FACE_BOX_FIELDS}, {capture_projection}
-        FROM face f
-        JOIN {_RECLUSTER_FACE_IDS_TABLE} target ON target.id = f.id
-        {image_join}
-        WHERE f.review_status = ? AND f.cluster_id IS NULL
-        ORDER BY f.id ASC
-        """,
-        (FACE_REVIEW_STATUS_ACTIVE,),
-    ).fetchall()
+    capture_projection, image_join = _recluster_capture_projection(cur)
+    target_rows = _load_recluster_target_rows(cur, capture_projection, image_join)
     if not target_rows:
         return 0
 
+    profile = get_clustering_profile()
+
+    def report_clustering_progress(processed, _total):
+        if progress_callback is not None and len(target_rows) > 1:
+            progress_callback(min(processed, len(target_rows) - 1), len(target_rows))
+
+    if fresh:
+        partition = _plan_fresh_inbox_clusters(target_rows, profile, report_clustering_progress)
+    else:
+        candidate_rows = _load_recluster_candidates(cur, excluded_cluster_ids, capture_projection, image_join)
+        partition, existing_cluster_ids = _plan_incremental_inbox_clusters(
+            target_rows, candidate_rows, profile, report_clustering_progress,
+        )
+
+    _apply_inbox_partition(
+        cur, normalized_face_ids, partition, enforce_separations=enforce_separations,
+        existing_cluster_ids=() if fresh else existing_cluster_ids,
+    )
+    if progress_callback is not None:
+        progress_callback(len(target_rows), len(target_rows))
+    return len(target_rows)
+
+
+def _load_recluster_candidates(cur, excluded_cluster_ids, capture_projection, image_join):
     candidate_params: list[object] = [FACE_REVIEW_STATUS_ACTIVE]
     candidate_exclusions = ""
     if excluded_cluster_ids:
@@ -1311,7 +1327,7 @@ def _recluster_active_faces_into_inbox(
           )
         """
 
-    candidate_rows = [] if fresh else cur.execute(
+    return cur.execute(
         f"""
         SELECT f.embedding, f.cluster_id, f.image_id, {_FACE_BOX_FIELDS}, {capture_projection}
         FROM face f
@@ -1326,7 +1342,8 @@ def _recluster_active_faces_into_inbox(
         candidate_params,
     ).fetchall()
 
-    profile = get_clustering_profile()
+
+def _plan_incremental_inbox_clusters(target_rows, candidate_rows, profile, report_clustering_progress):
     threshold = profile["neighbor_threshold"]
     existing_rows, existing_matrix = _valid_face_vectors(candidate_rows)
     target_with_embeddings, target_matrix = _valid_face_vectors(target_rows)
@@ -1338,19 +1355,7 @@ def _recluster_active_faces_into_inbox(
     target_context = _clustering_capture_context(target_with_embeddings)
     target_logical_cluster_ids = []
 
-    def report_clustering_progress(processed, _total):
-        if progress_callback is not None and len(target_rows) > 1:
-            progress_callback(min(processed, len(target_rows) - 1), len(target_rows))
-
-    if fresh and target_face_ids:
-        from ..models.clustering import cluster_inbox_faces
-
-        target_logical_cluster_ids = cluster_inbox_faces(
-            target_matrix, threshold, **target_context, stable_ids=target_face_ids,
-            cohesion_threshold=profile["cohesion_threshold"], outlier_threshold=profile["outlier_threshold"],
-            progress_callback=report_clustering_progress,
-        )
-    elif target_face_ids:
+    if target_face_ids:
         clusterer = FaceClustering()
         if existing_cluster_ids:
             clusterer.load_existing(existing_matrix, np.asarray(existing_cluster_ids, dtype=int), **existing_context)
@@ -1384,41 +1389,7 @@ def _recluster_active_faces_into_inbox(
             int(value) for value in consolidated_ids[len(existing_matrix):]
         ]
 
-    resolved_cluster_ids: dict[int, int] = {}
-    grouped_face_ids: defaultdict[int, list[int]] = defaultdict(list)
-    existing_cluster_id_set = set(existing_cluster_ids)
-    for face_id, logical_cluster_id in zip(
-        target_face_ids,
-        target_logical_cluster_ids,
-    ):
-        if logical_cluster_id in resolved_cluster_ids:
-            cluster_id = resolved_cluster_ids[logical_cluster_id]
-        elif logical_cluster_id in existing_cluster_id_set:
-            cluster_id = logical_cluster_id
-            resolved_cluster_ids[logical_cluster_id] = cluster_id
-        else:
-            cur.execute(
-                "INSERT INTO cluster(label, person_id) VALUES (?, ?)",
-                (None, None),
-            )
-            cluster_id = int(cur.lastrowid)
-            resolved_cluster_ids[logical_cluster_id] = cluster_id
-
-        grouped_face_ids[cluster_id].append(face_id)
-
-    for face_id in faces_without_embeddings:
-        cluster_id = _create_cluster_for_faces(cur, [face_id])
-        grouped_face_ids[cluster_id].append(face_id)
-
-    # Background pass: only claim faces the user has not taken meanwhile.
-    for cluster_id, grouped_ids in grouped_face_ids.items():
-        _assign_faces_to_cluster(cur, grouped_ids, cluster_id, only_unclaimed=True)
-    if enforce_separations:
-        enforce_unnamed_pair_separations(cur, grouped_face_ids.keys(), movable_face_ids=normalized_face_ids)
-
-    if progress_callback is not None:
-        progress_callback(len(target_rows), len(target_rows))
-    return len(target_rows)
+    return (target_face_ids, target_logical_cluster_ids, faces_without_embeddings), existing_cluster_ids
 
 
 def normalize_folder_path(folder_path: str):
@@ -2254,6 +2225,7 @@ def open_available_image_file(
     preferred_path=None,
     *,
     require_preferred: bool = False,
+    on_unavailable=None,
 ):
     """Open a verified source, preserving a selected location when required.
 
@@ -2286,7 +2258,9 @@ def open_available_image_file(
             source, info = open_registered_photo(path, content_hash, tuple(identity))
         except RegisteredPhotoChanged as error:
             changed = error
-        except OSError:
+        except OSError as error:
+            if on_unavailable is not None:
+                on_unavailable(path, error)
             continue
         else:
             return path, source, info
@@ -2600,6 +2574,22 @@ def load_all_embeddings() -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
 _person_suggestion_epoch_lock = Lock()
 _person_suggestion_epoch = uuid4().hex
 _PERSON_SUGGESTION_PREVIEW_LIMIT = 6
+_PERSON_SUGGESTION_REVIEW_FACE_LIMIT = 1024
+
+
+def _person_suggestion_generation(cur):
+    return cur.execute(
+        """SELECT state.generation, state.processed_generation,
+                  state.generation > state.processed_generation AS pending,
+                  state.generation IN (state.processed_generation, appended.generation) AS unchanged_references,
+                  state.generation > state.processed_generation
+                    AND state.generation = reviewed.generation
+                    AND state.processed_generation = reviewed.processed_generation AS continuing_review
+           FROM person_suggestion_state state
+           JOIN person_suggestion_append_state appended USING (id)
+           JOIN person_suggestion_review_state reviewed USING (id)
+           WHERE state.id = 1"""
+    ).fetchone()
 
 
 class StalePersonSuggestionError(ValueError):
@@ -2607,6 +2597,20 @@ class StalePersonSuggestionError(ValueError):
 
     def __init__(self, message="Mindestens ein Personenvorschlag hat sich geändert. Prüfe die aktualisierte Liste."):
         super().__init__(message)
+
+
+class PersonSuggestionBusyError(RuntimeError):
+    """The background publisher currently owns the proposal snapshot."""
+
+
+@contextmanager
+def _interactive_person_suggestion_lock():
+    if not _person_suggestion_epoch_lock.acquire(timeout=.15):
+        raise PersonSuggestionBusyError()
+    try:
+        yield
+    finally:
+        _person_suggestion_epoch_lock.release()
 
 
 def invalidate_person_suggestion_epoch() -> None:
@@ -2971,13 +2975,27 @@ def refresh_pending_person_suggestions(can_publish=None) -> bool:
         epoch = _person_suggestion_epoch
     with closing(get_conn()) as read:
         read.execute("BEGIN")
-        state = read.execute("SELECT generation, processed_generation FROM person_suggestion_state WHERE id = 1").fetchone()
-        if state is None or state["processed_generation"] >= state["generation"]:
+        state = _person_suggestion_generation(read)
+        if state is None or not state["pending"]:
             return False
         generation = int(state["generation"])
         proposals = _collect_person_proposals(read, can_continue)
         if proposals is None:
             return False
+        previous_tokens = {}
+        if state["unchanged_references"] or state["continuing_review"]:
+            # Preserve open reviews only when all published evidence and scores
+            # are identical following a change tracked by one of the writers.
+            previous_tokens = {
+                tuple(row)[:-1]: row["snapshot_token"]
+                for row in read.execute(
+                    """SELECT cluster_id, person_id, confidence, best_distance, runner_up_margin, support_count,
+                              face_count, support_ratio, eligible_face_ids, reference_face_ids, proposal_kind,
+                              independent_capture_count, snapshot_token
+                       FROM cluster_person_suggestion WHERE status = 'pending' AND generation = ?""",
+                    (state["processed_generation"],),
+                )
+            }
 
     with _person_suggestion_epoch_lock:
         if epoch != _person_suggestion_epoch or (can_publish is not None and not can_publish()):
@@ -3004,40 +3022,20 @@ def refresh_pending_person_suggestions(can_publish=None) -> bool:
                        face_count, support_ratio, eligible_face_ids, reference_face_ids,
                        proposal_kind, independent_capture_count, generation, snapshot_token
                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                ((*proposal, generation, uuid4().hex) for proposal in proposals
+                ((*proposal, generation, previous_tokens.get(proposal) or uuid4().hex) for proposal in proposals
                  if dismissed.get(proposal[0]) != (proposal[1], proposal[8])),
             )
+            write.execute("DELETE FROM person_suggestion_review_cluster")
     return True
 
 
-def refresh_review_suggestions(cur=None) -> int:
-    """Suggest recurring unknown people and false detections conservatively.
-
-    Faces explicitly classified by the user form a local reference library.
-    New, still-unassigned clusters are only proposed when most faces agree
-    closely with one reference category. Nothing is classified automatically.
-    """
-    owns_connection = cur is None
-    conn = get_conn() if owns_connection else None
-    cursor = conn.cursor() if conn is not None else cur
-    table = cursor.execute(
+def _read_review_suggestion_inputs(cur):
+    if cur.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cluster_review_suggestion'"
-    ).fetchone()
-    if table is None:
-        if owns_connection:
-            conn.close()
-        return 0
+    ).fetchone() is None:
+        return None
 
-    cursor.execute(
-        """
-        DELETE FROM cluster_review_suggestion
-        WHERE status = 'pending'
-           OR cluster_id NOT IN (
-               SELECT id FROM cluster WHERE person_id IS NULL
-           )
-        """
-    )
-    reference_rows = cursor.execute(
+    reference_rows = cur.execute(
         """
         SELECT id, review_status, embedding
         FROM face
@@ -3048,7 +3046,7 @@ def refresh_review_suggestions(cur=None) -> int:
         """,
         (FACE_REVIEW_STATUS_UNKNOWN_PERSON, FACE_REVIEW_STATUS_NOT_FACE),
     ).fetchall()
-    target_rows = cursor.execute(
+    target_rows = cur.execute(
         """
         SELECT f.id, f.cluster_id, f.embedding
         FROM face f
@@ -3060,12 +3058,16 @@ def refresh_review_suggestions(cur=None) -> int:
         """,
         (FACE_REVIEW_STATUS_ACTIVE,),
     ).fetchall()
-    if not reference_rows or not target_rows:
-        if owns_connection:
-            conn.commit()
-            conn.close()
-        return 0
+    dismissed = {
+        row[0] for row in cur.execute("SELECT cluster_id FROM cluster_review_suggestion WHERE status = 'dismissed'")
+    }
+    return reference_rows, target_rows, dismissed, get_clustering_profile(cur)
 
+
+def _plan_review_suggestions(inputs, check_cancelled=lambda: None) -> list[tuple]:
+    reference_rows, target_rows, dismissed, profile = inputs
+    if not reference_rows or not target_rows:
+        return []
     references: defaultdict[str, list[np.ndarray]] = defaultdict(list)
     for row in reference_rows:
         value = np.frombuffer(row["embedding"], dtype=np.float32)
@@ -3078,12 +3080,13 @@ def refresh_review_suggestions(cur=None) -> int:
         reference_matrices[review_status] = matrix
 
     targets: defaultdict[int, list[np.ndarray]] = defaultdict(list)
-    for row in target_rows:
+    for index, row in enumerate(target_rows):
+        if index % 512 == 0:
+            check_cancelled()
         value = np.frombuffer(row["embedding"], dtype=np.float32)
-        if value.size == 512:
+        if value.size == 512 and row["cluster_id"] not in dismissed:
             targets[int(row["cluster_id"])].append(value)
 
-    profile = get_clustering_profile()
     limits = {
         FACE_REVIEW_STATUS_UNKNOWN_PERSON: float(
             np.clip(profile["person_anchor_threshold"] * 0.9, 0.28, 0.42)
@@ -3098,18 +3101,14 @@ def refresh_review_suggestions(cur=None) -> int:
     def nearest_distances(values: np.ndarray, refs: np.ndarray) -> np.ndarray:
         best = np.full(values.shape[0], np.inf, dtype=np.float32)
         for start in range(0, refs.shape[0], 512):
+            check_cancelled()
             similarities = values @ refs[start : start + 512].T
             best = np.minimum(best, 1.0 - np.max(similarities, axis=1))
         return best
 
-    inserted = 0
+    suggestions = []
     for cluster_id, raw_values in targets.items():
-        dismissed = cursor.execute(
-            "SELECT 1 FROM cluster_review_suggestion WHERE cluster_id = ? AND status = 'dismissed'",
-            (cluster_id,),
-        ).fetchone()
-        if dismissed:
-            continue
+        check_cancelled()
         values = np.vstack(raw_values).astype(np.float32)
         values /= np.linalg.norm(values, axis=1, keepdims=True) + 1e-12
         candidates = []
@@ -3145,30 +3144,45 @@ def refresh_review_suggestions(cur=None) -> int:
         if len(candidates) > 1 and winner[0] - candidates[1][0] < 0.06:
             continue
         confidence, review_status, best_distance, support_count, support_ratio = winner
-        cursor.execute(
-            """
-            INSERT INTO cluster_review_suggestion(
-                cluster_id, review_status, confidence, best_distance,
-                support_count, face_count, support_ratio, status, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', CURRENT_TIMESTAMP)
-            """,
-            (
-                cluster_id,
-                review_status,
-                confidence,
-                best_distance,
-                support_count,
-                len(values),
-                support_ratio,
-            ),
-        )
-        inserted += 1
+        suggestions.append((cluster_id, review_status, confidence, best_distance, support_count, len(values), support_ratio))
+    return suggestions
 
-    if owns_connection:
-        conn.commit()
-        conn.close()
+
+def _write_review_suggestions(cur, suggestions) -> None:
+    cur.execute(
+        """
+        DELETE FROM cluster_review_suggestion
+        WHERE status = 'pending'
+           OR cluster_id NOT IN (
+               SELECT id FROM cluster WHERE person_id IS NULL
+           )
+        """
+    )
+    cur.executemany(
+        """
+        INSERT INTO cluster_review_suggestion(
+            cluster_id, review_status, confidence, best_distance,
+            support_count, face_count, support_ratio, status, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', CURRENT_TIMESTAMP)
+        """,
+        suggestions,
+    )
+
+
+def refresh_review_suggestions(cur=None) -> int:
+    """Refresh hints for unnamed active clusters using explicitly classified faces."""
+    if cur is None:
+        with closing(get_conn()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            count = refresh_review_suggestions(conn.cursor())
         invalidate_image_query_cache()
-    return inserted
+        return count
+    inputs = _read_review_suggestion_inputs(cur)
+    if inputs is None:
+        return 0
+    suggestions = _plan_review_suggestions(inputs)
+    _write_review_suggestions(cur, suggestions)
+    return len(suggestions)
 
 
 def list_review_suggestions() -> list[dict]:
@@ -3314,16 +3328,21 @@ def accept_review_suggestions(
     return result
 
 
-_CURRENT_PERSON_SUGGESTIONS = """
+_PUBLISHED_PERSON_SUGGESTIONS = """
     SELECT s.*, p.name AS person_name
     FROM cluster_person_suggestion s
     JOIN cluster c ON c.id = s.cluster_id AND c.person_id IS NULL
     JOIN person p ON p.id = s.person_id
     JOIN person_suggestion_state state ON state.id = 1
-        AND s.generation = state.generation AND s.generation = state.processed_generation
+        AND s.generation = state.processed_generation
     WHERE s.status = 'pending' AND s.snapshot_token IS NOT NULL
         AND s.eligible_face_ids IS NOT NULL AND s.reference_face_ids IS NOT NULL
         AND s.proposal_kind IS NOT NULL AND s.independent_capture_count IS NOT NULL
+"""
+
+_UNCHANGED_SUGGESTION_MEMBERSHIP = """
+    s.face_count = (SELECT COUNT(*) FROM face
+                    WHERE cluster_id = s.cluster_id AND review_status = 'active')
 """
 
 
@@ -3333,22 +3352,22 @@ def _proposal_token(row) -> str:
 
 def list_person_suggestions() -> list[dict]:
     """Return current snapshots without presenting other cluster faces as evidence."""
-    suggestions, _, _ = get_person_suggestion_snapshot()
+    suggestions, _, _, _ = get_person_suggestion_snapshot()
     return suggestions
 
 
-def get_person_suggestion_snapshot() -> tuple[list[dict], bool, str]:
-    """Read the suggestions, pending flag, and library identity consistently."""
+def get_person_suggestion_snapshot() -> tuple[list[dict], bool, str, bool]:
+    """Read published suggestions and whether they can still be reviewed."""
     with _person_suggestion_epoch_lock, closing(get_conn()) as conn:
         conn.execute("BEGIN")
-        pending = bool(conn.execute(
-            """SELECT EXISTS(SELECT 1 FROM person_suggestion_state
-                            WHERE id = 1 AND generation > processed_generation)"""
-        ).fetchone()[0])
-        if pending:
-            return [], True, _person_suggestion_epoch
+        state = _person_suggestion_generation(conn)
+        pending = bool(state["pending"])
+        reviewable = state["unchanged_references"] or state["continuing_review"]
+        if not reviewable:
+            return [], pending, _person_suggestion_epoch, False
+        unchanged = f"AND {_UNCHANGED_SUGGESTION_MEMBERSHIP}" if pending else ""
         rows = conn.execute(
-            f"""{_CURRENT_PERSON_SUGGESTIONS}
+            f"""{_PUBLISHED_PERSON_SUGGESTIONS} {unchanged}
                 ORDER BY p.name COLLATE NOCASE, s.confidence DESC, s.face_count DESC, s.cluster_id"""
         )
         result = []
@@ -3372,15 +3391,22 @@ def get_person_suggestion_snapshot() -> tuple[list[dict], bool, str]:
                 "preview_face_ids": face_ids[:_PERSON_SUGGESTION_PREVIEW_LIMIT],
                 "reference_face_ids": json.loads(row["reference_face_ids"]),
             })
-        return result, False, _person_suggestion_epoch
+        return result, pending, _person_suggestion_epoch, True
 
 
-def _require_person_suggestion(cur, cluster_id: int, proposal_token: str):
+def _require_person_suggestion(cur, cluster_id: int, proposal_token: str, state):
     row = cur.execute(
-        f"{_CURRENT_PERSON_SUGGESTIONS} AND s.cluster_id = ?", (cluster_id,)
+        f"""{_PUBLISHED_PERSON_SUGGESTIONS}
+            AND s.cluster_id = ?
+            AND (state.generation = state.processed_generation OR {_UNCHANGED_SUGGESTION_MEMBERSHIP})""",
+        (cluster_id,),
     ).fetchone()
     if row is None or proposal_token != _proposal_token(row):
         raise StalePersonSuggestionError()
+    if not (state["unchanged_references"] or state["continuing_review"]):
+        raise StalePersonSuggestionError(
+            "Die Prüfdaten haben sich geändert. Sobald die Vorschläge aktualisiert sind, kannst du sie erneut prüfen."
+        )
     return row
 
 
@@ -3388,9 +3414,18 @@ def dismiss_person_suggestion(cluster_id: int, proposal_token: str | None = None
     """Dismiss the exact proposal the client reviewed."""
     if not proposal_token:
         raise StalePersonSuggestionError()
-    with _person_suggestion_epoch_lock, closing(get_conn()) as conn, conn:
+    with _interactive_person_suggestion_lock(), closing(get_conn()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
-        _require_person_suggestion(conn, cluster_id, proposal_token)
+        state = _person_suggestion_generation(conn)
+        row = _require_person_suggestion(conn, cluster_id, proposal_token, state)
+        if state["continuing_review"]:
+            competitors = _new_person_suggestion_competitors(conn, row["person_id"])
+            if len(competitors):
+                faces = conn.execute(
+                    "SELECT embedding FROM face WHERE cluster_id = ? AND review_status = ?",
+                    (cluster_id, FACE_REVIEW_STATUS_ACTIVE),
+                )
+                _validate_new_competing_evidence(conn, row, faces, competitors)
         conn.execute(
             """UPDATE cluster_person_suggestion SET status = 'dismissed', updated_at = CURRENT_TIMESTAMP
                WHERE cluster_id = ?""",
@@ -3500,6 +3535,56 @@ def _validate_person_proposal_proof(cur, row, active_faces, eligible_ids):
             raise StalePersonSuggestionError()
 
 
+def _new_person_suggestion_competitors(cur, person_id):
+    rows = cur.execute(
+        """SELECT f.embedding FROM person_suggestion_review_cluster added
+           JOIN cluster c ON c.id = added.cluster_id
+           JOIN face f ON f.cluster_id = c.id
+           WHERE c.person_id <> ? AND f.review_status = ?""",
+        (person_id, FACE_REVIEW_STATUS_ACTIVE),
+    )
+    return _valid_face_vectors(rows)[1]
+
+
+def _validate_new_competing_evidence(cur, proposal, active_faces, competitors):
+    """Conservatively check added prototypes without rescoring the library."""
+    if not len(competitors):
+        return
+    _, vectors = _valid_face_vectors(active_faces)
+    profile = get_clustering_profile(cur)
+    anchor = profile["person_anchor_threshold"]
+    margin = profile["ambiguity_margin"]
+    if proposal["proposal_kind"] == "hint":
+        anchor, margin = min(anchor, 0.22), max(margin, 0.12)
+    # Each new prototype is a normalized face from its newly named cluster.
+    # Using all of that cluster's faces bounds the possible change to the margin.
+    minimum_similarity = 1 - anchor - margin - 1e-6
+    for start in range(0, len(vectors), 256):
+        if np.any(vectors[start:start + 256] @ competitors.T >= minimum_similarity):
+            raise StalePersonSuggestionError(
+                "Eine gerade bestätigte Zuordnung kann zu denselben Gesichtern passen. "
+                "Prüfe diesen Vorschlag nach der Aktualisierung erneut."
+            )
+
+
+def _continue_person_suggestion_review(cur, state, new_clusters):
+    if not state["continuing_review"]:
+        cur.execute("DELETE FROM person_suggestion_review_cluster")
+    (prior_face_count,) = cur.execute(
+        "SELECT COALESCE(SUM(face_count), 0) FROM person_suggestion_review_cluster"
+    ).fetchone()
+    if prior_face_count + sum(count for _, count in new_clusters) > _PERSON_SUGGESTION_REVIEW_FACE_LIMIT:
+        # Waiting for the next published generation is safer than omitting evidence.
+        return
+    cur.executemany("INSERT INTO person_suggestion_review_cluster VALUES (?, ?)", new_clusters)
+    cur.execute(
+        """UPDATE person_suggestion_review_state
+           SET generation = (SELECT generation FROM person_suggestion_state WHERE id = 1), processed_generation = ?
+           WHERE id = 1""",
+        (state["processed_generation"],),
+    )
+
+
 def accept_person_suggestion_assignments(assignments: list[dict], *, record_history: bool = False):
     """Assign only the explicitly confirmed faces from current proposals."""
     if not isinstance(assignments, list) or not assignments:
@@ -3523,13 +3608,15 @@ def accept_person_suggestion_assignments(assignments: list[dict], *, record_hist
         seen_clusters.add(cluster_id)
         normalized.append((person_id, cluster_id, token, scope, face_ids))
 
-    with _person_suggestion_epoch_lock, closing(get_conn()) as conn, conn:
+    with _interactive_person_suggestion_lock(), closing(get_conn()) as conn, conn:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
+        state = _person_suggestion_generation(cur)
         # Validate every selection before changing any assignment or generation.
         selections = []
+        competitors_by_person = {}
         for person_id, cluster_id, token, scope, face_ids in normalized:
-            row = _require_person_suggestion(cur, cluster_id, token)
+            row = _require_person_suggestion(cur, cluster_id, token, state)
             eligible = json.loads(row["eligible_face_ids"])
             proof_ids = set(eligible)
             if len(proof_ids) != len(eligible):
@@ -3555,14 +3642,20 @@ def accept_person_suggestion_assignments(assignments: list[dict], *, record_hist
             if len(active_faces) != row["face_count"] or not set(face_ids).issubset(face["id"] for face in active_faces):
                 raise StalePersonSuggestionError()
             _validate_person_proposal_proof(cur, row, active_faces, proof_ids)
+            if state["continuing_review"]:
+                if person_id not in competitors_by_person:
+                    competitors_by_person[person_id] = _new_person_suggestion_competitors(cur, person_id)
+                _validate_new_competing_evidence(cur, row, active_faces, competitors_by_person[person_id])
             selected_ids = set(face_ids)
             selections.extend((person_id, face) for face in active_faces if face["id"] in selected_ids)
 
         _validate_proposal_photo_choices(cur, selections)
+        new_clusters = []
 
         def mutate():
             for person_id, cluster_id, _token, _scope, face_ids in normalized:
-                _create_cluster_for_faces(cur, face_ids, person_id=person_id)
+                new_cluster = _create_cluster_for_faces(cur, face_ids, person_id=person_id)
+                new_clusters.append((new_cluster, len(face_ids)))
                 record_assignment_provenance(cur, face_ids, "accepted")
                 cur.execute("DELETE FROM cluster_person_suggestion WHERE cluster_id = ?", (cluster_id,))
                 cur.execute("DELETE FROM cluster_review_suggestion WHERE cluster_id = ?", (cluster_id,))
@@ -3572,6 +3665,7 @@ def accept_person_suggestion_assignments(assignments: list[dict], *, record_hist
 
         selected = [face_id for *_, face_ids in normalized for face_id in face_ids]
         result = record_face_action(cur, selected, "accept_person_suggestions", mutate) if record_history else mutate()
+        _continue_person_suggestion_review(cur, state, new_clusters)
     invalidate_image_query_cache()
     return result
 
@@ -4267,37 +4361,76 @@ def reject_face_person_assignments(
         return record_face_action(cur, selected, "reject_person", mutate) if record_history else (mutate(), None)
 
 
-def repair_active_inbox_faces(progress_callback=None) -> int:
-    """Recluster legacy active faces that still have no cluster assignment."""
-    conn = get_conn()
-    cur = conn.cursor()
-    face_ids = [
-        int(row["id"])
-        for row in cur.execute(
-            """
-            SELECT id
-            FROM face
-            WHERE review_status = ?
-              AND cluster_id IS NULL
-            ORDER BY id ASC
-            """,
-            (FACE_REVIEW_STATUS_ACTIVE,),
-        ).fetchall()
-    ]
-    if not face_ids:
-        conn.close()
-        return 0
+def repair_active_inbox_faces(
+    progress_callback=None, cancel_token=None, work_slot=None, observe=lambda _phase, _seconds: None,
+) -> int:
+    """Recluster active legacy faces still lacking assignments using a validated plan."""
+    with closing(get_conn()) as conn:
+        conn.isolation_level = None
+        cur = conn.cursor()
+        filename = cur.execute("PRAGMA database_list").fetchone()["file"]
+        identity = _recluster_database_identity(filename)
+        capture_projection, image_join = _recluster_capture_projection(cur)
+        for _ in range(3):
+            if _recluster_cancelled(cancel_token):
+                return 0
+            with _recluster_snapshot(cur) as version:
+                face_ids = [row[0] for row in cur.execute("""
+                    SELECT id FROM face WHERE review_status = ? AND cluster_id IS NULL ORDER BY id
+                """, (FACE_REVIEW_STATUS_ACTIVE,))]
+                if not face_ids:
+                    return 0
+                _replace_recluster_temp_ids(cur, _RECLUSTER_FACE_IDS_TABLE, face_ids)
+                targets = _load_recluster_target_rows(cur, capture_projection, image_join)
+                candidates = _load_recluster_candidates(cur, (), capture_projection, image_join)
+                profile = get_clustering_profile(cur)
 
-    repaired_count = _recluster_active_faces_into_inbox(
-        cur,
-        face_ids,
-        progress_callback=progress_callback,
-    )
-    _delete_empty_clusters(cur)
-    conn.commit()
-    conn.close()
-    invalidate_image_query_cache()
-    return repaired_count
+            def report_progress(processed, _total):
+                _check_recluster_computation(cancel_token)
+                if progress_callback is not None and len(face_ids) > 1:
+                    progress_callback(min(processed, len(face_ids) - 1), len(face_ids))
+
+            try:
+                partition, existing_cluster_ids = _plan_with_recluster_slot(
+                    _plan_incremental_inbox_clusters, targets, candidates, profile, report_progress,
+                    work_slot=work_slot, cancel_token=cancel_token,
+                )
+            except _ReclusterInterrupted:
+                return 0
+            finally:
+                del targets, candidates
+            if _recluster_cancelled(cancel_token):
+                return 0
+
+            waiting_since = monotonic()
+            cur.execute("BEGIN IMMEDIATE")
+            observe("writer_wait", monotonic() - waiting_since)
+            try:
+                if cancel_token is not None and cancel_token.is_set():
+                    cur.execute("ROLLBACK")
+                    return 0
+                if _recluster_database_identity(filename) != identity:
+                    raise RuntimeError("Die Bibliothek wurde während der Gruppierung gewechselt.")
+                if cur.execute("PRAGMA main.data_version").fetchone()[0] != version:
+                    cur.execute("ROLLBACK")
+                    continue
+                _apply_inbox_partition(
+                    cur, face_ids, partition, enforce_separations=True, existing_cluster_ids=existing_cluster_ids,
+                )
+                _delete_empty_clusters(cur)
+                committing_since = monotonic()
+                cur.execute("COMMIT")
+            except Exception:
+                cur.execute("ROLLBACK")
+                raise
+            observe("commit", monotonic() - committing_since)
+            observe("write_transaction", monotonic() - waiting_since)
+            invalidate_image_query_cache()
+            if progress_callback is not None:
+                progress_callback(len(face_ids), len(face_ids))
+            return len(face_ids)
+
+    raise RuntimeError("Die Gesichtsgruppen werden gerade geändert. Starte die Gruppierung erneut.")
 
 
 def recluster_unassigned_faces(progress_callback=None) -> int:
@@ -4406,148 +4539,263 @@ def _resolve_recluster_groups(cur, scoped: bool) -> list[int | None]:
     return sorted(int(row["person_id"]) for row in rows) + [None]
 
 
+class _ReclusterInterrupted(Exception):
+    """Stop computing an uncommitted group at a cooperative checkpoint."""
+
+
+class _ReclusterPaused(Exception):
+    """Release the compute slot while pausing an uncommitted plan."""
+
+
+def _recluster_cancelled(cancel_token) -> bool:
+    if cancel_token is None:
+        return False
+    wait_if_paused = getattr(cancel_token, "wait_if_paused", None)
+    if callable(wait_if_paused) and wait_if_paused():
+        return True
+    return cancel_token.is_set()
+
+
+def _check_recluster_computation(cancel_token):
+    if cancel_token is not None and cancel_token.is_set():
+        raise _ReclusterInterrupted()
+    if getattr(cancel_token, "paused", False):
+        raise _ReclusterPaused()
+
+
+def _plan_with_recluster_slot(compute, *args, work_slot, cancel_token):
+    while not _recluster_cancelled(cancel_token):
+        with (work_slot() if work_slot is not None else nullcontext(True)) as granted:
+            if granted:
+                try:
+                    return compute(*args)
+                except _ReclusterPaused:
+                    continue
+        wait = getattr(cancel_token, "wait", sleep)
+        wait(0.1)
+    raise _ReclusterInterrupted()
+
+
+@contextmanager
+def _recluster_snapshot(cur):
+    cur.execute("BEGIN")
+    try:
+        # Capture before reading the group. A concurrent commit before the
+        # first row is read can cause a harmless retry, never a stale commit.
+        yield cur.execute("PRAGMA main.data_version").fetchone()[0]
+        cur.execute("COMMIT")
+    except Exception:
+        cur.execute("ROLLBACK")
+        raise
+
+
+def _recluster_database_identity(filename: str) -> tuple[int, int] | None:
+    if filename:
+        info = os.stat(filename)
+        return info.st_dev, info.st_ino
+    return None
+
+
+def _read_recluster_group(cur, person_id, capture_projection, image_join):
+    """Read only one group's clustering inputs; do no main-database writes."""
+    with _recluster_snapshot(cur) as version:
+        face_ids = _load_recluster_group_face_ids(cur, person_id)
+        if not face_ids:
+            return version, face_ids, [], None
+        _replace_recluster_temp_ids(cur, _RECLUSTER_FACE_IDS_TABLE, face_ids)
+        rows = _load_recluster_target_rows(cur, capture_projection, image_join, unclaimed_only=False)
+        return version, face_ids, rows, get_clustering_profile(cur)
+
+
+def _write_recluster_group(cur, person_id, face_ids, partition, *, history_watch_enabled):
+    """Apply a validated partition and keep the group's evidence intact."""
+    if face_ids:
+        with (pause_face_action_watch(cur, enabled=history_watch_enabled),
+              preserve_metadata_during_regrouping(cur)):
+            # Every face was checked together with the rest of the snapshot.
+            # Write the final membership in one pass so it never needs detaching.
+            _apply_inbox_partition(
+                cur, face_ids, partition, enforce_separations=person_id is None,
+                person_id=person_id, only_unclaimed=False,
+            )
+    _clear_dirty_recluster_person(cur, person_id)
+
+
 def recluster_all_active_faces(
     progress_callback=None,
     cancel_token=None,
     scoped: bool = False,
     commit_callback=None,
+    work_slot=None,
+    observe=lambda _phase, _seconds: None,
 ) -> int:
-    """Rebuild person subclusters and the unassigned pool, one group at a time.
+    """Rebuild each person's subclusters and the unassigned pool independently.
 
-    Person identity is a hard boundary: each person's faces are rebuilt in an
-    isolated index, so subclusters may change freely inside a person but faces
-    can never cross from one person to another.
-
-    Each group is read *and* rewritten inside its own short ``BEGIN IMMEDIATE``
-    transaction. SQLite in WAL mode allows a single writer, so holding one
-    library-wide transaction would stall every interactive write; per-group
-    transactions keep that slot busy only for a moment. Cancelling between
-    groups is therefore safe and immediate: finished groups stay committed, and
-    the groups that were not reached keep both their clusters and their dirty
-    markers, so the next run resumes them.
-
-    Args:
-        cancel_token: Object exposing ``is_set()``; checked between groups so an
-            interactive write can take priority.
-        scoped: Rebuild only the groups recorded in ``recluster_dirty_person``
-            instead of the whole library.
-        commit_callback: Optional callback invoked after each completed group
-            transaction, when readers can safely observe the new state.
-
-    Returns:
-        Number of faces that were rebuilt.
+    Read the members, capture evidence and profile in a consistent snapshot,
+    release it when computing their partition, then revalidate before taking
+    ownership of any face. A cancelled or stale group retains its old clusters
+    and dirty marker. Committed groups remain safe cancellation boundaries.
+    An optional work_slot grants CPU capacity while planning groups and suggestions.
     """
-    def _cancelled() -> bool:
-        if cancel_token is None:
-            return False
-        wait_if_paused = getattr(cancel_token, "wait_if_paused", None)
-        if callable(wait_if_paused) and wait_if_paused():
-            return True
-        return cancel_token.is_set()
+    def plan(compute, *args):
+        return _plan_with_recluster_slot(compute, *args, work_slot=work_slot, cancel_token=cancel_token)
 
     conn = get_conn()
-    conn.isolation_level = None  # explicit, short transactions per group
+    conn.isolation_level = None
     cur = conn.cursor()
+    completed_faces = 0
     try:
+        filename = cur.execute("PRAGMA database_list").fetchone()["file"]
+        identity = _recluster_database_identity(filename)
         history_watch_enabled = face_action_watch_available(cur)
+        capture_projection, image_join = _recluster_capture_projection(cur)
         groups = _resolve_recluster_groups(cur, scoped)
-        if not groups:
-            return 0
+        total_faces = sum(len(_load_recluster_group_face_ids(cur, person_id)) for person_id in groups)
+        reported_faces = 0
+        interrupted = False
+        conflicted = False
 
-        total_faces = 0
+        def check_database_identity():
+            if _recluster_database_identity(filename) != identity:
+                raise RuntimeError("Die Bibliothek wurde während der Gruppierung gewechselt.")
+
         for person_id in groups:
-            total_faces += len(_load_recluster_group_face_ids(cur, person_id))
-        if total_faces == 0:
-            if scoped:
+            # Retry a transient conflict with a fresh snapshot. A sustained
+            # conflict must not be reported as a successful full rebuild.
+            for attempt in range(3):
+                if _recluster_cancelled(cancel_token):
+                    interrupted = True
+                    break
+                check_database_identity()
+                version, face_ids, rows, profile = _read_recluster_group(
+                    cur, person_id, capture_projection, image_join,
+                )
+                total_faces = max(total_faces, completed_faces + len(face_ids))
+
+                def group_progress(processed: int, _group_total: int) -> None:
+                    nonlocal reported_faces
+                    _check_recluster_computation(cancel_token)
+                    progress = completed_faces + min(processed, len(face_ids) - 1)
+                    if progress_callback is not None and progress > reported_faces:
+                        reported_faces = progress
+                        progress_callback(progress, total_faces)
+
+                try:
+                    partition = plan(_plan_fresh_inbox_clusters, rows, profile, group_progress) if rows else None
+                except _ReclusterInterrupted:
+                    interrupted = True
+                    break
+                finally:
+                    del rows  # Do not keep embeddings alive during the write or next read.
+                if _recluster_cancelled(cancel_token):
+                    interrupted = True
+                    break
+
+                waiting_since = monotonic()
                 cur.execute("BEGIN IMMEDIATE")
-                for person_id in groups:
-                    _clear_dirty_recluster_person(cur, person_id)
-                cur.execute("COMMIT")
-            return 0
+                observe("writer_wait", monotonic() - waiting_since)
+                try:
+                    check_database_identity()
+                    if cancel_token is not None and cancel_token.is_set():
+                        cur.execute("ROLLBACK")
+                        interrupted = True
+                        break
+                    latest_version = cur.execute("PRAGMA main.data_version").fetchone()[0]
+                    if latest_version != version:
+                        if attempt < 2:
+                            cur.execute("ROLLBACK")
+                            continue
+                        # Full passes may not have had a dirty marker yet.
+                        mark_persons_dirty_for_recluster(
+                            cur, [person_id], include_unassigned=person_id is None,
+                        )
+                        cur.execute("COMMIT")
+                        conflicted = True
+                        break
+                    _write_recluster_group(
+                        cur, person_id, face_ids, partition, history_watch_enabled=history_watch_enabled,
+                    )
+                    committing_since = monotonic()
+                    cur.execute("COMMIT")
+                    observe("commit", monotonic() - committing_since)
+                    observe("write_transaction", monotonic() - waiting_since)
+                except Exception:
+                    cur.execute("ROLLBACK")
+                    raise
 
-        completed_faces = 0
-        for person_id in groups:
-            if _cancelled():
+                completed_faces += len(face_ids)
+                if face_ids and progress_callback is not None:
+                    reported_faces = max(reported_faces, completed_faces)
+                    progress_callback(reported_faces, total_faces)
+                if face_ids and commit_callback is not None:
+                    try:
+                        commit_callback(completed_faces, total_faces)
+                    except Exception:  # pragma: no cover - UI notification is optional
+                        logger.exception("Recluster commit notification failed")
                 break
 
+            if interrupted or conflicted:
+                break
+
+        if completed_faces:
             cur.execute("BEGIN IMMEDIATE")
             try:
-                face_ids = _load_recluster_group_face_ids(cur, person_id)
-                if not face_ids:
-                    _clear_dirty_recluster_person(cur, person_id)
-                    cur.execute("COMMIT")
-                    continue
-
-                with (pause_face_action_watch(cur, enabled=history_watch_enabled),
-                      preserve_metadata_during_regrouping(cur)):
-                    _replace_recluster_temp_ids(
-                        cur,
-                        _RECLUSTER_FACE_IDS_TABLE,
-                        face_ids,
-                    )
-                    cur.execute(
-                        f"""
-                        UPDATE face
-                        SET cluster_id = NULL
-                        WHERE id IN (SELECT id FROM {_RECLUSTER_FACE_IDS_TABLE})
-                        """
-                    )
-                    group_offset = completed_faces
-
-                    def group_progress(processed: int, _group_total: int) -> None:
-                        if progress_callback is not None:
-                            progress_callback(group_offset + processed, total_faces)
-
-                    _recluster_active_faces_into_inbox(
-                        cur,
-                        face_ids,
-                        progress_callback=group_progress,
-                        fresh=True,
-                        enforce_separations=person_id is None,
-                    )
-
-                    if person_id is not None:
-                        cur.execute(
-                            f"""
-                            UPDATE cluster
-                            SET person_id = ?
-                            WHERE id IN (
-                                SELECT DISTINCT cluster_id
-                                FROM face
-                                WHERE id IN (
-                                    SELECT id FROM {_RECLUSTER_FACE_IDS_TABLE}
-                                )
-                                  AND cluster_id IS NOT NULL
-                            )
-                            """,
-                            (person_id,),
-                        )
-
-                _clear_dirty_recluster_person(cur, person_id)
+                check_database_identity()
+                _delete_empty_clusters(cur)
                 cur.execute("COMMIT")
             except Exception:
                 cur.execute("ROLLBACK")
                 raise
-
-            completed_faces += len(face_ids)
-            if commit_callback is not None:
+        if completed_faces and not (interrupted or conflicted):
+            # Suggestions are derived from the completed groups. A conflicting
+            # suggestion snapshot may be dropped without undoing those groups.
+            for _ in range(3):
+                if _recluster_cancelled(cancel_token):
+                    break
+                check_database_identity()
+                with _recluster_snapshot(cur) as version:
+                    inputs = _read_review_suggestion_inputs(cur)
+                if inputs is None:
+                    break
                 try:
-                    commit_callback(completed_faces, total_faces)
-                except Exception:  # pragma: no cover - UI notification is optional
-                    logger.exception("Recluster commit notification failed")
-
-        cur.execute("BEGIN IMMEDIATE")
-        try:
-            _delete_empty_clusters(cur)
-            refresh_review_suggestions(cur)
-            cur.execute("COMMIT")
-        except Exception:
-            cur.execute("ROLLBACK")
-            raise
+                    suggestions = plan(_plan_review_suggestions, inputs, lambda: _check_recluster_computation(cancel_token))
+                except _ReclusterInterrupted:
+                    break
+                finally:
+                    del inputs
+                if _recluster_cancelled(cancel_token):
+                    break
+                waiting_since = monotonic()
+                cur.execute("BEGIN IMMEDIATE")
+                observe("writer_wait", monotonic() - waiting_since)
+                try:
+                    if cancel_token is not None and cancel_token.is_set():
+                        raise _ReclusterInterrupted()
+                    check_database_identity()
+                    if cur.execute("PRAGMA main.data_version").fetchone()[0] != version:
+                        cur.execute("ROLLBACK")
+                        continue
+                    _write_review_suggestions(cur, suggestions)
+                    committing_since = monotonic()
+                    cur.execute("COMMIT")
+                except _ReclusterInterrupted:
+                    cur.execute("ROLLBACK")
+                    break
+                except Exception:
+                    cur.execute("ROLLBACK")
+                    raise
+                observe("commit", monotonic() - committing_since)
+                observe("write_transaction", monotonic() - waiting_since)
+                break
+            else:
+                logger.debug("Review suggestion refresh deferred after concurrent library changes")
     finally:
         conn.close()
+        if completed_faces:
+            invalidate_image_query_cache()
 
-    invalidate_image_query_cache()
+    if conflicted:
+        raise RuntimeError("Die Gesichtsgruppen werden gerade geändert. Starte die Gruppierung erneut.")
     return completed_faces
 
 

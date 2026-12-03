@@ -8,13 +8,14 @@ import os
 import sqlite3
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 from uuid import uuid4
 
 from ..db.schema import get_conn
 from .filesystem_paths import filesystem_path
 from .photo_identity import database_file_identity, matches_file_identity
+from .source_availability import load_photo_source_expectation, missing_source_mount, remember_source_mounts
 from .source_reconciliation import (
     Location, ObservedFile, ScanInterrupted, SourceUnavailable,
     find_moves, inspect_source, path_key, root_identity,
@@ -102,7 +103,8 @@ def _move_location(conn, old: Location, new: ObservedFile) -> bool:
     ).fetchone()
     if existing is None or tuple(existing) != (old.path, old.image_id, new.digest, *old.identity):
         return False
-    if conn.execute(
+    same_path = old.path == new.path
+    if not same_path and conn.execute(
         """SELECT 1 FROM image_location WHERE path = ?
            UNION ALL SELECT 1 FROM image WHERE path = ?
            UNION ALL SELECT 1 FROM image_rename_intent WHERE source_path = ? OR target_path = ?""",
@@ -117,17 +119,19 @@ def _move_location(conn, old: Location, new: ObservedFile) -> bool:
            WHERE id = ?""",
         (new.path, directory, filename, size, modified, device, inode, changed, old.id),
     )
-    conn.execute(
-        "UPDATE image SET path = ?, directory = ?, filename = ? WHERE id = ? AND path = ?",
-        (new.path, directory, filename, old.image_id, old.path),
-    )
+    if not same_path:
+        conn.execute(
+            "UPDATE image SET path = ?, directory = ?, filename = ? WHERE id = ? AND path = ?",
+            (new.path, directory, filename, old.image_id, old.path),
+        )
     return True
 
 
 class ImportSources:
     """Run one inventory at a time, with short, library-guarded database writes."""
 
-    def __init__(self, *, library_lock, generation, is_idle, enqueue, relocate, suffixes, publish, changed):
+    def __init__(self, *, library_lock, generation, is_idle, enqueue, relocate, suffixes, publish, changed,
+                 work_slot=lambda: nullcontext(True)):
         self._library_lock = library_lock
         self._generation = generation
         self._is_idle = is_idle
@@ -136,6 +140,7 @@ class ImportSources:
         self._suffixes = frozenset(suffixes)
         self._publish = publish
         self._changed = changed
+        self._work_slot = work_slot
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._lifecycle = threading.Lock()
@@ -198,6 +203,20 @@ class ImportSources:
 
     def schedule(self, source_id: str, *, import_new: bool = False) -> dict:
         return self._request(source_id, "import" if import_new else "scan")
+
+    def retry_offline_sources(self, root: str | None = None) -> None:
+        """Bring managed reconciliation forward without enabling automatic imports."""
+        prefix = os.path.normpath(root).rstrip(os.sep) + os.sep if root is not None else ""
+        end = prefix[:-1] + chr(ord(os.sep) + 1)
+        with self._library_lock, closing(get_conn()) as conn, conn:
+            conn.execute(
+                """UPDATE import_source SET due_at = 0
+                   WHERE status = 'offline' AND (auto_scan OR mode = 'import')
+                   AND pending_path IS NULL AND (? IS NULL OR folder_path = ?
+                     OR (folder_path >= ? AND folder_path < ?))""",
+                (root, root, prefix, end),
+            )
+        self._wake.set()
 
     def relink(self, source_id: str, path: str, *, confirm: bool) -> dict:
         return self._request(source_id, "relink" if confirm else "preview", path)
@@ -263,14 +282,19 @@ class ImportSources:
         self._worker = threading.Thread(target=self._run, name="import-source-scan", daemon=True)
         self._worker.start()
 
-    def stop(self) -> None:
+    def request_stop(self) -> None:
         with self._lifecycle:
             self._restart_pending = False
             self._stop.set()
             self._wake.set()
+
+    def stop(self, timeout: float = 0.5) -> bool:
+        self.request_stop()
+        with self._lifecycle:
             worker = self._worker
-        if worker:
-            worker.join(timeout=0.5)
+        if worker is not None:
+            worker.join(timeout)
+        return worker is None or not worker.is_alive()
 
     def reset_restored_work(self) -> None:
         # A backup can contain an in-flight move or import from another device.
@@ -292,14 +316,15 @@ class ImportSources:
             generation = self._generation()
             row = conn.execute(
                 """SELECT * FROM import_source
-                   WHERE (status = 'queued' OR (auto_scan AND status NOT IN ('running', 'preview_ready')
+                   WHERE (status = 'queued' OR (status = 'offline' AND mode = 'import')
+                     OR (auto_scan AND status NOT IN ('running', 'preview_ready')
                      AND pending_path IS NULL)) AND due_at <= ?
                    ORDER BY (status = 'queued') DESC, due_at, id LIMIT 1""",
                 (time.time(),),
             ).fetchone()
             if row is None:
                 return None
-            mode = row["mode"] if row["status"] == "queued" else "auto"
+            mode = row["mode"] if row["status"] in {"queued", "offline"} else "auto"
             conn.execute(
                 "UPDATE import_source SET status = 'running', mode = ?, last_scan_at = ?, error = NULL WHERE id = ?",
                 (mode, _now(), row["id"]),
@@ -364,11 +389,19 @@ class ImportSources:
         relink = source["mode"] == "relink"
         locations = {path_key(location.path): location for location in destination}
         expected = None
-        if not (preview or relink) and source["device"] is not None:
+        if not (preview or relink) and source["device"] is not None and source["inode"] is not None:
             expected = int(source["device"]), int(source["inode"])
+        def work_slot():
+            self._generation(generation)
+            return self._work_slot()
         try:
+            with closing(get_conn()) as conn:
+                known_mounts = load_photo_source_expectation(conn, root).known_mounts
             inventory = inspect_source(
-                root, locations, cached, self._suffixes, self._stop, progress, expected_root=expected,
+                root, locations, cached, self._suffixes, self._stop, progress,
+                expected_root=expected,
+                expected_mountpoint=None if preview or relink else source.get("mountpoint"),
+                work_slot=work_slot, known_mounts=known_mounts,
             )
             reconciliation = find_moves(
                 source["folder_path"], root, known, locations, inventory,
@@ -417,6 +450,7 @@ class ImportSources:
 
     def _finish(self, generation, source, root, preview, relink, inventory, reconciliation, cached):
         source_id = source["id"]
+        refreshed = []
         if not preview:
             stable = []
             for old, new in reconciliation.moves:
@@ -433,7 +467,15 @@ class ImportSources:
             reconciliation.unresolved += changed
             reconciliation.ambiguities += changed
             reconciliation.moves = stable
-        if root_identity(root) != inventory.root_identity:
+            for old, new in reconciliation.refreshed:
+                if self._stop.is_set():
+                    raise ScanInterrupted()
+                try:
+                    if matches_file_identity(filesystem_path(new.path), new.identity):
+                        refreshed.append((old, new))
+                except OSError:
+                    continue
+        if missing_source_mount(inventory.observed_mounts) or root_identity(root) != inventory.root_identity:
             raise SourceUnavailable("Der Bilderordner wurde während der Prüfung getrennt oder ersetzt.")
         with self._library_lock, closing(get_conn()) as conn:
             row = self._current(conn, generation, source)
@@ -469,7 +511,10 @@ class ImportSources:
             else:
                 directories = inventory.directories
 
+            refreshed_count = 0
+
             def persist(connection):
+                nonlocal refreshed_count
                 if relink:
                     # Dormant jobs and the new root commit in the same transaction.
                     earlier = set(json.loads(row["previous_roots"]))
@@ -479,6 +524,7 @@ class ImportSources:
                     connection.execute("UPDATE import_source SET folder_path = ?, previous_roots = ? WHERE id = ?",
                                        (root, json.dumps(sorted(earlier)), source_id))
                 if not preview:
+                    remember_source_mounts(connection, inventory.observed_mounts)
                     moves = reconciliation.moves
                     applied = sum(_move_location(connection, old, new) for old, new in moves)
                     if (relink or source["mode"] == "resolve") and applied != len(moves):
@@ -486,6 +532,7 @@ class ImportSources:
                     summary["conflicts"] += len(moves) - applied
                     summary["unavailable_files"] += len(moves) - applied
                     summary["relinked_files"] = applied
+                    refreshed_count = sum(_move_location(connection, old, new) for old, new in refreshed)
                     remaining = {key: photo for key, photo in inventory.files.items() if key not in reconciliation.matched}
                     connection.executemany(
                         "DELETE FROM import_source_file WHERE source_id = ? AND path = ?",
@@ -500,13 +547,14 @@ class ImportSources:
                     )
                 connection.execute(
                     """UPDATE import_source SET status = ?, mode = 'scan', pending_path = ?, resolution = NULL, summary = ?,
-                       error = ?, last_success_at = ?, directories = ?, device = ?, inode = ?, due_at = ?
+                       error = ?, last_success_at = ?, directories = ?, device = ?, inode = ?, mountpoint = ?, due_at = ?
                        WHERE id = ?""",
                     (status, root if preview else None, json.dumps(summary), error,
                      row["last_success_at"] if preview or error else _now(),
                      row["directories"] if preview else json.dumps(sorted(directories)),
                      row["device"] if preview else str(inventory.root_identity[0]),
                      row["inode"] if preview else str(inventory.root_identity[1]),
+                     row["mountpoint"] if preview else inventory.mountpoint,
                      time.time() + SCAN_INTERVAL, source_id),
                 )
 
@@ -527,7 +575,7 @@ class ImportSources:
                 ).fetchone()
                 if active is None:
                     self._enqueue(root, retry_paths=[{"path": photo.path, "kind": "image_unavailable"} for photo in unknown])
-            if summary["relinked_files"] and not preview:
+            if summary["relinked_files"] or refreshed_count:
                 self._changed()
         self._publish(source_id, "completed", summary["scanned_files"], summary["unavailable_files"])
 

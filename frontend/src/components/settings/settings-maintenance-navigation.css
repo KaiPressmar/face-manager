@@ -1,25 +1,242 @@
+.settings-page {
+  width: min(100%, 70rem);
+  gap: clamp(16px, 2.5vw, 32px);
+}
+
+.settings-page .settings-page__header {
+  padding: clamp(12px, 1.5vw, 20px) 0 16px;
+  border-block-end: 1px solid var(--theme-border);
+}
+
+.settings-page .settings-page__title {
+  margin: 0;
+  letter-spacing: -.04em;
+}
+
+.settings-page .settings-nav {
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.settings-page .settings-nav__link {
+  min-block-size: 40px;
+  font-size: var(--font-control);
+}
+
+.settings-nav .settings-nav__link[aria-current="location"] {
+  box-shadow: inset 3px 0 var(--theme-action);
+}
+
+.settings-page .settings-sections {
+  gap: clamp(26px, 4vw, 48px);
+}
+
+.settings-page .settings-group {
+  min-width: 0;
+  gap: 0;
+}
+
+.settings-page .settings-group__header {
+  padding-block-end: 14px;
+}
+
+.settings-page .settings-group__header h2 {
+  font-size: clamp(1.25rem, 2.2vw, 1.65rem);
+  letter-spacing: -.035em;
+}
+
+.settings-page .settings-group__header p {
+  font-size: var(--font-control);
+}
+
+.settings-page .settings-group__cards {
+  gap: 0;
+}
+
+.settings-page .settings-group .settings-card:not([role="dialog"]) {
+  min-width: 0;
+  gap: 12px;
+  padding: clamp(14px, 2vw, 24px) 0;
+  border: 0;
+  border-block-start: 1px solid var(--theme-border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.settings-page .settings-card__copy {
+  max-width: 72ch;
+  font-size: var(--font-control);
+  line-height: 1.6;
+}
+
+.settings-page .settings-clustering-control,
+.settings-page .settings-format-preview,
+.settings-page .settings-feedback {
+  border: 0;
+  border-inline-start: 3px solid var(--theme-action);
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+}
+
+.settings-page .settings-clustering-control {
+  padding: var(--settings-control-padding);
+}
+
+.settings-card--clustering {
+  --settings-control-padding: clamp(12px, 2vw, 20px);
+}
+
+@media (min-width: 961px) {
+  .settings-card--clustering {
+    --settings-action-width: 13.5rem;
+  }
+
+  .settings-page :is(.settings-clustering-control, .settings-clustering-recluster) {
+    grid-template-columns: minmax(0, 1fr) var(--settings-action-width);
+  }
+
+  .settings-page .settings-clustering-recluster {
+    display: grid;
+    align-items: start;
+    padding-inline-end: var(--settings-control-padding);
+  }
+}
+
+@media (min-width: 961px) {
+  @supports (grid-template-rows: subgrid) {
+    .settings-page .filename-rule-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .settings-page .filename-rule-card {
+      display: grid;
+      grid-row: span 4;
+      grid-template-rows: subgrid;
+    }
+
+    .settings-page .filename-rule-card__custom {
+      align-self: start;
+      margin-block-start: 0;
+    }
+  }
+}
+
+.settings-page .settings-clustering-slider {
+  min-block-size: 32px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.settings-page .settings-clustering-slider:disabled {
+  cursor: default;
+}
+
+.settings-page .settings-text-button {
+  min-block-size: 36px;
+  border-radius: var(--radius-sm);
+}
+
+.settings-page .settings-clustering-details__values > span {
+  border-radius: var(--radius-sm);
+}
+
+.settings-page :is(.settings-meta, .settings-clustering-details) > summary {
+  width: fit-content;
+  min-block-size: 36px;
+  padding-block: 9px;
+}
+
+.settings-page .filename-rule-grid {
+  gap: 20px;
+}
+
+.settings-page .filename-rule-card {
+  padding: 14px 0 0;
+  border: 0;
+  border-block-start: 1px solid var(--theme-border);
+  border-radius: 0;
+  background: transparent;
+}
+
+.settings-page .filename-rule-card__formula {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--theme-group);
+}
+
+.settings-page .settings-format-presets {
+  gap: 4px;
+}
+
+.settings-page :is(.settings-format-preset, .settings-theme-option, .settings-toggle-row) {
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--theme-group);
+  box-shadow: none;
+}
+
+.settings-page :is(.settings-format-preset, .settings-theme-option, .settings-toggle-row):hover {
+  background: var(--theme-selected);
+  transform: none;
+}
+
+.settings-page :is(.settings-format-preset[aria-pressed="true"], .settings-theme-option--active, .settings-toggle-row:has(:checked)) {
+  border-color: var(--theme-action);
+  background: var(--theme-selected);
+}
+
+.settings-page :is(.settings-feedback--error, .settings-format-preview--invalid) {
+  border-inline-start-color: var(--theme-danger);
+}
+
+.settings-page .settings-theme-options {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 6px;
+}
+
+.settings-page :is(.settings-number-input, .app-select) {
+  min-block-size: 40px;
+  border-radius: var(--radius-sm);
+}
+
+.settings-page .app-select {
+  appearance: auto;
+}
+
+.settings-page .settings-maintenance-overview dl {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
 .settings-maintenance-nav {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  padding-block: 0 14px;
 }
 
 .settings-maintenance-nav .settings-nav__link {
   width: auto;
-  min-height: 44px;
-  border: 1px solid var(--border);
+  background: var(--theme-group);
   color: var(--text);
 }
 
 .settings-maintenance-group {
   display: grid;
-  gap: 12px;
+  gap: 0;
   min-width: 0;
 }
 
 .settings-maintenance-group > h3 {
   margin: 0;
-  font-size: 17px;
+  padding: 14px 0;
+  border-block-start: 1px solid var(--theme-border);
+  font-size: var(--font-section);
 }
 
 #settings-daten :is(h3, h4)[id] {
@@ -27,7 +244,24 @@
 }
 
 @media (max-width: 640px) {
+  .settings-page .settings-compact-navigation {
+    padding: 0 0 8px;
+    border: 0;
+    border-radius: 0;
+    background: var(--theme-canvas);
+  }
+
+  .settings-page .settings-compact-navigation .app-select {
+    min-block-size: 44px;
+  }
+
   #settings-daten :is(h3, h4)[id] {
     scroll-margin-block-start: calc(76px + 1.5rem);
+  }
+}
+
+@media (pointer: coarse), (max-width: 700px) {
+  .settings-page :is(.settings-nav__link, .settings-text-button, .settings-meta > summary, .settings-clustering-details > summary, .settings-clustering-slider) {
+    min-block-size: 44px;
   }
 }

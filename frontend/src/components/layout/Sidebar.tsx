@@ -40,13 +40,11 @@ const Sidebar: React.FC<{
       className={`neon-card${page === item.page ? " neon-card--active" : ""}`}
       aria-current={page === item.page ? "page" : undefined}
       aria-label={item.label}
+      title={item.hint}
       onClick={() => openPage(item)}
     >
       <span aria-hidden="true">{item.icon}</span>
-      <span>
-        <strong>{item.label}</strong>
-        <small>{item.hint}</small>
-      </span>
+      <strong>{item.label}</strong>
     </button>
   );
 
@@ -62,8 +60,8 @@ const Sidebar: React.FC<{
           aria-hidden="true"
         />
         <div className="sidebar__brand-copy">
-          <div className="sidebar__brand-line">
-            <div className="sidebar__title">Face Manager</div>
+          <div className="sidebar__title">Face Manager</div>
+          <div className="sidebar__brand-meta">
             {onShowReleaseNotes ? (
               <button
                 type="button"
@@ -78,9 +76,6 @@ const Sidebar: React.FC<{
                 v{__APP_VERSION__}
               </span>
             )}
-          </div>
-          <div className="sidebar__brand-meta">
-            <span className="sidebar__subtitle">Fotos sammeln und wiederfinden</span>
             {onShowUpdate && (
               <button
                 type="button"

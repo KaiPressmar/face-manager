@@ -12,11 +12,27 @@
 }
 
 .assignment-review h2 {
-  font-size: 1.22rem;
+  font-size: var(--font-section);
 }
 
 .assignment-review h3 {
-  font-size: 1rem;
+  font-size: var(--font-body);
+}
+
+.assignment-review__heading,
+.assignment-review__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--toolbar-gap, 8px);
+}
+
+.assignment-review__heading {
+  justify-content: space-between;
+}
+
+.assignment-review__heading .face-action-history {
+  margin: 0;
 }
 
 .assignment-review__actions,
@@ -39,9 +55,10 @@
   border-block-end: 1px solid var(--border);
 }
 
-.assignment-review :is(.assignment-review__tabs button, .assignment-review__mode)[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+.assignment-review :is(.assignment-review__tabs button, .assignment-review__mode)[aria-pressed="true"]:not(:disabled) {
+  border-block-end-color: var(--theme-action);
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
 }
 
 .assignment-review__tabs button span {
@@ -58,6 +75,11 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.assignment-review .assignment-review__cases {
+  gap: 0;
+  border-block-start: 1px solid var(--theme-border);
 }
 
 .assignment-review__comparison {
@@ -83,10 +105,8 @@
   align-content: start;
   gap: 6px;
   min-inline-size: 0;
-  padding: clamp(8px, 2vw, 14px);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-1);
+  padding: clamp(8px, 2vw, 14px) 0;
+  border-block-start: 1px solid var(--theme-border);
 }
 
 .assignment-review__comparison-crops {
@@ -119,10 +139,13 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 12px;
-  padding: 5px 9px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-1);
+  padding: 3px 4px;
+  border-block-end: 1px solid var(--theme-border);
+}
+
+.assignment-review__case:has(.assignment-review__archive-mark input:checked) {
+  background: var(--theme-selected);
+  box-shadow: inset 3px 0 var(--theme-action);
 }
 
 .assignment-review__case-open {
@@ -134,14 +157,19 @@
   gap: 12px;
   padding: 4px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   color: var(--text);
   background: transparent;
   text-align: start;
 }
 
 .assignment-review__case-open:hover {
-  background: var(--surface-2);
+  background: var(--theme-group);
+}
+
+.assignment-review :is(.assignment-review__case-open, .assignment-review__face-photo):focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: -2px;
 }
 
 .assignment-review__case-open > span:last-child {
@@ -172,7 +200,7 @@
   display: block;
   max-inline-size: 100%;
   aspect-ratio: 1;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   object-fit: cover;
 }
 
@@ -205,6 +233,9 @@
 
 .assignment-review__weak-pair-filter {
   justify-self: start;
+  padding-inline: 8px;
+  font-size: var(--font-control);
+  font-weight: 650;
 }
 
 .assignment-review__detail,
@@ -261,13 +292,13 @@
   gap: 4px;
   min-inline-size: 0;
   padding: 7px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
 }
 
 .assignment-review__face[data-selected] {
-  border-color: var(--accent);
+  border-color: var(--theme-action);
+  background: var(--theme-selected);
 }
 
 .assignment-review__face-label {
@@ -280,7 +311,7 @@
   inline-size: 100%;
   padding: 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface-2);
 }
 
@@ -311,7 +342,7 @@
 .assignment-review__diagnostics {
   padding-inline: 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   overflow-wrap: anywhere;
 }
 
@@ -323,7 +354,7 @@
   overflow: auto;
   padding: 20px;
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface-1);
   color: var(--text);
 }
@@ -335,10 +366,6 @@
   gap: 8px 12px;
   padding-block: 12px 4px;
   border-block-start: 1px solid var(--border);
-}
-
-.assignment-review__footer .face-action-history {
-  margin: 0;
 }
 
 .assignment-review :is(.secondary-button, .primary-button),
@@ -354,7 +381,7 @@
     gap: 10px;
   }
 
-  .assignment-review > h1 {
+  .assignment-review__heading > h1 {
     font-size: 1.55rem;
   }
 
