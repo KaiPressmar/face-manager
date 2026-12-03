@@ -58,6 +58,8 @@ Requests, nicht in diese Versionshinweise.
 - Die Wiederherstellungsvorschau meldet direkt, wenn eine ausgewählte Sicherungsdatei leer ist.
 - Wenn Face Manager gerade andere Änderungen speichert, bleiben deine Auswahlen erhalten und du kannst Zuordnungen, Einstellungen oder die Bestätigung der Versionshinweise erneut speichern.
 - Ein unterbrochener Import lässt sich mit den bereits gespeicherten Fotos und Gesichtern fortsetzen.
+- Im Normalbetrieb warten neue Importarbeiten, während du Fotos ansiehst oder Änderungen speicherst. Bei der bewussten Beschleunigung kann die Analyse mehr Leistung nutzen.
+- Nach einer bestätigten Zuordnung kannst du weitere gültige Personenvorschläge sofort prüfen, während Face Manager die Liste im Hintergrund aktualisiert.
 
 ## [0.24.1] - 2026-12-02
 

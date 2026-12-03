@@ -38,11 +38,18 @@ def marker_at(path: Path) -> str:
 class DatabaseRestoreTest(unittest.TestCase):
     def test_waiting_actions_cannot_change_the_restored_library(self):
         class LibraryChangesBeforeLock:
-            def __enter__(self):
+            def acquire(self, *, timeout=None):
                 library.generation += 1
+                return True
+
+            def release(self):
+                pass
+
+            def __enter__(self):
+                self.acquire()
 
             def __exit__(self, *_):
-                pass
+                self.release()
 
         with (
             patch.object(library, "generation", 0),

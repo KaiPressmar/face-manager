@@ -201,6 +201,7 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
   await suggestionPaginationFlow(browser, errors, newPage, webBase);
   await proposalRefreshRecoveryFlow(browser, errors, newPage, webBase);
   await proposalImportAvailabilityFlow(browser, errors, newPage, webBase);
+  await sequentialPersonApprovalFlow(browser, errors, newPage, webBase);
   await batchPreviewRecoveryFlow(browser, errors, newPage, webBase);
   await groupedPersonSuggestionsFlow(browser, errors, newPage, webBase);
   await appAndMapZoomFlow(browser, errors, newPage, webBase);
@@ -465,6 +466,51 @@ async function proposalImportAvailabilityFlow(browser, errors, newPage, webBase)
   } finally {
     finishPreview();
     finishWrite();
+    await page.close();
+  }
+}
+
+async function sequentialPersonApprovalFlow(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 390, 740, errors);
+  const proposals = [
+    recoveryProposal(3, 1, 'Anna Beispiel', [16901]),
+    recoveryProposal(4, 2, 'Ben Beispiel', [16902]),
+  ];
+  const acceptedTokens = [];
+  let pendingReads = 0;
+  try {
+    await page.route('**/api/person-suggestions', (route) => {
+      const updating = acceptedTokens.length > 0;
+      if (updating) pendingReads++;
+      return route.fulfill({
+        headers: {
+          'X-Person-Suggestions-Pending': updating ? '1' : '0',
+          'X-Person-Suggestions-Reviewable': '1',
+          'X-Assignment-Library-Id': 'sequential-review-library',
+        },
+        json: proposals.slice(acceptedTokens.length),
+      });
+    });
+    await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
+    await page.route(/\/api\/faces\/1690[12]\/crop\?/, (route) =>
+      route.fulfill({ contentType: 'image/svg+xml', body: recoveryCrop }));
+    await page.route('**/api/person-suggestions/accept', (route) => {
+      const { assignments } = route.request().postDataJSON();
+      assert.equal(assignments.length, 1);
+      acceptedTokens.push(assignments[0].proposal_token);
+      return route.fulfill({ json: { status: 'ok', accepted_count: 1 } });
+    });
+    await page.goto(webBase + '/#/gesichter-pruefen/vorschlaege');
+    const detail = page.getByRole('region', { name: 'Gruppe prüfen' });
+    for (const { person_name: name } of proposals) {
+      await page.getByRole('button', { name: `Vorschlag für ${name} prüfen`, exact: true }).click();
+      await detail.getByRole('button', { name: '1 ausgewähltes Gesicht zuordnen', exact: true }).click();
+      await detail.waitFor({ state: 'hidden' });
+    }
+    assert.ok(pendingReads > 0, 'Never observed the background refresh being pending');
+    assert.deepEqual(acceptedTokens, proposals.map(({ proposal_token }) => proposal_token));
+    console.log('PASS sequential proposals: both accepted before background publication');
+  } finally {
     await page.close();
   }
 }

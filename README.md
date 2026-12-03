@@ -120,7 +120,7 @@ Suche eine Person nach Namen und öffne ihr Profil. Dort siehst du ihre Fotos. *
 
 Mit **Mehrere auswählen** kannst du gut belegte Gruppenvorschläge gemeinsam bestätigen. Vorschläge mit demselben Zielprofil stehen zusammen. Über **Vorschläge auswählen** kannst du die Auswahl gemeinsam prüfen und einzelne Gesichter herausnehmen. Hinweise zu einzelnen ähnlichen Gesichtern prüfst du im Detail. Bei der manuellen Zuordnung kannst du durch alle vorhandenen Personennamen scrollen oder die Liste durch Tippen filtern. Nach der ersten Namensvergabe führt **Weitere passende Gesichter prüfen** zurück zu den Vorschlägen. Bestätigte Vorschläge kannst du über den lokalen Änderungsverlauf rückgängig machen.
 
-Ein laufender Import lässt gültige Vorschläge bedienbar. Ist eine Zuordnung vorübergehend gesperrt, zeigt Face Manager den Grund bei der jeweiligen Aktion an.
+Ein laufender Import lässt gültige Vorschläge bedienbar. Nach einer Bestätigung kannst du direkt den nächsten gültigen Vorschlag prüfen. Face Manager aktualisiert die Liste im Hintergrund und zeigt bei einer vorübergehenden Sperre den Grund an.
 
 ![Übersicht mit zwei Personenvorschlägen und Vorschaubildern](docs/screenshots/people-review.webp)
 

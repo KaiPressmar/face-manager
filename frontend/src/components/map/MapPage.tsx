@@ -110,6 +110,7 @@ const shortDate = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "sho
 const year = new Date().getFullYear();
 
 const countries = [...countryLabels].sort((a, b) => a.name.localeCompare(b.name, "de"));
+const countryOptions = countries.map(({ code, name }) => <option key={code} value={code}>{name}</option>);
 
 function viewForBounds(bounds: MapBounds): MapView {
   // The interactive map has fixed world edges. Show both sides of a date-line crossing.
@@ -732,10 +733,12 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
     albumPickerOpener.current = opener;
     setSaveSelection({ selection: chosen, count, travel });
   };
-  const tripDays = journey?.stops.flatMap((stop) => [stop.start.slice(0, 10), stop.end.slice(0, 10)]).sort();
+  const tripDays = useMemo(() => journey?.stops.flatMap((stop) => [
+    stop.start.slice(0, 10), stop.end.slice(0, 10),
+  ]).sort(), [journey]);
   const tripDates = trip ? describeMapDates(trip.trip.days[0], trip.trip.days[trip.trip.days.length - 1]) : "";
   const tripLabel = [trip?.title, tripDates].filter(Boolean).join(" · ");
-  const activeTripDays = trip ? selectedTripDays(trip) : [];
+  const activeTripDays = useMemo(() => trip ? selectedTripDays(trip) : [], [trip]);
   const activeTripPeriod = trip?.day ? formatMapDate(trip.day)
     : describeMapDates(activeTripDays[0] ?? "", activeTripDays[activeTripDays.length - 1] ?? "");
   const startJourney = (scope: "area" | "period", explicit = true, aroundDay?: string) => {
@@ -885,7 +888,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
 
   const makePhotobookOpening = useCallback((sourceAlbum?: PhotoAlbum): MapAlbumOpening => {
     const selectedDays = trip && !trip.day
-      ? journey?.stops.flatMap((stop) => [stop.start.slice(0, 10), stop.end.slice(0, 10)]).sort() ?? selectedTripDays(trip)
+      ? tripDays ?? activeTripDays
       : undefined;
     const from = selectedDays?.[0] ?? queryFrom;
     const to = selectedDays?.[selectedDays.length - 1] ?? queryTo;
@@ -904,8 +907,8 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
         trip: !newTravelAlbum && trip?.source && firstStop && lastStop ? { ...trip.source,
           firstStopId: firstStop.id, lastStopId: lastStop.id } : undefined,
       } };
-  }, [albumId, filterBounds, includeInferred, isJourney, journey, journeyDetail, locationPhotoIds, mapStyle, queryFrom, queryTo,
-    region, regionName, showNames, trip, viewport]);
+  }, [activeTripDays, albumId, filterBounds, includeInferred, isJourney, journey, journeyDetail, locationPhotoIds, mapStyle, queryFrom,
+    queryTo, region, regionName, showNames, trip, tripDays, viewport]);
   const layoutDraft = selectedAlbum?.layout_draft;
   const hasSavedPhotobookScope = Boolean(layoutDraft && "source" in layoutDraft && readMapDraftSource(layoutDraft.source));
   const canOpenPhotobook = canLoad && (hasSavedPhotobookScope || !dateDraft && (isJourney ? Boolean(journey?.stops.length) : Boolean(imageTotal)));
@@ -1267,8 +1270,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
               <label>Land auf Karte finden<select aria-label="Land auf Karte finden" value="" onChange={(event) => {
                 const country = countries.find((item) => item.code === event.target.value);
                 if (country) setView(normalizedView(country.focus));
-              }}><option value="">Land auswählen</option>{countries.map((country) =>
-                <option key={country.code} value={country.code}>{country.name}</option>)}</select></label>
+              }}><option value="">Land auswählen</option>{countryOptions}</select></label>
             </div>
           </details>
           <details className="gps-map-discovery">
