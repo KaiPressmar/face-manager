@@ -6,6 +6,7 @@ never overwrites a change the user made meanwhile (compare-and-set), and it can
 be stopped at a group boundary without leaving a partial state behind.
 """
 
+from contextlib import contextmanager
 import sqlite3
 import tempfile
 import threading
@@ -163,6 +164,206 @@ class ReclusterConcurrencyTest(unittest.TestCase):
             self.assertEqual(claimed, 1, "only the still-unassigned face may be claimed")
             self.assertEqual(rows[1], 99, "the user's assignment must survive")
             self.assertEqual(rows[2], 50)
+
+    def test_group_planning_releases_writer_and_retries_after_manual_assignment(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "database.sqlite"
+            self._seed(db_path, persons=["Anna"], faces=[(1, 10, None, 0), (2, 10, None, 2)])
+            writer = self._make_connection(db_path)
+            writer.execute("PRAGMA journal_mode = WAL")
+            writer.execute("PRAGMA busy_timeout = 300")
+            writer.execute("INSERT INTO recluster_dirty_person VALUES (-1)")
+            writer.commit()
+            planning = threading.Event()
+            allow_plan = threading.Event()
+            attempts = []
+            outcome = []
+            replacement = self._angle_embedding(95)
+            original_plan = storage._plan_fresh_inbox_clusters
+
+            def plan(rows, *args):
+                attempts.append([(row["id"], row["embedding"]) for row in rows])
+                if len(attempts) == 1:
+                    planning.set()
+                    if not allow_plan.wait(timeout=5):
+                        raise RuntimeError("The test did not release the group planner")
+                return original_plan(rows, *args)
+
+            def run():
+                try:
+                    outcome.append(storage.recluster_all_active_faces(scoped=True))
+                except BaseException as error:
+                    outcome.append(error)
+
+            with (
+                patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
+                patch.object(storage, "_plan_fresh_inbox_clusters", side_effect=plan),
+            ):
+                worker = threading.Thread(target=run)
+                worker.start()
+                try:
+                    self.assertTrue(planning.wait(timeout=5))
+                    writer.execute("BEGIN IMMEDIATE")
+                    writer.execute("INSERT INTO cluster(id, person_id) VALUES (99, 1)")
+                    writer.execute("UPDATE face SET cluster_id = 99 WHERE id = 1")
+                    writer.execute("UPDATE face SET embedding = ? WHERE id = 2", (replacement,))
+                    storage.mark_persons_dirty_for_recluster(writer, [1])
+                    writer.commit()
+                finally:
+                    allow_plan.set()
+                    worker.join(timeout=5)
+                    writer.close()
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(outcome, [1])
+            self.assertEqual([[face_id for face_id, _ in batch] for batch in attempts], [[1, 2], [2]])
+            self.assertEqual(attempts[1][0][1], replacement)
+            with self._make_connection(db_path) as check:
+                self.assertEqual(dict(check.execute("SELECT id, cluster_id FROM face"))[1], 99)
+                self.assertEqual([row[0] for row in check.execute("SELECT person_id FROM recluster_dirty_person")], [1])
+
+    def test_compute_waits_for_budget_without_taking_a_writer_slot(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "database.sqlite"
+            self._seed(db_path, faces=[(1, None, None, 0)])
+            permits = []
+            in_slot = False
+
+            @contextmanager
+            def work_slot():
+                nonlocal in_slot
+                writer = self._make_connection(db_path)
+                try:
+                    writer.execute("PRAGMA busy_timeout = 100")
+                    writer.execute("BEGIN IMMEDIATE")
+                    writer.rollback()
+                finally:
+                    writer.close()
+                in_slot = bool(permits)
+                permits.append(in_slot)
+                try:
+                    yield in_slot
+                finally:
+                    in_slot = False
+
+            original_plan = storage._plan_fresh_inbox_clusters
+
+            def check_slot(rows, *args):
+                self.assertTrue(in_slot)
+                return original_plan(rows, *args)
+
+            def check_commit(*_):
+                self.assertFalse(in_slot)
+
+            with (
+                patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
+                patch.object(storage, "_plan_fresh_inbox_clusters", side_effect=check_slot),
+            ):
+                self.assertEqual(storage.recluster_all_active_faces(
+                    work_slot=work_slot, commit_callback=check_commit,
+                ), 1)
+            self.assertEqual(permits, [False, True])
+
+    def test_review_suggestion_planning_retries_and_keeps_concurrent_dismissal(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "database.sqlite"
+            self._seed(db_path, faces=[(1, 10, None, 0), (2, 10, None, 2), (3, None, None, 1)])
+            with self._make_connection(db_path) as setup:
+                setup.execute("PRAGMA journal_mode = WAL")
+                setup.execute("UPDATE face SET review_status = 'unknown_person' WHERE id = 3")
+                setup.execute("""
+                    CREATE TABLE cluster_review_suggestion (
+                        cluster_id INTEGER PRIMARY KEY,
+                        review_status TEXT NOT NULL, confidence REAL, best_distance REAL,
+                        support_count INTEGER, face_count INTEGER, support_ratio REAL,
+                        status TEXT NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+
+            result_counts = []
+            original_plan = storage._plan_review_suggestions
+
+            def dismiss_after_scoring(inputs, check_cancelled):
+                planned = original_plan(inputs, check_cancelled)
+                result_counts.append(len(planned))
+                if len(result_counts) == 1:
+                    self.assertEqual(len(planned), 1)
+                    with self._make_connection(db_path) as writer:
+                        writer.execute("PRAGMA busy_timeout = 100")
+                        writer.execute("BEGIN IMMEDIATE")
+                        writer.execute("""
+                            INSERT INTO cluster_review_suggestion (
+                                cluster_id, review_status, status
+                            ) VALUES (?, 'unknown_person', 'dismissed')
+                        """, (planned[0][0],))
+                return planned
+
+            with (
+                patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
+                patch.object(storage, "_plan_review_suggestions", side_effect=dismiss_after_scoring),
+            ):
+                self.assertEqual(storage.recluster_all_active_faces(), 2)
+
+            self.assertEqual(result_counts, [1, 0])
+            with self._make_connection(db_path) as check:
+                self.assertEqual([row[0] for row in check.execute("SELECT status FROM cluster_review_suggestion")], ["dismissed"])
+
+    def test_legacy_repair_retries_after_an_inbox_candidate_is_named(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "database.sqlite"
+            self._seed(db_path, persons=["Anna"], faces=[(1, None, None, 0), (2, 10, None, 2)])
+            with self._make_connection(db_path) as setup:
+                setup.execute("PRAGMA journal_mode = WAL")
+
+            attempts = []
+            original_plan = storage._plan_incremental_inbox_clusters
+
+            def name_candidate_during_scoring(targets, candidates, profile, progress):
+                plan, existing = original_plan(targets, candidates, profile, progress)
+                attempts.append(existing)
+                if len(attempts) == 1:
+                    self.assertEqual(list(plan[1]), [10])
+                    with self._make_connection(db_path) as writer:
+                        writer.execute("PRAGMA busy_timeout = 100")
+                        writer.execute("BEGIN IMMEDIATE")
+                        writer.execute("UPDATE cluster SET person_id = 1 WHERE id = 10")
+                return plan, existing
+
+            with (
+                patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
+                patch.object(storage, "_plan_incremental_inbox_clusters", side_effect=name_candidate_during_scoring),
+            ):
+                self.assertEqual(storage.repair_active_inbox_faces(), 1)
+
+            self.assertEqual(attempts, [[10], []])
+            with self._make_connection(db_path) as check:
+                self.assertEqual(dict(check.execute("""
+                    SELECT f.id, c.person_id FROM face f JOIN cluster c ON c.id = f.cluster_id
+                """)), {1: None, 2: 1})
+
+    def test_sustained_group_conflict_keeps_dirty_marker_and_existing_partition(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "database.sqlite"
+            self._seed(db_path, faces=[(1, 10, None, 0), (2, 10, None, 2)])
+            attempts = 0
+
+            def plan(rows, *_):
+                nonlocal attempts
+                attempts += 1
+                with self._make_connection(db_path) as writer:
+                    writer.execute("UPDATE face SET embedding = ? WHERE id = 1", (self._angle_embedding(attempts * 20),))
+                return [row["id"] for row in rows], [0, 0], []
+
+            with (
+                patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
+                patch.object(storage, "_plan_fresh_inbox_clusters", side_effect=plan),
+                self.assertRaisesRegex(RuntimeError, "Starte die Gruppierung erneut"),
+            ):
+                storage.recluster_all_active_faces()
+
+            self.assertEqual(attempts, 3)
+            with self._make_connection(db_path) as check:
+                self.assertEqual(dict(check.execute("SELECT id, cluster_id FROM face")), {1: 10, 2: 10})
+                self.assertEqual([row[0] for row in check.execute("SELECT person_id FROM recluster_dirty_person")], [-1])
 
     def test_large_group_stays_below_sqlite_variable_limit(self):
         with tempfile.TemporaryDirectory() as temp_dir:

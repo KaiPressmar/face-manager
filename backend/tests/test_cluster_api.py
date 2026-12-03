@@ -392,7 +392,10 @@ class ClusterApiTest(unittest.TestCase):
         auto_tune.assert_called_once_with()
         recluster.assert_called_once_with(
             progress_callback=progress,
+            cancel_token=None,
             commit_callback=app._notify_recluster_commit,
+            work_slot=app._recluster_work_slot,
+            observe=unittest.mock.ANY,
         )
         set_version.assert_called_once_with(app.APP_VERSION)
 

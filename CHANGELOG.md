@@ -14,6 +14,9 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
+- Andere Importe können weiterlaufen, während ein Import pausiert. Beim Fortsetzen bleiben bereits hinzugefügte Fotos und offene Prüfungen erhalten.
+- Karten, Vorschauen und Aktionen erhalten Vorrang, wenn Face Manager gleichzeitig Fotos und Gesichter im Hintergrund verarbeitet.
+
 - Personen, Profile und Gesichtsgruppen sind mit größeren Porträts, weniger Rahmen und klarer hervorgehobenen Aktionen leichter zu überblicken.
 - Aktive Filter lassen sich in „Bilder“ und „Dateinamen“ direkt entfernen. In „Bilder“ kannst du die Suche mit „Suchen“ sofort anwenden.
 - Die Fotokarte trennt die Ortswahl von der Kartendarstellung. Die Galerie ist bei Fototreffern direkt als erste Aktion sichtbar.
@@ -21,6 +24,8 @@ Requests, nicht in diese Versionshinweise.
 - Im Fotobuch-Editor sind Seiteneinstellungen, Bildausschnitt und Darstellung besser gegliedert. Entwurf und Datei-Export haben eigene Bereiche.
 
 ### Behoben
+
+- Nach einem Abbruch beim Wiederherstellen einer Sicherung kann Face Manager beim nächsten Start den vorherigen Bibliotheksstand laden.
 
 - Bereits angezeigte Personenvorschläge kannst du auch bearbeiten, während Face Manager weitere Vorschläge vorbereitet.
 - Das geöffnete Aktivitätenmenü bleibt während eines Imports vollständig sichtbar und bedienbar.

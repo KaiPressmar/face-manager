@@ -9,7 +9,7 @@ import os
 import re
 import sqlite3
 import threading
-from contextlib import closing
+from contextlib import AbstractContextManager, closing, nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Callable, NamedTuple
 from uuid import uuid4
@@ -241,8 +241,14 @@ def _legacy_capture(row, candidates, stop_event: threading.Event) -> CaptureMeta
 class GeoBackfill:
     """Low priority, resumable scan of legacy images in small transactions."""
 
-    def __init__(self, activities: BackgroundActivities | None = None):
+    def __init__(
+        self, activities: BackgroundActivities | None = None, *,
+        work_slot: Callable[[], AbstractContextManager[bool]] = lambda: nullcontext(True),
+    ):
+        self.work_slot = work_slot
         self._stop = threading.Event()
+        self._lifecycle = threading.Lock()
+        self._restart_on_exit = False
         self._thread = None
         self._activities = activities
 
@@ -251,16 +257,39 @@ class GeoBackfill:
         return self._thread is not None and self._thread.is_alive()
 
     def start(self):
-        if self.indexing:
-            return
+        with self._lifecycle:
+            if self._thread is not None:
+                self._restart_on_exit = self._stop.is_set()
+                return
+            self._start_locked()
+
+    def _start_locked(self) -> None:
+        self._restart_on_exit = False
         self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="geo-backfill", daemon=True)
+        self._thread = threading.Thread(target=self._run_worker, name="geo-backfill", daemon=True)
         self._thread.start()
 
-    def stop(self):
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join()
+    def request_stop(self) -> None:
+        with self._lifecycle:
+            self._restart_on_exit = False
+            self._stop.set()
+
+    def stop(self, timeout: float = 2.0) -> bool:
+        self.request_stop()
+        with self._lifecycle:
+            thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+        return thread is None or not thread.is_alive()
+
+    def _run_worker(self) -> None:
+        try:
+            self._run()
+        finally:
+            with self._lifecycle:
+                self._thread = None
+                if self._restart_on_exit:
+                    self._start_locked()
 
     def _run(self):
         activity_id = None
@@ -288,26 +317,30 @@ class GeoBackfill:
         try:
             while not self._stop.is_set():
                 try:
-                    with closing(get_conn()) as conn:
-                        if retry_missing:
-                            # Retry unavailable files once each run, for example
-                            # after a disconnected library volume returns.
-                            conn.execute(
-                                "UPDATE image SET metadata_scanned_at = NULL WHERE metadata_scanned_at = 'missing'"
-                            )
-                            conn.execute(
-                                "UPDATE image SET capture_time_source = NULL WHERE capture_time_source = 'unavailable'"
-                            )
-                            conn.commit()
-                            retry_missing = False
-                        if not counted_pending:
-                            total = conn.execute(f"SELECT COUNT(*) FROM image WHERE {_PENDING_METADATA}").fetchone()[0]
-                            counted_pending = True
-                            if total:
-                                activity_id = uuid4().hex
-                                publish("running")
-                        if not self._scan_batch(conn, committed):
-                            break
+                    with self.work_slot() as admitted:
+                        if not admitted:
+                            self._stop.wait(0.25)
+                            continue
+                        with closing(get_conn()) as conn:
+                            if retry_missing:
+                                # Retry unavailable files once each run, for example
+                                # after a disconnected library volume returns.
+                                conn.execute(
+                                    "UPDATE image SET metadata_scanned_at = NULL WHERE metadata_scanned_at = 'missing'"
+                                )
+                                conn.execute(
+                                    "UPDATE image SET capture_time_source = NULL WHERE capture_time_source = 'unavailable'"
+                                )
+                                conn.commit()
+                                retry_missing = False
+                            if not counted_pending:
+                                total = conn.execute(f"SELECT COUNT(*) FROM image WHERE {_PENDING_METADATA}").fetchone()[0]
+                                counted_pending = True
+                                if total:
+                                    activity_id = uuid4().hex
+                                    publish("running")
+                            if not self._scan_batch(conn, committed):
+                                break
                 except sqlite3.OperationalError as exc:
                     # Leave work pending when a competing writer times out the scan.
                     code = getattr(exc, "sqlite_errorcode", None)

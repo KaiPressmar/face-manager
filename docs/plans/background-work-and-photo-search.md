@@ -2,7 +2,7 @@
 
 ## GitHub-Issues und geprüfter Umfang
 
-Die sechs offenen Issues wurden vor der Umsetzung gelesen. Der Plan wurde unabhängig geprüft. Bei der bestehenden Bildsuche und der neuen Inhaltssuche sind getrennte Indexdateien, Bibliotheks- und Modellprüfungen, erkennbare Teilergebnisse und ein reversibler Schnellmodus Teil derselben Umsetzung.
+Die offenen Issues wurden vor der Umsetzung und vor dem Abschluss der Folgeetappen geprüft. Der Plan wurde unabhängig geprüft. Bei der bestehenden Bildsuche und der neuen Inhaltssuche sind getrennte Indexdateien, Bibliotheks- und Modellprüfungen, erkennbare Teilergebnisse und ein reversibler Schnellmodus Teil derselben Umsetzung.
 
 | Issue | Bezug zu diesem Stand |
 | --- | --- |
@@ -12,6 +12,7 @@ Die sechs offenen Issues wurden vor der Umsetzung gelesen. Der Plan wurde unabh�
 | [#199](https://github.com/KaiPressmar/face-manager/issues/199) | Der Zustand vor der ersten Hardwareprüfung wird verständlich angezeigt und verweist auf die manuelle Prüfung. Das gemeldete Verhalten des Ubuntu-Installationspakets braucht einen Test auf dem Zielgerät. |
 | [#200](https://github.com/KaiPressmar/face-manager/issues/200) | Eigenständige Arbeit an der vollständigen Namensauswahl. |
 | [#201](https://github.com/KaiPressmar/face-manager/issues/201) | Eigenständige Arbeit an prüfbaren, gemeinsam bestätigbaren Vorschlägen je Person. |
+| [#202](https://github.com/KaiPressmar/face-manager/issues/202) | Eigenständige Prüfung von Tastenkombinationen und Gesten für Kartenzoom und Ansichtsgröße. |
 
 ## Erster produktiver Schritt
 
@@ -20,11 +21,29 @@ Die sechs offenen Issues wurden vor der Umsetzung gelesen. Der Plan wurde unabh�
 - MobileNet behält seine bestehenden Daten. Die Inhaltssuche speichert den Fortschritt pro Foto in einer zweiten Indexdatei. Treffer während des Aufbaus sind mit ihrer Abdeckung gekennzeichnet. Bei einer Wiederherstellung werden Abfragen beider Indizes geordnet abgewickelt.
 - Der Schnellmodus gilt für die aktuelle Sitzung. Auf „Beschleunigung beenden“, nach Abschluss, bei einem Restore und beim Beenden der App kehrt das Budget zur Automatik zurück. Ein Geräte-Benchmark mit verschiedenen CPU-, Speicher- und Datenträgerprofilen wird für spätere Anpassungen der Parallelität gebraucht.
 
-## Weitere Etappen der app-weiten Steuerung
+## App-weite Steuerung
 
-1. Reaktionszeiten von sichtbaren Vorschauen, Karte und Schreibaktionen unter konkurrierender Arbeit messen. Die bestehenden Import-, Vorschau- und Gesichtsdienste liefern dabei Messwerte für Wartedauer, Ausführung und Commit.
-2. Imports bei einer Pause an einem dauerhaften Bildzwischenstand freigeben. Die teure Berechnung der Neugruppierung außerhalb der Schreibtransaktion durchführen und den vorbereiteten Stand beim kurzen Commit erneut prüfen.
-3. Die übrigen Worker schrittweise an gemeinsame CPU-, RAM-, GPU- und Gerätebudgets anschließen. Die unabhängigen Kapazitäten für sichtbare Vorschauen und gemeinsame Ordner beim Umstieg prüfen.
-4. Wiederherstellung und Beenden auf den Fehlerpfaden end-to-end prüfen. Dabei den gesicherten alten Bibliotheksstand bei fehlgeschlagenem Rollback, blockierte Dateiquellen und den kontrollierten Wiederanlauf abdecken.
+| Etappe | Umsetzung |
+| --- | --- |
+| Reaktions- und Schreibzeiten messen | `GET /api/photo-work/metrics` meldet Stichprobengröße und p95 je Arbeitsart. Für HTTP erfasst die App die Zeit bis zur Antwort, für Fotoquellen zusätzlich Warteschlange und Ausführung. Import und Neugruppierung messen auch das Warten auf die SQLite-Schreibtransaktion und ihren Commit. Die Werte bleiben im Arbeitsspeicher und enthalten keine Dateipfade oder Personen. |
+| Importe pausieren und kürzere Schreibtransaktionen | Ein pausierter Import gibt am nächsten sicheren Bildzwischenstand seinen Worker frei. Bereits gespeicherte Bilder, Prüfzuordnungen und Warnungen bleiben beim Fortsetzen erhalten. Neugruppierung, Altbestandsreparatur und nachgelagerte Prüfvorschläge berechnen ihren Plan außerhalb der SQLite-Schreibtransaktion. Vor dem Commit prüfen sie die Identität und den Änderungsstand der Bibliothek. |
+| Gemeinsame Ressourcen | Die Fotoindizes, Import-Inferenz und Dateivorbereitung, Neugruppierung, Prüfung von Personen- und Gesichtsvorschlägen, Standortdaten, Ordnerinventur, Pfadprüfung, Vorschaubild-Vorbereitung und lokale Mithilfe bei geteilten Importen nutzen das gemeinsame Budget. Es schätzt Speicherbedarf pro Arbeitsschritt und berücksichtigt verfügbare CPU-Plätze, den GPU-Platz und die Anzahl gleichzeitiger Dateizugriffe. Sichtbare Vorschauen behalten ihre eigene begrenzte Warteschlange. Freigabezugriffe behalten die unterbrechbaren Hilfsprozesse. |
+| Sicherer Wiederanlauf | Vor einem Bibliothekswechsel werden neue Bibliotheksleser gesperrt und laufende Zugriffe bekommen Zeit zum Beenden. Ein dauerhafter Vermerk verweist auf eine separate geprüfte Sicherung. Wenn der Prozess während des Wechsels abbricht, lädt der nächste Start zuerst diesen Stand. Schlägt auch das Zurückspielen fehl, bleiben Vermerk und Sicherung erhalten. Beim Beenden erhalten alle Worker ein Stoppsignal mit gemeinsamer Wartefrist. |
 
-Der erste Schritt ist als lokale opt-in Vorschau abgegrenzt. Für eine allgemeine Modellverteilung braucht das Projekt eine dauerhaft verfügbare, versionsgebundene Quelle für das geprüfte ZIP. Die vorgenannten Etappen sind die Grundlage für die Migration der übrigen Aufgaben und die Lastabnahme auf Windows und Ubuntu.
+Die Automatik lässt jeweils eine spekulative Aufgabe laufen und wartet nach interaktiven Bibliothekszugriffen kurz auf Ruhe. Der Schnellmodus gibt bis zu vier Plätze für die Fotoindizes frei, soweit CPU, Speicher und Dateizugriff es erlauben. Laufende Arbeit endet an ihren jeweiligen Prüfpunkten. Die Wartefrist begrenzt das Warten der Anwendung. Ein blockierter nativer Dateizugriff kann länger laufen.
+
+## Lastprüfung
+
+Die Prüfung verwendete 2.400 öffentliche Beispielbilder, echte MobileNetV2- und SigLIP‑2-INT8-Modelle und ergänzte Standortdaten. Vor dem Indexieren und während der Beschleunigung wurden jeweils 20 Vorschaubilder, 20 Kartenansichten und 20 Albumaktionen in drei parallelen Abläufen angefragt. Die Bibliothek befand sich in einem temporären Verzeichnis.
+
+| HTTP-Antwort bis zum Handler-Ergebnis | p95 vor Indexierung | p95 nach Hinzunahme der Messreihe unter Last |
+| --- | ---: | ---: |
+| Vorschaubilder | 50,0 ms | 70,2 ms |
+| Kartenansichten | 28,0 ms | 28,0 ms |
+| Albumaktionen | 16,9 ms | 24,4 ms |
+
+Beide Indizes erfassten alle 2.400 Fotos in rund 228 Sekunden im Schnellmodus. Während des Indexaufbaus lieferte die Suche nach „Ein Zug“ Teilergebnisse bei 104 erfassten Fotos. Am Ende zeigten die ersten fünf Treffer Züge. Die Angaben stammen aus einem einzelnen Linux-Lauf. Die kombinierte p95-Spalte umfasst pro Arbeitsart beide Messreihen und eignet sich als Vergleichswert für weitere Messungen auf Windows und Ubuntu.
+
+## Modellverteilung
+
+Die Inhaltssuche verwendet weiter das lokal bereitgestellte, geprüfte SigLIP‑2-INT8-ZIP. Eine allgemeine Verteilung braucht eine dauerhaft verfügbare, versionsgebundene Quelle für dieses Paket.

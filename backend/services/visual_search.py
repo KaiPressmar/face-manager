@@ -316,12 +316,17 @@ class VisualSearchService:
                 self._worker.start()
             self._signal.set()
 
-    def stop(self, timeout: float = 10) -> bool:
+    def request_stop(self) -> None:
         with self._lock:
+            if not self._stop.is_set():
+                self._revision += 1
             self._stop.set()
-            self._revision += 1
-            worker = self._worker
             self._signal.set()
+
+    def stop(self, timeout: float = 10) -> bool:
+        self.request_stop()
+        with self._lock:
+            worker = self._worker
         if worker is not None and worker is not threading.current_thread():
             worker.join(timeout=timeout)
         stopped = worker is None or not worker.is_alive()

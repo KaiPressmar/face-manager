@@ -8,7 +8,7 @@ import os
 import sqlite3
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -127,7 +127,8 @@ def _move_location(conn, old: Location, new: ObservedFile) -> bool:
 class ImportSources:
     """Run one inventory at a time, with short, library-guarded database writes."""
 
-    def __init__(self, *, library_lock, generation, is_idle, enqueue, relocate, suffixes, publish, changed):
+    def __init__(self, *, library_lock, generation, is_idle, enqueue, relocate, suffixes, publish, changed,
+                 work_slot=lambda: nullcontext(True)):
         self._library_lock = library_lock
         self._generation = generation
         self._is_idle = is_idle
@@ -136,6 +137,7 @@ class ImportSources:
         self._suffixes = frozenset(suffixes)
         self._publish = publish
         self._changed = changed
+        self._work_slot = work_slot
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._lifecycle = threading.Lock()
@@ -263,14 +265,19 @@ class ImportSources:
         self._worker = threading.Thread(target=self._run, name="import-source-scan", daemon=True)
         self._worker.start()
 
-    def stop(self) -> None:
+    def request_stop(self) -> None:
         with self._lifecycle:
             self._restart_pending = False
             self._stop.set()
             self._wake.set()
+
+    def stop(self, timeout: float = 0.5) -> bool:
+        self.request_stop()
+        with self._lifecycle:
             worker = self._worker
-        if worker:
-            worker.join(timeout=0.5)
+        if worker is not None:
+            worker.join(timeout)
+        return worker is None or not worker.is_alive()
 
     def reset_restored_work(self) -> None:
         # A backup can contain an in-flight move or import from another device.
@@ -366,9 +373,13 @@ class ImportSources:
         expected = None
         if not (preview or relink) and source["device"] is not None:
             expected = int(source["device"]), int(source["inode"])
+        def work_slot():
+            self._generation(generation)
+            return self._work_slot()
         try:
             inventory = inspect_source(
-                root, locations, cached, self._suffixes, self._stop, progress, expected_root=expected,
+                root, locations, cached, self._suffixes, self._stop, progress,
+                expected_root=expected, work_slot=work_slot,
             )
             reconciliation = find_moves(
                 source["folder_path"], root, known, locations, inventory,

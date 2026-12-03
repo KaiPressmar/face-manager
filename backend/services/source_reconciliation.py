@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+from contextlib import nullcontext
 import stat
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -137,6 +138,7 @@ def inspect_source(
     progress,
     *,
     expected_root: tuple[int, int] | None = None,
+    work_slot=lambda: nullcontext(True),
 ) -> Inventory:
     anchor = root_identity(root)
     if expected_root is not None and anchor != expected_root and not _has_verified_original(locations, stop):
@@ -176,9 +178,16 @@ def inspect_source(
                 if known and known.identity == identity:
                     continue
                 previous = cached.get(key)
-                digest = previous.digest if previous and previous.identity == identity else _read_digest(
-                    filesystem_path(path), identity, stop,
-                )
+                if previous and previous.identity == identity:
+                    digest = previous.digest
+                else:
+                    while True:
+                        _raise_if_stopped(stop)
+                        with work_slot() as admitted:
+                            if admitted:
+                                digest = _read_digest(filesystem_path(path), identity, stop)
+                                break
+                        stop.wait(0.25)
                 if known and digest != known.digest:
                     inventory.conflicts += 1
                 inventory.files[key] = ObservedFile(path, identity, digest)

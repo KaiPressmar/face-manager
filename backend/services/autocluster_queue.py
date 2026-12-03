@@ -42,11 +42,7 @@ def _utc_now() -> str:
 
 
 def _call_repair(repair_callable, progress_callback, cancel_event):
-    """Invoke a repair callable, passing the cancel token only if it takes one.
-
-    The inbox repair pass has no cancellation support (it is short and must
-    finish), while the full rebuild accepts ``cancel_token``.
-    """
+    """Pass the control token only to callables that accept it."""
     try:
         accepts_token = "cancel_token" in inspect.signature(repair_callable).parameters
     except (TypeError, ValueError):  # builtins / C callables
@@ -141,15 +137,19 @@ class AutoClusterQueue:
                 raise RuntimeError("Previous clustering worker is still running")
             self._stopping = False
 
-    def stop(self, timeout: float = 20.0) -> None:
-        """Cancel pending and active work and wait for the active pass to leave SQLite."""
+    def request_stop(self) -> None:
         with self._lock:
             self._stopping = True
             self._pending_request = None
-            thread = self._thread
             if self._task is not None and self._task.status in ACTIVE_STATUSES:
                 self._request_cancel_locked()
         self._notify_change()
+
+    def stop(self, timeout: float = 20.0) -> None:
+        """Cancel pending and active work and wait for the active pass to leave SQLite."""
+        self.request_stop()
+        with self._lock:
+            thread = self._thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout)
             if thread.is_alive():

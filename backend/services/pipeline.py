@@ -10,7 +10,7 @@ import threading
 import time
 from collections import Counter, deque
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager, closing, contextmanager
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
@@ -35,6 +35,7 @@ from .photo_identity import (
 )
 from .preview_cache import get_image_geometry
 from .shared_sync_transport import TransportError
+from .task_control import ImportPaused
 from .geo import CaptureMetadata, extract_image_metadata, record_image_metadata
 from .filesystem_paths import (
     filesystem_path as _filesystem_path,
@@ -224,13 +225,14 @@ class ImagePreparer:
         worker_count: Maximum number of images prepared concurrently.
     """
 
-    def __init__(self, worker_count: int):
+    def __init__(self, worker_count: int, *, hash_input=None):
         """Initialize the bounded image preparation pool configuration.
 
         Args:
             worker_count: Maximum number of concurrent preparation tasks.
         """
         self.worker_count = max(1, worker_count)
+        self._hash_input = hash_input or self.hash_image
 
     @staticmethod
     def hash_image(path: Path) -> HashedImage:
@@ -331,7 +333,7 @@ class ImagePreparer:
                     path = next(iterator)
                 except StopIteration:
                     break
-                pending.append((path, executor.submit(self.hash_image, path)))
+                pending.append((path, executor.submit(self._hash_input, path)))
 
             while pending:
                 path, future = pending.popleft()
@@ -344,7 +346,7 @@ class ImagePreparer:
                         pending.append(
                             (
                                 next_path,
-                                executor.submit(self.hash_image, next_path),
+                                executor.submit(self._hash_input, next_path),
                             )
                         )
                 yield path, future
@@ -377,7 +379,7 @@ class ImagePreparer:
                     path = next(iterator)
                 except StopIteration:
                     break
-                future = executor.submit(self.hash_image, path)
+                future = executor.submit(self._hash_input, path)
                 pending[future] = path
 
             while pending:
@@ -395,7 +397,7 @@ class ImagePreparer:
                         next_path = next(iterator)
                     except StopIteration:
                         continue
-                    next_future = executor.submit(self.hash_image, next_path)
+                    next_future = executor.submit(self._hash_input, next_path)
                     pending[next_future] = next_path
 
 
@@ -462,6 +464,21 @@ class ImportResources:
                 self._clusterer_loaded = False
 
 
+class _BudgetedFaceModel:
+    """Reserve shared execution capacity only while running the model."""
+
+    def __init__(self, model: FaceModel, slot: Callable[[], AbstractContextManager[None]]) -> None:
+        self._model = model
+        self._slot = slot
+
+    def detect_and_embed(self, pixels):
+        with self._slot():
+            return self._model.detect_and_embed(pixels)
+
+    def shared_pipeline_signature(self):
+        return self._model.shared_pipeline_signature()
+
+
 class ImportProcessor:
     """Process one folder import at a time.
 
@@ -471,7 +488,10 @@ class ImportProcessor:
 
     IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 
-    def __init__(self, resources: Optional[ImportResources] = None, *, shared_analysis=None):
+    def __init__(self, resources: Optional[ImportResources] = None, *, shared_analysis=None,
+                 work_slot: Callable[[], AbstractContextManager[bool]] | None = None,
+                 input_slot: Callable[[], AbstractContextManager[bool]] | None = None,
+                 observe: Callable[[str, float], None] = lambda _phase, _seconds: None):
         """Initialize an import processor.
 
         Args:
@@ -479,6 +499,26 @@ class ImportProcessor:
         """
         self.resources = resources or ImportResources()
         self.shared_analysis = shared_analysis
+        self._work_slot = work_slot
+        self._input_slot = input_slot
+        self._observe = observe
+
+    @contextmanager
+    def _wait_for_slot(self, slot, cancel_event: threading.Event) -> Iterator[None]:
+        if slot is None:
+            yield
+            return
+        while True:
+            self._raise_if_cancelled(cancel_event)
+            with slot() as granted:
+                if granted:
+                    self._raise_if_cancelled(cancel_event)
+                    yield
+                    return
+            time.sleep(.05)
+
+    def _compute_slot(self, cancel_event: threading.Event):
+        return self._wait_for_slot(self._work_slot, cancel_event)
 
     def process(
         self,
@@ -566,8 +606,14 @@ class ImportProcessor:
         try:
             cursor = conn.cursor()
             worker_count = get_import_worker_count(get_compute_mode())
-            preparer = ImagePreparer(worker_count)
+
+            def hash_input(path: Path) -> HashedImage:
+                with self._wait_for_slot(self._input_slot, cancel_event):
+                    return ImagePreparer.hash_image(path)
+
+            preparer = ImagePreparer(worker_count, hash_input=hash_input)
             resources_loaded = False
+            model = None
             content_groups: dict[str, set[str]] = {}
             paths_to_hash, unchanged_paths = self._partition_unchanged_paths(
                 cursor,
@@ -622,7 +668,10 @@ class ImportProcessor:
                         shared = expiry is not None or (
                             self.shared_analysis is not None and self.shared_analysis.available_for(hashed.normalized_path)
                         )
-                        image_np = None if shared else preparer.decode(hashed.path, hashed)
+                        image_np = None
+                        if not shared:
+                            with self._wait_for_slot(self._input_slot, cancel_event):
+                                image_np = preparer.decode(hashed.path, hashed)
                         if not processing_started:
                             self._acquire_processing_slot(cancel_event)
                             processing_slot_acquired = True
@@ -636,12 +685,15 @@ class ImportProcessor:
                             )
                             processing_started = True
 
-                        if not resources_loaded:
+                        if model is None:
                             progress_callback({"stage": "loading_model", "current_file": None})
-                            try:
-                                model = self.resources.get_model()
-                            except Exception as exc:
-                                raise ImportFailed(f"Die Gesichtserkennung konnte nicht vorbereitet werden. {exc}") from exc
+                            with self._compute_slot(cancel_event):
+                                try:
+                                    model = self.resources.get_model()
+                                except Exception as exc:
+                                    raise ImportFailed(f"Die Gesichtserkennung konnte nicht vorbereitet werden. {exc}") from exc
+                            if self._work_slot is not None:
+                                model = _BudgetedFaceModel(model, lambda: self._compute_slot(cancel_event))
 
                         def report_index_ready():
                             nonlocal resources_loaded
@@ -719,7 +771,10 @@ class ImportProcessor:
                         added_images += 1
                     else:
                         known_images += 1
-                except (ImportCancelled, ImportFailed):
+                except (ImportPaused, ImportCancelled):
+                    postponed = True
+                    raise
+                except ImportFailed:
                     raise
                 except ImageDecodeError as exc:
                     conn.rollback()
@@ -810,7 +865,8 @@ class ImportProcessor:
                 continue
             try:
                 if model is None:
-                    model = self.resources.get_model()
+                    with self._compute_slot(cancel_event):
+                        model = self.resources.get_model()
                 if self.shared_analysis.announce(model, hashed.normalized_path, hashed.content_hash) is False:
                     # Do not repeat a timed-out publication for every ready
                     # photo before any ordinary import progress can be made.
@@ -1071,6 +1127,16 @@ class ImportProcessor:
         )
         return True
 
+    def _begin_image_write(self, cursor) -> None:
+        started = time.monotonic()
+        cursor.execute("BEGIN IMMEDIATE")
+        self._observe("writer_wait", time.monotonic() - started)
+
+    def _commit_image_write(self, connection) -> None:
+        started = time.monotonic()
+        connection.commit()
+        self._observe("commit", time.monotonic() - started)
+
     def _commit_faces(
         self,
         cursor,
@@ -1089,17 +1155,17 @@ class ImportProcessor:
         try:
             if pending_source is not None:
                 pending_source.verify_current()
-                cursor.execute("BEGIN IMMEDIATE")
+                self._begin_image_write(cursor)
                 matching = self._find_content(cursor, pending_source.content_hash)
                 image_id = matching["id"] if matching else self._create_image(cursor, pending_source)
                 self._attach_location(cursor, image_id, pending_source)
                 if matching and matching["processed_at"]:
                     pending_source.verify_current()
-                    connection.commit()
+                    self._commit_image_write(connection)
                     return None
             assert image_id is not None
             if not connection.in_transaction:
-                cursor.execute("BEGIN IMMEDIATE")
+                self._begin_image_write(cursor)
 
             existing_face_ids = [
                 int(row["id"])
@@ -1191,7 +1257,7 @@ class ImportProcessor:
                 )
             if pending_source is not None:
                 pending_source.verify_current()
-            connection.commit()
+            self._commit_image_write(connection)
         except Exception:
             try:
                 connection.rollback()
