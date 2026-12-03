@@ -24,6 +24,12 @@ const scanPending = (source: ImportSource) => source.status === "running" || sou
 
 type EditorAction = { type: "add" } | { type: "relink" | "remove"; id: string };
 type Editor = EditorAction & { libraryId: string };
+type AutomationFeedback = {
+  libraryId: string;
+  sourceId: string;
+  message: string;
+  tone: "pending" | "success" | "error";
+};
 
 const timestamp = (value: string | null) => {
   const date = value ? Date.parse(value) : NaN;
@@ -65,6 +71,7 @@ export default function ImportSourcesDialog({ onClose }: { onClose: () => void }
   const [readError, setReadError] = useState("");
   const [actionError, setActionError] = useState("");
   const [notice, setNotice] = useState("");
+  const [automationFeedback, setAutomationFeedback] = useState<AutomationFeedback>();
   const [draft, setDraft] = useState<Editor>();
   const [path, setPath] = useState("");
   const [manualPath, setManualPath] = useState(import.meta.env.DEV);
@@ -125,16 +132,17 @@ export default function ImportSourcesDialog({ onClose }: { onClose: () => void }
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [refresh, working]);
 
-  const run = async (operation: () => Promise<void>) => {
+  const run = async (operation: () => Promise<void>, reportError: (message: string) => void = setActionError) => {
     if (performing.current) return;
     performing.current = true;
     setWorking(true);
     setNotice("");
     setActionError("");
+    setAutomationFeedback(undefined);
     try {
       await operation();
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Die Aktion ist fehlgeschlagen.");
+      reportError(error instanceof Error ? error.message : "Die Aktion ist fehlgeschlagen.");
     } finally {
       performing.current = false;
       setWorking(false);
@@ -142,10 +150,15 @@ export default function ImportSourcesDialog({ onClose }: { onClose: () => void }
   };
 
   const saveSource = (operation: (libraryId: string) => Promise<ImportSource | void>, message: string,
-    options: { dismiss?: boolean; removeId?: string; focusSource?: string } = {}) => {
+    options: { dismiss?: boolean; removeId?: string; focusSource?: string; automationSource?: string } = {}) => {
     if (!snapshot) return;
     const { library_id: libraryId } = snapshot;
+    const sourceId = options.automationSource;
+    const reportAutomation = sourceId ? (text: string, tone: AutomationFeedback["tone"]) => {
+      setAutomationFeedback({ libraryId, sourceId, message: text, tone });
+    } : undefined;
     void run(async () => {
+      reportAutomation?.("Änderung wird gespeichert …", "pending");
       const updated = await operation(libraryId);
       focusAfterSave.current = options.focusSource;
       setSnapshot((current) => {
@@ -158,8 +171,9 @@ export default function ImportSourcesDialog({ onClose }: { onClose: () => void }
         return { ...current, sources };
       });
       if (options.dismiss) dismissEditor();
-      setNotice(message);
-    });
+      if (reportAutomation) reportAutomation(message, "success");
+      else setNotice(message);
+    }, reportAutomation && ((error) => reportAutomation(error, "error")));
   };
 
   const startEditor = (opener: HTMLButtonElement, action: EditorAction) => {
@@ -228,13 +242,18 @@ export default function ImportSourcesDialog({ onClose }: { onClose: () => void }
             const pending = scanPending(source);
             const preview = source.status === "preview_ready" ? source.pending_path : null;
             const scanBlocked = pending || Boolean(source.pending_path);
+            const canImport = source.status === "completed" && !source.pending_path && source.new_files > 0;
             const previewHintId = `import-source-preview-${source.id}`;
             const edit = editor && editor.type !== "add" && editor.id === source.id ? editor.type : undefined;
+            const automation = automationFeedback?.sourceId === source.id && automationFeedback.libraryId === snapshot.library_id
+              ? automationFeedback : undefined;
             return <li key={source.id} aria-label={folder}>
               <div className="managed-sources__identity">
                 <h3>{name}</h3>
                 <p className="managed-sources__path" title={folder}>{folder}</p>
-                <p role="status">{statusLabels[source.status]}{!source.auto_scan && " · Automatische Prüfung pausiert"}</p>
+                <p className="managed-sources__status" data-status={source.status} role="status">
+                  {statusLabels[source.status]}{!source.auto_scan && " · Automatische Prüfung pausiert"}
+                </p>
               </div>
               <dl className="managed-sources__dates">
                 <div><dt>Letzte Prüfung</dt><dd>{timestamp(source.last_scan_at)}</dd></div>
@@ -261,46 +280,56 @@ export default function ImportSourcesDialog({ onClose }: { onClose: () => void }
                       resolveImportSourceConflict(source.id, libraryId, conflict.original_path, candidate),
                       "Verknüpfung zur Prüfung eingereiht.", { focusSource: source.id })} />)}
                 </details>}
-              {source.auto_import_blocked && <p>Nach dem Abbruch wartet der Import auf deinen nächsten Start.</p>}
-              <div className="managed-sources__settings" role="group" aria-label={`Automatik für ${folder}`}>
-                <label><input type="checkbox" checked={source.auto_scan} aria-disabled={working}
-                  onChange={(event) => {
-                    if (!working) saveSource((libraryId) => configureImportSource(source.id, libraryId, { auto_scan: event.target.checked }),
-                      "Automatische Prüfung geändert.");
-                  }} />Automatisch prüfen</label>
-                <label><input type="checkbox" checked={source.auto_import} aria-disabled={working}
-                  onChange={(event) => {
-                    if (!working) saveSource((libraryId) => configureImportSource(source.id, libraryId, { auto_import: event.target.checked }),
-                      "Automatischen Import geändert.");
-                  }} />Neue Fotos automatisch importieren</label>
+              <div className="managed-sources__automation">
+                <div className="managed-sources__settings" role="group" aria-label={`Automatik für ${folder}`}>
+                  <label><input type="checkbox" checked={source.auto_scan} aria-disabled={working}
+                    onChange={(event) => {
+                      if (!working) saveSource((libraryId) => configureImportSource(source.id, libraryId, { auto_scan: event.target.checked }),
+                        "Einstellung zur automatischen Prüfung gespeichert.", { automationSource: source.id });
+                    }} />Automatisch prüfen</label>
+                  <label><input type="checkbox" checked={source.auto_import} aria-disabled={working}
+                    onChange={(event) => {
+                      if (!working) saveSource((libraryId) => configureImportSource(source.id, libraryId, { auto_import: event.target.checked }),
+                        "Einstellung zum automatischen Import gespeichert.", { automationSource: source.id });
+                    }} />Neue Fotos automatisch importieren</label>
+                </div>
+                {automation && <p className="managed-sources__automation-feedback" data-tone={automation.tone}
+                  role={automation.tone === "error" ? "alert" : "status"}>{automation.message}</p>}
+                {source.auto_import_blocked && <div className="managed-sources__auto-resume">
+                  <p>Nach dem Abbruch wartet der Import auf deinen nächsten Start.</p>
+                  <button type="button" className="secondary-button" aria-disabled={working}
+                    aria-label={`Automatischen Import wieder aktivieren: ${folder}`} onClick={() =>
+                      saveSource((libraryId) => configureImportSource(source.id, libraryId, { auto_import: true }),
+                        "Automatischer Import wieder aktiviert.", { focusSource: source.id })}>Automatischen Import wieder aktivieren</button>
+                </div>}
               </div>
-              <div className="managed-sources__actions">
-                {source.auto_import_blocked && <button type="button" className="secondary-button" aria-disabled={working}
-                  aria-label={`Automatischen Import wieder aktivieren: ${folder}`} onClick={() =>
-                    saveSource((libraryId) => configureImportSource(source.id, libraryId, { auto_import: true }),
-                      "Automatischer Import wieder aktiviert.", { focusSource: source.id })}>Automatischen Import wieder aktivieren</button>}
-                <button type="button" className="secondary-button" aria-disabled={working || scanBlocked}
-                  ref={(button) => {
-                    if (button) scanButtons.current.set(source.id, button);
-                    else scanButtons.current.delete(source.id);
-                  }}
-                  aria-label={`Jetzt prüfen: ${folder}`}
-                  aria-describedby={source.pending_path && !pending ? previewHintId : undefined}
-                  onClick={() => {
-                    if (!scanBlocked) saveSource((libraryId) => scanImportSource(source.id, libraryId, false), "Ordnerprüfung eingereiht.");
-                  }}>Jetzt prüfen</button>
-                {source.status === "completed" && !source.pending_path && source.new_files > 0 && <button type="button" className="primary-button"
-                  aria-disabled={working} aria-label={`Neue Fotos importieren: ${folder}`} onClick={() =>
-                    saveSource((libraryId) => scanImportSource(source.id, libraryId, true), "Neue Fotos zum Import eingereiht.",
-                      { focusSource: source.id })}>Neue Fotos importieren</button>}
-                <button type="button" className="secondary-button" aria-disabled={working || pending}
-                  aria-label={`Speicherort ändern: ${folder}`} onClick={(event) => {
-                    if (!pending) startEditor(event.currentTarget, { type: "relink", id: source.id });
-                  }}>Speicherort ändern</button>
-                <button type="button" className="secondary-button" aria-disabled={working || pending}
-                  aria-label={`Aus der Verwaltung entfernen: ${folder}`} onClick={(event) => {
-                    if (!pending) startEditor(event.currentTarget, { type: "remove", id: source.id });
-                  }}>Aus Verwaltung entfernen</button>
+              <div className="managed-sources__operations">
+                <div className="managed-sources__actions managed-sources__source-actions" role="group" aria-label="Prüfen und importieren">
+                  <button type="button" className={canImport ? "secondary-button" : "primary-button"} aria-disabled={working || scanBlocked}
+                    ref={(button) => {
+                      if (button) scanButtons.current.set(source.id, button);
+                      else scanButtons.current.delete(source.id);
+                    }}
+                    aria-label={`Jetzt prüfen: ${folder}`}
+                    aria-describedby={source.pending_path && !pending ? previewHintId : undefined}
+                    onClick={() => {
+                      if (!scanBlocked) saveSource((libraryId) => scanImportSource(source.id, libraryId, false), "Ordnerprüfung eingereiht.");
+                    }}>Jetzt prüfen</button>
+                  {canImport && <button type="button" className="primary-button"
+                    aria-disabled={working} aria-label={`Neue Fotos importieren: ${folder}`} onClick={() =>
+                      saveSource((libraryId) => scanImportSource(source.id, libraryId, true), "Neue Fotos zum Import eingereiht.",
+                        { focusSource: source.id })}>Neue Fotos importieren</button>}
+                </div>
+                <div className="managed-sources__actions managed-sources__source-actions managed-sources__maintenance" role="group" aria-label="Speicherort und Verwaltung">
+                  <button type="button" className="secondary-button" aria-disabled={working || pending}
+                    aria-label={`Speicherort ändern: ${folder}`} onClick={(event) => {
+                      if (!pending) startEditor(event.currentTarget, { type: "relink", id: source.id });
+                    }}>Speicherort ändern</button>
+                  <button type="button" className="secondary-button managed-sources__remove" aria-disabled={working || pending}
+                    aria-label={`Aus der Verwaltung entfernen: ${folder}`} onClick={(event) => {
+                      if (!pending) startEditor(event.currentTarget, { type: "remove", id: source.id });
+                    }}>Aus Verwaltung entfernen</button>
+                </div>
               </div>
               {source.pending_path && <div className="managed-sources__editor">
                 <h4>Neuer Speicherort</h4>
@@ -328,7 +357,7 @@ export default function ImportSourcesDialog({ onClose }: { onClose: () => void }
                 <div className="managed-sources__actions">
                   <button ref={editorAction} type="button" className="secondary-button" aria-disabled={working}
                     onClick={() => { if (!working) dismissEditor(); }}>Abbrechen</button>
-                  <button type="button" className="secondary-button" aria-disabled={working} onClick={() =>
+                  <button type="button" className="primary-button managed-sources__confirm-remove" aria-disabled={working} onClick={() =>
                     saveSource((libraryId) => removeImportSource(source.id, libraryId), "Ordner aus der Verwaltung entfernt.",
                       { dismiss: true, removeId: source.id })}>Ordner entfernen</button>
                 </div>

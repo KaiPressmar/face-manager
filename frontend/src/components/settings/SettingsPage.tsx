@@ -253,7 +253,7 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({
       <p className="settings-card__copy">Prüfe, ob deine Originalfotos erreichbar sind. Verbinde dafür auch externe Laufwerke und gemeinsame Ordner.</p>
       <div className="settings-maintenance-status" aria-live="polite">{summary}</div>
       <div className="settings-actions">
-        <button className="neon-card" type="button" onClick={() => void start("check")} disabled={running}>
+        <button className="secondary-button" type="button" onClick={() => void start("check")} disabled={running}>
           {running ? "Pfadprüfung läuft…" : "Speicherorte prüfen"}
         </button>
         {Boolean(pathCleanup?.last_check?.unavailable_paths || pathCleanup?.unavailable_paths) && (
@@ -861,7 +861,7 @@ const SettingsPage: React.FC<{
     }
   };
 
-  const restoreButton = <button className="neon-card" type="button" onClick={handleImportClick}
+  const restoreButton = <button className="secondary-button" type="button" onClick={handleImportClick}
     disabled={backupActionDisabled}>
     {isImporting ? "Wird wiederhergestellt…" : "Sicherung wiederherstellen"}
   </button>;
@@ -892,7 +892,7 @@ const SettingsPage: React.FC<{
           </p>}
           <div className="settings-actions">
             {settingsLoadError.recoveryRequired && restoreButton}
-            <button className="neon-card" type="button" onClick={() => setSettingsLoadAttempt((value) => value + 1)}>
+            <button className="primary-button" type="button" onClick={() => setSettingsLoadAttempt((value) => value + 1)}>
               Erneut versuchen
             </button>
           </div>
@@ -971,7 +971,7 @@ const SettingsPage: React.FC<{
 
                 <div className="settings-clustering-actions">
                   <button
-                    className="neon-card settings-auto-tune-button"
+                    className="primary-button settings-auto-tune-button"
                     type="button"
                     onClick={handleAutoTuneThreshold}
                     disabled={isAutoTuning || isSavingClustering}
@@ -1028,7 +1028,7 @@ const SettingsPage: React.FC<{
                   </p>
                 </div>
                 <button
-                  className="neon-card"
+                  className="secondary-button"
                   type="button"
                   onClick={handleRecluster}
                   disabled={isReclustering || isAutoTuning || isSavingClustering}
@@ -1202,14 +1202,14 @@ const SettingsPage: React.FC<{
 
               <div className="settings-actions">
                 <button
-                  className="neon-card"
+                  className="primary-button"
                   onClick={handleSaveSuffixFormat}
                   disabled={!canSaveFilenameFormat}
                 >
                   {isSaving ? "Speichern…" : "Dateinamen-Regeln speichern"}
                 </button>
                 <button
-                  className="neon-card"
+                  className="secondary-button"
                   disabled={isSaving}
                   onClick={() => {
                     if (!settings) return;
@@ -1308,7 +1308,7 @@ const SettingsPage: React.FC<{
                     </span>
                   </label>
                   <div className="settings-actions">
-                    <button className="neon-card" type="button" onClick={handleManualUpdateCheck} disabled={isCheckingUpdates}>
+                    <button className="secondary-button" type="button" onClick={handleManualUpdateCheck} disabled={isCheckingUpdates}>
                       {isCheckingUpdates ? "Prüfe…" : "Jetzt nach Updates suchen"}
                     </button>
                   </div>
@@ -1322,7 +1322,7 @@ const SettingsPage: React.FC<{
               <header className="settings-group__header">
                 <h2 tabIndex={-1}>Daten und Wartung</h2>
               </header>
-              <section className="settings-card" aria-labelledby="library-maintenance-overview">
+              <section className="settings-card settings-maintenance-overview" aria-labelledby="library-maintenance-overview">
                 <h3 id="library-maintenance-overview" className="settings-card__title">Bibliotheksstatus</h3>
                 <dl>
                   <dt><strong>Letzter Sicherungsexport</strong></dt>
@@ -1364,7 +1364,7 @@ const SettingsPage: React.FC<{
 
               <div className="settings-actions">
                 <button
-                  className="neon-card"
+                  className="primary-button"
                   data-help-anchor="backup"
                   type="button"
                   onClick={() => void handleExport()}
@@ -1373,7 +1373,7 @@ const SettingsPage: React.FC<{
                   {isExporting ? "Sicherung wird erstellt…" : "Sicherung erstellen"}
                 </button>
                 {restoreButton}
-                {restoreBackupAvailable && <button className="neon-card" type="button"
+                {restoreBackupAvailable && <button className="secondary-button" type="button"
                   onClick={() => void handleExport(true)} disabled={backupActionDisabled}>
                   Vorherige Bibliothek herunterladen
                 </button>}
@@ -1443,14 +1443,14 @@ const SettingsPage: React.FC<{
 
               <div className="settings-actions">
                 <button
-                  className="neon-card"
+                  className="primary-button"
                   onClick={handleSaveLogLevel}
                   disabled={isSaving || !logLevelChanged}
                 >
                   {isSaving ? "Speichern…" : "Detailgrad speichern"}
                 </button>
                 <button
-                  className="neon-card"
+                  className="secondary-button"
                   disabled={isSaving || fileLogLevelInput === settings?.file_log_level_default}
                   onClick={() => {
                     if (!settings) return;

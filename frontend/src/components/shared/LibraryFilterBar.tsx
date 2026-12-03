@@ -169,8 +169,12 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
         <div className="filter-bar__actions">
           {actions}
           <button ref={filtersToggle} type="button" className="filter-bar__control filter-bar__toggle"
-            aria-expanded={filtersOpen} aria-controls={filtersId} onClick={() => setFiltersOpen((open) => !open)}>
-            Filter und Sortierung{activeFilterCount > 0 && <b>{activeFilterCount}</b>}
+            aria-label="Filter und Sortierung" aria-expanded={filtersOpen} aria-controls={filtersId}
+            aria-description={activeFilterCount > 0 ? countWithLabel(activeFilterCount, "aktiver Filter", "aktive Filter") : undefined}
+            onClick={() => setFiltersOpen((open) => !open)}>
+            <span className="filter-bar__toggle-label">Filter und Sortierung</span>
+            <span className="filter-bar__toggle-label--compact">Filter</span>
+            {activeFilterCount > 0 && <b aria-hidden="true">{activeFilterCount}</b>}
           </button>
         </div>
       </div>
@@ -179,17 +183,6 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
         <div className="filter-bar__tools">
           <div className="filter-bar__tool-group">
             <div className="filter-bar__tool-group-controls">
-              {orderedPersons.length > SEARCH_THRESHOLD && (
-                <input
-                  className="filter-bar__search"
-                  aria-label="Person suchen"
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Person suchen"
-                  type="search"
-                  value={search}
-                />
-              )}
-
               <button
                 type="button"
                 className={`filter-bar__control${
@@ -238,6 +231,16 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
         <div className="filter-bar__person-options">
           <div className="filter-bar__chips" role="group" aria-label="Nach Personen filtern">
             <span className="filter-bar__row-label">Personen</span>
+            {orderedPersons.length > SEARCH_THRESHOLD && (
+              <input
+                className="filter-bar__search filter-bar__person-search"
+                aria-label="Person suchen"
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Person suchen"
+                type="search"
+                value={search}
+              />
+            )}
             <button
               className={
                 selectedPersons.length === 0

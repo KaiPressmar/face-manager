@@ -1361,6 +1361,12 @@ async function liveWorkflowFlow(browser, errors) {
     await page.goto(`${webBase}/#/dateinamen`);
     const pagination = page.locator('.rename-pagination--top');
     await pagination.getByText('Seite 1 von 2').waitFor();
+    const fileSelection = page.getByRole('region', { name: 'Dateiauswahl' });
+    const selectionStatus = fileSelection.getByRole('status');
+    await fileSelection.getByRole('button', { name: 'Alle Filtertreffer auswählen (27)', exact: true }).click();
+    await page.getByText('foto-1.jpg', { exact: true }).click();
+    assert.equal(await page.getByRole('checkbox', { name: 'foto-1.jpg auswählen', exact: true }).isChecked(), false);
+    assert.equal(await selectionStatus.textContent(), '26 von 27 Filtertreffern ausgewählt');
     try {
       const openingNextPage = page.waitForRequest((request) => {
         const url = new URL(request.url());
@@ -1377,7 +1383,15 @@ async function liveWorkflowFlow(browser, errors) {
     } finally {
       nextPageGate.release();
     }
-    await page.getByRole('button', { name: 'Diese Seite auswählen (2)' }).click();
+    const selectPage = fileSelection.getByRole('button', { name: 'Diese Seite auswählen (2)', exact: true });
+    const secondPageFile = page.getByRole('checkbox', { name: 'foto-26.jpg auswählen', exact: true });
+    await secondPageFile.uncheck();
+    assert.equal(await selectionStatus.textContent(), '25 von 27 Filtertreffern ausgewählt');
+    await selectPage.click();
+    assert.equal(await secondPageFile.isChecked(), true);
+    assert.equal(await selectionStatus.textContent(), '26 von 27 Filtertreffern ausgewählt');
+    await fileSelection.getByRole('button', { name: 'Auswahl aufheben', exact: true }).click();
+    await selectPage.click();
     await page.getByRole('combobox', { name: 'Sortierung', exact: true }).selectOption({ label: 'Älteste zuerst' });
     const pageSize = pagination.getByRole('combobox', { name: 'Pro Seite', exact: true });
     await pageSize.selectOption('50');
@@ -1420,19 +1434,23 @@ async function settingsFlow(browser, errors) {
     const themes = page.getByRole('radiogroup', { name: 'Darstellung' });
     await themes.waitFor();
     const theme = (label) => themes.getByRole('radio', { name: label, exact: true });
+    const canvasColor = () => page.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor);
     await theme('Hell').click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+    const lightCanvas = await canvasColor();
     await theme('Hell').press('ArrowRight');
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
     assert.ok(await theme('Dunkel').isChecked());
+    const darkCanvas = await canvasColor();
+    assert.notEqual(lightCanvas, darkCanvas);
     await theme('System').click();
     assert.ok(await theme('System').isChecked());
     await page.emulateMedia({ colorScheme: 'light' });
     await page.waitForFunction(() => document.documentElement.dataset.colorScheme === 'light');
-    assert.equal(await page.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor), 'rgb(243, 244, 242)');
+    assert.equal(await canvasColor(), lightCanvas);
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.waitForFunction(() => document.documentElement.dataset.colorScheme === 'dark');
-    assert.equal(await page.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor), 'rgb(18, 23, 25)');
+    assert.equal(await canvasColor(), darkCanvas);
     await theme('Hell').click();
     await page.waitForFunction(() => document.documentElement.dataset.colorScheme === 'light');
     await page.emulateMedia({ colorScheme: 'light' });

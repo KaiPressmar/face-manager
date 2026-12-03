@@ -5,7 +5,7 @@
   display: grid;
   place-items: center;
   padding: 12px;
-  background: rgb(7 15 24 / .76);
+  background: var(--theme-scrim);
 }
 
 .manual-face-dialog {
@@ -15,10 +15,11 @@
   max-height: calc(100dvh - 24px);
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--border-strong);
-  border-radius: 16px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-lg);
   background: var(--surface-1);
   color: var(--text);
+  box-shadow: var(--shadow-dialog);
 }
 
 .manual-face-header,
@@ -63,7 +64,7 @@
   display: grid;
   place-items: center;
   min-width: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface-2);
 }
 
@@ -156,8 +157,8 @@
 .manual-face-actions > button {
   min-height: 44px;
   padding: 6px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   background: var(--surface-2);
   color: var(--text);
   font: inherit;
@@ -230,4 +231,8 @@
   border-color: var(--accent-border);
   background: var(--accent-soft);
   color: var(--accent-text);
+}
+
+@media (pointer: coarse) {
+  .manual-face-rectangle > span { width: 32px; height: 32px; }
 }

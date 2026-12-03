@@ -62,7 +62,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Ordner importieren",
-        text: "Öffne „Bilder hinzufügen“ und nutze „Ordner auswählen“. Prüfe die Liste und starte den Import. In den Aktivitäten kannst du den Fortschritt verfolgen.",
+        text: "Öffne „Bilder hinzufügen“ (im schmalen Fenster „Import“) und nutze „Ordner auswählen“. Prüfe die Liste und starte den Import. In den Aktivitäten kannst du den Fortschritt verfolgen.",
         note: "Wenn du einen Pfad eingibst, übernimm ihn mit „Zur Liste hinzufügen“.",
         action: openImport,
         anchors: ["import"],
@@ -80,7 +80,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Fotos suchen",
-        text: "Gib einen Teil des Dateinamens oder des Ordnerpfads in „Fotos suchen“ ein. Über „Suchen“ wendest du die Eingabe sofort an. Die Suche lässt sich mit Filtern für Personen, Alben und Aufnahmezeiträume kombinieren.",
+        text: "Gib einen Teil des Dateinamens oder des Ordnerpfads in das Suchfeld „Dateiname oder Ordner“ ein. Über „Suchen“ wendest du die Eingabe sofort an. Die Suche lässt sich mit Filtern für Personen, Alben und Aufnahmezeiträume kombinieren.",
         emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du das Suchfeld über dem Fotoraster.",
         anchors: ["photo-search"],
       },
@@ -137,7 +137,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Kartenausschnitt auswählen",
-        text: "Wähle „Bereich wählen“ und ziehe ein Rechteck auf der Karte. Mit „Sichtbaren Bereich wählen“ übernimmst du den ganzen sichtbaren Ausschnitt.",
+        text: "Mit „Sichtbaren Bereich wählen“ übernimmst du den ganzen sichtbaren Ausschnitt. Wähle „Bereich wählen“ und ziehe ein Rechteck für einen eigenen Ausschnitt.",
         anchors: ["map-area"],
       },
     ],

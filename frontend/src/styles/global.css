@@ -104,7 +104,7 @@ button:disabled {
 }
 
 .page-content {
-  padding: clamp(14px, 2vw, 24px);
+  padding: clamp(14px, 2vw, 24px) var(--workspace-inline);
   overflow-y: auto;
   height: 100%;
 }
@@ -115,9 +115,7 @@ button:disabled {
 .sidebar__section-label { color: var(--text-faint); font-size: 10px; font-weight: 800; letter-spacing: .13em; margin: 14px 8px 4px; text-transform: uppercase; }
 .sidebar__nav .neon-card { align-items: center; display: grid; gap: 10px; grid-template-columns: 25px 1fr; text-align: left; }
 .sidebar__nav .neon-card > span:first-child { color: var(--text-muted); font-size: 16px; text-align: center; }
-.sidebar__nav .neon-card > span:last-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .sidebar__nav .neon-card strong { font-size: 13px; font-weight: 750; }
-.sidebar__nav .neon-card small { color: var(--text-faint); font-size: 11px; font-weight: 500; line-height: 1.35; }
 
 .home-empty-state { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 54px 24px; text-align: center; }.home-empty-state__visual { color: var(--accent); font-size: 52px; }.home-empty-state h2 { margin: 8px 0; }.home-empty-state p { color: var(--text-muted); font-size: 12px; margin: 0 auto 18px; max-width: 520px; }
 
@@ -3412,7 +3410,7 @@ button:disabled {
 
 @media (max-width: 640px) {
   .page-content {
-    padding: 16px;
+    padding-block: 16px;
   }
 
   .settings-page__title {

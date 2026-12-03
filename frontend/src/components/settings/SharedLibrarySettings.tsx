@@ -262,11 +262,14 @@ function SharedFolderEditor({ folder, resource, controller, browsing, setBrowsin
             Abgleich auf diesem Gerät pausieren
           </label>}
           <div className="settings-actions">
-            <button type="submit" className="neon-card" disabled={disabled || !canSave}>Einrichtung speichern</button>
+            <button type="submit" className="primary-button" disabled={disabled || !canSave}>Einrichtung speichern</button>
             {configured && <button type="button" className="secondary-button" disabled={disabled} onClick={() =>
               setConfirmation({ type: "disable" })}>Abgleich ausschalten</button>}
             {onCancel && <button type="button" className="secondary-button" disabled={disabled} onClick={onCancel}>Abbrechen</button>}
           </div>
+          {draft && <p className="settings-save-state settings-save-state--pending" role="status">
+            Änderungen gelten nach „Einrichtung speichern“.
+          </p>}
         </form>
       </details>
       {confirmation?.type === "unlink" && <ConfirmActionDialog title="Ordnerverknüpfung lösen?"

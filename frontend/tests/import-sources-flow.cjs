@@ -19,6 +19,7 @@ function source(id, folderPath, fields = {}) {
 
 module.exports = async function importSourcesFlow(browser, errors, newPage, webBase) {
   const page = await newPage(browser, 320, 720, errors);
+  let finishAutomationSave;
   try {
     await page.addInitScript(() => {
       const NativeEventSource = window.EventSource;
@@ -36,6 +37,7 @@ module.exports = async function importSourcesFlow(browser, errors, newPage, webB
     const actions = [];
     let finishScan = () => {};
     let finishRelink = () => {};
+    const pendingAutomationSave = new Promise((resolve) => { finishAutomationSave = resolve; });
     let nativeResult = extraPath;
     await page.route('**/api/system/select-folder', (route) => route.fulfill({ json: { folder_path: nativeResult } }));
     await page.route((url) => url.pathname.startsWith('/api/import-sources'), async (route) => {
@@ -86,6 +88,10 @@ module.exports = async function importSourcesFlow(browser, errors, newPage, webB
         updated = { ...current, status: 'queued' };
       } else if (request.method() === 'PATCH') {
         const { library_id, ...settings } = body;
+        if (settings.auto_import) {
+          return route.fulfill({ status: 503, json: { detail: 'Der automatische Import konnte nicht gespeichert werden.' } });
+        }
+        await pendingAutomationSave;
         updated = { ...current, ...settings };
       }
       sources.set(id, updated);
@@ -105,8 +111,16 @@ module.exports = async function importSourcesFlow(browser, errors, newPage, webB
     assert.equal(await original.getByText('Keine neuen Fotos').count(), 0);
     assert.equal(await original.getByRole('checkbox', { name: 'Neue Fotos automatisch importieren' }).isChecked(), false);
     await original.getByRole('checkbox', { name: 'Automatisch prüfen' }).click();
+    await original.getByRole('status').filter({ hasText: 'Änderung wird gespeichert …' }).waitFor();
+    assert.equal(await original.getByRole('checkbox', { name: 'Automatisch prüfen' }).isChecked(), true);
+    finishAutomationSave();
+    await original.getByRole('status').filter({ hasText: 'Einstellung zur automatischen Prüfung gespeichert.' }).waitFor();
     await original.getByText(/Automatische Prüfung pausiert/).waitFor();
     assert.equal(await original.getByRole('checkbox', { name: 'Automatisch prüfen' }).isChecked(), false);
+    const automaticImport = original.getByRole('checkbox', { name: 'Neue Fotos automatisch importieren' });
+    await automaticImport.click();
+    await original.getByRole('alert').filter({ hasText: 'Der automatische Import konnte nicht gespeichert werden.' }).waitFor();
+    assert.equal(await automaticImport.isChecked(), false);
     await original.getByRole('button', { name: `Jetzt prüfen: ${oldPath}` }).press('Enter');
     await original.getByText(/Prüfung eingereiht/).waitFor();
     finishScan();
@@ -175,6 +189,7 @@ module.exports = async function importSourcesFlow(browser, errors, newPage, webB
     await checkWaitingImport(page);
     console.log('PASS import sources: discovery, retry, keyboard, automatic checks, native selection and verified relink');
   } finally {
+    finishAutomationSave?.();
     await page.close();
   }
 };

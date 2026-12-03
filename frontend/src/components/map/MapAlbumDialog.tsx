@@ -777,7 +777,13 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
           {countWithLabel(foldCollisions, "Kartenmarkierung", "Kartenmarkierungen")} in der Falzzone. Bei Bedarf kannst du den Kartenausschnitt verschieben.
         </p>}
         {unresolvedHiddenStop && <p className="gps-album-dialog__feedback" role="alert">
-          Ordne den ausgeblendeten Stopp unter „Nicht zugeordnete Angaben und Stoppkorrekturen“ neu zu oder entferne die Korrektur. Erst dann ist der Export möglich.
+          Ordne den ausgeblendeten Stopp neu zu oder entferne die Korrektur. Erst dann ist der Export möglich. {" "}
+          <button type="button" onClick={() => {
+            const summary = recoverySummary.current;
+            const panel = summary?.closest("details");
+            if (panel) panel.open = true;
+            (panel?.querySelector<HTMLElement>("[data-hidden-stop-recovery] select") ?? summary)?.focus();
+          }}>Zu den Stoppkorrekturen</button>
         </p>}
         {page?.onlineDetail === "wide" && <p role="status" className="gps-album-dialog__feedback">
           Wähle einen kleineren Kartenausschnitt, um Straßen und Gebäude einzubetten.
@@ -1058,7 +1064,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
                 <button type="button" onClick={() => { updatePlaceName(id, ""); focusAnnotationRecovery(); }}
                   aria-label={`Ortsname „${placeNames[id]}“ entfernen`}>Entfernen</button>
               </div>)}
-              {annotations.overrides.unresolved.map((id) => <div key={id}>
+              {annotations.overrides.unresolved.map((id) => <div key={id} data-hidden-stop-recovery={stopOverrides[id].hidden || undefined}>
                 <label>Stoppkorrektur zuordnen
                   <select value="" onChange={(event) => {
                     const target = event.currentTarget.value;
