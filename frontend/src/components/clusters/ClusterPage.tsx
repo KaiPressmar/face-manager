@@ -282,6 +282,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const sidebarRef = useRef<HTMLElement>(null);
   const reviewPageRef = useRef<HTMLDivElement>(null);
   const compactBackRef = useRef<HTMLButtonElement>(null);
+  const compactNavigationRef = useRef<HTMLDivElement>(null);
   const compactSidebarScroll = useRef<Partial<Record<ReviewWorkspaceView, number>>>({});
   const compactListOpener = useRef<HTMLElement | null>(null);
   const compactFocus = useRef<"list" | "detail">();
@@ -1977,6 +1978,19 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
 
   const hasCompactDetail = compactDetail && workspaceView !== "suggestions" && !sharedReviewActive;
   const hasCompactList = compact && !compactDetail && !profileCorrection && workspaceView !== "suggestions" && !sharedReviewActive;
+  useLayoutEffect(() => {
+    const navigation = compactNavigationRef.current;
+    const scroller = getDetailScroller();
+    if (!navigation || !scroller) return;
+
+    const update = () => navigation.toggleAttribute("data-unpinned", navigation.offsetHeight * 2 > scroller.clientHeight);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(navigation);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [getDetailScroller, hasCompactDetail]);
+
   return (
     <div
       ref={reviewPageRef}
@@ -1998,7 +2012,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
             (suggestionsLoading || suggestionsPending || isListLoading || (!listReady && !listError)) &&
             <p role="status">Prüfbereiche werden geladen …</p>}
         </header>
-        {!sharedReviewActive && !proposalDetail && <div className={hasCompactDetail ? "cluster-compact-navigation" : "cluster-workspace-navigation"}>
+        {!sharedReviewActive && !proposalDetail && <div
+          ref={hasCompactDetail ? compactNavigationRef : undefined}
+          className={hasCompactDetail ? "cluster-compact-navigation" : "cluster-workspace-navigation"}>
           {hasCompactDetail && <button type="button" className="secondary-button cluster-compact-back" ref={compactBackRef} onClick={() => {
             compactFocus.current = "list";
             selectWorkspaceView(workspaceView, true);

@@ -345,6 +345,14 @@
   scroll-margin-top: 64px;
 }
 
+.cluster-compact-navigation[data-unpinned] {
+  position: static;
+}
+
+.review-page[data-compact-detail]:has(.cluster-compact-navigation[data-unpinned]) :is(.cluster-detail-topbar, .face-grid-tile) {
+  scroll-margin-top: 8px;
+}
+
 @media (pointer: coarse) {
   .review-page .review-page-tab,
   .cluster-secondary-actions summary {

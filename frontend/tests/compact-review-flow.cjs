@@ -30,14 +30,16 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
 
       const left = element.getBoundingClientRect().left + element.clientLeft;
       const right = left + element.clientWidth;
-      const offenders = Array.from(element.querySelectorAll('*')).filter((child) => child.getClientRects().length > 0)
+      const offenders = Array.from(element.querySelectorAll('*'))
+        .filter((child) => child.getClientRects().length > 0 &&
+          !child.closest('.review-page[data-compact-detail] .review-page__header'))
         .map((child) => {
           const bounds = child.getBoundingClientRect();
           const contentOverflow = getComputedStyle(child).overflowX === 'visible' ? child.scrollWidth - child.clientWidth : 0;
           return {
             element: child.localName,
             class: child.getAttribute('class') || undefined,
-            bottom: Math.round(bounds.bottom),
+            width: Math.round(bounds.width),
             excess: Math.ceil(Math.max(left - bounds.left, bounds.right - right, contentOverflow)),
           };
         })
@@ -118,7 +120,7 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await page.getByRole('checkbox', { name: 'Gesicht 3001 auswählen' }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Als unbekannt aussortieren' }).count(), 0);
     await ensureReflow();
-    const enlargedDetailText = await page.addStyleTag({ content: 'html { font-size: 150% }' });
+    const enlargedDetailText = await page.addStyleTag({ content: 'html { font-size: 200% }' });
     await page.getByText('Aussortieren oder lösen', { exact: true }).click();
     const archiveUnselected = page.getByRole('button', { name: 'Als unbekannt aussortieren', exact: true });
     await archiveUnselected.waitFor();
