@@ -6,10 +6,12 @@ import {
   exportDatabase,
   fetchSettings,
   fetchImagePathCleanup,
+  fetchUpdateDownloadState,
   importDatabase,
   reclusterAllFaces,
   startImagePathCleanup,
   updateSettings,
+  type UbuntuInstallResult,
 } from "../../utils/api";
 import { useTheme } from "../../theme/ThemeContext";
 import { ThemeMode } from "../../utils/theme";
@@ -33,6 +35,7 @@ import {
 } from "../../utils/libraryMaintenance";
 import RestoreConfirmation from "./RestoreConfirmation";
 import ArchiveRepair from "./ArchiveRepair";
+import UbuntuUpdateOutcome from "../shared/UbuntuUpdateOutcome";
 import { subscribeToTopic } from "../../utils/events";
 import "./settings-maintenance-navigation.css";
 
@@ -336,6 +339,7 @@ const SettingsPage: React.FC<{
     || isSaving || isSavingClustering || isAutoTuning || cachePolicySaving
     || pendingRestore !== null;
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
+  const [lastUbuntuUpdate, setLastUbuntuUpdate] = useState<UbuntuInstallResult | null>(null);
   const [feedback, setFeedback] = useState<Partial<Record<FeedbackArea, { text: string; error: boolean }>>>({});
   const [filenameFeedback, setFilenameFeedback] = useState<{ text: string; error: boolean } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -363,6 +367,15 @@ const SettingsPage: React.FC<{
   const sharedMaintenanceAvailable = sharedLibrary.resource?.available !== false
     && Boolean(sharedLibrary.resource || sharedLibrary.readError);
   const logLevelChanged = settings !== null && fileLogLevelInput !== settings.file_log_level;
+
+  useEffect(() => {
+    if (!active) return;
+    let current = true;
+    void fetchUpdateDownloadState().then((download) => {
+      if (current) setLastUbuntuUpdate(download.ubuntu_installation ?? null);
+    }).catch(() => undefined);
+    return () => { current = false; };
+  }, [active, activeSection]);
 
   const applyLoadedSettings = useCallback((data: AppSettings) => {
     settingsLibraryId.current = data.library_id;
@@ -1279,6 +1292,7 @@ const SettingsPage: React.FC<{
                     </button>
                   </div>
                   {sectionFeedback("updates")}
+                  <UbuntuUpdateOutcome result={lastUbuntuUpdate} />
                 </section>
               </div>
             </section>

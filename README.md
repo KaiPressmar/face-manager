@@ -61,7 +61,7 @@ Beim Entfernen zeigt dir Face Manager den Umfang der Änderung. **Aus Album entf
 
 Mit **Mit Bild suchen** kannst du zum Beispiel einen Ausschnitt aus einem Chat auswählen und ihn mit ähnlichen Fotos aus deiner Bibliothek vergleichen. In der Galerie startest du mit **Ähnliche Fotos** direkt vom geöffneten Bild aus. Die optionale Bildanalyse speichert ihre Ergebnisse auf deinem Gerät und arbeitet im Hintergrund. Du kannst bereits erfasste Fotos durchsuchen und den Index unter **Daten und Wartung** verwalten.
 
-Mit **Fotos nach Inhalt suchen** findest du Fotos anhand von Begriffen. Wähle beim ersten Einrichten das geprüfte SigLIP‑2-Modellpaket als ZIP-Datei und aktiviere die Inhaltssuche. Face Manager wertet deine Fotos lokal aus. Während der Vorbereitung siehst du, wie viele Fotos im Suchbereich bereits erfasst sind. **Aktivitäten → Fotoindizes** zeigt den Fortschritt beider Suchen und bietet eine vorübergehende Beschleunigung an.
+Mit **Fotos nach Inhalt suchen** findest du Fotos anhand von Begriffen. Wähle **Modell herunterladen und installieren** oder eine vorhandene ZIP-Datei und aktiviere die Inhaltssuche. Face Manager wertet deine Fotos lokal aus. Unter **Modell reparieren** kannst du das geprüfte Paket erneut installieren. Während der Vorbereitung siehst du, wie viele Fotos im Suchbereich bereits erfasst sind. Unter **Aktivitäten → Fotoindizes** kannst du beide Suchen bis zum Abschluss beschleunigen oder die Beschleunigung jederzeit beenden.
 
 ![Fotobibliothek mit der Suche nach Porträt und den passenden Fotos](docs/screenshots/photo-library.webp)
 
@@ -114,7 +114,7 @@ Suche eine Person nach Namen und öffne ihr Profil. Dort siehst du ihre Fotos. *
 
 Öffne einen Vorschlag, um die Gesichter mit bereits bestätigten Fotos zu vergleichen. Die Ansicht zeigt, wie viele Gesichter geladen und markiert sind. Prüfe die Anzahl in der Aktion, bevor du die markierten Gesichter zuordnest. Unter **Weitere Aktionen** kannst du die Gesichtsgruppe öffnen oder den Vorschlag verwerfen.
 
-Mit **Mehrere auswählen** kannst du gut belegte Gruppenvorschläge gemeinsam bestätigen. Hinweise zu einzelnen ähnlichen Gesichtern prüfst du im Detail. Nach der ersten Namensvergabe führt **Weitere passende Gesichter prüfen** zurück zu den Vorschlägen. Bestätigte Vorschläge kannst du über den lokalen Änderungsverlauf rückgängig machen.
+Mit **Mehrere auswählen** kannst du gut belegte Gruppenvorschläge gemeinsam bestätigen. Vorschläge mit demselben Zielprofil stehen zusammen. Über **Vorschläge auswählen** kannst du die Auswahl gemeinsam prüfen und einzelne Gesichter herausnehmen. Hinweise zu einzelnen ähnlichen Gesichtern prüfst du im Detail. Bei der manuellen Zuordnung kannst du durch alle vorhandenen Personennamen scrollen oder die Liste durch Tippen filtern. Nach der ersten Namensvergabe führt **Weitere passende Gesichter prüfen** zurück zu den Vorschlägen. Bestätigte Vorschläge kannst du über den lokalen Änderungsverlauf rückgängig machen.
 
 ![Übersicht mit zwei Personenvorschlägen und Vorschaubildern](docs/screenshots/people-review.webp)
 
@@ -271,7 +271,7 @@ In kleinen Fenstern wechselst du zwischen **Karte** und **Fotos** oder **Stopps*
 
 Unter **Karte positionieren** kannst du ein Land auf der Karte anzeigen. In einem kleinen Fenster findest du dort auch **Kartenausschnitt**. Die Positionswahl lässt einen fest gewählten Filterbereich bestehen.
 
-Die Offline-Übersicht gibt es unter **Kartendarstellung** in den Stilen **Standard**, **Landschaft** und **Satellit**. Aktiviere **Kartendetails online** unter der Karte, um beim Zoomen Straßen, Gebäude und feinere Gelände- oder Satellitenbilder zu laden. Zoome mit **+**, per Doppelklick oder auf dem Touchscreen mit zwei Fingern. Die Satellitendetails haben eine Auflösung von etwa zehn Metern pro Pixel. Die Straßenkarte zeigt je nach Maßstab zuerst Hauptstraßen, danach kleinere Straßen und beim Heranzoomen auch Wege, Straßennamen und Gebäudekonturen. In der Fotobuchgestaltung kannst du Straßen- und Satellitendetails separat aktivieren.
+Die Offline-Übersicht gibt es unter **Kartendarstellung** in den Stilen **Standard**, **Landschaft** und **Satellit**. Aktiviere dort **Kartendetails online**, um beim Zoomen Straßen, Gebäude und feinere Gelände- oder Satellitenbilder zu laden. Zoome mit **+**, per Doppelklick, mit **Strg und Mausrad** über der Karte oder auf dem Touchscreen mit zwei Fingern. Außerhalb der Karte ändert **Strg und Mausrad** die Ansichtsgröße. **Strg+0** setzt die Ansichtsgröße zurück. Die Satellitendetails haben eine Auflösung von etwa zehn Metern pro Pixel. Die Straßenkarte zeigt je nach Maßstab zuerst Hauptstraßen, danach kleinere Straßen und beim Heranzoomen auch Wege, Straßennamen und Gebäudekonturen.
 
 ![Offline-Satellitenansicht mit Ländernamen, Fotostandorten und NASA-Quellenangabe](docs/screenshots/satellite.webp)
 
@@ -285,6 +285,10 @@ Die Offline-Übersicht gibt es unter **Kartendarstellung** in den Stilen **Stand
 Wähle in **Karte** die gewünschten Fotos oder eine Reise und klicke auf **Fotobuchbild gestalten**. Stelle unter **Format** die Maße deiner Fotobuchseite ein. Es gibt Fotobuchformate mit 28 × 21 cm und 21 × 28 cm, A4, zwei Quadratformate und **Eigene Größe** für Maße in Millimetern oder Pixeln. Wähle die Größe der Fläche, auf der das Bild im Buch stehen soll. Die Vorschau zeigt die Druckgröße, Auflösung und Pixelmaße.
 
 Neue Entwürfe starten als einseitige Landschaftskarte mit **Sand & Salbei** in **28 × 21 cm bei 300 dpi**. Route und Stopps heben sich vom dezenten Relief ab. [Layouts und Farbwelten](docs/screenshots/photobook-layout-comparison.webp) · [Kartengrundlagen](docs/screenshots/photobook-basemap-comparison.webp) · [Druckformate](docs/screenshots/photobook-format-comparison.webp)
+
+**Doppelseite (56 × 21 cm)** speichert die Karte als ein durchgehendes Bild mit bis zu 300 dpi. Stelle die **Falzzone** in der Vorschau ein. Die App meldet Markierungen im Falzbereich. Die Hilfsfläche bleibt auf die Vorschau beschränkt.
+
+![Doppelseite mit einstellbarer Falzzone in der Druckvorschau](docs/screenshots/photobook-spread.webp)
 
 Unter **Layout** liefert **Karte auf einer Seite** eine einzelne Seite mit Platz für einen Titel. **Randlose Karte** füllt die gesamte Bildfläche mit der Karte. Für Reisen bietet **Karte mit Stoppliste** Platz für eine nummerierte Liste.
 
@@ -300,9 +304,11 @@ Unter **Darstellung** kannst du Kartenstil, Markierungen, Ortsnamen und Verbindu
 
 ![Fotobuchvorschau mit eigenem Ortsnamen, ausgeblendetem Stopp und korrigierbaren Koordinaten](docs/screenshots/photobook-stop-overrides.webp)
 
-Unter **Route gestalten** lassen sich Verkehrsmittel für einzelne Etappen eintragen. Unter **Darstellung → Straßen und Gebäude einbetten** ergänzt du kleine Ausschnitte mit Online-Kartendetails. Für den Stil **Satellit** kannst du **Hochauflösende Satellitendetails einbetten** aktivieren. Der Ausschnitt und die Pixelmaße der Kartenfläche bestimmen die Detailstufe. Die Vorschau entspricht der PNG-Datei und weist auf fehlende Kacheln oder die begrenzte Satellitenauflösung hin. Die Offline-Karte bleibt als Grundlage sichtbar, wenn Kacheln fehlen. Quellenangaben stehen im Kartenbild. Beide Optionen gelten für das geöffnete Fotobuch.
+Unter **Route gestalten** lassen sich Verkehrsmittel für einzelne Etappen eintragen. Die **Landschaft** nutzt das feinere, mitgelieferte Relief automatisch. Unter **Darstellung** kannst du es ausschalten, Straßen und Gebäude einbetten oder für den Stil **Satellit** hochauflösende Satellitendetails laden. Der Ausschnitt und die Pixelmaße der Kartenfläche bestimmen die Detailstufe. Die Vorschau entspricht der PNG-Datei und weist auf fehlende Kacheln oder die begrenzte Auflösung der Quelle hin. Die Offline-Karte bleibt als Grundlage sichtbar, wenn Kacheln fehlen. Quellenangaben stehen im Kartenbild.
 
 ![Druckvorschau mit Offline-Satellitenübersicht und der Option für hochauflösende Satellitendetails](docs/screenshots/photobook-satellite-settings.webp)
+
+![Druckvorschau mit dem lokal mitgelieferten Relief in der Landschaftskarte](docs/screenshots/photobook-print-relief.webp)
 
 ### Als PNG oder ZIP speichern
 
@@ -325,7 +331,7 @@ In der Hilfe zu Reisealben öffnet **Verlauf öffnen und weiter** die richtige K
 
 **Aktivitäten** zeigt laufende und abgeschlossene Aufgaben wie Import, Standortprüfung und Updates. **Fotos ansehen** öffnet die bereits verfügbaren Bilder des jeweiligen Imports. Sobald die Gesichter prüfbereit sind, führt **Neue Gesichter prüfen** direkt zu ihnen. Übersprungene Bildformate wie HEIC und WebP stehen direkt im Importergebnis. Nicht erreichbare oder beschädigte Dateien findest du unter **Betroffene Pfade ansehen**. Sind alle betroffenen Einträge sichtbar, kannst du sie gezielt erneut prüfen. Beim Löschen aus der Historie zeigt dir die Bestätigung, ob ein Eintrag oder die gesamte Historie betroffen ist. Pausierte Importe geben ihren Platz für andere Importe frei, sobald das aktuelle Foto sicher abgeschlossen ist. Bereits hinzugefügte Fotos und offene Prüfungen bleiben beim Fortsetzen erhalten.
 
-Unter **Aktivitäten → Hardware** siehst du, ob die Gesichtserkennung den Prozessor (**CPU**) oder die Grafikkarte (**GPU**) nutzt. Einen Wechsel zum Prozessor zeigt die App als **CPU-Ersatzbetrieb** an. Vor der ersten Prüfung zeigt Face Manager an, wann sie automatisch beginnt und wie du sie selbst startest.
+Unter **Aktivitäten → Hardware** siehst du, ob die Gesichtserkennung den Prozessor (**CPU**) oder die Grafikkarte (**GPU**) nutzt. Einen Wechsel zum Prozessor zeigt die App als **CPU-Ersatzbetrieb** an. Unter Ubuntu zeigt Face Manager bereits vor der ersten Analyse den Prozessor und die erkannten PCI-Grafikgeräte. Die manuelle Hardwareprüfung liefert den Status der Gesichtserkennung.
 
 ![Die Hilfe markiert nach der Reiseauswahl die Schaltfläche „Reisealbum erstellen“](docs/screenshots/help.webp)
 
@@ -366,6 +372,8 @@ Unter **Daten und Wartung → Sicherung** erstellst du eine Sicherung und siehst
 
 ![Benachrichtigung zu einer neuen Version mit Versionshinweisen und Download-Schaltfläche](docs/screenshots/updates.webp)
 
+Unter Ubuntu versucht Face Manager bei einem fehlgeschlagenen Terminalstart das nächste unterstützte Terminal. Unter **Einstellungen → Updates** findest du das Ergebnis der letzten Installation, auch wenn das Terminal inzwischen geschlossen ist.
+
 </details>
 
 <a id="data-and-privacy"></a>
@@ -378,7 +386,7 @@ Unter **Einstellungen → Daten und Wartung** kannst du die Bibliothek sichern o
 
 Unter **Aussortierte Gesichter prüfen** kannst du frühere Sicherungen vergleichen und eine eigene Sicherung derselben Bibliothek hinzufügen. Die gefundenen Hinweise erscheinen auch unter **Auffällige Zuordnungen** bei der betroffenen Person. Die Sicherung zeigt den früheren Archivstatus. Wähle die Gesichter aus, für die er wieder gelten soll.
 
-Karte, Reiseverlauf und Fotobuch-Export verwenden lokal mitgelieferte Karten- und Satellitendaten. Wenn du **Kartendetails online** einschaltest, fragt Face Manager beim Zoomen die benötigten Kartenkacheln bei EOX und OpenFreeMap ab. In der Fotobuchgestaltung werden Kacheln nach separater Aktivierung für den Druckausschnitt geladen. Die Anbieter erhalten den gewählten Kartenbereich und die IP-Adresse der Verbindung. Fotos, Foto-IDs und Aufnahmezeiten bleiben auf dem Gerät. Die Einstellung gilt für die laufende Karten- bzw. Fotobuchsitzung. Die optionale Update-Suche fragt GitHub nach neuen Versionen. Die optionale Bildsuche lädt einmalig das Analysemodell von PyTorch. Fotos, Beispielbilder und der Suchindex bleiben auf dem Gerät. [Kartendaten und Quellen](frontend/src/components/map/world-land.LICENSE.md) · [Datenaustausch in der Vorschau für gemeinsame Ordner](docs/shared-library-design.md)
+Karte, Reiseverlauf und Fotobuch-Export verwenden lokal mitgelieferte Karten- und Satellitendaten. Wenn du **Kartendetails online** einschaltest, fragt Face Manager beim Zoomen die benötigten Kartenkacheln bei EOX und OpenFreeMap ab. In der Fotobuchgestaltung werden Straßen- und Satellitenkacheln nach separater Aktivierung für den Druckausschnitt geladen. Die Anbieter erhalten den gewählten Kartenbereich und die IP-Adresse der Verbindung. Fotos, Foto-IDs und Aufnahmezeiten bleiben auf dem Gerät. Die Einstellung gilt für die laufende Karten- bzw. Fotobuchsitzung. Die optionale Update-Suche fragt GitHub nach neuen Versionen. Die Bildähnlichkeit lädt ihr Modell bei Bedarf von PyTorch. Das Modellpaket für die Inhaltssuche kannst du ausdrücklich von GitHub laden oder lokal auswählen. Fotos, Beispielbilder und Suchindizes bleiben auf dem Gerät. [Kartendaten und Quellen](frontend/src/components/map/world-land.LICENSE.md) · [Datenaustausch in der Vorschau für gemeinsame Ordner](docs/shared-library-design.md)
 
 <a id="run-from-source"></a>
 

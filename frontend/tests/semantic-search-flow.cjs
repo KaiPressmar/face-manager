@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 module.exports = async function semanticSearchFlow(browser, errors, newPage, webBase) {
   const page = await newPage(browser, 320, 690, errors);
   let installed = false;
+  let downloadAttempts = 0;
   let enabled = false;
   let boosted = false;
   let paused = false;
@@ -12,7 +13,7 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
   const status = () => ({
     enabled, paused, state: enabled ? paused ? 'paused' : 'indexing' : 'disabled',
     indexed: enabled ? 2 : 0, total: 85, unavailable: 0, limit: 50000, encoder_version: 'fixture',
-    model_installed: installed, model_bytes: installed ? 396737929 : 0,
+    model_installed: installed, model_bytes: 377366538, model_health: installed ? 'ready' : 'missing',
   });
 
   try {
@@ -33,6 +34,12 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
         assert.equal(request.method(), 'POST');
         assert.equal(request.headers()['content-type'], 'application/zip');
         assert.deepEqual(request.postDataBuffer(), zip);
+        installed = true;
+      } else if (endpoint === 'download') {
+        assert.equal(request.method(), 'POST');
+        if (++downloadAttempts === 1) {
+          return route.fulfill({ status: 502, json: { detail: 'Das Modellpaket ist gerade nicht erreichbar.' } });
+        }
         installed = true;
       } else if (endpoint === 'query') {
         query = request.postDataJSON();
@@ -64,9 +71,14 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     const opener = page.getByRole('button', { name: 'Fotos nach Inhalt suchen', exact: true });
     const dialog = page.getByRole('dialog', { name: 'Fotos nach Inhalt suchen', exact: true });
     await opener.click();
+    await dialog.getByRole('button', { name: 'Modell herunterladen und installieren' }).click();
+    await dialog.getByText('Das Modellpaket ist gerade nicht erreichbar.', { exact: true }).waitFor();
     await dialog.locator('input[type="file"]').setInputFiles({ name: 'Modell.zip', mimeType: 'application/zip', buffer: zip });
     await dialog.getByRole('button', { name: 'Modellpaket installieren' }).click();
+    await dialog.getByText('Modell reparieren', { exact: true }).click();
+    await dialog.getByRole('button', { name: 'Modell herunterladen und installieren' }).click();
     await dialog.getByRole('button', { name: 'Inhaltssuche aktivieren' }).click();
+    assert.equal(downloadAttempts, 2);
     await dialog.getByRole('searchbox', { name: 'Fotoinhalt beschreiben' }).fill('Hund am Strand');
     await dialog.getByRole('button', { name: 'Nach Inhalt suchen', exact: true }).click();
     await dialog.getByRole('button', { name: first.filename, exact: true }).waitFor();

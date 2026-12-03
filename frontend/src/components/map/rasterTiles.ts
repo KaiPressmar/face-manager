@@ -41,8 +41,16 @@ export function planPrintRasterTiles(style: "satellite", bounds: MapBounds, size
   return planTiles(style, bounds, size, MAX_PRINT_TILES, apiBase, PRINT_TILE_SIZE, 2);
 }
 
+export function planPrintReliefTiles(bounds: MapBounds, size: RasterSize, assetBase: string,
+  nativeLevel: number): PrintRasterPlan | undefined {
+  return planTiles("landscape", bounds, size, MAX_PRINT_TILES, assetBase, PRINT_TILE_SIZE, 2, nativeLevel + 2,
+    (level, column, row) => `${assetBase}${level}/${column}/${row}.webp`);
+}
+
 function planTiles(style: RasterStyle, bounds: MapBounds, size: RasterSize, maxTiles: number,
-  apiBase: string, tilePixels = TILE_SIZE, tileLevelOffset = 0): PrintRasterPlan | undefined {
+  apiBase: string, tilePixels = TILE_SIZE, tileLevelOffset = 0, maxLevel = rasterSources[style].maxLevel,
+  tileUrl = (level: number, column: number, row: number) =>
+    `${apiBase}/map/detail-tiles/${style}/${level}/${column}/${row}${tilePixels === TILE_SIZE ? "" : `?pixels=${tilePixels}`}`): PrintRasterPlan | undefined {
   const { west, east } = bounds;
   const south = Math.max(-90, bounds.south);
   const north = Math.min(90, bounds.north);
@@ -54,7 +62,7 @@ function planTiles(style: RasterStyle, bounds: MapBounds, size: RasterSize, maxT
 
   const pixelsPerDegree = Math.max(size.width / longitudeSpan, size.height / latitudeSpan);
   const desiredLevel = Math.max(0, Math.ceil(Math.log2(180 * pixelsPerDegree / TILE_SIZE)));
-  let level = Math.max(0, Math.min(rasterSources[style].maxLevel, desiredLevel) - tileLevelOffset);
+  let level = Math.max(0, Math.min(maxLevel, desiredLevel) - tileLevelOffset);
   const coverageAt = (tileLevel: number) => {
     const degrees = 180 / 2 ** tileLevel;
     return {
@@ -78,7 +86,7 @@ function planTiles(style: RasterStyle, bounds: MapBounds, size: RasterSize, maxT
     for (let column = firstColumn; column <= lastColumn; column += 1) {
       const wrapped = ((column % columns) + columns) % columns;
       tiles.push({
-        url: `${apiBase}/map/detail-tiles/${style}/${level}/${wrapped}/${row}${tilePixels === TILE_SIZE ? "" : `?pixels=${tilePixels}`}`,
+        url: tileUrl(level, wrapped, row),
         x: column * side,
         y: row * degrees / 180 * ATLAS_HEIGHT,
         side,
@@ -104,7 +112,7 @@ export async function fetchRasterTiles(tiles: readonly RasterTile[], signal: Abo
         const response = await request(tile.url, {
           signal, credentials: "same-origin", referrerPolicy: "no-referrer", redirect: "error",
         });
-        if (!response.ok || !/^image\/(jpeg|png)(;|$)/i.test(response.headers.get("content-type") ?? "")) continue;
+        if (!response.ok || !/^image\/(jpeg|png|webp)(;|$)/i.test(response.headers.get("content-type") ?? "")) continue;
         if (Number(response.headers.get("content-length")) > maxBytes) continue;
         const image = await response.blob();
         if (!signal.aborted && image.size > 0 && image.size <= maxBytes) loaded[index] = { tile, image };

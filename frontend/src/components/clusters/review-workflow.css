@@ -79,6 +79,41 @@
   gap: 5px;
 }
 
+.review-queue__person {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 0 8px 10px;
+  border-inline-start: 2px solid var(--border-strong);
+}
+
+.review-queue__person-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.review-queue__person-heading h3 {
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.review-queue__person-heading span {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.review-queue__person .review-queue-row__control--selection {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.review-queue__person .review-person-faces {
+  margin: 4px 0 8px;
+}
+
 .review-queue__heading {
   display: flex;
   align-items: center;

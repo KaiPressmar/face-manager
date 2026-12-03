@@ -417,3 +417,17 @@ test('ZIP keeps checksums and stored entries intact across a checksum chunk boun
   assert.equal(zip.readUInt32LE(offset), 0x02014b50);
   assert.equal(zip.readUInt16LE(zip.length - 12), pages.length);
 });
+
+test('the panoramic spread exports one correctly sized PNG artwork without a fold guide', async () => {
+  assert.deepEqual(albumOutputSize('book-spread', 150), { width: 3307, height: 1240 });
+  assert.deepEqual(albumOutputSize('book-spread', 240), { width: 5291, height: 1984 });
+  assert.deepEqual(albumOutputSize('book-spread', 300), { width: 6614, height: 2480 });
+  assert.equal(albumOutputSize('book-spread', 400), null);
+  const pages = await buildMapAlbumArtwork({ ...artwork, format: 'book-spread', dpi: 300, points: [
+    { latitude: 0, longitude: 0, count: 1 },
+  ] });
+  assert.equal(pages.length, 1);
+  assert.match(pages[0].svg, /width="6614" height="2480"/);
+  assert.doesNotMatch(pages[0].svg, /fold-guide|Falzzone/);
+  assert.ok(pages[0].foldMarkers.some(({ center }) => Math.abs(center - .5) < .001));
+});

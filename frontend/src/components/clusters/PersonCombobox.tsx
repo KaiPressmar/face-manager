@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 export interface PersonOption {
   id: number;
@@ -24,13 +24,17 @@ export default function PersonCombobox({
   people, label, placeholder, value, disabled, describedBy, initialFocus, onChange, onSelect, onConfirm,
 }: Props) {
   const listId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [activePersonId, setActivePersonId] = useState<number | null>(null);
   const search = personKey(value);
   const options = useMemo(() => {
     const matches = search ? people.filter((person) => personKey(person.name).includes(search)) : people;
-    const exact = matches.find((person) => personKey(person.name) === search);
-    return (exact ? [exact, ...matches.filter((person) => person.id !== exact.id)] : matches).slice(0, 8);
+    if (!search) return matches;
+    const exactIndex = matches.findIndex((person) => personKey(person.name) === search);
+    return exactIndex > 0
+      ? [matches[exactIndex], ...matches.slice(0, exactIndex), ...matches.slice(exactIndex + 1)]
+      : matches;
   }, [people, search]);
 
   const expanded = open && !disabled && options.length > 0;
@@ -51,6 +55,7 @@ export default function PersonCombobox({
 
   const choosePerson = (person: PersonOption) => {
     onSelect(person);
+    inputRef.current?.focus({ preventScroll: true });
     closeOptions();
   };
 
@@ -59,6 +64,7 @@ export default function PersonCombobox({
       if (!event.currentTarget.contains(event.relatedTarget)) closeOptions();
     }}>
       <input
+        ref={inputRef}
         type="text"
         role="combobox"
         className="cluster-person-combobox__input"
@@ -90,6 +96,11 @@ export default function PersonCombobox({
               ? direction === 1 ? 0 : options.length - 1
               : (activeIndex + direction + options.length) % options.length;
             setActivePersonId(options[nextIndex].id);
+          } else if (expanded && (event.key === "PageDown" || event.key === "PageUp")) {
+            event.preventDefault();
+            const nextIndex = event.key === "PageDown"
+              ? Math.min(activeIndex + 8, options.length - 1) : Math.max(activeIndex - 8, 0);
+            setActivePersonId(options[nextIndex].id);
           } else if (event.key === "Escape" && expanded) {
             event.preventDefault();
             closeOptions();
@@ -107,7 +118,8 @@ export default function PersonCombobox({
         }}
       />
       {expanded && (
-        <ul id={listId} className="cluster-person-combobox__menu" role="listbox" aria-label="Passende Personen">
+        <ul id={listId} className="cluster-person-combobox__menu" role="listbox" aria-label="Passende Personen"
+          tabIndex={-1} onFocus={() => inputRef.current?.focus({ preventScroll: true })}>
           {options.map((person, index) => (
             <li id={optionId(index)} key={person.id} role="option"
               aria-selected={activeIndex === index}

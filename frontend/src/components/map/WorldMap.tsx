@@ -424,6 +424,25 @@ const WorldMap: React.FC<Props> = ({
     ...label, id: `city-${label.id}`, kind: "city",
   })) ?? [], [detailCities]);
   const svgRef = useRef<SVGSVGElement>(null);
+  const wheelView = useRef(view);
+  useLayoutEffect(() => { wheelView.current = view; }, [view]);
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey || event.metaKey || event.altKey || !event.cancelable || event.deltaY === 0) return;
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      event.preventDefault();
+      const position = { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height };
+      const factor = Math.exp(clamp(-event.deltaY * (event.deltaMode === 0 ? .004 : .05), -.75, .75));
+      const next = zoomBetweenPoints(wheelView.current, factor, position);
+      wheelView.current = next;
+      onViewChange(next);
+    };
+    svg.addEventListener("wheel", onWheel, { passive: false });
+    return () => svg.removeEventListener("wheel", onWheel);
+  }, [onViewChange]);
   const focusedMarkerRef = useRef<Element | null>(null);
   const [tabbedMarker, setTabbedMarker] = useState<string>();
   const [viewportSize, setViewportSize] = useState({ width: WIDTH, height: HEIGHT });
@@ -683,7 +702,7 @@ const WorldMap: React.FC<Props> = ({
     <div className="gps-map__viewport">
       {!compactControls && mapControls}
       <div className="gps-map__canvas">
-      <svg ref={svgRef} className={`gps-map__svg${selectionMode ? " gps-map__svg--select" : ""}${landscape ? " gps-map__svg--landscape" : ""}${satellite && (satelliteVisible || rasterReady) ? " gps-map__svg--satellite" : ""}`}
+      <svg ref={svgRef} data-map-zoom className={`gps-map__svg${selectionMode ? " gps-map__svg--select" : ""}${landscape ? " gps-map__svg--landscape" : ""}${satellite && (satelliteVisible || rasterReady) ? " gps-map__svg--satellite" : ""}`}
         viewBox={`${vb.x} ${vb.y} ${vb.width} ${vb.height}`} preserveAspectRatio="none"
         role="group" aria-label="Weltkarte mit Fotostandorten" tabIndex={0}
         aria-describedby="gps-map-keyboard-hint"
@@ -709,7 +728,7 @@ const WorldMap: React.FC<Props> = ({
           const directions: Record<string, [number, number]> = { ArrowUp: [0, 0.2], ArrowDown: [0, -0.2], ArrowLeft: [-0.2, 0], ArrowRight: [0.2, 0] };
           const direction = directions[event.key];
           if (direction) { event.preventDefault(); pan(...direction); }
-          if (event.key === "+" || event.key === "-") {
+          if (!event.ctrlKey && !event.metaKey && (event.key === "+" || event.key === "-")) {
             event.preventDefault();
             onViewChange(normalizedView({ ...view, zoom: view.zoom * (event.key === "+" ? 1.5 : 1 / 1.5) }));
           }
@@ -727,7 +746,7 @@ const WorldMap: React.FC<Props> = ({
         }}>
         <desc id="gps-map-keyboard-hint">{selectionMode
           ? "Mit den Pfeiltasten verschieben, mit Plus und Minus zoomen. Enter übernimmt den sichtbaren Bereich, Escape beendet die Auswahl."
-          : "Mit den Pfeiltasten die Karte verschieben, mit Plus und Minus zoomen. Mit Tab zu den Markierungen wechseln, dort mit den Pfeiltasten auswählen und mit Enter öffnen."}</desc>
+          : "Mit den Pfeiltasten verschieben. Mit Plus und Minus oder Strg und Mausrad zoomen. Mit Tab zu den Markierungen wechseln, dort mit den Pfeiltasten auswählen und mit Enter öffnen."}</desc>
         <rect width={WIDTH} height={HEIGHT} className="gps-map__sea" />
         {[0, 1, 2, 3, 4, 5].map((line) => <line key={`lat-${line}`} x1={0} x2={WIDTH} y1={line * 100} y2={line * 100} className="gps-map__graticule" />)}
         {[0, 1, 2, 3, 4, 5, 6].map((line) => <line key={`lon-${line}`} y1={0} y2={HEIGHT} x1={line * (WIDTH / 6)} x2={line * (WIDTH / 6)} className="gps-map__graticule" />)}
@@ -835,7 +854,7 @@ const WorldMap: React.FC<Props> = ({
         </>}
         {detailLoading && <span role="status">Kartendetails werden geladen …</span>}
         {detailUnavailable && <><span role="status">Kartendetails sind gerade nur teilweise oder offline verfügbar.</span>
-          <button type="button" onClick={() => { setStreetDetailStatus("loading"); setRasterDetailStatus("loading"); setDetailRetry((value) => value + 1); }}>Kartendetails erneut laden</button></>}
+          <button type="button" onClick={() => { setStreetDetailStatus("loading"); setRasterDetailStatus("loading"); setDetailRetry((value) => value + 1); svgRef.current?.focus({ preventScroll: true }); }}>Kartendetails erneut laden</button></>}
         {showRasterDetail && rasterCredit && <a href={rasterCredit.creditUrl} target="_blank" rel="noreferrer">{rasterCredit.credit}</a>}
         {showStreetDetail && <span>{streetAttribution.map(({ label, url }, index) => <React.Fragment key={url}>
           {index > 0 && " · "}<a href={url} target="_blank" rel="noreferrer">{label}</a>

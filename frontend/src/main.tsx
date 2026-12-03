@@ -4,6 +4,7 @@ import App from "./App";
 import { UiPreferencesProvider } from "./hooks/useUiPreferences";
 import { ThemeProvider } from "./theme/ThemeContext";
 import { applyTheme, readCachedTheme, watchSystemTheme } from "./utils/theme";
+import { installWorkspaceZoom } from "./utils/workspaceZoom";
 
 import "./styles/theme.css";
 import "./styles/global.css";
@@ -17,6 +18,7 @@ import "./styles/workspace-theme.css";
 // choice never flashes the wrong theme.
 applyTheme(readCachedTheme());
 watchSystemTheme();
+installWorkspaceZoom();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

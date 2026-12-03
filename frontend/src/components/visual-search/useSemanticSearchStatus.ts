@@ -4,6 +4,7 @@ import { fetchSemanticSearchStatus, type SemanticSearchStatus } from "./semantic
 export function useSemanticSearchStatus() {
   const [status, setStatus] = useState<SemanticSearchStatus>();
   const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const inFlight = useRef(false);
@@ -35,13 +36,13 @@ export function useSemanticSearchStatus() {
   const change = async (action: () => Promise<SemanticSearchStatus>) => {
     if (inFlight.current) return false;
     inFlight.current = true;
-    setError("");
+    setActionError("");
     setBusy(true);
     try {
       setStatus(await action());
       return true;
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Die Änderung konnte nicht gespeichert werden.");
+      setActionError(failure instanceof Error ? failure.message : "Die Änderung konnte nicht gespeichert werden.");
       return false;
     } finally {
       inFlight.current = false;
@@ -49,5 +50,5 @@ export function useSemanticSearchStatus() {
     }
   };
 
-  return { status, error, busy, change, retry: () => setRefresh((value) => value + 1) };
+  return { status, error, actionError, busy, change, retry: () => setRefresh((value) => value + 1) };
 }

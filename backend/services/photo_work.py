@@ -1,12 +1,77 @@
 """Share local execution capacity between photo indexing and desktop activity."""
 
 import os
+import sys
 import threading
 from collections import defaultdict, deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from time import monotonic, time
+
+
+MAX_PHOTO_WORKERS = 12
+_MIB = 1024 * 1024
+_MEMORY_RESERVE_MIB = 256
+
+
+def _read_file(path: Path) -> str:
+    try:
+        return path.read_text(encoding="ascii")
+    except (OSError, UnicodeError):
+        return ""
+
+
+def _cgroup_paths(controller: str, root: Path = Path("/sys/fs/cgroup"),
+                  membership: Path = Path("/proc/self/cgroup")) -> Iterator[tuple[Path, bool]]:
+    """Find limits at the current group and its visible ancestors."""
+    if sys.platform != "linux":
+        return
+    for line in _read_file(membership).splitlines():
+        parts = line.split(":", 2)
+        if len(parts) != 3:
+            continue
+        _, controllers, raw_path = parts
+        unified = not controllers
+        if not unified and controller not in controllers.split(","):
+            continue
+        path = Path(raw_path.lstrip("/"))
+        # A namespaced proc mount can refer to an ancestor outside the visible
+        # hierarchy. Use the visible root in that case.
+        prefixes = (root,) if unified else (root / controllers, root / controller)
+        for prefix in dict.fromkeys(prefixes):
+            if ".." not in path.parts:
+                for entry in (path, *path.parents):
+                    if entry.parts:
+                        yield prefix / entry, unified
+            yield prefix, unified
+
+
+def _cgroup_cpu_limit() -> int | None:
+    limits = []
+    for path, unified in _cgroup_paths("cpu"):
+        fields = (_read_file(path / "cpu.max").split() if unified else
+                  _read_file(path / "cpu.cfs_quota_us").split() + _read_file(path / "cpu.cfs_period_us").split())
+        if len(fields) == 2 and all(value.isdecimal() and len(value) <= 20 for value in fields):
+            quota, period = map(int, fields)
+            if quota and period:
+                limits.append(max(1, quota // period))
+    return min(limits, default=None)
+
+
+def _cgroup_memory_headroom() -> int | None:
+    remaining = []
+    for path, unified in _cgroup_paths("memory"):
+        usage = _read_file(path / ("memory.current" if unified else "memory.usage_in_bytes")).split()
+        if len(usage) != 1 or not usage[0].isdecimal() or len(usage[0]) > 20:
+            continue
+        ceilings = ("memory.max", "memory.high") if unified else ("memory.limit_in_bytes",)
+        for name in ceilings:
+            limit = _read_file(path / name).split()
+            if len(limit) == 1 and limit[0].isdecimal() and len(limit[0]) <= 20:
+                remaining.append(max(0, (int(limit[0]) - int(usage[0])) // _MIB))
+    return min(remaining, default=None)
 
 
 def _available_cpus() -> int:
@@ -15,7 +80,8 @@ def _available_cpus() -> int:
         available = len(affinity(0)) if affinity else os.cpu_count() or 1
     except OSError:
         available = os.cpu_count() or 1
-    return available
+    quota = _cgroup_cpu_limit()
+    return max(1, min(available, quota) if quota is not None else available)
 
 
 def _memory_headroom() -> int | None:
@@ -43,10 +109,12 @@ def _memory_headroom() -> int | None:
         with open("/proc/meminfo", encoding="ascii") as source:
             for line in source:
                 if line.startswith("MemAvailable:"):
-                    return int(line.split()[1]) // 1024
+                    host = int(line.split()[1]) // 1024
+                    cgroup = _cgroup_memory_headroom()
+                    return min(host, cgroup) if cgroup is not None else host
     except (OSError, ValueError, IndexError):
         pass
-    return None
+    return _cgroup_memory_headroom()
 
 
 @dataclass(frozen=True)
@@ -60,6 +128,9 @@ class WorkCost:
         return self.cpu, self.memory_mib, self.gpu, self.io
 
 
+_INDEX_COST = WorkCost(memory_mib=192, io=1)
+
+
 class PhotoWork:
     def __init__(
         self, *, clock: Callable[[], float] = monotonic, wall_time: Callable[[], float] = time,
@@ -68,9 +139,10 @@ class PhotoWork:
     ) -> None:
         self._clock = clock
         self._wall_time = wall_time
-        # Leave a logical CPU to the app and OS. Four is the measured indexing
-        # concurrency of the current model pair, also on larger machines.
-        self._boost_workers = boost_workers if boost_workers is not None else max(1, min(4, _available_cpus() - 1))
+        # Reserve one logical CPU. Bound simultaneous source reads even on
+        # high-core hosts where the source may be a slow disk or network share.
+        self._requested_workers = boost_workers
+        self._boost_workers = self._device_workers()
         self._boost_seconds = boost_seconds
         self._memory_headroom = memory_headroom
         self._memory_checked = float("-inf")
@@ -83,8 +155,15 @@ class PhotoWork:
         self._waiting_since: dict[str, float] = {}
         self._last_foreground = float("-inf")
         self._boost_until = 0.0
+        self._boost_sequence = 0
         self._installing = False
         self._closing = False
+
+    def _device_workers(self) -> int:
+        workers = self._requested_workers
+        if workers is None:
+            workers = _available_cpus() - 1
+        return max(1, min(MAX_PHOTO_WORKERS, workers))
 
     def reopen(self) -> None:
         with self._lock:
@@ -120,8 +199,13 @@ class PhotoWork:
             return self._may_start_locked(self._clock())
 
     def parallelism(self) -> int:
+        self._refresh_memory_limit()
         with self._lock:
-            return self._boost_workers if self._clock() < self._boost_until else 1
+            return self._index_capacity_locked(self._clock())
+
+    def _index_capacity_locked(self, now: float) -> int:
+        return min(self._boost_workers if now < self._boost_until else 1,
+                   self._memory_limit // _INDEX_COST.memory_mib)
 
     def boosted(self) -> bool:
         with self._lock:
@@ -129,7 +213,7 @@ class PhotoWork:
 
     @contextmanager
     def background_slot(self, eligible: Callable[[], bool], name: str = "photo-index") -> Iterator[bool]:
-        with self.slot(name, eligible, cost=WorkCost(memory_mib=192, io=1), index=True) as admitted:
+        with self.slot(name, eligible, cost=_INDEX_COST, index=True) as admitted:
             yield admitted
 
     def _refresh_memory_limit(self) -> None:
@@ -139,11 +223,14 @@ class PhotoWork:
                 return
             self._memory_checked = now
         headroom = self._memory_headroom()
-        if headroom is not None:
-            with self._lock:
-                # Account for in-flight work whose allocations may already be
-                # reflected in the OS reading. Leave 256 MiB unassigned.
-                self._memory_limit = max(0, min(1536, headroom + self._used[1] - 256))
+        workers = self._device_workers()
+        with self._lock:
+            self._boost_workers = workers
+            if headroom is not None:
+                # Reservations may not have been allocated yet. Account for
+                # them again conservatively rather than exhausting the host.
+                self._memory_limit = max(0, min(MAX_PHOTO_WORKERS * _INDEX_COST.memory_mib,
+                                                headroom - _MEMORY_RESERVE_MIB))
 
     @contextmanager
     def slot(self, name: str, eligible: Callable[[], bool] = lambda: True, *,
@@ -158,7 +245,7 @@ class PhotoWork:
             with self._lock:
                 now = self._clock()
                 boost = now < self._boost_until
-                index_capacity = self._boost_workers if boost else 1
+                index_capacity = self._index_capacity_locked(now)
                 limits = (self._boost_workers, self._memory_limit, 1, self._boost_workers)
                 automatic_room = self._automatic < (self._boost_workers if boost else 1)
                 allowed = (
@@ -208,22 +295,35 @@ class PhotoWork:
             }
         return {"durations": durations, "active_resources": resources, "memory_limit_mib": memory_limit}
 
-    def boost(self) -> None:
+    def boost(self, *, until_complete: bool = False) -> None:
         with self._lock:
             if not self._installing and not self._closing:
-                self._boost_until = self._clock() + self._boost_seconds
+                self._boost_sequence += 1
+                self._boost_until = float("inf") if until_complete else self._clock() + self._boost_seconds
 
-    def reset_boost(self) -> None:
+    def active_boost(self) -> int | None:
         with self._lock:
+            return self._boost_sequence if self._clock() < self._boost_until else None
+
+    def reset_boost(self, *, expected: int | None = None) -> bool:
+        with self._lock:
+            if expected is not None and expected != self._boost_sequence:
+                return False
             self._boost_until = 0.0
+            return True
 
     def status(self) -> dict:
+        self._refresh_memory_limit()
         with self._lock:
-            remaining = max(0.0, self._boost_until - self._clock())
+            now = self._clock()
+            remaining = max(0.0, self._boost_until - now)
             return {
                 "boosted": remaining > 0,
                 "workers": self._boost_workers if remaining else 1,
-                "expires_at": int(self._wall_time() + remaining) if remaining else None,
+                "effective_workers": self._index_capacity_locked(now),
+                "active_workers": self._indexes,
+                "admission_paused": not self._may_start_locked(now),
+                "expires_at": int(self._wall_time() + remaining) if 0 < remaining < float("inf") else None,
             }
 
     @property
@@ -233,7 +333,7 @@ class PhotoWork:
 
     def reserve_installer(self) -> bool:
         with self._lock:
-            if self._mutations or self._installing:
+            if self._mutations or self._installing or self._closing:
                 return False
             self._installing = True
             self._boost_until = 0.0

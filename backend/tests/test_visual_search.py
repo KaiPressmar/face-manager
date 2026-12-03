@@ -284,7 +284,7 @@ class VisualSearchTest(unittest.TestCase):
         changed = reference[:-1] + bytes([reference[-1] - 45])
         np.testing.assert_array_equal(_photo_variant_scores([reference, changed], reference), [1.0, 0.0])
 
-    def test_worker_stops_at_cap_and_drops_inflight_work_on_disabling(self):
+    def test_worker_drops_inflight_work_on_disabling(self):
         source, _ = self.photo("one", (240, 20, 0))
         second, _ = self.photo("two", (55, 180, 0))
         third, _ = self.photo("three", (160, 10, 1))
@@ -300,23 +300,85 @@ class VisualSearchTest(unittest.TestCase):
 
         service = self.service(DeferredEncoder)
         self.addCleanup(release.set)
-        with patch("backend.services.visual_search.MAX_INDEX_IMAGES", 2):
+        service.set_enabled(True)
+        self.assertTrue(entered.wait(5))
+        self.assertTrue(service.drain_library_reads(.1))
+        self.assertEqual(service.set_enabled(False)["state"], "disabled")
+        release.set()
+        service.stop()
+        self.assertEqual(service.status()["indexed"], 0)
+        service.set_enabled(True)
+        self.wait(service, lambda status: status["state"] == "ready" and status["indexed"] == 3)
+        self.assertEqual(service.status()["total"], 3)
+        self.assertEqual(set(self.ids(service.similar(source))), {second, third})
+
+    def test_preserves_and_searches_existing_vectors_past_fifty_thousand(self):
+        service = self.service(vector_dimensions=2, fingerprints=False)
+        count = 50_002
+        with closing(schema.get_conn()) as conn, conn:
+            conn.executemany("""
+                INSERT INTO image(id, path, directory, filename, content_hash, processed_at)
+                VALUES (?, ?, '/', 'photo.jpg', ?, 'now')
+            """, ((i, f"/photos/{i}.jpg", str(i)) for i in range(1, count + 1)))
+            conn.executemany("""
+                INSERT INTO image_location(image_id, path, directory, filename) VALUES (?, ?, '/', 'photo.jpg')
+            """, ((i, f"/photos/{i}.jpg") for i in range(1, count + 1)))
+        vector = np.array([1.0, 0.0], dtype="<f2").tobytes()
+        self.data_root.mkdir(exist_ok=True)
+        service._initialize_index()
+        with closing(service._connect_index()) as conn, conn:
+            conn.executemany("""
+                INSERT INTO photo_vector(image_id, content_hash, encoder_version, vector, retry_after)
+                VALUES (?, ?, ?, ?, NULL)
+            """, ((i, str(i), ColourEncoder.version, vector) for i in range(1, count + 1)))
+        service.set_enabled(True)
+        self.wait(service, lambda status: status["state"] == "ready")
+        self.assertEqual(service.status()["indexed"], count)
+        self.assertEqual(self.ids(service.similar(count - 1, limit=2)), [1, 2])
+        self.assertEqual(self.ids(service.similar(count - 1, eligible_ids={count})), [count])
+
+    def test_low_disk_blocks_index_writes_and_keeps_stored_vectors_searchable(self):
+        image_id, _ = self.photo("already-indexed", (255, 0, 0))
+        service = self.service()
+        service.set_enabled(True)
+        self.wait(service, lambda status: status["state"] == "ready")
+        service.stop()
+        with patch("backend.services.visual_search.shutil.disk_usage", return_value=Mock(free=0)):
+            service._disk_checked = 0
+            service._index_cycle()
+        self.assertTrue(service.status()["storage_limited"])
+        self.assertEqual(service.status()["state"], "partial")
+        self.assertEqual(service.status()["indexed"], 1)
+        self.assertEqual(self.ids(service.similar(image_id)), [])
+
+    def test_source_retry_includes_all_pages_and_excludes_sibling_directory(self):
+        service = self.service(fingerprints=False)
+        count = 1026
+        with closing(schema.get_conn()) as conn, conn:
+            paths = [f"/media/photos/{i}.jpg" for i in range(1, count)]
+            paths.append("/media/photos-old/other.jpg")
+            conn.executemany("""
+                INSERT INTO image(id, path, directory, filename, content_hash, processed_at)
+                VALUES (?, ?, '/media', 'photo.jpg', ?, 'now')
+            """, ((i, path, str(i)) for i, path in enumerate(paths, 1)))
+            conn.executemany("""
+                INSERT INTO image_location(image_id, path, directory, filename) VALUES (?, ?, '/media', 'photo.jpg')
+            """, enumerate(paths, 1))
+        self.data_root.mkdir(exist_ok=True)
+        service._initialize_index()
+        with closing(service._connect_index()) as conn, conn:
+            conn.executemany("""
+                INSERT INTO photo_vector(image_id, content_hash, encoder_version, retry_after)
+                VALUES (?, ?, ?, 900)
+            """, ((i, str(i), ColourEncoder.version) for i in range(1, count + 1)))
+        with patch.object(service, "wake"):
             service.set_enabled(True)
-            self.assertTrue(entered.wait(5))
-            self.assertTrue(service.drain_library_reads(.1))
-            self.assertEqual(service.set_enabled(False)["state"], "disabled")
-            release.set()
-            service.stop()
-            self.assertEqual(service.status()["indexed"], 0)
-            service.set_enabled(True)
-            self.wait(service, lambda status: status["state"] == "partial" and status["indexed"] == 2)
-            self.assertEqual(service.status()["total"], 3)
-            self.assertEqual(self.ids(service.similar(source)), [second])
-            with self.assertRaises(VisualSearchError) as error:
-                service.similar(third)
-            self.assertEqual(error.exception.status_code, 409)
-            self.assertIn("Indexgrenze", error.exception.detail)
-            service.stop()
+            service.retry_source(self.generation, "/media/photos")
+            service._drain_source_retries(service._request_state())
+        with closing(service._connect_index()) as conn:
+            self.assertEqual(conn.execute(
+                "SELECT retry_after, count(*) FROM photo_vector GROUP BY retry_after ORDER BY retry_after"
+            ).fetchall(), [(0.0, count - 1), (900.0, 1)])
 
     def test_reads_use_a_readonly_connection_and_drain_for_library_restore(self):
         service = self.service(idle=lambda: False)

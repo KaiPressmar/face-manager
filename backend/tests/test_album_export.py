@@ -47,7 +47,7 @@ class AlbumPngExportTest(unittest.TestCase):
             destination = Path(folder) / "Ausgewählt.PNG"
             picker = Mock(return_value=str(destination))
             exporter = album_export.AlbumPngExport(picker, Mock(return_value=True))
-            for size in ((3508, 2480), (2480, 3508), (3000, 3000), (3700, 2077), (1200, 2400)):
+            for size in ((3508, 2480), (2480, 3508), (3000, 3000), (3700, 2077), (1200, 2400), (6614, 2480)):
                 with self.subTest(size=size):
                     data = png_page(size)
                     self.assertEqual(exporter.save_album_png(r"..\Fotos\CON.jpg", encoded(data)), {"status": "saved"})

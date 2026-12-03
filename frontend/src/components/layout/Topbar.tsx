@@ -45,21 +45,36 @@ const Topbar: React.FC<{
 
   useEffect(() => {
     let cancelled = false;
-    let requestGeneration = 0;
+    let runtimeRequest: AbortController | undefined;
+    let refreshPending = false;
     let timer: number | undefined;
     let runtimePoll: number | undefined;
     const checkedCheckpoints = new Map<string, string>();
 
     const refreshRuntime = () => {
-      const request = ++requestGeneration;
-      void fetchRuntimeInfo()
+      if (runtimeRequest) {
+        refreshPending = true;
+        return;
+      }
+      const request = new AbortController();
+      runtimeRequest = request;
+      const timeout = window.setTimeout(() => request.abort(), 8000);
+      void fetchRuntimeInfo(request.signal)
         .then((info) => {
-          if (cancelled || request !== requestGeneration) return;
+          if (cancelled) return;
           setRuntime(info);
           setRuntimeUnavailable(false);
         })
         .catch(() => {
-          if (!cancelled && request === requestGeneration) setRuntimeUnavailable(true);
+          if (!cancelled) setRuntimeUnavailable(true);
+        })
+        .finally(() => {
+          window.clearTimeout(timeout);
+          runtimeRequest = undefined;
+          if (!cancelled && refreshPending) {
+            refreshPending = false;
+            refreshRuntime();
+          }
         });
     };
 
@@ -95,6 +110,7 @@ const Topbar: React.FC<{
 
     return () => {
       cancelled = true;
+      runtimeRequest?.abort();
       window.clearTimeout(timer);
       window.clearInterval(runtimePoll);
       unsubscribe();

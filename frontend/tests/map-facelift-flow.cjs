@@ -70,6 +70,16 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     await locations.and(page.locator('[aria-pressed=true]')).waitFor();
     assert.equal(new URL(page.url()).hash, '#/weltkarte');
     await page.locator('.gps-map__marker').first().waitFor();
+    const worldBox = await map.getAttribute('viewBox');
+    await map.dispatchEvent('wheel', { deltaY: -120, cancelable: true, bubbles: true });
+    assert.equal(await map.getAttribute('viewBox'), worldBox, 'Plain wheel must keep map scale');
+    const mapBounds = await map.boundingBox();
+    await map.dispatchEvent('wheel', { ctrlKey: true, deltaY: -120, cancelable: true, bubbles: true,
+      clientX: mapBounds.x + mapBounds.width * .7, clientY: mapBounds.y + mapBounds.height / 2 });
+    await page.waitForFunction((initial) => document.querySelector('[data-map-zoom]').getAttribute('viewBox') !== initial, worldBox);
+    const [left, , width] = (await map.getAttribute('viewBox')).split(' ').map(Number);
+    assert.ok(Math.abs(left + .7 * width - 700) < 1, 'Modified wheel must preserve the world point under the cursor');
+    await page.getByRole('button', { name: 'Weltkarte anzeigen', exact: true }).click();
     const mapMarks = map.locator('[data-map-marker]');
     const firstMarker = mapMarks.first();
     await firstMarker.focus();
@@ -153,6 +163,17 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     await book.getByRole('region', { name: 'Druckvorschau' }).and(page.locator(':focus')).waitFor();
     await screenshot(page, 'druckvorschau-schmal');
     assert.equal(await book.getByLabel('Layout', { exact: true }).inputValue(), 'map');
+    const printFormat = book.getByLabel('Format', { exact: true });
+    const originalFormat = await printFormat.inputValue();
+    await printFormat.selectOption('book-spread');
+    await book.getByText('560 × 210 mm · 300 dpi · 6614 × 2480 px').waitFor();
+    await book.locator('.gps-album-dialog__fold-guide').waitFor();
+    await page.waitForFunction(() => document.querySelector('.gps-album-dialog__preview img')?.naturalWidth === 6614);
+    const spread = await preview.evaluate((image) => fetch(image.src).then((response) => response.text()));
+    assert.doesNotMatch(spread, /fold-guide|Falzzone/);
+    await book.getByRole('checkbox', { name: 'Falzzone anzeigen' }).uncheck();
+    await book.locator('.gps-album-dialog__fold-guide').waitFor({ state: 'hidden' });
+    await printFormat.selectOption(originalFormat);
     await book.getByLabel('Layout', { exact: true }).selectOption('list');
     await book.getByRole('button', { name: 'Nächste Seite', exact: true }).click();
     const pages = book.getByRole('group', { name: 'Fotobuchseiten' });

@@ -2242,7 +2242,7 @@ async function freshInstallFlow(browser, errors) {
 async function suggestionRefreshFlow(browser, errors) {
   const page = await newPage(browser, 1580, 740, errors);
   const proposals = Array.from({ length: 15 }, (_, index) => ({
-    cluster_id: index + 1, person_id: 1, person_name: `Person ${index + 1}`,
+    cluster_id: index + 1, person_id: index + 1, person_name: `Person ${index + 1}`,
     confidence: 0.95, support_count: 1, face_count: 1, recommended: true,
     proposal_token: `proposal-${index + 1}`, face_ids: [601],
     preview_face_ids: [601], reference_face_ids: [],

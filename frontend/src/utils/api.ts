@@ -122,6 +122,12 @@ export interface RuntimeInfo {
   provider_initialized?: boolean;
   host_platform: "windows" | "linux";
   display_platform?: "windows" | "linux";
+  hardware?: {
+    cpu_name: string | null;
+    architecture: string;
+    graphics: { vendor: string; pci_id: string }[];
+    graphics_complete: boolean;
+  } | null;
 }
 
 export interface ReleaseNotesSection {
@@ -165,6 +171,13 @@ export interface UpdateDownloadState {
   total_bytes?: number | null;
   sha256?: string;
   error?: string;
+  ubuntu_installation?: UbuntuInstallResult | null;
+}
+
+export interface UbuntuInstallResult {
+  version: string;
+  status: "pending" | "installed" | "shutdown_timeout" | "checksum_failed" | "apt_failed";
+  exit_code: number;
 }
 
 export interface AppSettings {
@@ -519,8 +532,8 @@ export async function recheckPhotoSources(): Promise<void> {
   if (!response.ok) throw new Error(await readApiError(response, "Die Prüfung konnte nicht gestartet werden."));
 }
 
-export async function fetchRuntimeInfo(): Promise<RuntimeInfo> {
-  const res = await apiFetch(`${API_BASE}/runtime`);
+export async function fetchRuntimeInfo(signal?: AbortSignal): Promise<RuntimeInfo> {
+  const res = await apiFetch(`${API_BASE}/runtime`, { signal });
   if (!res.ok) {
     throw new Error("Informationen zur Bilderkennung sind nicht verfügbar.");
   }

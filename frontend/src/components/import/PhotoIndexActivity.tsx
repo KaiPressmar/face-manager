@@ -47,9 +47,16 @@ export default function PhotoIndexActivity() {
     {indexes.map(([label, index]) => index?.enabled && <p key={label}>
         {label} · {number.format(index.indexed)} von {number.format(index.total)}
         {index.paused && " · pausiert"}
+        {index.storage_limited && " · wartet auf freien Speicherplatz"}
       </p>)}
     {work && (ready || work.boosted) && <div>
-      {work.boosted && <p role="status">Die Fotoindizes werden vorübergehend schneller aufgebaut.</p>}
+      {work.boosted && <p role="status">
+        {work.admission_paused ? "Die Beschleunigung wartet auf andere Aktivitäten."
+          : work.effective_workers === 0 ? "Die Beschleunigung wartet auf freien Arbeitsspeicher."
+            : "Die Beschleunigung ist eingeschaltet."}
+        {ready && work.active_workers !== undefined && work.effective_workers !== undefined &&
+          ` ${number.format(work.active_workers)} Indexaufgaben laufen. Bis zu ${number.format(work.effective_workers)} können parallel laufen, wenn die App frei ist.`}
+      </p>}
       <button type="button" className="secondary-button" disabled={busy} onClick={async () => {
         if (inFlight.current) return;
         inFlight.current = true;
