@@ -373,7 +373,9 @@ class SettingsApiTest(unittest.TestCase):
     @patch("backend.app.validate_database_file")
     @patch("backend.app.reset_import_resources")
     @patch("backend.app.init_db")
-    @patch("backend.app.os.replace")
+    @patch("backend.app.commit_restore")
+    @patch("backend.app.arm_restore")
+    @patch("backend.app.replace_restore_database")
     @patch("backend.app.import_queue")
     @patch("backend.app.os.close")
     @patch("backend.app.tempfile.mkstemp")
@@ -383,6 +385,8 @@ class SettingsApiTest(unittest.TestCase):
         _,
         import_queue,
         replace,
+        arm,
+        commit,
         init_db,
         reset_import_resources,
         validate_database_file,
@@ -399,7 +403,9 @@ class SettingsApiTest(unittest.TestCase):
 
         write_bytes.assert_called_once_with(b"sqlite")
         validate_database_file.assert_called_once()
-        replace.assert_called_once_with(app.Path("/tmp/import.sqlite"), app.Path(app.DB_PATH))
+        arm.assert_called_once_with(app.Path(app.DB_PATH), None, validate_database_file)
+        replace.assert_called_once_with(app.Path(app.DB_PATH), app.Path("/tmp/import.sqlite"))
+        commit.assert_called_once_with(app.Path(app.DB_PATH))
         init_db.assert_called_once_with(recover=False, scan_sources=False)
         schedule_version_clustering_upgrade.assert_called_once_with()
         reset_import_resources.assert_called_once_with()

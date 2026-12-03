@@ -9,6 +9,7 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ..services.library_recovery import has_pending_restore
 from ..config import DB_PATH
 from ..error_logging import configure_error_logging
 from ..services.face_geometry import face_boxes_overlap
@@ -277,7 +278,7 @@ def get_conn():
     try:
         return _open_connection()
     except sqlite3.DatabaseError as exc:
-        if not _is_recoverable_database_error(exc):
+        if not _is_recoverable_database_error(exc) or has_pending_restore(Path(DB_PATH)):
             raise
         recover_database(exc, "connection open")
         return _open_connection()

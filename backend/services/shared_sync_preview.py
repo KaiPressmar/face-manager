@@ -14,6 +14,7 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic
 from uuid import uuid4
 
 from ..config import get_data_root
@@ -421,12 +422,18 @@ class SharedLibraryPreview:
         self._thread = threading.Thread(target=self._loop, name="shared-library-preview", daemon=True)
         self._thread.start()
 
-    def stop(self) -> None:
+    def request_stop(self) -> None:
         self._stop.set()
         self._wake.set()
-        if self._thread is not None:
-            self._process.stop(timeout_seconds=1.5)
-            self._thread.join(timeout=0.5)
+
+    def stop(self, timeout: float = 2.0) -> bool:
+        self.request_stop()
+        deadline = monotonic() + timeout
+        reaped = self._process.stop(timeout_seconds=max(0.0, deadline - monotonic()))
+        if self._thread is None:
+            return reaped
+        self._thread.join(timeout=max(0.0, deadline - monotonic()))
+        return reaped and not self._thread.is_alive()
 
     def _request(self, req: dict, revision: int, *, before_start: Callable[[], bool] | None = None) -> dict:
         if not self._current(revision):

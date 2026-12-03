@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from contextlib import AbstractContextManager, nullcontext
 from time import monotonic
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -56,9 +57,11 @@ class FaceThumbnailWarmupQueue:
         batch_pause_seconds: float = 0.02,
         retry_seconds: float = 60.0,
         on_change: Optional[Callable[[], None]] = None,
+        work_slot: Callable[[], AbstractContextManager[bool]] = lambda: nullcontext(True),
     ) -> None:
         self._is_idle = is_idle
         self._on_change = on_change
+        self._work_slot = work_slot
         self._batch_size = max(1, int(batch_size))
         self._scan_limit = max(self._batch_size, int(scan_limit))
         self._idle_poll_seconds = max(0.25, float(idle_poll_seconds))
@@ -102,12 +105,16 @@ class FaceThumbnailWarmupQueue:
         )
         self._thread.start()
 
-    def stop(self, timeout: float = 5) -> bool:
-        """Return whether the worker stopped, retaining blocked workers on timeout."""
+    def request_stop(self) -> None:
         with self._lock:
             self._restart_on_exit = False
             self._stop_event.set()
             self._wake_event.set()
+
+    def stop(self, timeout: float = 5) -> bool:
+        """Return whether the worker stopped, retaining blocked workers on timeout."""
+        self.request_stop()
+        with self._lock:
             thread = self._thread
         if thread is not None:
             thread.join(timeout=timeout)
@@ -331,27 +338,32 @@ class FaceThumbnailWarmupQueue:
                     self._wait(self._idle_poll_seconds)
                     continue
 
-                if self._next_face_id() == 0:
-                    cycle_unresolved = 0
-                self._begin_cycle_if_needed()
-                with self._lock:
-                    if (generation != self._generation or self._state.user_paused
-                            or self._stop_event.is_set()):
+                with self._work_slot() as admitted:
+                    if not admitted:
+                        self._set_status("paused")
+                        self._wait(self._busy_poll_seconds)
                         continue
-                    self._active_batch = True
-                try:
-                    self._set_status("running")
-                    result = warm_missing_face_thumbnails(
-                        after_face_id=self._next_face_id(),
-                        max_created=self._batch_size,
-                        scan_limit=self._scan_limit,
-                        stop_event=self._stop_event,
-                    )
-                    if not self._record_batch(result, generation):
-                        continue
-                finally:
+                    if self._next_face_id() == 0:
+                        cycle_unresolved = 0
+                    self._begin_cycle_if_needed()
                     with self._lock:
-                        self._active_batch = False
+                        if (generation != self._generation or self._state.user_paused
+                                or self._stop_event.is_set()):
+                            continue
+                        self._active_batch = True
+                    try:
+                        self._set_status("running")
+                        result = warm_missing_face_thumbnails(
+                            after_face_id=self._next_face_id(),
+                            max_created=self._batch_size,
+                            scan_limit=self._scan_limit,
+                            stop_event=self._stop_event,
+                        )
+                        if not self._record_batch(result, generation):
+                            continue
+                    finally:
+                        with self._lock:
+                            self._active_batch = False
                 cycle_unresolved += result.skipped_missing_source + result.failed_faces
 
                 if result.reached_end:

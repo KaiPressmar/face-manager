@@ -48,3 +48,26 @@ class BackgroundTaskControl:
     def paused(self) -> bool:
         with self._condition:
             return self._paused
+
+
+class ImportPaused(Exception):
+    """Release an import worker at a checkpoint and leave its job resumable."""
+
+
+class ImportTaskControl(BackgroundTaskControl):
+    """Park an import by unwinding it, rather than holding execution slots."""
+
+    def __init__(self, shutdown: threading.Event) -> None:
+        super().__init__()
+        self._shutdown = shutdown
+
+    def is_set(self) -> bool:
+        return self._shutdown.is_set() or super().is_set()
+
+    def wait_if_paused(self) -> bool:
+        with self._condition:
+            if self._cancelled or self._shutdown.is_set():
+                return True
+            if self._paused:
+                raise ImportPaused()
+            return False

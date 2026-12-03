@@ -6,6 +6,7 @@ import logging
 import re
 import sqlite3
 from threading import RLock
+from time import monotonic
 from uuid import uuid4
 
 from ..config import get_data_root
@@ -81,17 +82,29 @@ class SharedLibraries:
             for profile in self._profiles.values():
                 profile.start(reload=False)
 
-    def stop(self) -> None:
+    def request_stop(self) -> None:
         with self._lock:
             self._started = False
             for profile in self._profiles.values():
-                profile._stop.set()
-                profile._wake.set()
-            for profile in self._profiles.values():
-                profile.stop()
+                profile.request_stop()
+
+    def stop(self, timeout: float = 2.0) -> bool:
+        self.request_stop()
+        deadline = monotonic() + timeout
+        with self._lock:
+            profiles = tuple(self._profiles.values())
+            lanes = {lane for lane, _, _ in self._analysis_requests.values()}
+            lanes.add(self._folder_probe)
             self._profiles.clear()
             with self._manifest_lock:
                 self._manifest_owners.clear()
+        # Even with no time to join, signal each subprocess to stop.
+        stopped = True
+        for lane in lanes:
+            stopped = lane.process.stop(timeout_seconds=max(0.0, deadline - monotonic())) and stopped
+        for profile in profiles:
+            stopped = profile.stop(max(0.0, deadline - monotonic())) and stopped
+        return stopped
 
     def _snapshot(self) -> dict:
         folders = []
@@ -224,11 +237,13 @@ class SharedLibraries:
             for profile in self._profiles.values():
                 profile.library_changed(restoring=restoring)
 
-    def begin_restore(self) -> bool:
+    def begin_restore(self, *, resume: bool = False) -> bool:
         with self._lock, ExitStack() as locks:
+            if self._restoring:
+                return resume
             for profile in self._profiles.values():
                 locks.enter_context(profile._lock)
-            if self._restoring or self._analysis_busy() or any(profile._preparing_backup or (profile._mutating and profile._process.busy)
+            if self._analysis_busy() or any(profile._preparing_backup or (profile._mutating and profile._process.busy)
                                       for profile in self._profiles.values()):
                 return False
             try:
