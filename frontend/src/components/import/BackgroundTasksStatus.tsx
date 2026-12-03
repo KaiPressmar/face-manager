@@ -716,6 +716,7 @@ const BackgroundTasksStatus: React.FC<{
   }, [clustering, queue, thumbnails, libraryTasks, localActivities]);
 
   const history = useMemo(() => {
+    if (!open) return [];
     const imported = queue?.jobs
       .filter((job) => TERMINAL_IMPORT_STATUSES.has(job.status))
       .map(importTask) ?? [];
@@ -724,7 +725,7 @@ const BackgroundTasksStatus: React.FC<{
     return [...byId.values()]
       .sort((left, right) => (right.finishedAt ?? "").localeCompare(left.finishedAt ?? ""))
       .slice(0, 8);
-  }, [queue, sessionHistory]);
+  }, [open, queue, sessionHistory]);
 
   const totalEta = activeTasks.some((task) => task.kind === "library") ? null : calculateOverallEta(queue, clustering, thumbnails);
   const runningCount = activeTasks.filter((task) => task.tone === "active").length;

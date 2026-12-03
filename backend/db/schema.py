@@ -6,6 +6,8 @@ import shutil
 import sqlite3
 import threading
 import unicodedata
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,6 +26,7 @@ _IMAGE_CONTENT_HASH_INDEX_SQL = (
     "ON image(content_hash) WHERE content_hash IS NOT NULL"
 )
 DATABASE_RECOVERY_LOCK = threading.Lock()
+_connection_busy_timeout = ContextVar[int | None]("connection_busy_timeout", default=None)
 FACE_REVIEW_STATUS_ACTIVE = "active"
 FACE_REVIEW_STATUS_UNKNOWN_PERSON = "unknown_person"
 FACE_REVIEW_STATUS_NOT_FACE = "not_face"
@@ -202,16 +205,31 @@ def _repair_cluster_integrity(cur):
     )
 
 
+@contextmanager
+def sqlite_busy_timeout(milliseconds: int):
+    """Set the wait budget for SQLite connections opened by this operation."""
+    token = _connection_busy_timeout.set(milliseconds)
+    try:
+        yield
+    finally:
+        _connection_busy_timeout.reset(token)
+
+
 def _open_connection():
     """Open a configured SQLite connection without recovery side effects."""
     Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.create_function("person_name_key", 1, normalize_person_name_key, deterministic=True)
-    conn.create_function("person_name_sort_key", 1, person_name_sort_key, deterministic=True)
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA busy_timeout = 5000")
-    conn.execute("PRAGMA foreign_keys = ON")
+    budget = _connection_busy_timeout.get()
+    conn = sqlite3.connect(DB_PATH, timeout=30 if budget is None else budget / 1000)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.create_function("person_name_key", 1, normalize_person_name_key, deterministic=True)
+        conn.create_function("person_name_sort_key", 1, person_name_sort_key, deterministic=True)
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute(f"PRAGMA busy_timeout = {5000 if budget is None else budget}")
+        conn.execute("PRAGMA foreign_keys = ON")
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
@@ -865,6 +883,20 @@ def _create_person_suggestion_generation(cur):
            )"""
     )
     cur.execute("INSERT OR IGNORE INTO person_suggestion_append_state VALUES (1, 0)")
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS person_suggestion_review_state (
+               id INTEGER PRIMARY KEY CHECK (id = 1),
+               generation INTEGER NOT NULL,
+               processed_generation INTEGER NOT NULL
+           )"""
+    )
+    cur.execute("INSERT OR IGNORE INTO person_suggestion_review_state VALUES (1, 0, 0)")
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS person_suggestion_review_cluster (
+               cluster_id INTEGER PRIMARY KEY REFERENCES cluster(id) ON DELETE CASCADE,
+               face_count INTEGER NOT NULL
+           )"""
+    )
     if capture_evidence_migration:
         cur.execute("DELETE FROM cluster_person_suggestion WHERE status = 'pending'")
         cur.execute("UPDATE person_suggestion_state SET generation = generation + 1 WHERE id = 1")

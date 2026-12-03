@@ -52,7 +52,7 @@ from .config import (
     get_frontend_dist_dir,
 )
 from .db.errors import sqlite_is_busy
-from .db.schema import get_conn, init_db
+from .db.schema import get_conn, init_db, sqlite_busy_timeout
 from .error_logging import (
     DEFAULT_FILE_LOG_LEVEL,
     configure_error_logging,
@@ -182,6 +182,7 @@ from .services.storage import (
     DEFAULT_UI_THEME,
     ManualFaceConflictError,
     StaleFaceAssignmentError,
+    PersonSuggestionBusyError,
     StalePersonSuggestionError,
     _safe_float,
     assign_cluster_to_person,
@@ -373,15 +374,21 @@ def _describe_background_activity() -> str | None:
 
 # How long an interactive write waits for a background pass to step aside.
 CLUSTER_YIELD_TIMEOUT_SECONDS = 2.0
+INTERACTIVE_LIBRARY_LOCK_TIMEOUT_SECONDS = .15
+INTERACTIVE_SQLITE_BUSY_TIMEOUT_MS = 250
+
+
+def _library_write_busy() -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail="Die Bibliothek speichert gerade andere Änderungen. Versuche es gleich erneut.",
+        headers={"Retry-After": "2"},
+    )
 
 
 def _raise_if_sqlite_write_busy(error: sqlite3.OperationalError) -> None:
     if sqlite_is_busy(error):
-        raise HTTPException(
-            status_code=503,
-            detail="Die Bibliothek speichert gerade andere Änderungen. Versuche es gleich erneut.",
-            headers={"Retry-After": "2"},
-        ) from error
+        raise _library_write_busy() from error
 
 
 @contextmanager
@@ -389,12 +396,25 @@ def _handle_sqlite_write_contention():
     """Report a busy write after its transaction has rolled back."""
     try:
         yield
+    except PersonSuggestionBusyError as error:
+        raise _library_write_busy() from error
     except sqlite3.OperationalError as error:
         _raise_if_sqlite_write_busy(error)
         raise
 
 
-def safe_cluster_mutation(function):
+@contextmanager
+def _interactive_library_write():
+    if not library.write_lock.acquire(timeout=INTERACTIVE_LIBRARY_LOCK_TIMEOUT_SECONDS):
+        raise _library_write_busy()
+    try:
+        with sqlite_busy_timeout(INTERACTIVE_SQLITE_BUSY_TIMEOUT_MS):
+            yield
+    finally:
+        library.write_lock.release()
+
+
+def safe_cluster_mutation(function=None, *, interactive=False):
     """Give interactive writes priority over background clustering.
 
     Reclustering is a low-priority optimisation, so it must never block the
@@ -403,11 +423,14 @@ def safe_cluster_mutation(function):
     over the writer slot. Nothing is lost: unfinished groups keep their dirty
     markers and are rebuilt on the next idle run.
     """
+    if function is None:
+        return partial(safe_cluster_mutation, interactive=interactive)
+
     @wraps(function)
     def guarded(*args, **kwargs):
         generation = library.get_generation()
-        auto_cluster_queue.request_cancel(timeout=CLUSTER_YIELD_TIMEOUT_SECONDS)
-        with library.write_lock:
+        auto_cluster_queue.request_cancel(timeout=0 if interactive else CLUSTER_YIELD_TIMEOUT_SECONDS)
+        with (_interactive_library_write() if interactive else library.write_lock):
             library.get_generation(generation)
             return function(*args, **kwargs)
 
@@ -545,7 +568,7 @@ def _import_compute_slot():
     return photo_work.slot(
         "import-inference", _library_work_allowed,
         cost=WorkCost(memory_mib=192, gpu=int(get_compute_mode() == "gpu")),
-        foreground_job=True,
+        foreground_job=True, yield_to_foreground=True,
     )
 
 
@@ -553,8 +576,9 @@ _import_processor = ImportProcessor(
     shared_analysis=_shared_analysis, work_slot=_import_compute_slot,
     input_slot=lambda: photo_work.slot(
         "import-source", _library_work_allowed,
-        cost=WorkCost(cpu=0, memory_mib=96, io=1), foreground_job=True,
+        cost=WorkCost(cpu=0, memory_mib=96, io=1), foreground_job=True, yield_to_foreground=True,
     ),
+    write_slot=lambda: photo_work.import_writer_slot(_library_work_allowed),
     observe=partial(photo_work.observe, "import-image"),
 )
 
@@ -868,9 +892,19 @@ def _person_suggestion_work_ready() -> bool:
     )
 
 
+def _refresh_person_suggestions_in_background() -> bool:
+    with sqlite_busy_timeout(100):
+        try:
+            return refresh_pending_person_suggestions(can_publish=_person_suggestion_work_ready)
+        except sqlite3.OperationalError as error:
+            if not sqlite_is_busy(error):
+                raise
+            return False
+
+
 person_suggestion_worker = PersonSuggestionWorker(
     _person_suggestion_work_ready,
-    lambda: refresh_pending_person_suggestions(can_publish=_person_suggestion_work_ready),
+    _refresh_person_suggestions_in_background,
     lambda: event_hub.publish("person-suggestions", {}),
     work_slot=lambda: photo_work.slot("person-suggestions", _person_suggestion_work_ready),
 )
@@ -1445,7 +1479,7 @@ def api_full_changelog():
 def api_acknowledge_current_changelog():
     """Remember that the running version's notes were dismissed."""
     generation = library.get_generation()
-    with _handle_sqlite_write_contention(), library.write_lock:
+    with _handle_sqlite_write_contention(), _interactive_library_write():
         library.get_generation(generation)
         set_last_seen_changelog_version(APP_VERSION)
     return {"version": APP_VERSION, "seen": True}
@@ -1858,7 +1892,7 @@ def _save_preview_cache_limit(value: object) -> int | None:
     return limit
 
 
-@safe_cluster_mutation
+@safe_cluster_mutation(interactive=True)
 def _update_library_settings(data: dict, expected_library_id: str | None = None):
     from .error_logging import set_runtime_file_log_level
     from .services.storage import library_settings_transaction
@@ -2719,7 +2753,7 @@ def api_person_suggestions(response: Response):
 
 
 @app.post("/api/person-suggestions/accept")
-@safe_cluster_mutation
+@safe_cluster_mutation(interactive=True)
 def api_accept_person_suggestions(data: dict = Body(...)):
     """Confirm one or several proposals in a single user action."""
     assignments = data.get("assignments")
@@ -2749,14 +2783,15 @@ def api_accept_person_suggestions(data: dict = Body(...)):
 
 
 @app.post("/api/person-suggestions/{cluster_id}/dismiss")
-@safe_cluster_mutation
+@safe_cluster_mutation(interactive=True)
 def api_dismiss_person_suggestion(cluster_id: int, data: dict | None = Body(default=None)):
     """Dismiss a proposal while leaving its cluster unassigned."""
     token = (data or {}).get("proposal_token")
     if not isinstance(token, str) or not token:
         raise HTTPException(status_code=409, detail="Lade die Vorschläge neu und versuche es erneut.")
     try:
-        dismiss_person_suggestion(cluster_id, token)
+        with _handle_sqlite_write_contention():
+            dismiss_person_suggestion(cluster_id, token)
     except StalePersonSuggestionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     notify_clusters_changed("dismiss_person_suggestion")
@@ -3028,7 +3063,7 @@ def _expected_review_face_metadata(rows: list[dict]) -> dict[int, tuple[str, boo
 
 
 @app.post("/api/faces/batch")
-@safe_cluster_mutation
+@safe_cluster_mutation(interactive=True)
 def api_batch_update_faces(data: dict = Body(...)):
     """Apply one batch review action to selected faces."""
     action = str(data.get("action") or "").strip()

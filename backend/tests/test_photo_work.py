@@ -166,6 +166,43 @@ class PhotoWorkTest(unittest.TestCase):
                                  {"cpu": 0, "memory_mib": 128, "gpu": 1, "io": 1})
         self.assertTrue(self.work.drain_background(timeout=0))
 
+    def test_import_compute_yields_to_the_normal_ui_but_can_be_boosted(self):
+        self.assertTrue(self.work.begin_request(foreground=True, mutation=False))
+        try:
+            with self.work.slot("import", foreground_job=True, yield_to_foreground=True) as admitted:
+                self.assertFalse(admitted)
+            with self.work.slot("interactive-preview", foreground_job=True) as admitted:
+                self.assertTrue(admitted)
+            self.work.boost()
+            with self.work.slot("import", foreground_job=True, yield_to_foreground=True) as admitted:
+                self.assertTrue(admitted)
+        finally:
+            self.work.end_request(foreground=True, mutation=False)
+        self.work.reset_boost()
+        with self.work.slot("import", foreground_job=True, yield_to_foreground=True) as admitted:
+            self.assertTrue(admitted)
+            with self.work.slot("import", foreground_job=True, yield_to_foreground=True) as next_import:
+                self.assertFalse(next_import)
+            self.work.boost()
+            with self.work.slot("import", foreground_job=True, yield_to_foreground=True) as next_import:
+                self.assertTrue(next_import)
+
+    def test_import_writer_gives_waiting_interactive_changes_priority_in_boost(self):
+        self.work.boost()
+        with self.work.import_writer_slot(lambda: True) as first:
+            self.assertTrue(first)
+            self.assertFalse(self.work.drain_background(timeout=0))
+            self.assertTrue(self.work.begin_request(foreground=True, mutation=True))
+            with self.work.import_writer_slot(lambda: True) as next_writer:
+                self.assertFalse(next_writer)
+        try:
+            with self.work.import_writer_slot(lambda: True) as next_writer:
+                self.assertFalse(next_writer)
+        finally:
+            self.work.end_request(foreground=True, mutation=True)
+        with self.work.import_writer_slot(lambda: True) as next_writer:
+            self.assertTrue(next_writer)
+
     def test_memory_pressure_delays_index_and_releases_capacity_after_recovery(self):
         available = 300
         work = PhotoWork(clock=lambda: self.now, boost_workers=2, memory_headroom=lambda: available)

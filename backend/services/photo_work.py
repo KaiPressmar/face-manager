@@ -150,6 +150,7 @@ class PhotoWork:
         self._lock = threading.Condition()
         self._foreground = self._mutations = self._background = 0
         self._automatic = self._indexes = 0
+        self._import_writer = False
         self._used = [0, 0, 0, 0]
         self._metrics: dict[tuple[str, str], deque[float]] = defaultdict(lambda: deque(maxlen=128))
         self._waiting_since: dict[str, float] = {}
@@ -250,7 +251,7 @@ class PhotoWork:
     @contextmanager
     def slot(self, name: str, eligible: Callable[[], bool] = lambda: True, *,
              cost: WorkCost = WorkCost(), foreground_job: bool = False,
-             index: bool = False) -> Iterator[bool]:
+             index: bool = False, yield_to_foreground: bool = False) -> Iterator[bool]:
         """Try to reserve one bounded work quantum; callers can park on denial."""
         allowed = False
         units = cost.units()
@@ -262,10 +263,13 @@ class PhotoWork:
                 boost = now < self._boost_until
                 index_capacity = self._index_capacity_locked(now)
                 limits = (self._boost_workers, self._memory_limit, 1, self._boost_workers)
+                if yield_to_foreground and not boost:
+                    limits = (1, self._memory_limit, 1, 1)
                 automatic_room = self._automatic < (self._boost_workers if boost else 1)
                 allowed = (
                     not self._installing and not self._closing
                     and (foreground_job or (self._may_start_locked(now) and automatic_room))
+                    and (not yield_to_foreground or boost or not (self._foreground or self._mutations))
                     and (not index or self._indexes < index_capacity)
                     and all(not demand or active + demand <= limit
                             for active, demand, limit in zip(self._used, units, limits))
@@ -292,6 +296,32 @@ class PhotoWork:
                     for i, unit in enumerate(units):
                         self._used[i] -= unit
                     self._metrics[name, "execution"].append(self._clock() - now)
+                    self._lock.notify_all()
+
+    @contextmanager
+    def import_writer_slot(self, eligible: Callable[[], bool]) -> Iterator[bool]:
+        """Admit one import transaction while no interactive write is waiting."""
+        admitted = False
+        if eligible():
+            with self._lock:
+                now = self._clock()
+                admitted = (not self._installing and not self._closing and not self._mutations
+                            and not self._import_writer and (not self._foreground or now < self._boost_until))
+                if admitted:
+                    self._import_writer = True
+                    self._background += 1
+                    since = self._waiting_since.pop("import-write", now)
+                    self._metrics["import-write", "wait"].append(now - since)
+                else:
+                    self._waiting_since.setdefault("import-write", now)
+        try:
+            yield admitted
+        finally:
+            if admitted:
+                with self._lock:
+                    self._import_writer = False
+                    self._background -= 1
+                    self._metrics["import-write", "execution"].append(self._clock() - now)
                     self._lock.notify_all()
 
     def observe(self, name: str, phase: str, seconds: float) -> None:

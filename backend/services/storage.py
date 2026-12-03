@@ -2574,6 +2574,22 @@ def load_all_embeddings() -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
 _person_suggestion_epoch_lock = Lock()
 _person_suggestion_epoch = uuid4().hex
 _PERSON_SUGGESTION_PREVIEW_LIMIT = 6
+_PERSON_SUGGESTION_REVIEW_FACE_LIMIT = 1024
+
+
+def _person_suggestion_generation(cur):
+    return cur.execute(
+        """SELECT state.generation, state.processed_generation,
+                  state.generation > state.processed_generation AS pending,
+                  state.generation IN (state.processed_generation, appended.generation) AS unchanged_references,
+                  state.generation > state.processed_generation
+                    AND state.generation = reviewed.generation
+                    AND state.processed_generation = reviewed.processed_generation AS continuing_review
+           FROM person_suggestion_state state
+           JOIN person_suggestion_append_state appended USING (id)
+           JOIN person_suggestion_review_state reviewed USING (id)
+           WHERE state.id = 1"""
+    ).fetchone()
 
 
 class StalePersonSuggestionError(ValueError):
@@ -2581,6 +2597,20 @@ class StalePersonSuggestionError(ValueError):
 
     def __init__(self, message="Mindestens ein Personenvorschlag hat sich geändert. Prüfe die aktualisierte Liste."):
         super().__init__(message)
+
+
+class PersonSuggestionBusyError(RuntimeError):
+    """The background publisher currently owns the proposal snapshot."""
+
+
+@contextmanager
+def _interactive_person_suggestion_lock():
+    if not _person_suggestion_epoch_lock.acquire(timeout=.15):
+        raise PersonSuggestionBusyError()
+    try:
+        yield
+    finally:
+        _person_suggestion_epoch_lock.release()
 
 
 def invalidate_person_suggestion_epoch() -> None:
@@ -2945,13 +2975,27 @@ def refresh_pending_person_suggestions(can_publish=None) -> bool:
         epoch = _person_suggestion_epoch
     with closing(get_conn()) as read:
         read.execute("BEGIN")
-        state = read.execute("SELECT generation, processed_generation FROM person_suggestion_state WHERE id = 1").fetchone()
-        if state is None or state["processed_generation"] >= state["generation"]:
+        state = _person_suggestion_generation(read)
+        if state is None or not state["pending"]:
             return False
         generation = int(state["generation"])
         proposals = _collect_person_proposals(read, can_continue)
         if proposals is None:
             return False
+        previous_tokens = {}
+        if state["unchanged_references"] or state["continuing_review"]:
+            # Preserve open reviews only when all published evidence and scores
+            # are identical following a change tracked by one of the writers.
+            previous_tokens = {
+                tuple(row)[:-1]: row["snapshot_token"]
+                for row in read.execute(
+                    """SELECT cluster_id, person_id, confidence, best_distance, runner_up_margin, support_count,
+                              face_count, support_ratio, eligible_face_ids, reference_face_ids, proposal_kind,
+                              independent_capture_count, snapshot_token
+                       FROM cluster_person_suggestion WHERE status = 'pending' AND generation = ?""",
+                    (state["processed_generation"],),
+                )
+            }
 
     with _person_suggestion_epoch_lock:
         if epoch != _person_suggestion_epoch or (can_publish is not None and not can_publish()):
@@ -2978,9 +3022,10 @@ def refresh_pending_person_suggestions(can_publish=None) -> bool:
                        face_count, support_ratio, eligible_face_ids, reference_face_ids,
                        proposal_kind, independent_capture_count, generation, snapshot_token
                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                ((*proposal, generation, uuid4().hex) for proposal in proposals
+                ((*proposal, generation, previous_tokens.get(proposal) or uuid4().hex) for proposal in proposals
                  if dismissed.get(proposal[0]) != (proposal[1], proposal[8])),
             )
+            write.execute("DELETE FROM person_suggestion_review_cluster")
     return True
 
 
@@ -3284,14 +3329,12 @@ def accept_review_suggestions(
 
 
 _PUBLISHED_PERSON_SUGGESTIONS = """
-    SELECT s.*, p.name AS person_name,
-           state.generation IN (state.processed_generation, appended.generation) AS reviewable
+    SELECT s.*, p.name AS person_name
     FROM cluster_person_suggestion s
     JOIN cluster c ON c.id = s.cluster_id AND c.person_id IS NULL
     JOIN person p ON p.id = s.person_id
     JOIN person_suggestion_state state ON state.id = 1
         AND s.generation = state.processed_generation
-    JOIN person_suggestion_append_state appended ON appended.id = state.id
     WHERE s.status = 'pending' AND s.snapshot_token IS NOT NULL
         AND s.eligible_face_ids IS NOT NULL AND s.reference_face_ids IS NOT NULL
         AND s.proposal_kind IS NOT NULL AND s.independent_capture_count IS NOT NULL
@@ -3317,12 +3360,9 @@ def get_person_suggestion_snapshot() -> tuple[list[dict], bool, str, bool]:
     """Read published suggestions and whether they can still be reviewed."""
     with _person_suggestion_epoch_lock, closing(get_conn()) as conn:
         conn.execute("BEGIN")
-        pending, reviewable = map(bool, conn.execute(
-            """SELECT state.generation > state.processed_generation,
-                      state.generation IN (state.processed_generation, appended.generation)
-               FROM person_suggestion_state state JOIN person_suggestion_append_state appended USING (id)
-               WHERE state.id = 1"""
-        ).fetchone())
+        state = _person_suggestion_generation(conn)
+        pending = bool(state["pending"])
+        reviewable = state["unchanged_references"] or state["continuing_review"]
         if not reviewable:
             return [], pending, _person_suggestion_epoch, False
         unchanged = f"AND {_UNCHANGED_SUGGESTION_MEMBERSHIP}" if pending else ""
@@ -3354,7 +3394,7 @@ def get_person_suggestion_snapshot() -> tuple[list[dict], bool, str, bool]:
         return result, pending, _person_suggestion_epoch, True
 
 
-def _require_person_suggestion(cur, cluster_id: int, proposal_token: str):
+def _require_person_suggestion(cur, cluster_id: int, proposal_token: str, state):
     row = cur.execute(
         f"""{_PUBLISHED_PERSON_SUGGESTIONS}
             AND s.cluster_id = ?
@@ -3363,7 +3403,7 @@ def _require_person_suggestion(cur, cluster_id: int, proposal_token: str):
     ).fetchone()
     if row is None or proposal_token != _proposal_token(row):
         raise StalePersonSuggestionError()
-    if not row["reviewable"]:
+    if not (state["unchanged_references"] or state["continuing_review"]):
         raise StalePersonSuggestionError(
             "Die Prüfdaten haben sich geändert. Sobald die Vorschläge aktualisiert sind, kannst du sie erneut prüfen."
         )
@@ -3374,9 +3414,18 @@ def dismiss_person_suggestion(cluster_id: int, proposal_token: str | None = None
     """Dismiss the exact proposal the client reviewed."""
     if not proposal_token:
         raise StalePersonSuggestionError()
-    with _person_suggestion_epoch_lock, closing(get_conn()) as conn, conn:
+    with _interactive_person_suggestion_lock(), closing(get_conn()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
-        _require_person_suggestion(conn, cluster_id, proposal_token)
+        state = _person_suggestion_generation(conn)
+        row = _require_person_suggestion(conn, cluster_id, proposal_token, state)
+        if state["continuing_review"]:
+            competitors = _new_person_suggestion_competitors(conn, row["person_id"])
+            if len(competitors):
+                faces = conn.execute(
+                    "SELECT embedding FROM face WHERE cluster_id = ? AND review_status = ?",
+                    (cluster_id, FACE_REVIEW_STATUS_ACTIVE),
+                )
+                _validate_new_competing_evidence(conn, row, faces, competitors)
         conn.execute(
             """UPDATE cluster_person_suggestion SET status = 'dismissed', updated_at = CURRENT_TIMESTAMP
                WHERE cluster_id = ?""",
@@ -3486,6 +3535,56 @@ def _validate_person_proposal_proof(cur, row, active_faces, eligible_ids):
             raise StalePersonSuggestionError()
 
 
+def _new_person_suggestion_competitors(cur, person_id):
+    rows = cur.execute(
+        """SELECT f.embedding FROM person_suggestion_review_cluster added
+           JOIN cluster c ON c.id = added.cluster_id
+           JOIN face f ON f.cluster_id = c.id
+           WHERE c.person_id <> ? AND f.review_status = ?""",
+        (person_id, FACE_REVIEW_STATUS_ACTIVE),
+    )
+    return _valid_face_vectors(rows)[1]
+
+
+def _validate_new_competing_evidence(cur, proposal, active_faces, competitors):
+    """Conservatively check added prototypes without rescoring the library."""
+    if not len(competitors):
+        return
+    _, vectors = _valid_face_vectors(active_faces)
+    profile = get_clustering_profile(cur)
+    anchor = profile["person_anchor_threshold"]
+    margin = profile["ambiguity_margin"]
+    if proposal["proposal_kind"] == "hint":
+        anchor, margin = min(anchor, 0.22), max(margin, 0.12)
+    # Each new prototype is a normalized face from its newly named cluster.
+    # Using all of that cluster's faces bounds the possible change to the margin.
+    minimum_similarity = 1 - anchor - margin - 1e-6
+    for start in range(0, len(vectors), 256):
+        if np.any(vectors[start:start + 256] @ competitors.T >= minimum_similarity):
+            raise StalePersonSuggestionError(
+                "Eine gerade bestätigte Zuordnung kann zu denselben Gesichtern passen. "
+                "Prüfe diesen Vorschlag nach der Aktualisierung erneut."
+            )
+
+
+def _continue_person_suggestion_review(cur, state, new_clusters):
+    if not state["continuing_review"]:
+        cur.execute("DELETE FROM person_suggestion_review_cluster")
+    (prior_face_count,) = cur.execute(
+        "SELECT COALESCE(SUM(face_count), 0) FROM person_suggestion_review_cluster"
+    ).fetchone()
+    if prior_face_count + sum(count for _, count in new_clusters) > _PERSON_SUGGESTION_REVIEW_FACE_LIMIT:
+        # Waiting for the next published generation is safer than omitting evidence.
+        return
+    cur.executemany("INSERT INTO person_suggestion_review_cluster VALUES (?, ?)", new_clusters)
+    cur.execute(
+        """UPDATE person_suggestion_review_state
+           SET generation = (SELECT generation FROM person_suggestion_state WHERE id = 1), processed_generation = ?
+           WHERE id = 1""",
+        (state["processed_generation"],),
+    )
+
+
 def accept_person_suggestion_assignments(assignments: list[dict], *, record_history: bool = False):
     """Assign only the explicitly confirmed faces from current proposals."""
     if not isinstance(assignments, list) or not assignments:
@@ -3509,13 +3608,15 @@ def accept_person_suggestion_assignments(assignments: list[dict], *, record_hist
         seen_clusters.add(cluster_id)
         normalized.append((person_id, cluster_id, token, scope, face_ids))
 
-    with _person_suggestion_epoch_lock, closing(get_conn()) as conn, conn:
+    with _interactive_person_suggestion_lock(), closing(get_conn()) as conn, conn:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
+        state = _person_suggestion_generation(cur)
         # Validate every selection before changing any assignment or generation.
         selections = []
+        competitors_by_person = {}
         for person_id, cluster_id, token, scope, face_ids in normalized:
-            row = _require_person_suggestion(cur, cluster_id, token)
+            row = _require_person_suggestion(cur, cluster_id, token, state)
             eligible = json.loads(row["eligible_face_ids"])
             proof_ids = set(eligible)
             if len(proof_ids) != len(eligible):
@@ -3541,14 +3642,20 @@ def accept_person_suggestion_assignments(assignments: list[dict], *, record_hist
             if len(active_faces) != row["face_count"] or not set(face_ids).issubset(face["id"] for face in active_faces):
                 raise StalePersonSuggestionError()
             _validate_person_proposal_proof(cur, row, active_faces, proof_ids)
+            if state["continuing_review"]:
+                if person_id not in competitors_by_person:
+                    competitors_by_person[person_id] = _new_person_suggestion_competitors(cur, person_id)
+                _validate_new_competing_evidence(cur, row, active_faces, competitors_by_person[person_id])
             selected_ids = set(face_ids)
             selections.extend((person_id, face) for face in active_faces if face["id"] in selected_ids)
 
         _validate_proposal_photo_choices(cur, selections)
+        new_clusters = []
 
         def mutate():
             for person_id, cluster_id, _token, _scope, face_ids in normalized:
-                _create_cluster_for_faces(cur, face_ids, person_id=person_id)
+                new_cluster = _create_cluster_for_faces(cur, face_ids, person_id=person_id)
+                new_clusters.append((new_cluster, len(face_ids)))
                 record_assignment_provenance(cur, face_ids, "accepted")
                 cur.execute("DELETE FROM cluster_person_suggestion WHERE cluster_id = ?", (cluster_id,))
                 cur.execute("DELETE FROM cluster_review_suggestion WHERE cluster_id = ?", (cluster_id,))
@@ -3558,6 +3665,7 @@ def accept_person_suggestion_assignments(assignments: list[dict], *, record_hist
 
         selected = [face_id for *_, face_ids in normalized for face_id in face_ids]
         result = record_face_action(cur, selected, "accept_person_suggestions", mutate) if record_history else mutate()
+        _continue_person_suggestion_review(cur, state, new_clusters)
     invalidate_image_query_cache()
     return result
 

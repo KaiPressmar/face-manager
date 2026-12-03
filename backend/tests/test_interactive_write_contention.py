@@ -62,6 +62,9 @@ class InteractiveWriteContentionTest(unittest.TestCase):
               patch.object(storage, "get_conn", side_effect=short_wait),
               patch("backend.error_logging.set_runtime_file_log_level") as set_runtime_level,
               patch.object(app.shared_library_preview, "local_face_history_allowed", return_value=nullcontext(True))):
+            with storage._person_suggestion_epoch_lock:
+                blocked = submit(client, "POST", "/api/person-suggestions/accept", selection)
+                self.assertEqual(blocked.status_code, 503, blocked.text)
             writer.execute("BEGIN IMMEDIATE")
             try:
                 for method, path, data in [*requests, across_batch]:
@@ -97,3 +100,18 @@ class InteractiveWriteContentionTest(unittest.TestCase):
         with self.assertRaisesRegex(sqlite3.OperationalError, "no such table"):
             with app._handle_sqlite_write_contention():
                 raise sqlite3.OperationalError("no such table")
+
+    def test_interactive_write_budget_is_local_to_the_operation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(schema, "DB_PATH", str(Path(directory) / "library.sqlite")):
+                schema.init_db(scan_sources=False)
+                with app._interactive_library_write(), closing(schema.get_conn()) as conn:
+                    self.assertEqual(conn.execute("PRAGMA busy_timeout").fetchone()[0],
+                                     app.INTERACTIVE_SQLITE_BUSY_TIMEOUT_MS)
+                with closing(schema.get_conn()) as conn:
+                    self.assertEqual(conn.execute("PRAGMA busy_timeout").fetchone()[0], 5000)
+                with closing(TestClient(app.app)) as client:
+                    with app.library.write_lock:
+                        blocked = client.post("/api/changelog/current/acknowledge")
+                        self.assertEqual(blocked.status_code, 503, blocked.text)
+                    self.assertEqual(client.post("/api/changelog/current/acknowledge").status_code, 200)

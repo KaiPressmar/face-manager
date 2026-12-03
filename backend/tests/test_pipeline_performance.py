@@ -30,6 +30,7 @@ from backend.services.pipeline import (
     ImportResources,
     ImportSourceUnavailable,
     _file_identity,
+    _IMPORT_INDEX_LOCK,
     _filesystem_path,
     _matches_imported_identity,
     _stored_filesystem_path,
@@ -283,6 +284,31 @@ class HashedImageIteratorTest(unittest.TestCase):
 
 
 class ParallelImportIntegrationTest(unittest.TestCase):
+    def test_clusterer_invalidation_does_not_wait_for_the_index_loader(self):
+        resources = ImportResources()
+        loading = threading.Event()
+        release = threading.Event()
+
+        def delayed_connection():
+            loading.set()
+            if not release.wait(5):
+                raise TimeoutError("Index load was not released")
+            return schema.get_conn()
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(schema, "DB_PATH", str(Path(directory) / "library.sqlite")):
+                schema.init_db(scan_sources=False)
+                with (patch("backend.services.pipeline.get_conn", side_effect=delayed_connection),
+                      ThreadPoolExecutor(max_workers=2) as executor):
+                    load = executor.submit(resources.get_clusterer)
+                    try:
+                        self.assertTrue(loading.wait(3))
+                        executor.submit(resources.reset_clusterer).result(timeout=2)
+                    finally:
+                        release.set()
+                    previous = load.result(timeout=3)
+                    self.assertIsNot(resources.get_clusterer(), previous)
+
     def test_executor_shutdown_between_hashes_preserves_work_across_restart(self):
         for interruption in ("unexpected", "shutdown", "pause", "cancel"):
             with self.subTest(interruption=interruption):
@@ -380,6 +406,114 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                             "SELECT COUNT(*) FROM import_photo WHERE job_id = ?", (job_id,),
                         ).fetchone()[0], 2)
                 finally:
+                    self.assertTrue(queue.stop())
+
+    def test_import_write_admission_parks_without_writer_and_resumes_once(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            originals, copies = root / "originals", root / "copies"
+            originals.mkdir()
+            copies.mkdir()
+            original = originals / "photo.png"
+            alias = copies / "copy.png"
+            Image.new("RGB", (32, 32), "red").save(original)
+            alias.write_bytes(original.read_bytes())
+            denied = threading.Event()
+            allow_write = threading.Event()
+            loading_index = threading.Event()
+            release_index = threading.Event()
+
+            @contextmanager
+            def write_slot():
+                granted = allow_write.is_set()
+                if not granted:
+                    denied.set()
+                yield granted
+
+            def wait_for_status(job_id, status):
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    snapshot = queue.snapshot()
+                    job = next(item for item in snapshot["jobs"] if item["id"] == job_id)
+                    if job["status"] == status and job_id not in snapshot["active_job_ids"]:
+                        return
+                    time.sleep(.02)
+                self.fail(f"Expected {status} for {job_id}, found {snapshot}")
+
+            def foreground_can_write(message):
+                with closing(schema.get_conn()) as conn, conn:
+                    conn.execute("PRAGMA busy_timeout = 100")
+                    conn.execute("BEGIN IMMEDIATE")
+                    conn.execute("INSERT INTO person(name) VALUES (?)", (message,))
+
+            def assert_parked_without_locks(message):
+                self.assertTrue(denied.wait(5))
+                self.assertTrue(_IMPORT_INDEX_LOCK.acquire(timeout=1))
+                _IMPORT_INDEX_LOCK.release()
+                foreground_can_write(message)
+
+            resources = ImportResources()
+            real_get_clusterer = resources.get_clusterer
+
+            def slow_get_clusterer():
+                loading_index.set()
+                if not release_index.wait(5):
+                    raise AssertionError("Cold index load was not released")
+                return real_get_clusterer()
+
+            model = Mock()
+            model.detect_and_embed.return_value = [{
+                "bbox": (4, 4, 20, 20), "embedding": np.eye(1, 512, dtype=np.float32)[0],
+            }]
+            with (
+                patch.object(schema, "DB_PATH", str(root / "library.sqlite")),
+                patch.object(resources, "get_model", return_value=model),
+                patch.object(resources, "get_clusterer", side_effect=slow_get_clusterer),
+                patch("backend.services.pipeline.get_import_worker_count", return_value=1),
+            ):
+                schema.init_db(scan_sources=False)
+                processor = ImportProcessor(resources, write_slot=write_slot)
+                queue = ImportQueue(processor, max_concurrent_jobs=1, processing_slots=1)
+                try:
+                    first_id = queue.enqueue(str(originals))["id"]
+                    self.assertTrue(loading_index.wait(5))
+                    self.assertFalse(denied.is_set(), "Writer permit was requested during cold index preparation")
+                    foreground_can_write("foreground during index preparation")
+                    release_index.set()
+                    assert_parked_without_locks("foreground before analysis write")
+                    queue.pause(first_id)
+                    wait_for_status(first_id, "paused")
+                    with closing(schema.get_conn()) as conn:
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 0)
+                    allow_write.set()
+                    queue.resume(first_id)
+                    wait_for_status(first_id, "completed")
+
+                    denied.clear()
+                    allow_write.clear()
+                    alias_id = queue.enqueue(str(copies))["id"]
+                    assert_parked_without_locks("foreground before duplicate attach")
+                    queue.cancel(alias_id)
+                    wait_for_status(alias_id, "cancelled")
+                    with closing(schema.get_conn()) as conn:
+                        self.assertEqual(conn.execute("SELECT path FROM image_location").fetchone()[0], str(original))
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM image_location").fetchone()[0], 1)
+
+                    denied.clear()
+                    retry_id = queue.enqueue(str(copies))["id"]
+                    self.assertTrue(denied.wait(5))
+                    allow_write.set()
+                    wait_for_status(retry_id, "completed")
+                    with closing(schema.get_conn()) as conn:
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 1)
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM face").fetchone()[0], 1)
+                        self.assertEqual(
+                            {row[0] for row in conn.execute("SELECT path FROM image_location")},
+                            {str(original), str(alias)},
+                        )
+                    self.assertEqual(model.detect_and_embed.call_count, 2)
+                finally:
+                    release_index.set()
                     self.assertTrue(queue.stop())
 
     def test_waiting_mount_does_not_block_other_imports_and_only_resumes_verified_root(self):
@@ -625,9 +759,31 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 state="reused", faces=[{"bbox": (15, 15, 20, 20), "embedding": embedding}], geometry=(1, 64, 64),
             )
             resources = ImportResources()
-            with patch.object(schema, "DB_PATH", str(root / "db.sqlite")), patch.object(resources, "get_model") as model:
+            slot_state = threading.local()
+            real_decode = ImagePreparer.decode
+
+            @contextmanager
+            def input_slot():
+                slot_state.admitted = True
+                try:
+                    yield True
+                finally:
+                    slot_state.admitted = False
+
+            def decode_in_slot(*args):
+                self.assertTrue(slot_state.admitted)
+                return real_decode(*args)
+
+            with (
+                patch.object(schema, "DB_PATH", str(root / "db.sqlite")),
+                patch.object(resources, "get_model") as model,
+                patch.object(ImagePreparer, "decode", side_effect=decode_in_slot) as decoder,
+            ):
                 schema.init_db(scan_sources=False)
-                ImportProcessor(resources, shared_analysis=shared).process(str(root), lambda _: None, threading.Event())
+                ImportProcessor(resources, shared_analysis=shared, input_slot=input_slot).process(
+                    str(root), lambda _: None, threading.Event(),
+                )
+                decoder.assert_called_once()
                 with closing(schema.get_conn()) as conn:
                     result = conn.execute("SELECT visual_hash, comparison_quality FROM image JOIN face ON image.id = face.image_id").fetchone()
             self.assertTrue(result[0])
