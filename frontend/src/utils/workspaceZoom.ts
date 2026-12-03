@@ -4,6 +4,12 @@ const DEFAULT_LEVEL = SCALE_LEVELS.indexOf(1);
 const WHEEL_STEP_PIXELS = 40;
 const WHEEL_IDLE_MS = 180;
 
+/** Divide viewport geometry by this scale to get the layout units used by scrollTop and offsetWidth. */
+export function workspaceLayoutScale() {
+  const scale = Number(document.documentElement.style.getPropertyValue("--app-view-scale"));
+  return Number.isFinite(scale) && scale > 0 ? scale : 1;
+}
+
 function readLevel() {
   try {
     const stored = window.localStorage.getItem(STORAGE_KEY);

@@ -135,10 +135,12 @@ from .services.filesystem_paths import filesystem_path
 from .services.photo_data_backfill import PhotoDataBackfill
 from .services.photo_identity import RegisteredPhotoChanged, file_identity
 from .services.photo_source_monitor import PhotoSourceMonitor
-from .services.source_availability import load_photo_source_expectation, probe_photo_source
+from .services.source_availability import load_photo_source_expectation, remember_source_mounts
+from .services.photo_source_probe import probe_photo_source_isolated
 from .services.photo_work import PhotoWork, WorkCost
 from .services.library_recovery import (
-    arm_restore, commit_restore, has_pending_restore,
+    LibraryRecoveryError, RestoreOutcome, RollbackSnapshotUnavailable,
+    arm_external_restore, arm_restore, commit_restore, has_pending_restore,
     recover_interrupted_restore, replace_restore_database,
 )
 from .services.face_thumbnail_warmup import FaceThumbnailWarmupQueue
@@ -313,10 +315,17 @@ def validate_database_file(path: Path) -> dict[str, int]:
 
 
 _startup_database = Path(DB_PATH)
-_recovered_at_startup = recover_interrupted_restore(_startup_database, validate_database_file)
-init_db(recover=not _recovered_at_startup, scan_sources=False)
-if _recovered_at_startup:
-    commit_restore(_startup_database)
+_recovered_at_startup = None
+try:
+    _recovered_at_startup = recover_interrupted_restore(_startup_database, validate_database_file)
+    if _recovered_at_startup is RestoreOutcome.ROLLBACK:
+        init_db(recover=False, scan_sources=False)
+        commit_restore(_startup_database)
+except (LibraryRecoveryError, OSError, HTTPException, sqlite3.Error):
+    logger.exception("The interrupted library restore requires attention")
+    library.set_recovery_required(True)
+if not library.recovery_required and _recovered_at_startup is None:
+    init_db(scan_sources=False)
 
 _import_activity_lock = threading.Lock()
 _import_was_busy = False
@@ -538,6 +547,7 @@ import_queue = ImportQueue(
     on_after_terminal=_end_import_finalization,
     source_resume_lock=library.write_lock,
     may_dispatch=_library_work_allowed,
+    load_existing=not library.recovery_required and _recovered_at_startup is not RestoreOutcome.EXTERNAL,
 )
 
 
@@ -907,7 +917,7 @@ semantic_search = VisualSearchService(
     get_data_root(), index_name="semantic-search", fingerprints=False,
     is_idle=_visual_analysis_may_run,
     generation=library.get_generation,
-    model_loader=lambda: load_semantic_encoder(get_data_root()),
+    model_loader=lambda: load_semantic_encoder(get_data_root(), reserve_memory=photo_work.reserve_model_memory),
     encoder_version=SEMANTIC_ENCODER_VERSION, vector_dimensions=768,
     on_unavailable=lambda path: photo_source_monitor.observe_failure(path),
     source_available=lambda path: not photo_source_monitor.is_unavailable(path),
@@ -943,8 +953,15 @@ def _probe_library_source(generation: int, path: str, stop: threading.Event):
             expected = load_photo_source_expectation(conn, path)
     finally:
         library.finish_read()
-    result = probe_photo_source(path, expected=expected, stop=stop)
+    result = probe_photo_source_isolated(path, expected=expected, stop=stop)
     library.get_generation(generation)
+    new_mounts = tuple(mount for mount in result.observed_mounts if mount not in expected.known_mounts)
+    if result.available and new_mounts and not stop.is_set():
+        # A read-only filesystem probe must finish before taking the writer.
+        with library.write_lock:
+            library.get_generation(generation)
+            with closing(get_conn()) as conn, conn:
+                remember_source_mounts(conn, new_mounts)
     return result
 
 
@@ -1085,36 +1102,57 @@ async def lifespan(_app: FastAPI):
     assist_stop = threading.Event()
     assist_thread = None
     photo_work_watch = None
+    recovery_watch = None
+
+    def start_library_workers() -> None:
+        nonlocal assist_thread, photo_work_watch
+        auto_cluster_queue.resume_after_shutdown()
+        idle_recluster_scheduler.start()
+        _publish_imports(library_replaced=True)
+        import_queue.start()
+        import_sources.start()
+        photo_source_monitor.start()
+        photo_data_backfill.start()
+        if not schedule_version_clustering_upgrade():
+            run_startup_repairs()
+        face_thumbnail_warmup_queue.start()
+        person_suggestion_worker.start()
+        assignment_review_worker.start()
+        shared_library_preview.start()
+        if shared_library_preview.analysis_available():
+            assist_thread = threading.Thread(
+                target=_assist_shared_imports, args=(assist_stop,), name="shared-photo-analysis", daemon=True,
+            )
+            assist_thread.start()
+        geo_backfill.start()
+        image_path_cleanup.resume()
+        pending_renames = list_interrupted_image_renames()["pending_count"]
+        image_path_cleanup.schedule("startup", delay_seconds=0.0 if pending_renames else 60.0)
+        _wake_photo_indexes()
+        photo_work_watch = asyncio.create_task(_watch_photo_work())
+
+    async def start_after_recovery() -> None:
+        while True:
+            if not library.recovery_required and library.write_lock.acquire(blocking=False):
+                try:
+                    if not library.restoring and not library.recovery_required:
+                        start_library_workers()
+                        notify_clusters_changed("database_import")
+                        return
+                finally:
+                    library.write_lock.release()
+            await asyncio.sleep(0.25)
+
     photo_work.reopen()
     try:
         try:
             event_hub.bind_loop(asyncio.get_running_loop())
             schedule_preview_cache_cleanup()
             update_manager.cleanup_cache(get_data_root() / "updates", APP_VERSION)
-            auto_cluster_queue.resume_after_shutdown()
-            idle_recluster_scheduler.start()
-            _publish_imports(library_replaced=True)
-            import_queue.start()
-            import_sources.start()
-            photo_source_monitor.start()
-            photo_data_backfill.start()
-            if not schedule_version_clustering_upgrade():
-                run_startup_repairs()
-            face_thumbnail_warmup_queue.start()
-            person_suggestion_worker.start()
-            assignment_review_worker.start()
-            shared_library_preview.start()
-            if shared_library_preview.analysis_available():
-                assist_thread = threading.Thread(
-                    target=_assist_shared_imports, args=(assist_stop,), name="shared-photo-analysis", daemon=True,
-                )
-                assist_thread.start()
-            geo_backfill.start()
-            image_path_cleanup.resume()
-            pending_renames = list_interrupted_image_renames()["pending_count"]
-            image_path_cleanup.schedule("startup", delay_seconds=0.0 if pending_renames else 60.0)
-            _wake_photo_indexes()
-            photo_work_watch = asyncio.create_task(_watch_photo_work())
+            if library.recovery_required:
+                recovery_watch = asyncio.create_task(start_after_recovery())
+            else:
+                start_library_workers()
         except Exception:
             logger.exception("Could not start import queue during application startup")
             raise
@@ -1122,6 +1160,9 @@ async def lifespan(_app: FastAPI):
     finally:
         photo_work.close()
         assist_stop.set()
+        if recovery_watch is not None:
+            recovery_watch.cancel()
+            await asyncio.gather(recovery_watch, return_exceptions=True)
         if photo_work_watch is not None:
             photo_work_watch.cancel()
             await asyncio.gather(photo_work_watch, return_exceptions=True)
@@ -1239,7 +1280,10 @@ async def log_unhandled_request_errors(request: Request, call_next):
                 else:
                     library.get_generation()
             except HTTPException as error:
-                return JSONResponse(status_code=error.status_code, content={"detail": error.detail})
+                content = {"detail": error.detail}
+                if error.status_code == 503 and library.recovery_required:
+                    content["code"] = "library_recovery_required"
+                return JSONResponse(status_code=error.status_code, content=content)
         return await call_next(request)
     except HTTPException:
         raise
@@ -2049,6 +2093,15 @@ def _initialize_restored_library(*, from_backup: bool = True) -> int:
     return rename_quarantined_count
 
 
+if _recovered_at_startup is RestoreOutcome.EXTERNAL:
+    try:
+        _initialize_restored_library()
+        commit_restore(_startup_database)
+    except (LibraryRecoveryError, OSError, HTTPException, sqlite3.Error):
+        logger.exception("The interrupted external restore could not be completed")
+        library.set_recovery_required(True)
+
+
 def guard_database_restore(function):
     @wraps(function)
     def guarded(*args, **kwargs):
@@ -2080,7 +2133,7 @@ def api_import_database(
 
     current = Path(DB_PATH)
     upload = backup = None
-    changed = committing = False
+    changed = committing = recovering_from_external = False
     restore_gate = drain_started = geo_stopped = suggestion_worker_stopped = review_worker_stopped = False
     photo_data_was_running = False
     rename_quarantined_count = 0
@@ -2131,27 +2184,37 @@ def api_import_database(
 
         shared_library_preview.prepare_replacement()
         if recovering:
-            if not recover_interrupted_restore(current, validate_database_file):
-                raise HTTPException(503, "Der Wiederherstellungsvermerk ist nicht verfügbar.")
-            _initialize_restored_library(from_backup=False)
-            commit_restore(current)
-            changed = True
-            library.set_recovery_required(False)
-            ensure_database_is_idle()
-
-        if current.exists():
-            backup = _restore_work_file(current, "pre-import-backup")
-            snapshot_database_backup(backup)
+            try:
+                outcome = recover_interrupted_restore(current, validate_database_file)
+                if outcome is None:
+                    raise RollbackSnapshotUnavailable("The recovery record is unavailable.")
+            except RollbackSnapshotUnavailable:
+                if preview_checksum is None:
+                    raise
+                backup = arm_external_restore(current, upload, validate_database_file)
+                recovering_from_external = True
+            else:
+                _initialize_restored_library(from_backup=outcome is RestoreOutcome.EXTERNAL)
+                commit_restore(current)
+                changed = True
+                library.set_recovery_required(False)
+                ensure_database_is_idle()
 
         invalidate_person_suggestion_epoch()
-        arm_restore(current, backup, validate_database_file)
+        if not recovering_from_external:
+            if current.exists():
+                backup = _restore_work_file(current, "pre-import-backup")
+                snapshot_database_backup(backup)
+            arm_restore(current, backup, validate_database_file)
         replace_restore_database(current, upload)
         rename_quarantined_count = _initialize_restored_library()
         committing = True
         commit_restore(current)
         changed = True
+        if recovering_from_external:
+            library.set_recovery_required(False)
 
-        if backup is not None:
+        if backup is not None and not recovering_from_external:
             try:
                 recovery_folder = current.parent / "restore-backups"
                 recovery_folder.mkdir(exist_ok=True)
@@ -2163,6 +2226,10 @@ def api_import_database(
             except OSError:
                 logger.warning("Previous library retained at %s", backup, exc_info=True)
             backup = None
+    except RollbackSnapshotUnavailable as exc:
+        raise HTTPException(
+            409, "Die bisherige Rückrollkopie ist nicht verfügbar. Wähle eine intakte Sicherung und bestätige ihre Vorschau.",
+        ) from exc
     except Exception as exc:
         try:
             pending = restore_gate and has_pending_restore(current)
@@ -2182,8 +2249,10 @@ def api_import_database(
             raise HTTPException(500, "Die Bibliothek wurde geöffnet, konnte aber nicht abschließend gespeichert werden.") from exc
         if pending:
             try:
-                recover_interrupted_restore(current, validate_database_file)
-                _initialize_restored_library(from_backup=False)
+                outcome = recover_interrupted_restore(current, validate_database_file)
+                if outcome is None:
+                    raise RollbackSnapshotUnavailable("The recovery record is unavailable.")
+                _initialize_restored_library(from_backup=outcome is RestoreOutcome.EXTERNAL)
                 commit_restore(current)
                 changed = True
                 library.set_recovery_required(False)
@@ -2191,7 +2260,9 @@ def api_import_database(
                 library.set_recovery_required(True)
                 logger.exception("Database rollback failed; previous snapshot retained at %s", backup)
         detail = "Die Sicherung konnte nicht wiederhergestellt werden."
-        if not library.recovery_required:
+        if not library.recovery_required and recovering_from_external and changed:
+            detail += " Die gewählte Sicherung ist jetzt wieder verfügbar."
+        elif not library.recovery_required:
             detail += " Der vorherige Stand wurde beibehalten."
         elif backup is not None:
             detail += f" Die vorherige Bibliothek ist gesichert unter {backup}."
@@ -2218,7 +2289,7 @@ def api_import_database(
                     path.unlink(missing_ok=True)
                 except OSError:
                     logger.warning("Could not remove database restore work file %s", path, exc_info=True)
-        if not library.recovery_required:
+        if not library.recovery_required and (not recovering or resume_application_workers):
             if suggestion_worker_stopped or resume_application_workers:
                 person_suggestion_worker.start()
             if review_worker_stopped or resume_application_workers:
@@ -2238,7 +2309,7 @@ def api_import_database(
                 except sqlite3.Error:
                     logger.exception("Could not resume source checks after database import")
                 auto_cluster_queue.notify_ready()
-        if changed and not library.recovery_required:
+        if changed and not library.recovery_required and (not recovering or resume_application_workers):
             _publish_imports(library_replaced=True)
             notify_clusters_changed("database_import")
             person_suggestion_worker.wake()

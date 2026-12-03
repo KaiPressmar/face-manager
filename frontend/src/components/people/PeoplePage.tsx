@@ -14,6 +14,7 @@ import ImportSourcesDialog from "../import/ImportSourcesDialog";
 import AlbumPickerDialog, { AlbumLibraryDialog } from "../shared/AlbumPickerDialog";
 import { removePhotoAlbumImages, updatePhotoAlbum, usePhotoAlbums, type PhotoAlbum } from "../../utils/photoAlbums";
 import { subscribeToTopic } from "../../utils/events";
+import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import type { NavigateToFaceGroup } from "./FaceOverlay";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { useUiPreferences } from "../../hooks/useUiPreferences";
@@ -309,7 +310,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
     if (!active || !anchor || latestQueryRef.current !== anchor.requestId) return;
     const card = anchor.scroller.querySelector<HTMLElement>(`[data-image-id="${anchor.imageId}"]`);
     if (!card) return;
-    const offset = card.getBoundingClientRect().top - anchor.scroller.getBoundingClientRect().top;
+    const offset = (card.getBoundingClientRect().top - anchor.scroller.getBoundingClientRect().top) / workspaceLayoutScale();
     anchor.scroller.scrollTop += offset - anchor.offset;
   }, [active, images]);
 
@@ -589,12 +590,13 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         return null;
       }
       const viewport = scroller.getBoundingClientRect();
+      const scale = workspaceLayoutScale();
       for (const card of scroller.querySelectorAll<HTMLElement>("[data-image-id]")) {
         const imageId = card.dataset.imageId ?? "";
         if (!fresh.has(Number(imageId))) continue;
         const { top, bottom } = card.getBoundingClientRect();
         if (bottom > viewport.top && top < viewport.bottom) {
-          return { scroller, imageId, offset: top - viewport.top, requestId };
+          return { scroller, imageId, offset: (top - viewport.top) / scale, requestId };
         }
       }
       return null;

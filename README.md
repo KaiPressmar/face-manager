@@ -83,6 +83,8 @@ Unter **Bilder → Ordner verwalten** findest du deine Bilderordner auch nach de
 
 Wenn eine zweite oder externe Festplatte beim Start fehlt, erscheint der Speicherort unter **Aktivitäten**. Binde den Datenträger über den Dateimanager wieder ein. Face Manager prüft die Verbindung automatisch, und mit **Jetzt erneut prüfen** kannst du die Prüfung sofort anstoßen. Falls du den Ordner verschoben hast, verwende **Speicherort ändern** unter **Bilder → Ordner verwalten**.
 
+Unter Linux merkt sich Face Manager auch erkannte Datenträger, die innerhalb eines Fotoordners eingebunden sind. Fehlt einer davon, warten die betroffenen Importe, und die Pfadbereinigung erhält die zugehörigen Bildpfade.
+
 Mit **Speicherort ändern** prüfst du einen verschobenen Ordner am neuen Pfad. Die Vorschau zeigt verifizierte, unklare und fehlende Fotos. Bestätige den passenden Ordner mit **Neuen Speicherort übernehmen**. Bei mehreren passenden Dateien hilft **Unklare Speicherorte prüfen**. Die gewöhnliche Ordnerprüfung ist wieder verfügbar, sobald du die Vorschau übernommen oder verworfen hast.
 
 ![Ordnerverwaltung mit einem gefundenen neuen Foto und den Aktionen zur Prüfung und zum Import](docs/screenshots/photo-sources.webp)
@@ -383,6 +385,17 @@ Unter Ubuntu versucht Face Manager bei einem fehlgeschlagenen Terminalstart das 
 Die Fotoanalyse läuft auf deinem Gerät. Namen, Zuordnungen und Merkmale erkannter Gesichter speichert Face Manager in einer lokalen Bibliothek. Die Bibliothek verweist auf deine Fotoordner. Face Manager ergänzt fehlende Fotodaten aus überprüfbaren Originalen und füllt aktivierte Fotosuchen und den Vorschau-Speicher im Hintergrund wieder auf. Wenn du einen Ordner verschiebst, verbinde ihn über **Bilder → Ordner verwalten → Speicherort ändern** mit seinem neuen Pfad.
 
 Unter **Einstellungen → Daten und Wartung** kannst du die Bibliothek sichern oder eine frühere Sicherung wiederherstellen. Die Vorschau zeigt, wie viele Fotos, Personen und Alben in der gewählten Datei stehen. Die Darstellung wird aus der Sicherung übernommen. Die Größe des Vorschau-Speichers bleibt eine Einstellung deines Geräts. Nach der Bestätigung kannst du den vorherigen Stand speichern. Offene Importe aus der Sicherung lassen sich unter **Aktivitäten** fortsetzen. Sichere deine Originalfotos separat.
+
+Fehlt die interne Rückrollkopie nach einer unterbrochenen Wiederherstellung, führt **Wiederherstellung öffnen** zur Auswahl einer externen Sicherung. Prüfe die Vorschau und bestätige anschließend die Wiederherstellung. Face Manager bewahrt die Dateien des unterbrochenen Vorgangs im Datenordner auf.
+
+<details>
+<summary>Wiederherstellung bei fehlender Rückrollkopie</summary>
+
+![Einstellungen mit Auswahl einer externen Sicherung nach einer unterbrochenen Wiederherstellung](docs/screenshots/settings-recovery.webp)
+
+![Auswahl einer externen Sicherung in der kompakten Ansicht](docs/screenshots/settings-recovery-compact.webp)
+
+</details>
 
 Unter **Aussortierte Gesichter prüfen** kannst du frühere Sicherungen vergleichen und eine eigene Sicherung derselben Bibliothek hinzufügen. Die gefundenen Hinweise erscheinen auch unter **Auffällige Zuordnungen** bei der betroffenen Person. Die Sicherung zeigt den früheren Archivstatus. Wähle die Gesichter aus, für die er wieder gelten soll.
 

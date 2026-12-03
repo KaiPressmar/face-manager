@@ -327,6 +327,39 @@ class DatabaseRestoreTest(unittest.TestCase):
             self.assertFalse(app.person_suggestion_worker.running)
             self.assertFalse(app.assignment_review_worker.running)
 
+    def test_confirmed_external_backup_reopens_library_with_missing_rollback(self):
+        with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:
+            root = Path(folder)
+            current = root / "database.sqlite"
+            previous = root / "database.pre-import-backup-previous.sqlite"
+            incoming = root / "external.sqlite"
+            make_database(current, "unresolved")
+            make_database(previous, "old")
+            make_database(incoming, "external")
+            self._isolate_restore(patches, current)
+            patches.enter_context(patch.object(app, "init_db"))
+            app.arm_restore(current, previous, app.validate_database_file)
+            marker = root / "database.sqlite.restore-recovery.json"
+            saved_marker = marker.read_bytes()
+            previous.unlink()
+            library.set_recovery_required(True)
+            payload = incoming.read_bytes()
+            preview = app.api_preview_database_restore(payload)
+
+            with self.assertRaises(HTTPException) as needs_confirmation:
+                app.api_import_database(payload)
+            self.assertEqual(needs_confirmation.exception.status_code, 409)
+            self.assertEqual(marker.read_bytes(), saved_marker)
+
+            self.assertEqual(app.api_import_database(payload, preview["checksum"]), {"status": "imported"})
+            self.assertFalse(library.recovery_required)
+            self.assertFalse(marker.exists())
+            self.assertEqual(marker_at(current), "external")
+            evidence, = root.glob("restore-unresolved-*")
+            self.assertEqual(marker_at(evidence / current.name), "unresolved")
+            self.assertEqual((evidence / marker.name).read_bytes(), saved_marker)
+            self.assertEqual(list(root.glob("*.pre-import-backup-*.sqlite")), [])
+
     def test_active_path_check_prevents_replacing_database(self):
         with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:
             current = Path(folder) / "database.sqlite"

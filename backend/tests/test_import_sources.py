@@ -118,6 +118,42 @@ class ImportSourcesTest(unittest.TestCase):
                                    (image_id,)).fetchone()
                 self.assertEqual(tuple(row), file_identity((self.root / "known.jpg").stat())[:2])
 
+    def test_lost_nested_bind_mount_blocks_import_after_reopening_database(self):
+        nested = self.root / "archive"
+        original = nested / "original.jpg"
+        image_id = self.add_photo(original)
+        mountpoint = str(nested)
+        mounts = {mountpoint}
+        with patch("backend.services.source_availability._linux_mountpoints", side_effect=lambda: mounts):
+            self.sources.schedule(self.source_id)
+            self.assertEqual(self.run_next()["status"], "completed")
+            root_identity = (self.root.stat().st_dev, self.root.stat().st_ino)
+            original.unlink()
+            placeholder = nested / "fallback.jpg"
+            placeholder.write_bytes(b"not part of the archive")
+            mounts.clear()
+            schema.init_db(scan_sources=False)
+            with closing(schema.get_conn()) as conn:
+                expectation = load_photo_source_expectation(conn, self.root)
+                folder = load_photo_source_expectation(conn, nested)
+                self.assertEqual(expectation.known_mounts, (mountpoint,))
+                self.assertEqual(folder.known_mounts, (mountpoint,))
+            with patch("backend.services.source_availability._linux_mountpoints", return_value=None):
+                self.assertFalse(probe_photo_source(self.root, expected=expectation).available)
+            self.assertEqual((self.root.stat().st_dev, self.root.stat().st_ino), root_identity)
+            self.assertEqual(nested.stat().st_dev, self.root.stat().st_dev)
+            self.sources.schedule(self.source_id, import_new=True)
+            self.assertEqual(self.run_next()["status"], "offline")
+            self.enqueue.assert_not_called()
+            with closing(schema.get_conn()) as conn:
+                self.assertIsNotNone(conn.execute("SELECT id FROM image WHERE id = ?", (image_id,)).fetchone())
+            placeholder.unlink()
+            original.write_bytes(b"photo bytes")
+            mounts.add(mountpoint)
+            self.sources.retry_offline_sources(str(self.root))
+            self.assertEqual(self.run_next()["status"], "completed")
+            self.enqueue.assert_not_called()
+
     def test_discoveries_report_new_files_and_reuse_digests(self):
         self.add_photo(self.root / "known.jpg")
         new = self.root / "New folder" / "new.jpg"

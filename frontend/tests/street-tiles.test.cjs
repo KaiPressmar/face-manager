@@ -103,3 +103,11 @@ test('a successful empty vector tile counts as covered', async (t) => {
   assert.deepEqual(loaded[0].paths, {});
   assert.equal(streetTileCoverage(tiles.length, loaded.length), 'ready');
 });
+
+test('a viewport above the Mercator limit does not inherit coverage from a previous viewport', () => {
+  const size = { width: 900, height: 600 };
+  const lastLoaded = visibleStreetTiles(berlin, size).length;
+  assert.ok(lastLoaded > 0);
+  const polar = { ...berlin, south: 87, north: 88 };
+  assert.equal(streetTileCoverage(visibleStreetTiles(polar, size).length, lastLoaded), 'unavailable');
+});

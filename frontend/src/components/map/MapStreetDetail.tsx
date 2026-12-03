@@ -76,12 +76,13 @@ export default function MapStreetDetail({ bounds, displayBounds, size, style, le
   const tiles = useMemo(() => visibleStreetTiles(bounds, size), [bounds, size]);
   const plan = tiles.map(streetTileKey).join(";");
   const [result, setResult] = useState<{ plan: string; retry: number; tiles: StreetTileData[] }>();
-  const waiting = Boolean(plan) && (result?.plan !== plan || result.retry !== retry);
+  const currentResult = result?.plan === plan && result.retry === retry ? result : undefined;
   const visible = useMemo(() => {
     const keys = new Set(plan.split(";"));
     return result?.tiles.filter((tile) => keys.has(tile.key) && (tile.labels.length || Object.keys(tile.paths).length)) ?? [];
   }, [plan, result]);
-  const status: StreetDetailStatus = waiting ? "loading" : streetTileCoverage(tiles.length, result?.tiles.length ?? 0);
+  const status: StreetDetailStatus = plan && !currentResult ? "loading"
+    : streetTileCoverage(tiles.length, currentResult?.tiles.length ?? 0);
 
   useEffect(() => {
     if (!plan) return;

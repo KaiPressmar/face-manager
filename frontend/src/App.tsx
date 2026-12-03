@@ -168,6 +168,7 @@ const App: React.FC = () => {
   const [initialNotesChecked, setInitialNotesChecked] = useState(false);
   const { values: { help_introduction_seen: introSeen, help_introduction_v2: introProgress }, loading: preferencesLoading,
     failure: preferenceFailure, setPreference, retry: retryPreferences } = useUiPreferences();
+  const libraryNeedsRecovery = preferenceFailure === "library-recovery";
   const [helpView, setHelpView] = useState<"menu" | "introduction" | null>(null);
   const [emptyPhotoLibrary, setEmptyPhotoLibrary] = useState(false);
   const [helpMapAction, setHelpMapAction] = useState<HelpMapAction>();
@@ -585,7 +586,12 @@ const App: React.FC = () => {
               <button type="button" className="release-notice__dismiss" aria-label="Versionshinweis schließen" onClick={() => closeReleaseNotes()}>×</button>
             </aside>
           )}
-          {preferenceFailure && <div className="workspace-history__notice" role="alert">
+          {libraryNeedsRecovery && page !== "settings" && <div className="workspace-history__notice" role="alert">
+            Die Bibliothek muss nach einer unterbrochenen Wiederherstellung repariert werden.{" "}
+            <button type="button" className="secondary-button"
+              onClick={() => handleNavigateSettingsSection("daten")}>Wiederherstellung öffnen</button>
+          </div>}
+          {preferenceFailure && !libraryNeedsRecovery && <div className="workspace-history__notice" role="alert">
             {preferenceFailure === "load" ? "Die Ansichts- und Hilfeeinstellungen konnten nicht geladen werden."
               : "Die Ansichts- und Hilfeeinstellungen konnten nicht gespeichert werden."}{" "}
             <button type="button" className="secondary-button" onClick={retryPreferences}>Erneut versuchen</button>
@@ -596,8 +602,9 @@ const App: React.FC = () => {
           </div>}
         </>}
       >
-        {!navigation.ready && <p className="workspace-history__notice" role="status">Bibliothek wird geprüft …</p>}
-        {navigation.ready && PAGE_ORDER.filter((target) => visitedRef.current.has(target)).map(
+        {!navigation.ready && !libraryNeedsRecovery && <p className="workspace-history__notice" role="status">Bibliothek wird geprüft …</p>}
+        {PAGE_ORDER.filter((target) => visitedRef.current.has(target)
+          && (navigation.ready || (libraryNeedsRecovery && target === "settings"))).map(
           (target) => {
             const active = target === page;
             return (

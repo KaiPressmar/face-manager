@@ -15,7 +15,7 @@ from threading import Event
 from ..db.schema import HASH_CHUNK_SIZE
 from .filesystem_paths import filesystem_path, stored_path
 from .photo_identity import file_identity
-from .source_availability import SOURCE_WITNESS_LIMIT, SourceExpectation, SourceWitness, probe_photo_source
+from .source_availability import SOURCE_WITNESS_LIMIT, SourceExpectation, SourceWitness, missing_source_mount, probe_photo_source
 
 logger = logging.getLogger("face_manager.import_sources")
 Identity = tuple[int, int, int, int, int]
@@ -54,6 +54,7 @@ class Inventory:
     failed_paths: set[str] = field(default_factory=set)
     conflicts: int = 0
     mountpoint: str | None = None
+    observed_mounts: tuple[str, ...] = ()
 
 
 @dataclass
@@ -128,18 +129,19 @@ def inspect_source(
     *,
     expected_root: tuple[int, int] | None = None,
     expected_mountpoint: str | None = None,
+    known_mounts: tuple[str, ...] = (),
     work_slot=lambda: nullcontext(True),
 ) -> Inventory:
     expected = SourceExpectation(expected_root, expected_mountpoint, tuple(
         SourceWitness(location.path, location.digest, location.identity[0])
         for location in islice(locations.values(), SOURCE_WITNESS_LIMIT)
-    ))
+    ), known_mounts)
     probe = probe_photo_source(root, expected=expected, stop=stop)
     _raise_if_stopped(stop)
     if not probe.available or probe.root_identity is None:
         raise SourceUnavailable(probe.reason or "Der Bilderordner ist nicht erreichbar.")
     anchor = probe.root_identity
-    inventory = Inventory(anchor, mountpoint=probe.mountpoint)
+    inventory = Inventory(anchor, mountpoint=probe.mountpoint, observed_mounts=probe.observed_mounts)
 
     def on_error(error: OSError) -> None:
         path = stored_path(error.filename or root)
@@ -191,7 +193,7 @@ def inspect_source(
                 inventory.failed_paths.add(key)
         progress(len(inventory.seen))
 
-    if root_identity(root) != anchor:
+    if missing_source_mount((*known_mounts, *probe.observed_mounts)) or root_identity(root) != anchor:
         raise SourceUnavailable("Der Bilderordner wurde während der Prüfung getrennt oder ersetzt.")
     return inventory
 

@@ -11,6 +11,7 @@ import {
 } from "../../utils/api";
 import { pathBasename } from "../../utils/pathDisplay";
 import { copyTextToClipboard } from "../../utils/clipboard";
+import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import {
   CARD_GAP, galleryDimensions, photosInWindow, photoWindowBand, PHOTO_WINDOW_BAND, positionPhotos, type CachedPreview,
 } from "./photoGridLayout";
@@ -368,10 +369,11 @@ const ImageGrid: React.FC<ImageGridProps> = ({
 
     const check = () => {
       frame = 0;
+      const scale = workspaceLayoutScale();
       const containerRect = scrollContainer.getBoundingClientRect();
       const viewportHeight = scrollContainer.clientHeight;
       const gridRect = grid.getBoundingClientRect();
-      const top = containerRect.top - gridRect.top;
+      const top = (containerRect.top - gridRect.top) / scale;
       if (windowed) {
         const breakpoint = Object.keys(breakpointCols).map(Number)
           .filter((width) => window.innerWidth <= width).sort((left, right) => left - right)[0];
@@ -384,11 +386,11 @@ const ImageGrid: React.FC<ImageGridProps> = ({
       }
 
       if (isLoading || isLoadingMore || !hasMore || (windowed && !positioned)) return;
-      const gridRemaining = gridRect.bottom - containerRect.bottom;
+      const gridRemaining = (gridRect.bottom - containerRect.bottom) / scale;
       const shortestColumnRemaining = positioned
         ? positioned.shortestColumn - top - viewportHeight
-        : Math.min(...Array.from(grid.querySelectorAll(".masonry-column"), (column) =>
-          column.lastElementChild?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY)) - containerRect.bottom;
+        : (Math.min(...Array.from(grid.querySelectorAll(".masonry-column"), (column) =>
+          column.lastElementChild?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY)) - containerRect.bottom) / scale;
       if (shortestColumnRemaining <= viewportHeight * COLUMN_PRELOAD_VIEWPORTS ||
         gridRemaining <= viewportHeight * GRID_PRELOAD_VIEWPORTS) {
         onLoadMoreRef.current();

@@ -15,6 +15,7 @@ from uuid import uuid4
 from ..db.schema import get_conn
 from .filesystem_paths import filesystem_path
 from .photo_identity import database_file_identity, matches_file_identity
+from .source_availability import load_photo_source_expectation, missing_source_mount, remember_source_mounts
 from .source_reconciliation import (
     Location, ObservedFile, ScanInterrupted, SourceUnavailable,
     find_moves, inspect_source, path_key, root_identity,
@@ -394,11 +395,13 @@ class ImportSources:
             self._generation(generation)
             return self._work_slot()
         try:
+            with closing(get_conn()) as conn:
+                known_mounts = load_photo_source_expectation(conn, root).known_mounts
             inventory = inspect_source(
                 root, locations, cached, self._suffixes, self._stop, progress,
                 expected_root=expected,
                 expected_mountpoint=None if preview or relink else source.get("mountpoint"),
-                work_slot=work_slot,
+                work_slot=work_slot, known_mounts=known_mounts,
             )
             reconciliation = find_moves(
                 source["folder_path"], root, known, locations, inventory,
@@ -472,7 +475,7 @@ class ImportSources:
                         refreshed.append((old, new))
                 except OSError:
                     continue
-        if root_identity(root) != inventory.root_identity:
+        if missing_source_mount(inventory.observed_mounts) or root_identity(root) != inventory.root_identity:
             raise SourceUnavailable("Der Bilderordner wurde während der Prüfung getrennt oder ersetzt.")
         with self._library_lock, closing(get_conn()) as conn:
             row = self._current(conn, generation, source)
@@ -521,6 +524,7 @@ class ImportSources:
                     connection.execute("UPDATE import_source SET folder_path = ?, previous_roots = ? WHERE id = ?",
                                        (root, json.dumps(sorted(earlier)), source_id))
                 if not preview:
+                    remember_source_mounts(connection, inventory.observed_mounts)
                     moves = reconciliation.moves
                     applied = sum(_move_location(connection, old, new) for old, new in moves)
                     if (relink or source["mode"] == "resolve") and applied != len(moves):

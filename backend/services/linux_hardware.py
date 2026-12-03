@@ -4,12 +4,14 @@ import platform
 import re
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 
 
 _PCI_ID = re.compile(r"0x([0-9a-f]{4})", re.IGNORECASE)
 _PCI_CLASS = re.compile(r"0x([0-9a-f]{6})", re.IGNORECASE)
 _VENDORS = {"1002": "AMD", "10de": "NVIDIA", "8086": "Intel", "102b": "Matrox",
             "1a03": "ASPEED", "1af4": "Virtio", "15ad": "VMware"}
+_inventory_lock = Lock()
 
 
 def _read(path: Path, size: int) -> str:
@@ -57,11 +59,7 @@ def _display_devices(pci_root: Path) -> tuple[list[dict[str, str]], bool]:
 
 
 @lru_cache(maxsize=4)
-def linux_hardware_inventory(
-    cpuinfo: Path = Path("/proc/cpuinfo"),
-    pci_root: Path = Path("/sys/bus/pci/devices"),
-) -> dict:
-    """Keep local OS identification separate from ONNX provider verification."""
+def _hardware_snapshot(cpuinfo: Path, pci_root: Path) -> dict:
     devices, complete = _display_devices(pci_root)
     return {
         "cpu_name": _cpu_name(cpuinfo),
@@ -69,3 +67,16 @@ def linux_hardware_inventory(
         "graphics": devices,
         "graphics_complete": complete,
     }
+
+
+def linux_hardware_inventory(
+    cpuinfo: Path = Path("/proc/cpuinfo"),
+    pci_root: Path = Path("/sys/bus/pci/devices"),
+    *,
+    refresh: bool = False,
+) -> dict:
+    """Keep OS identification cached between explicit diagnostic refreshes."""
+    with _inventory_lock:
+        if refresh:
+            _hardware_snapshot.cache_clear()
+        return _hardware_snapshot(cpuinfo, pci_root)

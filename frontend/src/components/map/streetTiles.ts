@@ -91,7 +91,7 @@ function planStreetTiles(left: number, right: number, bounds: MapBounds, size: S
 }
 
 export function streetTileCoverage(requested: number, loaded: number): Exclude<StreetDetailStatus, "loading"> {
-  if (!loaded) return "unavailable";
+  if (!requested || !loaded) return "unavailable";
   return loaded < requested ? "partial" : "ready";
 }
 

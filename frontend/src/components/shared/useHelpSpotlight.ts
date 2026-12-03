@@ -1,53 +1,56 @@
 import { useLayoutEffect, type RefObject } from "react";
+import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 
 const margin = 12;
 const gap = 14;
 const padding = 4;
 
-function visibleBounds(target: HTMLElement) {
+interface LayoutViewport { width: number; height: number; scale: number }
+
+function visibleBounds(target: HTMLElement, { width, height, scale }: LayoutViewport) {
   const rect = target.getBoundingClientRect();
-  let left = Math.max(0, rect.left);
-  let top = Math.max(0, rect.top);
-  let right = Math.min(window.innerWidth, rect.right);
-  let bottom = Math.min(window.innerHeight, rect.bottom);
+  let left = Math.max(0, rect.left / scale);
+  let top = Math.max(0, rect.top / scale);
+  let right = Math.min(width, rect.right / scale);
+  let bottom = Math.min(height, rect.bottom / scale);
   for (let parent = target.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
     const { overflowX, overflowY } = getComputedStyle(parent);
     if (overflowX === "visible" && overflowY === "visible") continue;
     const bounds = parent.getBoundingClientRect();
     if (overflowX !== "visible") {
-      left = Math.max(left, bounds.left + parent.clientLeft);
-      right = Math.min(right, bounds.left + parent.clientLeft + parent.clientWidth);
+      left = Math.max(left, bounds.left / scale + parent.clientLeft);
+      right = Math.min(right, bounds.left / scale + parent.clientLeft + parent.clientWidth);
     }
     if (overflowY !== "visible") {
-      top = Math.max(top, bounds.top + parent.clientTop);
-      bottom = Math.min(bottom, bounds.top + parent.clientTop + parent.clientHeight);
+      top = Math.max(top, bounds.top / scale + parent.clientTop);
+      bottom = Math.min(bottom, bounds.top / scale + parent.clientTop + parent.clientHeight);
     }
   }
   if (right <= left || bottom <= top) return null;
   return {
     left: Math.max(1, left - padding),
     top: Math.max(1, top - padding),
-    right: Math.min(window.innerWidth - 1, right + padding),
-    bottom: Math.min(window.innerHeight - 1, bottom + padding),
+    right: Math.min(width - 1, right + padding),
+    bottom: Math.min(height - 1, bottom + padding),
   };
 }
 
-function placeCard(card: HTMLElement, target: NonNullable<ReturnType<typeof visibleBounds>>) {
+function placeCard(card: HTMLElement, target: NonNullable<ReturnType<typeof visibleBounds>>, viewport: LayoutViewport) {
   const width = card.offsetWidth;
-  const fullHeight = Math.min(card.scrollHeight + 2, window.innerHeight - 2 * margin);
-  const centeredLeft = Math.max(margin, Math.min(window.innerWidth - margin - width, (target.left + target.right - width) / 2));
+  const fullHeight = Math.min(card.scrollHeight + 2, viewport.height - 2 * margin);
+  const centeredLeft = Math.max(margin, Math.min(viewport.width - margin - width, (target.left + target.right - width) / 2));
   const belowTop = target.bottom + gap;
-  const below = window.innerHeight - margin - belowTop;
+  const below = viewport.height - margin - belowTop;
   const above = target.top - gap - margin;
   if (below >= fullHeight) return { left: centeredLeft, top: belowTop, maxHeight: below };
   if (above >= fullHeight) return { left: centeredLeft, top: target.top - gap - fullHeight, maxHeight: above };
 
-  const sideTop = Math.max(margin, Math.min(window.innerHeight - margin - fullHeight, target.top));
-  if (window.innerWidth - margin - target.right - gap >= width) {
-    return { left: target.right + gap, top: sideTop, maxHeight: window.innerHeight - margin - sideTop };
+  const sideTop = Math.max(margin, Math.min(viewport.height - margin - fullHeight, target.top));
+  if (viewport.width - margin - target.right - gap >= width) {
+    return { left: target.right + gap, top: sideTop, maxHeight: viewport.height - margin - sideTop };
   }
   if (target.left - gap - margin >= width) {
-    return { left: target.left - gap - width, top: sideTop, maxHeight: window.innerHeight - margin - sideTop };
+    return { left: target.left - gap - width, top: sideTop, maxHeight: viewport.height - margin - sideTop };
   }
 
   // On compact screens the card scrolls in the larger space beside the target.
@@ -78,6 +81,8 @@ export function useHelpSpotlight(
     function update() {
       if (!shell || !overlay || !panel || !frame) return;
       animation = 0;
+      const scale = workspaceLayoutScale();
+      const viewport = { width: window.innerWidth / scale, height: window.innerHeight / scale, scale };
       const candidates = anchors.flatMap((anchor) => Array.from(shell.querySelectorAll<HTMLElement>(`[data-help-anchor="${anchor}"]`)))
         .filter((element) => element.getClientRects().length > 0 && element.checkVisibility?.() !== false
           && getComputedStyle(element).visibility === "visible" && !element.closest('[hidden], [aria-hidden="true"]'));
@@ -86,13 +91,13 @@ export function useHelpSpotlight(
         if (target) resize.unobserve(target);
         if (next) {
           resize.observe(next);
-          if (!visibleBounds(next)) next.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+          if (!visibleBounds(next, viewport)) next.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
         }
         target = next;
       }
-      const match = candidates.find((candidate) => visibleBounds(candidate));
-      const bounds = match && visibleBounds(match);
-      const position = bounds && placeCard(panel, bounds);
+      const match = candidates.find((candidate) => visibleBounds(candidate, viewport));
+      const bounds = match && visibleBounds(match, viewport);
+      const position = bounds && placeCard(panel, bounds, viewport);
       if (!match || !bounds || !position) {
         delete frame.dataset.anchor;
         return;

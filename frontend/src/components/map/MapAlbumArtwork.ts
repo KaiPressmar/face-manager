@@ -605,12 +605,12 @@ function baseMap(detail: Detail, frame: Frame, bounds: MapBounds, style: MapStyl
       viewBox="${atlasX(bounds.west)} ${atlasY(bounds.north)} ${atlasX(bounds.east) - atlasX(bounds.west)} ${atlasY(bounds.south) - atlasY(bounds.north)}" preserveAspectRatio="none">
       <defs>
         ${!satellite ? `<path id="album-land" d="${detail.land}" fill-rule="evenodd" clip-rule="evenodd" vector-effect="non-scaling-stroke"/>` : ""}
-        ${landscape ? `<clipPath id="album-land-clip"><use href="#album-land"/></clipPath>` : ""}
+        ${landscape || reliefTiles.length ? `<clipPath id="album-land-clip"><use href="#album-land"/></clipPath>` : ""}
         <g id="album-atlas">${base}</g>
         ${borders}
       </defs>
       ${atlasCopies.map((x) => `<use href="#album-atlas" x="${x}"/>
-        ${landscape && reliefTiles.length ? `<g transform="translate(${x} 0)" clip-path="url(#album-land-clip)" data-album-print-relief="true">
+        ${reliefTiles.length ? `<g transform="translate(${x} 0)" clip-path="url(#album-land-clip)" data-album-print-relief="true">
           ${reliefTiles.filter((tile) => tile.x >= x && tile.x < x + atlasWidth).map(({ x: tileX, y, side, dataUrl }) =>
             `<rect x="${tileX - x}" y="${y}" width="${side}" height="${side}" fill="${palette.reliefLand}"/>
             <image x="${tileX - x}" y="${y}" width="${side}" height="${side}" href="${xml(dataUrl)}" preserveAspectRatio="none"
@@ -885,7 +885,7 @@ function printStreetArtwork(tiles: StreetTileData[], bounds: MapBounds, frame: F
   markers: readonly (Pixel & { radius: number })[]) {
   const scaleX = frame.width * 360 / (1000 * (bounds.east - bounds.west));
   const scaleY = frame.height * 180 / (500 * (bounds.north - bounds.south));
-  const tilesInFrame = tiles.map(({ rectangle, paths }, index) => {
+  const tilesInFrame = tiles.filter(({ paths }) => Object.keys(paths).length).map(({ rectangle, paths }, index) => {
     const longitude = (rectangle.x + rectangle.width / 2) * 360 / 1000 - 180;
     const wrapped = nearLongitude(longitude, (bounds.west + bounds.east) / 2) - longitude;
     const origin = mapPixel(bounds, frame, -180 + wrapped, 90);
@@ -901,7 +901,6 @@ function printStreetArtwork(tiles: StreetTileData[], bounds: MapBounds, frame: F
           : `<path ${attributes} fill="${color}" fill-opacity=".72" fill-rule="evenodd"/>`;
       }).join("")}</g></g>`;
   }).join("");
-  if (!tilesInFrame) return "";
   const boxes = markers.map(({ x, y, radius }) => ({
     left: x - radius - 36, right: x + radius + 36, top: y - radius - 12, bottom: y + radius + 12,
   }));
@@ -922,7 +921,7 @@ function printStreetArtwork(tiles: StreetTileData[], bounds: MapBounds, frame: F
       stroke-linejoin="round" paint-order="stroke" font-family="${sans}" font-size="${font}" text-anchor="middle"`));
     if (labels.length >= 24) break;
   }
-  return `<g data-album-online-detail="true">${tilesInFrame}${labels.join("")}</g>`;
+  return tilesInFrame || labels.length ? `<g data-album-online-detail="true">${tilesInFrame}${labels.join("")}</g>` : "";
 }
 
 export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise<MapAlbumPage[]> {
@@ -961,7 +960,6 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
   ]);
   const detail: Detail = { land, borders, lakes, rivers };
   const style = raster ? input.style : "standard";
-  const landscapeFallback = input.style === "landscape" && !raster;
   const frameWidth = width - 2 * margin;
   const satelliteLoader = input.style === "satellite" ? input.loadSatelliteDetails : undefined;
   const creditWidthForLayout = input.fullBleed ? width - 126 : frameWidth;
@@ -1006,7 +1004,7 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
   const [loadedStreet, loadedSatellite, loadedRelief] = await Promise.all([
     canLoadStreet ? input.loadDetails?.(bounds, printSize) : undefined,
     satelliteLoader?.(bounds, printSize),
-    style === "landscape" ? input.loadReliefDetails?.(bounds, printSize) : undefined,
+    input.style === "landscape" ? input.loadReliefDetails?.(bounds, printSize) : undefined,
   ]);
   const satelliteTiles = loadedSatellite?.tiles ?? [];
   const hasOnlineSatellite = satelliteTiles.length > 0;
@@ -1018,9 +1016,9 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
   const clipFrame = cropJourney
     ? { ...cropStart, width: cropEnd.x - cropStart.x, height: cropEnd.y - cropStart.y } : frame;
   const streetArtwork = loadedStreet
-    ? printStreetArtwork(loadedStreet.tiles.filter((tile) => Object.keys(tile.paths).length > 0), bounds, frame, palette, markers.positions) : "";
+    ? printStreetArtwork(loadedStreet.tiles, bounds, frame, palette, markers.positions) : "";
   const onlineDetail = input.loadDetails
-    ? !loadedStreet ? "wide" : !streetArtwork ? "unavailable" : loadedStreet.partial ? "partial" : "ready"
+    ? !loadedStreet ? "wide" : !loadedStreet.tiles.length ? "unavailable" : loadedStreet.partial ? "partial" : "ready"
     : undefined;
   const credits = wrapCredits([
     ...(style === "satellite" ? [`Satellitenbild von ${satelliteSource.name}`] : []),
@@ -1029,7 +1027,7 @@ export async function buildMapAlbumArtwork(input: MapAlbumArtworkInput): Promise
   ], creditWidthForLayout, creditSize);
   const mapStatus = {
     onlineDetail,
-    landscapeFallback,
+    landscapeFallback: input.style === "landscape" && !raster && loadedRelief?.status !== "ready",
     satelliteFallback: input.style === "satellite" && !raster && loadedSatellite?.status !== "ready",
     onlineSatellite: loadedSatellite?.status,
     printRelief: input.style === "landscape" && input.loadReliefDetails ? loadedRelief?.status ?? "unavailable" : undefined,

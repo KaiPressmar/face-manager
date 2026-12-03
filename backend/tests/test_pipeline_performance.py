@@ -19,6 +19,7 @@ from backend.services.face_thumbnails import get_cached_face_thumbnail
 from backend.services.image_thumbnails import get_cached_image_thumbnail
 from backend.services.import_queue import ImportQueue
 from backend.services.person_suggestion_worker import PersonSuggestionWorker
+from backend.services.source_availability import probe_photo_source
 from backend.services.pipeline import (
     ImagePreparer,
     ImportCancelled,
@@ -123,8 +124,10 @@ class ImportDiscoveryTest(unittest.TestCase):
                 if changes.get("current_file") == str(root) and "stage" not in changes:
                     cancel_event.set()
 
-            with self.assertRaises(ImportCancelled):
-                ImportProcessor().process(str(root), progress, cancel_event)
+            with patch.object(schema, "DB_PATH", str(root / "library.sqlite")):
+                schema.init_db(scan_sources=False)
+                with self.assertRaises(ImportCancelled):
+                    ImportProcessor().process(str(root), progress, cancel_event)
 
             self.assertEqual(result["unsupported_format_scan"], {
                 "counts": {"webp": 1}, "scope": "folder", "complete": False,
@@ -287,7 +290,9 @@ class ParallelImportIntegrationTest(unittest.TestCase):
 
             with (patch.object(schema, "DB_PATH", str(root / "db.sqlite")),
                   patch.object(resources, "get_model", return_value=model),
-                  patch("backend.services.source_availability._linux_mountpoints", side_effect=lambda: mounts)):
+                  patch("backend.services.source_availability._linux_mountpoints", side_effect=lambda: mounts),
+                  patch("backend.services.pipeline.probe_photo_source_isolated",
+                        side_effect=probe_photo_source)):
                 schema.init_db(scan_sources=False)
                 processor = ImportProcessor(resources)
                 processor.process(str(volume), lambda _updates: None, threading.Event())
@@ -1438,7 +1443,12 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     self.assertIsNotNone(conn.execute("SELECT processed_at FROM image").fetchone()[0])
                     self.assertEqual(conn.execute("SELECT name FROM person").fetchone()[0], "Interactive")
 
-    def test_new_location_removes_old_path_with_changed_content(self):
+    def test_new_location_removes_only_verified_old_path_with_changed_content(self):
+        for recorded_device in (True, False):
+            with self.subTest(recorded_device=recorded_device):
+                self.check_new_location_with_changed_old_path(recorded_device)
+
+    def check_new_location_with_changed_old_path(self, recorded_device):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             first_dir = root / "first"
@@ -1471,6 +1481,9 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     lambda changes: None,
                     threading.Event(),
                 )
+                if not recorded_device:
+                    with closing(schema.get_conn()) as conn, conn:
+                        conn.execute("UPDATE image_location SET file_device = NULL WHERE path = ?", (str(first),))
                 Image.new("RGB", (32, 32), color=(200, 20, 30)).save(first)
                 copy.write_bytes(original_bytes)
                 processor.process(
@@ -1488,7 +1501,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 conn.close()
 
             self.assertEqual(model.detect_and_embed.call_count, 1)
-            self.assertEqual(locations, [str(copy)])
+            self.assertEqual(set(locations), {str(copy)} if recorded_device else {str(first), str(copy)})
 
     def test_changed_file_at_only_location_preserves_registered_photo(self):
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -216,15 +216,30 @@ class PhotoWork:
         with self.slot(name, eligible, cost=_INDEX_COST, index=True) as admitted:
             yield admitted
 
-    def _refresh_memory_limit(self) -> None:
+    @contextmanager
+    def reserve_model_memory(self, name: str, memory_mib: int) -> Iterator[bool]:
+        """Reserve cold model memory without consuming another inference lane."""
+        self._refresh_memory_limit(force=True)
+        with self.slot(name, cost=WorkCost(cpu=0, memory_mib=memory_mib), foreground_job=True) as admitted:
+            try:
+                yield admitted
+            finally:
+                if admitted:
+                    # The initialized runtime retains memory after the cold
+                    # reservation is released. Refresh before admitting work.
+                    self._refresh_memory_limit(force=True)
+
+    def _refresh_memory_limit(self, *, force: bool = False) -> None:
         now = self._clock()
         with self._lock:
-            if now - self._memory_checked < 2:
+            if not force and now - self._memory_checked < 2:
                 return
             self._memory_checked = now
         headroom = self._memory_headroom()
         workers = self._device_workers()
         with self._lock:
+            if self._memory_checked != now:
+                return
             self._boost_workers = workers
             if headroom is not None:
                 # Reservations may not have been allocated yet. Account for
@@ -252,7 +267,8 @@ class PhotoWork:
                     not self._installing and not self._closing
                     and (foreground_job or (self._may_start_locked(now) and automatic_room))
                     and (not index or self._indexes < index_capacity)
-                    and all(active + demand <= limit for active, demand, limit in zip(self._used, units, limits))
+                    and all(not demand or active + demand <= limit
+                            for active, demand, limit in zip(self._used, units, limits))
                 )
                 if allowed:
                     self._background += 1

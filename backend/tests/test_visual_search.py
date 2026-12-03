@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from backend.db import schema
+from backend.models.semantic_model import SemanticModelBusy
 from backend.services.visual_search import VisualSearchError, VisualSearchService, _photo_fingerprint, _photo_variant_scores
 
 
@@ -88,6 +89,30 @@ class VisualSearchTest(unittest.TestCase):
             self.assertEqual(error.exception.status_code, 409)
         self.assertFalse(self.data_root.exists())
         loader.assert_not_called()
+
+    def test_cold_model_memory_denial_does_not_mark_photos_unavailable(self):
+        self.photo("photo", (255, 0, 0))
+        attempted = threading.Event()
+        memory_available = threading.Event()
+
+        class ColdEncoder(ColourEncoder):
+            def prepare_image(self):
+                attempted.set()
+                if not memory_available.is_set():
+                    raise SemanticModelBusy("Zu wenig Arbeitsspeicher.")
+
+            def encode_text(self, _):
+                raise SemanticModelBusy("Zu wenig Arbeitsspeicher.")
+
+        service = self.service(ColdEncoder, fingerprints=False)
+        service.set_enabled(True)
+        self.assertTrue(attempted.wait(2))
+        self.assertEqual(service.status()["unavailable"], 0)
+        with self.assertRaisesRegex(VisualSearchError, "Arbeitsspeicher") as denied:
+            service.search_text("rotes Foto")
+        self.assertEqual(denied.exception.status_code, 503)
+        memory_available.set()
+        self.wait(service, lambda status: status["indexed"] == 1)
 
     def test_ranking_only_uses_verified_photos_and_survives_paused_restart(self):
         source, _ = self.photo("source", (255, 0, 0))

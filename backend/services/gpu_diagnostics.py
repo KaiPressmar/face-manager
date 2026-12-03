@@ -10,6 +10,8 @@ import tempfile
 from pathlib import Path
 from threading import Lock
 
+from .linux_hardware import linux_hardware_inventory
+
 _TIMEOUT_SECONDS = 30
 _MAX_REPLY_BYTES = 16 * 1024
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -29,10 +31,7 @@ def _error(reason):
     }
 
 
-def run_gpu_diagnostic():
-    """Check the installed models with a fresh runtime and bounded wait."""
-    if not _diagnostic_lock.acquire(blocking=False):
-        return _error("diagnostic_busy")
+def _run_diagnostic_worker():
     try:
         with tempfile.TemporaryDirectory(prefix="face-manager-gpu-") as folder:
             result_path = Path(folder) / "result.json"
@@ -65,6 +64,17 @@ def run_gpu_diagnostic():
         return _error("diagnostic_timeout")
     except (OSError, ValueError):
         return _error("diagnostic_worker_failed")
+
+
+def run_gpu_diagnostic():
+    """Check the installed models with a fresh runtime and bounded wait."""
+    if not _diagnostic_lock.acquire(blocking=False):
+        return _error("diagnostic_busy")
+    try:
+        result = _run_diagnostic_worker()
+        if sys.platform == "linux":
+            result["hardware"] = linux_hardware_inventory(refresh=True)
+        return result
     finally:
         _diagnostic_lock.release()
 

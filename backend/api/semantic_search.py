@@ -15,6 +15,7 @@ from . import library
 from .visual_search import VisualSearchOptions, _with_photo_names
 from ..models.semantic_model import (
     SEMANTIC_ARCHIVE_BYTES,
+    SemanticModelBusy,
     SemanticModelDownloadError,
     SemanticModelError,
     download_semantic_model,
@@ -136,6 +137,8 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
             return await run_in_threadpool(status)
         except ClientDisconnect as error:
             raise HTTPException(400, "Die Übertragung des Suchmodells wurde abgebrochen.") from error
+        except SemanticModelBusy as error:
+            raise HTTPException(409, str(error)) from error
         except SemanticModelError as error:
             raise HTTPException(422, str(error)) from error
         except OSError as error:
@@ -154,6 +157,8 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
             return await run_in_threadpool(status)
         except SemanticModelDownloadError as error:
             raise HTTPException(502, str(error)) from error
+        except SemanticModelBusy as error:
+            raise HTTPException(409, str(error)) from error
         except SemanticModelError as error:
             raise HTTPException(422, str(error)) from error
         except OSError as error:

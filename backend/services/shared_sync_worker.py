@@ -426,6 +426,20 @@ def _inspect_nested_scope(request: dict) -> dict:
 
 def run_request(request: dict, *, staging_root: Path | None = None) -> dict:
     action = request["action"]
+    if action == "photo_source_probe":
+        from .source_availability import SourceExpectation, SourceWitness, probe_photo_source
+        raw = request["expected"]
+        expected = SourceExpectation(
+            tuple(raw["root_identity"]) if raw["root_identity"] is not None else None,
+            raw["mountpoint"], tuple(SourceWitness(**item) for item in raw["witnesses"]),
+            tuple(raw["known_mounts"]),
+        )
+        result = probe_photo_source(request["path"], expected=expected)
+        return {
+            "available": result.available, "root_identity": result.root_identity,
+            "mountpoint": result.mountpoint, "reason": result.reason,
+            "observed_mounts": result.observed_mounts,
+        }
     if action == "verify_source":
         return _verify_source(request)
     if action == "verify_sources":

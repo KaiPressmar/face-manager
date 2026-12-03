@@ -31,6 +31,7 @@ class SourceExpectation:
     root_identity: tuple[int, int] | None = None
     mountpoint: str | None = None
     witnesses: tuple[SourceWitness, ...] = ()
+    known_mounts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,7 @@ class PhotoSourceProbe:
     mountpoint: str | None = None
     reason: str | None = None
     error: OSError | None = field(default=None, compare=False, repr=False)
+    observed_mounts: tuple[str, ...] = ()
 
 
 def _key(path: str) -> str:
@@ -71,9 +73,13 @@ def load_photo_source_expectation(conn: sqlite3.Connection, root: str | Path) ->
                     identity = int(source[0]), int(source[1])
                 mountpoint = source[2]
                 break
+    known_mounts = ()
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'photo_source_mount'").fetchone():
+        known_mounts = tuple(row[0] for row in conn.execute("SELECT path FROM photo_source_mount")
+                             if _contains(row[0], root) or _contains(root, row[0]))
     locations = {row[1] for row in conn.execute("PRAGMA table_info(image_location)")}
     if not {"file_device", "content_hash"} <= locations:
-        return SourceExpectation(identity, mountpoint)
+        return SourceExpectation(identity, mountpoint, known_mounts=known_mounts)
     prefix = str(root_path).rstrip(os.sep) + os.sep
     end = prefix[:-1] + chr(ord(os.sep) + 1)
     witnesses = tuple(SourceWitness(*row) for row in conn.execute(
@@ -82,7 +88,7 @@ def load_photo_source_expectation(conn: sqlite3.Connection, root: str | Path) ->
            WHERE l.path >= ? AND l.path < ? AND i.processed_at IS NOT NULL
            ORDER BY l.path LIMIT ?""", (prefix, end, SOURCE_WITNESS_LIMIT),
     ))
-    return SourceExpectation(identity, mountpoint, witnesses)
+    return SourceExpectation(identity, mountpoint, witnesses, known_mounts)
 
 
 def _linux_mountpoints() -> set[str] | None:
@@ -97,6 +103,18 @@ def _linux_mountpoints() -> set[str] | None:
             }
     except OSError:
         return None
+
+
+def remember_source_mounts(conn: sqlite3.Connection, mounts: tuple[str, ...]) -> None:
+    if mounts:
+        conn.executemany("INSERT OR IGNORE INTO photo_source_mount(path) VALUES (?)", ((path,) for path in mounts))
+
+
+def missing_source_mount(known_mounts: tuple[str, ...], current: set[str] | None = None) -> str | None:
+    if not known_mounts or (current is None and not sys.platform.startswith("linux")):
+        return None
+    current = _linux_mountpoints() if current is None else current
+    return next((mount for mount in known_mounts if current is None or mount not in current), None)
 
 
 def _verified_witness(root: str, witnesses: tuple[SourceWitness, ...], stop: Event | None) -> bool:
@@ -127,6 +145,12 @@ def probe_photo_source(root: str | Path, *, expected: SourceExpectation | None =
     filesystem_root = filesystem_path(root)
     expected = expected or SourceExpectation()
     mounts = _linux_mountpoints()
+    protected = next(iter(expected.known_mounts), expected.mountpoint)
+    if protected and mounts is None and sys.platform.startswith("linux"):
+        return PhotoSourceProbe(False, mountpoint=protected, reason="Eingehängte Datenträger konnten nicht geprüft werden.")
+    missing = missing_source_mount(expected.known_mounts, mounts)
+    if missing:
+        return PhotoSourceProbe(False, mountpoint=missing, reason="Ein Datenträger des Bilderordners ist nicht eingehängt.")
     if expected.mountpoint and mounts is not None and expected.mountpoint not in mounts:
         return PhotoSourceProbe(False, mountpoint=expected.mountpoint, reason="Der Datenträger ist nicht eingehängt.")
     try:
@@ -163,4 +187,5 @@ def probe_photo_source(root: str | Path, *, expected: SourceExpectation | None =
         except OSError:
             return PhotoSourceProbe(False, mountpoint=expected.mountpoint or mountpoint,
                                     reason="Der Datenträger wurde während der Prüfung getrennt oder ersetzt.")
-    return PhotoSourceProbe(True, identity, mountpoint)
+    observed = tuple(sorted(mount for mount in mounts or () if _contains(resolved, mount) or mount == mountpoint))
+    return PhotoSourceProbe(True, identity, mountpoint, observed_mounts=observed)

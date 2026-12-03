@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
 import shutil
 import stat
 import tempfile
+from enum import IntEnum
 from typing import Callable
 
 
@@ -17,7 +19,17 @@ class LibraryRecoveryError(RuntimeError):
     """The recovery record cannot be safely completed."""
 
 
+class RollbackSnapshotUnavailable(LibraryRecoveryError):
+    """The recorded rollback cannot be used even after readers are drained."""
+
+
+class RestoreOutcome(IntEnum):
+    ROLLBACK = 1
+    EXTERNAL = 2
+
+
 SnapshotValidator = Callable[[Path], object]
+logger = logging.getLogger(__name__)
 _SIDECARS = ("-wal", "-shm", "-journal")
 _MARKER_LIMIT = 1024
 
@@ -118,10 +130,11 @@ def _read_marker(current: Path) -> dict | None:
         record = json.loads(raw)
         if not isinstance(record, dict) or set(record) != {"version", "database", "backup", "sha256"}:
             raise ValueError("Invalid recovery record")
-        if type(record["version"]) is not int or record["version"] != 1 or record["database"] != current.name:
+        version = record["version"]
+        if type(version) is not int or version not in (1, 2) or record["database"] != current.name:
             raise ValueError("Recovery record belongs to a different database")
         name, digest = record["backup"], record["sha256"]
-        if name is None and digest is None:
+        if version == 1 and name is None and digest is None:
             return record
         if not isinstance(name, str) or not _backup_name(current, name):
             raise ValueError("Invalid recovery snapshot filename")
@@ -132,6 +145,28 @@ def _read_marker(current: Path) -> dict | None:
         raise LibraryRecoveryError("Invalid library recovery record.") from error
 
 
+def _backup_digest(current: Path, backup: Path, validate: SnapshotValidator) -> str:
+    if backup.parent.resolve() != current.parent.resolve() or not _backup_name(current, backup.name):
+        raise LibraryRecoveryError("The recovery snapshot must be a sibling created for this database.")
+    _snapshot(backup)
+    validate(backup)
+    _sync_file(backup)
+    return _digest(backup)
+
+
+def _write_marker(current: Path, backup: Path | None, digest: str | None, outcome: RestoreOutcome) -> None:
+    temporary = _temporary(current, "recovery-marker")
+    try:
+        with temporary.open("w", encoding="utf-8") as stream:
+            json.dump({"version": outcome.value, "database": current.name,
+                       "backup": backup.name if backup else None, "sha256": digest}, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        _replace_and_sync(temporary, _marker(current))
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def arm_restore(current: Path, backup: Path | None, validate: SnapshotValidator) -> None:
     """Persist the rollback instruction before replacing the live database."""
     if _regular_file(_marker(current), missing_ok=True):
@@ -139,26 +174,40 @@ def arm_restore(current: Path, backup: Path | None, validate: SnapshotValidator)
     current_exists = _regular_file(current, missing_ok=True)
     if (backup is not None) != current_exists:
         raise LibraryRecoveryError("A live database requires an independent recovery snapshot.")
-    digest = None
-    if backup is not None:
-        if backup.parent.resolve() != current.parent.resolve() or not _backup_name(current, backup.name):
-            raise LibraryRecoveryError("The recovery snapshot must be a sibling created for this database.")
-        _snapshot(backup)
-        validate(backup)
-        _sync_file(backup)
-        digest = _digest(backup)
-    elif any(_regular_file(sidecar, missing_ok=True) for sidecar in _sidecars(current)):
+    if backup is None and any(_regular_file(sidecar, missing_ok=True) for sidecar in _sidecars(current)):
         raise LibraryRecoveryError("A missing database has unassociated SQLite sidecars.")
+    digest = _backup_digest(current, backup, validate) if backup is not None else None
+    _write_marker(current, backup, digest, RestoreOutcome.ROLLBACK)
 
-    temporary = _temporary(current, "recovery-marker")
+
+def arm_external_restore(current: Path, selected: Path, validate: SnapshotValidator) -> Path:
+    """Use a confirmed external backup to resume when the old rollback is unavailable."""
+    _snapshot(selected)
+    fd, filename = tempfile.mkstemp(
+        prefix=f"{current.stem}.pre-import-backup-", suffix=".sqlite", dir=current.parent,
+    )
+    os.close(fd)
+    redo_snapshot = Path(filename)
     try:
-        with temporary.open("w", encoding="utf-8") as stream:
-            json.dump({"version": 1, "database": current.name, "backup": backup.name if backup else None, "sha256": digest}, stream)
-            stream.flush()
-            os.fsync(stream.fileno())
-        _replace_and_sync(temporary, _marker(current))
-    finally:
-        temporary.unlink(missing_ok=True)
+        shutil.copyfile(selected, redo_snapshot)
+        digest = _backup_digest(current, redo_snapshot, validate)
+        evidence = Path(tempfile.mkdtemp(prefix="restore-unresolved-", dir=current.parent))
+        for path in (current, *_sidecars(current), _marker(current)):
+            if _regular_file(path, missing_ok=True):
+                saved = evidence / path.name
+                shutil.copyfile(path, saved)
+                _sync_file(saved)
+        _sync_directory(evidence)
+        _sync_directory(current.parent)
+    except Exception:
+        redo_snapshot.unlink(missing_ok=True)
+        raise
+
+    # Keep the original marker available in the evidence directory. The active
+    # record now points to a verified independent copy of the selected backup.
+    # Once publication begins, retain the copy even if marker fsync fails.
+    _write_marker(current, redo_snapshot, digest, RestoreOutcome.EXTERNAL)
+    return redo_snapshot
 
 
 def replace_restore_database(current: Path, candidate: Path) -> None:
@@ -186,35 +235,43 @@ def replace_restore_database(current: Path, candidate: Path) -> None:
     _replace_and_sync(candidate, current)
 
 
-def recover_interrupted_restore(current: Path, validate: SnapshotValidator) -> bool:
+def recover_interrupted_restore(current: Path, validate: SnapshotValidator) -> RestoreOutcome | None:
     """Restore a fresh copy while keeping the marker and original snapshot."""
-    record = _read_marker(current)
+    try:
+        record = _read_marker(current)
+    except LibraryRecoveryError as error:
+        raise RollbackSnapshotUnavailable(str(error)) from error
     if record is None:
-        return False
+        return None
+    outcome = RestoreOutcome(record["version"])
     if record["backup"] is None:
         if _regular_file(current, missing_ok=True) or any(
             _regular_file(sidecar, missing_ok=True) for sidecar in _sidecars(current)
         ):
-            raise LibraryRecoveryError("The interrupted restore has no previous snapshot.")
-        return True
+            raise RollbackSnapshotUnavailable("The interrupted restore has no previous snapshot.")
+        return outcome
 
     backup = current.with_name(record["backup"])
-    _snapshot(backup)
     temporary = _temporary(current, "recovery-copy")
     try:
-        shutil.copyfile(backup, temporary)
+        try:
+            _snapshot(backup)
+            shutil.copyfile(backup, temporary)
+        except (FileNotFoundError, LibraryRecoveryError) as error:
+            raise RollbackSnapshotUnavailable("The recorded recovery snapshot is unavailable.") from error
         if _digest(temporary) != record["sha256"]:
-            raise LibraryRecoveryError("The recovery snapshot changed after it was recorded.")
+            raise RollbackSnapshotUnavailable("The recovery snapshot changed after it was recorded.")
         validate(temporary)
         replace_restore_database(current, temporary)
     finally:
         temporary.unlink(missing_ok=True)
-    return True
+    return outcome
 
 
 def commit_restore(current: Path) -> None:
     """Finish recovery only after the installed database was reopened successfully."""
-    if _read_marker(current) is None:
+    record = _read_marker(current)
+    if record is None:
         return
     _regular_file(current)
     _sync_file(current)
@@ -233,3 +290,8 @@ def commit_restore(current: Path) -> None:
     else:
         marker.unlink()
         _sync_directory(current.parent)
+    if record["version"] == RestoreOutcome.EXTERNAL:
+        try:
+            current.with_name(record["backup"]).unlink(missing_ok=True)
+        except OSError:
+            logger.warning("Could not remove the completed external restore snapshot", exc_info=True)

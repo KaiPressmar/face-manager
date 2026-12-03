@@ -180,6 +180,32 @@ class PhotoWorkTest(unittest.TestCase):
         self.assertEqual(durations["wait"]["p95_ms"], 2100)
         self.assertEqual(durations["execution"]["p95_ms"], 100)
 
+    def test_cold_model_memory_does_not_take_a_cpu_lane_and_still_requires_headroom(self):
+        available = 1000
+        work = PhotoWork(clock=lambda: self.now, boost_workers=1, memory_headroom=lambda: available)
+        with work.reserve_model_memory("text-model", 1280) as denied:
+            self.assertFalse(denied)
+        available = 2048
+        self.now = 2.1
+        with work.background_slot(lambda: True) as indexing:
+            self.assertTrue(indexing)
+            self.assertTrue(work.begin_request(foreground=True, mutation=False))
+            try:
+                with work.reserve_model_memory("text-model", 1280) as admitted:
+                    self.assertTrue(admitted)
+                    self.assertEqual(work.measurements()["active_resources"],
+                                     {"cpu": 1, "memory_mib": 1472, "gpu": 0, "io": 1})
+                    self.assertFalse(work.drain_background(timeout=0))
+                    available = 500
+                # The loaded tower is now resident. The next caller must see
+                # reduced capacity even within the usual sampling interval.
+                self.assertEqual(work.measurements()["memory_limit_mib"], 244)
+                with work.reserve_model_memory("image-model", 512) as denied:
+                    self.assertFalse(denied)
+            finally:
+                work.end_request(foreground=True, mutation=False)
+        self.assertTrue(work.drain_background(timeout=0))
+
     def test_close_rejects_work_and_keeps_inflight_reservations_visible(self):
         with self.work.slot("job", foreground_job=True) as admitted:
             self.assertTrue(admitted)
