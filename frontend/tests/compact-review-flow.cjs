@@ -21,11 +21,32 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
   const notFace = { group_key: 'not_face', label: 'Keine Gesichter', face_count: 1, cluster_count: 1 };
   const libraryId = 'compact-review-fixture';
   const ensureReflow = async () => {
-    const widths = await pane.evaluate((element) => [
-      document.documentElement.scrollWidth - window.innerWidth,
-      element.scrollWidth - element.clientWidth,
-    ]);
-    assert.ok(widths.every((width) => width <= 1), `Review overflowed horizontally: ${widths}`);
+    const { widths, offenders } = await pane.evaluate((element) => {
+      const widths = [
+        document.documentElement.scrollWidth - window.innerWidth,
+        element.scrollWidth - element.clientWidth,
+      ];
+      if (widths.every((width) => width <= 1)) return { widths };
+
+      const left = element.getBoundingClientRect().left + element.clientLeft;
+      const right = left + element.clientWidth;
+      const offenders = Array.from(element.querySelectorAll('*')).filter((child) => child.getClientRects().length > 0)
+        .map((child) => {
+          const bounds = child.getBoundingClientRect();
+          const contentOverflow = getComputedStyle(child).overflowX === 'visible' ? child.scrollWidth - child.clientWidth : 0;
+          return {
+            element: child.localName,
+            class: child.getAttribute('class') || undefined,
+            bottom: Math.round(bounds.bottom),
+            excess: Math.ceil(Math.max(left - bounds.left, bounds.right - right, contentOverflow)),
+          };
+        })
+        .filter(({ excess }) => excess > 1)
+        .sort((a, b) => b.excess - a.excess)
+        .slice(0, 5);
+      return { widths, offenders };
+    });
+    if (offenders) assert.fail(`Review overflowed horizontally: ${widths}. Widest elements: ${JSON.stringify(offenders)}`);
   };
   const waitForScroll = (top) => page.waitForFunction((saved) =>
     Math.abs(document.querySelector('[data-workspace-page="review"] > .page-content').scrollTop - saved) < 3, top);
@@ -96,11 +117,17 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     await page.locator('.cluster-group-card__header').scrollIntoViewIfNeeded();
     await page.getByRole('checkbox', { name: 'Gesicht 3001 auswählen' }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Als unbekannt aussortieren' }).count(), 0);
+    await ensureReflow();
+    const enlargedDetailText = await page.addStyleTag({ content: 'html { font-size: 150% }' });
     await page.getByText('Aussortieren oder lösen', { exact: true }).click();
     const archiveUnselected = page.getByRole('button', { name: 'Als unbekannt aussortieren', exact: true });
     await archiveUnselected.waitFor();
     assert.ok(await archiveUnselected.isDisabled());
+    await ensureReflow();
     await page.getByText('Aussortieren oder lösen', { exact: true }).click();
+    await archiveUnselected.waitFor({ state: 'hidden' });
+    await ensureReflow();
+    await enlargedDetailText.evaluate((element) => element.remove());
     await ensureReflow();
 
     await pane.evaluate((element) => { element.scrollTop = element.scrollHeight; });

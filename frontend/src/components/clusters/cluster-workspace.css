@@ -298,7 +298,18 @@
   font-size: var(--font-meta);
 }
 
-.review-page[data-compact-detail] .cluster-detail-toolbar :is(.cluster-action-button, .cluster-selection-status__link) {
+.review-page[data-compact-detail] :is(.cluster-detail-toolbar__selection, .cluster-secondary-actions,
+  .cluster-quick-actions-inline, .cluster-compact-navigation > .face-action-history) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.review-page[data-compact-detail] :is(.cluster-compact-back, .cluster-compact-selection, .face-action-history__open,
+  .cluster-detail-toolbar .cluster-action-button, .cluster-selection-status__link, .cluster-secondary-actions summary) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
   text-align: start;
 }
 
