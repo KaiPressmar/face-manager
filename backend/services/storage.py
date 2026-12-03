@@ -3354,16 +3354,23 @@ def accept_review_suggestions(
     return result
 
 
-_CURRENT_PERSON_SUGGESTIONS = """
-    SELECT s.*, p.name AS person_name
+_PUBLISHED_PERSON_SUGGESTIONS = """
+    SELECT s.*, p.name AS person_name,
+           state.generation IN (state.processed_generation, appended.generation) AS reviewable
     FROM cluster_person_suggestion s
     JOIN cluster c ON c.id = s.cluster_id AND c.person_id IS NULL
     JOIN person p ON p.id = s.person_id
     JOIN person_suggestion_state state ON state.id = 1
-        AND s.generation = state.generation AND s.generation = state.processed_generation
+        AND s.generation = state.processed_generation
+    JOIN person_suggestion_append_state appended ON appended.id = state.id
     WHERE s.status = 'pending' AND s.snapshot_token IS NOT NULL
         AND s.eligible_face_ids IS NOT NULL AND s.reference_face_ids IS NOT NULL
         AND s.proposal_kind IS NOT NULL AND s.independent_capture_count IS NOT NULL
+"""
+
+_UNCHANGED_SUGGESTION_MEMBERSHIP = """
+    s.face_count = (SELECT COUNT(*) FROM face
+                    WHERE cluster_id = s.cluster_id AND review_status = 'active')
 """
 
 
@@ -3373,22 +3380,25 @@ def _proposal_token(row) -> str:
 
 def list_person_suggestions() -> list[dict]:
     """Return current snapshots without presenting other cluster faces as evidence."""
-    suggestions, _, _ = get_person_suggestion_snapshot()
+    suggestions, _, _, _ = get_person_suggestion_snapshot()
     return suggestions
 
 
-def get_person_suggestion_snapshot() -> tuple[list[dict], bool, str]:
-    """Read the suggestions, pending flag, and library identity consistently."""
+def get_person_suggestion_snapshot() -> tuple[list[dict], bool, str, bool]:
+    """Read published suggestions and whether they can still be reviewed."""
     with _person_suggestion_epoch_lock, closing(get_conn()) as conn:
         conn.execute("BEGIN")
-        pending = bool(conn.execute(
-            """SELECT EXISTS(SELECT 1 FROM person_suggestion_state
-                            WHERE id = 1 AND generation > processed_generation)"""
-        ).fetchone()[0])
-        if pending:
-            return [], True, _person_suggestion_epoch
+        pending, reviewable = map(bool, conn.execute(
+            """SELECT state.generation > state.processed_generation,
+                      state.generation IN (state.processed_generation, appended.generation)
+               FROM person_suggestion_state state JOIN person_suggestion_append_state appended USING (id)
+               WHERE state.id = 1"""
+        ).fetchone())
+        if not reviewable:
+            return [], pending, _person_suggestion_epoch, False
+        unchanged = f"AND {_UNCHANGED_SUGGESTION_MEMBERSHIP}" if pending else ""
         rows = conn.execute(
-            f"""{_CURRENT_PERSON_SUGGESTIONS}
+            f"""{_PUBLISHED_PERSON_SUGGESTIONS} {unchanged}
                 ORDER BY p.name COLLATE NOCASE, s.confidence DESC, s.face_count DESC, s.cluster_id"""
         )
         result = []
@@ -3412,15 +3422,22 @@ def get_person_suggestion_snapshot() -> tuple[list[dict], bool, str]:
                 "preview_face_ids": face_ids[:_PERSON_SUGGESTION_PREVIEW_LIMIT],
                 "reference_face_ids": json.loads(row["reference_face_ids"]),
             })
-        return result, False, _person_suggestion_epoch
+        return result, pending, _person_suggestion_epoch, True
 
 
 def _require_person_suggestion(cur, cluster_id: int, proposal_token: str):
     row = cur.execute(
-        f"{_CURRENT_PERSON_SUGGESTIONS} AND s.cluster_id = ?", (cluster_id,)
+        f"""{_PUBLISHED_PERSON_SUGGESTIONS}
+            AND s.cluster_id = ?
+            AND (state.generation = state.processed_generation OR {_UNCHANGED_SUGGESTION_MEMBERSHIP})""",
+        (cluster_id,),
     ).fetchone()
     if row is None or proposal_token != _proposal_token(row):
         raise StalePersonSuggestionError()
+    if not row["reviewable"]:
+        raise StalePersonSuggestionError(
+            "Die Prüfdaten haben sich geändert. Sobald die Vorschläge aktualisiert sind, kannst du sie erneut prüfen."
+        )
     return row
 
 

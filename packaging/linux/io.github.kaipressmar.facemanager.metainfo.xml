@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.kaipressmar.facemanager</id>
+  <metadata_license>FSFAP</metadata_license>
+  <name>Face Manager</name>
+  <summary>Organize your local photos by people and places</summary>
+  <summary xml:lang="de">Lokale Fotos nach Personen und Orten ordnen</summary>
+  <description>
+    <p>Find photos by person, place, or subject. Compare similar images and collect photos in albums.</p>
+    <p>Create maps for photo books and organize your collection on your own computer.</p>
+    <p xml:lang="de">Finde Fotos nach Personen, Orten oder Motiven. Vergleiche ähnliche Bilder und sammle Fotos in Alben.</p>
+    <p xml:lang="de">Gestalte Karten für Fotobücher und organisiere deine Sammlung auf deinem eigenen Rechner.</p>
+  </description>
+  <developer id="io.github.kaipressmar">
+    <name>Face Manager maintainers</name>
+  </developer>
+  <launchable type="desktop-id">face-manager.desktop</launchable>
+  <icon type="stock">face-manager</icon>
+  <url type="homepage">https://github.com/KaiPressmar/face-manager</url>
+  <url type="bugtracker">https://github.com/KaiPressmar/face-manager/issues</url>
+  <categories>
+    <category>Graphics</category>
+    <category>Photography</category>
+  </categories>
+  <provides>
+    <binary>face-manager</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

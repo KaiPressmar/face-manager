@@ -1187,11 +1187,16 @@ class ImportProcessor:
         """Persist prepared faces, or only attach the path for a raced duplicate."""
         index_dirty = False
         index_stale = False
+        append_from_generation = None
         try:
             if pending_source is not None:
                 pending_source.verify_current()
                 self._begin_image_write(cursor)
                 matching = self._find_content(cursor, pending_source.content_hash)
+                if matching is None and self._registered_location(cursor, pending_source.normalized_path) is None:
+                    append_from_generation = cursor.execute(
+                        "SELECT generation FROM person_suggestion_state WHERE id = 1"
+                    ).fetchone()[0]
                 image_id = matching["id"] if matching else self._create_image(cursor, pending_source)
                 self._attach_location(cursor, image_id, pending_source)
                 if matching and matching["processed_at"]:
@@ -1292,6 +1297,17 @@ class ImportProcessor:
                 )
             if pending_source is not None:
                 pending_source.verify_current()
+            if append_from_generation is not None:
+                # Only a new canonical photo and path can extend an uninterrupted
+                # run of imports that add evidence to unnamed groups.
+                cursor.execute(
+                    """UPDATE person_suggestion_append_state
+                       SET generation = (SELECT generation FROM person_suggestion_state WHERE id = 1)
+                       WHERE id = 1 AND ? IN (
+                           generation, (SELECT processed_generation FROM person_suggestion_state WHERE id = 1)
+                       )""",
+                    (append_from_generation,),
+                )
             self._commit_image_write(connection)
         except Exception:
             try:

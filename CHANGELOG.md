@@ -27,6 +27,7 @@ Requests, nicht in diese Versionshinweise.
 - Wähle aus allen vorhandenen Personennamen und prüfe mehrere Vorschläge für dieselbe Person gemeinsam.
 - Vergrößere die Oberfläche oder die Karte mit Strg und Mausrad.
 - Unter Ubuntu zeigt Face Manager Prozessor und erkannte Grafikkarten schon vor der ersten Analyse. Das Ergebnis einer Update-Installation bleibt in den Einstellungen sichtbar.
+- Das Ubuntu-Paket zeigt vor der Installation eine klarere Beschreibung von Face Manager und liefert Anwendungsinformationen für unterstützte Software-Kataloge.
 
 - Andere Importe können weiterlaufen, während ein Import pausiert. Beim Fortsetzen bleiben bereits hinzugefügte Fotos und offene Prüfungen erhalten.
 - Karten, Vorschauen und Aktionen erhalten Vorrang, wenn Face Manager gleichzeitig Fotos und Gesichter im Hintergrund verarbeitet.
@@ -51,8 +52,8 @@ Requests, nicht in diese Versionshinweise.
 - Die Kartenansicht meldet den Ladestand der Detailkacheln zuverlässiger. Im Fotobuch bleibt feines Relief bei einem Ausfall der Übersicht verfügbar.
 - Die Ubuntu-Updateansicht aktualisiert das Installationsergebnis, während sie geöffnet ist.
 
-- Bereits angezeigte Personenvorschläge kannst du auch bearbeiten, während Face Manager weitere Vorschläge vorbereitet.
-- Das geöffnete Aktivitätenmenü bleibt während eines Imports vollständig sichtbar und bedienbar.
+- Gültige Personenvorschläge kannst du während eines Imports bestätigen. Bei einer vorübergehenden Sperre steht der Grund direkt an der Aktion.
+- Der Importhinweis gibt beim Öffnen des Aktivitätenmenüs sofort Platz frei.
 
 ## [0.24.1] - 2026-12-02
 
