@@ -2064,6 +2064,7 @@ def api_import_database(
 ):
     """Replace the library only with a durable recovery snapshot in place."""
     recovering = library.recovery_required
+    resume_application_workers = recovering and photo_source_monitor.running
     if not recovering:
         ensure_database_is_idle()
     if not payload:
@@ -2206,7 +2207,7 @@ def api_import_database(
                 face_thumbnail_warmup_queue.wake()
                 _wake_photo_indexes()
                 photo_source_monitor.retry()
-                if photo_data_was_running or (recovering and photo_source_monitor.running):
+                if photo_data_was_running or resume_application_workers:
                     photo_data_backfill.start()
         for path in (upload, None if library.recovery_required else backup):
             if path is not None:
@@ -2215,9 +2216,9 @@ def api_import_database(
                 except OSError:
                     logger.warning("Could not remove database restore work file %s", path, exc_info=True)
         if not library.recovery_required:
-            if suggestion_worker_stopped or recovering:
+            if suggestion_worker_stopped or resume_application_workers:
                 person_suggestion_worker.start()
-            if review_worker_stopped or recovering:
+            if review_worker_stopped or resume_application_workers:
                 assignment_review_worker.start()
             if drain_started:
                 image_path_cleanup.resume()
