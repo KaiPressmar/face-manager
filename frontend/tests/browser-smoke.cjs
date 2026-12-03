@@ -22,6 +22,7 @@ const personDirectoryFlow = require('./person-directory-flow.cjs');
 const photoSearchFlow = require('./photo-search-flow.cjs');
 const visualSearchFlow = require('./visual-search-flow.cjs');
 const semanticSearchFlow = require('./semantic-search-flow.cjs');
+const ubuntuStatusFlow = require('./ubuntu-status-flow.cjs');
 const faceliftWorkspacesFlow = require('./facelift-workspaces-flow.cjs');
 let chromium;
 try {
@@ -268,6 +269,7 @@ async function localRecoveryFlow(browser, errors) {
       assert.equal(route.request().headers()['x-restore-sha256'], 'preview-checksum');
       return route.fulfill({ json: { status: 'restored', rename_quarantined_count: 2 } });
     });
+    await page.route('**/api/database/restore-backup', (route) => route.fulfill({ json: { available: restores > 0 } }));
     await page.route('**/api/imports', async (route) => {
       if (route.request().method() !== 'POST') return route.continue();
       retryPaths.push(route.request().postDataJSON().folder_path);
@@ -2336,6 +2338,7 @@ async function suggestionRefreshFlow(browser, errors) {
       clusterSafety: (browser, errors) => clusterSafetyFlow(browser, errors, newPage, webBase),
       existingFlow,
       settingsFlow,
+      ubuntuStatus: (browser, errors) => ubuntuStatusFlow(browser, errors, newPage, webBase),
       settingsRestore: (browser, errors) => settingsRestoreFlow(browser, errors, newPage, webBase),
       previewCacheSettingsFlow,
       responsiveFlow,

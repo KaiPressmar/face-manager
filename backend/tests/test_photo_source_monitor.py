@@ -43,6 +43,25 @@ class PhotoSourceMonitorTest(unittest.TestCase):
             finally:
                 self.assertTrue(monitor.stop())
 
+    def test_missing_nested_mount_gates_only_its_photos(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "Photos"
+            nested = source / "Archive"
+            warning = threading.Event()
+            monitor = PhotoSourceMonitor(
+                roots=lambda: (4, [str(source)]),
+                probe=lambda *_: PhotoSourceProbe(False, mountpoint=str(nested)),
+                recovered=lambda *_: None,
+                publish=lambda status: warning.set() if status["unavailable"] else None,
+            )
+            monitor.start()
+            try:
+                self.assertTrue(warning.wait(3))
+                self.assertTrue(monitor.is_unavailable(str(nested / "original.jpg")))
+                self.assertFalse(monitor.is_unavailable(str(source / "other.jpg")))
+            finally:
+                monitor.stop()
+
     def test_temporary_resume_failure_is_retried_after_the_source_is_healthy(self):
         with TemporaryDirectory() as directory:
             source = Path(directory) / "Photos"

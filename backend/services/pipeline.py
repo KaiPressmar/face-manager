@@ -35,8 +35,10 @@ from .photo_identity import (
 )
 from .preview_cache import get_image_geometry
 from .shared_sync_transport import TransportError
-from .source_availability import load_photo_source_expectation, probe_photo_source
-from .source_reconciliation import SourceUnavailable, root_identity
+from .source_availability import (load_photo_source_expectation, missing_source_mount, probe_photo_source,
+                                  remember_source_mounts)
+from .source_reconciliation import SourceUnavailable, root_contains, root_identity
+from .photo_source_probe import probe_photo_source_isolated
 from .task_control import ImportPaused
 from .geo import CaptureMetadata, extract_image_metadata, record_image_metadata
 from .filesystem_paths import (
@@ -122,13 +124,25 @@ class ImportSourceUnavailable(FileNotFoundError):
         super().__init__(f"{reason.rstrip('.') if reason else 'Der Bilderordner ist nicht erreichbar'}: {folder}")
 
 
-def check_import_source(folder: str | Path) -> tuple[int, int]:
+def check_import_source(folder: str | Path, *, register_mounts: bool = False) -> tuple[int, int]:
     """Verify a known mount, without scanning or changing its library."""
     with closing(get_conn()) as conn:
         expected = load_photo_source_expectation(conn, folder)
     probe = probe_photo_source(folder, expected=expected)
     if not probe.available or probe.root_identity is None:
         raise ImportSourceUnavailable(folder, probe.reason) from probe.error
+    if register_mounts and probe.observed_mounts:
+        with closing(get_conn()) as conn, conn:
+            remember_source_mounts(conn, probe.observed_mounts)
+    return probe.root_identity
+
+
+def check_waiting_import_source(folder: str | Path) -> tuple[int, int]:
+    with closing(get_conn()) as conn:
+        expected = load_photo_source_expectation(conn, folder)
+    probe = probe_photo_source_isolated(folder, expected=expected)
+    if not probe.available or probe.root_identity is None:
+        raise ImportSourceUnavailable(folder, probe.reason)
     return probe.root_identity
 
 
@@ -544,11 +558,19 @@ class ImportProcessor:
             ImportSourceUnavailable: If the queued folder cannot be accessed.
         """
         folder = Path(folder_path)
-        source_identity = check_import_source(folder)
+        source_identity = check_import_source(folder, register_mounts=True)
+        with closing(get_conn()) as source_conn:
+            source_mounts = load_photo_source_expectation(source_conn, folder).known_mounts
 
-        def verify_source_root() -> None:
+        nested_mounts = tuple(mount for mount in source_mounts
+                              if root_contains(str(folder), mount) and not root_contains(mount, str(folder)))
+
+        def verify_source_root(candidate: Path | None = None) -> None:
+            relevant_mounts = source_mounts if candidate is None else tuple(
+                mount for mount in nested_mounts if root_contains(mount, str(candidate))
+            )
             try:
-                if root_identity(str(folder)) == source_identity:
+                if not missing_source_mount(relevant_mounts) and root_identity(str(folder)) == source_identity:
                     return
             except SourceUnavailable as error:
                 raise ImportSourceUnavailable(folder) from error
@@ -673,7 +695,7 @@ class ImportProcessor:
                     if future is not None:
                         with _source_access():
                             hashed = future.result()
-                    verify_source_root()
+                    verify_source_root(image_path)
                     added = False
                     if not self._attach_processed_content(cursor, conn, hashed):
                         shared = expiry is not None or (
@@ -1673,11 +1695,15 @@ class ImportProcessor:
             if path in verified_paths:
                 continue
             try:
+                expectation = load_photo_source_expectation(connection, os.path.dirname(path) or ".")
+                if missing_source_mount(expectation.known_mounts):
+                    continue
                 source = _filesystem_path(path)
                 before = os.stat(source)
                 if not stat.S_ISREG(before.st_mode):
                     continue
-                if row["file_device"] is not None and before.st_dev != row["file_device"]:
+                # Conflict bytes alone do not prove a legacy source is still mounted.
+                if row["file_device"] is None or before.st_dev != row["file_device"]:
                     continue
                 changed = row["source_hash"] and calculate_file_hash(source) != row["source_hash"]
                 if changed and _file_identity(os.stat(source)) == _file_identity(before):

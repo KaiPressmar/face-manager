@@ -28,6 +28,7 @@ from PIL import Image, ImageOps
 
 from ..db import schema
 from ..db.errors import sqlite_is_busy
+from ..models.semantic_model import SemanticModelBusy
 from .geo_query import GeoPhotoSelection, photo_selection_sql
 from .photo_work import MAX_PHOTO_WORKERS
 from .source_retry_scope import photo_source_scope
@@ -875,6 +876,8 @@ class VisualSearchService:
                             embedding = _normalized_vector(encoder.encode(pixels))
                             self._observe_dimensions(embedding.size)
                             vector = embedding.astype(_INDEX_DTYPE).tobytes()
+                        except SemanticModelBusy as error:
+                            raise VisualSearchError(409, str(error)) from error
                         except Exception as error:
                             logger.debug("The visual image encoder is unavailable", exc_info=True)
                             raise VisualSearchError(503, "Das Modell für die Bildanalyse ist nicht verfügbar.") from error
@@ -1038,6 +1041,7 @@ class VisualSearchService:
             version = self._encoder_version()
         max_id = self._start_scan(request, version)
         last_id = 0
+        prepared = False
         workers = MAX_PHOTO_WORKERS if self._parallelism else 1
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix=f"{self._index_name}-encode") as executor:
             while self._wait_until_idle(request):
@@ -1051,9 +1055,35 @@ class VisualSearchService:
                     if self._fingerprints:
                         self._backfill_fingerprints(request, version, max_id)
                     return
+                if not prepared:
+                    # Admit a cold tower before enqueueing photos. Otherwise a
+                    # full batch can hold all memory permits while waiting for it.
+                    if not self._prepare_background_model(request):
+                        return
+                    prepared = True
                 if not self._index_batch(executor, pending, version, request):
                     return
                 last_id = pending[-1][0]
+
+    def _prepare_background_model(self, request: tuple[int, int]) -> bool:
+        while self._wait_until_idle(request):
+            try:
+                with self._work_slot() as granted:
+                    if granted:
+                        with self._inference(background=True) as encoder:
+                            prepare_image = getattr(encoder, "prepare_image", None)
+                            if callable(prepare_image):
+                                prepare_image()
+                            return True
+            except SemanticModelBusy:
+                pass
+            except VisualSearchError as error:
+                if error.status_code != 409:
+                    raise
+            except Exception as error:
+                raise VisualSearchError(503, "Das Modell für die Bildanalyse ist nicht verfügbar.") from error
+            self._stop.wait(_IDLE_RETRY_SECONDS)
+        return False
 
     def _run(self) -> None:
         try:
@@ -1300,6 +1330,8 @@ class VisualSearchService:
             try:
                 query = _normalized_vector(encode_text([text])[0])
                 self._observe_dimensions(query.size)
+            except SemanticModelBusy as error:
+                raise VisualSearchError(503, str(error)) from error
             except Exception as error:
                 logger.debug("The visual text encoder is unavailable", exc_info=True)
                 raise VisualSearchError(503, "Das Modell für die Textsuche ist nicht verfügbar.") from error

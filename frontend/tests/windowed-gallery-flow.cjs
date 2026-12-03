@@ -163,6 +163,14 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     await headingAction.and(page.locator(':focus')).waitFor();
     await opener.waitFor({ state: 'detached' });
 
+    await page.setViewportSize({ width: 1600, height: 950 });
+    for (let step = 0; step < 3; step++) await page.keyboard.press('Control+Equal');
+    await page.waitForFunction(() => Number(document.documentElement.style.zoom) === 1.5);
+    await scroll(await pane.evaluate((element) => Math.floor(element.scrollHeight * 0.5)));
+    await hasVisibleCard();
+    await page.keyboard.press('Control+0');
+    await page.waitForFunction(() => Number(document.documentElement.style.zoom) === 1);
+
     await page.setViewportSize({ width: 375, height: 650 });
     await hasVisibleCard();
     await scroll(0);

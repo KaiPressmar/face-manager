@@ -431,3 +431,38 @@ test('the panoramic spread exports one correctly sized PNG artwork without a fol
   assert.doesNotMatch(pages[0].svg, /fold-guide|Falzzone/);
   assert.ok(pages[0].foldMarkers.some(({ center }) => Math.abs(center - .5) < .001));
 });
+
+test('street coverage is independent of geometry and label-only tiles preserve attribution', async () => {
+  const bounds = { west: 12.9, east: 13.1, north: 52.1, south: 51.9 };
+  const tile = { key: 'valid', rectangle: { x: 535, y: 104, width: 2, height: 2 }, paths: {}, labels: [] };
+  const draw = async (tiles, partial) => (await buildMapAlbumArtwork({
+    ...artwork, bounds, loadDetails: async () => ({ tiles, partial }),
+  }))[0];
+  const empty = await draw([tile], false);
+  assert.equal(empty.onlineDetail, 'ready');
+  assert.doesNotMatch(empty.svg, /data-album-online-detail|OpenFreeMap/);
+  const incomplete = await draw([tile], true);
+  assert.equal(incomplete.onlineDetail, 'partial');
+  assert.equal((await draw([], true)).onlineDetail, 'unavailable');
+  const labelOnly = await draw([{ ...tile, labels: [{
+    name: 'Beispielort', priority: 2, x: (13 + 180) * 1000 / 360, y: (90 - 52) * 500 / 180,
+  }] }], false);
+  assert.equal(labelOnly.onlineDetail, 'ready');
+  assert.match(labelOnly.svg, /data-album-online-detail="true"[\s\S]*Beispielort/);
+  assert.match(labelOnly.svg, /OpenStreetMap-Mitwirkende/);
+});
+
+test('high-resolution landscape relief is independent of the unavailable overview', async () => {
+  // The missing browser raster decoder forces the overview into its failure path.
+  const tile = { x: 500, y: 100, side: 10, dataUrl: 'data:image/webp;base64,abc=' };
+  for (const status of ['ready', 'partial']) {
+    const [page] = await buildMapAlbumArtwork({ ...artwork, style: 'landscape',
+      loadReliefDetails: async () => ({ tiles: [tile], status, limited: false }),
+    });
+    assert.equal(page.printRelief, status);
+    assert.equal(page.landscapeFallback, status === 'partial');
+    assert.match(page.svg, /<clipPath id="album-land-clip">/);
+    assert.match(page.svg, /data-album-print-relief="true"[\s\S]*data:image\/webp;base64,abc=/);
+    assert.match(page.svg, /Kartendaten von Natural Earth/);
+  }
+});

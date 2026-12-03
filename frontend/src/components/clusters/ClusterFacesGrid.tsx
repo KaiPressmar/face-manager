@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ClusterFace, faceCropUrl } from "../../utils/api";
+import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 
 interface ClusterFacesGridProps {
   faces: ClusterFace[];
@@ -125,11 +126,12 @@ const ClusterFacesGrid: React.FC<ClusterFacesGridProps> = ({
       const container = containerRef.current;
       if (!container) return;
       const scroller = getScrollContainer();
+      const scale = workspaceLayoutScale();
       const containerRect = container.getBoundingClientRect();
-      const viewportHeight = scroller ? scroller.clientHeight : window.innerHeight;
+      const viewportHeight = scroller ? scroller.clientHeight : window.innerHeight / scale;
       const scrollerTop = scroller ? scroller.getBoundingClientRect().top : 0;
       // How far the grid's top sits above the viewport top (positive = scrolled past).
-      const scrolledPast = scrollerTop - containerRect.top;
+      const scrolledPast = (scrollerTop - containerRect.top) / scale;
 
       let startRow = Math.floor((scrolledPast - OVERSCAN_PX) / ROW_HEIGHT);
       let endRow = Math.ceil((scrolledPast + viewportHeight + OVERSCAN_PX) / ROW_HEIGHT);

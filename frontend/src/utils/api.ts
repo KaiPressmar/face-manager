@@ -75,6 +75,14 @@ export function eventsUrl() {
   return `${API_BASE}/events`;
 }
 
+export class LibraryRecoveryRequired extends Error {}
+
+export async function requiresLibraryRecovery(response: Response) {
+  if (response.status !== 503) return false;
+  const body = await response.clone().json().catch(() => null);
+  return body?.code === "library_recovery_required";
+}
+
 let libraryMediaRevision = 0;
 
 export function invalidateLibraryMediaUrls() {
@@ -605,8 +613,8 @@ export async function startUpdateDownload(version: string): Promise<UpdateDownlo
   return await res.json();
 }
 
-export async function fetchUpdateDownloadState(): Promise<UpdateDownloadState> {
-  const res = await apiFetch(`${API_BASE}/updates/download`);
+export async function fetchUpdateDownloadState(signal?: AbortSignal): Promise<UpdateDownloadState> {
+  const res = await apiFetch(`${API_BASE}/updates/download`, { signal });
   if (!res.ok) {
     throw new Error("Der Downloadstatus ist nicht verfügbar.");
   }
@@ -638,7 +646,10 @@ export async function installDownloadedUpdate(version: string): Promise<void> {
 export async function fetchSettings(): Promise<AppSettings> {
   const res = await apiFetch(`${API_BASE}/settings`);
   if (!res.ok) {
-    throw new Error("Die Einstellungen sind nicht verfügbar.");
+    const recoveryRequired = await requiresLibraryRecovery(res);
+    const message = await readApiError(res, "Die Einstellungen sind nicht verfügbar.");
+    if (recoveryRequired) throw new LibraryRecoveryRequired(message);
+    throw new Error(message);
   }
   return await res.json();
 }

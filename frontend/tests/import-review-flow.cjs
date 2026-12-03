@@ -133,6 +133,47 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
     await formatResult.waitFor({ state: 'hidden' });
     await panel.getByRole('button', { name: 'Aktivitäten schließen', exact: true }).and(page.locator(':focus')).waitFor();
     assert.equal(historyDeletes, 2);
+
+    let previewHistoryDeletes = 0;
+    let clusterHistoryDeletes = 0;
+    const clusterTask = {
+      id: 'bulk-history-fixture', kind: 'full_recluster', status: 'completed', total_faces: 3,
+      processed_faces: 3, finished_at: '2025-06-11T12:00:00Z',
+    };
+    const previewTask = { status: 'idle', cache_complete: true, last_run_at: '2025-06-11T12:15:00Z' };
+    await page.route('**/api/imports/history', (route) => route.fulfill({ json: { status: 'removed' } }));
+    await page.route('**/api/autocluster-tasks/bulk-history-fixture', (route) => {
+      assert.equal(route.request().method(), 'DELETE');
+      clusterHistoryDeletes++;
+      return route.fulfill({ json: { status: 'removed' } });
+    });
+    await page.route('**/api/thumbnail-warmup/history', (route) => {
+      assert.equal(route.request().method(), 'DELETE');
+      previewHistoryDeletes++;
+      return previewHistoryDeletes === 1
+        ? route.fulfill({ status: 503 }) : route.fulfill({ json: { status: 'removed' } });
+    });
+    await page.evaluate(({ clusterTask, previewTask }) => {
+      window.testImportEvents.dispatchEvent(new MessageEvent('autocluster', { data: JSON.stringify({ task: clusterTask }) }));
+      window.testImportEvents.dispatchEvent(new MessageEvent('thumbnail-warmup', { data: JSON.stringify({ task: previewTask }) }));
+    }, { clusterTask, previewTask });
+    const clusterHistory = panel.getByText('Gesichtsgruppen aktualisieren', { exact: true });
+    const previewHistory = panel.getByText('Bildvorschauen vorbereiten', { exact: true });
+    await clusterHistory.waitFor();
+    await previewHistory.waitFor();
+    await panel.getByRole('button', { name: 'Gesamte Aktivitäten-Historie löschen', exact: true }).click();
+    const clearConfirmation = page.getByRole('dialog', { name: 'Aktivitäten-Historie löschen?' });
+    const clear = clearConfirmation.getByRole('button', { name: 'Historie löschen', exact: true });
+    await clear.click();
+    await clearConfirmation.getByRole('alert').getByText('Einige Einträge konnten nicht gelöscht werden. Versuche es erneut.').waitFor();
+    await clusterHistory.waitFor({ state: 'hidden' });
+    await previewHistory.waitFor();
+    await clear.click();
+    await clearConfirmation.waitFor({ state: 'hidden' });
+    await previewHistory.waitFor({ state: 'hidden' });
+    assert.equal(clusterHistoryDeletes, 1, 'Clearing the remaining history repeated a successful deletion');
+    assert.equal(previewHistoryDeletes, 2);
+
     await page.setViewportSize({ width: 1100, height: 800 });
     assert.ok(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
       'Activity results overflow the narrowed window');

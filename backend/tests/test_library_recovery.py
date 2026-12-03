@@ -7,7 +7,7 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 from backend.services import library_recovery as recovery
 
@@ -47,7 +47,7 @@ class LibraryRecoveryTests(unittest.TestCase):
         for sidecar in sidecars:
             sidecar.write_bytes(b"belongs to interrupted library")
 
-        self.assertTrue(recovery.recover_interrupted_restore(self.current, self.validate))
+        self.assertIs(recovery.recover_interrupted_restore(self.current, self.validate), recovery.RestoreOutcome.ROLLBACK)
         self.assertEqual(self.validate(self.current), "previous")
         self.assertTrue(self.marker.is_file())
         self.assertTrue(all(not path.exists() for path in sidecars))
@@ -79,6 +79,23 @@ class LibraryRecoveryTests(unittest.TestCase):
         self.assertEqual(self.validate(self.current), "incoming")
         self.assertEqual(self.validate(self.backup), "previous")
 
+    def test_external_restore_preserves_evidence_and_recovers_after_interruption(self):
+        self.arm()
+        original_marker = self.marker.read_bytes()
+        self.backup.unlink()
+        redo_snapshot = recovery.arm_external_restore(self.current, self.incoming, self.validate)
+        recovery.replace_restore_database(self.current, self.incoming)
+
+        self.assertTrue(recovery.has_pending_restore(self.current))
+        self.assertIs(recovery.recover_interrupted_restore(self.current, self.validate), recovery.RestoreOutcome.EXTERNAL)
+        self.assertEqual(self.validate(redo_snapshot), "incoming")
+        recovery.commit_restore(self.current)
+        self.assertEqual(self.validate(self.current), "incoming")
+        self.assertFalse(redo_snapshot.exists())
+        evidence, = self.root.glob("restore-unresolved-*")
+        self.assertEqual((evidence / self.marker.name).read_bytes(), original_marker)
+        self.assertEqual(self.validate(evidence / self.current.name), "previous")
+
     def test_tampered_snapshot_is_rejected_before_touching_live_database(self):
         self.arm()
         self.backup.unlink()
@@ -89,6 +106,29 @@ class LibraryRecoveryTests(unittest.TestCase):
         self.assertEqual(self.current.read_bytes(), before)
         self.assertTrue(self.marker.is_file())
         self.assertEqual(self.validate(self.backup), "different")
+
+    def test_unreadable_snapshot_allows_external_recovery(self):
+        self.arm()
+        original_open = Path.open
+        unreadable = mock_open()()
+        unreadable.read.side_effect = OSError("read failure after opening the rollback")
+
+        def guarded_open(path, *args, **kwargs):
+            if path == self.backup:
+                raise PermissionError("unreadable rollback")
+            return original_open(path, *args, **kwargs)
+
+        with patch.object(Path, "open", guarded_open):
+            with self.assertRaises(recovery.RollbackSnapshotUnavailable):
+                recovery.recover_interrupted_restore(self.current, self.validate)
+        with patch.object(Path, "open", lambda path, *args, **kwargs:
+                          unreadable if path == self.backup else original_open(path, *args, **kwargs)):
+            with self.assertRaisesRegex(recovery.RollbackSnapshotUnavailable, "could not be read"):
+                recovery.recover_interrupted_restore(self.current, self.validate)
+            recovery.arm_external_restore(self.current, self.incoming, self.validate)
+            self.assertIs(recovery.recover_interrupted_restore(self.current, self.validate), recovery.RestoreOutcome.EXTERNAL)
+        recovery.commit_restore(self.current)
+        self.assertEqual(self.validate(self.current), "incoming")
 
     def test_published_marker_remains_detectable_when_arming_reports_sync_failure(self):
         self.snapshot(self.current, "previous")
@@ -132,6 +172,107 @@ class LibraryRecoveryTests(unittest.TestCase):
 
 
 class LibraryRecoveryStartupTests(unittest.TestCase):
+    def test_rescue_remains_available_after_restart_and_quarantines_restored_intents(self):
+        for interrupted_external_restore in (False, True):
+            with self.subTest(interrupted_external_restore=interrupted_external_restore), TemporaryDirectory() as folder:
+                root = Path(folder)
+                env = {**os.environ, "FACE_MANAGER_DATA_DIR": folder}
+                interrupted = subprocess.run([sys.executable, "-c", """
+from contextlib import closing
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import sys
+
+from backend.config import DB_PATH
+from backend.db.schema import init_db
+from backend.services.library_recovery import arm_external_restore, arm_restore, replace_restore_database
+from backend.services.shared_sync_journal import ExchangeJournal
+
+init_db()
+current = Path(DB_PATH)
+backup = current.with_name('database.pre-import-backup-archive.sqlite')
+external = current.with_name('external.sqlite')
+with closing(sqlite3.connect(current)) as source, source:
+    source.execute("CREATE TABLE restore_test (value TEXT)")
+    source.execute("INSERT INTO restore_test VALUES ('before rescue')")
+    source.commit()
+    with closing(sqlite3.connect(backup)) as target:
+        source.backup(target)
+        target.execute('PRAGMA journal_mode = DELETE')
+    with closing(sqlite3.connect(external)) as target:
+        source.backup(target)
+        target.execute('PRAGMA journal_mode = DELETE')
+        target.execute("UPDATE restore_test SET value = 'external'")
+        target.execute('INSERT INTO image_rename_intent VALUES (1, 1, ?, ?, ?, ?, NULL, ?)',
+                       ('old.jpg', 'new.jpg', 'stage.jpg', '[]', b'foreign proof'))
+        target.commit()
+arm_restore(current, backup, lambda _: None)
+backup.unlink()
+journal = ExchangeJournal(current.with_name('shared-library-witness.sqlite'))
+journal.initialize()
+journal.bind('shared-test', {'version': 1, 'scope': '1' * 32, 'generation': '2' * 32})
+journal.stage('shared-test', [{'photo': 'pending publication'}], local_rows=((1, 4),))
+journal.mark_attempted('shared-test', 1)
+if sys.argv[1] == 'True':
+    staged = current.with_name('staged.sqlite')
+    shutil.copyfile(external, staged)
+    arm_external_restore(current, staged, lambda _: None)
+    replace_restore_database(current, staged)
+else:
+    current.write_bytes(b'Interrupted replacement')
+os._exit(23)
+""", str(interrupted_external_restore)], env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(interrupted.returncode, 23, interrupted.stderr)
+                restarted = subprocess.run([sys.executable, "-c", """
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+import sys
+from time import monotonic, sleep
+
+from fastapi.testclient import TestClient
+from backend import app
+
+with TestClient(app.app) as client:
+    if sys.argv[1] == 'False':
+        blocked = client.get('/api/settings')
+        assert blocked.status_code == 503 and blocked.json()['code'] == 'library_recovery_required', blocked.text
+        assert not app.photo_source_monitor.running
+        payload = Path(app.DB_PATH).with_name('external.sqlite').read_bytes()
+        headers = {'Content-Type': 'application/octet-stream'}
+        preview = client.post('/api/database/restore-preview', content=payload, headers=headers)
+        assert preview.status_code == 200, preview.text
+        rejected = client.post('/api/database/import', content=payload, headers=headers)
+        assert rejected.status_code == 409, rejected.text
+        assert app.shared_library_preview._started is False
+        headers['X-Restore-SHA256'] = preview.json()['checksum']
+        restored = client.post('/api/database/import', content=payload, headers=headers)
+        assert restored.status_code == 200 and restored.json()['rename_quarantined_count'] == 1, restored.text
+    assert client.get('/api/library-identity').status_code == 200
+    deadline = monotonic() + 5
+    while not app.photo_source_monitor.running and monotonic() < deadline:
+        sleep(0.05)
+    assert app.photo_source_monitor.running
+    with closing(app.get_conn()) as conn:
+        assert conn.execute('SELECT value FROM restore_test').fetchone()[0] == 'external'
+        assert conn.execute('SELECT COUNT(*) FROM image_rename_intent').fetchone()[0] == 0
+        assert conn.execute('SELECT COUNT(*) FROM image_rename_quarantine').fetchone()[0] == 1
+    journal = Path(app.DB_PATH).with_name('shared-library-witness.sqlite')
+    with closing(sqlite3.connect(journal)) as conn:
+        assert conn.execute('SELECT COUNT(*) FROM shared_publication_receipt').fetchone()[0] == 0
+        assert conn.execute('SELECT COUNT(*) FROM shared_batch').fetchone()[0] == 0
+        assert conn.execute('SELECT rows_json, attempted FROM shared_abandoned_receipt').fetchone() == ('[[1,4]]', 1)
+        producer, payload = conn.execute('SELECT producer, payload FROM shared_abandoned_batch').fetchone()
+        assert payload == '[{"photo":"pending publication"}]'
+        assert producer != conn.execute('SELECT producer FROM shared_scope WHERE id = ?', ('shared-test',)).fetchone()[0]
+""", str(interrupted_external_restore)], env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(restarted.returncode, 0, restarted.stdout + restarted.stderr)
+                self.assertFalse((root / "database.sqlite.restore-recovery.json").exists())
+                self.assertEqual(len(list(root.glob("restore-unresolved-*/database.sqlite.restore-recovery.json"))), 1)
+                self.assertFalse(list(root.glob("database.pre-import-backup-*.sqlite")))
+
     def test_application_restart_recovers_a_real_interrupted_library(self):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

@@ -799,15 +799,17 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
           previewArea.current?.focus({ preventScroll: true });
           setData(null); setRenderError(undefined); setRetry((value) => value + 1);
         }}>Erneut versuchen</button></p>}
-        {page?.landscapeFallback && <p className="gps-album-dialog__feedback" role="status">Das Relief konnte nicht geladen werden. Die Vorschau zeigt die Standardkarte.</p>}
+        {page?.landscapeFallback && page.printRelief !== "partial" && <p className="gps-album-dialog__feedback" role="status">Das Relief konnte nicht geladen werden. Die Vorschau zeigt die Standardkarte.</p>}
         {page?.satelliteFallback && <p className="gps-album-dialog__feedback" role="status">Die Satellitenübersicht konnte nicht geladen werden. Die Standardkarte füllt die fehlenden Bereiche.</p>}
         {(page?.onlineSatellite === "partial" || page?.onlineSatellite === "unavailable") && <p role="status" className="gps-album-dialog__feedback">
           {page.onlineSatellite === "partial" ? "Einige Satellitenkacheln fehlen. Die darunterliegende Karte füllt die Lücken."
             : "Online-Satellitendetails sind gerade nicht verfügbar."}{" "}
           <button type="button" disabled={busy} onClick={() => { previewArea.current?.focus({ preventScroll: true }); setDetailRetry((value) => value + 1); }}>Satellitendetails erneut laden</button>
         </p>}
-        {(page?.printRelief === "partial" || page?.printRelief === "unavailable") && <p className="gps-album-dialog__feedback" role="status">
-          {page.printRelief === "partial" ? "Einige Reliefkacheln fehlen. Die Übersicht füllt die Lücken."
+        {(page?.printRelief === "partial" || page?.printRelief === "unavailable" && !page.landscapeFallback) && <p className="gps-album-dialog__feedback" role="status">
+          {page.printRelief === "partial"
+            ? page.landscapeFallback ? "Einige Reliefkacheln fehlen. Die Standardkarte füllt die Lücken."
+              : "Einige Reliefkacheln fehlen. Die Reliefübersicht füllt die Lücken."
             : "Die feineren Reliefdaten sind nicht verfügbar. Die Vorschau zeigt die Reliefübersicht."}
         </p>}
         {page?.printReliefLimited && <p className="gps-album-dialog__feedback" role="status">

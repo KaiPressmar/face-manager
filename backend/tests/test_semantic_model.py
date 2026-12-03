@@ -3,6 +3,7 @@ from contextlib import ExitStack, contextmanager
 import hashlib
 from io import BytesIO
 from pathlib import Path
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -128,13 +129,49 @@ class SemanticModelTest(unittest.TestCase):
         self.assertEqual(semantic_model._verified_asset(self.root, "models/image.onnx"), _ASSETS["models/image.onnx"])
         self.assertNotEqual(corrupted.parent.parent, semantic_model._active_bundle(semantic_model._model_root(self.root)))
 
-    def test_previous_bundle_is_retained_when_directory_sync_is_unavailable(self):
-        semantic_model.install_semantic_model(self.root, BytesIO(self.zipped))
-        original = next(self.root.rglob("image.onnx"))
+    def test_repeated_replacement_keeps_one_verified_rollback_without_directory_sync(self):
+        root = semantic_model._model_root(self.root)
+        generations = []
         with patch.object(semantic_model, "_sync_directory", return_value=False):
-            semantic_model.install_semantic_model(self.root, BytesIO(self.zipped))
-        self.assertTrue(original.is_file())
+            for _ in range(4):
+                semantic_model.install_semantic_model(self.root, BytesIO(self.zipped))
+                generations.append(semantic_model._active_bundle(root))
+                self.assertEqual(len(list(root.glob("bundle-*"))), min(len(generations), 2))
+        self.assertEqual(set(root.glob("bundle-*")), set(generations[-2:]))
+        shutil.rmtree(generations[-1])
+        self.assertEqual(semantic_model._active_bundle(root), generations[-2])
         self.assertEqual(semantic_model.semantic_model_health(self.root), "ready")
+
+    def test_replacement_does_not_clean_a_bundle_while_an_installer_owns_the_lock(self):
+        semantic_model.install_semantic_model(self.root, BytesIO(self.zipped))
+        root = semantic_model._model_root(self.root)
+        staged = root / ("bundle-" + "a" * 32)
+        with semantic_model._install_lock(root):
+            staged.mkdir()
+            with self.assertRaises(semantic_model.SemanticModelBusy):
+                semantic_model.install_semantic_model(self.root, BytesIO(self.zipped))
+            self.assertTrue(staged.is_dir())
+
+    def test_cold_towers_do_not_read_assets_if_memory_admission_fails(self):
+        reservations = []
+
+        @contextmanager
+        def reserve(name, memory_mib):
+            reservations.append((name, memory_mib))
+            yield False
+
+        encoder = semantic_model.SemanticEncoder(self.root, reserve)
+        with (
+            patch.object(semantic_model, "_verified_asset") as asset,
+            patch.object(semantic_model, "_create_session") as session,
+        ):
+            with self.assertRaisesRegex(semantic_model.SemanticModelBusy, "Arbeitsspeicher"):
+                encoder.encode_text(["Hund"])
+            with self.assertRaisesRegex(semantic_model.SemanticModelBusy, "Arbeitsspeicher"):
+                encoder.prepare_image()
+        asset.assert_not_called()
+        session.assert_not_called()
+        self.assertEqual(reservations, [("semantic-text-model", 1280), ("semantic-image-model", 512)])
 
     def test_pinned_download_checks_length_digest_and_preserves_a_valid_model(self):
         class FakeResponse(BytesIO):
@@ -153,6 +190,7 @@ class SemanticModelTest(unittest.TestCase):
             semantic_model.download_semantic_model(self.root)
             installed = next(self.root.rglob("image.onnx"))
             self.assertEqual(open_response.call_args.args[0].full_url, semantic_model._DOWNLOAD_URL)
+            self.assertRegex(semantic_model._DOWNLOAD_URL, r"/face-manager/[0-9a-f]{40}/model-assets/")
             self.assertEqual(semantic_model.semantic_model_health(self.root), "ready")
             for error in (semantic_model.SemanticModelError, semantic_model.SemanticModelError,
                           semantic_model.SemanticModelDownloadError):

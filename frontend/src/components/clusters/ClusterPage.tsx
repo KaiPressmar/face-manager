@@ -32,6 +32,7 @@ import {
 } from "../../utils/api";
 import { subscribeToTopic } from "../../utils/events";
 import { countWithLabel } from "../../utils/germanFormatting";
+import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import ClusterFacesGrid from "./ClusterFacesGrid";
 import FaceGroupGallery from "./FaceGroupGallery";
 import ClusterList from "./ClusterList";
@@ -578,11 +579,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     }
     // A direct compact route already shows only its selected group.
     if (compactDetail && activeSectionKey === sectionKey) return true;
-    const nextTop =
-      scroller.scrollTop +
-      node.getBoundingClientRect().top -
-      scroller.getBoundingClientRect().top -
-      8;
+    const offset = (node.getBoundingClientRect().top - scroller.getBoundingClientRect().top) / workspaceLayoutScale();
+    const nextTop = scroller.scrollTop + offset - 8;
     scroller.scrollTo({ top: Math.max(0, nextTop), behavior });
     return true;
   }, [activeSectionKey, compactDetail, getDetailScroller]);
@@ -605,7 +603,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     if (!anchor) return null;
     return {
       key: anchor.key,
-      offset: anchor.node.getBoundingClientRect().top - scrollerTop,
+      offset: (anchor.node.getBoundingClientRect().top - scrollerTop) / workspaceLayoutScale(),
     };
   }, [getDetailScroller, showDetail]);
 
@@ -619,8 +617,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           if (!scroller || !node || pendingMainScrollClusterIdRef.current !== null) {
             return;
           }
-          const nextOffset =
-            node.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+          const nextOffset = (node.getBoundingClientRect().top - scroller.getBoundingClientRect().top) / workspaceLayoutScale();
           scroller.scrollTop += nextOffset - anchor.offset;
         });
       });
@@ -748,11 +745,12 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     const scroller = pane?.closest<HTMLElement>(".page-content");
     if (!pane || pane.hidden || !scroller?.scrollTop || suggestionAnchor.current) return;
     const viewport = scroller.getBoundingClientRect();
+    const scale = workspaceLayoutScale();
     const cards = Array.from(pane.querySelectorAll<HTMLElement>("[data-suggestion-anchor]"))
       .flatMap((card) => {
         const { top, bottom } = card.getBoundingClientRect();
         return bottom > viewport.top && top < viewport.bottom
-          ? [{ key: card.dataset.suggestionAnchor!, top }]
+          ? [{ key: card.dataset.suggestionAnchor!, top: (top - viewport.top) / scale }]
           : [];
       });
     suggestionAnchor.current = { scroller, cards };
@@ -767,7 +765,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     for (const { key, top } of anchor.cards) {
       const card = cards.get(key);
       if (!card) continue;
-      anchor.scroller.scrollTop += card.getBoundingClientRect().top - top;
+      const offset = (card.getBoundingClientRect().top - anchor.scroller.getBoundingClientRect().top) / workspaceLayoutScale();
+      anchor.scroller.scrollTop += offset - top;
       break;
     }
   });

@@ -88,10 +88,11 @@ export default function RuntimeStatus({ runtime, unavailable, route }: {
   const panelId = useId();
   const [checking, setChecking] = useState(false);
   const [diagnostic, setDiagnostic] = useState<ProviderDetails | null>(null);
+  const [diagnosticHardware, setDiagnosticHardware] = useState<RuntimeInfo["hardware"]>(null);
   const [diagnosticError, setDiagnosticError] = useState("");
   const state = runtime?.provider_state ?? (runtime?.provider_initialized === false ? "idle" : runtime ? "active" : "checking");
   const mode = !unavailable && (state === "active" || state === "fallback") ? runtime?.compute_mode : undefined;
-  const hardware = runtime?.hardware;
+  const hardware = diagnosticHardware ?? runtime?.hardware;
   const label = unavailable ? "Nicht verfügbar" : state === "idle" ? hardware ? "Geräteübersicht" : "Noch nicht geprüft"
     : state === "checking" ? "Wird geprüft"
     : state === "error" ? "Fehler" : state === "fallback" ? "CPU-Ersatzbetrieb" : (mode?.toUpperCase() ?? "Wird geprüft");
@@ -132,7 +133,9 @@ export default function RuntimeStatus({ runtime, unavailable, route }: {
         method: "POST", signal: AbortSignal.timeout(35_000),
       });
       if (!response.ok) throw new Error(await readApiError(response, "Der Hardwaretest ist gerade nicht verfügbar."));
-      setDiagnostic(await response.json());
+      const result: ProviderDetails & Pick<RuntimeInfo, "hardware"> = await response.json();
+      setDiagnostic(result);
+      if (result.hardware) setDiagnosticHardware(result.hardware);
     } catch (error) {
       setDiagnosticError(error instanceof Error ? error.message : "Der Hardwaretest konnte nicht abgeschlossen werden.");
     } finally {

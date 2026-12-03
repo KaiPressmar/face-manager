@@ -28,7 +28,7 @@ from .pipeline import (
     ImportProcessor,
     ImportSourceUnavailable,
     UnsupportedFormatScan,
-    check_import_source,
+    check_waiting_import_source as check_import_source,
     configure_processing_slots,
 )
 from .task_control import ImportPaused, ImportTaskControl
@@ -454,14 +454,16 @@ class ImportJobRepository:
         connection_factory: Callable returning a configured SQLite connection.
     """
 
-    def __init__(self, connection_factory: Callable = get_conn):
-        """Initialize the repository and ensure its table exists.
+    def __init__(self, connection_factory: Callable = get_conn, *, ensure_schema: bool = True):
+        """Initialize the repository and optionally create its table.
 
         Args:
             connection_factory: Callable returning a SQLite connection.
+            ensure_schema: Create the table for standalone use.
         """
         self._connection_factory = connection_factory
-        self._ensure_schema()
+        if ensure_schema:
+            self._ensure_schema()
 
     def load(self, *, pause_pending: bool = False) -> tuple[list[ImportJob], list[str]]:
         """Load visible jobs and recover interrupted work.
@@ -934,6 +936,7 @@ class ImportQueue:
         on_after_terminal: Optional[Callable[[], None]] = None,
         source_resume_lock: ContextManager[object] | None = None,
         may_dispatch: Callable[[], bool] | None = None,
+        load_existing: bool = True,
     ):
         """Initialize queue state and optionally start its worker.
 
@@ -952,6 +955,7 @@ class ImportQueue:
                 notifications have been published.
             source_resume_lock: Serializes automatic requeues with library replacement.
             may_dispatch: Whether maintenance permits dispatch and automatic requeue.
+            load_existing: Load persisted jobs immediately if the library is usable.
         """
         self._on_change = on_change
         self._on_before_terminal = on_before_terminal
@@ -959,7 +963,7 @@ class ImportQueue:
         self._source_resume_lock = source_resume_lock or nullcontext()
         self._may_dispatch = may_dispatch or (lambda: True)
         self._processor = processor or ImportProcessor()
-        self._repository = repository or ImportJobRepository()
+        self._repository = repository or ImportJobRepository(ensure_schema=load_existing)
         self._history_limit = history_limit
         compute_mode = get_compute_mode()
         default_job_concurrency = (
@@ -991,7 +995,8 @@ class ImportQueue:
         self._stable_etas: dict[tuple[str, str], StableEta] = {}
         self._avg_images_per_completed_job: Optional[float] = None
         self._shutdown = threading.Event()
-        self._load_jobs()
+        if load_existing:
+            self._load_jobs()
         if auto_start:
             self.start()
 

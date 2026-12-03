@@ -57,7 +57,7 @@ export default function PhotoIndexActivity() {
         {ready && work.active_workers !== undefined && work.effective_workers !== undefined &&
           ` ${number.format(work.active_workers)} Indexaufgaben laufen. Bis zu ${number.format(work.effective_workers)} können parallel laufen, wenn die App frei ist.`}
       </p>}
-      <button type="button" className="secondary-button" disabled={busy} onClick={async () => {
+      <button type="button" className="secondary-button" aria-disabled={busy} aria-busy={busy} onClick={async () => {
         if (inFlight.current) return;
         inFlight.current = true;
         setBusy(true);

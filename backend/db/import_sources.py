@@ -45,6 +45,7 @@ def create_import_source_tables(cur) -> None:
         ) WITHOUT ROWID
         """
     )
+    cur.execute("CREATE TABLE IF NOT EXISTS photo_source_mount (path TEXT PRIMARY KEY) WITHOUT ROWID")
     columns = {row[1] for row in cur.execute("PRAGMA table_info(import_source)")}
     for name, definition in {
         "auto_import_blocked": "INTEGER NOT NULL DEFAULT 0",

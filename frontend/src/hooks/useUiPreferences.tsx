@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { MapStyle } from "../components/map/WorldMap";
 import type { ImageGridSize } from "../components/people/ImageGrid";
-import { API_BASE, apiFetch } from "../utils/api";
+import { API_BASE, apiFetch, LibraryRecoveryRequired, requiresLibraryRecovery } from "../utils/api";
 
 interface UiPreferences {
   map_style: MapStyle;
@@ -12,7 +12,7 @@ interface UiPreferences {
 }
 
 type PreferenceValues = Partial<UiPreferences>;
-type PreferenceFailure = "load" | "save";
+type PreferenceFailure = "load" | "save" | "library-recovery";
 const PREFERENCE_TIMEOUT_MS = 5000;
 
 const defaults: UiPreferences = {
@@ -56,7 +56,10 @@ async function requestPreferences({ values, onlyIfAbsent, signal }: {
       body: JSON.stringify(onlyIfAbsent ? { values, only_if_absent: true } : { values }),
     }),
   });
-  if (!response.ok) throw new Error(`UI preferences request failed (${response.status})`);
+  if (!response.ok) {
+    if (await requiresLibraryRecovery(response)) throw new LibraryRecoveryRequired();
+    throw new Error(`UI preferences request failed (${response.status})`);
+  }
   return await response.json();
 }
 
@@ -106,8 +109,8 @@ export function UiPreferencesProvider({ children }: { children: React.ReactNode 
           applyStored(await requestPreferences({ values: migration, onlyIfAbsent: true, signal: controller.signal }));
         }
         needsLoad.current = false;
-      } catch {
-        setLoadFailure(failure);
+      } catch (error) {
+        setLoadFailure(error instanceof LibraryRecoveryRequired ? "library-recovery" : failure);
       } finally {
         window.clearTimeout(timeout);
         setLoading(false);
@@ -147,9 +150,12 @@ export function UiPreferencesProvider({ children }: { children: React.ReactNode 
     if (started.current) void synchronize(false);
   }
 
+  const retry = useCallback(() => { void synchronize(needsLoad.current); }, [synchronize]);
+
   return (
-    <UiPreferencesContext.Provider value={{ values, loading, failure: saveFailed ? "save" : loadFailure,
-      setPreference, retry: () => { void synchronize(needsLoad.current); } }}>
+    <UiPreferencesContext.Provider value={{ values, loading, failure: loadFailure === "library-recovery" ? loadFailure
+      : saveFailed ? "save" : loadFailure,
+      setPreference, retry }}>
       {children}
     </UiPreferencesContext.Provider>
   );

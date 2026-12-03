@@ -11,6 +11,20 @@ from backend.services import gpu_diagnostics
 
 
 class GpuDiagnosticTest(unittest.TestCase):
+    def test_manual_linux_diagnostic_returns_refreshed_inventory_separate_from_provider(self):
+        inventory = {"cpu_name": "Current CPU", "graphics": [], "graphics_complete": True}
+        with (
+            patch.object(sys, "platform", "linux"),
+            patch.object(gpu_diagnostics, "_run_diagnostic_worker",
+                         return_value=gpu_diagnostics._error("diagnostic_models_missing")),
+            patch.object(gpu_diagnostics, "linux_hardware_inventory", return_value=inventory) as refresh,
+        ):
+            result = gpu_diagnostics.run_gpu_diagnostic()
+        refresh.assert_called_once_with(refresh=True)
+        self.assertEqual(result["hardware"], inventory)
+        self.assertFalse(result["provider_initialized"])
+        self.assertEqual(result["provider_reason"], "diagnostic_models_missing")
+
     def test_worker_is_bounded_and_uses_a_private_data_directory(self):
         def run(command, **options):
             reply = Path(command[-1])

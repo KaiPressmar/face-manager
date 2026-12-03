@@ -137,6 +137,11 @@ async function checkDesktopTour(browser, errors, newPage, webBase) {
       delete marker.dataset.testPreviousDisplay;
     });
     await checkSpotlight(page, 'import');
+    for (let step = 0; step < 3; step++) await page.keyboard.press('Control+Equal');
+    await page.waitForFunction(() => Number(document.documentElement.style.zoom) === 1.5);
+    await checkSpotlight(page, 'import');
+    await page.keyboard.press('Control+0');
+    await page.waitForFunction(() => Number(document.documentElement.style.zoom) === 1);
     await page.setViewportSize({ width: 1100, height: 760 });
     await checkSpotlight(page, 'import');
     await page.setViewportSize({ width: 1280, height: 900 });

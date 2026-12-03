@@ -9,6 +9,8 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
   let paused = false;
   let albumId;
   let query;
+  let releaseBoost;
+  const boostResponse = new Promise((resolve) => { releaseBoost = resolve; });
   const zip = Buffer.from('mock pack for the upload contract');
   const status = () => ({
     enabled, paused, state: enabled ? paused ? 'paused' : 'indexing' : 'disabled',
@@ -51,8 +53,11 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
       }
       return route.fulfill({ json: status() });
     });
-    await page.route('**/api/photo-work/**', (route) => {
-      if (route.request().method() === 'POST') boosted = true;
+    await page.route('**/api/photo-work/**', async (route) => {
+      if (route.request().method() === 'POST') {
+        await boostResponse;
+        boosted = true;
+      }
       if (route.request().method() === 'DELETE') boosted = false;
       return route.fulfill({ json: { boosted, workers: boosted ? 4 : 1, expires_at: null } });
     });
@@ -100,8 +105,13 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     await activities.click();
     await page.getByText('1 Ordner eingereiht', { exact: true }).waitFor({ state: 'hidden' });
     const indexActivity = page.getByRole('region', { name: 'Fotoindizes', exact: true });
-    await indexActivity.getByRole('button', { name: 'Fotoindizes vorübergehend beschleunigen' }).click();
-    await indexActivity.getByRole('button', { name: 'Beschleunigung beenden' }).click();
+    const boostButton = indexActivity.getByRole('button', { name: 'Fotoindizes vorübergehend beschleunigen' });
+    await boostButton.press('Enter');
+    await boostButton.and(page.locator('[aria-busy="true"]:focus')).waitFor();
+    releaseBoost();
+    const stopBoost = indexActivity.getByRole('button', { name: 'Beschleunigung beenden' });
+    await stopBoost.and(page.locator(':focus')).waitFor();
+    await stopBoost.press('Enter');
     await indexActivity.getByRole('button', { name: 'Fotoindizes vorübergehend beschleunigen' }).waitFor();
     const hardware = page.getByRole('button', { name: 'Hardwarestatus: Noch nicht geprüft', exact: true });
     await hardware.click();
@@ -113,6 +123,7 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     await page.getByText('1 Ordner eingereiht', { exact: true }).waitFor();
     console.log('PASS content search: optional setup, exact album scope, compact photo results, shared boost');
   } finally {
+    releaseBoost();
     if (albumId) await page.request.delete(`${webBase}/api/albums/${albumId}`);
     await page.close();
   }

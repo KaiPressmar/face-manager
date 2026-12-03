@@ -861,16 +861,21 @@ const BackgroundTasksStatus: React.FC<{
     try {
       await clearImportHistory();
       setRetriedImports(new Set());
-      const cleanup: Promise<unknown>[] = [];
+      const requestedIds = new Set(sessionHistory.map(({ id }) => id));
+      const cleanup: { id: string; request: Promise<unknown> }[] = [];
       if (clustering && ["completed", "failed", "cancelled"].includes(clustering.status)) {
-        cleanup.push(deleteAutoClusterHistoryEntry(clustering.id));
+        const id = autoClusterTask(clustering).id;
+        if (requestedIds.has(id)) cleanup.push({ id, request: deleteAutoClusterHistoryEntry(clustering.id) });
       }
       if (thumbnails && (thumbnails.cache_complete || ["failed", "cancelled"].includes(thumbnails.status))) {
-        cleanup.push(deleteThumbnailWarmupHistory());
+        const id = thumbnailTask(thumbnails).id;
+        if (requestedIds.has(id)) cleanup.push({ id, request: deleteThumbnailWarmupHistory() });
       }
-      await Promise.allSettled(cleanup);
+      const results = await Promise.allSettled(cleanup.map(({ request }) => request));
+      const failedIds = new Set(cleanup.filter((_, index) => results[index].status === "rejected").map(({ id }) => id));
       sessionHistory.filter((task) => task.kind === "library").forEach((task) => dismissedLibraryIds.current.add(task.id));
-      setSessionHistory([]);
+      setSessionHistory((current) => current.filter(({ id }) => !requestedIds.has(id) || failedIds.has(id)));
+      if (failedIds.size) throw new Error("Einige Einträge konnten nicht gelöscht werden. Versuche es erneut.");
     } finally {
       setBusyTaskId(null);
     }

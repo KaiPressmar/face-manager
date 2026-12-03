@@ -6,12 +6,11 @@ import {
   exportDatabase,
   fetchSettings,
   fetchImagePathCleanup,
-  fetchUpdateDownloadState,
   importDatabase,
+  LibraryRecoveryRequired,
   reclusterAllFaces,
   startImagePathCleanup,
   updateSettings,
-  type UbuntuInstallResult,
 } from "../../utils/api";
 import { useTheme } from "../../theme/ThemeContext";
 import { ThemeMode } from "../../utils/theme";
@@ -22,6 +21,8 @@ import SemanticSearchSettings from "./SemanticSearchSettings";
 import VisualSearchSettings from "./VisualSearchSettings";
 import type { SharedLibraryController } from "../../hooks/useSharedLibrary";
 import { useModalFocus } from "../../hooks/useModalFocus";
+import { useUbuntuUpdateOutcome } from "../../hooks/useUbuntuUpdateOutcome";
+import { useUiPreferences } from "../../hooks/useUiPreferences";
 import { countWithLabel } from "../../utils/germanFormatting";
 import {
   applyImagePathCleanup,
@@ -36,7 +37,7 @@ import {
 import RestoreConfirmation from "./RestoreConfirmation";
 import ArchiveRepair from "./ArchiveRepair";
 import UbuntuUpdateOutcome from "../shared/UbuntuUpdateOutcome";
-import { subscribeToTopic } from "../../utils/events";
+import { publishWorkspaceLibraryId, subscribeToTopic } from "../../utils/events";
 import "./settings-maintenance-navigation.css";
 
 const THEME_OPTIONS: { value: ThemeMode; label: string; description: string }[] = [
@@ -304,12 +305,14 @@ const SettingsPage: React.FC<{
 }> = ({ active, activeSection, sharedLibrary, onNavigateSection }) => {
   const { mode: themeMode, setMode: setThemeMode, saveFailed: themeSaveFailed, retrySave: retryThemeSave,
     adoptPersistedSettings } = useTheme();
+  const { retry: retryPreferences } = useUiPreferences();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const settingsEpoch = useRef(0);
   const settingsLibraryId = useRef<string>();
   const expectedSettingsLibraryId = useRef<string>();
   const hydrateThemeOnLoad = useRef(false);
   const localRestoreInFlight = useRef(false);
+  const recoveredLibraryPending = useRef(false);
   const [cachePolicyRevision, setCachePolicyRevision] = useState(0);
   const [cachePolicySaving, setCachePolicySaving] = useState(false);
   const [strictnessInput, setStrictnessInput] = useState("0.50");
@@ -339,7 +342,7 @@ const SettingsPage: React.FC<{
     || isSaving || isSavingClustering || isAutoTuning || cachePolicySaving
     || pendingRestore !== null;
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
-  const [lastUbuntuUpdate, setLastUbuntuUpdate] = useState<UbuntuInstallResult | null>(null);
+  const lastUbuntuUpdate = useUbuntuUpdateOutcome(active);
   const [feedback, setFeedback] = useState<Partial<Record<FeedbackArea, { text: string; error: boolean }>>>({});
   const [filenameFeedback, setFilenameFeedback] = useState<{ text: string; error: boolean } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -361,30 +364,26 @@ const SettingsPage: React.FC<{
     personJoinerInput !== settings.filename_person_joiner
   );
   const canSaveFilenameFormat = filenameFormatChanged && !invalidBlockSeparator && !invalidPersonJoiner && !isSaving;
-  const [settingsLoadError, setSettingsLoadError] = useState<string | null>(null);
+  const [settingsLoadError, setSettingsLoadError] = useState<{ text: string; recoveryRequired: boolean } | null>(null);
   const [settingsLoadAttempt, setSettingsLoadAttempt] = useState(0);
   const selectedSection = activeSection ?? "erkennung";
   const sharedMaintenanceAvailable = sharedLibrary.resource?.available !== false
     && Boolean(sharedLibrary.resource || sharedLibrary.readError);
   const logLevelChanged = settings !== null && fileLogLevelInput !== settings.file_log_level;
 
-  useEffect(() => {
-    if (!active) return;
-    let current = true;
-    void fetchUpdateDownloadState().then((download) => {
-      if (current) setLastUbuntuUpdate(download.ubuntu_installation ?? null);
-    }).catch(() => undefined);
-    return () => { current = false; };
-  }, [active, activeSection]);
-
   const applyLoadedSettings = useCallback((data: AppSettings) => {
+    if (recoveredLibraryPending.current) {
+      recoveredLibraryPending.current = false;
+      publishWorkspaceLibraryId(data.library_id);
+      retryPreferences();
+    }
     settingsLibraryId.current = data.library_id;
     setSettings(data);
     setStrictnessInput(data.clustering_strictness.toFixed(2));
     setFilenameBlockSeparatorInput(data.filename_person_block_separator);
     setPersonJoinerInput(data.filename_person_joiner);
     setFileLogLevelInput(data.file_log_level);
-  }, []);
+  }, [retryPreferences]);
 
   const invalidateSettingsDrafts = useCallback(() => {
     settingsEpoch.current += 1;
@@ -462,11 +461,10 @@ const SettingsPage: React.FC<{
       })
       .catch((loadError) => {
         if (cancelled || epoch !== settingsEpoch.current) return;
-        setSettingsLoadError(
-          loadError instanceof Error
-            ? loadError.message
-            : "Die Einstellungen konnten nicht geladen werden.",
-        );
+        setSettingsLoadError({
+          text: loadError instanceof Error ? loadError.message : "Die Einstellungen konnten nicht geladen werden.",
+          recoveryRequired: loadError instanceof LibraryRecoveryRequired,
+        });
       })
       .finally(() => {
         if (!cancelled && epoch === settingsEpoch.current) setIsLoading(false);
@@ -829,15 +827,17 @@ const SettingsPage: React.FC<{
     setBackupFeedback({ text: "Die Bibliothek wird wiederhergestellt …" });
     try {
       const result = await importDatabase(file, preview.checksum);
+      recoveredLibraryPending.current = Boolean(settingsLoadError?.recoveryRequired);
       const renameCount = result.rename_quarantined_count ?? 0;
       const restoredFeedback = renameCount > 0
         ? `Die Sicherung wurde wiederhergestellt. Unter Dateinamen findest du ${countWithLabel(renameCount, "offene Umbenennung", "offene Umbenennungen")} zur manuellen Prüfung.`
         : "Die Sicherung wurde wiederhergestellt.";
-      setRestoreBackupAvailable(true);
+      void hasRestoreBackup().then(setRestoreBackupAvailable).catch(() => {});
       invalidateSettingsDrafts();
       expectedSettingsLibraryId.current = undefined;
       try {
         const next = await fetchSettings();
+        setSettingsLoadError(null);
         applyLoadedSettings(next);
         adoptPersistedSettings(next);
         setCachePolicyRevision((value) => value + 1);
@@ -861,6 +861,19 @@ const SettingsPage: React.FC<{
     }
   };
 
+  const restoreButton = <button className="neon-card" type="button" onClick={handleImportClick}
+    disabled={backupActionDisabled}>
+    {isImporting ? "Wird wiederhergestellt…" : "Sicherung wiederherstellen"}
+  </button>;
+  const restoreInput = <input ref={fileInputRef} type="file" accept=".sqlite,.db,application/octet-stream"
+    hidden onChange={handleImportChange} />;
+  const restoreFeedback = backupFeedback && (
+    <p className={backupFeedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"}
+      role={backupFeedback.error ? "alert" : "status"}>
+      {backupFeedback.text}
+    </p>
+  );
+
   return (
     <div className="settings-page">
       <div className="settings-page__header" id="settings-start">
@@ -873,10 +886,18 @@ const SettingsPage: React.FC<{
         <div className="settings-card" role="status">Lade Einstellungen…</div>
       ) : settingsLoadError ? (
         <div className="settings-card">
-          <p role="alert">{settingsLoadError}</p>
-          <button className="neon-card" type="button" onClick={() => setSettingsLoadAttempt((value) => value + 1)}>
-            Erneut versuchen
-          </button>
+          <p role="alert">{settingsLoadError.text}</p>
+          {settingsLoadError.recoveryRequired && <p className="settings-card__copy">
+            Wähle eine intakte Bibliothekssicherung und prüfe die Vorschau, um die Bibliothek wieder zu öffnen.
+          </p>}
+          <div className="settings-actions">
+            {settingsLoadError.recoveryRequired && restoreButton}
+            <button className="neon-card" type="button" onClick={() => setSettingsLoadAttempt((value) => value + 1)}>
+              Erneut versuchen
+            </button>
+          </div>
+          {restoreFeedback}
+          {settingsLoadError.recoveryRequired && restoreInput}
         </div>
       ) : (
         <div className="settings-layout">
@@ -1351,37 +1372,14 @@ const SettingsPage: React.FC<{
                 >
                   {isExporting ? "Sicherung wird erstellt…" : "Sicherung erstellen"}
                 </button>
-                <button
-                  className="neon-card"
-                  type="button"
-                  onClick={handleImportClick}
-                  disabled={backupActionDisabled}
-                >
-                  {isImporting ? "Wird wiederhergestellt…" : "Sicherung wiederherstellen"}
-                </button>
+                {restoreButton}
                 {restoreBackupAvailable && <button className="neon-card" type="button"
                   onClick={() => void handleExport(true)} disabled={backupActionDisabled}>
                   Vorherige Bibliothek herunterladen
                 </button>}
               </div>
-              {backupFeedback && (
-                <p
-                  className={backupFeedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"}
-                  role={backupFeedback.error ? "alert" : "status"}
-                >
-                  {backupFeedback.text}
-                </p>
-              )}
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".sqlite,.db,application/octet-stream"
-                hidden
-                onChange={handleImportChange}
-              />
-              {active && pendingRestore && <RestoreConfirmation file={pendingRestore.file} preview={pendingRestore.preview}
-                onClose={() => setPendingRestore(null)} onConfirm={() => void confirmRestore()} />}
+              {restoreFeedback}
+              {restoreInput}
             </section>
 
             <SharedLibrarySettings controller={sharedLibrary} />
@@ -1473,6 +1471,8 @@ const SettingsPage: React.FC<{
           </div>
         </div>
       )}
+      {active && pendingRestore && <RestoreConfirmation file={pendingRestore.file} preview={pendingRestore.preview}
+        onClose={() => setPendingRestore(null)} onConfirm={() => void confirmRestore()} />}
     </div>
   );
 };

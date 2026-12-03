@@ -40,6 +40,12 @@ def _network_path(path: str) -> bool:
     return path.startswith(("//", "\\\\"))
 
 
+def _blocks_path(root: str, state: _SourceState, path: str) -> bool:
+    if state.mountpoint and _contains(root, state.mountpoint):
+        root = state.mountpoint
+    return state.unavailable and _contains(root, path)
+
+
 class PhotoSourceMonitor:
     def __init__(
         self, *, roots: Callable[[], tuple[int, list[str]]],
@@ -77,15 +83,15 @@ class PhotoSourceMonitor:
 
     def is_unavailable(self, path: str) -> bool:
         with self._lock:
-            matches = [state for root, state in self._sources.items() if _contains(root, path)]
-            blocked = [state for state in matches if state.unavailable]
+            matches = [(root, state) for root, state in self._sources.items() if _contains(root, path)]
+            blocked = [state for root, state in matches if _blocks_path(root, state, path)]
             if not blocked:
                 return False
             # A positively verified, separately mounted subtree may still work.
             return not any(
                 not source.unavailable and source.mountpoint and _contains(source.mountpoint, path)
                 and all(other.mountpoint and other.mountpoint != source.mountpoint for other in blocked)
-                for source in matches
+                for _, source in matches
             )
 
     def request_stop(self) -> None:
@@ -121,7 +127,7 @@ class PhotoSourceMonitor:
             # A folder can sit on its own mount below a healthy managed root.
             # When the parent volume is already known offline, group there.
             state = self._sources.get(registered)
-            root = registered if state is not None and state.unavailable else folder
+            root = registered if state is not None and _blocks_path(registered, state, folder) else folder
             if root not in self._sources:
                 if root not in self._registered:
                     if len(self._observed) >= _MAX_DISCOVERED_ROOTS:
