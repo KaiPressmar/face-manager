@@ -63,7 +63,7 @@ const FolderRow: React.FC<{
     <>
       <div
         className={`folder-tree-row${isSelected ? " folder-tree-row--selected" : ""}`}
-        style={{ paddingLeft: 12 + depth * 22 }}
+        style={{ "--folder-depth": depth } as React.CSSProperties}
       >
         {hasChildren ? <button
           type="button"
@@ -72,9 +72,7 @@ const FolderRow: React.FC<{
           aria-label={`Unterordner von ${node.path}`}
           aria-expanded={isExpanded}
           disabled={visiblePaths !== null}
-        >
-          {isExpanded ? "−" : "+"}
-        </button> : <span className="folder-expand-button" aria-hidden="true" />}
+        /> : <span className="folder-expand-button" aria-hidden="true" />}
         <button
           type="button"
           className="folder-select-button"
@@ -196,7 +194,6 @@ const FolderFilterModal: React.FC<FolderFilterModalProps> = ({
       >
         <header className="folder-browser-header">
           <div>
-            <span className="eyebrow">Bibliothek filtern</span>
             <h2 id="folder-browser-title">Ordner auswählen</h2>
             <p>
               Ein ausgewählter Ordner schließt automatisch alle Unterordner ein.

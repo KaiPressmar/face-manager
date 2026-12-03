@@ -1991,12 +1991,37 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           : "review-page review-page--workspace"
       }
     >
-      <header className="review-page__header" hidden={!!proposalDetail}>
-        <h1>{profileCorrection && profileName ? `Zuordnungen von ${profileName}` : "Gesichter prüfen"}</h1>
-        {navigationTarget?.autoReview && autoReviewToken.current === navigationTarget.token &&
-          (suggestionsLoading || suggestionsPending || isListLoading || (!listReady && !listError)) &&
-          <p role="status">Prüfbereiche werden geladen …</p>}
-      </header>
+      <div className="review-page__heading" hidden={!!proposalDetail}>
+        <header className="review-page__header">
+          <h1>{profileCorrection && profileName ? `Zuordnungen von ${profileName}` : "Gesichter prüfen"}</h1>
+          {navigationTarget?.autoReview && autoReviewToken.current === navigationTarget.token &&
+            (suggestionsLoading || suggestionsPending || isListLoading || (!listReady && !listError)) &&
+            <p role="status">Prüfbereiche werden geladen …</p>}
+        </header>
+        {!sharedReviewActive && !proposalDetail && <div className={hasCompactDetail ? "cluster-compact-navigation" : "cluster-workspace-navigation"}>
+          {hasCompactDetail && <button type="button" className="secondary-button cluster-compact-back" ref={compactBackRef} onClick={() => {
+            compactFocus.current = "list";
+            selectWorkspaceView(workspaceView, true);
+          }}><span aria-hidden="true">←</span> Zur Gruppenliste</button>}
+          {hasCompactDetail && hasFaceSelection && (
+            <button className="secondary-button cluster-compact-selection" type="button" onClick={() => {
+              const header = headerRef.current;
+              header?.scrollIntoView({ block: "start" });
+              header?.querySelector<HTMLInputElement>('[role="combobox"]')?.focus({ preventScroll: true });
+            }}>Auswahl bearbeiten ({checkedFaceIds.length})</button>
+          )}
+          <FaceActionHistory active={active} busy={isMutating} compact={compact} revision={assignmentRevision}
+            recentActionId={workflowFeedback?.undoActionId}
+            recentActionDescription={workflowFeedbackId}
+            onBusy={setIsMutating} onChanged={async () => {
+              setSelectedFaceIds([]);
+              setWorkflowFeedback(null);
+              setAssignmentRevision((value) => value + 1);
+              ensurePersonsLoaded(true);
+              await Promise.all([refreshAllData(), loadSuggestions()]);
+            }} />
+        </div>}
+      </div>
 
       {profileCorrection ? <div className="person-review-return">
         <button className="secondary-button" type="button" onClick={() => onNavigateReview?.({ reviewView: "directory", personId: profileId })}>
@@ -2043,29 +2068,6 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
             onClick={() => void loadSidebarData(false, true)}>Gesichtsgruppen erneut laden</button>
         </div>
       )}
-      {!sharedReviewActive && !proposalDetail && <div className={hasCompactDetail ? "cluster-compact-navigation" : "cluster-workspace-navigation"}>
-        {hasCompactDetail && <button type="button" className="secondary-button cluster-compact-back" ref={compactBackRef} onClick={() => {
-          compactFocus.current = "list";
-          selectWorkspaceView(workspaceView, true);
-        }}><span aria-hidden="true">←</span> Zur Gruppenliste</button>}
-        {hasCompactDetail && hasFaceSelection && (
-          <button className="secondary-button cluster-compact-selection" type="button" onClick={() => {
-            const header = headerRef.current;
-            header?.scrollIntoView({ block: "start" });
-            header?.querySelector<HTMLInputElement>('[role="combobox"]')?.focus({ preventScroll: true });
-          }}>Auswahl bearbeiten ({checkedFaceIds.length})</button>
-        )}
-        <FaceActionHistory active={active} busy={isMutating} compact={compact} revision={assignmentRevision}
-          recentActionId={workflowFeedback?.undoActionId}
-          recentActionDescription={workflowFeedbackId}
-          onBusy={setIsMutating} onChanged={async () => {
-            setSelectedFaceIds([]);
-            setWorkflowFeedback(null);
-            setAssignmentRevision((value) => value + 1);
-            ensurePersonsLoaded(true);
-            await Promise.all([refreshAllData(), loadSuggestions()]);
-          }} />
-      </div>}
 
       <div ref={suggestionPane} hidden={workspaceView !== "suggestions" || sharedReviewActive}>
         <ReviewInbox
@@ -2292,6 +2294,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
                       sectionFaceIds.every((id) => selectedFaceIdSet.has(id));
                     const isActiveSection = activeSectionKey === section.key;
                     const loadError = section.clusterId === null ? "" : clusterErrors[section.clusterId];
+                    const sectionTitle = <>
+                      <strong>{section.label}</strong>
+                      <span>{countWithLabel(section.faceCount, "Gesicht", "Gesichter")}{newCount > 0 && ` · ${newCount} neu`}</span>
+                    </>;
                     return (
                       <section
                         className={
@@ -2306,25 +2312,21 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
                         ref={(node) => {
                           sectionRefs.current[section.key] = node;
                         }}
-                        onClick={() => {
-                          if (section.clusterId != null && !isActiveSection) {
-                            selectCluster(section.clusterId, { source: "explicit" });
-                          }
-                        }}
                       >
                         <header className="cluster-group-card__header">
-                          <div>
-                            <strong>{section.label}</strong>
-                            <span>{countWithLabel(section.faceCount, "Gesicht", "Gesichter")}{newCount > 0 && ` · ${newCount} neu`}</span>
-                          </div>
+                          {section.clusterId === null ? <div>{sectionTitle}</div> :
+                            <button className="cluster-group-card__title" type="button" aria-current={isActiveSection || undefined}
+                              tabIndex={isActiveSection ? -1 : undefined}
+                              onClick={() => {
+                                if (section.clusterId !== null && !isActiveSection) {
+                                  selectCluster(section.clusterId, { source: "explicit" });
+                                }
+                              }}>{sectionTitle}</button>}
                           <button
                             className="cluster-selection-status__link"
                             type="button"
                             disabled={!section.loaded || sectionFaceIds.length === 0}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setFaceGroupSelection(sectionFaceIds, !allMarked);
-                            }}
+                            onClick={() => setFaceGroupSelection(sectionFaceIds, !allMarked)}
                           >
                             {allMarked ? "Markierung entfernen" : importJobId ? "Neue auswählen" : "Alle auswählen"}
                           </button>

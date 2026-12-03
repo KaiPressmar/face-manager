@@ -392,8 +392,6 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
         if (!isDeleting && !nestedDialogOpen && event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="gallery-ambient" aria-hidden="true" />
-
       <header className="gallery-header">
         <div className="gallery-title">
           <strong>{image.filename || pathBasename(image.image_path)}</strong>

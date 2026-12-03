@@ -21,6 +21,8 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
+- Navigation, Arbeitsbereiche und Dialoge haben in beiden Farbschemata weniger Rahmen. Suchfelder, Filter und Aktionen sind in klaren Reihen angeordnet und lassen sich auch in schmalen Fenstern leichter finden.
+- Markiere in „Bilder“ zusammenhängende Fotos mit Umschalt-Klick und öffne ein Foto, während die Auswahl bestehen bleibt.
 - Ältere Bibliotheken ergänzen fehlende Fotodaten, Fotosuchindizes und Vorschauen automatisch im Hintergrund, sobald die Originale erreichbar und überprüfbar sind.
 - Beide Fotosuchen bereiten auch Bibliotheken mit mehr als 50.000 Fotos vor. Die Beschleunigung passt sich der verfügbaren Rechnerleistung an und läuft auf Wunsch bis zum Abschluss.
 - Die Landschaftskarte nutzt im Fotobuch feinere Geländedetails aus lokal mitgelieferten Daten.
@@ -36,6 +38,7 @@ Requests, nicht in diese Versionshinweise.
 - Personen, Profile und Gesichtsgruppen sind mit größeren Porträts, weniger Rahmen und klarer hervorgehobenen Aktionen leichter zu überblicken.
 - Aktive Filter lassen sich in „Bilder“ und „Dateinamen“ direkt entfernen. In „Bilder“ kannst du die Suche mit „Suchen“ sofort anwenden.
 - Die Fotokarte trennt die Ortswahl von der Kartendarstellung. Die Galerie ist bei Fototreffern direkt als erste Aktion sichtbar.
+- Übernimm den sichtbaren Kartenausschnitt direkt und springe bei einem gesperrten Fotobuchexport zur betroffenen Stoppkorrektur.
 - Reisevorschläge lassen sich nach Reisejahr eingrenzen und nach Beginn sortieren.
 - Beim Entfernen von Fotos, Trennen gemeinsamer Ordner und Löschen von Verlaufseinträgen zeigt Face Manager im Bestätigungsfenster, was sich ändert.
 - Neue Fotobuchkarten starten im Querformat mit der Farbwelt „Sand & Salbei“ und einer Landschaftskarte. Format und Gestaltung bleiben anpassbar.
@@ -43,6 +46,8 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
+- „Diese Seite auswählen“ erhält Markierungen auf anderen Dateinamensseiten. Beim Wechsel zu anderen Filtern meldet Face Manager, wenn die Auswahl zurückgesetzt wird.
+- Beim Öffnen und Beenden der Sammelauswahl für Gesichter bleibt der Tastaturfokus bei der passenden Aktion.
 - Nach einem Abbruch beim Wiederherstellen einer Sicherung kann Face Manager beim nächsten Start den vorherigen Bibliotheksstand laden.
 - Wenn die lokale Rückrollkopie fehlt, lässt sich eine geprüfte externe Sicherung verwenden. Die Vorschau erklärt, was vom bisherigen Stand auf diesem Gerät erhalten bleibt.
 - Galerien und die geführte Hilfe bleiben auch bei vergrößerter Oberfläche korrekt ausgerichtet.

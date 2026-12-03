@@ -31,7 +31,7 @@
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--theme-border);
   border-radius: var(--radius-xl);
   background: var(--theme-overlay);
   color: var(--text-strong);
@@ -60,7 +60,7 @@
 .help-tour__content { padding: 14px 16px 16px; line-height: 1.5; }
 .help-tour__content h3 { margin: 12px 0 0; font-size: 1.25rem; line-height: 1.25; }
 .help-tour__description { margin: 8px 0 0; }
-.help-tour__note { margin: 12px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-raise); }
+.help-tour__note { margin: 12px 0 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-raise); }
 .help-tour__progress { margin: 0; color: var(--text-muted); font-size: .875rem; font-weight: 650; }
 .help-tour__progress-track { height: 4px; margin-top: 6px; border-radius: 4px; background: var(--surface-raise); }
 .help-tour__progress-track span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
@@ -76,9 +76,9 @@
   min-width: 44px;
   max-width: 100%;
   padding: 7px 11px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: var(--theme-panel);
+  background: var(--theme-group);
   color: var(--text-strong);
   font: inherit;
   font-weight: 650;
@@ -86,6 +86,7 @@
   cursor: pointer;
 }
 
+.help-tour select { border-color: var(--theme-control-border); background: var(--theme-canvas); }
 .help-tour button:hover:not(:disabled) { background: var(--surface-raise); }
 .help-tour button:disabled { opacity: .55; cursor: default; }
 .help-tour :focus-visible { outline: 2px solid var(--theme-focus); outline-offset: 3px; }

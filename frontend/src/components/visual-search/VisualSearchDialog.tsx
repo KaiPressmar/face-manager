@@ -230,7 +230,7 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
         </section>
 
         <div className="visual-search-dialog__tools">
-          <button type="button" className="secondary-button" onClick={() => fileInput.current?.click()}>
+          <button type="button" className={reference ? "secondary-button" : "primary-button"} onClick={() => fileInput.current?.click()}>
             {example ? "Anderes Beispielbild wählen" : "Beispielbild wählen"}
           </button>
           <input type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" ref={fileInput} hidden aria-label="Beispielbild"

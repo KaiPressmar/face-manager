@@ -16,6 +16,9 @@ export default function SemanticSearchDialog({ scope, onClose }: {
   const navigation = useContext(VisualSearchNavigationContext);
   const control = useSemanticSearchStatus();
   const dialog = useRef<HTMLElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const appliedSearchFocus = useRef(false);
   const request = useRef<AbortController>();
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -29,6 +32,11 @@ export default function SemanticSearchDialog({ scope, onClose }: {
   const partialResult = result && (result.coverage?.indexed !== undefined
     ? result.coverage.indexed < result.coverage.total : result.status.indexed < result.status.total);
   useModalFocus(dialog, onClose, !control.busy);
+  useEffect(() => {
+    if (!canSearch || appliedSearchFocus.current) return;
+    appliedSearchFocus.current = true;
+    if (document.activeElement === closeButton.current) searchField.current?.focus();
+  }, [canSearch]);
   useEffect(() => {
     const unsubscribe = subscribeToTopic<{ reason?: string }>("clusters", (event) => {
       if (event.reason === "database_import") closeRef.current();
@@ -63,17 +71,14 @@ export default function SemanticSearchDialog({ scope, onClose }: {
     <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby={title} className="visual-search-dialog">
       <header className="visual-search-dialog__header">
         <h2 id={title}>Fotos nach Inhalt suchen</h2>
-        <button type="button" className="secondary-button" disabled={control.busy} data-initial-focus onClick={onClose}>Schließen</button>
+        <button ref={closeButton} type="button" className="secondary-button" disabled={control.busy} data-initial-focus={!canSearch || undefined} onClick={onClose}>Schließen</button>
       </header>
-      {control.status?.enabled ? <details className="visual-search-dialog__settings">
-        <summary>Inhaltssuche verwalten</summary>
-        <SemanticSearchControls state={control} />
-      </details> : <SemanticSearchControls state={control} />}
+      {!control.status?.enabled && <SemanticSearchControls state={control} />}
       {control.status?.enabled && <form className="semantic-search-form" onSubmit={(event) => {
         event.preventDefault();
         void run();
       }}>
-        <label>Fotoinhalt beschreiben <input type="search" maxLength={240} value={text} placeholder="Hund am Strand"
+        <label>Fotoinhalt beschreiben <input ref={searchField} type="search" maxLength={240} value={text} placeholder="Hund am Strand" data-initial-focus={canSearch || undefined}
           disabled={searching} onChange={(event) => {
             setText(event.currentTarget.value);
             setResult(undefined);
@@ -114,6 +119,10 @@ export default function SemanticSearchDialog({ scope, onClose }: {
           navigation(result.items.map((item) => item.id), "semantic");
         }}>Treffer in Bilder öffnen</button>}
       </section>}
+      {control.status?.enabled && <details className="visual-search-dialog__settings">
+        <summary>Inhaltssuche verwalten</summary>
+        <SemanticSearchControls state={control} />
+      </details>}
     </section>
   </div>;
 }

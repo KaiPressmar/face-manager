@@ -17,8 +17,15 @@
   min-block-size: 44px;
 }
 
-.person-management__modes [aria-pressed="true"] {
-  border-bottom-color: var(--accent);
+.person-management__modes {
+  padding-block-end: 8px;
+  border-block-end: 1px solid var(--theme-border);
+}
+
+.person-management .person-management__modes [aria-pressed="true"]:not(:disabled) {
+  border-block-end-color: var(--theme-action);
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
   font-weight: 650;
 }
 
@@ -62,6 +69,8 @@
 }
 
 .person-management__actions {
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--theme-border);
   justify-content: flex-end;
 }
 
@@ -72,7 +81,13 @@
 }
 
 .person-management__actions [data-destructive] {
-  background: var(--surface-2);
-  border-color: var(--danger);
-  color: var(--danger-soft-text);
+  background: var(--theme-danger);
+  border-color: var(--theme-danger);
+  color: var(--theme-on-danger);
+}
+
+.person-management__actions [data-destructive]:hover:not(:disabled) {
+  background: var(--theme-danger-surface);
+  border-color: var(--theme-danger);
+  color: var(--theme-danger);
 }

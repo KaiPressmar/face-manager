@@ -35,9 +35,9 @@ Beim manuellen Update unter Windows wähle **Keep current data and update the ap
 
 ## Erste Schritte
 
-1. Öffne **Bilder hinzufügen** (in sehr schmalen Fenstern **+ Bilder**) und wähle einen oder mehrere Bilderordner. Unter **Aktivitäten** siehst du den Fortschritt.
+1. Öffne **Bilder hinzufügen** (in sehr schmalen Fenstern **+ Import**) und wähle einen oder mehrere Bilderordner. Unter **Aktivitäten** siehst du den Fortschritt.
 2. Öffne **Personen → Gesichter prüfen → Ohne Namen**, öffne eine Gruppe und markiere die passenden Gesichter. Unter **Vorschläge** kannst du mögliche Zuordnungen prüfen.
-3. In **Bilder** findest du Fotos über **Fotos suchen** anhand von Dateinamen und Ordnerpfaden. Die Suche aktualisiert sich beim Tippen. Mit **Suchen** oder Enter kannst du sie sofort anwenden. Kombiniere die Suche mit Personen, Ordnern oder Alben. Unter **Karte** findest du Fotos mit gespeicherten Aufnahmeorten.
+3. In **Bilder** findest du Fotos über das Suchfeld **Dateiname oder Ordner**. Die Suche aktualisiert sich beim Tippen. Mit **Suchen** oder Enter kannst du sie sofort anwenden. Kombiniere die Suche mit Personen, Ordnern oder Alben. Unter **Karte** findest du Fotos mit gespeicherten Aufnahmeorten.
 
 Unter **Hilfe → Rundtour starten** zeigt dir Face Manager die wichtigsten Bereiche in vier Schritten und markiert die passenden Schaltflächen. Über **Tipps anzeigen** bekommst du Hinweise zur aktuellen Ansicht oder zu einem Thema deiner Wahl.
 
@@ -54,16 +54,17 @@ Die Porträts und Reisefotos im älteren Bedienvideo wurden mit OpenAI erzeugt. 
 <details>
 <summary>Bilder, Galerie und Import</summary>
 
-Wähle unter **Bilder hinzufügen** mehrere Ordner auf einmal aus. In **Bilder** kannst du nach Dateinamen und Ordnerpfaden suchen und die Auswahl nach Personen, Ordnern und Aufnahmezeitraum eingrenzen. In kleinen Fenstern findest du die weiteren Filter unter **Filter und Sortierung**. Wenn du aus einem anderen Bereich zurückkehrst, bleiben deine Fotoauswahl und die Scrollposition erhalten. Öffne ein Foto für die Vollbildgalerie. Unter **Bilddetails** findest du die Speicherorte und Dateiaktionen.
+Wähle unter **Bilder hinzufügen** mehrere Ordner auf einmal aus. In **Bilder** kannst du nach Dateinamen und Ordnerpfaden suchen und die Auswahl nach Personen, Ordnern und Aufnahmezeitraum eingrenzen. In kleinen Fenstern findest du diese Optionen unter **Filter und Sortierung**, in sehr schmalen Fenstern unter **Filter**. Wenn du aus einem anderen Bereich zurückkehrst, bleiben deine Fotoauswahl und die Scrollposition erhalten. Öffne ein Foto für die Vollbildgalerie. Unter **Bilddetails** findest du die Speicherorte und Dateiaktionen.
 
+Mit **Fotos auswählen** markierst du Fotos für ein Album. Ein Umschalt-Klick markiert den Bereich seit dem letzten Klick. Über den Pfeil am einzelnen Foto kannst du es ansehen und danach mit deiner Auswahl weiterarbeiten. **Auswahl aufheben** leert die Markierungen. **Geladene wählen** markiert alle geladenen Fotos und zeigt ihre Anzahl.
 
 Beim Entfernen zeigt dir Face Manager den Umfang der Änderung. **Aus Album entfernen** löst die Verknüpfung zum geöffneten Album. **Aus Bibliothek entfernen** entfernt das Foto und seine Zuordnungen aus Face Manager. Die Originaldatei bleibt am Speicherort.
 
 ![Bestätigung für das Entfernen eines ausgewählten Fotos aus einem Album](docs/screenshots/album-remove-confirmation.webp)
 
-Mit **Mit Bild suchen** kannst du zum Beispiel einen Ausschnitt aus einem Chat auswählen und ihn mit ähnlichen Fotos aus deiner Bibliothek vergleichen. In der Galerie startest du mit **Ähnliche Fotos** direkt vom geöffneten Bild aus. Die optionale Bildanalyse speichert ihre Ergebnisse auf deinem Gerät und arbeitet im Hintergrund. Du kannst bereits erfasste Fotos durchsuchen und den Index unter **Daten und Wartung** verwalten.
+Mit **Mit Bild suchen** kannst du zum Beispiel einen Ausschnitt aus einem Chat auswählen und ihn mit ähnlichen Fotos aus deiner Bibliothek vergleichen. In sehr schmalen Fenstern heißt die Aktion **Mit Bild**. In der Galerie startest du mit **Ähnliche Fotos** direkt vom geöffneten Bild aus. Die optionale Bildanalyse speichert ihre Ergebnisse auf deinem Gerät und arbeitet im Hintergrund. Du kannst bereits erfasste Fotos durchsuchen und den Index unter **Daten und Wartung** verwalten.
 
-Mit **Fotos nach Inhalt suchen** findest du Fotos anhand von Begriffen. Wähle **Modell herunterladen und installieren** oder eine vorhandene ZIP-Datei und aktiviere die Inhaltssuche. Face Manager wertet deine Fotos lokal aus. Unter **Modell reparieren** kannst du das geprüfte Paket erneut installieren. Während der Vorbereitung siehst du, wie viele Fotos im Suchbereich bereits erfasst sind. Unter **Aktivitäten → Fotoindizes** kannst du beide Suchen bis zum Abschluss beschleunigen oder die Beschleunigung jederzeit beenden.
+Mit **Fotos nach Inhalt suchen** findest du Fotos anhand von Begriffen. In sehr schmalen Fenstern heißt die Aktion **Nach Inhalt**. Wähle **Modell herunterladen und installieren** oder eine vorhandene ZIP-Datei und aktiviere die Inhaltssuche. Face Manager wertet deine Fotos lokal aus. Unter **Modell reparieren** kannst du das geprüfte Paket erneut installieren. Während der Vorbereitung siehst du, wie viele Fotos im Suchbereich bereits erfasst sind. Unter **Aktivitäten → Fotoindizes** kannst du beide Suchen bis zum Abschluss beschleunigen oder die Beschleunigung jederzeit beenden.
 
 ![Fotobibliothek mit der Suche nach Porträt und den passenden Fotos](docs/screenshots/photo-library.webp)
 
@@ -218,11 +219,11 @@ Die Beispielporträts stammen von der NASA und der U.S. Navy. [NASA-Porträt in 
 <details>
 <summary>Dateinamen</summary>
 
-Unter **Dateinamen** zeigt **Umbenennung prüfen** den aktuellen und den vorgesehenen Namen. Die letzte Schaltfläche nennt die Zahl der Dateien, die umbenannt werden. Deine Markierungen bleiben erhalten, wenn du die Treffer anders sortierst oder die Seitengröße änderst.
+Unter **Dateinamen** markierst du Dateien über das Kontrollkästchen oder den Dateinamen. **Diese Seite auswählen** ergänzt die Markierungen der aktuellen Seite. **Umbenennung prüfen** zeigt den aktuellen und den vorgesehenen Namen. Die letzte Schaltfläche nennt die Zahl der Dateien, die umbenannt werden. Deine Markierungen bleiben erhalten, wenn du die Treffer anders sortierst oder die Seitengröße änderst. Beim Wechsel zu anderen Filtern meldet Face Manager, wenn es die Auswahl zurücksetzt.
 Nach einem Abbruch prüft Face Manager offene Umbenennungen. Unter **Unterbrochene Umbenennungen** kannst du die betroffenen Pfade kopieren und die Prüfung erneut starten.
 Unter **Umbenennungen aus einer Sicherung** findest du Pfade aus fremden Bibliothekssicherungen zur manuellen Prüfung. Du kannst die Bibliothek währenddessen weiterverwenden.
 
-![Vorschau der aktuellen und vorgeschlagenen Dateinamen](docs/screenshots/filenames.webp)
+![Dateiliste mit aktuellen und vorgeschlagenen Namen und zwei markierten Dateien](docs/screenshots/filenames.webp)
 
 </details>
 
@@ -239,7 +240,7 @@ Unter **Umbenennungen aus einer Sicherung** findest du Pfade aus fremden Bibliot
 
 ![Fotoort bei Moab in der Ortssuche mit Aufnahmejahren 2025, 2024 und 2023](docs/screenshots/photo-map-place-years.webp)
 
-Die Auswahlzeile oberhalb der Karte zeigt Trefferzahl und Filter. Unter **Standorte** folgen die Fotos dem sichtbaren Kartenausschnitt, bis du einen festen Bereich auswählst. Mit **Fotoorte auf Karte zeigen** zentrierst du die Karte auf die Fotoauswahl. In kleinen Fenstern wechselt die Ansicht dabei zur Karte, wo du mit der Tastatur weiterarbeiten kannst. **Verlauf dieser Auswahl** öffnet den Verlauf für denselben Bereich und Zeitraum.
+Die Auswahlzeile oberhalb der Karte zeigt Trefferzahl und Filter. Unter **Standorte** folgen die Fotos dem sichtbaren Kartenausschnitt, bis du einen festen Bereich auswählst. Mit **Sichtbaren Bereich wählen** übernimmst du den aktuellen Ausschnitt. Über **Bereich wählen** kannst du ein eigenes Rechteck zeichnen. Mit **Fotoorte auf Karte zeigen** zentrierst du die Karte auf die Fotoauswahl. In kleinen Fenstern wechselt die Ansicht dabei zur Karte, wo du mit der Tastatur weiterarbeiten kannst. **Verlauf dieser Auswahl** öffnet den Verlauf für denselben Bereich und Zeitraum.
 
 ![Drei Fotos aus Moab im Jahr 2025 mit Ortsfilter, Jahresfilter und der Schaltfläche Verlauf dieser Auswahl](docs/screenshots/photo-map-place-selection.webp)
 

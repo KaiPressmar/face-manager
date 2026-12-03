@@ -798,7 +798,10 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
     }} />;
 
   return <section className="assignment-review">
-    <h1 ref={titleRef} tabIndex={-1}>Zuordnungen prüfen</h1>
+    <header className="assignment-review__heading">
+      <h1 ref={titleRef} tabIndex={-1}>Zuordnungen prüfen</h1>
+      {!historyNearFeedback && history}
+    </header>
 
     {result?.person && <p className="assignment-review__scope">Person: <strong>{result.person.name}</strong></p>}
     {faceId !== undefined && <p className="assignment-review__scope">Einzelnes Gesicht{single?.filename && ` · ${single.filename}`}</p>}
@@ -827,18 +830,22 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
       </nav>}
 
       {!opened && <>
-        {tab === "current" && faceId === undefined && <div className="assignment-review__actions">
-          {!showWeakPairs && <button type="button" className="secondary-button assignment-review__mode"
-            disabled={busy} aria-pressed={showProfileComparisons}
-            onClick={() => changeReviewMode(showProfileComparisons ? "findings" : "profile_comparisons")}>
-            Profilaufnahmen vergleichen
-          </button>}
-          {globalReview && !showProfileComparisons && <label className="assignment-review__weak-pair-filter">
-            <input type="checkbox" checked={showWeakPairs} disabled={busy} onChange={(event) =>
-              changeReviewMode(event.currentTarget.checked ? "weak_pairs" : "findings")} />
-            Unbenannte Gruppen prüfen
-          </label>}
-        </div>}
+        <div className="assignment-review__filters">
+          {tab === "current" && faceId === undefined && <>
+            {!showWeakPairs && <button type="button" className="secondary-button assignment-review__mode"
+              disabled={busy} aria-pressed={showProfileComparisons}
+              onClick={() => changeReviewMode(showProfileComparisons ? "findings" : "profile_comparisons")}>
+              Profilaufnahmen vergleichen
+            </button>}
+            {globalReview && !showProfileComparisons && <label className="assignment-review__weak-pair-filter">
+              <input type="checkbox" checked={showWeakPairs} disabled={busy} onChange={(event) =>
+                changeReviewMode(event.currentTarget.checked ? "weak_pairs" : "findings")} />
+              Unbenannte Gruppen prüfen
+            </label>}
+          </>}
+          <button type="button" className="secondary-button" disabled={busy || loading}
+            onClick={() => void load("reset")}>Erneut prüfen</button>
+        </div>
         {showProfileComparisons && <p className="assignment-review__scope">
           Vergleiche die Originalfotos beider Teilgruppen.
           {result.history_available && " Im geöffneten Vergleich kannst du einzelne Gesichter auswählen."}
@@ -1139,10 +1146,7 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
       </p>}
     </>}
     <footer className="assignment-review__footer">
-      {!historyNearFeedback && history}
       <div className="assignment-review__actions">
-        {result && !opened && <button type="button" className="secondary-button" disabled={busy || loading}
-          onClick={() => void load("reset")}>Erneut prüfen</button>}
         {personId !== undefined && <button type="button" className="secondary-button"
           onClick={() => onNavigateReview({ reviewView: "directory", personId })}>Zur Person</button>}
         {!globalReview && <button type="button" className="secondary-button"

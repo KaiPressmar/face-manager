@@ -20,14 +20,26 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
   const edit = (name) => library.getByRole('button', { name: `Album ${name} bearbeiten`, exact: true }).click();
 
   try {
-    const totalResponse = await page.request.get(`${webBase}/api/images?limit=1&all_photos=true`);
+    const totalResponse = await page.request.get(`${webBase}/api/images?limit=3&all_photos=true&sort_by=date&sort_direction=desc`);
     assert.ok(totalResponse.ok());
-    const { total } = await totalResponse.json();
+    const { total, items: firstPhotos } = await totalResponse.json();
     await page.goto(`${webBase}/#/bilder`);
     await cards.nth(1).waitFor();
     const chosen = (await photoIds()).slice(0, 2).sort((left, right) => left - right);
 
     await selectButton.click();
+    const rangeStart = page.locator(`[data-image-id="${firstPhotos[0].id}"]`);
+    const rangeEnd = page.locator(`[data-image-id="${firstPhotos[2].id}"]`);
+    await rangeStart.getByRole('button', { name: / auswählen$/ }).click();
+    await rangeEnd.getByRole('button', { name: / auswählen$/ }).click({ modifiers: ['Shift'] });
+    const preview = rangeEnd.getByRole('button', { name: /in Galerie öffnen$/ });
+    await preview.press('Enter');
+    await gallery.waitFor();
+    await page.keyboard.press('Escape');
+    await preview.and(page.locator(':focus')).waitFor();
+    await page.getByRole('status').filter({ hasText: '3 ausgewählt' }).waitFor();
+    await page.getByRole('button', { name: 'Auswahl aufheben', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: '0 ausgewählt' }).waitFor();
     await selectCard(0);
     await selectCard(1);
     await page.getByRole('status').filter({ hasText: '2 ausgewählt' }).waitFor();

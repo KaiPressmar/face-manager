@@ -1,149 +1,47 @@
+.folder-picker-backdrop:has(> .import-sources-modal) {
+  background: var(--theme-scrim);
+  backdrop-filter: none;
+}
+
 .folder-picker-modal.import-sources-modal {
   display: flex;
   flex-direction: column;
   width: min(600px, 100%);
   max-height: min(720px, calc(100vh - 48px));
   max-height: min(720px, calc(100dvh - 48px));
-}
-
-/* Visual pilot for the add-folders dialog. The managed-sources dialog keeps its
-   existing styling until the wider dialog migration. */
-.folder-picker-backdrop:has(> .import-sources-modal:not(.managed-sources)) {
-  background: var(--theme-scrim);
-  backdrop-filter: none;
-}
-
-.folder-picker-modal.import-sources-modal:not(.managed-sources) {
   border: 1px solid var(--theme-border);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: var(--theme-overlay);
   color: var(--theme-text);
   box-shadow: var(--theme-dialog-shadow);
 }
 
-.import-sources-modal:not(.managed-sources) .folder-picker-modal__header,
-.import-sources-modal:not(.managed-sources) .folder-picker-modal__footer {
+.import-sources-modal .folder-picker-modal__header,
+.import-sources-modal .folder-picker-modal__footer {
+  flex-shrink: 0;
+  padding-inline: clamp(14px, 4vw, 26px);
   border-color: var(--theme-border);
 }
 
-.import-sources-modal:not(.managed-sources) .folder-picker-modal__header > div {
+.import-sources-modal .folder-picker-modal__header {
+  align-items: start;
+  gap: 12px;
+}
+
+.import-sources-modal .folder-picker-modal__header > div {
   min-width: 0;
-  overflow-wrap: anywhere;
 }
 
-.import-sources-modal:not(.managed-sources) .folder-picker-modal__header .modal-close-button {
-  flex-shrink: 0;
-  font-size: 1.25rem;
+.import-sources-modal .folder-picker-modal__header h2 {
+  margin-block-start: 0;
+  font-size: clamp(1.2rem, 4vw, 1.5rem);
+  letter-spacing: -.025em;
 }
 
-.import-sources-modal:not(.managed-sources) .folder-picker-modal__header h2,
-.import-sources-modal:not(.managed-sources) .import-sources__selection h3,
-.import-sources-modal:not(.managed-sources) .import-sources__explanation h3,
-.import-sources-modal:not(.managed-sources) .import-sources__source-name strong {
-  color: var(--theme-text);
-}
-
-.import-sources-modal:not(.managed-sources) .folder-picker-modal__header h2 {
-  margin-top: 0;
-  font-size: 1.5rem;
-}
-
-.import-sources-modal:not(.managed-sources) .folder-picker-modal__header p,
-.import-sources-modal:not(.managed-sources) .folder-picker-modal__dev-input p,
-.import-sources-modal:not(.managed-sources) .import-sources__source-name > span,
-.import-sources-modal:not(.managed-sources) .import-sources__explanation ul {
+.import-sources-modal .folder-picker-modal__header p,
+.import-sources-modal .folder-picker-modal__dev-input p {
   color: var(--theme-text-secondary);
-  font-size: .875rem;
-}
-
-.import-sources-modal:not(.managed-sources) .folder-picker-modal__browse,
-.import-sources-modal:not(.managed-sources) .import-sources__selection li,
-.import-sources-modal:not(.managed-sources) .import-sources__explanation {
-  border: 1px solid var(--theme-border);
-  border-radius: 12px;
-  background: var(--theme-group);
-  color: var(--theme-text);
-}
-
-.import-sources-modal:not(.managed-sources) .folder-picker-modal__browse:hover:not(:disabled) {
-  border-color: var(--theme-control-border);
-  background: var(--theme-selected);
-}
-
-.import-sources-modal:not(.managed-sources) .folder-picker-modal__browse strong,
-.import-sources-modal:not(.managed-sources) .import-sources__selection h3,
-.import-sources-modal:not(.managed-sources) .import-sources__explanation h3,
-.import-sources-modal:not(.managed-sources) .import-sources__source-name strong {
-  font-size: .875rem;
-}
-
-.import-sources-modal:not(.managed-sources) .folder-picker-modal__dev-input label {
-  color: var(--theme-text);
-  font-size: .875rem;
-}
-
-.import-sources-modal:not(.managed-sources) .folder-picker-modal__dev-input input {
-  border: 1px solid var(--theme-control-border);
-  border-radius: 8px;
-  background: var(--theme-panel);
-  color: var(--theme-text);
-  font-size: .875rem;
-}
-
-.import-sources-modal:not(.managed-sources) :is(.primary-button, .secondary-button, .modal-close-button) {
-  border: 1px solid var(--theme-control-border);
-  border-radius: 8px;
-  background: var(--theme-panel);
-  color: var(--theme-text);
-  font-size: .875rem;
-}
-
-.import-sources-modal:not(.managed-sources) :is(.secondary-button, .modal-close-button):hover:not(:disabled) {
-  background: var(--theme-group);
-}
-
-.import-sources-modal:not(.managed-sources) .primary-button:not(:disabled) {
-  border-color: var(--theme-action);
-  background: var(--theme-action);
-  color: var(--theme-on-action);
-}
-
-.import-sources-modal:not(.managed-sources) .primary-button:hover:not(:disabled) {
-  border-color: var(--theme-action-hover);
-  background: var(--theme-action-hover);
-}
-
-.import-sources-modal:not(.managed-sources) .primary-button:disabled {
-  box-shadow: none;
-  opacity: .7;
-}
-
-.import-sources-modal:not(.managed-sources) :is(button, input):focus-visible {
-  outline: 0;
-  box-shadow: 0 0 0 2px var(--theme-overlay), 0 0 0 4px var(--theme-focus);
-}
-
-.import-sources-modal:not(.managed-sources) .primary-button:focus-visible:not(:disabled) {
-  box-shadow: 0 0 0 2px var(--theme-focus-on-action), 0 0 0 4px var(--theme-focus);
-}
-
-.import-sources-modal:not(.managed-sources) .folder-picker-modal__error,
-.import-sources-modal:not(.managed-sources) .import-sources__source-error {
-  color: var(--theme-danger);
-  background: var(--theme-danger-surface);
-}
-
-.import-sources-modal:not(.managed-sources) .folder-picker-modal__status {
-  color: var(--theme-selected-text);
-  background: var(--theme-selected);
-}
-
-@media (forced-colors: active) {
-  .import-sources-modal:not(.managed-sources) :is(button, input):focus-visible {
-    outline: 2px solid Highlight;
-    outline-offset: 3px;
-    box-shadow: none;
-  }
+  font-size: var(--font-control);
 }
 
 .import-sources-modal .folder-picker-modal__form {
@@ -153,36 +51,95 @@
 }
 
 .import-sources-modal .folder-picker-modal__content {
+  min-height: 0;
+  padding-inline: clamp(14px, 4vw, 26px);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
-.import-sources-modal .folder-picker-modal__footer {
+.import-sources-modal .folder-picker-modal__browse {
+  min-block-size: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--theme-control-border);
+  border-radius: var(--radius-sm);
+  background: var(--theme-group);
+  color: var(--theme-text);
+}
+
+.import-sources-modal .folder-picker-modal__browse:hover:not(:disabled) {
+  border-color: var(--theme-action);
+  background: var(--theme-selected);
+  transform: none;
+}
+
+.import-sources-modal .folder-picker-modal__dev-input input {
+  min-width: 0;
+  min-block-size: 40px;
+  border: 1px solid var(--theme-control-border);
+  border-radius: var(--radius-sm);
+  color: var(--theme-text);
+  font-size: var(--font-control);
+}
+
+.import-sources-modal :is(.primary-button, .secondary-button, .modal-close-button) {
+  min-block-size: 40px;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-control);
+}
+
+.import-sources-modal .modal-close-button {
   flex-shrink: 0;
+  min-inline-size: 40px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--theme-text-secondary);
+  font-size: 1.25rem;
+}
+
+.import-sources-modal :is(button, input, summary):focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 
 .import-sources-modal .folder-picker-modal__error,
 .import-sources-modal .folder-picker-modal__status {
   margin: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-inline-start: 2px solid currentColor;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-control);
   overflow-wrap: anywhere;
+}
+
+.import-sources-modal .folder-picker-modal__error {
+  color: var(--theme-danger);
+  background: var(--theme-danger-surface);
+}
+
+.import-sources-modal .folder-picker-modal__status {
+  color: var(--theme-selected-text);
+  background: var(--theme-selected);
 }
 
 .import-sources__path-entry {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
   gap: 8px;
 }
 
 .import-sources__selection h3,
 .import-sources__explanation h3 {
   margin: 0 0 8px;
-  color: var(--text-strong);
-  font-size: 13px;
+  color: var(--theme-text);
+  font-size: var(--font-control);
 }
 
-.import-sources__selection ul {
+.import-sources__selection ul,
+.managed-sources__list {
   display: grid;
-  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -191,12 +148,10 @@
 .import-sources__selection li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
+  align-items: center;
   gap: 10px;
-  padding: 9px 11px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-1);
+  padding-block: 9px;
+  border-block-start: 1px solid var(--theme-border);
 }
 
 .import-sources__source-name {
@@ -209,57 +164,51 @@
 }
 
 .import-sources__source-name strong {
-  color: var(--text-strong);
-  font-size: 13px;
+  color: var(--theme-text);
+  font-size: var(--font-control);
 }
 
 .import-sources__source-name > span {
   margin-top: 3px;
   white-space: break-spaces;
-  color: var(--text-muted);
-  font-size: 11px;
+  color: var(--theme-text-secondary);
+  font-size: var(--font-meta);
 }
 
 .import-sources__source-error {
   margin: 5px 0 0;
-  color: var(--danger);
-  font-size: 12px;
+  color: var(--theme-danger);
+  font-size: var(--font-meta);
 }
 
-.import-sources__remove {
-  min-height: 34px;
+.import-sources-modal .import-sources__remove {
+  border-color: transparent;
+  background: transparent;
+  color: var(--theme-text-secondary);
+}
+
+.import-sources-modal .import-sources__remove:hover:not(:disabled) {
+  background: var(--theme-group);
+  color: var(--theme-text);
 }
 
 .import-sources__explanation {
-  padding: 12px 14px;
-  border-radius: var(--radius-md);
-  background: var(--surface-1);
+  padding-block: 14px 0;
+  border-block-start: 1px solid var(--theme-border);
 }
 
 .import-sources__explanation ul {
   display: grid;
   gap: 5px;
   margin: 0;
-  padding-left: 16px;
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.45;
+  padding-inline-start: 18px;
+  color: var(--theme-text-secondary);
+  font-size: var(--font-control);
+  line-height: 1.5;
 }
 
 .folder-picker-modal.managed-sources {
-  width: min(680px, 100%);
-}
-
-.managed-sources .folder-picker-modal__content {
-  min-height: 0;
-}
-
-.managed-sources__list {
-  display: grid;
-  gap: 12px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  width: min(720px, 100%);
 }
 
 .managed-sources__list > li,
@@ -267,41 +216,73 @@
   display: grid;
   gap: 10px;
   min-width: 0;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-1);
+}
+
+.managed-sources__list > li {
+  padding-block: 14px;
+  border-block-start: 1px solid var(--theme-border);
 }
 
 .managed-sources__editor {
-  background: var(--surface-2);
+  padding: 10px 12px;
+  border-inline-start: 2px solid var(--theme-action);
+  border-radius: var(--radius-sm);
+  background: var(--theme-group);
 }
 
-.managed-sources__actions,
-.managed-sources__settings,
-.managed-sources__dates {
+.managed-sources__editor > summary {
+  min-block-size: 36px;
+  padding-block: 8px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.managed-sources__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 14px;
+  gap: var(--toolbar-gap, 8px);
   margin: 0;
 }
 
-.managed-sources__actions button {
-  min-height: 38px;
+.managed-sources__dates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px var(--toolbar-gap, 8px);
+  inline-size: min(100%, 24rem);
+  margin: 0;
 }
 
-.managed-sources button[aria-disabled="true"] {
-  opacity: .62;
-  cursor: default;
+@supports (grid-template-rows: subgrid) {
+  .managed-sources__dates > div {
+    display: grid;
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+  }
 }
 
 .managed-sources .folder-picker-modal__content :is(p, h3, h4, dd) {
   margin: 0;
 }
 
+.managed-sources .folder-picker-modal__dev-input {
+  font-size: var(--font-control);
+  font-weight: 650;
+}
+
 .managed-sources h3,
 .managed-sources__path {
   overflow-wrap: anywhere;
+}
+
+.managed-sources h3 {
+  color: var(--theme-text);
+  font-size: var(--font-section);
+  letter-spacing: -.02em;
+}
+
+.managed-sources__identity {
+  display: grid;
+  gap: 3px;
 }
 
 .managed-sources__path {
@@ -310,30 +291,156 @@
 
 .managed-sources__path,
 .managed-sources__dates {
-  font-size: 12px;
-  color: var(--text-muted);
+  color: var(--theme-text-secondary);
+  font-size: var(--font-meta);
+}
+
+.managed-sources__dates dd {
+  color: var(--theme-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.managed-sources .managed-sources__status {
+  color: var(--theme-text-secondary);
+  font-size: var(--font-control);
+  font-weight: 650;
+}
+
+.managed-sources__status:is([data-status="queued"], [data-status="running"], [data-status="preview_ready"]) {
+  color: var(--theme-selected-text);
+}
+
+.managed-sources__status[data-status="offline"] {
+  color: var(--theme-warning);
+}
+
+.managed-sources__status[data-status="failed"] {
+  color: var(--theme-danger);
+}
+
+.managed-sources__automation {
+  display: grid;
+  gap: var(--toolbar-gap, 8px);
+}
+
+.managed-sources__settings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--toolbar-gap, 8px);
+  inline-size: min(100%, 36rem);
 }
 
 .managed-sources__settings label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 36px;
+  gap: 8px;
+  min-block-size: 36px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--theme-group);
+  cursor: pointer;
+}
+
+.managed-sources__settings label:has(input:checked) {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+}
+
+.managed-sources__settings input,
+.managed-sources__conflict input {
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+  margin: 0;
+  accent-color: var(--theme-action);
+}
+
+.managed-sources label:has([aria-disabled="true"]),
+.managed-sources button[aria-disabled="true"] {
+  opacity: .65;
+  cursor: default;
+}
+
+.managed-sources__automation-feedback {
+  padding-inline: 8px;
+  color: var(--theme-text-secondary);
+  font-size: var(--font-meta);
+}
+
+.managed-sources__automation-feedback[data-tone="success"] {
+  color: var(--theme-success);
+}
+
+.managed-sources__automation-feedback[data-tone="error"] {
+  color: var(--theme-danger);
+}
+
+.managed-sources__auto-resume {
+  display: grid;
+  justify-items: start;
+  gap: var(--toolbar-gap, 8px);
+  font-size: var(--font-control);
+}
+
+.managed-sources__operations {
+  display: grid;
+  gap: 4px;
+}
+
+.managed-sources__maintenance .secondary-button {
+  border-color: transparent;
+  background: transparent;
+  color: var(--theme-text-secondary);
+}
+
+.managed-sources__maintenance .secondary-button:hover:not([aria-disabled="true"]) {
+  border-color: transparent;
+  background: var(--theme-group);
+  color: var(--theme-text);
+}
+
+.managed-sources__actions .managed-sources__remove:hover:not([aria-disabled="true"]) {
+  border-color: transparent;
+  background: var(--theme-danger-surface);
+  color: var(--theme-danger);
+}
+
+.managed-sources__actions .managed-sources__confirm-remove {
+  border-color: var(--theme-danger);
+  background: var(--theme-danger);
+  color: var(--theme-on-danger);
+}
+
+.managed-sources__actions .managed-sources__confirm-remove:hover:not([aria-disabled="true"]) {
+  border-color: var(--theme-danger);
+  background: var(--theme-danger-surface);
+  color: var(--theme-danger);
 }
 
 .managed-sources__conflict {
   display: grid;
-  gap: 8px;
+  gap: 4px;
   min-width: 0;
   margin: 8px 0 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  padding: 6px 0 0;
+  border: 0;
+  border-block-start: 1px solid var(--theme-border);
 }
 
 .managed-sources__conflict label {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 36px;
+  padding-inline: 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.managed-sources__conflict label:hover,
+.managed-sources__conflict label:has(input:checked) {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
 }
 
 .managed-sources__conflict button {
@@ -346,26 +453,48 @@
   gap: 8px 16px;
 }
 
+@media (pointer: coarse), (max-width: 700px) {
+  .import-sources-modal :is(.primary-button, .secondary-button, .modal-close-button, .folder-picker-modal__dev-input input),
+  .managed-sources :is(.managed-sources__settings label, .managed-sources__conflict label, .managed-sources__editor > summary) {
+    min-block-size: 44px;
+  }
+
+  .import-sources-modal .modal-close-button {
+    min-inline-size: 44px;
+  }
+}
+
 @media (max-width: 480px) {
-  .folder-picker-modal.import-sources-modal:not(.managed-sources) {
+  .folder-picker-modal.import-sources-modal {
     max-height: calc(100dvh - 20px);
   }
 
-  .import-sources-modal:not(.managed-sources) .folder-picker-modal__header {
-    gap: 12px;
-  }
-
-  .import-sources-modal:not(.managed-sources) .folder-picker-modal__footer {
+  .import-sources-modal .folder-picker-modal__footer {
     flex-wrap: wrap;
   }
 
-  .import-sources-modal:not(.managed-sources) .folder-picker-modal__footer > button {
+  .import-sources-modal .folder-picker-modal__footer > button {
     flex: 1 1 140px;
     min-width: 0;
   }
 
   .import-sources__path-entry {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .managed-sources__settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .managed-sources__source-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .managed-sources__source-actions button {
+    min-width: 0;
+    padding-inline: 8px;
+    overflow-wrap: anywhere;
   }
 
   .topbar .topbar__workflow,
@@ -384,5 +513,11 @@
     width: auto;
     max-height: calc(100vh - 166px);
     max-height: calc(100dvh - 166px);
+  }
+}
+
+@media (forced-colors: active) {
+  .import-sources-modal :is(button, input, summary):focus-visible {
+    outline-color: Highlight;
   }
 }

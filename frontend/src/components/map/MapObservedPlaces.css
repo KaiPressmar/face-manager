@@ -12,9 +12,11 @@
 .gps-observed-places .gps-map-discovery__places > .gps-observed-places__place {
   display: grid;
   gap: 5px;
-  padding: 5px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
+  padding-block: 4px;
+}
+
+.gps-observed-places .gps-observed-places__place + .gps-observed-places__place {
+  border-block-start: 1px solid var(--theme-border);
 }
 
 .gps-observed-places__actions, .gps-observed-places__years {
@@ -36,11 +38,6 @@
 .gps-observed-places__years span {
   padding-inline: 3px;
   color: var(--text-muted);
-}
-
-.gps-observed-places button:hover {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
 }
 
 .gps-observed-places button[aria-disabled="true"] {

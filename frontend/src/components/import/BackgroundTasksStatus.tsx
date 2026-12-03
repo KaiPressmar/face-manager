@@ -984,7 +984,7 @@ const BackgroundTasksStatus: React.FC<{
           {photoSourcesOffline && (
             <section className="activity-center__section activity-center__sources" aria-labelledby="activity-photo-sources">
               <h3 id="activity-photo-sources">Foto-Speicherorte nicht erreichbar</h3>
-              <p>Ist der Datenträger verbunden? Binde ihn wieder ein. Face Manager prüft die Verbindung automatisch und setzt wartende Aufgaben fort. Wenn der Ordner verschoben wurde, kannst du unter „Ordner verwalten“ den neuen Speicherort wählen.</p>
+              <p>Verbinde den Datenträger erneut. Wurde ein Ordner verschoben, wähle seinen neuen Speicherort unter Bilder → Ordner verwalten.</p>
               <ul>
                 {photoSources.map((source) => (
                   <li key={source.path}>
@@ -994,10 +994,10 @@ const BackgroundTasksStatus: React.FC<{
                 ))}
               </ul>
               <div className="activity-task__actions">
-                <button type="button" className="secondary-button" disabled={checkingPhotoSources} onClick={() => void checkPhotoSources()}>
+                <button type="button" className="primary-button" disabled={checkingPhotoSources} onClick={() => void checkPhotoSources()}>
                   Jetzt erneut prüfen
                 </button>
-                <a href={navigationHash({ page: "people" })} onClick={openTaskDetails}>Zu Bilder</a>
+                <a href={navigationHash({ page: "people" })} onClick={openTaskDetails}>Bilder öffnen</a>
               </div>
             </section>
           )}
@@ -1146,6 +1146,8 @@ const TaskRow: React.FC<{
   onOpenDetails,
 }) => {
   const duration = formatFriendlyDuration(history ? task.elapsedSeconds : task.etaSeconds);
+  const pause = !history && ["queued", "waiting_for_source", "running"].includes(task.controlState) ? onPause : undefined;
+  const cancel = !history && task.controlState !== "cancelling" ? onCancel : undefined;
   return (
     <article className={`activity-task activity-task--${task.tone}`}>
       <div className="activity-task__topline">
@@ -1217,7 +1219,7 @@ const TaskRow: React.FC<{
         {!history && (task.controlState === "paused" || task.controlState === "waiting_for_source") && onResume && (
           <button
             type="button"
-            className="activity-task__action"
+            className="activity-task__action activity-task__action--resume"
             disabled={busy}
             onClick={onResume}
             aria-label={`${task.title} ${task.controlState === "waiting_for_source" ? "jetzt erneut versuchen" : "fortsetzen"}`}
@@ -1225,28 +1227,30 @@ const TaskRow: React.FC<{
             {task.controlState === "waiting_for_source" ? "Jetzt erneut versuchen" : "Fortsetzen"}
           </button>
         )}
-        {!history && ["queued", "waiting_for_source", "running"].includes(task.controlState) && onPause && (
-          <button
-            type="button"
-            className="activity-task__action"
-            disabled={busy}
-            onClick={onPause}
-            aria-label={`${task.title} pausieren`}
-          >
-            Pausieren
-          </button>
-        )}
-        {!history && task.controlState !== "cancelling" && onCancel && (
-          <button
-            type="button"
-            className="activity-task__action activity-task__action--stop"
-            disabled={busy}
-            onClick={onCancel}
-            aria-label={`${task.title} abbrechen`}
-          >
-            Abbrechen
-          </button>
-        )}
+        {(pause || cancel) && <div className="activity-task__controls">
+          {pause && (
+            <button
+              type="button"
+              className="activity-task__action"
+              disabled={busy}
+              onClick={pause}
+              aria-label={`${task.title} pausieren`}
+            >
+              Pausieren
+            </button>
+          )}
+          {cancel && (
+            <button
+              type="button"
+              className="activity-task__action activity-task__action--stop"
+              disabled={busy}
+              onClick={cancel}
+              aria-label={`${task.title} abbrechen`}
+            >
+              Abbrechen
+            </button>
+          )}
+        </div>}
         {history && onDelete && (
           <button
             type="button"

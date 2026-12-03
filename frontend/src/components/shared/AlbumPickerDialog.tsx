@@ -68,7 +68,7 @@ export default function AlbumPickerDialog({
   const [pending, setPending] = useState(false);
   const [saveError, setSaveError] = useState("");
   const request = useRef(false);
-  const destination = existingAlbumPicker ? choice ?? (albums.length ? albums[0].id : "") : "";
+  const destination = existingAlbumPicker ? choice ?? (!loading && !error && !albums.length ? "" : undefined) : "";
   const creating = destination === "";
   const validDestination = creating ? Boolean(name.trim()) : albums.some((album) => album.id === destination);
   const canSave = !pending && validDestination && (!photos || count !== 0);
@@ -82,7 +82,7 @@ export default function AlbumPickerDialog({
     setPending(true);
     setSaveError("");
     try {
-      const album = photos && !creating
+      const album = photos && destination
         ? await addPhotoAlbumImages(destination, photos)
         : await createPhotoAlbum(name.trim(), photos, journey);
       onSaved?.(album);
@@ -95,7 +95,7 @@ export default function AlbumPickerDialog({
     }
   };
 
-  return <AlbumDialog title={title} onClose={onClose} pending={pending} focusClose={existingAlbumPicker}>
+  return <AlbumDialog title={title} onClose={onClose} pending={pending} focusClose={false}>
     <form className="photo-album-form" onSubmit={(event) => void save(event)}>
       {photos && <p>{count == null ? "Fotos aus der aktuellen Auswahl" : photoCountLabel(count)}</p>}
       {selection && selection.image_ids === undefined && <p>
@@ -105,7 +105,9 @@ export default function AlbumPickerDialog({
       {existingAlbumPicker && error && <p role="alert">{error} <button type="button" onClick={reload}>Erneut versuchen</button></p>}
       {existingAlbumPicker && <label>
         <span id="photo-album-destination">Zielalbum</span>
-        <select aria-labelledby="photo-album-destination" disabled={pending} value={destination} onChange={(event) => setChoice(event.target.value)}>
+        <select aria-labelledby="photo-album-destination" data-initial-focus disabled={pending}
+          value={destination ?? "choose"} onChange={(event) => setChoice(event.target.value)}>
+          <option value="choose" disabled>Album auswählen</option>
           <option value="">Neues Album</option>
           {albums.map((album) => <option key={album.id} value={album.id}>{album.name}</option>)}
         </select>

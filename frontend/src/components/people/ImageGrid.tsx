@@ -48,7 +48,7 @@ interface ImageGridProps {
   onImageGeometryNeeded: (image: FaceImage) => void;
   onImageDeleted: (imageId: number) => void;
   onManualFaceSaved: (detail: FaceImage, faceId: number) => void;
-  photoSelection?: { ids: ReadonlySet<number>; onToggle: (id: number) => void };
+  photoSelection?: { ids: ReadonlySet<number>; onToggle: (id: number, extend: boolean) => void };
 }
 
 const BREAKPOINT_COLUMNS: Record<ImageGridSize, Record<string, number>> = {
@@ -109,7 +109,7 @@ const ImageCard = React.memo(function ImageCard({
   onNavigateToCluster: NavigateToFaceGroup;
   onImageGeometryNeeded: (image: FaceImage) => void;
   onOpen: (imageId: number) => void;
-  onTogglePhoto?: (imageId: number) => void;
+  onTogglePhoto?: (imageId: number, extend: boolean) => void;
   selected: boolean;
   copyImagePath: (event: React.MouseEvent<HTMLButtonElement>, image: FaceImage) => Promise<void>;
   revealImage: (event: React.MouseEvent<HTMLButtonElement>, image: FaceImage) => Promise<void>;
@@ -191,11 +191,19 @@ const ImageCard = React.memo(function ImageCard({
         aria-label={onTogglePhoto ? `${img.filename || "Bild"} auswählen` : `${img.filename || "Bild"} in Galerie öffnen`}
         aria-pressed={onTogglePhoto ? selected : undefined}
         disabled={interactionsDisabled}
-        onClick={() => onTogglePhoto ? onTogglePhoto(img.id) : onOpen(img.id)}
+        onClick={(event) => onTogglePhoto ? onTogglePhoto(img.id, event.shiftKey) : onOpen(img.id)}
       >{onTogglePhoto && <span className="image-gallery-card__selection" aria-hidden="true">
-        {selected ? "✓" : "+"}
+        {selected && "✓"}
       </span>}</button>
-      {preview === "error" && !onTogglePhoto && (
+      {onTogglePhoto && <button
+        type="button"
+        className="image-gallery-card__preview"
+        aria-label={`${img.filename || "Bild"} in Galerie öffnen`}
+        title="In Galerie öffnen"
+        disabled={interactionsDisabled}
+        onClick={() => onOpen(img.id)}
+      />}
+      {preview === "error" && (
         <button
           type="button"
           className="secondary-button image-gallery-card__retry"
@@ -545,10 +553,20 @@ const ImageGrid: React.FC<ImageGridProps> = ({
 
   return (
     <>
-      <div ref={gridRef} aria-busy={isUpdating || isLoadingMore}
+      <div ref={gridRef} className="image-grid-viewport" aria-busy={isUpdating || isLoadingMore}
         onFocusCapture={(event) => {
           const photo = (event.target as HTMLElement).closest<HTMLElement>("[data-image-id]");
-          if (photo) setFocusedPhotoId(Number(photo.dataset.imageId));
+          if (!photo) return;
+          setFocusedPhotoId(Number(photo.dataset.imageId));
+          if (!photoSelection || !(event.target instanceof HTMLElement) || !event.target.matches(":focus-visible")) return;
+          const viewport = event.currentTarget.closest<HTMLElement>(".page-content");
+          const toolbar = viewport?.querySelector<HTMLElement>(".photo-selection-toolbar");
+          if (!viewport || !toolbar || getComputedStyle(toolbar).position !== "sticky") return;
+          const panelTop = viewport.getBoundingClientRect().top;
+          const toolbarBounds = toolbar.getBoundingClientRect();
+          if (toolbarBounds.top <= panelTop + 1 && event.target.getBoundingClientRect().top < toolbarBounds.bottom) {
+            event.target.scrollIntoView({ block: "nearest" });
+          }
         }}
         onBlurCapture={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) setFocusedPhotoId(null);

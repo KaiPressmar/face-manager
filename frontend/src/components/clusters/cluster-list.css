@@ -7,7 +7,7 @@
 
 .cluster-list-row__portrait {
   display: block;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--surface-2);
   object-fit: cover;
 }
@@ -18,7 +18,7 @@
   overflow-wrap: anywhere;
 }
 
-.cluster-nav-shell :is(.cluster-person-browser__person, .cluster-person-browser__cluster-card) {
+.cluster-nav-shell :is(.cluster-person-browser__person, .cluster-person-browser__cluster-card, .neon-card, .cluster-nav-overview__item) {
   min-height: 48px;
   width: 100%;
   padding: 7px 10px;
@@ -32,18 +32,18 @@
   cursor: pointer;
 }
 
-.cluster-nav-shell :is(.cluster-person-browser__person, .cluster-person-browser__cluster-card):hover {
+.cluster-nav-shell :is(.cluster-person-browser__person, .cluster-person-browser__cluster-card, .neon-card, .cluster-nav-overview__item):hover {
   background: var(--theme-group);
   transform: none;
 }
 
-.cluster-nav-shell :is(.cluster-person-browser__person--active, .cluster-person-browser__cluster-card[aria-pressed="true"]) {
+.cluster-nav-shell :is(.cluster-person-browser__person--active, .cluster-person-browser__cluster-card[aria-pressed="true"], .neon-card[aria-current], .cluster-nav-overview__item[aria-pressed="true"]) {
   background: var(--theme-selected);
   color: var(--theme-selected-text);
   box-shadow: inset 3px 0 var(--theme-action);
 }
 
-.cluster-nav-shell :is(.cluster-person-browser__person, .cluster-person-browser__cluster-card):focus-visible {
+.cluster-nav-shell :is(.cluster-person-browser__person, .cluster-person-browser__cluster-card, .neon-card, .cluster-nav-overview__item):focus-visible {
   outline: 2px solid var(--theme-focus);
   outline-offset: -2px;
 }
@@ -61,4 +61,43 @@
   border-inline-start: 1px solid var(--theme-border);
   border-left-color: var(--theme-border);
 }
-.cluster-nav-shell .cluster-person-tree__list { gap: 4px; }
+.cluster-nav-shell .cluster-person-tree__list { gap: 0; }
+.cluster-nav-shell .cluster-person-tree__item + .cluster-person-tree__item,
+.cluster-nav-shell .cluster-nav-section__body--scroll .neon-card + .neon-card {
+  border-block-start: 1px solid var(--theme-border);
+}
+
+.cluster-nav-shell .cluster-nav-overview__item span { font-size: var(--font-control); }
+.cluster-nav-shell .cluster-nav-overview__item strong {
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--theme-group);
+  color: var(--theme-text);
+  font-size: var(--font-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.cluster-nav-shell :is(.cluster-person-browser__summary, .cluster-nav-detail-title) {
+  display: grid;
+  justify-content: start;
+  gap: 4px;
+}
+
+.cluster-nav-shell :is(.cluster-person-browser__summary, .cluster-nav-detail-title) strong {
+  font-size: var(--font-control);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.cluster-nav-shell .cluster-nav-detail-title__meta {
+  justify-content: start;
+  gap: var(--toolbar-gap, 8px);
+}
+
+.cluster-nav-shell .cluster-nav-detail-title__meta span {
+  padding: 0;
+  background: transparent;
+  color: var(--theme-text-secondary);
+  font-size: var(--font-meta);
+  font-weight: 400;
+}

@@ -442,7 +442,7 @@ const ReviewInbox: React.FC<Props> = ({
   const rootRef = useRef<HTMLDivElement>(null);
   const queueRef = useRef<HTMLDivElement>(null);
   const batchRef = useRef<HTMLElement>(null);
-  const returnToBatchOpener = useRef<number | null>(null);
+  const returnToBatchOpener = useRef<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const openerRef = useRef<{ button: HTMLButtonElement; next: HTMLButtonElement | undefined; scrollTop: number } | null>(null);
   const wasOpen = useRef(false);
@@ -476,15 +476,15 @@ const ReviewInbox: React.FC<Props> = ({
   }, [openProposal, current, detailSnapshot]);
 
   useLayoutEffect(() => {
-    if (batchPersonId !== null) batchRef.current?.focus();
+    if (batch) batchRef.current?.focus();
     else if (returnToBatchOpener.current !== null) {
       const opener = queueRef.current?.querySelector<HTMLButtonElement>(
-        `button[data-batch-person="${returnToBatchOpener.current}"]`,
+        `button[data-batch-opener="${returnToBatchOpener.current}"]:not(:disabled)`,
       );
       (opener ?? headingRef.current)?.focus();
       returnToBatchOpener.current = null;
     }
-  }, [batchPersonId]);
+  }, [batch, batchPersonId]);
 
   useLayoutEffect(() => {
     const opening = Boolean(openProposal);
@@ -603,7 +603,7 @@ const ReviewInbox: React.FC<Props> = ({
     onNavigateProposal({ kind: proposal.kind, clusterId: proposal.item.cluster_id });
   };
   const toggleBatch = (kind: ReviewProposal["kind"], personId: number | null = null) => {
-    if (batch === kind) returnToBatchOpener.current = batchPersonId;
+    if (batch === kind) returnToBatchOpener.current = batchPersonId === null ? kind : `person-${batchPersonId}`;
     setMarks(new Set());
     setBatchExclusions({});
     setBatch(batch === kind ? null : kind);
@@ -716,7 +716,7 @@ const ReviewInbox: React.FC<Props> = ({
         {!proposals.length && !loading && !error && (
           <section className="review-inbox-empty">
             <h2 ref={headingRef} tabIndex={-1}>Keine Vorschläge offen</h2>
-            <button className="secondary-button" onClick={onOpenNewFaces} type="button">Ohne Namen öffnen</button>
+            <button className="primary-button" onClick={onOpenNewFaces} type="button">Ohne Namen öffnen</button>
           </section>
         )}
         {batch && (
@@ -734,7 +734,7 @@ const ReviewInbox: React.FC<Props> = ({
                 disabled={blocked || (batch === "person" && personSuggestionsBlocked) || readyBatchKeys.every((key) => marks.has(key))}
                 aria-describedby={personSuggestionsBlocked && batch === "person" ? batchReasonId : undefined}
                 onClick={() => setMarks(new Set(readyBatchKeys))}>Geladene Empfehlungen markieren</button>}
-              <button type="button" disabled={blocked || chosenCount === 0 || !!batchBlockReason}
+              <button className="primary-button" type="button" disabled={blocked || chosenCount === 0 || !!batchBlockReason}
                 aria-describedby={batchBlockReason ? batchReasonId : undefined} onClick={() => {
                 const result = batch === "person" ? onAcceptSelectedPeople(chosenPeople) : onAcceptReview(chosenArchive);
                 void result.then((accepted) => {
@@ -757,7 +757,8 @@ const ReviewInbox: React.FC<Props> = ({
             <header className="review-queue__heading">
               <h2 ref={headingRef} tabIndex={-1}>Personenvorschläge</h2>
               {!batch && shownPeople.some((item) => batchEligible({ kind: "person", item })) && (
-                <button type="button" className="secondary-button" disabled={blocked} onClick={() => toggleBatch("person")}>
+                <button type="button" className="secondary-button" disabled={blocked} data-batch-opener="person"
+                  onClick={() => toggleBatch("person")}>
                   Mehrere auswählen
                 </button>
               )}
@@ -773,7 +774,7 @@ const ReviewInbox: React.FC<Props> = ({
                       <div><h3>{name}</h3><span>{total} Vorschläge</span></div>
                       {!batch && items.some((item) => batchEligible({ kind: "person", item })) && (
                         <button type="button" className="secondary-button" disabled={blocked}
-                          data-batch-person={personId}
+                          data-batch-opener={`person-${personId}`}
                           aria-label={`Vorschläge für ${name} auswählen`} onClick={() => toggleBatch("person", personId)}>
                           Vorschläge auswählen
                         </button>
@@ -801,7 +802,8 @@ const ReviewInbox: React.FC<Props> = ({
             <header className="review-queue__heading">
               <h2 ref={shownPeople.length ? undefined : headingRef} tabIndex={-1}>Vorschläge zum Aussortieren</h2>
               {!batch && shownArchive.some((item) => batchEligible({ kind: "archive", item })) && (
-                <button type="button" className="secondary-button" disabled={blocked} onClick={() => toggleBatch("archive")}>
+                <button type="button" className="secondary-button" disabled={blocked} data-batch-opener="archive"
+                  onClick={() => toggleBatch("archive")}>
                   Mehrere Ablagevorschläge auswählen
                 </button>
               )}

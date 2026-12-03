@@ -279,20 +279,22 @@ export default function PersonDirectory({
   };
 
   return (
-    <section className="person-directory" ref={root}>
+    <section className={profileOpen ? "person-directory" : "person-directory person-directory--overview"} ref={root}>
       {!profileOpen ? (
         <>
           <header className="person-directory__heading">
             <h1 ref={heading} tabIndex={-1}>Personen</h1>
-            {review}
           </header>
-          <div className="person-directory__search" role="search" aria-label="Personenverzeichnis">
-            <label htmlFor={searchId}>Person suchen</label>
-            <div>
-              <input id={searchId} ref={searchField} type="search" value={search}
-                onChange={(event) => setSearch(event.target.value)} />
-              {search && <button type="button" className="secondary-button" onClick={clearSearch}>Suche leeren</button>}
+          <div className="person-directory__toolbar">
+            <div className="person-directory__search" role="search" aria-label="Personenverzeichnis">
+              <label htmlFor={searchId}>Person suchen</label>
+              <div>
+                <input id={searchId} ref={searchField} type="search" value={search}
+                  onChange={(event) => setSearch(event.target.value)} />
+                {search && <button type="button" className="secondary-button" onClick={clearSearch}>Suche leeren</button>}
+              </div>
             </div>
+            {review}
           </div>
           <div aria-busy={people.loading || query !== search.trim()}>
             {people.page?.items.length ? (
