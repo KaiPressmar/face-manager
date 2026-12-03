@@ -1,0 +1,36 @@
+name: Verify public print and model providers
+on:
+  push:
+    branches:
+      - chore/check-photobook-providers
+permissions:
+  contents: read
+jobs:
+  provider-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch and inspect copyright-attributed EOxCloudless sample
+        id: satellite
+        continue-on-error: true
+        run: |
+          mkdir -p provider-proof
+          curl --fail --silent --show-error --location --max-time 30 --max-filesize 2097152 \
+            'https://tiles.maps.eox.at/wms?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&SRS=EPSG%3A4326&LAYERS=s2cloudless&BBOX=16.3%2C48.17%2C16.387890625%2C48.257890625&WIDTH=1024&HEIGHT=1024&FORMAT=image%2Fjpeg&STYLES=' \
+            --output provider-proof/vienna-eoxcloudless.jpg
+          file provider-proof/vienna-eoxcloudless.jpg | tee provider-proof/metadata.txt
+          grep -Eq 'JPEG.*1024x1024' provider-proof/metadata.txt
+      - name: Verify the anonymous SigLIP download and checksum
+        continue-on-error: true
+        run: |
+          model='https://media.githubusercontent.com/media/KaiPressmar/face-manager/feature/session-followups/model-assets/siglip2-base-224-block-int8-124a5ea25819.zip'
+          curl --fail --silent --show-error --location --max-time 160 --max-filesize 377366538 "$model" --output /tmp/face-manager-model.zip
+          test "$(wc -c </tmp/face-manager-model.zip)" = 377366538
+          printf '%s  %s\n' '124a5ea25819f276ac9cd1cfe43a82a73e5c14f7f171b5841378a8e2014e320d' '/tmp/face-manager-model.zip' | sha256sum --check
+      - name: Retain the verified satellite sample
+        if: steps.satellite.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: vienna-eoxcloudless-proof
+          path: provider-proof/
+          retention-days: 7
