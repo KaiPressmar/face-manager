@@ -124,6 +124,81 @@ class VisualSearchTest(unittest.TestCase):
         self.assertEqual(restarted.clear_index()["indexed"], 0)
         self.assertFalse((self.data_root / "visual-search.sqlite").exists())
 
+    def test_scan_repairs_invalid_vector_length_and_values_without_reencoding_good_rows(self):
+        first, _ = self.photo("length", (255, 0, 0))
+        second, _ = self.photo("values", (0, 255, 0))
+        good, _ = self.photo("good", (0, 0, 255))
+        encoder = ColourEncoder()
+        encoder.encode = Mock(wraps=encoder.encode)
+        service = self.service(lambda: encoder, vector_dimensions=1280)
+        service.set_enabled(True)
+        self.wait(service, lambda status: status["state"] == "ready" and status["indexed"] == 3)
+        service.stop()
+        encoder.encode.reset_mock()
+        with closing(sqlite3.connect(service._index_path)) as conn, conn:
+            good_vector = conn.execute("SELECT vector FROM photo_vector WHERE image_id = ?", (good,)).fetchone()[0]
+            conn.execute("UPDATE photo_vector SET vector = ? WHERE image_id = ?", (b"xx", first))
+            conn.execute("UPDATE photo_vector SET vector = ? WHERE image_id = ?", (np.zeros(1280, dtype="<f2").tobytes(), second))
+        with self.assertRaises(VisualSearchError):
+            service.similar(second)
+        self.wait(service, lambda status: status["state"] == "ready" and status["indexed"] == 3)
+        self.assertEqual(encoder.encode.call_count, 2)
+        with closing(sqlite3.connect(service._index_path)) as conn:
+            self.assertEqual(conn.execute("SELECT vector FROM photo_vector WHERE image_id = ?", (good,)).fetchone()[0], good_vector)
+
+    def test_corrupt_derived_database_is_quarantined_and_rebuilt_only_when_enabled(self):
+        photo, _ = self.photo("registered", (255, 0, 0))
+        service = self.service(vector_dimensions=1280)
+        self.data_root.mkdir()
+        invalid = b"not a SQLite database" * 50
+        service._index_path.write_bytes(invalid)
+        unrelated = self.data_root / "other.sqlite"
+        unrelated.write_bytes(invalid)
+        service.wake()
+        self.assertEqual(service._index_path.read_bytes(), invalid)
+        service.set_enabled(True)
+        self.wait(service, lambda status: status["state"] == "ready" and status["indexed"] == 1)
+        backup, = self.data_root.glob("visual-search-damaged-*/visual-search.sqlite")
+        self.assertEqual(backup.read_bytes(), invalid)
+        self.assertEqual(unrelated.read_bytes(), invalid)
+        self.assertEqual(service.similar(photo)["items"], [])
+        self.assertFalse(service.status()["paused"])
+
+    def test_corrupt_derived_database_does_not_resume_a_paused_index(self):
+        self.photo("registered", (255, 0, 0))
+        service = self.service(vector_dimensions=1280)
+        service.set_enabled(True)
+        self.wait(service, lambda status: status["indexed"] == 1)
+        service.set_paused(True)
+        service.stop()
+        service._index_path.write_bytes(b"not a SQLite database" * 50)
+        restarted = self.service(vector_dimensions=1280)
+        self.assertEqual(restarted.status()["state"], "paused")
+        self.assertEqual(restarted.status()["indexed"], 0)
+        self.assertFalse(restarted._index_path.exists())
+
+    def test_returned_scope_retries_only_the_given_photo_and_preserves_good_vectors(self):
+        recovered, path = self.photo("returning", (255, 0, 0))
+        unrelated, other = self.photo("still_missing", (0, 255, 0))
+        good, _ = self.photo("registered", (0, 0, 255))
+        original = path.read_bytes()
+        path.unlink()
+        observer = Mock()
+        service = self.service(on_unavailable=observer, vector_dimensions=1280)
+        other.unlink()
+        service.set_enabled(True)
+        self.wait(service, lambda status: status["state"] == "partial" and status["indexed"] == 1)
+        self.assertIn(str(path), {call.args[0] for call in observer.call_args_list})
+        with closing(sqlite3.connect(service._index_path)) as conn:
+            old_vector = conn.execute("SELECT vector FROM photo_vector WHERE image_id = ?", (good,)).fetchone()[0]
+            unrelated_retry = conn.execute("SELECT retry_after FROM photo_vector WHERE image_id = ?", (unrelated,)).fetchone()[0]
+        path.write_bytes(original)
+        service.retry_unavailable(self.generation, [recovered, good])
+        self.wait(service, lambda status: status["state"] == "partial" and status["indexed"] == 2)
+        with closing(sqlite3.connect(service._index_path)) as conn:
+            self.assertEqual(conn.execute("SELECT vector FROM photo_vector WHERE image_id = ?", (good,)).fetchone()[0], old_vector)
+            self.assertEqual(conn.execute("SELECT retry_after FROM photo_vector WHERE image_id = ?", (unrelated,)).fetchone()[0], unrelated_retry)
+
     def test_scoped_ranking_preserves_ties_and_excludes_the_source(self):
         source, _ = self.photo("source", (255, 0, 0))
         first, _ = self.photo("first", (240, 0, 0))

@@ -8,6 +8,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+from PIL import Image
+
 from backend.services import preview_cache_budget as budget
 
 
@@ -60,6 +62,10 @@ class PreviewCacheBudgetTest(unittest.TestCase):
             now = time.time()
             old = now - budget.MAX_PREVIEW_AGE_SECONDS - 50
             path = write_preview(root, "images/0000/2-" + "a" * 20 + ".jpg", 2, old)
+            with Image.new("RGB", (4, 4), "red") as preview:
+                preview.save(path)
+            os.utime(path, (old, old))
+            size = path.stat().st_size
             discovered = budget._managed_previews
 
             def enumerate_and_touch(cache_root):
@@ -67,7 +73,7 @@ class PreviewCacheBudgetTest(unittest.TestCase):
                 self.assertTrue(budget.preview_exists(path))
 
             with patch.object(budget, "_managed_previews", side_effect=enumerate_and_touch):
-                self.assertEqual(budget.prune_preview_cache(root, max_bytes=0, now=now), (0, 2))
+                self.assertEqual(budget.prune_preview_cache(root, max_bytes=0, now=now), (0, size))
             self.assertGreater(path.stat().st_mtime, old)
             self.assertTrue(path.exists())
 
@@ -94,7 +100,38 @@ class PreviewCacheBudgetTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "thumbnails"
             path = write_preview(root, "faces/0000/1.jpg", 10, time.time())
-            self.assertEqual(budget.read_preview_bytes(path, 4), b"xxxx")
+            with Image.new("RGB", (4, 4), "red") as preview:
+                preview.save(path)
+            original = path.read_bytes()
+            self.assertEqual(budget.read_preview_bytes(path, 2048), original)
+            with self.assertRaisesRegex(OSError, "read limit"):
+                budget.read_preview_bytes(path, 4)
+            self.assertTrue(path.is_file())
+
+    def test_bad_cache_bytes_are_removed_but_unowned_files_are_untouched(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "thumbnails"
+            invalid = write_preview(root, "faces/0000/1.jpg", 10, time.time())
+            unowned = write_preview(root, "faces/0000/original.jpg", 10, time.time())
+            self.assertFalse(budget.preview_exists(invalid))
+            self.assertFalse(invalid.exists())
+            self.assertFalse(budget.preview_exists(unowned))
+            self.assertEqual(unowned.read_bytes(), b"x" * 10)
+
+    def test_cached_validation_is_repeated_when_preview_bytes_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = write_preview(Path(directory) / "thumbnails", "faces/0000/1.jpg", 10, time.time())
+            with Image.new("RGB", (4, 4), "red") as preview:
+                preview.save(path)
+            with patch.object(budget, "_valid_jpeg", wraps=budget._valid_jpeg) as validate:
+                self.assertTrue(budget.preview_exists(path, touch=False))
+                self.assertTrue(budget.preview_exists(path, touch=False))
+                self.assertEqual(validate.call_count, 1)
+                path.write_bytes(path.read_bytes()[:-2])
+                with self.assertRaisesRegex(OSError, "valid managed JPEG"):
+                    budget.read_preview_bytes(path, 2048)
+                self.assertFalse(path.exists())
+                self.assertEqual(validate.call_count, 2)
 
     def test_cache_hit_and_write_directory_reject_a_redirected_shard(self):
         with tempfile.TemporaryDirectory() as directory:

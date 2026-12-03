@@ -2,6 +2,7 @@
 /* Run through scripts/check-ui.sh so the API and Vite use an isolated fixture. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const albumLibraryFlow = require('./album-library-flow.cjs');
 const archiveAssignmentFlow = require('./archive-assignment-flow.cjs');
@@ -178,6 +179,61 @@ async function firstAssignmentFlow(browser, errors) {
     console.log('PASS first assignment: local route, refresh, back and already-mounted review page');
   } finally {
     await page.close();
+  }
+}
+
+async function returningPhotoSourceFlow(browser, errors) {
+  const page = await newPage(browser, 1040, 770, errors, { colorScheme: 'dark' });
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'face-manager-photo-source-'));
+  const root = path.join(temporary, 'Reisefotos');
+  const detached = path.join(temporary, 'detached');
+  fs.mkdirSync(root);
+  let source;
+  let libraryId;
+  let job;
+  const post = (url, body) => page.request.post(`${apiBase}${url}`, { data: body });
+
+  try {
+    libraryId = (await (await page.request.get(`${apiBase}/library-identity`)).json()).library_id;
+    const registered = await post('/import-sources', { folder_path: root, library_id: libraryId });
+    assert.equal(registered.status(), 201);
+    source = await registered.json();
+    fs.renameSync(root, detached);
+    const queued = await post('/imports', { folder_path: root });
+    assert.equal(queued.status(), 202);
+    job = await queued.json();
+    assert.equal((await post('/photo-sources/recheck')).status(), 202);
+    await page.goto(`${webBase}/#/bilder`);
+    await page.getByRole('button', { name: /Aktivitäten \(Speicher nicht erreichbar\)/ }).click();
+    const warning = page.getByRole('region', { name: 'Foto-Speicherorte nicht erreichbar' });
+    await warning.getByText(root, { exact: true }).waitFor();
+    await page.getByText('Der Import wird fortgesetzt, sobald der Ordner wieder erreichbar ist.', { exact: true }).waitFor();
+    if (screenshotDir) {
+      await page.getByRole('region', { name: 'Aktivitäten', exact: true })
+        .screenshot({ path: path.join(screenshotDir, 'photo-source-unavailable.png') });
+    }
+
+    await page.setViewportSize({ width: 390, height: 730 });
+    await warning.getByRole('button', { name: 'Jetzt erneut prüfen' }).waitFor();
+    assert.ok(await warning.evaluate((element) => element.getBoundingClientRect().right <= innerWidth));
+    if (screenshotDir) {
+      await page.getByRole('region', { name: 'Aktivitäten', exact: true })
+        .screenshot({ path: path.join(screenshotDir, 'photo-source-unavailable-compact.png') });
+    }
+
+    fs.renameSync(detached, root);
+    await warning.getByRole('button', { name: 'Jetzt erneut prüfen' }).click();
+    await warning.waitFor({ state: 'hidden' });
+    await page.waitForFunction(async (id) => {
+      const imports = await (await fetch('/api/imports')).json();
+      return imports.jobs.some((entry) => entry.id === id && entry.status === 'completed');
+    }, job.id);
+    console.log('PASS photo source recovery: offline notice, compact recheck, and same import resumes');
+  } finally {
+    if (job?.id) await page.request.delete(`${apiBase}/imports/${job.id}`).catch(() => {});
+    if (source?.id) await page.request.delete(`${apiBase}/import-sources/${source.id}?library_id=${libraryId}`).catch(() => {});
+    await page.close();
+    fs.rmSync(temporary, { recursive: true, force: true });
   }
 }
 
@@ -2092,6 +2148,7 @@ async function suggestionRefreshFlow(browser, errors) {
       semanticSearch: (browser, errors) => semanticSearchFlow(browser, errors, newPage, webBase),
       firstAssignmentFlow,
       collectSourcesFlow,
+      returningPhotoSourceFlow,
       localRecoveryFlow,
       mapFlow,
       mapSelectionAndJourneyFlow,

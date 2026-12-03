@@ -2296,6 +2296,7 @@ def open_available_image_file(
     preferred_path=None,
     *,
     require_preferred: bool = False,
+    on_unavailable=None,
 ):
     """Open a verified source, preserving a selected location when required.
 
@@ -2328,7 +2329,9 @@ def open_available_image_file(
             source, info = open_registered_photo(path, content_hash, tuple(identity))
         except RegisteredPhotoChanged as error:
             changed = error
-        except OSError:
+        except OSError as error:
+            if on_unavailable is not None:
+                on_unavailable(path, error)
             continue
         else:
             return path, source, info

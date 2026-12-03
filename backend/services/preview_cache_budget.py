@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from contextlib import ExitStack, contextmanager
+from io import BytesIO
 from pathlib import Path
 import errno
 import json
@@ -14,6 +16,8 @@ import tempfile
 from threading import Lock, Timer
 import time
 from uuid import uuid4
+
+from PIL import Image
 
 from ..config import get_data_root
 from .filesystem_paths import filesystem_path
@@ -27,6 +31,11 @@ MAX_PREVIEW_BYTES = DEFAULT_PREVIEW_CACHE_LIMIT_MIB * _MIB
 MAX_PREVIEW_AGE_SECONDS = 90 * 24 * 60 * 60
 _TOUCH_INTERVAL_SECONDS = 15 * 60
 _SWEEP_INTERVAL_SECONDS = 60
+_MAX_JPEG_BYTES = 2 * _MIB
+_MAX_JPEG_SIDE = 1024
+_JPEG_VALIDATION_ENTRIES = 4096
+_valid_jpegs: OrderedDict[Path, tuple[int, ...]] = OrderedDict()
+_jpeg_lock = Lock()
 _MANAGED_FILENAMES = {
     "images": re.compile(r"([1-9][0-9]*)-[0-9a-f]{20}\.jpg"),
     "faces": re.compile(r"([1-9][0-9]*)(?:-[0-9a-f]{24})?\.jpg"),
@@ -211,7 +220,9 @@ def _preview_directories(path: Path) -> tuple[Path, Path, Path]:
     if len(path.parents) < 3:
         raise OSError("Invalid preview cache path")
     shard, kind, root = path.parents[:3]
-    if root.name != "thumbnails" or kind.name not in _MANAGED_FILENAMES or not _SHARD.fullmatch(shard.name):
+    pattern = _MANAGED_FILENAMES.get(kind.name)
+    match = pattern.fullmatch(path.name) if pattern is not None else None
+    if root.name != "thumbnails" or not match or shard.name != f"{int(match[1]) // 1000:04d}":
         raise OSError("Invalid preview cache path")
     return root, kind, shard
 
@@ -248,14 +259,73 @@ def preview_directory(path: Path, *, create: bool = False):
         yield fd
 
 
+def _preview_file(path: Path, directory_fd: int | None):
+    name = path if directory_fd is None else path.name
+    observed = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+    if not _is_preview_file(observed):
+        raise OSError("Preview file is unavailable or redirected")
+    return name, observed
+
+
+def _preview_stamp(info: os.stat_result) -> tuple[int, ...]:
+    return (*_identity(info), info.st_ctime_ns)
+
+
+def _cached_jpeg(path: Path, observed: os.stat_result) -> bool:
+    with _jpeg_lock:
+        if _valid_jpegs.get(path) != _preview_stamp(observed):
+            return False
+        _valid_jpegs.move_to_end(path)
+        return True
+
+
+def _valid_jpeg(body: bytes) -> bool:
+    if len(body) > _MAX_JPEG_BYTES or not body.startswith(b"\xff\xd8") or not body.endswith(b"\xff\xd9"):
+        return False
+    try:
+        with Image.open(BytesIO(body), formats=("JPEG",)) as image:
+            if max(image.size) > _MAX_JPEG_SIDE:
+                return False
+            image.load()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return False
+    return True
+
+
+def _read_checked_preview(path: Path, directory_fd: int | None, name: str | Path, observed: os.stat_result) -> bytes:
+    if observed.st_size > _MAX_JPEG_BYTES:
+        body = b""
+    else:
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(name, flags, dir_fd=directory_fd)
+        with os.fdopen(fd, "rb") as image:
+            opened = os.fstat(image.fileno())
+            if not _matches_observed(opened, observed):
+                raise OSError("Preview file changed while opening")
+            body = image.read(_MAX_JPEG_BYTES + 1)
+            if _preview_stamp(os.fstat(image.fileno())) != _preview_stamp(opened):
+                raise OSError("Preview file changed while reading")
+    if len(body) != observed.st_size or not (_cached_jpeg(path, observed) or _valid_jpeg(body)):
+        try:
+            _unlink_unchanged(path, observed)
+        except OSError:
+            pass
+        raise OSError("Preview is not a valid managed JPEG")
+    with _jpeg_lock:
+        _valid_jpegs[path] = _preview_stamp(observed)
+        _valid_jpegs.move_to_end(path)
+        if len(_valid_jpegs) > _JPEG_VALIDATION_ENTRIES:
+            _valid_jpegs.popitem(last=False)
+    return body
+
+
 def preview_exists(path: Path, *, touch: bool = True) -> bool:
-    """Check a local generated preview and refresh its recency at coarse intervals."""
+    """Check a local generated JPEG and refresh its recency at coarse intervals."""
     try:
         with preview_directory(path) as fd:
-            name = path if fd is None else path.name
-            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-            if not _is_preview_file(info):
-                return False
+            name, info = _preview_file(path, fd)
+            if not _cached_jpeg(path, info):
+                _read_checked_preview(path, fd, name, info)
             if touch and info.st_mtime < time.time() - _TOUCH_INTERVAL_SECONDS:
                 try:
                     _touch_unchanged(path, fd, info)
@@ -267,18 +337,12 @@ def preview_exists(path: Path, *, touch: bool = True) -> bool:
 
 
 def read_preview_bytes(path: Path, limit: int) -> bytes:
-    """Open a local JPEG without following redirected cache entries on POSIX."""
+    """Read verified bytes from a managed image without following redirected cache entries."""
     with preview_directory(path) as directory_fd:
-        name = path if directory_fd is None else path.name
-        observed = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
-        if not _is_preview_file(observed):
-            raise OSError("Preview file is unavailable or redirected")
-        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-        fd = os.open(name, flags, dir_fd=directory_fd)
-        with os.fdopen(fd, "rb") as image:
-            if not _matches_observed(os.fstat(image.fileno()), observed):
-                raise OSError("Preview file changed while opening")
-            return image.read(limit)
+        name, observed = _preview_file(path, directory_fd)
+        if observed.st_size > limit:
+            raise OSError("Preview exceeds read limit")
+        return _read_checked_preview(path, directory_fd, name, observed)
 
 
 def _managed_previews(root: Path):
@@ -320,7 +384,14 @@ def _identity(info: os.stat_result) -> tuple[int, int, int, int]:
 
 
 def _matches_observed(current: os.stat_result, observed: os.stat_result) -> bool:
-    return _is_preview_file(current) and _identity(current) == _identity(observed)
+    if not _is_preview_file(current):
+        return False
+    # Windows path and handle stat calls can report different creation and
+    # change timestamps for the same file. Compare change time only within
+    # a single kind of observation, as done during a preview read.
+    if os.name == "nt":
+        return _identity(current) == _identity(observed)
+    return _preview_stamp(current) == _preview_stamp(observed)
 
 
 @contextmanager

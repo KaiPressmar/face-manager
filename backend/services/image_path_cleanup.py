@@ -16,6 +16,7 @@ from ..db.schema import get_conn
 from .cache import app_cache
 from .face_thumbnails import delete_face_thumbnail
 from .filesystem_paths import filesystem_path, is_confirmed_missing
+from .source_availability import load_photo_source_expectation, probe_photo_source
 from .storage import invalidate_image_query_cache
 
 logger = logging.getLogger("face_manager.image_path_cleanup")
@@ -365,6 +366,7 @@ class ImagePathCleanup:
         conn: sqlite3.Connection, paths: list[str], stop_event: threading.Event | None,
     ) -> list[sqlite3.Row]:
         observed = []
+        folder_online: dict[str, bool] = {}
         for path in paths:
             if stop_event is not None and stop_event.is_set():
                 break
@@ -373,7 +375,13 @@ class ImagePathCleanup:
                     AND id NOT IN (SELECT location_id FROM image_rename_intent)""",
                 (path,),
             ).fetchone()
-            if row is not None and is_confirmed_missing(path, row["file_device"]):
+            if row is None or not is_confirmed_missing(path, row["file_device"]):
+                continue
+            folder = os.path.dirname(path) or "."
+            if folder not in folder_online:
+                expectation = load_photo_source_expectation(conn, folder)
+                folder_online[folder] = probe_photo_source(folder, expected=expectation, stop=stop_event).available
+            if folder_online[folder]:
                 observed.append(row)
         return observed
 

@@ -81,6 +81,8 @@ Mit **Fotos nach Inhalt suchen** findest du Fotos anhand von Begriffen. Wähle b
 
 Unter **Bilder → Ordner verwalten** findest du deine Bilderordner auch nach dem Löschen der Importhistorie. Mit **Jetzt prüfen** suchst du nach neuen Fotos und Unterordnern. Anschließend kannst du **Neue Fotos importieren** wählen oder den automatischen Import für diesen Ordner aktivieren. Für Ordner, die aus einer älteren Importhistorie übernommen wurden, kannst du **Automatisch prüfen** einschalten.
 
+Wenn eine zweite oder externe Festplatte beim Start fehlt, erscheint der Speicherort unter **Aktivitäten**. Binde den Datenträger über den Dateimanager wieder ein. Face Manager prüft die Verbindung automatisch, und mit **Jetzt erneut prüfen** kannst du die Prüfung sofort anstoßen. Falls du den Ordner verschoben hast, verwende **Speicherort ändern** unter **Bilder → Ordner verwalten**.
+
 Mit **Speicherort ändern** prüfst du einen verschobenen Ordner am neuen Pfad. Die Vorschau zeigt verifizierte, unklare und fehlende Fotos. Bestätige den passenden Ordner mit **Neuen Speicherort übernehmen**. Bei mehreren passenden Dateien hilft **Unklare Speicherorte prüfen**. Die gewöhnliche Ordnerprüfung ist wieder verfügbar, sobald du die Vorschau übernommen oder verworfen hast.
 
 ![Ordnerverwaltung mit einem gefundenen neuen Foto und den Aktionen zur Prüfung und zum Import](docs/screenshots/photo-sources.webp)
@@ -325,6 +327,10 @@ Unter **Aktivitäten → Hardware** siehst du, ob die Gesichtserkennung den Proz
 
 ![Aktivitäten mit dem Fortschritt beider Fotosuchen und laufender Beschleunigung](docs/screenshots/photo-index-activities.webp)
 
+![Aktivitäten mit Warnung zu einem getrennten Datenträger und einem wartenden Import](docs/screenshots/photo-source-unavailable.webp)
+
+![Dieselbe Speicherwarnung im kompakten Aktivitätenmenü mit der Schaltfläche für die erneute Prüfung](docs/screenshots/photo-source-unavailable-compact.webp)
+
 ![Hardwarestatus der Gesichtserkennung unter Aktivitäten](docs/screenshots/hardware.webp)
 
 </details>
@@ -358,7 +364,7 @@ Unter **Daten und Wartung → Sicherung** erstellst du eine Sicherung und siehst
 
 ## Daten und Datenschutz
 
-Die Fotoanalyse läuft auf deinem Gerät. Namen, Zuordnungen und Merkmale erkannter Gesichter speichert Face Manager in einer lokalen Bibliothek. Die Bibliothek verweist auf deine Fotoordner. Wenn du einen Ordner verschiebst, verbinde ihn über **Bilder → Ordner verwalten → Speicherort ändern** mit seinem neuen Pfad.
+Die Fotoanalyse läuft auf deinem Gerät. Namen, Zuordnungen und Merkmale erkannter Gesichter speichert Face Manager in einer lokalen Bibliothek. Die Bibliothek verweist auf deine Fotoordner. Face Manager ergänzt fehlende Fotodaten aus überprüfbaren Originalen und füllt aktivierte Fotosuchen und den Vorschau-Speicher im Hintergrund wieder auf. Wenn du einen Ordner verschiebst, verbinde ihn über **Bilder → Ordner verwalten → Speicherort ändern** mit seinem neuen Pfad.
 
 Unter **Einstellungen → Daten und Wartung** kannst du die Bibliothek sichern oder eine frühere Sicherung wiederherstellen. Die Vorschau zeigt, wie viele Fotos, Personen und Alben in der gewählten Datei stehen. Die Darstellung wird aus der Sicherung übernommen. Die Größe des Vorschau-Speichers bleibt eine Einstellung deines Geräts. Nach der Bestätigung kannst du den vorherigen Stand speichern. Offene Importe aus der Sicherung lassen sich unter **Aktivitäten** fortsetzen. Sichere deine Originalfotos separat.
 

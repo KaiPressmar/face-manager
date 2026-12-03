@@ -127,6 +127,19 @@ def decode_verified_preview(
         return image.convert("RGB"), get_image_geometry(image)
 
 
+def decode_verified_thumbnail(
+    path: str, content_hash: str, size: int,
+) -> tuple[Image.Image, tuple[int, int, int]]:
+    """Read small thumbnail pixels for low-priority warmup from exact source bytes."""
+    with _verified_preview_source(path, content_hash, maximum_bytes=FACE_PREVIEW_MAX_SOURCE_BYTES) as source:
+        with Image.open(source) as image:
+            geometry = get_image_geometry(image)
+            if image.width * image.height > _FACE_PREVIEW_MAX_DECODE_PIXELS:
+                raise OSError("Das Bild ist für die Vorschau im Hintergrund zu groß.")
+            image.thumbnail((size, size), Image.Resampling.LANCZOS)
+            return image.convert("RGB"), geometry
+
+
 def read_verified_preview_geometry(path: str, content_hash: str) -> tuple[int, int, int]:
     """Read geometry from the registered original without decoding pixels."""
     with _verified_preview_source(path, content_hash) as source, Image.open(source) as image:

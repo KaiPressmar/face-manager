@@ -324,6 +324,8 @@ class DatabaseRestoreTest(unittest.TestCase):
             self.assertFalse(app.has_pending_restore(current))
             self.assertEqual(marker_at(current), "new")
             self.assertEqual(marker_at(app._latest_restore_backup()), "old")
+            self.assertFalse(app.person_suggestion_worker.running)
+            self.assertFalse(app.assignment_review_worker.running)
 
     def test_active_path_check_prevents_replacing_database(self):
         with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:

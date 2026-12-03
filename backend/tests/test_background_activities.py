@@ -51,12 +51,12 @@ class PhotoMetadataActivityTest(unittest.TestCase):
         real_publish = self.hub.publish
         failed_once = False
 
-        def save(conn, image_id, metadata):
+        def save(conn, image_id, metadata, *, expected):
             nonlocal failed_once
             if image_id == 2 and not failed_once:
                 failed_once = True
                 raise sqlite3.OperationalError("database is locked")
-            return real_save(conn, image_id, metadata)
+            return real_save(conn, image_id, metadata, expected=expected)
 
         def observe(topic, payload):
             self.assertEqual(topic, "background-activities")

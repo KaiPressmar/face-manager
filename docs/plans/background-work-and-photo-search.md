@@ -44,6 +44,16 @@ Die Prüfung verwendete 2.400 öffentliche Beispielbilder, echte MobileNetV2- un
 
 Beide Indizes erfassten alle 2.400 Fotos in rund 228 Sekunden im Schnellmodus. Während des Indexaufbaus lieferte die Suche nach „Ein Zug“ Teilergebnisse bei 104 erfassten Fotos. Am Ende zeigten die ersten fünf Treffer Züge. Die Angaben stammen aus einem einzelnen Linux-Lauf. Die kombinierte p95-Spalte umfasst pro Arbeitsart beide Messreihen und eignet sich als Vergleichswert für weitere Messungen auf Windows und Ubuntu.
 
+## Datenträger und ältere Bibliotheken
+
+Ein registrierter Bilderordner wird auch dann geprüft, wenn seine automatische Ordnerinventur ausgeschaltet ist. Die Prüfung läuft außerhalb der HTTP-Anfragen und bündelt Warnungen in „Aktivitäten“ nach bekanntem Einhängepunkt. Der Dateimanager bindet Datenträger ein. Face Manager prüft die Erreichbarkeit mit begrenzten Wiederholungen und bietet „Jetzt erneut prüfen“ an. Ein dauerhaft verschobener Ordner lässt sich über „Speicherort ändern“ neu verknüpfen.
+
+Ein erreichbarer Pfad allein bestätigt keine Rückkehr. Bekannte Mountpunkte müssen eingehängt sein. Wenn sich die gespeicherte Ordneridentität verändert hat, verifiziert Face Manager registrierte Originalbytes, bevor er fortsetzt. Die Pfadprüfung bewertet einen nicht eingehängten Speicherort als vorübergehend nicht verfügbar. Zwischengespeicherte Vorschauen und erreichbare Zweitkopien lassen sich weiter nutzen. Ein Bibliothekswechsel verwirft veraltete Prüfergebnisse.
+
+Ein gedrosselter Hintergrundlauf ergänzt fehlende Dateimerkmale, Aufnahmezeiten, Bildgeometrie und Fingerabdrücke aus überprüfbaren Originalen. Bereits zugeordnete Gesichter, Albumzugehörigkeiten und vorhandene Werte bleiben erhalten. Bei einem alten Eintrag ohne Hash braucht die automatische Übernahme eine nachprüfbare gespeicherte Dateiidentität. Hashkonflikte mit anderen Foto-IDs bleiben zur Prüfung offen.
+
+Fehlende oder ungültige Einträge in aktivierten Fotosuchen werden erneut berechnet. Beschädigte Suchindexdateien werden separat archiviert und neu aufgebaut. Pausierte und deaktivierte Suchen behalten ihren Zustand. Fehlende oder beschädigte Galerievorschauen und Gesichtsausschnitte werden innerhalb des eingestellten Vorschau-Speicherlimits neu erstellt.
+
 ## Modellverteilung
 
 Die Inhaltssuche verwendet weiter das lokal bereitgestellte, geprüfte SigLIP‑2-INT8-ZIP. Eine allgemeine Verteilung braucht eine dauerhaft verfügbare, versionsgebundene Quelle für dieses Paket.
