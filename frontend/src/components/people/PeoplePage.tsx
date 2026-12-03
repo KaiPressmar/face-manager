@@ -19,6 +19,7 @@ import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { useUiPreferences } from "../../hooks/useUiPreferences";
 import "../visual-search/visual-search-entry.css";
 
+const SemanticSearchDialog = lazy(() => import("../visual-search/SemanticSearchDialog"));
 const VisualSearchDialog = lazy(() => import("../visual-search/VisualSearchDialog"));
 
 export type ImageGroupingMode = "date" | "folder";
@@ -168,6 +169,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const [selectedFolders, setSelectedFolders] = useState<string[]>([]);
   const [showAlbumLibrary, setShowAlbumLibrary] = useState(false);
   const [showVisualSearch, setShowVisualSearch] = useState(false);
+  const [showSemanticSearch, setShowSemanticSearch] = useState(false);
   const [albumPickerIds, setAlbumPickerIds] = useState<readonly number[] | null>(null);
   const [albumRemoval, setAlbumRemoval] = useState<{ albumId: string; name: string; ids: number[] } | null>(null);
   const albumLibraryButton = useRef<HTMLButtonElement>(null);
@@ -285,6 +287,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       setAlbumPickerIds(null);
       setShowAlbumLibrary(false);
       setShowVisualSearch(false);
+      setShowSemanticSearch(false);
       setShowFolderFilter(false);
       setShowImport(false);
       setShowImportSources(false);
@@ -947,6 +950,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       <div className="visual-search-entry-actions">
         {!libraryIsEmpty && <button type="button" className="secondary-button" data-help-anchor="visual-photo-search"
           onClick={() => setShowVisualSearch(true)}>Mit Bild suchen</button>}
+        {!libraryIsEmpty && <button type="button" className="secondary-button" aria-haspopup="dialog" onClick={() => setShowSemanticSearch(true)}>Fotos nach Inhalt suchen</button>}
         <button type="button" className="secondary-button" data-help-anchor="folders"
           onClick={() => setShowImportSources(true)}>Ordner verwalten</button>
       </div>
@@ -1015,9 +1019,10 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         {dateRange} <b aria-hidden="true">×</b>
       </button>}
       {geoSelection?.image_ids && <button type="button" data-remove-filter
-        aria-label={geoSelection.visual_search ? "Filter für ähnliche Fotos entfernen" : "Reisestopp entfernen"}
+        aria-label={geoSelection.visual_search === "semantic" ? "Treffer der Inhaltssuche entfernen"
+          : geoSelection.visual_search ? "Filter für ähnliche Fotos entfernen" : "Reisestopp entfernen"}
         onClick={() => onChangeGeoSelection({ ...geoSelection, image_ids: undefined, visual_search: undefined })}>
-        {geoSelection.visual_search ? "Ähnliche Fotos" : "Reisestopp"} <b aria-hidden="true">×</b>
+        {geoSelection.visual_search === "semantic" ? "Inhaltssuche" : geoSelection.visual_search ? "Ähnliche Fotos" : "Reisestopp"} <b aria-hidden="true">×</b>
       </button>}
     </> : undefined;
   const selectedCount = selectedAlbumImages?.size ?? 0;
@@ -1346,6 +1351,11 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       {importDialog}
       {importSourcesDialog}
       {albumDialogs}
+      {active && showSemanticSearch && <Suspense fallback={null}>
+        <SemanticSearchDialog scope={albumId || startDate || endDate
+          ? { album_id: albumId, from_date: startDate, to_date: endDate } : undefined}
+          onClose={() => setShowSemanticSearch(false)} />
+      </Suspense>}
       {active && showVisualSearch && <Suspense fallback={null}>
         <VisualSearchDialog scope={visualSearchScope} onClose={() => setShowVisualSearch(false)} />
       </Suspense>}

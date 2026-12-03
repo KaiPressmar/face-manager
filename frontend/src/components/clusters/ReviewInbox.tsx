@@ -413,7 +413,7 @@ const ReviewInbox: React.FC<Props> = ({
     return new Set(reviewSuggestions.filter((item) => personIds.has(item.cluster_id)).map((item) => item.cluster_id));
   }, [personSuggestions, reviewSuggestions]);
 
-  const blocked = busy || loading || !!error;
+  const blocked = busy || !!error;
   const shownPeople = personSuggestions.slice(0, visiblePersonCount);
   const shownArchive = reviewSuggestions.slice(0, visibleReviewCount);
   const current = openProposal ? proposals.find((proposal) => targetMatches(proposal, openProposal)) : undefined;
@@ -601,13 +601,15 @@ const ReviewInbox: React.FC<Props> = ({
   };
 
   return (
-    <div ref={rootRef} className="review-inbox" aria-busy={busy || (loading && !error)}>
+    <div ref={rootRef} className="review-inbox" aria-busy={busy || (loading && !proposals.length && !error)}>
       <div ref={queueRef} hidden={!!openProposal} className="review-queue">
         {error && <div className="review-workflow-feedback" role="alert">
           <span>{error}</span>
           <button type="button" className="secondary-button" onClick={onRetry} disabled={busy}>Erneut laden</button>
         </div>}
-        {!proposals.length && loading && <p className="review-workflow-feedback" role="status">Vorschläge werden geladen …</p>}
+        {loading && !error && <p className="review-workflow-feedback" role="status">
+          {proposals.length ? "Vorschläge werden aktualisiert. Vorhandene Vorschläge kannst du weiter prüfen." : "Vorschläge werden geladen …"}
+        </p>}
         {!proposals.length && !loading && !error && (
           <section className="review-inbox-empty">
             <h2 ref={headingRef} tabIndex={-1}>Keine Vorschläge offen</h2>

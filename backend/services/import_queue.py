@@ -931,6 +931,7 @@ class ImportQueue:
         on_before_terminal: Optional[Callable[[], None]] = None,
         on_after_terminal: Optional[Callable[[], None]] = None,
         source_resume_lock: ContextManager[object] | None = None,
+        may_dispatch: Callable[[], bool] | None = None,
     ):
         """Initialize queue state and optionally start its worker.
 
@@ -948,11 +949,13 @@ class ImportQueue:
             on_after_terminal: Releases that guard after terminal state and
                 notifications have been published.
             source_resume_lock: Serializes automatic requeues with library replacement.
+            may_dispatch: Whether maintenance permits dispatch and automatic requeue.
         """
         self._on_change = on_change
         self._on_before_terminal = on_before_terminal
         self._on_after_terminal = on_after_terminal
         self._source_resume_lock = source_resume_lock or nullcontext()
+        self._may_dispatch = may_dispatch or (lambda: True)
         self._processor = processor or ImportProcessor()
         self._repository = repository or ImportJobRepository()
         self._history_limit = history_limit
@@ -1753,6 +1756,9 @@ class ImportQueue:
         while True:
             with self._condition:
                 while not self._stopping:
+                    if not self._may_dispatch():
+                        self._condition.wait(0.25)
+                        continue
                     probe_delay = self._launch_due_source_probes()
                     if self._pending and len(self._active_job_ids) < self._max_concurrent_jobs:
                         break
@@ -1844,7 +1850,7 @@ class ImportQueue:
             self._condition.notify_all()
             job = self._jobs.get(job_id)
             if (
-                self._stopping or job is None or job.status != WAITING_FOR_SOURCE
+                self._stopping or not self._may_dispatch() or job is None or job.status != WAITING_FOR_SOURCE
                 or self._cancel_events.get(job_id) is not control
             ):
                 return

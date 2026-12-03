@@ -39,6 +39,7 @@ from .api.albums import router as albums_router
 from .api.import_sources import create_import_sources_router, normalized_source_path
 from .api.map import router as map_router
 from .api.photo_selection import _GeoSelectionBody, optional_map_bounds, validated_photo_selection
+from .api.semantic_search import create_semantic_search_router
 from .api.visual_search import create_visual_search_router
 from .changelog import ChangelogError, find_release, load_changelog, released_versions
 from .config import (
@@ -59,6 +60,7 @@ from .error_logging import (
     install_global_exception_hooks,
 )
 from .models.face_model import get_runtime_provider_details
+from .models.semantic_model import SEMANTIC_ENCODER_VERSION, load_semantic_encoder
 from .models.visual_model import VISUAL_ENCODER_VERSION, load_visual_encoder
 from .services.archive_repair import (
     apply_archive_repair,
@@ -132,6 +134,7 @@ from .services.filename_format import (
 )
 from .services.filesystem_paths import filesystem_path
 from .services.photo_identity import RegisteredPhotoChanged, file_identity
+from .services.photo_work import PhotoWork
 from .services.face_thumbnail_warmup import FaceThumbnailWarmupQueue
 from .services.face_action_history import FaceActionConflict, face_action_history, replay_face_action
 from .services.cache import app_cache
@@ -408,8 +411,7 @@ def _end_import_finalization() -> None:
     # Finalization no longer blocks the writer; start any deferred clustering.
     auto_cluster_queue.notify_ready()
     person_suggestion_worker.wake()
-    if visual_search.enabled:
-        visual_search.wake()
+    _wake_photo_indexes()
 
 
 def notify_clusters_changed(reason: str) -> None:
@@ -454,6 +456,9 @@ _shared_analysis = SharedImportAnalysis(
 )
 _import_processor = ImportProcessor(shared_analysis=_shared_analysis)
 
+photo_work = PhotoWork()
+
+
 import_queue = ImportQueue(
     auto_start=False,
     processor=_import_processor,
@@ -461,13 +466,20 @@ import_queue = ImportQueue(
     on_before_terminal=_begin_import_finalization,
     on_after_terminal=_end_import_finalization,
     source_resume_lock=library.write_lock,
+    may_dispatch=lambda: not library.restoring and not photo_work.installing,
 )
 
 
 def _source_scan_idle() -> bool:
-    if library.restoring or _imports_finalizing:
+    if library.restoring or _imports_finalizing or photo_work.installing:
         return False
     return not import_queue.has_work(include_paused=False)
+
+
+def _source_scan_generation(expected=None):
+    if photo_work.installing:
+        raise HTTPException(409, "Face Manager wird für das Update geschlossen.")
+    return library.get_generation(expected)
 
 
 def _publish_import_source_scan(source_id, status, processed, unavailable=0) -> None:
@@ -486,7 +498,7 @@ def _source_locations_changed() -> None:
 
 
 import_sources = ImportSources(
-    library_lock=library.write_lock, generation=library.get_generation, is_idle=_source_scan_idle,
+    library_lock=library.write_lock, generation=_source_scan_generation, is_idle=_source_scan_idle,
     enqueue=lambda path, **options: import_queue.enqueue(path, **options),
     relocate=lambda old, new, **options: import_queue.relocate_source(old, new, **options),
     suffixes=ImportProcessor.IMAGE_SUFFIXES, publish=_publish_import_source_scan, changed=_source_locations_changed,
@@ -511,7 +523,7 @@ def _reclustering_writer_available() -> bool:
     must wait while an import is running, queued, paused, or finalizing. It does not
     consult the auto-cluster queue itself, which serialises its own tasks.
     """
-    if _imports_finalizing > 0 or library.restoring:
+    if _imports_finalizing > 0 or library.restoring or photo_work.installing:
         return False
     return not import_queue.has_work()
 
@@ -525,7 +537,7 @@ auto_cluster_queue = AutoClusterQueue(
 
 def is_backend_idle_for_thumbnail_warmup() -> bool:
     """Return whether low-priority thumbnail warming may run."""
-    if library.restoring or import_queue.has_work():
+    if library.restoring or import_queue.has_work() or photo_work.installing:
         return False
 
     auto_cluster_snapshot = auto_cluster_queue.snapshot()
@@ -536,7 +548,7 @@ def is_backend_idle_for_thumbnail_warmup() -> bool:
 
 
 face_thumbnail_warmup_queue = FaceThumbnailWarmupQueue(
-    is_idle=is_backend_idle_for_thumbnail_warmup,
+    is_idle=lambda: is_backend_idle_for_thumbnail_warmup() and not photo_work.boosted(),
     on_change=_publish_thumbnail_warmup,
 )
 
@@ -771,14 +783,13 @@ assignment_review_worker = PersonSuggestionWorker(
     name="assignment-review",
 )
 
-_visual_foreground_active = 0
-_visual_foreground_last = 0.0
 _shared_photo_analysis_active = threading.Event()
 _VISUAL_FOREGROUND_PREFIXES = (
     "/api/images", "/api/map", "/api/albums", "/api/clusters", "/api/faces",
     "/api/person-directory", "/api/face-review-groups", "/api/person-suggestions",
     "/api/review-suggestions", "/api/image-renames", "/api/assignment-review",
     "/api/maintenance", "/api/database", "/api/visual-search/query", "/api/visual-search/example",
+    "/api/semantic-search/query",
 )
 _VISUAL_BACKGROUND_POLLING = {
     "/api/assignment-review/status", "/api/maintenance/image-paths", "/api/database/export-status",
@@ -786,15 +797,21 @@ _VISUAL_BACKGROUND_POLLING = {
 
 
 def _visual_analysis_may_run() -> bool:
+    if not photo_work.may_start():
+        return False
+    # An explicit boost may take the next free slot from speculative previews.
+    # Imports, active preview batches, and other running analyses still win.
+    can_use_sources = (
+        is_backend_idle_for_thumbnail_warmup() and not face_thumbnail_warmup_queue.has_active_batch()
+        if photo_work.boosted() else is_backend_idle_for_path_cleanup()
+    )
     return (
-        not _visual_foreground_active
-        and monotonic() - _visual_foreground_last >= 1.0
-        and not _imports_finalizing
+        not _imports_finalizing
         and not _shared_photo_analysis_active.is_set()
         and not person_suggestion_worker.active
         and not assignment_review_worker.active
         and not geo_backfill.indexing
-        and is_backend_idle_for_path_cleanup()
+        and can_use_sources
         and image_path_cleanup.snapshot().get("status") != "running"
     )
 
@@ -805,7 +822,41 @@ visual_search = VisualSearchService(
     generation=library.get_generation,
     model_loader=lambda: load_visual_encoder(get_data_root()),
     encoder_version=VISUAL_ENCODER_VERSION,
+    parallelism=photo_work.parallelism,
+    work_slot=lambda: photo_work.background_slot(_visual_analysis_may_run),
 )
+semantic_search = VisualSearchService(
+    get_data_root(), index_name="semantic-search", fingerprints=False,
+    is_idle=_visual_analysis_may_run,
+    generation=library.get_generation,
+    model_loader=lambda: load_semantic_encoder(get_data_root()),
+    encoder_version=SEMANTIC_ENCODER_VERSION,
+    parallelism=photo_work.parallelism,
+    work_slot=lambda: photo_work.background_slot(_visual_analysis_may_run),
+)
+
+
+def _photo_indexes():
+    return visual_search, semantic_search
+
+
+def _wake_photo_indexes() -> None:
+    for service in _photo_indexes():
+        service.wake()
+
+
+async def _watch_photo_work() -> None:
+    while True:
+        await asyncio.sleep(2)
+        if not photo_work.boosted():
+            continue
+        try:
+            if not await run_in_threadpool(_photo_work_pending):
+                photo_work.reset_boost()
+                face_thumbnail_warmup_queue.wake()
+        except (HTTPException, sqlite3.Error):
+            # A temporary library transition is also observed by each worker.
+            continue
 
 
 def mark_cluster_assignments_dirty(reason: str) -> None:
@@ -857,6 +908,7 @@ async def lifespan(_app: FastAPI):
     """
     assist_stop = threading.Event()
     assist_thread = None
+    photo_work_watch = None
     try:
         try:
             event_hub.bind_loop(asyncio.get_running_loop())
@@ -882,14 +934,20 @@ async def lifespan(_app: FastAPI):
             image_path_cleanup.resume()
             pending_renames = list_interrupted_image_renames()["pending_count"]
             image_path_cleanup.schedule("startup", delay_seconds=0.0 if pending_renames else 60.0)
-            visual_search.wake()
+            _wake_photo_indexes()
+            photo_work_watch = asyncio.create_task(_watch_photo_work())
         except Exception:
             logger.exception("Could not start import queue during application startup")
             raise
         yield
     finally:
         assist_stop.set()
-        visual_search.stop()
+        if photo_work_watch is not None:
+            photo_work_watch.cancel()
+            await asyncio.gather(photo_work_watch, return_exceptions=True)
+        photo_work.reset_boost()
+        for service in _photo_indexes():
+            service.stop()
         import_sources.stop()
         shared_library_preview.stop()
         if assist_thread is not None:
@@ -941,20 +999,50 @@ def configure_cors(application: FastAPI) -> None:
 app = FastAPI(title="Face Manager API", version=APP_VERSION, lifespan=lifespan)
 configure_cors(app)
 app.include_router(create_visual_search_router(visual_search))
+app.include_router(create_semantic_search_router(semantic_search, get_data_root()))
+
+
+def _photo_work_pending() -> bool:
+    return any(service.background_pending() for service in _photo_indexes())
+
+
+@app.get("/api/photo-work/status")
+def photo_work_status():
+    status = photo_work.status()
+    if status["boosted"] and not library.restoring and not _photo_work_pending():
+        photo_work.reset_boost()
+        status = photo_work.status()
+    return status
+
+
+@app.post("/api/photo-work/boost")
+def boost_photo_work():
+    library.get_generation()
+    if not _photo_work_pending():
+        raise HTTPException(409, "Aktiviere oder setze zuerst eine Fotosuche fort, die noch vorbereitet wird.")
+    photo_work.boost()
+    _wake_photo_indexes()
+    return photo_work.status()
+
+
+@app.delete("/api/photo-work/boost")
+def stop_photo_work_boost():
+    photo_work.reset_boost()
+    face_thumbnail_warmup_queue.wake()
+    return photo_work.status()
 
 
 @app.middleware("http")
 async def log_unhandled_request_errors(request: Request, call_next):
     """Log unexpected request failures and return a stable JSON response."""
-    global _visual_foreground_active, _visual_foreground_last
-    track_foreground = False
-    if visual_search.enabled:
-        path = request.scope["path"]
-        track_foreground = path.startswith(_VISUAL_FOREGROUND_PREFIXES) and (
-            request.method != "GET" or path not in _VISUAL_BACKGROUND_POLLING
-        )
-    if track_foreground:
-        _visual_foreground_active += 1
+    path = request.scope["path"]
+    track_foreground = path.startswith(_VISUAL_FOREGROUND_PREFIXES) and (
+        request.method != "GET" or path not in _VISUAL_BACKGROUND_POLLING
+    )
+    mutation = (path.startswith("/api/") and request.method in {"POST", "PUT", "PATCH", "DELETE"}
+                and path != "/api/updates/install")
+    if not photo_work.begin_request(foreground=track_foreground, mutation=mutation):
+        return JSONResponse(status_code=409, content={"detail": "Das Update wird gestartet. Face Manager schließt gleich."})
     try:
         return await call_next(request)
     except HTTPException:
@@ -975,9 +1063,7 @@ async def log_unhandled_request_errors(request: Request, call_next):
             status_code=500,
         )
     finally:
-        if track_foreground:
-            _visual_foreground_last = monotonic()
-            _visual_foreground_active -= 1
+        photo_work.end_request(foreground=track_foreground, mutation=mutation)
 
 # -----------------------------
 # PROCESSING
@@ -1143,21 +1229,25 @@ def api_open_update_release(data: dict = Body(...)):
 @app.post("/api/updates/install")
 def api_install_update(data: dict = Body(...)):
     """Hand off a verified installer and close the desktop app when required."""
-    activity = _describe_background_activity()
-    if activity is not None:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "Das Update kann erst gestartet werden, wenn die laufende "
-                f"Hintergrundarbeit abgeschlossen ist: {activity}"
-            ),
-        )
     version = str(data.get("version") or "").strip()
+    with library.write_lock:
+        library.get_generation()
+        if not photo_work.reserve_installer():
+            raise HTTPException(409, "Face Manager beendet gerade noch einen Arbeitsschritt. Versuche es gleich erneut.")
     try:
+        activity = _describe_background_activity()
+        if activity is not None:
+            raise HTTPException(409, f"Das Update wartet auf laufende Hintergrundarbeit. {activity}")
+        if not photo_work.drain_background():
+            raise HTTPException(409, "Die Fotosuche schließt noch einen Arbeitsschritt ab. Versuche es gleich erneut.")
         update_manager.launch_downloaded_installer(version)
+        schedule_process_exit()
     except (OSError, UpdateError) as exc:
+        photo_work.release_installer()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    schedule_process_exit()
+    except Exception:
+        photo_work.release_installer()
+        raise
     return {"installing": True, "version": version}
 
 
@@ -1826,7 +1916,8 @@ def api_import_database(
             library.restoring = restore_gate = True
             library.generation += 1
             _pending_image_geometry.clear()
-        if not visual_search.drain_library_reads():
+        photo_work.reset_boost()
+        if not all(service.drain_library_reads() for service in _photo_indexes()):
             raise HTTPException(409, "Die Bildsuche schließt noch eine Anfrage. Bitte versuche es erneut.")
         if not shared_library_preview.begin_restore():
             raise HTTPException(
@@ -1905,8 +1996,7 @@ def api_import_database(
                 library.generation += 1
             shared_library_preview.library_changed(restoring=False)
             face_thumbnail_warmup_queue.wake()
-            if visual_search.enabled:
-                visual_search.wake()
+            _wake_photo_indexes()
         disposable_backup = backup if not (replaced and backup_ready and not library_ready) else None
         for path in (upload, rollback_copy, disposable_backup):
             if path is not None:

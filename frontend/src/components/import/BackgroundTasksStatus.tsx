@@ -37,6 +37,7 @@ import { navigationHash } from "../../utils/navigation";
 import { pathBasename } from "../../utils/pathDisplay";
 import { countWithLabel } from "../../utils/germanFormatting";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
+import PhotoIndexActivity from "./PhotoIndexActivity";
 import TaskActionIcon from "./TaskActionIcon";
 import { importSkippedImages } from "./importSkippedImages";
 import "./activities.css";
@@ -530,9 +531,10 @@ const SHARED_ACTIVITY_STATUS = {
 const BackgroundTasksStatus: React.FC<{
   diagnostics?: React.ReactNode;
   openRequest?: number;
+  onOpenChange?: (open: boolean) => void;
   sharedLibrary?: SharedLibraryState | null;
   sharedLibraryReadError?: string | null;
-}> = ({ diagnostics, sharedLibrary, sharedLibraryReadError, openRequest }) => {
+}> = ({ diagnostics, sharedLibrary, sharedLibraryReadError, openRequest, onOpenChange }) => {
   const [queue, setQueue] = useState<ImportQueueState | null>(null);
   const queueRevision = useRef(0);
   const [clustering, setClustering] = useState<AutoClusterTask | null>(null);
@@ -713,6 +715,7 @@ const BackgroundTasksStatus: React.FC<{
   const waitingCount = activeTasks.length - runningCount;
   const parallelImports = queue?.running_count ?? queue?.active_job_ids?.length ?? 0;
   const open = isPinned;
+  useEffect(() => onOpenChange?.(open), [onOpenChange, open]);
   const hasReadyImport = queue?.jobs.some((job) => job.review_ready === true);
   useEffect(() => {
     if (!open || !hasReadyImport) return;
@@ -924,7 +927,7 @@ const BackgroundTasksStatus: React.FC<{
               <h2>Aktivitäten</h2>
               {activeTasks.length > 0 && totalEta !== null && <p>Noch ca. {formatFriendlyDuration(totalEta)}</p>}
               {!activeTasks.length && !connectionError && (
-                <p>{queue ? "Aktuell ist keine Aufgabe offen." : "Aufgaben werden geladen …"}</p>
+                <p>{queue ? "Keine laufenden Importe oder Wartungsaufgaben." : "Aufgaben werden geladen …"}</p>
               )}
             </div>
             <button
@@ -975,6 +978,8 @@ const BackgroundTasksStatus: React.FC<{
               )}
             </div>
           )}
+
+          <PhotoIndexActivity />
 
           {passiveNotes.length > 0 && (
             <section className="activity-center__section" aria-label="Wartung und Updates">

@@ -1483,7 +1483,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   }, [loadSidebarData, loadTargetDetails, selectedTarget]);
 
   const runSuggestionAction = async (save: () => Promise<Omit<ReviewFeedback, "kind">>) => {
-    if (suggestionMutation.current || isMutating || suggestionsLoading || suggestionsPending || suggestionsError) return false;
+    if (suggestionMutation.current || isMutating || suggestionsError) return false;
     const { signal } = libraryRequests.current;
     suggestionMutation.current = signal;
     suggestionRequest.current?.abort();
@@ -1982,9 +1982,6 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         {navigationTarget?.autoReview && autoReviewToken.current === navigationTarget.token &&
           (suggestionsLoading || suggestionsPending || isListLoading || (!listReady && !listError)) &&
           <p role="status">Prüfbereiche werden geladen …</p>}
-        {workspaceView === "suggestions" && !sharedReviewActive && suggestionsPending && suggestionCount > 0 && (
-          <p role="status">Vorschläge werden aktualisiert …</p>
-        )}
       </header>
 
       {profileCorrection ? <div className="person-review-return">

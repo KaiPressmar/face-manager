@@ -353,8 +353,8 @@ const App: React.FC = () => {
   const handleOpenImages = useCallback((selection: GeoPhotoSelection) => {
     navigate(photoEntry(selection));
   }, [navigate]);
-  const openVisualMatches = useCallback((imageIds: number[]) => {
-    handleOpenImages({ image_ids: imageIds, visual_search: true });
+  const openVisualMatches = useCallback((imageIds: number[], kind?: "semantic") => {
+    handleOpenImages({ image_ids: imageIds, visual_search: kind ?? true });
   }, [handleOpenImages]);
 
   const handleChangeGeoSelection = useCallback((selection?: GeoPhotoSelection) => {

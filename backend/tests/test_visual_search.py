@@ -4,7 +4,8 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import closing
+from collections import Counter
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -38,10 +39,10 @@ class VisualSearchTest(unittest.TestCase):
         schema.init_db(scan_sources=False)
         self.generation = 1
 
-    def service(self, loader=ColourEncoder, idle=lambda: True):
+    def service(self, loader=ColourEncoder, idle=lambda: True, **options):
         service = VisualSearchService(
             self.data_root, is_idle=idle, generation=lambda: self.generation,
-            model_loader=loader, encoder_version=ColourEncoder.version,
+            model_loader=loader, encoder_version=ColourEncoder.version, **options,
         )
         self.addCleanup(service.stop)
         return service
@@ -291,3 +292,120 @@ class VisualSearchTest(unittest.TestCase):
             foreground_cleared.set()
             self.wait(service, lambda status: status["indexed"] == 2)
             self.assertEqual(start_scan.call_count, 1)
+
+    def test_parallel_index_publishes_out_of_order_and_prioritizes_text(self):
+        colours = (65, 92, 130, 180)
+        ids = [self.photo(f"photo-{red}", (red, 220 - red, 10))[0] for red in colours]
+        entered = {red: threading.Event() for red in colours}
+        releases = {red: threading.Event() for red in colours}
+        calls = Counter()
+        idle = threading.Event()
+
+        class TextEncoder(ColourEncoder):
+            def encode(self, image):
+                red = image.getpixel((0, 0))[0]
+                calls[red] += 1
+                entered[red].set()
+                if not releases[red].wait(5):
+                    raise AssertionError("In-flight encode was not released")
+                return super().encode(image)
+
+            def encode_text(self, texts):
+                if texts != ["Rot"]:
+                    raise AssertionError(f"Unexpected query: {texts}")
+                vector = np.zeros(1280, dtype=np.float32)
+                vector[0] = 3
+                return [vector]
+
+        service = self.service(TextEncoder, idle.is_set, index_name="semantic-test",
+                               fingerprints=False, parallelism=lambda: 4)
+        for release in releases.values():
+            self.addCleanup(release.set)
+        with patch("backend.services.visual_search._photo_fingerprint", side_effect=AssertionError("Fingerprint was used")):
+            service.set_enabled(True)
+            self.assertEqual(service.search_text(" Rot ")["coverage"], {"indexed": 0, "total": 4})
+            idle.set()
+            service.wake()
+            self.assertTrue(all(event.wait(5) for event in entered.values()))
+            releases[colours[-1]].set()
+            self.wait(service, lambda status: status["indexed"] == 1)
+            result = service.search_text("Rot", eligible_ids=[ids[0], ids[-1], ids[-1]])
+            self.assertEqual(self.ids(result), [ids[-1]])
+            self.assertEqual(result["coverage"], {"indexed": 1, "total": 2})
+            self.assertNotIn("is_variant", result["items"][0])
+
+            for release in releases.values():
+                release.set()
+            self.wait(service, lambda status: status["state"] == "ready")
+            service.set_paused(True)
+            self.assertEqual(self.ids(service.search_text("Rot", limit=2)), ids[-1:-3:-1])
+            self.assertEqual(calls, Counter({red: 1 for red in colours}))
+            self.assertFalse((self.data_root / "visual-search.sqlite").exists())
+            with closing(sqlite3.connect(self.data_root / "semantic-test.sqlite")) as conn:
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM photo_vector").fetchone()[0], 4)
+                self.assertIsNone(conn.execute("SELECT 1 FROM sqlite_master WHERE name='photo_fingerprint'").fetchone())
+
+    def test_rejected_work_slot_and_restore_do_not_publish_stale_results(self):
+        self.photo("old", (1, 150, 200))
+        denied = threading.Event()
+        can_run = threading.Event()
+        idle = threading.Event()
+        idle.set()
+        entered = threading.Event()
+        release = threading.Event()
+        publication_checked = threading.Event()
+
+        @contextmanager
+        def reserve():
+            if not can_run.is_set():
+                denied.set()
+            yield can_run.is_set()
+
+        class DeferredEncoder(ColourEncoder):
+            def encode(self, image):
+                entered.set()
+                if not release.wait(5):
+                    raise AssertionError("In-flight encode was not released")
+                return super().encode(image)
+
+        service = self.service(DeferredEncoder, idle.is_set, fingerprints=False,
+                               parallelism=lambda: 2, work_slot=reserve)
+        self.addCleanup(release.set)
+        save = service._save_vector
+
+        def observe_save(*args):
+            try:
+                return save(*args)
+            finally:
+                publication_checked.set()
+
+        with patch.object(service, "_save_vector", side_effect=observe_save):
+            service.set_enabled(True)
+            self.assertTrue(denied.wait(5))
+            self.assertFalse(entered.is_set())
+            self.assertEqual(service.status()["unavailable"], 0)
+            can_run.set()
+            self.assertTrue(entered.wait(5))
+            idle.clear()
+            self.generation += 1
+            self.assertTrue(service.drain_library_reads(.1))
+            release.set()
+            self.assertTrue(publication_checked.wait(5))
+            self.assertEqual(service.status()["indexed"], 0)
+            with closing(sqlite3.connect(self.data_root / "visual-search.sqlite")) as conn:
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM photo_vector").fetchone()[0], 0)
+        service.set_paused(True)
+        self.assertEqual(service.clear_index()["state"], "paused")
+        self.assertFalse((self.data_root / "visual-search.sqlite").exists())
+
+    def test_broken_lazy_model_does_not_mark_photos_unavailable(self):
+        self.photo("readable", (220, 100, 8))
+
+        class BrokenEncoder(ColourEncoder):
+            def encode(self, image):
+                raise ValueError("Malformed model weights")
+
+        service = self.service(BrokenEncoder, fingerprints=False)
+        service.set_enabled(True)
+        self.wait(service, lambda status: status["state"] == "unavailable")
+        self.assertEqual(service.status()["unavailable"], 0)
