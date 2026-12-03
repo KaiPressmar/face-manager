@@ -1,3 +1,3 @@
 import { createContext } from "react";
 
-export const VisualSearchNavigationContext = createContext<((imageIds: number[]) => void) | undefined>(undefined);
+export const VisualSearchNavigationContext = createContext<((imageIds: number[], kind?: "semantic") => void) | undefined>(undefined);

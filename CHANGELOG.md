@@ -9,6 +9,9 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Suche in „Bilder“ mit einem Modellpaket nach Motiven wie „Zug“ oder „Hund“. Die Inhaltssuche läuft lokal auf deinem Rechner.
+- Wenn du den Rechner gerade frei hast, kannst du in „Aktivitäten“ die Vorbereitung beider Fotosuchen vorübergehend beschleunigen.
+
 ### Verbessert
 
 - Personen, Profile und Gesichtsgruppen sind mit größeren Porträts, weniger Rahmen und klarer hervorgehobenen Aktionen leichter zu überblicken.
@@ -18,6 +21,9 @@ Requests, nicht in diese Versionshinweise.
 - Im Fotobuch-Editor sind Seiteneinstellungen, Bildausschnitt und Darstellung besser gegliedert. Entwurf und Datei-Export haben eigene Bereiche.
 
 ### Behoben
+
+- Bereits angezeigte Personenvorschläge kannst du auch bearbeiten, während Face Manager weitere Vorschläge vorbereitet.
+- Das geöffnete Aktivitätenmenü bleibt während eines Imports vollständig sichtbar und bedienbar.
 
 ## [0.24.1] - 2026-12-02
 

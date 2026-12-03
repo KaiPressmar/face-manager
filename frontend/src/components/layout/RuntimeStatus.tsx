@@ -14,7 +14,7 @@ type ProviderDetails = {
 export type RuntimeStatusInfo = RuntimeInfo & ProviderDetails;
 
 const REASONS: Record<string, string> = {
-  not_checked: "Die Hardware wird beim ersten Import geprüft.",
+  not_checked: "Die Hardware wird beim ersten Import automatisch geprüft. Du kannst die Prüfung auch hier starten.",
   initializing: "Gesichtserkennung wird vorbereitet.",
   checking_cuda: "NVIDIA-Grafik wird mit den Modellen geprüft.",
   checking_intel: "Intel-Grafik wird mit den Modellen geprüft.",
@@ -91,7 +91,7 @@ export default function RuntimeStatus({ runtime, unavailable, route }: {
   const [diagnosticError, setDiagnosticError] = useState("");
   const state = runtime?.provider_state ?? (runtime?.provider_initialized === false ? "idle" : runtime ? "active" : "checking");
   const mode = !unavailable && (state === "active" || state === "fallback") ? runtime?.compute_mode : undefined;
-  const label = unavailable ? "Nicht verfügbar" : state === "idle" ? "Wartet" : state === "checking" ? "Wird geprüft"
+  const label = unavailable ? "Nicht verfügbar" : state === "idle" ? "Noch nicht geprüft" : state === "checking" ? "Wird geprüft"
     : state === "error" ? "Fehler" : state === "fallback" ? "CPU-Ersatzbetrieb" : (mode?.toUpperCase() ?? "Wird geprüft");
   const reason = unavailable ? "Der aktuelle Hardwarestatus ist nicht erreichbar."
     : mode === "gpu" && runtime ? `Gesichtserkennung verwendet ${providerName(runtime)}.`

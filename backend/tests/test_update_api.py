@@ -61,11 +61,21 @@ class UpdateApiTest(unittest.TestCase):
     def test_verified_installer_launch_schedules_app_exit(
         self, _activity, launch, schedule_exit
     ):
+        self.addCleanup(app.photo_work.release_installer)
         result = app.api_install_update({"version": "1.2.0"})
 
         launch.assert_called_once_with("1.2.0")
         schedule_exit.assert_called_once_with()
         self.assertTrue(result["installing"])
+        self.assertFalse(app.photo_work.begin_request(foreground=True, mutation=True))
+
+    @patch("backend.app.update_manager.launch_downloaded_installer", side_effect=OSError("Installer unavailable"))
+    @patch("backend.app._describe_background_activity", return_value=None)
+    def test_failed_installer_reopens_admission(self, _activity, _launch):
+        self.addCleanup(app.photo_work.release_installer)
+        with self.assertRaises(HTTPException):
+            app.api_install_update({"version": "1.2.0"})
+        self.assertFalse(app.photo_work.installing)
 
 
 if __name__ == "__main__":
