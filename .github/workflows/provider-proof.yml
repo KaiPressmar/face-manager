@@ -1,4 +1,4 @@
-name: Verify packaged Ubuntu import and restore
+name: Verify packaged import and SQLite recovery
 on:
   push:
     branches:
@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 32072d535c1a78edd592a17fb62627ca4af17c2b
+          ref: 6429c77fce5419a6ff8bcf19c7df79807825b5e8
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
@@ -40,77 +40,32 @@ jobs:
           appstreamcli validate --no-net "/usr/share/metainfo/io.github.kaipressmar.facemanager.metainfo.xml"
           desktop-file-validate /usr/share/applications/face-manager.desktop
           test -s /usr/share/icons/hicolor/scalable/apps/face-manager.svg
-      - name: Exercise packaged import and backup preview
+      - name: Test installed Python 3.14 import and SQLite recovery
         run: |
+          set -Eeuo pipefail
+          sudo apt-get install -y --no-install-recommends python3-httpx
+          test_root="$(mktemp -d)"
+          export FACE_MANAGER_DATA_DIR="$test_root" PYTHONPATH="/opt/face-manager/vendor"
+          export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+          trap 'rm -rf -- "$test_root"' EXIT
+          cd /opt/face-manager
           /usr/bin/python3.14 - <<'PY'
-          import json
           import os
           from pathlib import Path
-          import sqlite3
-          import subprocess
-          import tempfile
-          from time import monotonic, sleep
-          from urllib.error import HTTPError, URLError
-          from urllib.request import Request, urlopen
-
-          base = "http://127.0.0.1:8430"
-
-          def request(path, data=None, media_type="application/json"):
-              req = Request(base + path, data=data, headers={"Content-Type": media_type})
-              try:
-                  with urlopen(req, timeout=5) as response:
-                      return response.status, json.load(response)
-              except HTTPError as error:
-                  return error.code, json.load(error)
-
-          with tempfile.TemporaryDirectory() as work:
-              root = Path(work)
-              library = root / "library"
-              chosen, neighbor = root / "Urlaub ", root / "Urlaub"
-              for folder, filename in ((chosen, "gewaehlt.heic"), (neighbor, "nachbar.webp")):
-                  folder.mkdir()
-                  (folder / filename).touch()
-              env = dict(os.environ, FACE_MANAGER_DATA_DIR=str(library),
-                         PYTHONPATH="/opt/face-manager/vendor", OMP_NUM_THREADS="1",
-                         OPENBLAS_NUM_THREADS="1")
-              server = subprocess.Popen(
-                  ["/usr/bin/python3.14", "-m", "uvicorn", "backend.app:app",
-                   "--host", "127.0.0.1", "--port", "8430"],
-                  cwd="/opt/face-manager", env=env,
-              )
-              try:
-                  deadline = monotonic() + 30
-                  while True:
-                      try:
-                          status, _ = request("/openapi.json")
-                          assert status == 200
-                          break
-                      except URLError:
-                          if monotonic() >= deadline or server.poll() is not None:
-                              raise
-                          sleep(0.1)
-                  for folder in (chosen, neighbor):
-                      status, payload = request("/api/imports", json.dumps({"folder_path": str(folder)}).encode())
-                      assert status == 202 and payload["folder_path"] == str(folder), (status, payload)
-                  deadline = monotonic() + 30
-                  while True:
-                      status, payload = request("/api/imports")
-                      assert status == 200, (status, payload)
-                      jobs = {job["folder_path"]: job for job in payload["jobs"]}
-                      if len(jobs) == 2 and all(job["status"] == "completed" for job in jobs.values()):
-                          break
-                      assert monotonic() < deadline, jobs
-                      sleep(0.1)
-                  assert jobs[str(chosen)]["unsupported_format_scan"]["counts"] == {"heic": 1}, jobs
-                  assert jobs[str(neighbor)]["unsupported_format_scan"]["counts"] == {"webp": 1}, jobs
-                  with sqlite3.connect(library / "database.sqlite") as db:
-                      for table in ("import_source", "import_job"):
-                          assert {row[0] for row in db.execute(f"SELECT folder_path FROM {table}")} == {str(chosen), str(neighbor)}
-                  status, payload = request("/api/database/restore-preview", b"", "application/octet-stream")
-                  assert status == 400 and payload["detail"] == "Die ausgewählte Sicherungsdatei ist leer.", (status, payload)
-                  assert not list(library.glob("*.restore-preview-*")), library
-                  print("Packaged Ubuntu API, worker, SQLite and empty backup checks passed")
-              finally:
-                  server.terminate()
-                  server.wait(timeout=10)
+          import runpy
+          import unittest
+          import backend
+          assert Path(backend.__file__).is_relative_to("/opt/face-manager/backend"), backend.__file__
+          tests = Path(os.environ["GITHUB_WORKSPACE"]) / "backend/tests"
+          pipeline = runpy.run_path(str(tests / "test_pipeline_performance.py"))
+          interaction = runpy.run_path(str(tests / "test_interactive_write_contention.py"))
+          settings = runpy.run_path(str(tests / "test_settings_api.py"))
+          loader = unittest.defaultTestLoader
+          suite = unittest.TestSuite([
+              pipeline["ParallelImportIntegrationTest"]("test_executor_shutdown_between_hashes_preserves_work_across_restart"),
+              loader.loadTestsFromTestCase(interaction["InteractiveWriteContentionTest"]),
+              loader.loadTestsFromTestCase(settings["SettingsAtomicityTest"]),
+          ])
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          raise SystemExit(not result.wasSuccessful())
           PY
