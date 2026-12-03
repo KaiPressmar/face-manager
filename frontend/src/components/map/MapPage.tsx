@@ -1009,6 +1009,27 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
     aria-describedby={dateError ? "gps-date-error" : undefined}
     onClick={(event) => openPhotobook(event.currentTarget)}>{selectedAlbum?.layout_draft ? "Fotobuchentwurf öffnen" : "Fotobuchbild gestalten"}</button>;
 
+  const showSelectionActions = !compactLayout || showResultsPane;
+  const selectionActions = <div className="gps-page__selection-actions">
+    <div className="gps-results-actions gps-page__scope-actions" role="group" aria-label="Verlauf und Reisen">
+      {!isJourney && canLoad && (region || view.zoom > INITIAL_VIEW.zoom || imageTotal > 0) &&
+        <button type="button" onClick={() => startJourney("area")}>{regionName ? `Verlauf in ${regionName}`
+          : "Verlauf dieser Auswahl"}</button>}
+      {routePhoto && photoDay && (!isJourney || region) &&
+        <button type="button" title="Drei Tage vor und nach der Aufnahme, an allen Orten"
+          onClick={() => startJourney("period", true, photoDay)}>Reisen um den Aufnahmetag</button>}
+      {!routePhoto && region && canLoad &&
+        <button type="button" onClick={() => startJourney("period")}>{queryFrom || queryTo
+          ? "Reisen im Zeitraum (alle Orte)" : "Reisen an allen Orten"}</button>}
+      {journeyOrigin && <button type="button" onClick={() => returnToJourneyOrigin()}>
+        {journeyOrigin.mode === "journey" ? journeyOrigin.regionName ? `Zurück zum Verlauf in ${journeyOrigin.regionName}`
+          : "Zurück zum vorherigen Verlauf" : journeyOrigin.regionName ? `Zurück zu ${journeyOrigin.regionName}`
+            : routePhoto ? "Zurück zur Karte am Aufnahmeort" : "Zurück zu den Fotostandorten"}
+      </button>}
+    </div>
+    {photobookAction}
+  </div>;
+
   return <div className="gps-page">
     <header className="gps-page__header">
       <h1>Fotokarte</h1>
@@ -1177,25 +1198,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
           }}>Filter zurücksetzen</button>
         </div>}
       </div>
-      <div className="gps-page__selection-actions">
-        <div className="gps-results-actions gps-page__scope-actions" role="group" aria-label="Verlauf und Reisen">
-          {!isJourney && canLoad && (region || view.zoom > INITIAL_VIEW.zoom || imageTotal > 0) &&
-            <button type="button" onClick={() => startJourney("area")}>{regionName ? `Verlauf in ${regionName}`
-              : "Verlauf dieser Auswahl"}</button>}
-          {routePhoto && photoDay && (!isJourney || region) &&
-            <button type="button" title="Drei Tage vor und nach der Aufnahme, an allen Orten"
-              onClick={() => startJourney("period", true, photoDay)}>Reisen um den Aufnahmetag</button>}
-          {!routePhoto && region && canLoad &&
-            <button type="button" onClick={() => startJourney("period")}>{queryFrom || queryTo
-              ? "Reisen im Zeitraum (alle Orte)" : "Reisen an allen Orten"}</button>}
-          {journeyOrigin && <button type="button" onClick={() => returnToJourneyOrigin()}>
-            {journeyOrigin.mode === "journey" ? journeyOrigin.regionName ? `Zurück zum Verlauf in ${journeyOrigin.regionName}`
-              : "Zurück zum vorherigen Verlauf" : journeyOrigin.regionName ? `Zurück zu ${journeyOrigin.regionName}`
-                : routePhoto ? "Zurück zur Karte am Aufnahmeort" : "Zurück zu den Fotostandorten"}
-          </button>}
-        </div>
-        {(!compactLayout || showResultsPane) && photobookAction}
-      </div>
+      {showSelectionActions && selectionActions}
     </section>
     {savedTrip && <div className="gps-page__album-success">
       <p ref={savedTripRef} tabIndex={-1} role="status">Reisealbum „{savedTrip.album.name}“ erstellt.</p>
@@ -1291,8 +1294,8 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
               </div>
             </div>
           </details>
-          {compactLayout && !showResultsPane && photobookAction}
         </div>
+        {!showSelectionActions && <div className="gps-page__map-followup">{selectionActions}</div>}
       </section>
       <section ref={resultsRef} id="gps-map-results" tabIndex={-1} className="gps-page__results" aria-label={isJourney ? "Standortverlauf und Fotos" : "Fotos im gewählten Kartenausschnitt"} aria-busy={imagesLoading} hidden={!showResultsPane}>
         {isJourney && <>

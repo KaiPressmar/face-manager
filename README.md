@@ -270,7 +270,7 @@ Für ein leeres Album wählst du **Bilder → Alben → Neues Album**. Gib einen
 
 ### Karte in einem kleinen Fenster oder mit mehr Details nutzen
 
-In kleinen Fenstern wechselst du zwischen **Karte** und **Fotos** oder **Stopps**. Den Zeitraum stellst du unter **Kartenfilter** ein. **Fotobuchbild gestalten** ist in beiden Ansichten direkt erreichbar.
+In kleinen Fenstern wechselst du zwischen **Karte** und **Fotos** oder **Stopps**. Den Zeitraum stellst du unter **Kartenfilter** ein. In der Kartenansicht findest du **Verlauf dieser Auswahl** und **Fotobuchbild gestalten** unter der Karte. In der Fotoansicht stehen diese Aktionen über den Treffern.
 
 ![Fotokarte im schmalen Fenster mit Kartenansicht, Fotoansicht und Kartenfilter](docs/screenshots/photo-map-compact.webp)
 

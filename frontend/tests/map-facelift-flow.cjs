@@ -447,11 +447,24 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     assert.equal(await mapButton.getAttribute('aria-pressed'), 'true');
     assert.equal(await results.isHidden(), true);
     assert.equal(await filters.getAttribute('aria-expanded'), 'false');
+    const journeyAction = page.getByRole('button', { name: 'Verlauf dieser Auswahl', exact: true });
+    await journeyAction.waitFor();
     const wideFont = await page.addStyleTag({ content: '.gps-page { font-family: "DejaVu Sans Mono", monospace; }' });
     const frame = await map.boundingBox();
     const viewport = page.viewportSize();
-    assert.ok(frame && frame.x >= 0 && frame.y >= 0 && frame.x + frame.width <= viewport.width && frame.y + frame.height <= viewport.height,
-      `The map does not fit in the initial compact workspace: ${JSON.stringify(frame)}`);
+    if (!frame || frame.x < 0 || frame.y < 0 || frame.x + frame.width > viewport.width || frame.y + frame.height > viewport.height) {
+      const layout = await page.evaluate(() => Object.fromEntries([
+        '.sidebar', '.workspace-header', '.topbar', '.page-content', '.gps-page__header', '.gps-page__compact-controls',
+        '.gps-page__query-controls', '.gps-page__current-selection', '.gps-page__map-head', '.gps-page__map-actions', '.gps-map__controls',
+      ].map((selector) => {
+        const element = document.querySelector(selector);
+        const rect = element?.getBoundingClientRect();
+        return [selector, rect ? { y: rect.y, height: rect.height, font: getComputedStyle(element).fontFamily } : null];
+      })));
+      assert.fail(`The map does not fit in the initial compact workspace: ${JSON.stringify({ frame, viewport, layout })}`);
+    }
+    const journeyActionFrame = await journeyAction.boundingBox();
+    assert.ok(journeyActionFrame && journeyActionFrame.y >= frame.y + frame.height, 'Journey action should follow the compact map');
     await wideFont.evaluate((element) => element.remove());
     await screenshot(page, 'fotokarte-schmal');
     const positioning = page.locator('details').filter({ hasText: 'Karte positionieren' });
