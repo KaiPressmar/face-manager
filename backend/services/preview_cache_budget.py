@@ -299,10 +299,11 @@ def _read_checked_preview(path: Path, directory_fd: int | None, name: str | Path
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         fd = os.open(name, flags, dir_fd=directory_fd)
         with os.fdopen(fd, "rb") as image:
-            if not _matches_observed(os.fstat(image.fileno()), observed):
+            opened = os.fstat(image.fileno())
+            if not _matches_observed(opened, observed):
                 raise OSError("Preview file changed while opening")
             body = image.read(_MAX_JPEG_BYTES + 1)
-            if _preview_stamp(os.fstat(image.fileno())) != _preview_stamp(observed):
+            if _preview_stamp(os.fstat(image.fileno())) != _preview_stamp(opened):
                 raise OSError("Preview file changed while reading")
     if len(body) != observed.st_size or not (_cached_jpeg(path, observed) or _valid_jpeg(body)):
         try:
@@ -383,7 +384,14 @@ def _identity(info: os.stat_result) -> tuple[int, int, int, int]:
 
 
 def _matches_observed(current: os.stat_result, observed: os.stat_result) -> bool:
-    return _is_preview_file(current) and _preview_stamp(current) == _preview_stamp(observed)
+    if not _is_preview_file(current):
+        return False
+    # Windows path and handle stat calls can report different creation and
+    # change timestamps for the same file. Compare change time only within
+    # a single kind of observation, as done during a preview read.
+    if os.name == "nt":
+        return _identity(current) == _identity(observed)
+    return _preview_stamp(current) == _preview_stamp(observed)
 
 
 @contextmanager
