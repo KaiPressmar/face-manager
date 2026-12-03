@@ -4,6 +4,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,6 +25,7 @@ from backend.services.pipeline import (
     ImagePreparer,
     ImportCancelled,
     ImportFailed,
+    ImportHashingInterrupted,
     ImportProcessor,
     ImportResources,
     ImportSourceUnavailable,
@@ -264,7 +266,122 @@ class HashedImageIteratorTest(unittest.TestCase):
         )
 
 
+    def test_hash_submission_only_recovers_executor_shutdown_errors(self):
+        executor = Mock()
+        path = Path("photo.png")
+        preparer = ImagePreparer(1)
+        unrelated = RuntimeError("an unrelated submission failure")
+        executor.submit.side_effect = unrelated
+        with self.assertRaises(RuntimeError) as caught:
+            preparer._submit_hash(executor, path)
+        self.assertIs(caught.exception, unrelated)
+        interpreter_shutdown = RuntimeError("cannot schedule new futures after interpreter shutdown")
+        executor.submit.side_effect = interpreter_shutdown
+        with self.assertRaises(ImportHashingInterrupted) as interrupted:
+            preparer._submit_hash(executor, path)
+        self.assertIs(interrupted.exception.__cause__, interpreter_shutdown)
+
+
 class ParallelImportIntegrationTest(unittest.TestCase):
+    def test_executor_shutdown_between_hashes_preserves_work_across_restart(self):
+        for interruption in ("unexpected", "shutdown", "pause", "cancel"):
+            with self.subTest(interruption=interruption):
+                self.check_executor_shutdown_recovery(interruption)
+
+    def check_executor_shutdown_recovery(self, interruption):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            photos = root / "photos"
+            photos.mkdir()
+            for filename, color in (("first.png", "red"), ("second.png", "green")):
+                Image.new("RGB", (32, 32), color).save(photos / filename)
+            resources = ImportResources()
+            model = Mock()
+            model.detect_and_embed.return_value = [{
+                "bbox": (4, 4, 20, 20), "embedding": np.eye(1, 512, dtype=np.float32)[0],
+            }]
+            failed_submit = threading.Event()
+
+            class InterruptExecutor(ThreadPoolExecutor):
+                submitted = 0
+
+                def submit(self, fn, /, *args, **kwargs):
+                    self.submitted += 1
+                    if self.submitted == 2:
+                        if interruption == "shutdown":
+                            queue.request_stop()
+                        elif interruption == "pause":
+                            queue.pause(queue.snapshot()["active_job_id"])
+                        self.shutdown()
+                        failed_submit.set()
+                    return super().submit(fn, *args, **kwargs)
+
+            def wait_for_status(job_id, status):
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    snapshot = queue.snapshot()
+                    job = next(item for item in snapshot["jobs"] if item["id"] == job_id)
+                    if job["status"] == status and job_id not in snapshot["active_job_ids"]:
+                        return job
+                    time.sleep(.02)
+                self.fail(f"Expected {status} for {job_id}, found {snapshot}")
+
+            with (
+                patch.object(schema, "DB_PATH", str(root / "library.sqlite")),
+                patch.object(resources, "get_model", return_value=model),
+                patch("backend.services.pipeline.get_import_worker_count", return_value=1),
+            ):
+                schema.init_db(scan_sources=False)
+                processor = ImportProcessor(resources)
+                queue = ImportQueue(processor, auto_start=False, max_concurrent_jobs=1, processing_slots=1)
+                job_id = queue.enqueue(str(photos))["id"]
+                expected = "queued" if interruption == "shutdown" else "paused"
+                try:
+                    with (
+                        patch("backend.services.pipeline.ThreadPoolExecutor", InterruptExecutor),
+                        self.assertLogs("face_manager.import_queue", level="WARNING") as logs,
+                    ):
+                        queue.start()
+                        self.assertTrue(failed_submit.wait(5))
+                        state = wait_for_status(job_id, expected)
+                        self.assertTrue(any("cannot schedule new futures after shutdown" in entry and
+                                            f"shutdown={interruption == 'shutdown'}" in entry for entry in logs.output))
+                    self.assertIsNone(state["finished_at"])
+                    if interruption in {"unexpected", "cancel"}:
+                        self.assertIn("Setze den Import fort", state["last_error"])
+                    else:
+                        self.assertIsNone(state["last_error"])
+                    self.assertTrue(queue.stop())
+
+                    with closing(schema.get_conn()) as conn:
+                        self.assertEqual(conn.execute("SELECT status FROM import_job WHERE id = ?", (job_id,)).fetchone()[0],
+                                         expected)
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 1)
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM face").fetchone()[0], 1)
+
+                    queue = ImportQueue(processor, auto_start=False, max_concurrent_jobs=1, processing_slots=1)
+                    self.assertEqual(wait_for_status(job_id, expected)["status"], expected)
+                    if interruption == "cancel":
+                        self.assertEqual(queue.cancel(job_id)["status"], "cancelled")
+                        self.assertIsNone(wait_for_status(job_id, "cancelled")["last_error"])
+                        return
+                    if expected == "paused":
+                        self.assertEqual(queue.resume(job_id)["status"], "queued")
+                    queue.start()
+                    completed = wait_for_status(job_id, "completed")
+                    self.assertIsNone(completed["last_error"])
+                    self.assertEqual(completed["earlier_runs_added_images"], 1)
+                    self.assertEqual(completed["added_images"], 1)
+                    self.assertEqual(model.detect_and_embed.call_count, 2)
+                    with closing(schema.get_conn()) as conn:
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 2)
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM face").fetchone()[0], 2)
+                        self.assertEqual(conn.execute(
+                            "SELECT COUNT(*) FROM import_photo WHERE job_id = ?", (job_id,),
+                        ).fetchone()[0], 2)
+                finally:
+                    self.assertTrue(queue.stop())
+
     def test_waiting_mount_does_not_block_other_imports_and_only_resumes_verified_root(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

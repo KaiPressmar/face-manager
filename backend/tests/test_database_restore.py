@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from fastapi import HTTPException, Response
 from fastapi.testclient import TestClient
@@ -78,7 +78,7 @@ class DatabaseRestoreTest(unittest.TestCase):
 
             result = app.api_update_settings({"ui_theme": "dark"}, expected_library_id="new-library")
             self.assertEqual((result["ui_theme"], result["library_id"]), ("dark", "new-library"))
-            set_ui_theme.assert_called_once_with("dark")
+            set_ui_theme.assert_called_once_with("dark", conn=ANY)
 
     def test_database_restore_keeps_device_preview_policy(self):
         with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:

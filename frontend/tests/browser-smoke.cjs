@@ -2210,6 +2210,16 @@ async function freshInstallFlow(browser, errors) {
         { version: '0.17.1', date: null, sections: [{ title: 'Verbessert', items: ['Fotos einfacher finden.'] }] },
       ] },
     }));
+    await page.unroute('**/api/changelog/current/acknowledge');
+    let acknowledgementAttempts = 0;
+    await page.route('**/api/changelog/current/acknowledge', (route) => {
+      acknowledgementAttempts += 1;
+      if (acknowledgementAttempts === 1) return route.fulfill({
+        status: 503, headers: { 'Retry-After': '2' },
+        json: { detail: 'Die Bibliothek speichert gerade andere Änderungen. Versuche es gleich erneut.' },
+      });
+      return route.fulfill({ json: { seen: true } });
+    });
     await page.reload();
     const news = page.getByRole('button', { name: 'Was ist neu?' });
     await news.waitFor();
@@ -2218,15 +2228,18 @@ async function freshInstallFlow(browser, errors) {
     await news.click();
     const release = page.getByRole('dialog', { name: /Neu in Face Manager/ });
     await release.waitFor();
-    const dismissed = page.waitForResponse((response) => response.url().endsWith('/api/changelog/current/acknowledge') && response.ok());
     await release.getByRole('button', { name: 'Gesamtes Änderungsprotokoll anzeigen' }).click();
-    await dismissed;
     const changelog = page.getByRole('dialog', { name: 'Änderungsprotokoll' });
     await changelog.waitFor();
     await page.keyboard.press('Escape');
     await changelog.waitFor({ state: 'hidden' });
     await page.locator('#app-workspace:focus').waitFor();
+    const notice = page.getByRole('complementary', { name: 'Neue Version' });
+    await notice.getByRole('alert').getByText('Die Bibliothek speichert gerade andere Änderungen. Versuche es gleich erneut.').waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+    await notice.getByRole('button', { name: 'Erneut versuchen', exact: true }).click();
     await news.waitFor({ state: 'hidden' });
+    assert.equal(acknowledgementAttempts, 2);
     const activity = page.getByRole('button', { name: /^Aktivitäten(?: \(\d+ Aufgaben?\))?$/ });
     await activity.click();
     await page.getByRole('button', { name: /^Hardwarestatus:/ }).click();

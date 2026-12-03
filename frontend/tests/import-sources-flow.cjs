@@ -211,4 +211,11 @@ async function checkWaitingImport(page) {
     await response;
   }
   assert.deepEqual(requested, ['resume', 'pause', 'cancel']);
+
+  job.status = 'paused';
+  job.issue_counts = { image_unreadable: 1 };
+  job.last_error = 'Die Fotovorbereitung wurde unterbrochen. Setze den Import fort, um die restlichen Bilder hinzuzufügen.';
+  await publish();
+  await activity.getByText(job.last_error, { exact: true }).waitFor();
+  await activity.getByRole('button', { name: 'Fortsetzen', exact: true }).waitFor();
 }

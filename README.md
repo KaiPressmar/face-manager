@@ -339,6 +339,8 @@ In der Hilfe zu Reisealben öffnet **Verlauf öffnen und weiter** die richtige K
 
 Unter **Aktivitäten → Hardware** siehst du, ob die Gesichtserkennung den Prozessor (**CPU**) oder die Grafikkarte (**GPU**) nutzt. Einen Wechsel zum Prozessor zeigt die App als **CPU-Ersatzbetrieb** an. Unter Ubuntu zeigt Face Manager bereits vor der ersten Analyse den Prozessor und die erkannten PCI-Grafikgeräte. Die manuelle Hardwareprüfung liefert den Status der Gesichtserkennung.
 
+Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit einem Hinweis unter **Aktivitäten**. Dort kannst du ihn über **Fortsetzen** wieder aufnehmen.
+
 ![Die Hilfe markiert nach der Reiseauswahl die Schaltfläche „Reisealbum erstellen“](docs/screenshots/help.webp)
 
 ![Die Hilfe pausiert im schmalen Fenster, während du einen Reisevorschlag auswählst](docs/screenshots/help-compact.webp)
@@ -377,6 +379,8 @@ Unter **Daten und Wartung → Sicherung** erstellst du eine Sicherung und siehst
 ![Gemeinsame Ordner mit einer verbundenen und einer schreibgeschützten Freigabe](docs/screenshots/shared-library.webp)
 
 ![Benachrichtigung zu einer neuen Version mit Versionshinweisen und Download-Schaltfläche](docs/screenshots/updates.webp)
+
+Ist das Speichern der Bestätigung für die Versionshinweise gerade blockiert, bleibt der Hinweis verfügbar. Wähle **Erneut versuchen**, um die Bestätigung zu speichern.
 
 Unter Ubuntu versucht Face Manager bei einem fehlgeschlagenen Terminalstart das nächste unterstützte Terminal. Unter **Einstellungen → Updates** findest du das Ergebnis der letzten Installation, auch wenn das Terminal inzwischen geschlossen ist.
 

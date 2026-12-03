@@ -277,7 +277,7 @@ function importTask(job: ImportJob): BackgroundTaskView {
     earlierResult: TERMINAL_IMPORT_STATUSES.has(job.status) && earlierAdded > 0
       ? `${countWithLabel(earlierAdded, "Foto", "Fotos")} in früheren Durchläufen hinzugefügt.`
       : undefined,
-    error: issueCount && job.status !== "failed" ? null : readableImportError(job.last_error),
+    error: issueCount && job.status !== "failed" && job.status !== "paused" ? null : readableImportError(job.last_error),
     retryFolder: job.status === "failed" || job.status === "cancelled" || (job.status === "completed" && hasRetryableWarning)
       ? job.folder_path
       : undefined,

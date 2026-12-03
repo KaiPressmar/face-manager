@@ -485,6 +485,10 @@ async function groupedPersonSuggestionsFlow(browser, errors, newPage, webBase) {
     await page.route('**/api/person-suggestions/accept', (route) => {
       received.push(route.request().postDataJSON());
       if (received.length === 1) {
+        return route.fulfill({ status: 503, headers: { 'Retry-After': '2' },
+          json: { detail: 'Die Bibliothek speichert gerade andere Änderungen. Versuche es gleich erneut.' } });
+      }
+      if (received.length === 2) {
         items = [first, other, refreshed];
         return route.fulfill({ status: 409, json: { detail: 'Ein Vorschlag hat sich geändert.' } });
       }
@@ -514,6 +518,11 @@ async function groupedPersonSuggestionsFlow(browser, errors, newPage, webBase) {
     await excluded.uncheck();
     await secondMark.check();
     await bulk.getByRole('button', { name: '3 Gesichter zuordnen', exact: true }).click();
+    await page.getByText('Die Bibliothek speichert gerade andere Änderungen. Versuche es gleich erneut.', { exact: true }).waitFor();
+    assert.equal(await firstMark.isChecked(), true);
+    assert.equal(await secondMark.isChecked(), true);
+    assert.equal(await excluded.isChecked(), false);
+    await bulk.getByRole('button', { name: '3 Gesichter zuordnen', exact: true }).click();
     await page.getByText('Ein Vorschlag hat sich geändert.', { exact: true }).waitFor();
     await secondMark.and(page.locator('input:not(:checked):enabled')).waitFor();
     assert.equal(await firstMark.isChecked(), true);
@@ -525,7 +534,7 @@ async function groupedPersonSuggestionsFlow(browser, errors, newPage, webBase) {
     const decision = (item, face_ids) => ({
       cluster_id: item.cluster_id, person_id: item.person_id, proposal_token: item.proposal_token, face_ids, scope: 'preview',
     });
-    assert.deepEqual(received, [second, refreshed].map((item) => ({
+    assert.deepEqual(received, [second, second, refreshed].map((item) => ({
       assignments: [decision(first, [16701]), decision(item, [16703, 16704])], record_history: true,
     })));
     await page.getByRole('button', { name: 'Vorschlag für Andrea Beispiel prüfen', exact: true }).waitFor();

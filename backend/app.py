@@ -11,7 +11,7 @@ import threading
 from collections import OrderedDict
 from concurrent.futures import Future
 from functools import partial, wraps
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager, closing, contextmanager
 from datetime import date, datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -55,7 +55,6 @@ from .db.errors import sqlite_is_busy
 from .db.schema import get_conn, init_db
 from .error_logging import (
     DEFAULT_FILE_LOG_LEVEL,
-    apply_persisted_file_log_level,
     configure_error_logging,
     install_global_exception_hooks,
 )
@@ -374,6 +373,25 @@ def _describe_background_activity() -> str | None:
 
 # How long an interactive write waits for a background pass to step aside.
 CLUSTER_YIELD_TIMEOUT_SECONDS = 2.0
+
+
+def _raise_if_sqlite_write_busy(error: sqlite3.OperationalError) -> None:
+    if sqlite_is_busy(error):
+        raise HTTPException(
+            status_code=503,
+            detail="Die Bibliothek speichert gerade andere Änderungen. Versuche es gleich erneut.",
+            headers={"Retry-After": "2"},
+        ) from error
+
+
+@contextmanager
+def _handle_sqlite_write_contention():
+    """Report a busy write after its transaction has rolled back."""
+    try:
+        yield
+    except sqlite3.OperationalError as error:
+        _raise_if_sqlite_write_busy(error)
+        raise
 
 
 def safe_cluster_mutation(function):
@@ -1426,7 +1444,9 @@ def api_full_changelog():
 @app.post("/api/changelog/current/acknowledge")
 def api_acknowledge_current_changelog():
     """Remember that the running version's notes were dismissed."""
-    with library.write_lock:
+    generation = library.get_generation()
+    with _handle_sqlite_write_contention(), library.write_lock:
+        library.get_generation(generation)
         set_last_seen_changelog_version(APP_VERSION)
     return {"version": APP_VERSION, "seen": True}
 
@@ -1840,71 +1860,64 @@ def _save_preview_cache_limit(value: object) -> int | None:
 
 @safe_cluster_mutation
 def _update_library_settings(data: dict, expected_library_id: str | None = None):
+    from .error_logging import set_runtime_file_log_level
+    from .services.storage import library_settings_transaction
+
     identity = get_person_suggestion_epoch()
     if expected_library_id is not None and expected_library_id != identity:
         raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Einstellungen neu.")
-    threshold = get_cluster_distance_threshold()
-    clustering_profile = get_clustering_profile()
-    block_separator = get_filename_person_block_separator()
-    joiner = get_filename_person_joiner()
-    file_log_level = get_file_log_level()
-    ui_theme = get_ui_theme()
-    automatic_update_checks = get_automatic_update_checks()
 
-    if "cluster_distance_threshold" in data:
-        threshold = validate_cluster_distance_threshold(data["cluster_distance_threshold"])
-        threshold = set_cluster_distance_threshold(threshold)
-        clustering_profile = get_clustering_profile()
-    if "clustering_strictness" in data:
-        strictness = validate_cluster_distance_threshold(data["clustering_strictness"])
-        clustering_profile = set_clustering_strictness(strictness)
-        threshold = clustering_profile["neighbor_threshold"]
-    if "filename_person_block_separator" in data:
-        block_separator = set_filename_person_block_separator(
-            str(data["filename_person_block_separator"])
-        )
-    if "filename_person_joiner" in data:
-        joiner = set_filename_person_joiner(str(data["filename_person_joiner"]))
-    if "filename_person_suffix_format" in data:
-        try:
-            set_filename_person_suffix_format(
-                str(data["filename_person_suffix_format"])
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if "file_log_level" in data:
-        try:
-            file_log_level = set_file_log_level(str(data["file_log_level"]))
-            apply_persisted_file_log_level()
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if "ui_theme" in data:
-        try:
-            ui_theme = set_ui_theme(str(data["ui_theme"]))
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if "automatic_update_checks" in data:
-        try:
-            automatic_update_checks = set_automatic_update_checks(
-                data["automatic_update_checks"]
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    if (
-        "cluster_distance_threshold" not in data
-        and "clustering_strictness" not in data
-        and "filename_person_block_separator" not in data
-        and "filename_person_joiner" not in data
-        and "filename_person_suffix_format" not in data
-        and "file_log_level" not in data
-        and "ui_theme" not in data
-        and "automatic_update_checks" not in data
-    ):
+    rename_keys = {"filename_person_block_separator", "filename_person_joiner", "filename_person_suffix_format"}
+    if not data.keys() & (rename_keys | {
+        "cluster_distance_threshold", "clustering_strictness", "file_log_level", "ui_theme", "automatic_update_checks",
+    }):
         raise HTTPException(
             status_code=400,
             detail="Es wurde keine Einstellung zum Speichern übermittelt.",
         )
+
+    requested_threshold = (
+        validate_cluster_distance_threshold(data["cluster_distance_threshold"])
+        if "cluster_distance_threshold" in data else None
+    )
+    requested_strictness = (
+        validate_cluster_distance_threshold(data["clustering_strictness"])
+        if "clustering_strictness" in data else None
+    )
+    with _handle_sqlite_write_contention():
+        threshold = get_cluster_distance_threshold()
+        clustering_profile = get_clustering_profile()
+        block_separator = get_filename_person_block_separator()
+        joiner = get_filename_person_joiner()
+        file_log_level = get_file_log_level()
+        ui_theme = get_ui_theme()
+        automatic_update_checks = get_automatic_update_checks()
+
+        try:
+            with library_settings_transaction(renames_changed=bool(data.keys() & rename_keys)) as conn:
+                if requested_strictness is not None:
+                    clustering_profile = set_clustering_strictness(requested_strictness, conn=conn)
+                    threshold = clustering_profile["neighbor_threshold"]
+                elif requested_threshold is not None:
+                    threshold = set_cluster_distance_threshold(requested_threshold, conn=conn)
+                    clustering_profile = get_clustering_profile(conn)
+                if "filename_person_block_separator" in data:
+                    block_separator = set_filename_person_block_separator(str(data["filename_person_block_separator"]), conn=conn)
+                if "filename_person_joiner" in data:
+                    joiner = set_filename_person_joiner(str(data["filename_person_joiner"]), conn=conn)
+                if "filename_person_suffix_format" in data:
+                    set_filename_person_suffix_format(str(data["filename_person_suffix_format"]), conn=conn)
+                if "file_log_level" in data:
+                    file_log_level = set_file_log_level(str(data["file_log_level"]), conn=conn)
+                if "ui_theme" in data:
+                    ui_theme = set_ui_theme(str(data["ui_theme"]), conn=conn)
+                if "automatic_update_checks" in data:
+                    automatic_update_checks = set_automatic_update_checks(data["automatic_update_checks"], conn=conn)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if "file_log_level" in data:
+        set_runtime_file_log_level(file_log_level)
 
     return {
         "library_id": identity,
@@ -2720,7 +2733,7 @@ def api_accept_person_suggestions(data: dict = Body(...)):
         )
     try:
         history_action = None
-        with shared_library_preview.local_face_history_allowed() as history_available:
+        with _handle_sqlite_write_contention(), shared_library_preview.local_face_history_allowed() as history_available:
             if data.get("record_history") is True and history_available:
                 updated, history_action = accept_person_suggestion_assignments(assignments, record_history=True)
             else:
@@ -3096,6 +3109,9 @@ def api_batch_update_faces(data: dict = Body(...)):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except sqlite3.OperationalError as error:
+        _raise_if_sqlite_write_busy(error)
+        raise
     reset_import_resources()
     mark_cluster_assignments_dirty(f"faces_batch:{action}")
     notify_clusters_changed(f"faces_batch:{action}")
