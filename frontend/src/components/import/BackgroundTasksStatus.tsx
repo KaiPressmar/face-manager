@@ -12,6 +12,7 @@ import {
   deleteThumbnailWarmupHistory,
   fetchImagePathCleanup,
   fetchImportQueue,
+  fetchPhotoSourceAvailability,
   fetchUpdateDownloadState,
   ImagePathCleanupStatus,
   ImportIssue,
@@ -21,7 +22,9 @@ import {
   pauseAutoClusterTask,
   pauseImportJob,
   pauseThumbnailWarmup,
+  PhotoSourceAvailability,
   processFolder,
+  recheckPhotoSources,
   retryImportIssues,
   resumeAutoClusterTask,
   resumeImportJob,
@@ -539,6 +542,8 @@ const BackgroundTasksStatus: React.FC<{
   const queueRevision = useRef(0);
   const [clustering, setClustering] = useState<AutoClusterTask | null>(null);
   const [thumbnails, setThumbnails] = useState<ThumbnailWarmupTask | null>(null);
+  const [photoSources, setPhotoSources] = useState<PhotoSourceAvailability["unavailable"]>([]);
+  const [checkingPhotoSources, setCheckingPhotoSources] = useState(false);
   const [libraryTasks, setLibraryTasks] = useState<BackgroundTaskView[]>([]);
   const [pathCleanup, setPathCleanup] = useState<ImagePathCleanupStatus | null>(null);
   const [updateDownload, setUpdateDownload] = useState<UpdateDownloadState | null>(null);
@@ -559,6 +564,15 @@ const BackgroundTasksStatus: React.FC<{
 
   useEffect(() => {
     let mounted = true;
+    const sourceRequest = new AbortController();
+    let receivedSourceEvent = false;
+    const unsubscribePhotoSources = subscribeToTopic<PhotoSourceAvailability>("photo-sources", ({ unavailable }) => {
+      receivedSourceEvent = true;
+      setPhotoSources(unavailable);
+    });
+    void fetchPhotoSourceAvailability(sourceRequest.signal).then(({ unavailable }) => {
+      if (mounted && !receivedSourceEvent) setPhotoSources(unavailable);
+    }).catch(() => { /* Keep the last known state during a connection interruption. */ });
     let receivedPathEvent = false;
     let receivedUpdateEvent = false;
     let lastPathState: ImagePathCleanupStatus | null = null;
@@ -666,6 +680,8 @@ const BackgroundTasksStatus: React.FC<{
     }).catch(() => {});
     return () => {
       mounted = false;
+      sourceRequest.abort();
+      unsubscribePhotoSources();
       window.clearTimeout(pathTimer);
       unsubscribeImports();
       unsubscribeClustering();
@@ -736,6 +752,20 @@ const BackgroundTasksStatus: React.FC<{
   const retryInFlight = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [historyConfirmation, setHistoryConfirmation] = useState<BackgroundTaskView | "all" | null>(null);
+
+  const checkPhotoSources = async () => {
+    setCheckingPhotoSources(true);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      await recheckPhotoSources();
+      setActionNotice("Die Speicherorte werden erneut geprüft.");
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Die Prüfung konnte nicht gestartet werden.");
+    } finally {
+      setCheckingPhotoSources(false);
+    }
+  };
 
   const retryImport = async (task: BackgroundTaskView) => {
     if (!task.retryFolder || busyTaskId !== null || retryInFlight.current) return;
@@ -875,8 +905,10 @@ const BackgroundTasksStatus: React.FC<{
     ? "Letzter bekannter Stand"
     : sharedCount === 1 ? SHARED_ACTIVITY_STATUS[sharedFolders[0].status] : `${sharedCount} gemeinsame Ordner`;
   const sharedConflicts = sharedLibrary?.conflict_count ?? sharedLibrary?.conflicts?.length ?? 0;
+  const photoSourcesOffline = photoSources.length > 0;
   const compactLabel =
-    activeTasks.length > 0
+    photoSourcesOffline ? "Speicher nicht erreichbar"
+      : activeTasks.length > 0
       ? `${activeTasks.length} ${activeTasks.length === 1 ? "Aufgabe" : "Aufgaben"}`
       : unseenFinished > 0
         ? `${unseenFinished} abgeschlossen`
@@ -904,10 +936,10 @@ const BackgroundTasksStatus: React.FC<{
         ref={triggerRef}
         data-help-anchor="activities"
         type="button"
-        className={`activity-center__trigger${activeTasks.length > 0 ? " activity-center__trigger--busy" : ""}`}
+        className={`activity-center__trigger${activeTasks.length > 0 ? " activity-center__trigger--busy" : ""}${photoSourcesOffline ? " activity-center__trigger--source-offline" : ""}`}
         aria-expanded={open}
         aria-controls="activity-center-popover"
-        aria-label={activeTasks.length ? `Aktivitäten (${compactLabel})` : "Aktivitäten"}
+        aria-label={activeTasks.length || photoSourcesOffline ? `Aktivitäten (${compactLabel})` : "Aktivitäten"}
         onClick={() => setIsPinned((current) => !current)}
         title="Aktivitäten öffnen"
       >
@@ -915,7 +947,7 @@ const BackgroundTasksStatus: React.FC<{
         <span className="activity-center__trigger-copy">
           <strong className="activity-center__status-label">{compactLabel}</strong>
           <strong className="activity-center__compact-label" aria-hidden="true">Aktivitäten</strong>
-          <small>{compactEta}</small>
+          <small>{photoSourcesOffline ? "Wiederverbindung wird geprüft" : compactEta}</small>
         </span>
         {unseenFinished > 0 && <b aria-label={`${unseenFinished} neue Abschlüsse`}>{unseenFinished}</b>}
       </button>
@@ -947,6 +979,27 @@ const BackgroundTasksStatus: React.FC<{
           )}
           {actionError && <p className="activity-center__connection" role="alert">{actionError}</p>}
           {actionNotice && <p className="activity-center__connection" role="status">{actionNotice}</p>}
+
+          {photoSourcesOffline && (
+            <section className="activity-center__section activity-center__sources" aria-labelledby="activity-photo-sources">
+              <h3 id="activity-photo-sources">Foto-Speicherorte nicht erreichbar</h3>
+              <p>Ist der Datenträger verbunden? Binde ihn wieder ein. Face Manager prüft die Verbindung automatisch und setzt wartende Aufgaben fort. Wenn der Ordner verschoben wurde, kannst du unter „Ordner verwalten“ den neuen Speicherort wählen.</p>
+              <ul>
+                {photoSources.map((source) => (
+                  <li key={source.path}>
+                    <strong>{source.path}</strong>
+                    {source.folders.length > 1 && <small>{countWithLabel(source.folders.length, "Bilderordner", "Bilderordner")}</small>}
+                  </li>
+                ))}
+              </ul>
+              <div className="activity-task__actions">
+                <button type="button" className="secondary-button" disabled={checkingPhotoSources} onClick={() => void checkPhotoSources()}>
+                  Jetzt erneut prüfen
+                </button>
+                <a href={navigationHash({ page: "people" })} onClick={openTaskDetails}>Zu Bilder</a>
+              </div>
+            </section>
+          )}
 
           {activeTasks.length > 0 && (
             <div className="activity-center__section">

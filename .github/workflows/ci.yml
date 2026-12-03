@@ -193,6 +193,8 @@ jobs:
         with:
           python-version: '3.12'
           architecture: x64
+      - name: Install the JPEG decoder used by the preview cache
+        run: python -m pip install "pillow>=10,<13"
       - name: Test Windows preview cache and recovery file operations
         run: >-
           python -m unittest

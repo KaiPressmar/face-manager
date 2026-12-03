@@ -9,10 +9,14 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- „Aktivitäten“ meldet nicht erreichbare Foto-Speicherorte. Sobald der Datenträger wieder verfügbar ist, setzt Face Manager wartende Aufgaben fort.
+
 - Suche in „Bilder“ mit einem Modellpaket nach Motiven wie „Zug“ oder „Hund“. Die Inhaltssuche läuft lokal auf deinem Rechner.
 - Wenn du den Rechner gerade frei hast, kannst du in „Aktivitäten“ die Vorbereitung beider Fotosuchen vorübergehend beschleunigen.
 
 ### Verbessert
+
+- Ältere Bibliotheken ergänzen fehlende Fotodaten, Fotosuchindizes und Vorschauen automatisch im Hintergrund, sobald die Originale erreichbar und überprüfbar sind.
 
 - Andere Importe können weiterlaufen, während ein Import pausiert. Beim Fortsetzen bleiben bereits hinzugefügte Fotos und offene Prüfungen erhalten.
 - Karten, Vorschauen und Aktionen erhalten Vorrang, wenn Face Manager gleichzeitig Fotos und Gesichter im Hintergrund verarbeitet.

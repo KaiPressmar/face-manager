@@ -132,7 +132,10 @@ from .services.filename_format import (
     build_filename_person_format_summary,
 )
 from .services.filesystem_paths import filesystem_path
+from .services.photo_data_backfill import PhotoDataBackfill
 from .services.photo_identity import RegisteredPhotoChanged, file_identity
+from .services.photo_source_monitor import PhotoSourceMonitor
+from .services.source_availability import load_photo_source_expectation, probe_photo_source
 from .services.photo_work import PhotoWork, WorkCost
 from .services.library_recovery import (
     arm_restore, commit_restore, has_pending_restore,
@@ -629,6 +632,7 @@ def is_backend_idle_for_thumbnail_warmup() -> bool:
 face_thumbnail_warmup_queue = FaceThumbnailWarmupQueue(
     is_idle=lambda: is_backend_idle_for_thumbnail_warmup() and not photo_work.boosted(),
     on_change=_publish_thumbnail_warmup,
+    source_available=lambda path: not photo_source_monitor.is_unavailable(path),
     work_slot=lambda: photo_work.slot(
         "thumbnail-warmup", _source_scan_idle, cost=WorkCost(memory_mib=96, io=1),
     ),
@@ -893,7 +897,9 @@ visual_search = VisualSearchService(
     is_idle=_visual_analysis_may_run,
     generation=library.get_generation,
     model_loader=lambda: load_visual_encoder(get_data_root()),
-    encoder_version=VISUAL_ENCODER_VERSION,
+    encoder_version=VISUAL_ENCODER_VERSION, vector_dimensions=1280,
+    on_unavailable=lambda path: photo_source_monitor.observe_failure(path),
+    source_available=lambda path: not photo_source_monitor.is_unavailable(path),
     parallelism=photo_work.parallelism,
     work_slot=lambda: photo_work.background_slot(_visual_analysis_may_run, "similarity-index"),
 )
@@ -902,7 +908,9 @@ semantic_search = VisualSearchService(
     is_idle=_visual_analysis_may_run,
     generation=library.get_generation,
     model_loader=lambda: load_semantic_encoder(get_data_root()),
-    encoder_version=SEMANTIC_ENCODER_VERSION,
+    encoder_version=SEMANTIC_ENCODER_VERSION, vector_dimensions=768,
+    on_unavailable=lambda path: photo_source_monitor.observe_failure(path),
+    source_available=lambda path: not photo_source_monitor.is_unavailable(path),
     parallelism=photo_work.parallelism,
     work_slot=lambda: photo_work.background_slot(_visual_analysis_may_run, "semantic-index"),
 )
@@ -915,6 +923,70 @@ def _photo_indexes():
 def _wake_photo_indexes() -> None:
     for service in _photo_indexes():
         service.wake()
+
+
+def _photo_source_roots() -> tuple[int, list[str]]:
+    library.start_read()
+    try:
+        generation = library.get_generation()
+        with closing(get_conn()) as conn:
+            return generation, [row[0] for row in conn.execute("SELECT folder_path FROM import_source")]
+    finally:
+        library.finish_read()
+
+
+def _probe_library_source(generation: int, path: str, stop: threading.Event):
+    library.start_read()
+    try:
+        library.get_generation(generation)
+        with closing(get_conn()) as conn:
+            expected = load_photo_source_expectation(conn, path)
+    finally:
+        library.finish_read()
+    result = probe_photo_source(path, expected=expected, stop=stop)
+    library.get_generation(generation)
+    return result
+
+
+def _photo_source_returned(generation: int, root: str) -> None:
+    with library.write_lock:
+        library.get_generation(generation)
+        if not photo_source_monitor.running:
+            return
+        import_queue.retry_waiting_sources(root)
+        import_sources.retry_offline_sources(root)
+        photo_data_backfill.wake()
+        geo_backfill.retry_unavailable(root)
+        face_thumbnail_warmup_queue.wake()
+        prefix = root.rstrip(os.sep) + os.sep
+        end = prefix[:-1] + chr(ord(os.sep) + 1)
+        with closing(get_conn()) as conn:
+            image_ids = [row[0] for row in conn.execute(
+                "SELECT DISTINCT image_id FROM image_location WHERE path >= ? AND path < ? LIMIT 512",
+                (prefix, end),
+            )]
+        face_thumbnail_warmup_queue.retry_gallery(image_ids)
+        for service in _photo_indexes():
+            service.retry_unavailable(generation, image_ids)
+
+
+photo_source_monitor = PhotoSourceMonitor(
+    roots=_photo_source_roots, probe=_probe_library_source,
+    publish=lambda payload: event_hub.publish("photo-sources", payload),
+    recovered=_photo_source_returned,
+)
+
+photo_data_backfill = PhotoDataBackfill(
+    generation=library.get_generation,
+    write_lock=library.write_lock,
+    work_slot=lambda: photo_work.slot(
+        "photo-data-backfill", lambda: _source_scan_idle() and not photo_work.boosted(),
+        cost=WorkCost(memory_mib=384, io=1),
+    ),
+    on_change=_wake_photo_indexes,
+    on_unavailable=photo_source_monitor.observe_failure,
+)
+geo_backfill.on_unavailable = photo_source_monitor.observe_failure
 
 
 async def _watch_photo_work() -> None:
@@ -974,6 +1046,7 @@ def _stop_background_workers(assist_thread: threading.Thread | None, timeout: fl
         import_queue, import_sources, auto_cluster_queue, *_photo_indexes(),
         person_suggestion_worker, assignment_review_worker, geo_backfill,
         image_path_cleanup, face_thumbnail_warmup_queue, shared_library_preview,
+        photo_data_backfill, photo_source_monitor,
     )
     idle_recluster_scheduler.stop()
     for worker in workers:
@@ -1026,6 +1099,8 @@ async def lifespan(_app: FastAPI):
             _publish_imports(library_replaced=True)
             import_queue.start()
             import_sources.start()
+            photo_source_monitor.start()
+            photo_data_backfill.start()
             if not schedule_version_clustering_upgrade():
                 run_startup_repairs()
             face_thumbnail_warmup_queue.start()
@@ -1083,6 +1158,18 @@ app.include_router(create_semantic_search_router(semantic_search, get_data_root(
 
 def _photo_work_pending() -> bool:
     return any(service.background_pending() for service in _photo_indexes())
+
+
+@app.get("/api/photo-sources/availability")
+def photo_source_status(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return photo_source_monitor.snapshot()
+
+
+@app.post("/api/photo-sources/recheck", status_code=202)
+def recheck_photo_sources():
+    photo_source_monitor.retry()
+    return {"scheduled": True}
 
 
 @app.get("/api/photo-work/status")
@@ -1986,6 +2073,7 @@ def api_import_database(
     upload = backup = None
     changed = committing = False
     restore_gate = drain_started = geo_stopped = suggestion_worker_stopped = review_worker_stopped = False
+    photo_data_was_running = False
     rename_quarantined_count = 0
 
     try:
@@ -1998,6 +2086,7 @@ def api_import_database(
             library.restoring = restore_gate = True
             library.generation += 1
             _pending_image_geometry.clear()
+        photo_source_monitor.invalidate()
         photo_work.reset_boost()
         if not all(service.drain_library_reads() for service in _photo_indexes()):
             raise HTTPException(409, "Die Bildsuche schließt noch eine Anfrage. Bitte versuche es erneut.")
@@ -2027,7 +2116,8 @@ def api_import_database(
         if not image_path_cleanup.stop():
             raise HTTPException(409, "Die Pfadprüfung läuft noch. Bitte versuche es erneut.")
         geo_stopped = True
-        if not geo_backfill.stop() or not photo_work.drain_background():
+        photo_data_was_running = photo_data_backfill.indexing
+        if not geo_backfill.stop() or not photo_data_backfill.stop() or not photo_work.drain_background():
             raise HTTPException(409, "Hintergrundarbeiten werden noch beendet. Bitte versuche es erneut.")
 
         shared_library_preview.prepare_replacement()
@@ -2110,6 +2200,9 @@ def api_import_database(
                 shared_library_preview.library_changed(restoring=False)
                 face_thumbnail_warmup_queue.wake()
                 _wake_photo_indexes()
+                photo_source_monitor.retry()
+                if photo_data_was_running or (recovering and photo_source_monitor.running):
+                    photo_data_backfill.start()
         for path in (upload, None if library.recovery_required else backup):
             if path is not None:
                 try:
@@ -2197,7 +2290,11 @@ def api_create_import(request: Request, data: dict = Body(...)):
 
     folder_path = normalize_import_folder_path(data["folder_path"])
 
-    defer_check = folder_path.startswith(("\\\\", "//")) or shared_library_preview.contains_source(folder_path)
+    with closing(get_conn()) as conn:
+        registered_source = conn.execute(
+            "SELECT 1 FROM import_source WHERE folder_path = ?", (folder_path,),
+        ).fetchone() is not None
+    defer_check = registered_source or folder_path.startswith(("\\\\", "//")) or shared_library_preview.contains_source(folder_path)
     if not defer_check and not os.path.isdir(folder_path):
         raise HTTPException(
             status_code=400,
@@ -3495,12 +3592,46 @@ def _close_open_photo(available):
         available[1].close()
 
 
+def _note_photo_source_failure(path: str, error: OSError) -> bool:
+    if isinstance(error, RegisteredPhotoChanged):
+        return False
+    if isinstance(error, (FileNotFoundError, NotADirectoryError)):
+        photo_source_monitor.observe_failure(path)
+        return photo_source_monitor.is_unavailable(path) or not os.path.isdir(
+            filesystem_path(os.path.dirname(path) or ".")
+        )
+    if error.errno is not None or getattr(error, "winerror", None) is not None:
+        photo_source_monitor.observe_failure(path, retry_on_reachable=True)
+        return True
+    return False
+
+
+def _photo_source_unavailable() -> HTTPException:
+    return HTTPException(
+        503, "Der Speicherort des Fotos ist gerade nicht erreichbar. Binde den Datenträger ein und versuche es erneut.",
+        headers={"Retry-After": "3"},
+    )
+
+
+def _open_photo_for_download(image_id: int):
+    unavailable = False
+
+    def note_failure(path: str, error: OSError) -> None:
+        nonlocal unavailable
+        unavailable = _note_photo_source_failure(path, error) or unavailable
+
+    available = open_available_image_file(image_id, on_unavailable=note_failure)
+    if available is None and unavailable:
+        raise _photo_source_unavailable()
+    return available
+
+
 @app.get("/api/images/{image_id}/file")
 async def get_image(image_id: int, request: Request = None):
     """Stream the same open file that was verified against the library."""
     generation = library.get_generation()
     try:
-        available = await _run_source_work(partial(open_available_image_file, image_id), discard=_close_open_photo)
+        available = await _run_source_work(partial(_open_photo_for_download, image_id), discard=_close_open_photo)
     except RegisteredPhotoChanged as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if available is None:
@@ -3607,18 +3738,20 @@ def _remember_image_geometry(
 def _load_registered_preview(image_id: int, content_hash: str, generation: int):
     library.get_generation(generation)
     locations = list_image_locations([image_id], include_source_hash=True).get(image_id, ())
-    failed = False
+    failed = unavailable = False
     for location in locations:
         library.get_generation(generation)
         source = location["path"]
         try:
             return decode_verified_preview(source, location.get("source_hash", content_hash))
-        except FileNotFoundError:
-            continue
-        except (OSError, ValueError, Image.DecompressionBombError):
+        except OSError as error:
+            unavailable = _note_photo_source_failure(source, error) or unavailable
+            failed = failed or not isinstance(error, FileNotFoundError)
+        except (ValueError, Image.DecompressionBombError):
             failed = True
-            continue
 
+    if unavailable:
+        raise _photo_source_unavailable()
     if failed:
         raise HTTPException(status_code=422, detail="Das Vorschaubild konnte nicht erstellt werden.")
     raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")
@@ -3626,17 +3759,20 @@ def _load_registered_preview(image_id: int, content_hash: str, generation: int):
 
 def _render_legacy_preview(request: PreviewRequest, image_id: int, generation: int) -> Path:
     library.get_generation(generation)
-    failed = False
+    failed = unavailable = False
     for location in list_image_locations([image_id]).get(image_id, ()):
         library.get_generation(generation)
         try:
             if request.box is not None:
                 return ensure_face_thumbnail(request.preview_id, location["path"], request.box)
             return Path(ensure_image_thumbnail(request.preview_id, location["path"]))
-        except FileNotFoundError:
-            continue
-        except (OSError, ValueError, Image.DecompressionBombError):
+        except OSError as error:
+            unavailable = _note_photo_source_failure(location["path"], error) or unavailable
+            failed = failed or not isinstance(error, FileNotFoundError)
+        except (ValueError, Image.DecompressionBombError):
             failed = True
+    if unavailable:
+        raise _photo_source_unavailable()
     if failed:
         raise HTTPException(status_code=422, detail="Das Vorschaubild konnte nicht erstellt werden.")
     raise HTTPException(status_code=404, detail="Das Bild wurde nicht gefunden.")

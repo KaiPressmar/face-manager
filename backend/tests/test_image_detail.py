@@ -179,8 +179,10 @@ class ImageDetailWithoutFacesTest(unittest.IsolatedAsyncioTestCase):
             root.mkdir(parents=True)
             source_a = root / ("42-" + "a" * 24 + ".jpg")
             source_b = root / ("42-" + "b" * 24 + ".jpg")
-            source_a.write_bytes(b"preview a")
-            source_b.write_bytes(b"preview b")
+            with Image.new("RGB", (4, 4), "red") as preview:
+                preview.save(source_a)
+            with Image.new("RGB", (4, 4), "blue") as preview:
+                preview.save(source_b)
             crop.return_value = source_a
             first = await app.api_face_crop(42, SimpleNamespace(headers={}))
             etag = first.headers["etag"]
@@ -318,7 +320,8 @@ class ImageDetailWithoutFacesTest(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as folder:
             cached = Path(folder) / ("thumbnails/images/0000/5-" + "a" * 20 + ".jpg")
             cached.parent.mkdir(parents=True)
-            cached.write_bytes(b"warm preview")
+            with Image.new("RGB", (4, 4), "blue") as preview:
+                preview.save(cached)
             with (
                 patch.object(app, "_SOURCE_TIMEOUT_SECONDS", 0.2),
                 patch.object(app, "get_image_preview_source", return_value={"image_id": 5, "content_hash": "hash"}),
@@ -334,7 +337,7 @@ class ImageDetailWithoutFacesTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual([error.status_code for error in timeouts], [503] * len(workers))
                     self.assertFalse(any(event.is_set() for event in finished))
                     response = await app.get_image_thumbnail(5, SimpleNamespace(headers={}))
-                    self.assertEqual(response.body, b"warm preview")
+                    self.assertEqual(response.body, cached.read_bytes())
                 finally:
                     release.set()
                     await asyncio.gather(*[asyncio.to_thread(event.wait, 2) for event in finished])

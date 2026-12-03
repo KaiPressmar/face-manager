@@ -1166,6 +1166,18 @@ class ImportQueue:
                 or (include_paused and any(job.status == "paused" for job in self._jobs.values()))
             )
 
+    def retry_waiting_sources(self, root: str | None = None) -> None:
+        """Probe existing waiting jobs now. Leave paused jobs and new work alone."""
+        with self._condition:
+            now = time.monotonic()
+            normalized = os.path.normcase(os.path.normpath(root)) if root is not None else None
+            for job_id, (_, delay) in self._source_retries.items():
+                folder = os.path.normcase(os.path.normpath(self._jobs[job_id].folder_path))
+                if (normalized is None or folder == normalized
+                        or folder.startswith(normalized.rstrip(os.sep) + os.sep)):
+                    self._source_retries[job_id] = (now, delay)
+            self._condition.notify_all()
+
     def snapshot(self) -> dict:
         """Return current, queued, and retained terminal jobs.
 
@@ -1835,13 +1847,13 @@ class ImportQueue:
             self._source_probes.add(job_id)
             threading.Thread(
                 target=self._probe_source,
-                args=(job_id, self._jobs[job_id].folder_path, self._cancel_events[job_id]),
+                args=(job_id, self._jobs[job_id].folder_path, self._cancel_events[job_id], deadline),
                 name="face-import-source-probe",
                 daemon=True,
             ).start()
         return None
 
-    def _probe_source(self, job_id: str, folder_path: str, control: ImportTaskControl) -> None:
+    def _probe_source(self, job_id: str, folder_path: str, control: ImportTaskControl, deadline: float) -> None:
         available = False
         try:
             check_import_source(folder_path)
@@ -1871,9 +1883,10 @@ class ImportQueue:
                     self._source_retries.pop(job_id, None)
                     self._queue_dormant_job(job_id)
             if job_id in self._source_retries:
-                _, delay = self._source_retries[job_id]
-                delay = min(self.SOURCE_PROBE_MAX_DELAY, delay * 2)
-                self._source_retries[job_id] = (time.monotonic() + delay, delay)
+                due, delay = self._source_retries[job_id]
+                if due == deadline:
+                    delay = min(self.SOURCE_PROBE_MAX_DELAY, delay * 2)
+                    self._source_retries[job_id] = (time.monotonic() + delay, delay)
                 return
         self._notify_change()
 

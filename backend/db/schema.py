@@ -1040,6 +1040,14 @@ def _initialize_schema(conn, *, scan_sources: bool):
 
     _create_album_tables(cur)
     _migrate_image_locations(conn, scan_sources=scan_sources)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS photo_data_backfill_retry (
+            location_id INTEGER PRIMARY KEY,
+            reason TEXT NOT NULL,
+            retry_after INTEGER NOT NULL,
+            FOREIGN KEY(location_id) REFERENCES image_location(id) ON DELETE CASCADE
+        )
+    """)
     cur.execute(
         """
         CREATE TABLE IF NOT EXISTS image_rename_intent (

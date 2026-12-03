@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import sqlite3
+import stat
 import struct
 import tempfile
 import threading
@@ -15,6 +16,7 @@ from collections import deque
 from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
+from itertools import islice
 from math import log
 from pathlib import Path
 from typing import Protocol
@@ -24,7 +26,7 @@ from PIL import Image, ImageOps
 
 from ..db import schema
 from ..db.errors import sqlite_is_busy
-from .photo_identity import file_identity, open_registered_photo
+from .photo_identity import RegisteredPhotoChanged, file_identity, open_registered_photo
 
 logger = logging.getLogger(__name__)
 MAX_INDEX_IMAGES = 50_000
@@ -38,6 +40,8 @@ _DEFERRED = object()
 _SCAN_INTERVAL_SECONDS = 60
 _IDLE_RETRY_SECONDS = 2
 _RETRY_SECONDS = 900
+_VECTOR_AUDIT_SECONDS = 900
+_MAX_SOURCE_RETRIES = 512
 _INDEX_DTYPE = np.dtype("<f2")
 _FINGERPRINT_EDGE = 12
 _GRADIENT_EDGE = 9
@@ -152,10 +156,13 @@ class VisualSearchService:
         generation: Callable[[], int],
         model_loader: Callable[[], VisualEncoder],
         encoder_version: str | None = None,
+        vector_dimensions: int | None = None,
         index_name: str = "visual-search",
         fingerprints: bool = True,
         parallelism: Callable[[], int] | None = None,
         work_slot: Callable[[], AbstractContextManager[bool]] | None = None,
+        on_unavailable: Callable[[str], None] | None = None,
+        source_available: Callable[[str], bool] = lambda _path: True,
     ):
         self._data_root = Path(data_root)
         self._settings_path = self._data_root / f"{index_name}-settings.json"
@@ -165,9 +172,16 @@ class VisualSearchService:
         self._generation = generation
         self._model_loader = model_loader
         self._known_version = encoder_version
+        if vector_dimensions is not None and not 0 < vector_dimensions <= _MAX_VECTOR_SIZE:
+            raise ValueError("Invalid visual encoder dimensions")
+        self._vector_dimensions = vector_dimensions
+        self._next_vector_audit = 0.0
+        self._source_retries: tuple[int, frozenset[int]] | None = None
         self._fingerprints = fingerprints
         self._parallelism = parallelism
         self._work_slot = work_slot or (lambda: nullcontext(True))
+        self._on_unavailable = on_unavailable
+        self._source_available = source_available
         self._lock = threading.RLock()
         self._inference_condition = threading.Condition()
         self._inferences = 0
@@ -253,15 +267,19 @@ class VisualSearchService:
             return
         version = self._known_version or (self._encoder.version if self._encoder else None)
         if version and self._index_path.is_file():
-            with self._read_index((generation, self._revision)) as conn:
-                self._total = self._total_photos(conn)
-                self._indexed, self._unavailable = conn.execute(f"""
-                    SELECT count(entry.vector), count(entry.retry_after)
-                    FROM visual.photo_vector entry JOIN image
-                        ON image.id = entry.image_id AND image.content_hash = entry.content_hash
-                    WHERE entry.encoder_version = ? AND {_CURRENT_PHOTO}
-                    """, (version,)).fetchone()
-        else:
+            try:
+                with self._read_index((generation, self._revision)) as conn:
+                    self._total = self._total_photos(conn)
+                    self._indexed, self._unavailable = conn.execute(f"""
+                        SELECT count(entry.vector), count(entry.retry_after)
+                        FROM visual.photo_vector entry JOIN image
+                            ON image.id = entry.image_id AND image.content_hash = entry.content_hash
+                        WHERE entry.encoder_version = ? AND {_CURRENT_PHOTO}
+                        """, (version,)).fetchone()
+            except VisualSearchError:
+                if self._index_path.is_file():
+                    raise
+        if not version or not self._index_path.is_file():
             with self.library_read(generation) as conn:
                 self._total = self._total_photos(conn)
         self._counts_loaded = True
@@ -315,6 +333,25 @@ class VisualSearchService:
                 self._worker = threading.Thread(target=self._run, name=f"{self._index_name}-index", daemon=True)
                 self._worker.start()
             self._signal.set()
+
+    def retry_unavailable(self, generation: int, image_ids: Collection[int]) -> None:
+        """Queue a bounded retry for affected photos without doing database I/O."""
+        wanted = {image_id for image_id in islice(image_ids, _MAX_SOURCE_RETRIES) if image_id > 0}
+        if not wanted:
+            return
+        with self._lock:
+            if not self._enabled or self._paused or (
+                self._scan_generation is not None and generation < self._scan_generation
+            ):
+                return
+            queued_generation, queued = self._source_retries or (generation, frozenset())
+            if generation < queued_generation:
+                return
+            if generation != queued_generation:
+                queued = frozenset()
+            added = islice(wanted - queued, _MAX_SOURCE_RETRIES - len(queued))
+            self._source_retries = generation, queued.union(added)
+            self.wake()
 
     def request_stop(self) -> None:
         with self._lock:
@@ -436,6 +473,90 @@ class VisualSearchService:
                     self._encoder = None
                 condition.notify_all()
 
+    def _observe_dimensions(self, dimensions: int) -> None:
+        with self._lock:
+            if self._vector_dimensions is None:
+                self._vector_dimensions = dimensions
+                self._next_vector_audit = 0.0
+                self._signal.set()
+            elif self._vector_dimensions != dimensions:
+                raise RuntimeError("Visual encoder returned inconsistent vector dimensions")
+
+    def _mark_vector_audit(self) -> None:
+        with self._lock:
+            self._next_vector_audit = 0.0
+            self.wake()
+
+    def _valid_vector_shape(self, vector) -> bool:
+        if not isinstance(vector, bytes) or len(vector) % _INDEX_DTYPE.itemsize:
+            return False
+        dimensions = len(vector) // _INDEX_DTYPE.itemsize
+        return 0 < dimensions <= _MAX_VECTOR_SIZE and (
+            self._vector_dimensions is None or self._vector_dimensions == dimensions
+        )
+
+    @staticmethod
+    def _valid_vector_values(vector: bytes) -> bool:
+        values = np.frombuffer(vector, dtype=_INDEX_DTYPE).astype(np.float32)
+        return 0.9 <= np.dot(values, values) <= 1.1
+
+    @staticmethod
+    def _corruption_error(error: sqlite3.DatabaseError) -> bool:
+        code = getattr(error, "sqlite_errorcode", None)
+        if code is not None:
+            return code & 0xFF in (11, 26)  # SQLITE_CORRUPT, SQLITE_NOTADB
+        detail = str(error).lower()
+        return any(text in detail for text in ("database disk image is malformed", "file is not a database", "database corruption"))
+
+    def _recover_index_if_invalid(self, request: tuple[int, int], error: sqlite3.DatabaseError) -> bool:
+        if not self._corruption_error(error):
+            return False
+        with self._lock:
+            self._check_current(*request)
+            if self._readers:
+                return False
+            # An attached query can also report primary-library corruption.
+            # Only a self-contained check of the sidecar may authorize moving it.
+            index_paths = [
+                self._index_path.with_name(self._index_path.name + suffix)
+                for suffix in ("-journal", "-wal", "-shm", "")
+            ]
+            present = []
+            for path in index_paths:
+                try:
+                    info = path.lstat()
+                except FileNotFoundError:
+                    continue
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    return False
+                present.append(path)
+            if self._index_path not in present:
+                return False
+            try:
+                uri = self._index_path.resolve().as_uri() + "?mode=ro"
+                with closing(sqlite3.connect(uri, uri=True, timeout=.3)) as conn:
+                    damaged = conn.execute("PRAGMA quick_check(1)").fetchone() != ("ok",)
+            except sqlite3.DatabaseError as diagnosis:
+                damaged = self._corruption_error(diagnosis)
+            if not damaged:
+                return False
+            self._check_current(*request)
+
+            # Move only the owned derived index and its old SQLite sidecars.
+            # Sidecars leave first so a new index can never pick up an old WAL.
+            quarantine = Path(tempfile.mkdtemp(prefix=f"{self._index_name}-damaged-", dir=self._data_root))
+            for path in present:
+                os.replace(path, quarantine / path.name)
+            self._revision += 1
+            self._state = "pending"
+            self._indexed = self._unavailable = 0
+            self._counts_loaded = False
+            self._next_vector_audit = 0.0
+            self.wake()
+            logger.warning("Moved damaged derived index %s to %s", self._index_name, quarantine)
+            return True
+
     def _connect_index(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._index_path, timeout=.3)
         conn.execute("PRAGMA wal_autocheckpoint = 32")
@@ -478,14 +599,21 @@ class VisualSearchService:
             if not self._index_path.is_file():
                 raise VisualSearchError(409, "Die Bildanalyse hat noch keinen Suchindex aufgebaut.")
             self._readers += 1
+        failure = None
         try:
             with self.library_read(*request) as conn:
                 index_uri = self._index_path.resolve().as_uri() + "?mode=ro"
                 conn.execute("ATTACH DATABASE ? AS visual", (index_uri,))
                 yield conn
+        except sqlite3.DatabaseError as error:
+            failure = error
         finally:
             with self._lock:
                 self._readers -= 1
+        if failure is not None:
+            if self._recover_index_if_invalid(request, failure):
+                raise VisualSearchError(409, "Der Suchindex wird neu aufgebaut.") from failure
+            raise failure
 
     @staticmethod
     def _total_photos(conn: sqlite3.Connection) -> int:
@@ -494,7 +622,14 @@ class VisualSearchService:
     def _start_scan(self, request: tuple[int, int], version: str) -> int:
         with self._lock:
             self._check_current(*request)
-            self._initialize_index()
+            try:
+                self._initialize_index()
+            except sqlite3.DatabaseError as error:
+                if self._recover_index_if_invalid(request, error):
+                    raise VisualSearchError(409, "Der Suchindex wird neu aufgebaut.") from error
+                raise
+            audit = time.monotonic() >= self._next_vector_audit
+            retry = self._source_retries
         with self._read_index(request) as conn:
             conn.execute("BEGIN")
             total = self._total_photos(conn)
@@ -503,33 +638,72 @@ class VisualSearchService:
                     SELECT id FROM image WHERE {_CURRENT_PHOTO} ORDER BY id LIMIT ?
                 )
                 """, (MAX_INDEX_IMAGES,)).fetchone()[0]
-            matching = conn.execute(f"""
-                SELECT entry.image_id, entry.vector IS NOT NULL
+            rows = conn.execute(f"""
+                SELECT entry.image_id, entry.vector IS NOT NULL, typeof(entry.vector), length(entry.vector),
+                       CASE WHEN ? THEN entry.vector END, entry.retry_after
                 FROM visual.photo_vector entry JOIN image
                     ON image.id = entry.image_id AND image.content_hash = entry.content_hash
                 WHERE image.id <= ? AND entry.encoder_version = ? AND {_CURRENT_PHOTO}
-                """, (max_id, version)).fetchall()
+                """, (audit, max_id, version))
+            match_ids = []
+            indexed = unavailable = 0
+            vector_bytes = (self._vector_dimensions or 0) * _INDEX_DTYPE.itemsize
+            while batch := rows.fetchmany(256):
+                self._check_current(*request)
+                if self._stop.is_set() or not self._is_idle():
+                    raise VisualSearchError(409, "Die Bildanalyse wartet auf freie Ressourcen.")
+                for image_id, present, kind, size, vector, retry_after in batch:
+                    if not present:
+                        if isinstance(retry_after, int):
+                            match_ids.append(image_id)
+                            unavailable += 1
+                        continue
+                    if (kind == "blob" and 0 < size <= _MAX_VECTOR_SIZE * _INDEX_DTYPE.itemsize
+                            and size % _INDEX_DTYPE.itemsize == 0 and size == (vector_bytes or size)
+                            and (not audit or self._valid_vector_values(vector))):
+                        match_ids.append(image_id)
+                        indexed += 1
+            affected = []
+            if retry and retry[0] == request[0]:
+                affected = conn.execute(f"""
+                    SELECT id, content_hash FROM image WHERE id IN (SELECT value FROM json_each(?))
+                        AND {_CURRENT_PHOTO}
+                    """, (json.dumps(list(retry[1])),)).fetchall()
         with self._lock:
             self._check_current(*request)
-            self._total = total
-            self._indexed = sum(has_vector for _, has_vector in matching)
-            self._unavailable = len(matching) - self._indexed
-            self._counts_loaded = True
-            self._state = "indexing" if self._indexed < min(total, MAX_INDEX_IMAGES) else "ready"
             # Reconcile once per scan so replaced files and old library
             # contents cannot grow the retained index over the configured cap.
             with closing(self._connect_index()) as conn, conn:
                 conn.execute(
                     "DELETE FROM photo_vector WHERE image_id NOT IN (SELECT value FROM json_each(?))",
-                    (json.dumps([image_id for image_id, _ in matching]),),
+                    (json.dumps(match_ids),),
                 )
+                if affected:
+                    conn.executemany("""
+                        UPDATE photo_vector SET retry_after = 0
+                        WHERE image_id = ? AND content_hash = ? AND vector IS NULL AND retry_after IS NOT NULL
+                        """, affected)
                 if self._fingerprints:
+                    if affected:
+                        conn.executemany("""
+                            UPDATE photo_fingerprint SET retry_after = 0
+                            WHERE image_id = ? AND content_hash = ? AND raster IS NULL AND retry_after IS NOT NULL
+                            """, affected)
                     conn.execute("""
                         DELETE FROM photo_fingerprint AS signature WHERE NOT EXISTS (
                             SELECT 1 FROM photo_vector entry WHERE entry.image_id = signature.image_id
                                 AND entry.content_hash = signature.content_hash AND entry.vector IS NOT NULL
-                        )
-                    """)
+                        ) OR (raster IS NOT NULL AND (typeof(raster) != 'blob' OR length(raster) != ?))
+                    """, (_FINGERPRINT_DTYPE.itemsize,))
+            if self._source_retries is retry:
+                self._source_retries = None
+            if audit:
+                self._next_vector_audit = time.monotonic() + _VECTOR_AUDIT_SECONDS
+            self._total = total
+            self._indexed = indexed
+            self._unavailable = unavailable
+            self._counts_loaded = True
+            self._state = "indexing" if self._indexed < min(total, MAX_INDEX_IMAGES) else "ready"
         return max_id
 
     def _pending(self, request: tuple[int, int], version: str, after_id: int, max_id: int):
@@ -555,14 +729,26 @@ class VisualSearchService:
                 ORDER BY location.path
                 """, (image_id, content_hash)).fetchall()
         for path, source_hash, *identity in locations:
+            if not self._source_available(path):
+                continue
             try:
                 source, was = open_registered_photo(path, source_hash, tuple(identity))
+            except OSError as error:
+                if self._on_unavailable is not None and not isinstance(error, RegisteredPhotoChanged):
+                    try:
+                        self._on_unavailable(path)
+                    except Exception:
+                        logger.debug("Could not report unavailable photo source", exc_info=True)
+                continue
+            try:
                 with source, Image.open(source) as image, _analysis_pixels(image) as pixels:
                     fingerprint = _photo_fingerprint(pixels) if self._fingerprints else None
                     vector = None
                     if encoder is not None:
                         try:
-                            vector = _normalized_vector(encoder.encode(pixels)).astype(_INDEX_DTYPE).tobytes()
+                            embedding = _normalized_vector(encoder.encode(pixels))
+                            self._observe_dimensions(embedding.size)
+                            vector = embedding.astype(_INDEX_DTYPE).tobytes()
                         except Exception as error:
                             logger.debug("The visual image encoder is unavailable", exc_info=True)
                             raise VisualSearchError(503, "Das Modell für die Bildanalyse ist nicht verfügbar.") from error
@@ -808,20 +994,25 @@ class VisualSearchService:
             """, params)
         top: list[tuple[float, float, int]] = []
         while batch := rows.fetchmany(256):
+            candidates = [(image_id, raw, raster) for image_id, raw, raster in batch if image_id != source_id]
             matches = [
-                (image_id, raw, raster)
-                for image_id, raw, raster in batch
-                if image_id != source_id
-                and len(raw) == query.size * _INDEX_DTYPE.itemsize
+                (image_id, raw, raster) for image_id, raw, raster in candidates
+                if isinstance(raw, bytes) and len(raw) == query.size * _INDEX_DTYPE.itemsize
             ]
+            if len(matches) != len(candidates):
+                self._mark_vector_audit()
             if not matches:
                 continue
             vectors = np.frombuffer(b"".join(raw for _, raw, _ in matches), dtype=_INDEX_DTYPE)
             vectors = vectors.reshape(len(matches), query.size).astype(np.float32)
+            square_norms = np.einsum("ij,ij->i", vectors, vectors)
+            valid = (square_norms >= 0.9) & (square_norms <= 1.1)
+            if not valid.all():
+                self._mark_vector_audit()
             scores = np.clip(np.einsum("ij,j->i", vectors, query), -1, 1)
             variants = _photo_variant_scores([raster for _, _, raster in matches], fingerprint) if with_fingerprints else None
             for position, ((image_id, _, _), score) in enumerate(zip(matches, scores)):
-                if not np.isfinite(score):
+                if not valid[position] or not np.isfinite(score):
                     continue
                 candidate = (float(variants[position]) if variants is not None else 0.0, float(score), -image_id)
                 if len(top) < limit:
@@ -871,12 +1062,14 @@ class VisualSearchService:
                         409, "Dieses Foto liegt außerhalb der Indexgrenze. Du kannst seine Datei als Beispielbild wählen."
                     )
                 raise VisualSearchError(409, "Dieses Foto wird noch vorbereitet. Versuche die Suche später erneut.")
-            if not 0 < len(row[0]) <= _MAX_VECTOR_SIZE * _INDEX_DTYPE.itemsize or len(row[0]) % _INDEX_DTYPE.itemsize:
-                raise VisualSearchError(409, "Der Indexeintrag des Fotos kann nicht verwendet werden.")
+            if not self._valid_vector_shape(row[0]):
+                self._mark_vector_audit()
+                raise VisualSearchError(409, "Der Indexeintrag des Fotos wird erneut vorbereitet.")
             query = np.frombuffer(row[0], dtype=_INDEX_DTYPE).astype(np.float32)
             norm = np.linalg.norm(query)
-            if not np.isfinite(norm) or norm <= 0:
-                raise VisualSearchError(409, "Der Indexeintrag des Fotos kann nicht verwendet werden.")
+            if not 0.9 <= norm * norm <= 1.1:
+                self._mark_vector_audit()
+                raise VisualSearchError(409, "Der Indexeintrag des Fotos wird erneut vorbereitet.")
             items = self._rank(conn, query / norm, version, limit, eligible_ids, image_id, fingerprint=row[2])
         return self._result(items, *request)
 
@@ -887,6 +1080,7 @@ class VisualSearchService:
             with self._inference(wait_seconds=.15) as encoder, _analysis_pixels(image) as pixels:
                 self._check_current(*request)
                 query = _normalized_vector(encoder.encode(pixels))
+                self._observe_dimensions(query.size)
                 fingerprint = _photo_fingerprint(pixels) if self._fingerprints else None
                 version = encoder.version
         except (OSError, ValueError, Image.DecompressionBombError) as error:
@@ -937,6 +1131,7 @@ class VisualSearchService:
                 raise VisualSearchError(503, "Das Modell unterstützt keine Textsuche.")
             try:
                 query = _normalized_vector(encode_text([text])[0])
+                self._observe_dimensions(query.size)
             except Exception as error:
                 logger.debug("The visual text encoder is unavailable", exc_info=True)
                 raise VisualSearchError(503, "Das Modell für die Textsuche ist nicht verfügbar.") from error
