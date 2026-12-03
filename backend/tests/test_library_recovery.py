@@ -7,7 +7,7 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 from backend.services import library_recovery as recovery
 
@@ -110,6 +110,8 @@ class LibraryRecoveryTests(unittest.TestCase):
     def test_unreadable_snapshot_allows_external_recovery(self):
         self.arm()
         original_open = Path.open
+        unreadable = mock_open()()
+        unreadable.read.side_effect = OSError("read failure after opening the rollback")
 
         def guarded_open(path, *args, **kwargs):
             if path == self.backup:
@@ -118,6 +120,10 @@ class LibraryRecoveryTests(unittest.TestCase):
 
         with patch.object(Path, "open", guarded_open):
             with self.assertRaises(recovery.RollbackSnapshotUnavailable):
+                recovery.recover_interrupted_restore(self.current, self.validate)
+        with patch.object(Path, "open", lambda path, *args, **kwargs:
+                          unreadable if path == self.backup else original_open(path, *args, **kwargs)):
+            with self.assertRaisesRegex(recovery.RollbackSnapshotUnavailable, "could not be read"):
                 recovery.recover_interrupted_restore(self.current, self.validate)
             recovery.arm_external_restore(self.current, self.incoming, self.validate)
             self.assertIs(recovery.recover_interrupted_restore(self.current, self.validate), recovery.RestoreOutcome.EXTERNAL)

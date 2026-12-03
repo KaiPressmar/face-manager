@@ -32,6 +32,7 @@ SnapshotValidator = Callable[[Path], object]
 logger = logging.getLogger(__name__)
 _SIDECARS = ("-wal", "-shm", "-journal")
 _MARKER_LIMIT = 1024
+_COPY_CHUNK_BYTES = 1024 * 1024
 
 
 def _marker(current: Path) -> Path:
@@ -76,7 +77,7 @@ def _backup_name(current: Path, name: str) -> bool:
 def _digest(path: Path) -> str:
     sha256 = hashlib.sha256()
     with path.open("rb") as stream:
-        while chunk := stream.read(1024 * 1024):
+        while chunk := stream.read(_COPY_CHUNK_BYTES):
             sha256.update(chunk)
     return sha256.hexdigest()
 
@@ -257,10 +258,17 @@ def recover_interrupted_restore(current: Path, validate: SnapshotValidator) -> R
         try:
             _snapshot(backup)
             source = backup.open("rb")
-        except (FileNotFoundError, PermissionError, LibraryRecoveryError) as error:
+        except (OSError, LibraryRecoveryError) as error:
             raise RollbackSnapshotUnavailable("The recorded recovery snapshot is unavailable.") from error
         with source, temporary.open("wb") as destination:
-            shutil.copyfileobj(source, destination)
+            while True:
+                try:
+                    chunk = source.read(_COPY_CHUNK_BYTES)
+                except OSError as error:
+                    raise RollbackSnapshotUnavailable("The recorded recovery snapshot could not be read.") from error
+                if not chunk:
+                    break
+                destination.write(chunk)
         if _digest(temporary) != record["sha256"]:
             raise RollbackSnapshotUnavailable("The recovery snapshot changed after it was recorded.")
         validate(temporary)
