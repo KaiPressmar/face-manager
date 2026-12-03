@@ -447,8 +447,12 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     assert.equal(await mapButton.getAttribute('aria-pressed'), 'true');
     assert.equal(await results.isHidden(), true);
     assert.equal(await filters.getAttribute('aria-expanded'), 'false');
+    const wideFont = await page.addStyleTag({ content: '.gps-page { font-family: "DejaVu Sans Mono", monospace; }' });
     const frame = await map.boundingBox();
-    assert.ok(frame && frame.y < 650 && frame.width <= 320, 'The map does not fit in the initial compact workspace');
+    const viewport = page.viewportSize();
+    assert.ok(frame && frame.x >= 0 && frame.y >= 0 && frame.x + frame.width <= viewport.width && frame.y + frame.height <= viewport.height,
+      `The map does not fit in the initial compact workspace: ${JSON.stringify(frame)}`);
+    await wideFont.evaluate((element) => element.remove());
     await screenshot(page, 'fotokarte-schmal');
     const positioning = page.locator('details').filter({ hasText: 'Karte positionieren' });
     const mapViewport = positioning.getByLabel('Kartenausschnitt', { exact: true });
