@@ -1,4 +1,4 @@
-name: Verify packaged import and SQLite recovery
+name: Verify packaged responsive import and suggestions
 on:
   push:
     branches:
@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 6429c77fce5419a6ff8bcf19c7df79807825b5e8
+          ref: a435d0afc8f4b33f437b99b86c4711afd98e1aa8
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
@@ -40,7 +40,7 @@ jobs:
           appstreamcli validate --no-net "/usr/share/metainfo/io.github.kaipressmar.facemanager.metainfo.xml"
           desktop-file-validate /usr/share/applications/face-manager.desktop
           test -s /usr/share/icons/hicolor/scalable/apps/face-manager.svg
-      - name: Test installed Python 3.14 import and SQLite recovery
+      - name: Test installed Python 3.14 foreground priority and sequential approvals
         run: |
           set -Eeuo pipefail
           sudo apt-get install -y --no-install-recommends python3-httpx
@@ -56,16 +56,16 @@ jobs:
           import unittest
           import backend
           assert Path(backend.__file__).is_relative_to("/opt/face-manager/backend"), backend.__file__
-          tests = Path(os.environ["GITHUB_WORKSPACE"]) / "backend/tests"
-          pipeline = runpy.run_path(str(tests / "test_pipeline_performance.py"))
-          interaction = runpy.run_path(str(tests / "test_interactive_write_contention.py"))
-          settings = runpy.run_path(str(tests / "test_settings_api.py"))
+          root = Path(os.environ["GITHUB_WORKSPACE"]) / "backend/tests"
           loader = unittest.defaultTestLoader
-          suite = unittest.TestSuite([
-              pipeline["ParallelImportIntegrationTest"]("test_executor_shutdown_between_hashes_preserves_work_across_restart"),
-              loader.loadTestsFromTestCase(interaction["InteractiveWriteContentionTest"]),
-              loader.loadTestsFromTestCase(settings["SettingsAtomicityTest"]),
-          ])
+          suites = [
+              ("test_person_suggestions.py", "PersonSuggestionTest"),
+              ("test_photo_work.py", "PhotoWorkTest"),
+              ("test_interactive_write_contention.py", "InteractiveWriteContentionTest"),
+              ("test_pipeline_performance.py", "ParallelImportIntegrationTest"),
+          ]
+          suite = unittest.TestSuite(loader.loadTestsFromTestCase(runpy.run_path(str(root / path))[name])
+                                     for path, name in suites)
           result = unittest.TextTestRunner(verbosity=2).run(suite)
           raise SystemExit(not result.wasSuccessful())
           PY
