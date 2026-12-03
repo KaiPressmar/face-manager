@@ -54,6 +54,8 @@ Requests, nicht in diese Versionshinweise.
 
 - Gültige Personenvorschläge kannst du während eines Imports bestätigen. Bei einer vorübergehenden Sperre steht der Grund direkt an der Aktion.
 - Der Importhinweis gibt beim Öffnen des Aktivitätenmenüs sofort Platz frei.
+- Beim Import bleiben Leerzeichen am Ende von Linux-Ordnernamen erhalten. So wird der gewählte Ordner gescannt.
+- Die Wiederherstellungsvorschau meldet direkt, wenn eine ausgewählte Sicherungsdatei leer ist.
 
 ## [0.24.1] - 2026-12-02
 

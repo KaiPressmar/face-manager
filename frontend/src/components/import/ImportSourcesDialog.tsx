@@ -179,7 +179,7 @@ export default function ImportSourcesDialog({ onClose }: { onClose: () => void }
   const pathEditor = (onSubmit: (folder: string) => void, label: string) => (
     <form className="managed-sources__editor" onSubmit={(event) => {
       event.preventDefault();
-      if (!working && path.trim()) onSubmit(path.trim());
+      if (!working && path.trim()) onSubmit(path);
     }}>
       {manualPath && <label className="folder-picker-modal__dev-input">Pfad zum Bilderordner
         <input ref={editorField} type="text" value={path} readOnly={working}
@@ -233,7 +233,7 @@ export default function ImportSourcesDialog({ onClose }: { onClose: () => void }
             return <li key={source.id} aria-label={folder}>
               <div className="managed-sources__identity">
                 <h3>{name}</h3>
-                <p className="managed-sources__path">{folder}</p>
+                <p className="managed-sources__path" title={folder}>{folder}</p>
                 <p role="status">{statusLabels[source.status]}{!source.auto_scan && " · Automatische Prüfung pausiert"}</p>
               </div>
               <dl className="managed-sources__dates">

@@ -215,6 +215,7 @@
 
 .import-sources__source-name > span {
   margin-top: 3px;
+  white-space: break-spaces;
   color: var(--text-muted);
   font-size: 11px;
 }
@@ -301,6 +302,10 @@
 .managed-sources h3,
 .managed-sources__path {
   overflow-wrap: anywhere;
+}
+
+.managed-sources__path {
+  white-space: break-spaces;
 }
 
 .managed-sources__path,

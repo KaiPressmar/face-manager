@@ -116,15 +116,15 @@ class ImportFolderPathTest(unittest.TestCase):
 
     @patch("backend.services.desktop.sys.platform", "linux")
     def test_linux_host_leaves_linux_path_unchanged(self):
-        normalized = desktop.normalize_import_folder_path("/photos/library")
+        normalized = desktop.normalize_import_folder_path("/photos/library ")
 
-        self.assertEqual(normalized, "/photos/library")
+        self.assertEqual(normalized, "/photos/library ")
 
     @patch("backend.services.desktop._is_wsl", return_value=True)
     def test_wsl_display_path_is_converted_back_to_windows(self, _):
-        display_path = desktop.to_display_path("/mnt/d/Photos/Library/2025")
+        display_path = desktop.to_display_path("/mnt/d/Photos/Library/2025 ")
 
-        self.assertEqual(display_path, r"D:\Photos\Library\2025")
+        self.assertEqual(display_path, r"D:\Photos\Library\2025 ")
 
     @patch("backend.services.desktop._is_wsl", return_value=False)
     def test_non_wsl_display_path_is_left_unchanged(self, _):
@@ -135,11 +135,11 @@ class ImportFolderPathTest(unittest.TestCase):
     @patch("backend.services.desktop.subprocess.run")
     @patch("backend.services.desktop._is_wsl", return_value=True)
     def test_wsl_folder_picker_uses_windows_dialog(self, _, run):
-        run.return_value.stdout = "D:\\Photos\\Library\r\n"
+        run.return_value.stdout = "D:\\Photos\\Library \r\n"
 
         selected = desktop.pick_folder(prefer_windows_dialog=True)
 
-        self.assertEqual(selected, r"D:\Photos\Library")
+        self.assertEqual(selected, r"D:\Photos\Library ")
         run.assert_called_once()
 
 

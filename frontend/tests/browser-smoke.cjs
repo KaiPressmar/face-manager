@@ -379,6 +379,8 @@ async function localRecoveryFlow(browser, errors) {
 async function collectSourcesFlow(browser, errors) {
   const page = await newPage(browser, 390, 844, errors);
   const queuedPaths = [];
+  const firstSource = '/fixtures/fotos';
+  const secondSource = '/fixtures/fotos ';
   try {
     await page.route('**/api/images?**', (route) => {
       const query = new URL(route.request().url()).searchParams;
@@ -391,7 +393,7 @@ async function collectSourcesFlow(browser, errors) {
       if (route.request().method() !== 'POST') return route.continue();
       const path = route.request().postDataJSON().folder_path;
       queuedPaths.push(path);
-      if (path === '/fixtures/usb' && queuedPaths.length === 2) {
+      if (path === secondSource && queuedPaths.length === 2) {
         return route.fulfill({ status: 422, json: { detail: 'Das Testlaufwerk fehlt.' } });
       }
       return route.fulfill({ status: 202, json: { id: path, status: 'queued' } });
@@ -401,16 +403,15 @@ async function collectSourcesFlow(browser, errors) {
     await page.getByRole('button', { name: 'Bilderordner auswählen' }).click();
     const dialog = page.getByRole('dialog', { name: 'Bilderordner hinzufügen' });
     const pathInput = dialog.getByRole('textbox', { name: 'Pfad zum Bilderordner' });
-    await pathInput.fill('/fixtures/fotos');
+    await pathInput.fill(firstSource);
     await pathInput.press('Enter');
-    await pathInput.fill('/fixtures/usb');
-    await pathInput.press('Enter');
+    await pathInput.fill(secondSource);
     await dialog.getByRole('button', { name: '2 Ordner importieren' }).click();
     await dialog.getByText('Das Testlaufwerk fehlt.').waitFor();
-    assert.equal(await dialog.getByText('/fixtures/fotos', { exact: true }).count(), 0);
+    assert.deepEqual(await dialog.locator('.import-sources__source-name > span').allTextContents(), [secondSource]);
     await dialog.getByRole('button', { name: 'Ausstehende Ordner erneut versuchen' }).click();
     await dialog.waitFor({ state: 'hidden' });
-    assert.deepEqual(queuedPaths, ['/fixtures/fotos', '/fixtures/usb', '/fixtures/usb']);
+    assert.deepEqual(queuedPaths, [firstSource, secondSource, secondSource]);
     console.log('PASS collecting photos: onboarding, two sources, partial import retry');
   } finally {
     await page.close();
