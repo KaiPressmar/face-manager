@@ -4724,6 +4724,34 @@ def recluster_all_active_faces(
             if _recluster_database_identity(filename) != identity:
                 raise RuntimeError("Die Bibliothek wurde während der Gruppierung gewechselt.")
 
+        def plan_group(person_id):
+            nonlocal total_faces, reported_faces
+            stage("processing")
+            check_database_identity()
+            version, face_ids, rows, profile = _read_recluster_group(
+                cur, person_id, capture_projection, image_join,
+            )
+            previous_total = total_faces
+            total_faces += len(face_ids) - group_counts.get(person_id, 0)
+            group_counts[person_id] = len(face_ids)
+            if progress_callback is not None and (total_faces != previous_total or reported_faces != completed_faces):
+                reported_faces = completed_faces
+                progress_callback(reported_faces, total_faces)
+
+            def group_progress(processed: int, _group_total: int) -> None:
+                nonlocal reported_faces
+                _check_recluster_computation(cancel_token)
+                progress = completed_faces + min(processed, len(face_ids) - 1)
+                if progress_callback is not None and progress > reported_faces:
+                    reported_faces = progress
+                    progress_callback(progress, total_faces)
+
+            partition = _plan_fresh_inbox_clusters(
+                rows, profile, group_progress, stage,
+                lambda: _check_recluster_computation(cancel_token),
+            ) if rows else None
+            return version, face_ids, partition
+
         for person_id in groups:
             # Retry a transient conflict with a fresh snapshot. A sustained
             # conflict must not be reported as a successful full rebuild.
@@ -4731,36 +4759,13 @@ def recluster_all_active_faces(
                 if _recluster_cancelled(cancel_token):
                     interrupted = True
                     break
-                stage("processing")
-                check_database_identity()
-                version, face_ids, rows, profile = _read_recluster_group(
-                    cur, person_id, capture_projection, image_join,
-                )
-                previous_total = total_faces
-                total_faces += len(face_ids) - group_counts.get(person_id, 0)
-                group_counts[person_id] = len(face_ids)
-                if progress_callback is not None and (total_faces != previous_total or reported_faces != completed_faces):
-                    reported_faces = completed_faces
-                    progress_callback(reported_faces, total_faces)
-
-                def group_progress(processed: int, _group_total: int) -> None:
-                    nonlocal reported_faces
-                    _check_recluster_computation(cancel_token)
-                    progress = completed_faces + min(processed, len(face_ids) - 1)
-                    if progress_callback is not None and progress > reported_faces:
-                        reported_faces = progress
-                        progress_callback(progress, total_faces)
-
                 try:
-                    partition = plan(
-                        _plan_fresh_inbox_clusters, rows, profile, group_progress, stage,
-                        lambda: _check_recluster_computation(cancel_token),
-                    ) if rows else None
+                    # Read only after admission. The group may have changed
+                    # while the worker was waiting for several review writes.
+                    version, face_ids, partition = plan(plan_group, person_id)
                 except _ReclusterInterrupted:
                     interrupted = True
                     break
-                finally:
-                    del rows  # Do not keep embeddings alive during the write or next read.
                 if _recluster_cancelled(cancel_token):
                     interrupted = True
                     break
@@ -4834,22 +4839,25 @@ def recluster_all_active_faces(
         if finalize:
             # Suggestions are derived from the completed groups. A conflicting
             # suggestion snapshot may be dropped without undoing those groups.
-            suggestions_finalized = False
-            for _ in range(3):
-                if _recluster_cancelled(cancel_token):
-                    break
+            def plan_suggestions():
                 check_database_identity()
                 with _recluster_snapshot(cur) as version:
                     inputs = _read_review_suggestion_inputs(cur)
                 if inputs is None:
-                    suggestions_finalized = True
+                    return version, None
+                return version, _plan_review_suggestions(inputs, lambda: _check_recluster_computation(cancel_token))
+
+            suggestions_finalized = False
+            for _ in range(3):
+                if _recluster_cancelled(cancel_token):
                     break
                 try:
-                    suggestions = plan(_plan_review_suggestions, inputs, lambda: _check_recluster_computation(cancel_token))
+                    version, suggestions = plan(plan_suggestions)
                 except _ReclusterInterrupted:
                     break
-                finally:
-                    del inputs
+                if suggestions is None:
+                    suggestions_finalized = True
+                    break
                 if _recluster_cancelled(cancel_token):
                     break
                 waiting_since = monotonic()

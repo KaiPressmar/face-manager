@@ -225,12 +225,13 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                 self.assertEqual(dict(check.execute("SELECT id, cluster_id FROM face"))[1], 99)
                 self.assertEqual([row[0] for row in check.execute("SELECT person_id FROM recluster_dirty_person")], [1])
 
-    def test_compute_waits_for_budget_without_taking_a_writer_slot(self):
+    def test_waiting_group_plans_only_once_after_five_assignments(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             db_path = Path(temp_dir) / "database.sqlite"
-            self._seed(db_path, faces=[(1, None, None, 0)])
+            self._seed(db_path, persons=["Anna"], faces=[(face_id, None, None, 0) for face_id in range(1, 7)])
             permits = []
             in_slot = False
+            planned_faces = []
 
             @contextmanager
             def work_slot():
@@ -238,6 +239,13 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                 writer = self._make_connection(db_path)
                 try:
                     writer.execute("PRAGMA busy_timeout = 100")
+                    if not permits:
+                        with writer:
+                            writer.execute("INSERT INTO cluster(id, person_id) VALUES (99, 1)")
+                        for face_id in range(1, 6):
+                            with writer:
+                                writer.execute("UPDATE face SET cluster_id = 99 WHERE id = ?", (face_id,))
+                                storage.mark_persons_dirty_for_recluster(writer, [1])
                     writer.execute("BEGIN IMMEDIATE")
                     writer.rollback()
                 finally:
@@ -253,6 +261,7 @@ class ReclusterConcurrencyTest(unittest.TestCase):
 
             def check_slot(rows, *args):
                 self.assertTrue(in_slot)
+                planned_faces.append([row["id"] for row in rows])
                 return original_plan(rows, *args)
 
             def check_commit(*_):
@@ -265,7 +274,11 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                 self.assertEqual(storage.recluster_all_active_faces(
                     work_slot=work_slot, commit_callback=check_commit,
                 ), 1)
-            self.assertEqual(permits, [False, True])
+            self.assertEqual(permits, [False, True, True])
+            self.assertEqual(planned_faces, [[6]])
+            with self._make_connection(db_path) as check:
+                self.assertEqual(check.execute("SELECT COUNT(*) FROM face WHERE cluster_id = 99").fetchone()[0], 5)
+                self.assertEqual([row[0] for row in check.execute("SELECT person_id FROM recluster_dirty_person")], [1])
 
     def test_review_suggestion_planning_retries_and_keeps_concurrent_dismissal(self):
         with tempfile.TemporaryDirectory() as temp_dir:

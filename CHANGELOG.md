@@ -11,7 +11,11 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
+- Face Manager bündelt schnell aufeinanderfolgende Gesichtszuordnungen für die Aktualisierung der Gesichtsgruppen.
+
 ### Behoben
+
+- Bei widersprüchlichen Personenvorschlägen kannst du die Sammelauswahl erst wieder bestätigen, wenn du den Widerspruch in der Auswahl aufgelöst hast.
 
 ## [0.26.0] - 2026-12-04
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from time import monotonic
 from typing import Callable
 
 logger = logging.getLogger("face_manager.idle_recluster")
@@ -28,6 +29,7 @@ class IdleReclusterScheduler:
         self._retry_seconds = max(0.01, retry_seconds)
         self._lock = threading.Lock()
         self._dirty = False
+        self._last_change = float("-inf")
         self._last_reason = "cluster_assignment_change"
         self._timer: threading.Timer | None = None
         self._stopped = False
@@ -38,8 +40,14 @@ class IdleReclusterScheduler:
             if self._stopped:
                 return
             self._dirty = True
+            self._last_change = monotonic()
             self._last_reason = reason or "cluster_assignment_change"
             self._arm_locked(self._debounce_seconds)
+
+    def changes_settled(self, seconds: float) -> bool:
+        """Let derived work wait out a burst without consuming its pending marker."""
+        with self._lock:
+            return monotonic() >= self._last_change + seconds
 
     def start(self) -> None:
         """Accept new work after a previous lifecycle shutdown."""
@@ -94,6 +102,7 @@ class IdleReclusterScheduler:
         """Discard pending automatic work, for example before a manual run."""
         with self._lock:
             self._dirty = False
+            self._last_change = float("-inf")
             if self._timer is not None:
                 self._timer.cancel()
                 self._timer = None
@@ -103,6 +112,7 @@ class IdleReclusterScheduler:
         with self._lock:
             self._stopped = True
             self._dirty = False
+            self._last_change = float("-inf")
             if self._timer is not None:
                 self._timer.cancel()
                 self._timer = None

@@ -417,22 +417,21 @@ def _interactive_library_write():
         library.write_lock.release()
 
 
-def safe_cluster_mutation(function=None, *, interactive=False):
+def safe_cluster_mutation(function=None, *, interactive=False, cancel_reclustering=True):
     """Give interactive writes priority over background clustering.
 
     Reclustering is a low-priority optimisation, so it must never block the
-    user. SQLite (WAL) allows a single writer, so instead of rejecting the
-    write we ask a running pass to stop at its next group boundary and hand
-    over the writer slot. Nothing is lost: unfinished groups keep their dirty
-    markers and are rebuilt on the next idle run.
+    user. Operations that need exclusive clustering access ask the pass to
+    stop. Review writes can run alongside snapshot-validated clustering.
     """
     if function is None:
-        return partial(safe_cluster_mutation, interactive=interactive)
+        return partial(safe_cluster_mutation, interactive=interactive, cancel_reclustering=cancel_reclustering)
 
     @wraps(function)
     def guarded(*args, **kwargs):
         generation = library.get_generation()
-        auto_cluster_queue.request_cancel(timeout=0 if interactive else CLUSTER_YIELD_TIMEOUT_SECONDS)
+        if cancel_reclustering:
+            auto_cluster_queue.request_cancel(timeout=0 if interactive else CLUSTER_YIELD_TIMEOUT_SECONDS)
         with (_interactive_library_write() if interactive else library.write_lock):
             library.get_generation(generation)
             return function(*args, **kwargs)
@@ -658,7 +657,8 @@ def _reclustering_writer_available() -> bool:
 
 def _recluster_work_slot(*, manual: bool = False):
     return photo_work.slot(
-        "recluster", _reclustering_writer_available, cost=WorkCost(memory_mib=256),
+        "recluster", lambda: _reclustering_writer_available() and _review_changes_settled(),
+        cost=WorkCost(memory_mib=256),
         foreground_job=manual,
     )
 
@@ -893,6 +893,9 @@ def is_backend_idle_for_reclustering() -> bool:
 # A review session is full of short pauses, so the quiet period must be long
 # enough that thinking time never triggers a rebuild.
 IDLE_RECLUSTER_DEBOUNCE_SECONDS = 90.0
+# A short quiet period lets an existing pass and derived reviews share a
+# snapshot of several decisions. The longer idle delay still governs new passes.
+REVIEW_QUIET_SECONDS = 4.0
 
 
 def _schedule_idle_reclustering(reason: str) -> dict | bool | None:
@@ -909,9 +912,13 @@ idle_recluster_scheduler = IdleReclusterScheduler(
 )
 
 
+def _review_changes_settled() -> bool:
+    return idle_recluster_scheduler.changes_settled(REVIEW_QUIET_SECONDS)
+
+
 def _person_suggestion_work_ready() -> bool:
     return (
-        photo_work.may_start() and is_backend_idle_for_reclustering()
+        _review_changes_settled() and photo_work.may_start() and is_backend_idle_for_reclustering()
     )
 
 
@@ -2791,7 +2798,7 @@ def api_person_suggestions(response: Response):
 
 
 @app.post("/api/person-suggestions/accept")
-@safe_cluster_mutation(interactive=True)
+@safe_cluster_mutation(interactive=True, cancel_reclustering=False)
 def api_accept_person_suggestions(data: dict = Body(...)):
     """Confirm one or several proposals in a single user action."""
     assignments = data.get("assignments")
@@ -2827,7 +2834,7 @@ def api_accept_person_suggestions(data: dict = Body(...)):
 
 
 @app.post("/api/person-suggestions/{cluster_id}/dismiss")
-@safe_cluster_mutation(interactive=True)
+@safe_cluster_mutation(interactive=True, cancel_reclustering=False)
 def api_dismiss_person_suggestion(cluster_id: int, data: dict | None = Body(default=None)):
     """Dismiss a proposal while leaving its cluster unassigned."""
     token = (data or {}).get("proposal_token")
@@ -2851,7 +2858,7 @@ def api_review_suggestions():
 
 
 @app.post("/api/review-suggestions/accept")
-@safe_cluster_mutation
+@safe_cluster_mutation(interactive=True, cancel_reclustering=False)
 def api_accept_review_suggestions(data: dict = Body(...)):
     cluster_ids = data.get("cluster_ids") or data.get("clusterIds") or []
     expected_statuses = data.get("expected_review_statuses")
@@ -2864,7 +2871,7 @@ def api_accept_review_suggestions(data: dict = Body(...)):
         raise HTTPException(status_code=409, detail="Lade die Vorschläge neu und prüfe die Gesichter erneut.")
     try:
         history_action = None
-        with shared_library_preview.local_face_history_allowed() as history_available:
+        with _handle_sqlite_write_contention(), shared_library_preview.local_face_history_allowed() as history_available:
             if data.get("record_history") is True and history_available:
                 updated, history_action = accept_review_suggestions(
                     cluster_ids, expected_statuses, expected_face_ids, record_history=True,
@@ -3107,7 +3114,7 @@ def _expected_review_face_metadata(rows: list[dict]) -> dict[int, tuple[str, boo
 
 
 @app.post("/api/faces/batch")
-@safe_cluster_mutation(interactive=True)
+@safe_cluster_mutation(interactive=True, cancel_reclustering=False)
 def api_batch_update_faces(data: dict = Body(...)):
     """Apply one batch review action to selected faces."""
     action = str(data.get("action") or "").strip()

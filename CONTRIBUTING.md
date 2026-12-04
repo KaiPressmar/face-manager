@@ -183,6 +183,19 @@ Use the labels people see in the app and short German instructions. Replace
 screenshots when the controls or steps they illustrate change. Mention in the
 pull request what you checked and which material you updated.
 
+#### Check suggestions during background updates
+
+- Select recommended groups for the same person that contain different faces
+  from the same photo or an exact copy. After submitting, check that the app
+  marks the conflicting crops, moves focus to the first conflict on request,
+  and disables confirmation until the selection resolves every conflict.
+  Check both a desktop and a compact window. Keep the remaining selections and
+  confirm that only those faces are assigned.
+- While a face grouping task is queued or running in **Aktivitäten**, confirm
+  five valid suggestions in succession. Check that each assignment saves and
+  can be undone. The active task should continue. Any groups still due for an
+  update should be processed together after the review activity settles.
+
 ### 4. Open a pull request into `develop`
 
 ```bash
