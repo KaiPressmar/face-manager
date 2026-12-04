@@ -57,6 +57,36 @@ class IdleReclusterSchedulerTest(unittest.TestCase):
         self.assertFalse(scheduler.check_now())
         self.assertEqual(schedule.call_count, 2)
 
+    def test_startup_checks_durable_work_without_repeating_an_empty_request(self):
+        has_work = Mock(return_value=False)
+        schedule = Mock()
+        scheduler = IdleReclusterScheduler(lambda: True, schedule, debounce_seconds=60, has_work=has_work)
+        self.addCleanup(scheduler.stop)
+
+        scheduler.resume_pending()
+        self.assertFalse(scheduler.check_now())
+        self.assertFalse(scheduler.check_now())
+        has_work.assert_called_once_with()
+        schedule.assert_not_called()
+
+        scheduler.stop()
+        scheduler.start()
+        has_work.return_value = True
+        scheduler.resume_pending()
+        self.assertTrue(scheduler.check_now())
+        schedule.assert_called_once_with("idle:resume_pending")
+
+    def test_stops_retrying_when_the_requested_groups_were_already_committed(self):
+        has_work = Mock(side_effect=[True, False])
+        schedule = Mock(return_value=None)
+        scheduler = IdleReclusterScheduler(lambda: True, schedule, debounce_seconds=60, has_work=has_work)
+        self.addCleanup(scheduler.stop)
+
+        scheduler.mark_dirty("assignment")
+        self.assertFalse(scheduler.check_now())
+        self.assertFalse(scheduler.check_now())
+        schedule.assert_called_once_with("idle:assignment")
+
 
 if __name__ == "__main__":
     unittest.main()

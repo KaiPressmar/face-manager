@@ -66,6 +66,8 @@ Mit **Mit Bild suchen** kannst du zum Beispiel einen Ausschnitt aus einem Chat a
 
 Mit **Fotos nach Inhalt suchen** findest du Fotos anhand von Begriffen. In sehr schmalen Fenstern heißt die Aktion **Nach Inhalt**. Wähle **Modell herunterladen und installieren** oder eine vorhandene ZIP-Datei und aktiviere die Inhaltssuche. Face Manager wertet deine Fotos lokal aus. Unter **Modell reparieren** kannst du das geprüfte Paket erneut installieren. Während der Vorbereitung siehst du, wie viele Fotos im Suchbereich bereits erfasst sind. Unter **Aktivitäten → Fotoindizes** kannst du beide Suchen bis zum Abschluss beschleunigen oder die Beschleunigung jederzeit beenden.
 
+Mit **Bei Inaktivität automatisch beschleunigen** gibst du Hintergrundaufgaben nach 90 Sekunden ohne Eingabe in Face Manager mehr Rechenleistung. Bei der nächsten Eingabe plant die App neue Arbeit wieder mit dem normalen Umfang. Sie berücksichtigt dabei die verfügbaren Prozessorkerne und den freien Arbeitsspeicher.
+
 ![Fotobibliothek mit der Suche nach Porträt und den passenden Fotos](docs/screenshots/photo-library.webp)
 
 ![Schmale Fotobibliothek mit Fotosuche und geschlossenem Filtermenü](docs/screenshots/photo-library-compact.webp)
@@ -338,6 +340,8 @@ In der Hilfe zu Reisealben öffnet **Verlauf öffnen und weiter** die richtige K
 
 **Aktivitäten** zeigt laufende und abgeschlossene Aufgaben wie Import, Standortprüfung und Updates. **Fotos ansehen** öffnet die bereits verfügbaren Bilder des jeweiligen Imports. Sobald die Gesichter prüfbereit sind, führt **Neue Gesichter prüfen** direkt zu ihnen. Übersprungene Bildformate wie HEIC und WebP stehen direkt im Importergebnis. Nicht erreichbare oder beschädigte Dateien findest du unter **Betroffene Pfade ansehen**. Sind alle betroffenen Einträge sichtbar, kannst du sie gezielt erneut prüfen. Beim Löschen aus der Historie zeigt dir die Bestätigung, ob ein Eintrag oder die gesamte Historie betroffen ist. Pausierte Importe geben ihren Platz für andere Importe frei, sobald das aktuelle Foto sicher abgeschlossen ist. Bereits hinzugefügte Fotos und offene Prüfungen bleiben beim Fortsetzen erhalten.
 
+Verbinde oder mounte einen fehlenden Fotospeicher und wähle bei Bedarf **Jetzt erneut prüfen**. „Aktivitäten“ zeigt die laufende Prüfung. Sobald Face Manager die Originale wieder verifizieren kann, verschwindet die Warnung. Bei der Gesichtsgruppierung erscheinen die Schritte zum Speichern und Aufbereiten der Ergebnisse nach der Prüfung der Gesichter.
+
 Unter **Aktivitäten → Hardware** siehst du, ob die Gesichtserkennung den Prozessor (**CPU**) oder die Grafikkarte (**GPU**) nutzt. Einen Wechsel zum Prozessor zeigt die App als **CPU-Ersatzbetrieb** an. Unter Ubuntu zeigt Face Manager bereits vor der ersten Analyse den Prozessor und die erkannten PCI-Grafikgeräte. Die manuelle Hardwareprüfung liefert den Status der Gesichtserkennung.
 
 Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit einem Hinweis unter **Aktivitäten**. Dort kannst du ihn über **Fortsetzen** wieder aufnehmen.
@@ -348,9 +352,9 @@ Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit 
 
 ![Abgeschlossener Import in den Aktivitäten mit Fotozugriff und Hinweis auf ein übersprungenes Bildformat](docs/screenshots/activities.webp)
 
-![Aktivitäten mit dem Fortschritt beider Fotosuchen und laufender Beschleunigung](docs/screenshots/photo-index-activities.webp)
+![Aktivitäten mit dem Fortschritt beider Fotosuchen und der Einstellung für automatische Beschleunigung](docs/screenshots/photo-index-activities.webp)
 
-![Aktivitäten mit Warnung zu einem getrennten Datenträger und einem wartenden Import](docs/screenshots/photo-source-unavailable.webp)
+![Aktivitäten mit dem Grund für einen nicht erreichbaren Fotospeicher und einem wartenden Import](docs/screenshots/photo-source-unavailable.webp)
 
 ![Dieselbe Speicherwarnung im kompakten Aktivitätenmenü mit der Schaltfläche für die erneute Prüfung](docs/screenshots/photo-source-unavailable-compact.webp)
 

@@ -12,6 +12,8 @@ from time import monotonic, time
 
 
 MAX_PHOTO_WORKERS = 12
+IDLE_ACCELERATION_SECONDS = 90
+_TURN_TIMEOUT_SECONDS = 2.5
 _MIB = 1024 * 1024
 _MEMORY_RESERVE_MIB = 256
 
@@ -136,6 +138,7 @@ class PhotoWork:
         self, *, clock: Callable[[], float] = monotonic, wall_time: Callable[[], float] = time,
         boost_workers: int | None = None, boost_seconds: int = 7200,
         memory_headroom: Callable[[], int | None] = _memory_headroom,
+        idle_seconds: int = IDLE_ACCELERATION_SECONDS,
     ) -> None:
         self._clock = clock
         self._wall_time = wall_time
@@ -150,11 +153,16 @@ class PhotoWork:
         self._lock = threading.Condition()
         self._foreground = self._mutations = self._background = 0
         self._automatic = self._indexes = 0
+        self._reclustering = 0
         self._import_writer = False
         self._used = [0, 0, 0, 0]
         self._metrics: dict[tuple[str, str], deque[float]] = defaultdict(lambda: deque(maxlen=128))
         self._waiting_since: dict[str, float] = {}
+        self._waiting_turns: dict[str, tuple[float, tuple[int, int, int, int], bool]] = {}
         self._last_foreground = float("-inf")
+        self._idle_seconds = idle_seconds
+        self._idle_acceleration = False
+        self._last_interaction: float | None = None
         self._boost_until = 0.0
         self._boost_sequence = 0
         self._installing = False
@@ -169,6 +177,8 @@ class PhotoWork:
     def reopen(self) -> None:
         with self._lock:
             self._closing = self._installing = False
+            self._last_interaction = None
+            self._waiting_turns.clear()
 
     def close(self) -> None:
         with self._lock:
@@ -205,8 +215,24 @@ class PhotoWork:
             return self._index_capacity_locked(self._clock())
 
     def _index_capacity_locked(self, now: float) -> int:
-        return min(self._boost_workers if now < self._boost_until else 1,
-                   self._memory_limit // _INDEX_COST.memory_mib)
+        return min(self._worker_capacity_locked(now), self._memory_limit // _INDEX_COST.memory_mib)
+
+    def set_idle_acceleration(self, enabled: bool) -> None:
+        with self._lock:
+            self._idle_acceleration = enabled
+            if not enabled:
+                self._last_interaction = None
+
+    def note_interaction(self) -> None:
+        with self._lock:
+            self._last_interaction = self._clock()
+
+    def _idle_accelerated_locked(self, now: float) -> bool:
+        return (self._idle_acceleration and self._last_interaction is not None
+                and now - self._last_interaction >= self._idle_seconds and self._may_start_locked(now))
+
+    def _worker_capacity_locked(self, now: float) -> int:
+        return self._boost_workers if now < self._boost_until or self._idle_accelerated_locked(now) else 1
 
     def boosted(self) -> bool:
         with self._lock:
@@ -248,6 +274,26 @@ class PhotoWork:
                 self._memory_limit = max(0, min(MAX_PHOTO_WORKERS * _INDEX_COST.memory_mib,
                                                 headroom - _MEMORY_RESERVE_MIB))
 
+    def _normal_room_locked(self, name: str, index: bool) -> bool:
+        # A long clustering calculation can share capacity with one index.
+        return self._automatic == 0 or self._automatic == 1 and (
+            (index and self._reclustering > 0) or (name == "recluster" and self._indexes > 0)
+        )
+
+    def _has_turn_locked(self, name: str, now: float, units: tuple[int, int, int, int], index: bool,
+                         limits: tuple[int, int, int, int]) -> bool:
+        # A recently denied job gets the next turn before a fast job can
+        # reacquire it. Abandoned or unserviceable turns cannot hold up work.
+        for contender, (last_seen, _, _) in tuple(self._waiting_turns.items()):
+            if now - last_seen >= _TURN_TIMEOUT_SECONDS:
+                del self._waiting_turns[contender]
+        self._waiting_turns[name] = (now, units, index)
+        return next((
+            contender for contender, (_, demand, is_index) in self._waiting_turns.items()
+            if self._normal_room_locked(contender, is_index)
+            and all(not unit or used + unit <= limit for used, unit, limit in zip(self._used, demand, limits))
+        ), None) == name
+
     @contextmanager
     def slot(self, name: str, eligible: Callable[[], bool] = lambda: True, *,
              cost: WorkCost = WorkCost(), foreground_job: bool = False,
@@ -255,28 +301,39 @@ class PhotoWork:
         """Try to reserve one bounded work quantum; callers can park on denial."""
         allowed = False
         units = cost.units()
+        reclustering = name == "recluster" and not foreground_job
         self._refresh_memory_limit()
         # A domain check may take locks of its own. Never call it under our lock.
         if eligible():
             with self._lock:
                 now = self._clock()
-                boost = now < self._boost_until
+                manual_boost = now < self._boost_until
+                accelerated = manual_boost or self._idle_accelerated_locked(now)
                 index_capacity = self._index_capacity_locked(now)
                 limits = (self._boost_workers, self._memory_limit, 1, self._boost_workers)
-                if yield_to_foreground and not boost:
+                if yield_to_foreground and not accelerated:
                     limits = (1, self._memory_limit, 1, 1)
-                automatic_room = self._automatic < (self._boost_workers if boost else 1)
+                automatic_room = (self._automatic < self._boost_workers if accelerated
+                                  else self._normal_room_locked(name, index))
+                can_start = self._may_start_locked(now)
+                has_turn = True
+                if not foreground_job and can_start and not accelerated and all(
+                    demand <= limit for demand, limit in zip(units, limits)
+                ):
+                    has_turn = self._has_turn_locked(name, now, units, index, limits)
                 allowed = (
                     not self._installing and not self._closing
-                    and (foreground_job or (self._may_start_locked(now) and automatic_room))
-                    and (not yield_to_foreground or boost or not (self._foreground or self._mutations))
+                    and (foreground_job or (can_start and automatic_room and has_turn))
+                    and (not yield_to_foreground or accelerated or not (self._foreground or self._mutations))
                     and (not index or self._indexes < index_capacity)
                     and all(not demand or active + demand <= limit
                             for active, demand, limit in zip(self._used, units, limits))
                 )
                 if allowed:
+                    self._waiting_turns.pop(name, None)
                     self._background += 1
                     self._automatic += not foreground_job
+                    self._reclustering += reclustering
                     self._indexes += index
                     for i, unit in enumerate(units):
                         self._used[i] += unit
@@ -292,6 +349,7 @@ class PhotoWork:
                 with self._lock:
                     self._background -= 1
                     self._automatic -= not foreground_job
+                    self._reclustering -= reclustering
                     self._indexes -= index
                     for i, unit in enumerate(units):
                         self._used[i] -= unit
@@ -365,7 +423,8 @@ class PhotoWork:
             remaining = max(0.0, self._boost_until - now)
             return {
                 "boosted": remaining > 0,
-                "workers": self._boost_workers if remaining else 1,
+                "automatic_boost": remaining == 0 and self._idle_accelerated_locked(now),
+                "workers": self._worker_capacity_locked(now),
                 "effective_workers": self._index_capacity_locked(now),
                 "active_workers": self._indexes,
                 "admission_paused": not self._may_start_locked(now),

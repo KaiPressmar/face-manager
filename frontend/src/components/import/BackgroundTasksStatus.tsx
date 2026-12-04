@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   AutoClusterTask,
@@ -35,7 +35,7 @@ import {
   ThumbnailWarmupTask,
   UpdateDownloadState,
 } from "../../utils/api";
-import { subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
+import { subscribeToConnectionStatus, subscribeToTopic, updatePhotoSourceScopes } from "../../utils/events";
 import { navigationHash } from "../../utils/navigation";
 import { pathBasename } from "../../utils/pathDisplay";
 import { countWithLabel } from "../../utils/germanFormatting";
@@ -313,20 +313,35 @@ function readableImportError(error: string | null | undefined) {
 function estimateAutoClusterEta(task: AutoClusterTask | null): number | null {
   if (
     !task ||
+    task.status !== "running" ||
+    task.stage !== "processing" ||
     task.processed_faces <= 0 ||
     task.total_faces <= 0 ||
+    task.processed_faces >= task.total_faces ||
     task.elapsed_seconds == null ||
     !Number.isFinite(task.elapsed_seconds)
   ) {
     return null;
   }
-  if (task.processed_faces >= task.total_faces) return 0;
   const rate = task.processed_faces / Math.max(task.elapsed_seconds, 1);
   return rate > 0 ? (task.total_faces - task.processed_faces) / rate : null;
 }
 
+function autoClusterProgressSummary(task: AutoClusterTask): string {
+  switch (task.stage) {
+    case "preparing": return "Die Gruppierung wird vorbereitet";
+    case "refining": return "Gesichtsgruppen werden zusammengeführt und getrennt";
+    case "saving": return "Gesichtsgruppen werden gespeichert";
+    case "finalizing": return "Gruppen und Vorschläge werden für die Ansichten vorbereitet";
+    default: return task.total_faces > 0
+      ? `${activityNumber.format(task.processed_faces)} von ${activityNumber.format(task.total_faces)} Gesichtern geprüft`
+      : "Gesichter werden neu geordnet";
+  }
+}
+
 function autoClusterTask(task: AutoClusterTask): BackgroundTaskView {
   const isTerminal = task.status === "completed" || task.status === "failed" || task.status === "cancelled";
+  const isFinishing = task.stage === "refining" || task.stage === "saving" || task.stage === "finalizing";
   const title =
     task.kind === "full_recluster"
       ? "Gesichtsgruppen aktualisieren"
@@ -378,15 +393,10 @@ function autoClusterTask(task: AutoClusterTask): BackgroundTaskView {
                 ? "Pausiert und kann jederzeit fortgesetzt werden"
                 : task.status === "cancelling"
                   ? "Wird an einer sicheren Stelle beendet"
-              : task.total_faces > 0
-                ? `${task.processed_faces} von ${task.total_faces} Gesichtern geprüft`
-                : "Gesichter werden neu geordnet",
+              : autoClusterProgressSummary(task),
     tone,
-    progress: isTerminal
-      ? task.status === "completed"
-        ? 100
-        : boundedProgress(task.processed_faces, task.total_faces)
-      : boundedProgress(task.processed_faces, task.total_faces),
+    progress: task.status === "completed" ? 100
+      : isFinishing ? null : boundedProgress(task.processed_faces, task.total_faces),
     etaSeconds: isTerminal ? null : estimateAutoClusterEta(task),
     elapsedSeconds: finiteDuration(task.elapsed_seconds),
     finishedAt: task.finished_at,
@@ -543,7 +553,8 @@ const BackgroundTasksStatus: React.FC<{
   const queueRevision = useRef(0);
   const [clustering, setClustering] = useState<AutoClusterTask | null>(null);
   const [thumbnails, setThumbnails] = useState<ThumbnailWarmupTask | null>(null);
-  const [photoSources, setPhotoSources] = useState<PhotoSourceAvailability["unavailable"]>([]);
+  const [photoSourceStatus, setPhotoSourceStatus] = useState<PhotoSourceAvailability>({ unavailable: [] });
+  const sourceStatusRevision = useRef(0);
   const [checkingPhotoSources, setCheckingPhotoSources] = useState(false);
   const [libraryTasks, setLibraryTasks] = useState<BackgroundTaskView[]>([]);
   const [pathCleanup, setPathCleanup] = useState<ImagePathCleanupStatus | null>(null);
@@ -561,18 +572,42 @@ const BackgroundTasksStatus: React.FC<{
   const previousThumbnailState = useRef<string | null>(null);
   const activeLibraryIds = useRef<Set<string>>(new Set());
   const dismissedLibraryIds = useRef<Set<string>>(new Set());
+  const photoSourcesOffline = photoSourceStatus.unavailable.length > 0;
+  const photoSourcesRechecking = checkingPhotoSources || Boolean(photoSourceStatus.rechecking);
+
+  const refreshPhotoSources = useCallback(async (signal: AbortSignal) => {
+    const revision = ++sourceStatusRevision.current;
+    try {
+      const state = await fetchPhotoSourceAvailability(signal);
+      if (!signal.aborted && revision === sourceStatusRevision.current) {
+        updatePhotoSourceScopes(state);
+        setPhotoSourceStatus(state);
+      }
+    } catch { /* Keep the last known state during a connection interruption. */ }
+  }, []);
+
+  useEffect(() => {
+    if (!photoSourcesOffline) return;
+    const request = new AbortController();
+    const poll = async () => {
+      await refreshPhotoSources(request.signal);
+      if (!request.signal.aborted) timer = window.setTimeout(poll, 3000);
+    };
+    let timer = window.setTimeout(poll, 3000);
+    return () => {
+      request.abort();
+      window.clearTimeout(timer);
+    };
+  }, [photoSourcesOffline, refreshPhotoSources]);
 
   useEffect(() => {
     let mounted = true;
     const sourceRequest = new AbortController();
-    let receivedSourceEvent = false;
-    const unsubscribePhotoSources = subscribeToTopic<PhotoSourceAvailability>("photo-sources", ({ unavailable }) => {
-      receivedSourceEvent = true;
-      setPhotoSources(unavailable);
+    const unsubscribePhotoSources = subscribeToTopic<PhotoSourceAvailability>("photo-sources", (state) => {
+      sourceStatusRevision.current += 1;
+      setPhotoSourceStatus(state);
     });
-    void fetchPhotoSourceAvailability(sourceRequest.signal).then(({ unavailable }) => {
-      if (mounted && !receivedSourceEvent) setPhotoSources(unavailable);
-    }).catch(() => { /* Keep the last known state during a connection interruption. */ });
+    void refreshPhotoSources(sourceRequest.signal);
     let receivedPathEvent = false;
     let receivedUpdateEvent = false;
     let lastPathState: ImagePathCleanupStatus | null = null;
@@ -692,7 +727,7 @@ const BackgroundTasksStatus: React.FC<{
       unsubscribeUpdates();
       unsubscribeRestore();
     };
-  }, []);
+  }, [refreshPhotoSources]);
 
   const localActivities = useMemo(() => [pathCleanupTask(pathCleanup), updateDownloadTask(updateDownload)]
     .filter((task): task is BackgroundTaskView => task !== null), [pathCleanup, updateDownload]);
@@ -755,7 +790,6 @@ const BackgroundTasksStatus: React.FC<{
     setActionNotice(null);
     try {
       await recheckPhotoSources();
-      setActionNotice("Die Speicherorte werden erneut geprüft.");
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Die Prüfung konnte nicht gestartet werden.");
     } finally {
@@ -906,7 +940,6 @@ const BackgroundTasksStatus: React.FC<{
     ? "Letzter bekannter Stand"
     : sharedCount === 1 ? SHARED_ACTIVITY_STATUS[sharedFolders[0].status] : `${sharedCount} gemeinsame Ordner`;
   const sharedConflicts = sharedLibrary?.conflict_count ?? sharedLibrary?.conflicts?.length ?? 0;
-  const photoSourcesOffline = photoSources.length > 0;
   const compactLabel =
     photoSourcesOffline ? "Speicher nicht erreichbar"
       : activeTasks.length > 0
@@ -986,16 +1019,17 @@ const BackgroundTasksStatus: React.FC<{
               <h3 id="activity-photo-sources">Foto-Speicherorte nicht erreichbar</h3>
               <p>Verbinde den Datenträger erneut. Wurde ein Ordner verschoben, wähle seinen neuen Speicherort unter Bilder → Ordner verwalten.</p>
               <ul>
-                {photoSources.map((source) => (
+                {photoSourceStatus.unavailable.map((source) => (
                   <li key={source.path}>
                     <strong>{source.path}</strong>
                     {source.folders.length > 1 && <small>{countWithLabel(source.folders.length, "Bilderordner", "Bilderordner")}</small>}
+                    {source.reasons?.map((reason) => <p key={reason}>{reason}</p>)}
                   </li>
                 ))}
               </ul>
               <div className="activity-task__actions">
-                <button type="button" className="primary-button" disabled={checkingPhotoSources} onClick={() => void checkPhotoSources()}>
-                  Jetzt erneut prüfen
+                <button type="button" className="primary-button" disabled={photoSourcesRechecking} onClick={() => void checkPhotoSources()}>
+                  {photoSourcesRechecking ? "Wird geprüft …" : "Jetzt erneut prüfen"}
                 </button>
                 <a href={navigationHash({ page: "people" })} onClick={openTaskDetails}>Bilder öffnen</a>
               </div>

@@ -83,7 +83,7 @@ function sourceContains(root: string, path: string): boolean {
   return false;
 }
 
-function updatePhotoSourceScopes({ unavailable }: PhotoSourceAvailability) {
+export function updatePhotoSourceScopes({ unavailable }: PhotoSourceAvailability) {
   const next = new Set<string>();
   for (const source of unavailable) {
     const mount = sourcePath(source.path);

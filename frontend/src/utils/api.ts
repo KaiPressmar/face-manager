@@ -494,7 +494,7 @@ export interface AutoClusterTask {
   total_faces: number;
   processed_faces: number;
   repaired_faces: number;
-  stage: "preparing" | "processing" | "finalizing" | "completed" | "failed" | "cancelled" | null;
+  stage: "preparing" | "processing" | "refining" | "saving" | "finalizing" | "completed" | "failed" | "cancelled" | null;
   last_error: string | null;
   elapsed_seconds: number | null;
 }
@@ -526,7 +526,8 @@ export interface ThumbnailWarmupState {
 }
 
 export interface PhotoSourceAvailability {
-  unavailable: { path: string; folders: string[] }[];
+  unavailable: { path: string; folders: string[]; reasons?: string[] }[];
+  rechecking?: boolean;
 }
 
 export async function fetchPhotoSourceAvailability(signal: AbortSignal): Promise<PhotoSourceAvailability> {

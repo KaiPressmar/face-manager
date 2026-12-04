@@ -41,18 +41,18 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _call_repair(repair_callable, progress_callback, cancel_event):
-    """Pass the control token only to callables that accept it."""
+def _call_repair(repair_callable, progress_callback, cancel_event, stage_callback):
+    """Pass optional task controls only to callables that accept them."""
     try:
-        accepts_token = "cancel_token" in inspect.signature(repair_callable).parameters
+        parameters = inspect.signature(repair_callable).parameters
     except (TypeError, ValueError):  # builtins / C callables
-        accepts_token = False
-    if accepts_token:
-        return repair_callable(
-            progress_callback=progress_callback,
-            cancel_token=cancel_event,
-        )
-    return repair_callable(progress_callback=progress_callback)
+        parameters = {}
+    options = {"progress_callback": progress_callback}
+    if "cancel_token" in parameters:
+        options["cancel_token"] = cancel_event
+    if "stage_callback" in parameters:
+        options["stage_callback"] = stage_callback
+    return repair_callable(**options)
 
 
 def _duration_seconds(started_at: Optional[str], finished_at: Optional[str] = None):
@@ -79,6 +79,7 @@ class ReclusterRequest:
     priority: int
     count_callable: Callable[[], int]
     repair_callable: Callable[..., int]
+    run_when_empty: bool
 
 
 @dataclass
@@ -163,6 +164,7 @@ class AutoClusterQueue:
         count_callable: Optional[Callable[[], int]] = None,
         repair_callable: Optional[Callable[..., int]] = None,
         priority: int = 0,
+        run_when_empty: bool = False,
     ) -> Optional[dict]:
         """Accept a clustering request, queuing or starting it as appropriate.
 
@@ -175,6 +177,7 @@ class AutoClusterQueue:
             priority=priority,
             count_callable=count_callable or self._count_callable,
             repair_callable=repair_callable or self._repair_callable,
+            run_when_empty=run_when_empty,
         )
         result = None
         with self._lock:
@@ -197,8 +200,8 @@ class AutoClusterQueue:
                 self._maybe_launch_locked()
                 result = self._task.to_dict()
             else:
-                total_faces = request.count_callable()
-                if total_faces > 0:
+                total_faces = max(0, request.count_callable())
+                if total_faces > 0 or request.run_when_empty:
                     self._task = AutoClusterTask(
                         id=f"autocluster-{uuid.uuid4().hex[:12]}",
                         kind=request.kind,
@@ -394,6 +397,13 @@ class AutoClusterQueue:
                 self._task.total_faces = total
             self._notify_change()
 
+        def stage_callback(stage: str) -> None:
+            with self._lock:
+                if self._task is None or self._task.id != task_id or self._task.stage == stage:
+                    return
+                self._task.stage = stage
+            self._notify_change()
+
         repaired_faces = 0
         try:
             with self._lock:
@@ -404,6 +414,7 @@ class AutoClusterQueue:
                 repair_callable,
                 progress_callback,
                 cancel_event,
+                stage_callback,
             )
             if cancel_event.is_set():
                 with self._lock:
@@ -422,7 +433,7 @@ class AutoClusterQueue:
                 self._task.repaired_faces = repaired_faces
                 self._task.stage = "finalizing"
             self._notify_change()
-            if repaired_faces > 0 and self._on_success is not None:
+            if self._on_success is not None and (repaired_faces > 0 or (request and request.run_when_empty)):
                 self._on_success(repaired_faces)
             # Keep the task in its blocking "running" state until caches and
             # clients have been notified. This closes the stale-UI window in
@@ -481,7 +492,7 @@ class AutoClusterQueue:
                 last_error=str(exc),
             )
             return True
-        if total_faces <= 0:
+        if total_faces <= 0 and not request.run_when_empty:
             return False
         self._task = AutoClusterTask(
             id=f"autocluster-{uuid.uuid4().hex[:12]}",
