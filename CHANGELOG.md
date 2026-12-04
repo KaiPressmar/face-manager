@@ -13,6 +13,8 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
+- Unter Ubuntu lässt sich ein gültiges Update-Paket wieder über „Face Manager schließen und installieren“ installieren.
+
 ## [0.25.0] - 2026-12-03
 
 ### Neu

@@ -25,19 +25,49 @@ class UbuntuUpdateTest(unittest.TestCase):
             self.assertIsNone(terminal_command())
 
     def test_handoff_uses_literal_arguments_and_waits_for_terminal(self):
-        package = Path("/tmp/Fotos & Bilder/face-manager_1.2.0_amd64.deb")
+        run_terminal = subprocess.Popen
+        terminal_process = None
 
         def terminal(args, **options):
+            nonlocal terminal_process
             self.assertEqual(args[:3], ["/usr/bin/ptyxis", "--new-window", "--"])
-            self.assertEqual(args[-6:-3], [str(os.getpid()), str(package), "expected-checksum"])
-            self.assertEqual(args[-1], "1.2.0")
+            script = Path(args[-1])
+            self.assertEqual(args[3:], ["/bin/sh", str(script)])
+            self.assertNotIn("$", str(script))
             self.assertNotIn("LD_LIBRARY_PATH", options["env"])
-            Path(args[-3]).mkdir()
+            script.write_bytes(script.read_bytes().replace(
+                b"/usr/bin/sudo -- /usr/bin/apt install --", b"printf 'APT package: %s\\n'",
+            ))
+            terminal_process = run_terminal(
+                args[3:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, errors="surrogateescape", **options,
+            )
+            return terminal_process
 
-        with patch.dict(os.environ, {"LD_LIBRARY_PATH": "/opt/face-manager/vendor"}), patch(
-            "backend.services.ubuntu_update.subprocess.Popen", side_effect=terminal
-        ):
-            launch_ubuntu_installer(("/usr/bin/ptyxis", "--new-window", "--"), package, "expected-checksum", "1.2.0")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Fotos & Bilder '${HOME} \udcff"
+            path.mkdir()
+            package = path / "example.deb"
+            package.write_bytes(b"verified")
+            checksum = hashlib.sha256(package.read_bytes()).hexdigest()
+            with run_terminal(["/usr/bin/sleep", "10"]) as application:
+                with (
+                    patch.dict(os.environ, {"LD_LIBRARY_PATH": "/opt/face-manager/vendor"}),
+                    patch("backend.services.ubuntu_update.os.getpid", return_value=application.pid),
+                    patch("backend.services.ubuntu_update.subprocess.Popen", side_effect=terminal),
+                ):
+                    command = ("/usr/bin/ptyxis", "--new-window", "--")
+                    launch_ubuntu_installer(command, package, checksum, "1.2.0")
+                # The shell must finish even after Face Manager removes the temporary script.
+                application.terminate()
+                application.wait(timeout=5)
+            self.assertIsNotNone(terminal_process)
+            with terminal_process:
+                stdout, _ = terminal_process.communicate(input="\n", timeout=5)
+            self.assertEqual(terminal_process.returncode, 0)
+            self.assertIn(f"APT package: {package}\n", stdout)
+            self.assertEqual(read_ubuntu_install_result(path), {
+                "version": "1.2.0", "status": "installed", "exit_code": 0,
+            })
 
     def test_failed_terminal_launch_raises_before_app_shutdown(self):
         with patch("backend.services.ubuntu_update.subprocess.Popen") as terminal:
@@ -53,7 +83,7 @@ class UbuntuUpdateTest(unittest.TestCase):
 
         def terminal(args, **options):
             nonlocal first_claim
-            claim = Path(args[-3])
+            claim = Path(args[-1]).parent / "claim"
             if args[0] == primary[0]:
                 first_claim = claim
                 options["stderr"].write(b"Terminal did not start")
