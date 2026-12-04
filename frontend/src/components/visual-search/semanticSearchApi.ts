@@ -19,6 +19,7 @@ export interface SemanticSearchScope {
 
 export interface PhotoWorkStatus {
   boosted: boolean;
+  automatic_boost?: boolean;
   workers: number;
   effective_workers?: number;
   active_workers?: number;

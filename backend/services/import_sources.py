@@ -12,7 +12,8 @@ from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from ..db.schema import get_conn
+from ..db.errors import sqlite_is_busy
+from ..db.schema import get_conn, sqlite_busy_timeout
 from .filesystem_paths import filesystem_path
 from .photo_identity import database_file_identity, matches_file_identity
 from .source_availability import load_photo_source_expectation, missing_source_mount, remember_source_mounts
@@ -26,6 +27,7 @@ SCAN_INTERVAL = 15 * 60
 INITIAL_DELAY = 30
 OFFLINE_RETRY = 60
 OFFLINE_RETRY_LIMIT = 15 * 60
+SCAN_DISPATCH_BUSY_TIMEOUT_MS = 100
 COUNTERS = ("scanned_files", "new_files", "new_folders", "relinked_files", "unavailable_files", "conflicts")
 
 
@@ -312,7 +314,7 @@ class ImportSources:
         self._wake.set()
 
     def _next(self):
-        with self._library_lock, closing(get_conn()) as conn, conn:
+        with self._library_lock, sqlite_busy_timeout(SCAN_DISPATCH_BUSY_TIMEOUT_MS), closing(get_conn()) as conn, conn:
             generation = self._generation()
             row = conn.execute(
                 """SELECT * FROM import_source
@@ -351,7 +353,12 @@ class ImportSources:
         try:
             while not self._stop.is_set():
                 try:
-                    job = self._next() if self._is_idle() else None
+                    try:
+                        job = self._next() if self._is_idle() else None
+                    except sqlite3.OperationalError as error:
+                        if not sqlite_is_busy(error):
+                            raise
+                        job = None
                     if job is not None:
                         self._scan(*job)
                         continue

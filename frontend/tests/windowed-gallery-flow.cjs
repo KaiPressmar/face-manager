@@ -6,6 +6,10 @@ const bandHeight = 128;
 module.exports = async function windowedGalleryFlow(browser, errors, newPage, webBase) {
   const page = await newPage(browser, 1024, 650, errors);
   const thumbnail = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="blue"/></svg>';
+  const originals = new Map([
+    [1001, [3200, 1000]],
+    [1002, [1000, 3200]],
+  ]);
   const photos = Array.from({ length: 320 }, (_, index) => ({
     id: index + 1001, filename: `Foto ${index + 1}`, directory: '/fixture', image_path: `/fixture/${index + 1}.jpg`,
     content_hash: null, created_at: null, image_width: 100, image_height: 100, location_count: 1, locations: [], faces: [],
@@ -58,14 +62,44 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
           return route.fulfill({ status: 503, headers: { 'cache-control': 'no-store' }, body: 'Source offline' });
         }
       }
+      const size = endpoint === 'file' ? originals.get(Number(id)) : undefined;
+      if (size) {
+        const [width, height] = size;
+        return route.fulfill({ contentType: 'image/svg+xml', body:
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="blue"/></svg>` });
+      }
       return route.fulfill({ contentType: 'image/svg+xml', body: thumbnail });
+    });
+    await page.route('**/api/map/images/selection?limit=1', (route) => {
+      const [id] = route.request().postDataJSON().selection.image_ids;
+      const item = { id, captured_at: '2019-12-02', latitude: id === 1002 ? 0 : null, longitude: id === 1002 ? 0 : null };
+      return route.fulfill({ json: { items: [item], total: 1, limit: 1, offset: 0, next_cursor: null } });
     });
     await page.goto(`${webBase}/#/bilder`);
 
     const first = page.getByRole('button', { name: 'Foto 1 in Galerie öffnen', exact: true });
+    const locationResponse = page.waitForResponse('**/api/map/images/selection?limit=1');
     await first.click();
     const gallery = page.getByRole('dialog', { name: 'Bildansicht' });
     await gallery.getByText(/^Foto 1 von \d+ geladenen Fotos$/).waitFor();
+    await (await locationResponse).finished();
+    await assertPhotoFits(gallery, 3200, 1000);
+    await page.setViewportSize({ width: 1680, height: 900 });
+    for (let step = 0; step < 5; step++) await page.keyboard.press('Control+Equal');
+    await page.waitForFunction(() => document.documentElement.style.zoom === '2');
+    await assertPhotoFits(gallery, 3200, 1000);
+    const showOnMap = gallery.getByRole('button', { name: 'Auf Karte zeigen', exact: true });
+    assert.equal(await showOnMap.count(), 0);
+    await page.keyboard.press('ArrowRight');
+    await showOnMap.waitFor();
+    await assertPhotoFits(gallery, 1000, 3200);
+    await page.setViewportSize({ width: 440, height: 640 });
+    await assertPhotoFits(gallery, 1000, 3200);
+    await page.keyboard.press('Control+0');
+    await page.setViewportSize({ width: 1024, height: 650 });
+    await page.keyboard.press('ArrowLeft');
+    await showOnMap.waitFor({ state: 'hidden' });
+    await assertPhotoFits(gallery, 3200, 1000);
     const details = gallery.getByRole('button', { name: 'Bilddetails', exact: true });
     assert.equal(await gallery.getByRole('button', { name: /^Speicherort öffnen/ }).count(), 0);
     await details.click();
@@ -281,8 +315,30 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     await page.locator('[data-image-id="1001"]').waitFor({ state: 'detached' });
     await page.getByText('1 ausgewählt', { exact: true }).waitFor();
     assert.deepEqual(checked, [[1001, 1002]], 'Lookup should confirm missing IDs outside the currently loaded window');
-    console.log('PASS windowed gallery: details Back, pagination, resize, compact filter focus and authoritative deletion');
+    await page.goto(`${webBase}/#/weltkarte/foto/1001`);
+    await page.getByRole('alert').filter({ hasText: 'Für dieses Foto ist kein Standort mehr verfügbar.' }).waitFor();
+    console.log('PASS windowed gallery: photo fit at workspace zoom, map location, details Back, pagination, compact filter focus and authoritative deletion');
   } finally {
     await page.close();
   }
 };
+
+async function assertPhotoFits(gallery, width, height) {
+  await gallery.page().waitForFunction(({ width, height }) => {
+    const photo = document.querySelector('.gallery-image:not(.gallery-image--preview)');
+    if (photo?.naturalWidth !== width || photo.naturalHeight !== height || !photo.parentElement) return false;
+    const photoBounds = photo.getBoundingClientRect();
+    const galleryBounds = photo.closest('.fullscreen-gallery').getBoundingClientRect();
+    const stage = photo.closest('.gallery-stage');
+    const stageBounds = stage.getBoundingClientRect();
+    const padding = getComputedStyle(stage);
+    const scale = Number(document.documentElement.style.zoom || 1);
+    const availableWidth = stageBounds.width - (parseFloat(padding.paddingLeft) + parseFloat(padding.paddingRight)) * scale;
+    const availableHeight = stageBounds.height - (parseFloat(padding.paddingTop) + parseFloat(padding.paddingBottom)) * scale;
+    const photoScale = Math.min(availableWidth / width, availableHeight / height);
+    return photoScale > 0 &&
+      Math.abs(galleryBounds.width - innerWidth) <= 1 && Math.abs(galleryBounds.height - innerHeight) <= 1 &&
+      Math.abs(photoBounds.width - width * photoScale) <= 2 && Math.abs(photoBounds.height - height * photoScale) <= 2 &&
+      photoBounds.left >= 0 && photoBounds.top >= 0 && photoBounds.right <= innerWidth && photoBounds.bottom <= innerHeight;
+  }, { width, height });
+}

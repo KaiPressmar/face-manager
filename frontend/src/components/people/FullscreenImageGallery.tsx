@@ -22,7 +22,7 @@ import type { NormalizedFaceRectangle, SavedManualFace } from "../../utils/manua
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import AlbumPickerDialog from "../shared/AlbumPickerDialog";
 import ManualFaceEditor, { type ManualFaceEditorSource } from "./ManualFaceEditor";
-import { fetchMapSelection } from "../map/mapData";
+import { fetchMapSelection, hasMapCoordinates } from "../map/mapData";
 import type { VisualSearchScope } from "../visual-search/VisualSearchDialog";
 import { VisualSearchNavigationContext } from "../visual-search/VisualSearchNavigation";
 import "./FullscreenImageGallery.css";
@@ -176,7 +176,9 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     const controller = new AbortController();
     const id = image.id;
     void fetchMapSelection({ image_ids: [id] }, 1, null, controller.signal).then(({ items }) => {
-      if (!controller.signal.aborted) setLocatedPhotoId(items.some((item) => item.id === id) ? id : undefined);
+      if (!controller.signal.aborted) {
+        setLocatedPhotoId(items.some((item) => item.id === id && hasMapCoordinates(item)) ? id : undefined);
+      }
     }).catch(() => {});
     return () => controller.abort();
   }, [image.id, onOpenPhotoMap]);

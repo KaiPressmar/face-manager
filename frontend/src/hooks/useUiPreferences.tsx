@@ -7,6 +7,7 @@ interface UiPreferences {
   map_style: MapStyle;
   map_country_names: boolean;
   image_grid_size: ImageGridSize;
+  photo_work_idle_acceleration: boolean;
   help_introduction_seen: boolean;
   help_introduction_v2: "not_started" | "step_1" | "step_2" | "step_3" | "step_4" | "completed" | "skipped";
 }
@@ -19,6 +20,7 @@ const defaults: UiPreferences = {
   map_style: "standard",
   map_country_names: false,
   image_grid_size: "medium",
+  photo_work_idle_acceleration: false,
   help_introduction_seen: false,
   help_introduction_v2: "not_started",
 };

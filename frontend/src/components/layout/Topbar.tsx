@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { fetchRuntimeInfo, type ImportQueueState, type SharedLibraryState } from "../../utils/api";
 import { useTheme } from "../../theme/ThemeContext";
 import { THEME_MODES, type ThemeMode } from "../../utils/theme";
@@ -12,6 +12,79 @@ const THEME_META: Record<ThemeMode, { icon: string; label: string }> = {
   light: { icon: "☀", label: "Hell" },
   dark: { icon: "☾", label: "Dunkel" },
 };
+
+function ThemeMenu() {
+  const { mode, setMode } = useTheme();
+  const [open, setOpen] = useState(false);
+  const menuId = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const choices = useRef<Array<HTMLButtonElement | null>>([]);
+  const initialChoice = useRef(0);
+  const meta = THEME_META[mode];
+
+  useEffect(() => {
+    if (!open) return;
+    choices.current[initialChoice.current]?.focus();
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [open]);
+
+  const openMenu = (index: number) => {
+    initialChoice.current = index;
+    setOpen(true);
+  };
+  const closeMenu = () => {
+    trigger.current?.focus();
+    setOpen(false);
+  };
+
+  return <div ref={root} className="topbar-theme" onBlur={(event) => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+  }}>
+    <button ref={trigger} className="topbar-theme__trigger" type="button"
+      aria-label={`Farbschema der Anwendung: ${meta.label}`} aria-haspopup="menu" aria-expanded={open}
+      aria-controls={open ? menuId : undefined} title={`Darstellung: ${meta.label}`}
+      onClick={() => open ? setOpen(false) : openMenu(THEME_MODES.indexOf(mode))}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        event.preventDefault();
+        openMenu(event.altKey ? THEME_MODES.indexOf(mode) : event.key === "ArrowDown" ? 0 : THEME_MODES.length - 1);
+      }}>
+      <span className="topbar-theme__icon" aria-hidden="true">{meta.icon}</span>
+      <span className="topbar-theme__label" aria-hidden="true">{meta.label}</span>
+      <span className="topbar-theme__label" aria-hidden="true">▾</span>
+    </button>
+    {open && <div id={menuId} className="topbar-theme__menu" role="menu" aria-label="Farbschema der Anwendung"
+      onKeyDown={(event) => {
+        const index = choices.current.findIndex((choice) => choice === document.activeElement);
+        const last = THEME_MODES.length - 1;
+        switch (event.key) {
+          case "ArrowDown": choices.current[index === last ? 0 : index + 1]?.focus(); break;
+          case "ArrowUp": choices.current[index <= 0 ? last : index - 1]?.focus(); break;
+          case "Home": choices.current[0]?.focus(); break;
+          case "End": choices.current[last]?.focus(); break;
+          case "Escape": closeMenu(); break;
+          case "Tab": setOpen(false); return;
+          default: return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+      }}>
+      {THEME_MODES.map((choice, index) => <button key={choice} type="button" role="menuitemradio" tabIndex={-1}
+        ref={(element) => { choices.current[index] = element; }} aria-checked={choice === mode} onClick={() => {
+          setMode(choice);
+          closeMenu();
+        }}>
+        <span aria-hidden="true">{THEME_META[choice].icon}</span>{THEME_META[choice].label}
+        {choice === mode && <span className="topbar-theme__check" aria-hidden="true">✓</span>}
+      </button>)}
+    </div>}
+  </div>;
+}
 
 export type TopbarAction = { destination: "import" | "activities"; sequence: number };
 
@@ -28,11 +101,11 @@ const Topbar: React.FC<{
   // Adding pictures is the one setup action that stays relevant forever, so it
   // lives here and is reachable from every view instead of behind a page.
   const [showImport, setShowImport] = useState(false);
-  const [importNotice, setImportNotice] = useState(0);
+  const [importNotice, setImportNotice] = useState<string[]>([]);
   const [activitiesFocusRequest, setActivitiesFocusRequest] = useState(0);
   const [activitiesOpen, setActivitiesOpen] = useState(false);
   const importButton = useRef<HTMLButtonElement | null>(null);
-  const { mode: themeMode, setMode: setThemeMode } = useTheme();
+  const finishedImports = useRef(new Set<string>());
 
   useEffect(() => {
     if (action?.destination === "import") {
@@ -81,6 +154,10 @@ const Topbar: React.FC<{
 
     refreshRuntime();
     const unsubscribe = subscribeToTopic<ImportQueueState>("imports", ({ jobs }) => {
+      const finished = new Set(jobs.filter((job) => job.status === "completed" || job.status === "failed"
+        || job.status === "cancelled").map((job) => job.id));
+      finishedImports.current = finished;
+      setImportNotice((current) => current.length && current.every((id) => finished.has(id)) ? [] : current);
       if (jobs.some((job) => job.status === "running")) {
         runtimePoll ??= window.setInterval(refreshRuntime, 4000);
       } else {
@@ -118,8 +195,6 @@ const Topbar: React.FC<{
     };
   }, []);
 
-  const themeMeta = THEME_META[themeMode];
-
   return (
     <header className="topbar">
       <div className="topbar__actions">
@@ -142,16 +217,16 @@ const Topbar: React.FC<{
           <BackgroundTasksStatus sharedLibrary={sharedLibrary} sharedLibraryReadError={sharedLibraryReadError}
             open={activitiesOpen} focusRequest={activitiesFocusRequest} onOpenChange={setActivitiesOpen}
             diagnostics={<RuntimeStatus runtime={runtime} unavailable={runtimeUnavailable} route={route} />} />
-          {importNotice > 0 && !activitiesOpen && (
+          {importNotice.length > 0 && !activitiesOpen && !showImport && (
             <div className="topbar-import-notice">
-              <span role="status">{importNotice === 1 ? "1 Ordner eingereiht" : `${importNotice} Ordner eingereiht`}</span>
+              <span role="status">{importNotice.length === 1 ? "1 Ordner eingereiht" : `${importNotice.length} Ordner eingereiht`}</span>
               <button type="button" className="secondary-button" onClick={() => {
-                setImportNotice(0);
+                setImportNotice([]);
                 setActivitiesOpen(true);
                 setActivitiesFocusRequest((value) => value + 1);
               }}>Aktivitäten öffnen</button>
               <button type="button" className="modal-close-button" aria-label="Importhinweis schließen" onClick={() => {
-                setImportNotice(0);
+                setImportNotice([]);
                 importButton.current?.focus();
               }}>×</button>
             </div>
@@ -160,25 +235,16 @@ const Topbar: React.FC<{
 
         <div className="topbar__utilities" role="group" aria-label="Anwendung">
           <button id="app-help-trigger" data-help-anchor="help" className="theme-toggle" type="button" aria-haspopup="dialog" onClick={onShowHelp}>Hilfe</button>
-          <label className="topbar-theme" title={`Darstellung: ${themeMeta.label}`}>
-            <span className="topbar-theme__icon" aria-hidden="true">{themeMeta.icon}</span>
-            <select className="topbar-theme__select" aria-label="Farbschema der Anwendung"
-              value={themeMode} onChange={(event) => {
-                const mode = THEME_MODES.find((value) => value === event.target.value);
-                if (mode) setThemeMode(mode);
-              }}>
-              {THEME_MODES.map((mode) => <option key={mode} value={mode}>{THEME_META[mode].label}</option>)}
-            </select>
-          </label>
+          <ThemeMenu />
         </div>
       </div>
 
       {showImport && (
         <FolderPickerModal
-          onClose={(queuedCount) => {
+          onClose={(queuedJobIds) => {
             setShowImport(false);
             onImportStateChange(false);
-            if (queuedCount) setImportNotice(queuedCount);
+            if (queuedJobIds.some((id) => !finishedImports.current.has(id))) setImportNotice(queuedJobIds);
           }}
         />
       )}

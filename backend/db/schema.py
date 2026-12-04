@@ -747,8 +747,8 @@ def _ensure_face_review_columns(cur):
     )
 
 
-def _create_import_job_table(cur):
-    """Create the durable import queue table when missing.
+def create_import_job_table(cur):
+    """Create and migrate the durable import queue table.
 
     Args:
         cur: SQLite cursor executing schema statements.
@@ -763,6 +763,7 @@ def _create_import_job_table(cur):
             started_at TEXT,
             finished_at TEXT,
             total_images INTEGER NOT NULL DEFAULT 0,
+            hashed_images INTEGER NOT NULL DEFAULT 0,
             processed_images INTEGER NOT NULL DEFAULT 0,
             unavailable_images INTEGER NOT NULL DEFAULT 0,
             unreadable_images INTEGER NOT NULL DEFAULT 0,
@@ -790,6 +791,7 @@ def _create_import_job_table(cur):
         "stage_current": "INTEGER NOT NULL DEFAULT 0",
         "stage_total": "INTEGER NOT NULL DEFAULT 0",
         "current_file": "TEXT",
+        "hashed_images": "INTEGER NOT NULL DEFAULT 0",
         "unavailable_images": "INTEGER NOT NULL DEFAULT 0",
         "unreadable_images": "INTEGER NOT NULL DEFAULT 0",
         "issue_report": "TEXT NOT NULL DEFAULT '{}'",
@@ -1119,7 +1121,7 @@ def _initialize_schema(conn, *, scan_sources: bool):
         )
         """
     )
-    _create_import_job_table(cur)
+    create_import_job_table(cur)
     create_import_review_tables(cur)
     create_import_source_tables(cur)
     _create_app_settings_table(cur)

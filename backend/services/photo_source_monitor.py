@@ -25,6 +25,9 @@ class _SourceState:
     attempts: int = 0
     unavailable: bool = False
     mountpoint: str | None = None
+    reason: str | None = None
+    retry_requested: bool = False
+    rechecking: bool = False
     resume_pending: bool = False
     last_resume: float = float("-inf")
 
@@ -155,15 +158,25 @@ class PhotoSourceMonitor:
             self._due = 0.0
             for source in self._sources.values():
                 source.due = 0.0
+                source.retry_requested = True
+                source.rechecking = source.unavailable
+            self._publish_locked()
         self._signal.set()
 
     def _snapshot_locked(self) -> dict:
-        groups: dict[str, list[str]] = {}
+        groups: dict[str, tuple[list[str], set[str]]] = {}
         for path, state in sorted(self._sources.items()):
             if state.unavailable:
                 label = state.mountpoint or path
-                groups.setdefault(label, []).append(path)
-        return {"unavailable": [{"path": label, "folders": paths} for label, paths in groups.items()]}
+                folders, reasons = groups.setdefault(label, ([], set()))
+                folders.append(path)
+                if state.reason:
+                    reasons.add(state.reason)
+        return {
+            "unavailable": [{"path": label, "folders": paths, **({"reasons": sorted(reasons)} if reasons else {})}
+                            for label, (paths, reasons) in groups.items()],
+            **({"rechecking": True} if any(state.rechecking for state in self._sources.values()) else {}),
+        }
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -201,7 +214,9 @@ class PhotoSourceMonitor:
             self._refresh_roots()
             with self._lock:
                 now = monotonic()
-                for path, state in sorted(self._sources.items(), key=lambda entry: (entry[1].due, entry[0])):
+                for path, state in sorted(self._sources.items(), key=lambda entry: (
+                    not entry[1].rechecking, entry[1].due, entry[0],
+                )):
                     network = _network_path(path)
                     lane_active = sum(uses_network == network for uses_network in self._active.values())
                     if path in self._active:
@@ -211,6 +226,7 @@ class PhotoSourceMonitor:
                           and lane_active < (1 if network else 3)):
                         self._active[path] = network
                         state.started = now
+                        state.retry_requested = False
                         threading.Thread(
                             target=self._check, args=(self._generation, self._revision, path, self._stop),
                             name="photo-source-probe", daemon=True,
@@ -232,7 +248,7 @@ class PhotoSourceMonitor:
                 state.started = None
                 now = monotonic()
                 if result is None:
-                    state.due = now + _FIRST_RETRY
+                    next_due = now + _FIRST_RETRY
                 elif result.available:
                     if state.unavailable and state.mountpoint and _contains(path, state.mountpoint):
                         media_scope = state.mountpoint
@@ -241,13 +257,19 @@ class PhotoSourceMonitor:
                     state.unavailable = False
                     state.attempts = 0
                     state.mountpoint = result.mountpoint
-                    state.due = now + _HEALTHY_INTERVAL
+                    state.reason = None
+                    next_due = now + _HEALTHY_INTERVAL
                 else:
                     state.unavailable = True
                     mountpoint = result.mountpoint
                     state.mountpoint = mountpoint if mountpoint and os.path.dirname(mountpoint) != mountpoint else None
+                    state.reason = result.reason
                     state.attempts = min(5, state.attempts + 1)
-                    state.due = now + min(_HEALTHY_INTERVAL, _FIRST_RETRY * 2 ** (state.attempts - 1))
+                    next_due = now + min(_HEALTHY_INTERVAL, _FIRST_RETRY * 2 ** (state.attempts - 1))
+                # A retry requested during this probe needs a new check.
+                if not state.retry_requested:
+                    state.due = next_due
+                    state.rechecking = False
                 self._publish_locked()
         resumed = False
         try:

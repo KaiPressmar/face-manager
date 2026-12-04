@@ -73,6 +73,9 @@ logger = logging.getLogger("face_manager.storage")
 
 DEFAULT_CLUSTER_DISTANCE_THRESHOLD = 0.5
 DEFAULT_CLUSTER_STRICTNESS = 1.0 - DEFAULT_CLUSTER_DISTANCE_THRESHOLD
+# Increment this only when existing faces need a different clustering pass.
+CLUSTERING_RECIPE_VERSION = 1
+_CLUSTERING_RECIPE_SETTING = "clustering_recipe"
 DEFAULT_FILENAME_PERSON_SUFFIX_FORMAT = " {names}"
 DEFAULT_PERSISTED_FILE_LOG_LEVEL = DEFAULT_FILE_LOG_LEVEL
 DEFAULT_UI_THEME = "system"
@@ -192,39 +195,62 @@ def _read_cluster_distance_threshold(conn) -> float:
         return DEFAULT_CLUSTER_DISTANCE_THRESHOLD
 
 
-def get_applied_clustering_version() -> str | None:
-    """Return the software version whose clustering migration completed."""
-    conn = get_conn()
-    try:
-        row = conn.execute(
-            "SELECT value FROM app_settings WHERE key = ?",
-            ("applied_clustering_version",),
-        ).fetchone()
-    except sqlite3.OperationalError:
-        row = None
-    finally:
-        conn.close()
-    value = str(row["value"]).strip() if row and row["value"] is not None else ""
-    return value or None
+def _clustering_recipe_state(cur) -> str:
+    settings = dict(cur.execute(
+        "SELECT key, value FROM app_settings WHERE key IN (?, ?)",
+        (_CLUSTERING_RECIPE_SETTING, "applied_clustering_version"),
+    ).fetchall())
+    recipe, _, state = settings.get(_CLUSTERING_RECIPE_SETTING, "").partition(":")
+    if recipe.isdecimal():
+        epoch = int(recipe)
+        if epoch > CLUSTERING_RECIPE_VERSION:
+            return "current"
+        if epoch == CLUSTERING_RECIPE_VERSION and state in {"current", "pending", "finalized"}:
+            return state
+    elif CLUSTERING_RECIPE_VERSION == 1:
+        # Older installations recorded the software version only after a full pass.
+        legacy = settings.get("applied_clustering_version", "").split(".")
+        if len(legacy) == 3 and all(part.isdecimal() for part in legacy):
+            if tuple(map(int, legacy)) >= (0, 25, 0):
+                return "current"
+    return "needed"
 
 
-def set_applied_clustering_version(version: str) -> str:
-    """Mark one version only after its full clustering migration succeeded."""
-    normalized = str(version).strip()
-    if not normalized:
-        raise ValueError("Missing clustering version")
-    conn = get_conn()
-    conn.execute(
-        """
-        INSERT INTO app_settings(key, value) VALUES(?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        ("applied_clustering_version", normalized),
-    )
-    conn.commit()
-    conn.close()
-    invalidate_query_cache_tags(QUERY_CACHE_TAG_SETTINGS)
-    return normalized
+def get_clustering_recipe_state() -> str:
+    """Return whether the library needs to start, resume or skip the recipe."""
+    with closing(get_conn()) as conn:
+        state = _clustering_recipe_state(conn.cursor())
+    return "current" if state == "finalized" else state
+
+
+def _write_clustering_recipe_state(conn, state: str) -> None:
+    _write_app_settings([(_CLUSTERING_RECIPE_SETTING, f"{CLUSTERING_RECIPE_VERSION}:{state}")], conn=conn)
+
+
+def prepare_clustering_recipe() -> None:
+    """Persist the rebuild scope before a version migration starts changing groups."""
+    with closing(get_conn()) as conn, conn:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        if _clustering_recipe_state(cur) != "needed":
+            return
+        counts = _count_recluster_group_faces(cur, scoped=False)
+        mark_persons_dirty_for_recluster(cur, counts, include_unassigned=None in counts)
+        _write_clustering_recipe_state(conn, "pending" if counts else "finalized")
+
+
+def complete_clustering_recipe() -> bool:
+    """Mark a finalized recipe applied once all its active groups are committed."""
+    with closing(get_conn()) as conn, conn:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        state = _clustering_recipe_state(cur)
+        if state == "current":
+            return True
+        if state != "finalized":
+            return False
+        _write_clustering_recipe_state(conn, "current")
+    return True
 
 
 def get_last_seen_changelog_version() -> str | None:
@@ -1068,15 +1094,28 @@ def count_scoped_reclusterable_faces() -> int:
     Used as the queue's work estimate so the progress bar reflects the real
     amount of work instead of the whole library.
     """
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        groups = _resolve_recluster_groups(cur, scoped=True)
-        return sum(
-            len(_load_recluster_group_face_ids(cur, person_id)) for person_id in groups
-        )
-    finally:
-        conn.close()
+    with closing(get_conn()) as conn:
+        return sum(_count_recluster_group_faces(conn.cursor(), scoped=True).values())
+
+
+def _count_recluster_group_faces(cur, scoped: bool) -> dict[int | None, int]:
+    dirty_group = ""
+    parameters: tuple = (FACE_REVIEW_STATUS_ACTIVE,)
+    if scoped:
+        person_ids, include_unassigned = _load_dirty_recluster_scope(cur)
+        if not person_ids and not include_unassigned:
+            return {}
+        dirty_group = """
+            AND ((c.person_id IS NULL AND ?) OR c.person_id IN (
+                SELECT p.id FROM person p JOIN recluster_dirty_person d ON d.person_id = p.id
+            ))
+        """
+        parameters = (*parameters, include_unassigned)
+    return dict(cur.execute(f"""
+        SELECT c.person_id, COUNT(*) FROM face f LEFT JOIN cluster c ON c.id = f.cluster_id
+        WHERE f.review_status = ? {dirty_group}
+        GROUP BY c.person_id
+    """, parameters).fetchall())
 
 
 def _assign_faces_to_cluster(
@@ -1204,10 +1243,12 @@ def _load_recluster_target_rows(cur, projection, image_join, *, unclaimed_only=T
     ).fetchall()
 
 
-def _plan_fresh_inbox_clusters(target_rows, profile, progress_callback=None):
+def _plan_fresh_inbox_clusters(target_rows, profile, progress_callback=None, stage_callback=None, check_cancelled=None):
     """Compute a fresh group partition without mutating SQLite."""
     from ..models.clustering import cluster_inbox_faces
 
+    if stage_callback is not None:
+        stage_callback("processing")
     target_with_embeddings, matrix = _valid_face_vectors(target_rows)
     face_ids = [row["id"] for row in target_with_embeddings]
     usable = set(face_ids)
@@ -1216,6 +1257,7 @@ def _plan_fresh_inbox_clusters(target_rows, profile, progress_callback=None):
         matrix, profile["neighbor_threshold"], **_clustering_capture_context(target_with_embeddings),
         stable_ids=face_ids, cohesion_threshold=profile["cohesion_threshold"],
         outlier_threshold=profile["outlier_threshold"], progress_callback=progress_callback,
+        stage_callback=stage_callback, check_cancelled=check_cancelled,
     ) if face_ids else []
     return face_ids, labels, without_embeddings
 
@@ -2599,6 +2641,15 @@ class StalePersonSuggestionError(ValueError):
         super().__init__(message)
 
 
+class PersonSuggestionPhotoConflict(StalePersonSuggestionError):
+    def __init__(self, conflicts: set[tuple[int, ...]]):
+        super().__init__(
+            "Die betroffenen Gesichtsausschnitte widersprechen einer Zuordnung auf demselben Foto oder einer Kopie davon. "
+            "Prüfe die Ausschnitte oder ändere die Auswahl."
+        )
+        self.conflicts = sorted(conflicts)
+
+
 class PersonSuggestionBusyError(RuntimeError):
     """The background publisher currently owns the proposal snapshot."""
 
@@ -3478,6 +3529,7 @@ def _validate_proposal_photo_choices(cur, selections):
         if other_box is not None:
             for key in _same_photo_keys(related_row):
                 by_photo[key][related_row["id"]] = (related_row, other_box)
+    conflicts = set()
     for id_, (person_id, row, box) in choices.items():
         if box is None:
             continue
@@ -3489,22 +3541,16 @@ def _validate_proposal_photo_choices(cur, selections):
                 continue
             overlap = face_boxes_overlap(box, other_box)
             if overlap and person_id in rejected.get(other_id, ()):
-                raise StalePersonSuggestionError(
-                    "Ein ausgewählter Ausschnitt wurde für diese Person bereits ausgeschlossen. Prüfe die Auswahl erneut."
-                )
+                conflicts.add((id_,))
             if other_id in choices:
                 same_target = person_id == choices[other_id][0]
                 if same_target != overlap:
-                    raise StalePersonSuggestionError(
-                        "Die ausgewählten Zuordnungen widersprechen sich auf demselben Foto oder einer Kopie davon. "
-                        "Prüfe die Vorschläge einzeln."
-                    )
+                    conflicts.add(tuple(sorted((id_, other_id))))
             elif other["review_status"] == FACE_REVIEW_STATUS_ACTIVE and other["person_id"] is not None:
                 if _named_photo_conflict(person_id, other["person_id"], other["trusted_person_id"], overlap):
-                    raise StalePersonSuggestionError(
-                        "Eine ausgewählte Zuordnung widerspricht einer vorhandenen Zuordnung auf demselben Foto "
-                        "oder einer Kopie davon. Prüfe die Auswahl erneut."
-                    )
+                    conflicts.add((id_,))
+    if conflicts:
+        raise PersonSuggestionPhotoConflict(conflicts)
 
 
 def _validate_person_proposal_proof(cur, row, active_faces, eligible_ids):
@@ -4363,6 +4409,7 @@ def reject_face_person_assignments(
 
 def repair_active_inbox_faces(
     progress_callback=None, cancel_token=None, work_slot=None, observe=lambda _phase, _seconds: None,
+    stage_callback=None,
 ) -> int:
     """Recluster active legacy faces still lacking assignments using a validated plan."""
     with closing(get_conn()) as conn:
@@ -4374,6 +4421,8 @@ def repair_active_inbox_faces(
         for _ in range(3):
             if _recluster_cancelled(cancel_token):
                 return 0
+            if stage_callback is not None:
+                stage_callback("processing")
             with _recluster_snapshot(cur) as version:
                 face_ids = [row[0] for row in cur.execute("""
                     SELECT id FROM face WHERE review_status = ? AND cluster_id IS NULL ORDER BY id
@@ -4385,10 +4434,12 @@ def repair_active_inbox_faces(
                 candidates = _load_recluster_candidates(cur, (), capture_projection, image_join)
                 profile = get_clustering_profile(cur)
 
-            def report_progress(processed, _total):
+            def report_progress(processed, total):
                 _check_recluster_computation(cancel_token)
                 if progress_callback is not None and len(face_ids) > 1:
                     progress_callback(min(processed, len(face_ids) - 1), len(face_ids))
+                if stage_callback is not None and processed >= total:
+                    stage_callback("refining")
 
             try:
                 partition, existing_cluster_ids = _plan_with_recluster_slot(
@@ -4402,6 +4453,8 @@ def repair_active_inbox_faces(
             if _recluster_cancelled(cancel_token):
                 return 0
 
+            if stage_callback is not None:
+                stage_callback("saving")
             waiting_since = monotonic()
             cur.execute("BEGIN IMMEDIATE")
             observe("writer_wait", monotonic() - waiting_since)
@@ -4628,6 +4681,8 @@ def recluster_all_active_faces(
     commit_callback=None,
     work_slot=None,
     observe=lambda _phase, _seconds: None,
+    stage_callback=None,
+    finalize_pending: bool = False,
 ) -> int:
     """Rebuild each person's subclusters and the unassigned pool independently.
 
@@ -4636,24 +4691,34 @@ def recluster_all_active_faces(
     ownership of any face. A cancelled or stale group retains its old clusters
     and dirty marker. Committed groups remain safe cancellation boundaries.
     An optional work_slot grants CPU capacity while planning groups and suggestions.
+    A resumed recipe may have committed every group but still need finalization.
     """
     def plan(compute, *args):
         return _plan_with_recluster_slot(compute, *args, work_slot=work_slot, cancel_token=cancel_token)
+
+    def stage(name):
+        if stage_callback is not None:
+            stage_callback(name)
 
     conn = get_conn()
     conn.isolation_level = None
     cur = conn.cursor()
     completed_faces = 0
+    finalize = False
     try:
         filename = cur.execute("PRAGMA database_list").fetchone()["file"]
         identity = _recluster_database_identity(filename)
         history_watch_enabled = face_action_watch_available(cur)
         capture_projection, image_join = _recluster_capture_projection(cur)
-        groups = _resolve_recluster_groups(cur, scoped)
-        total_faces = sum(len(_load_recluster_group_face_ids(cur, person_id)) for person_id in groups)
+        with _recluster_snapshot(cur):
+            groups = _resolve_recluster_groups(cur, scoped)
+            group_counts = _count_recluster_group_faces(cur, scoped)
+        total_faces = sum(group_counts.values())
         reported_faces = 0
         interrupted = False
         conflicted = False
+        if progress_callback is not None:
+            progress_callback(0, total_faces)
 
         def check_database_identity():
             if _recluster_database_identity(filename) != identity:
@@ -4666,11 +4731,17 @@ def recluster_all_active_faces(
                 if _recluster_cancelled(cancel_token):
                     interrupted = True
                     break
+                stage("processing")
                 check_database_identity()
                 version, face_ids, rows, profile = _read_recluster_group(
                     cur, person_id, capture_projection, image_join,
                 )
-                total_faces = max(total_faces, completed_faces + len(face_ids))
+                previous_total = total_faces
+                total_faces += len(face_ids) - group_counts.get(person_id, 0)
+                group_counts[person_id] = len(face_ids)
+                if progress_callback is not None and (total_faces != previous_total or reported_faces != completed_faces):
+                    reported_faces = completed_faces
+                    progress_callback(reported_faces, total_faces)
 
                 def group_progress(processed: int, _group_total: int) -> None:
                     nonlocal reported_faces
@@ -4681,7 +4752,10 @@ def recluster_all_active_faces(
                         progress_callback(progress, total_faces)
 
                 try:
-                    partition = plan(_plan_fresh_inbox_clusters, rows, profile, group_progress) if rows else None
+                    partition = plan(
+                        _plan_fresh_inbox_clusters, rows, profile, group_progress, stage,
+                        lambda: _check_recluster_computation(cancel_token),
+                    ) if rows else None
                 except _ReclusterInterrupted:
                     interrupted = True
                     break
@@ -4691,6 +4765,8 @@ def recluster_all_active_faces(
                     interrupted = True
                     break
 
+                if face_ids:
+                    stage("saving")
                 waiting_since = monotonic()
                 cur.execute("BEGIN IMMEDIATE")
                 observe("writer_wait", monotonic() - waiting_since)
@@ -4725,7 +4801,7 @@ def recluster_all_active_faces(
 
                 completed_faces += len(face_ids)
                 if face_ids and progress_callback is not None:
-                    reported_faces = max(reported_faces, completed_faces)
+                    reported_faces = completed_faces
                     progress_callback(reported_faces, total_faces)
                 if face_ids and commit_callback is not None:
                     try:
@@ -4737,7 +4813,16 @@ def recluster_all_active_faces(
             if interrupted or conflicted:
                 break
 
-        if completed_faces:
+        # A retry after the last group may have no faces left but still need
+        # to clean clusters and rebuild suggestions before marking the recipe.
+        finalize = (
+            not (interrupted or conflicted)
+            and (completed_faces > 0 or finalize_pending)
+            and not _recluster_cancelled(cancel_token)
+        )
+        if finalize:
+            stage("finalizing")
+        if completed_faces or finalize:
             cur.execute("BEGIN IMMEDIATE")
             try:
                 check_database_identity()
@@ -4746,9 +4831,10 @@ def recluster_all_active_faces(
             except Exception:
                 cur.execute("ROLLBACK")
                 raise
-        if completed_faces and not (interrupted or conflicted):
+        if finalize:
             # Suggestions are derived from the completed groups. A conflicting
             # suggestion snapshot may be dropped without undoing those groups.
+            suggestions_finalized = False
             for _ in range(3):
                 if _recluster_cancelled(cancel_token):
                     break
@@ -4756,6 +4842,7 @@ def recluster_all_active_faces(
                 with _recluster_snapshot(cur) as version:
                     inputs = _read_review_suggestion_inputs(cur)
                 if inputs is None:
+                    suggestions_finalized = True
                     break
                 try:
                     suggestions = plan(_plan_review_suggestions, inputs, lambda: _check_recluster_computation(cancel_token))
@@ -4786,12 +4873,23 @@ def recluster_all_active_faces(
                     raise
                 observe("commit", monotonic() - committing_since)
                 observe("write_transaction", monotonic() - waiting_since)
+                suggestions_finalized = True
                 break
             else:
                 logger.debug("Review suggestion refresh deferred after concurrent library changes")
+            if finalize_pending and suggestions_finalized and not _recluster_cancelled(cancel_token):
+                cur.execute("BEGIN IMMEDIATE")
+                try:
+                    check_database_identity()
+                    if _clustering_recipe_state(cur) == "pending" and not _count_recluster_group_faces(cur, scoped=True):
+                        _write_clustering_recipe_state(conn, "finalized")
+                    cur.execute("COMMIT")
+                except Exception:
+                    cur.execute("ROLLBACK")
+                    raise
     finally:
         conn.close()
-        if completed_faces:
+        if completed_faces or finalize:
             invalidate_image_query_cache()
 
     if conflicted:

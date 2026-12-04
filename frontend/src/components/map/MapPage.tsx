@@ -15,7 +15,7 @@ import type { HelpMapAction } from "../shared/helpTopics";
 import { updatePhotoAlbum, usePhotoAlbums, type PhotoAlbum } from "../../utils/photoAlbums";
 import { applyTripSelection, photoIdsForTrip, selectedTripDays, type TravelHome, type TripSelection } from "./journeyTrips";
 import { fitAlbumJourney } from "./MapAlbumArtwork";
-import { fetchJourney, fetchMapSelection, fetchMapYears, omitInferredPhotos, type Journey, type JourneyDetail } from "./mapData";
+import { fetchJourney, fetchMapSelection, fetchMapYears, hasMapCoordinates, omitInferredPhotos, type Journey, type JourneyDetail } from "./mapData";
 import { describeMapDates, formatMapDate, parseMapDate } from "./mapDates";
 import { readMapDraftSource } from "./mapDraftSource";
 import { countWithLabel } from "../../utils/germanFormatting";
@@ -354,7 +354,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
     const id = openPhotoId;
     void fetchMapSelection({ image_ids: [id] }, 1, null, controller.signal).then(({ items }) => {
       if (controller.signal.aborted) return;
-      const photo = items.find((item) => item.id === id);
+      const photo = items.find((item) => item.id === id && hasMapCoordinates(item));
       setPhotoRouteResult(photo ? { id, photo } : { id });
       if (!photo || appliedPhotoRoute.current === id) return;
       appliedPhotoRoute.current = id;

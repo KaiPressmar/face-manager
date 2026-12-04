@@ -1,4 +1,5 @@
 import html
+import json
 import logging
 import socket
 import sys
@@ -16,16 +17,21 @@ if __name__ == "__main__" and getattr(sys, "frozen", False) and sys.argv[1:2] ==
 import threading
 import time
 import traceback
+from contextlib import closing
+from http.client import HTTPConnection
 from pathlib import Path
+from typing import Callable
 from urllib.parse import urlsplit
 
 import uvicorn
 import webview
 
-from backend.config import APP_VERSION, get_error_log_path
+from backend.config import APP_VERSION, DB_PATH, get_error_log_path
 from backend.error_logging import configure_error_logging, install_global_exception_hooks
 from backend.services.album_export import AlbumPngExport
 from backend.services.desktop import start_native_folder_picker, stop_native_folder_picker
+from backend.services.export_file import destination_identity, write_export_file
+from backend.services.filesystem_paths import filesystem_path
 from backend.services.update_manager import register_shutdown_callback
 
 logger = logging.getLogger("face_manager.desktop")
@@ -132,6 +138,61 @@ def _build_error_page(message: str) -> str:
     """
 
 
+def _library_backup_bridge(
+    host: str, port: int,
+    choose_destination: Callable[[str, str], str | None],
+    confirm_overwrite: Callable[[str], bool],
+) -> Callable[..., dict[str, str]]:
+    pending = threading.Lock()
+
+    def save_library_backup(previous: bool = False) -> dict[str, str]:
+        if not pending.acquire(blocking=False):
+            return {"status": "error", "message": "Eine Sicherung wird bereits gespeichert."}
+        try:
+            name, endpoint = (
+                ("face-manager-vorherige-bibliothek.sqlite", "/api/database/restore-backup/file") if previous
+                else ("face-manager-database.sqlite", "/api/database/export")
+            )
+            destination = choose_destination(name, "SQLite (*.sqlite)")
+            if destination is None:
+                return {"status": "cancelled"}
+            path = Path(filesystem_path(destination))
+            if not Path(destination).is_absolute() or path.suffix.lower() != ".sqlite":
+                raise ValueError("Wähle einen Speicherort mit einem Dateinamen, der auf .sqlite endet.")
+            database = Path(filesystem_path(DB_PATH)).resolve()
+            resolved = path.resolve()
+            if resolved == database or resolved.is_relative_to(database.parent / "restore-backups"):
+                raise ValueError("Wähle einen Speicherort außerhalb der aktiven Bibliothek und ihrer Wiederherstellungskopien.")
+            approved = destination_identity(path)
+            if approved is not None and not confirm_overwrite(path.name):
+                return {"status": "cancelled"}
+            # Use the same guarded export as the browser and keep the database bytes off the JS bridge.
+            with closing(HTTPConnection(host, port, timeout=120)) as connection:
+                connection.request("GET", endpoint)
+                with connection.getresponse() as response:
+                    if response.status != 200:
+                        detail = None
+                        if response.getheader("Content-Type", "").startswith("application/json"):
+                            detail = json.load(response).get("detail")
+                        if isinstance(detail, str):
+                            raise ValueError(detail)
+                        raise OSError(f"Backup request failed with HTTP {response.status}")
+                    size = int(response.getheader("Content-Length", "0"))
+                    if size <= 0:
+                        raise ValueError("Die Sicherung war leer. Versuche es erneut.")
+                    write_export_file(path, response, approved, expected_size=size)
+            return {"status": "saved", "path": destination}
+        except ValueError as exc:
+            return {"status": "error", "message": str(exc)}
+        except Exception:
+            logger.exception("Could not save library backup")
+            return {"status": "error", "message": "Die Sicherung konnte nicht gespeichert werden."}
+        finally:
+            pending.release()
+
+    return save_library_backup
+
+
 def main() -> None:
     """Launch the packaged desktop application."""
     logger.info("Launching Face Manager desktop %s", APP_VERSION)
@@ -191,23 +252,27 @@ def main() -> None:
             min_size=(320, 400),
         )
 
-        def choose_album_destination(filename: str) -> str | None:
+        def choose_destination(filename: str, file_type: str) -> str | None:
             page = urlsplit(window.get_current_url() or "")
             if f"{page.scheme}://{page.netloc}" != origin:
-                raise ValueError("Albumblätter können nur aus Face Manager gespeichert werden.")
-            file_type = "ZIP (*.zip)" if filename.endswith(".zip") else "PNG (*.png)"
+                raise ValueError("Dateien können nur aus Face Manager gespeichert werden.")
             selection = window.create_file_dialog(webview.SAVE_DIALOG, save_filename=filename, file_types=(file_type,))
             # PyWebView 5.4's Windows picker returns a path, GTK a sequence.
             if isinstance(selection, str):
                 return selection or None
             return selection[0] if selection else None
 
-        def confirm_album_overwrite(filename: str) -> bool:
+        def choose_album_destination(filename: str) -> str | None:
+            file_type = "ZIP (*.zip)" if filename.endswith(".zip") else "PNG (*.png)"
+            return choose_destination(filename, file_type)
+
+        def confirm_overwrite(filename: str) -> bool:
             return window.create_confirmation_dialog("Datei ersetzen", f"„{filename}“ ersetzen?")
 
         # The picker only returns a path. Confirm the file the exporter actually found there.
-        album_export = AlbumPngExport(choose_album_destination, confirm_album_overwrite)
-        window.expose(album_export.save_album_png, album_export.save_album_zip)
+        album_export = AlbumPngExport(choose_album_destination, confirm_overwrite)
+        save_library_backup = _library_backup_bridge(host, port, choose_destination, confirm_overwrite)
+        window.expose(album_export.save_album_png, album_export.save_album_zip, save_library_backup)
         register_shutdown_callback(window.destroy)
         webview.start(debug=False)
     except Exception:

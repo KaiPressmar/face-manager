@@ -66,6 +66,8 @@ Mit **Mit Bild suchen** kannst du zum Beispiel einen Ausschnitt aus einem Chat a
 
 Mit **Fotos nach Inhalt suchen** findest du Fotos anhand von Begriffen. In sehr schmalen Fenstern heißt die Aktion **Nach Inhalt**. Wähle **Modell herunterladen und installieren** oder eine vorhandene ZIP-Datei und aktiviere die Inhaltssuche. Face Manager wertet deine Fotos lokal aus. Unter **Modell reparieren** kannst du das geprüfte Paket erneut installieren. Während der Vorbereitung siehst du, wie viele Fotos im Suchbereich bereits erfasst sind. Unter **Aktivitäten → Fotoindizes** kannst du beide Suchen bis zum Abschluss beschleunigen oder die Beschleunigung jederzeit beenden.
 
+Mit **Bei Inaktivität automatisch beschleunigen** gibst du Hintergrundaufgaben nach 90 Sekunden ohne Eingabe in Face Manager mehr Rechenleistung. Bei der nächsten Eingabe plant die App neue Arbeit wieder mit dem normalen Umfang. Sie berücksichtigt dabei die verfügbaren Prozessorkerne und den freien Arbeitsspeicher.
+
 ![Fotobibliothek mit der Suche nach Porträt und den passenden Fotos](docs/screenshots/photo-library.webp)
 
 ![Schmale Fotobibliothek mit Fotosuche und geschlossenem Filtermenü](docs/screenshots/photo-library-compact.webp)
@@ -119,11 +121,15 @@ Suche eine Person nach Namen und öffne ihr Profil. Dort siehst du ihre Fotos. *
 
 Öffne einen Vorschlag, um die Gesichter mit bereits bestätigten Fotos zu vergleichen. Die Ansicht zeigt, wie viele Gesichter geladen und markiert sind. Prüfe die Anzahl in der Aktion, bevor du die markierten Gesichter zuordnest. Unter **Weitere Aktionen** kannst du die Gesichtsgruppe öffnen oder den Vorschlag verwerfen.
 
-Mit **Mehrere auswählen** kannst du gut belegte Gruppenvorschläge gemeinsam bestätigen. Vorschläge mit demselben Zielprofil stehen zusammen. Über **Vorschläge auswählen** kannst du die Auswahl gemeinsam prüfen und einzelne Gesichter herausnehmen. Hinweise zu einzelnen ähnlichen Gesichtern prüfst du im Detail. Bei der manuellen Zuordnung kannst du durch alle vorhandenen Personennamen scrollen oder die Liste durch Tippen filtern. Nach der ersten Namensvergabe führt **Weitere passende Gesichter prüfen** zurück zu den Vorschlägen. Bestätigte Vorschläge kannst du über den lokalen Änderungsverlauf rückgängig machen.
+Mit **Mehrere auswählen** kannst du gut belegte Gruppenvorschläge gemeinsam bestätigen. Vorschläge mit demselben Zielprofil stehen zusammen. Über **Vorschläge auswählen** kannst du passende Empfehlungen für eine Person gemeinsam markieren und einzelne Gesichter herausnehmen. Bei einem Widerspruch zeigt Face Manager die betroffenen Ausschnitte. Du kannst sie prüfen oder abwählen und die übrige Auswahl erneut bestätigen. Hinweise zu einzelnen ähnlichen Gesichtern prüfst du im Detail. Bei der manuellen Zuordnung kannst du durch alle vorhandenen Personennamen scrollen oder die Liste durch Tippen filtern. Nach der ersten Namensvergabe führt **Weitere passende Gesichter prüfen** zurück zu den Vorschlägen. Bestätigte Vorschläge kannst du über den lokalen Änderungsverlauf rückgängig machen.
 
 Ein laufender Import lässt gültige Vorschläge bedienbar. Nach einer Bestätigung kannst du direkt den nächsten gültigen Vorschlag prüfen. Face Manager aktualisiert die Liste im Hintergrund und zeigt bei einer vorübergehenden Sperre den Grund an.
 
 ![Übersicht mit zwei Personenvorschlägen und Vorschaubildern](docs/screenshots/people-review.webp)
+
+![Sammelauswahl mit zwei als Widerspruch markierten Gesichtsausschnitten](docs/screenshots/people-suggestion-batch.webp)
+
+[Sammelauswahl im schmalen Fenster](docs/screenshots/people-suggestion-batch-compact.webp)
 
 ![Detailansicht eines Personenvorschlags mit Gesichtsauswahl und Vergleichsfotos](docs/screenshots/people-suggestion-detail.webp)
 
@@ -293,7 +299,7 @@ Wähle in **Karte** die gewünschten Fotos oder eine Reise und klicke auf **Foto
 
 Neue Entwürfe starten als einseitige Landschaftskarte mit **Sand & Salbei** in **28 × 21 cm bei 300 dpi**. Route und Stopps heben sich vom dezenten Relief ab. [Layouts und Farbwelten](docs/screenshots/photobook-layout-comparison.webp) · [Kartengrundlagen](docs/screenshots/photobook-basemap-comparison.webp) · [Druckformate](docs/screenshots/photobook-format-comparison.webp)
 
-**Doppelseite (56 × 21 cm)** speichert die Karte als ein durchgehendes Bild mit bis zu 300 dpi. Stelle die **Falzzone** in der Vorschau ein. Die App meldet Markierungen im Falzbereich. Die Hilfsfläche bleibt auf die Vorschau beschränkt.
+**Doppelseite (56 × 21 cm)** speichert die Karte als ein durchgehendes Bild mit bis zu 300 dpi. Mit **Entwurf im Album speichern** kannst du sie später mit denselben Einstellungen für die **Falzzone** weiterbearbeiten. Die App meldet Markierungen im Falzbereich. Die Hilfsfläche bleibt auf die Vorschau beschränkt.
 
 ![Doppelseite mit einstellbarer Falzzone in der Druckvorschau](docs/screenshots/photobook-spread.webp)
 
@@ -338,6 +344,8 @@ In der Hilfe zu Reisealben öffnet **Verlauf öffnen und weiter** die richtige K
 
 **Aktivitäten** zeigt laufende und abgeschlossene Aufgaben wie Import, Standortprüfung und Updates. **Fotos ansehen** öffnet die bereits verfügbaren Bilder des jeweiligen Imports. Sobald die Gesichter prüfbereit sind, führt **Neue Gesichter prüfen** direkt zu ihnen. Übersprungene Bildformate wie HEIC und WebP stehen direkt im Importergebnis. Nicht erreichbare oder beschädigte Dateien findest du unter **Betroffene Pfade ansehen**. Sind alle betroffenen Einträge sichtbar, kannst du sie gezielt erneut prüfen. Beim Löschen aus der Historie zeigt dir die Bestätigung, ob ein Eintrag oder die gesamte Historie betroffen ist. Pausierte Importe geben ihren Platz für andere Importe frei, sobald das aktuelle Foto sicher abgeschlossen ist. Bereits hinzugefügte Fotos und offene Prüfungen bleiben beim Fortsetzen erhalten.
 
+Verbinde oder mounte einen fehlenden Fotospeicher und wähle bei Bedarf **Jetzt erneut prüfen**. „Aktivitäten“ zeigt die laufende Prüfung. Sobald Face Manager die Originale wieder verifizieren kann, verschwindet die Warnung. Bei der Gesichtsgruppierung erscheinen die Schritte zum Speichern und Aufbereiten der Ergebnisse nach der Prüfung der Gesichter.
+
 Unter **Aktivitäten → Hardware** siehst du, ob die Gesichtserkennung den Prozessor (**CPU**) oder die Grafikkarte (**GPU**) nutzt. Einen Wechsel zum Prozessor zeigt die App als **CPU-Ersatzbetrieb** an. Unter Ubuntu zeigt Face Manager bereits vor der ersten Analyse den Prozessor und die erkannten PCI-Grafikgeräte. Die manuelle Hardwareprüfung liefert den Status der Gesichtserkennung.
 
 Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit einem Hinweis unter **Aktivitäten**. Dort kannst du ihn über **Fortsetzen** wieder aufnehmen.
@@ -348,9 +356,9 @@ Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit 
 
 ![Abgeschlossener Import in den Aktivitäten mit Fotozugriff und Hinweis auf ein übersprungenes Bildformat](docs/screenshots/activities.webp)
 
-![Aktivitäten mit dem Fortschritt beider Fotosuchen und laufender Beschleunigung](docs/screenshots/photo-index-activities.webp)
+![Aktivitäten mit dem Fortschritt beider Fotosuchen und der Einstellung für automatische Beschleunigung](docs/screenshots/photo-index-activities.webp)
 
-![Aktivitäten mit Warnung zu einem getrennten Datenträger und einem wartenden Import](docs/screenshots/photo-source-unavailable.webp)
+![Aktivitäten mit dem Grund für einen nicht erreichbaren Fotospeicher und einem wartenden Import](docs/screenshots/photo-source-unavailable.webp)
 
 ![Dieselbe Speicherwarnung im kompakten Aktivitätenmenü mit der Schaltfläche für die erneute Prüfung](docs/screenshots/photo-source-unavailable-compact.webp)
 
@@ -363,11 +371,13 @@ Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit 
 
 Wähle **Hell**, **Dunkel** oder **System** direkt in der Kopfleiste oder unter **Einstellungen → Darstellung**. **System** übernimmt die Einstellung deines Betriebssystems. In schmalen Fenstern wechselst du über **Einstellungsbereich** zu den gewünschten Optionen.
 
-Unter **Daten und Wartung → Sicherung** erstellst du eine Sicherung und siehst, wann Face Manager auf diesem Gerät zuletzt einen Sicherungsexport erzeugt hat. Unter **Speicherorte und Vorschauen** stellst du die Größe des lokalen Vorschau-Speichers ein. **Speicherorte prüfen** zählt vorübergehend nicht erreichbare Originale. Mit **Bereinigung prüfen** siehst du vor der Bestätigung, wie viele Fotos, Gesichtszuordnungen und Albumzugehörigkeiten betroffen wären.
+Unter **Daten und Wartung → Sicherung** erstellst du eine Sicherung. In der Desktop-Anwendung wählst du den Speicherort im Dateidialog. Face Manager zeigt ihn nach dem Speichern an. Im Bibliotheksstatus steht der Zeitpunkt des letzten Sicherungsexports. Unter **Speicherorte und Vorschauen** stellst du die Größe des lokalen Vorschau-Speichers ein. **Speicherorte prüfen** zählt vorübergehend nicht erreichbare Originale. Mit **Bereinigung prüfen** siehst du vor der Bestätigung, wie viele Fotos, Gesichtszuordnungen und Albumzugehörigkeiten betroffen wären.
 
 **Gemeinsame Ordner** lassen sich in einer Entwicklervorschau für den Abgleich von Zuordnungen über eine eingerichtete Freigabe nutzen. [Stand und Einrichtung der Vorschau](docs/shared-library-design.md)
 
-![Darstellungseinstellungen mit ausgewähltem Modus Dunkel](docs/screenshots/appearance.webp)
+![Geöffnetes Farbschema-Menü mit ausgewähltem Modus Dunkel](docs/screenshots/appearance.webp)
+
+[Farbschema-Menü im schmalen Fenster](docs/screenshots/appearance-compact.webp)
 
 ![Kompakter Bibliotheksstatus mit Zeitpunkt des letzten Sicherungsexports](docs/screenshots/settings-compact.webp)
 

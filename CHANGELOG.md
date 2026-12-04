@@ -13,6 +13,30 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
+## [0.26.0] - 2026-12-04
+
+### Neu
+
+- Aktiviere unter „Aktivitäten“ die automatische Beschleunigung. Wenn du Face Manager eine Weile nicht bedienst, erhalten Hintergrundaufgaben mehr Rechenleistung.
+
+### Verbessert
+
+- Die Fotoindizes teilen sich die Rechenzeit mit der Gesichtsgruppierung. Eine pausierte Gruppierung hält die Fotosuche nicht mehr auf.
+- Gespeicherte Gesichtsgruppen werden nach einem Neustart einer unterbrochenen Aktualisierung nicht erneut geprüft. Reguläre Programmupdates starten keine vollständige Gruppierung, solange sich das Gruppierungsverfahren nicht geändert hat.
+- Markiere passende Vorschläge für dieselbe Person auf einmal. Bei einem Widerspruch zeigt Face Manager die betroffenen Gesichtsausschnitte, damit du sie gezielt prüfen kannst.
+
+### Behoben
+
+- Unter Ubuntu lässt sich ein gültiges Update-Paket wieder über „Face Manager schließen und installieren“ installieren.
+- „Jetzt erneut prüfen“ startet eine neue Prüfung des Fotospeichers, auch wenn gerade eine ältere Prüfung läuft. Nach erfolgreicher Prüfung verschwindet die Warnung in „Aktivitäten“.
+- „Gesichtsgruppen aktualisieren“ zeigt die letzten Arbeitsschritte wie Speichern und Aufbereiten ohne irreführende Restzeit an.
+- Die Galerie zeigt das ganze Foto auch nach dem Laden an. „Auf Karte zeigen“ steht bei Fotos mit Aufnahmeort zur Verfügung.
+- Das Farbschema-Menü in der Kopfleiste übernimmt die helle oder dunkle Darstellung der Anwendung.
+- Speichere Sicherungen über den Dateidialog. Face Manager bestätigt den Speicherort nach dem erfolgreichen Speichern.
+- Nach dem Wiederherstellen älterer Sicherungen kannst du sofort neue Bilder hinzufügen. Verzögerte Ordnerprüfungen starten automatisch, sobald Face Manager bereit ist.
+- Bei einer vorübergehenden Sperre bleiben ausgewählte Referenzgesichter für einen weiteren Versuch markiert.
+- Fotobuch-Doppelseiten lassen sich im Album speichern und später wieder öffnen. Der Fotobuch-Dialog bleibt auch bei sichtbaren Importhinweisen vollständig bedienbar.
+
 ## [0.25.0] - 2026-12-03
 
 ### Neu

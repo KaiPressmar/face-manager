@@ -77,7 +77,11 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
 
     await page.goto(`${webBase}/#/einstellungen/daten`);
     const cache = page.getByRole('combobox', { name: 'Cache-Größe', exact: true });
-    const theme = page.getByRole('combobox', { name: 'Farbschema der Anwendung' });
+    const theme = page.getByRole('button', { name: /^Farbschema der Anwendung/ });
+    const selectTheme = async (label) => {
+      await theme.click();
+      await page.getByRole('menuitemradio', { name: label, exact: true }).click();
+    };
     await cache.waitFor();
     assert.equal(await cache.inputValue(), '768');
     const backupInput = page.locator('input[type=file][accept*=".sqlite"]').first();
@@ -87,9 +91,9 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
     await page.getByText('Die ausgewählte Sicherungsdatei ist leer.', { exact: true }).waitFor();
     assert.equal(await page.getByRole('dialog', { name: 'Bibliothek aus Sicherung wiederherstellen?' }).count(), 0);
 
-    await theme.selectOption('light');
+    await selectTheme('Hell');
     await themeWriteStarted;
-    await theme.selectOption('system');
+    await selectTheme('System');
 
     await page.locator('input[type=file][accept*=".sqlite"]').first().setInputFiles({
       name: 'Beispielsicherung.sqlite', mimeType: 'application/octet-stream', buffer: Buffer.from('fixture'),
@@ -101,7 +105,7 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
     await page.getByText('Die Sicherung wurde wiederhergestellt.', { exact: true }).waitFor();
     assert.ok(restoredReads > 0);
     assert.equal(await cache.inputValue(), '2048');
-    assert.equal(await theme.inputValue(), 'dark');
+    assert.equal(await theme.getAttribute('aria-label'), 'Farbschema der Anwendung: Dunkel');
 
     const completedWrite = page.waitForResponse((result) =>
       result.request().method() === 'PUT' && result.url().endsWith('/api/settings'));
@@ -111,7 +115,7 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
       requestAnimationFrame(() => requestAnimationFrame(resolve));
     }));
     assert.deepEqual(themeWrites, [['previous-library', 'light']]);
-    assert.equal(await theme.inputValue(), 'dark');
+    assert.equal(await theme.getAttribute('aria-label'), 'Farbschema der Anwendung: Dunkel');
 
     snapshot = externalRestore;
     verifiedLibraryId = externalRestore.library_id;
@@ -125,7 +129,7 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
     await externalReadStarted;
     const externalWrite = page.waitForResponse((result) =>
       result.request().method() === 'PUT' && result.url().endsWith('/api/settings'));
-    await theme.selectOption('light');
+    await selectTheme('Hell');
     const persisted = await externalWrite;
     assert.ok(persisted.ok(), 'A post-restore theme change wrote against the previous library');
     assert.deepEqual(themeWrites[1], [verifiedLibraryId, 'light']);
@@ -136,7 +140,8 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
     await page.evaluate(() => new Promise((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(resolve));
     }));
-    assert.equal(await theme.inputValue(), 'light', 'A later settings read replaced the newly selected theme');
+    assert.equal(await theme.getAttribute('aria-label'), 'Farbschema der Anwendung: Hell',
+      'A later settings read replaced the newly selected theme');
 
     await page.goto(`${webBase}/#/bilder`);
     await page.getByRole('heading', { name: 'Bilder', exact: true }).waitFor();

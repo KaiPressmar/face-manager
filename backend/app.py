@@ -183,6 +183,7 @@ from .services.storage import (
     ManualFaceConflictError,
     StaleFaceAssignmentError,
     PersonSuggestionBusyError,
+    PersonSuggestionPhotoConflict,
     StalePersonSuggestionError,
     _safe_float,
     assign_cluster_to_person,
@@ -210,7 +211,10 @@ from .services.storage import (
     get_cluster_summary,
     get_cluster_distance_threshold,
     get_clustering_profile,
-    get_applied_clustering_version,
+    CLUSTERING_RECIPE_VERSION,
+    complete_clustering_recipe,
+    get_clustering_recipe_state,
+    prepare_clustering_recipe,
     get_automatic_update_checks,
     get_last_seen_changelog_version,
     get_skipped_update_version,
@@ -260,7 +264,6 @@ from .services.storage import (
     set_cluster_distance_threshold,
     set_trusted_assignment_examples,
     set_clustering_strictness,
-    set_applied_clustering_version,
     set_automatic_update_checks,
     set_last_seen_changelog_version,
     set_skipped_update_version,
@@ -786,78 +789,90 @@ def schedule_full_recluster(
     return task
 
 
-def _apply_version_clustering_upgrade(progress_callback=None, cancel_token=None) -> int:
-    """Tune, rebuild, then mark the version only after a completed pass."""
-    while cancel_token is None or not cancel_token.wait_if_paused():
-        with _recluster_work_slot() as admitted:
-            if admitted:
-                try:
-                    auto_tune_cluster_distance_threshold()
-                except ValueError as exc:
-                    logger.info("Skipped version-start clustering auto-tune: %s", exc)
-                except Exception:
-                    logger.exception("Version-start clustering auto-tune failed; continuing with current profile")
-                break
-        sleep(0.1)
+def _apply_version_clustering_upgrade(progress_callback=None, cancel_token=None, stage_callback=None) -> int:
+    """Apply the current clustering recipe, retaining committed work across restarts."""
+    state = get_clustering_recipe_state()
+    if state == "current":
+        return 0
+    if state == "needed":
+        while cancel_token is None or not cancel_token.wait_if_paused():
+            with _recluster_work_slot() as admitted:
+                if admitted:
+                    try:
+                        auto_tune_cluster_distance_threshold()
+                    except ValueError as exc:
+                        logger.info("Skipped clustering upgrade auto-tune: %s", exc)
+                    except Exception:
+                        logger.exception("Clustering upgrade auto-tune failed; continuing with current profile")
+                    if cancel_token is None or not cancel_token.is_set():
+                        prepare_clustering_recipe()
+                    break
+            sleep(0.1)
     if cancel_token is not None and cancel_token.is_set():
         return 0
     rebuilt_faces = recluster_all_active_faces(
         progress_callback=progress_callback,
         cancel_token=cancel_token,
+        scoped=True,
+        stage_callback=stage_callback,
+        finalize_pending=True,
         commit_callback=_notify_recluster_commit,
         work_slot=_recluster_work_slot,
         observe=partial(photo_work.observe, "recluster"),
     )
     if cancel_token is None or not cancel_token.is_set():
-        set_applied_clustering_version(APP_VERSION)
-        logger.info("Applied clustering algorithm for software version %s to %s faces", APP_VERSION, rebuilt_faces)
+        if not complete_clustering_recipe():
+            raise RuntimeError("Die Bibliothek hat sich während der Gruppierung geändert. Die Aktualisierung bleibt vorgemerkt.")
+        logger.info("Applied clustering recipe %s to %s remaining faces", CLUSTERING_RECIPE_VERSION, rebuilt_faces)
     return rebuilt_faces
 
 
 def schedule_version_clustering_upgrade() -> bool:
-    """Ensure tuning and full clustering run once for each software version.
+    """Schedule migration only when the clustering recipe needs to be applied.
 
     Returns ``True`` when a migration is needed (scheduled, deferred, or
-    completed for an empty installation), and ``False`` when this exact version
-    was already applied.
+    completed for an empty installation), and ``False`` when already applied.
     """
     global _version_clustering_pending
     with library.write_lock, _version_clustering_lock:
-        if get_applied_clustering_version() == APP_VERSION:
+        state = get_clustering_recipe_state()
+        if state == "current":
             _version_clustering_pending = False
             return False
 
         if import_queue.has_work(include_paused=False):
             _version_clustering_pending = True
             logger.info(
-                "Deferred clustering upgrade for version %s until imports are idle",
-                APP_VERSION,
+                "Deferred clustering recipe %s until imports are idle",
+                CLUSTERING_RECIPE_VERSION,
             )
             return True
 
-        total_faces = count_reclusterable_faces()
-        if total_faces <= 0:
-            set_applied_clustering_version(APP_VERSION)
+        count_faces = count_scoped_reclusterable_faces if state == "pending" else count_reclusterable_faces
+        if state == "needed" and count_faces() <= 0:
+            prepare_clustering_recipe()
+            complete_clustering_recipe()
             _version_clustering_pending = False
-            logger.info(
-                "Marked clustering version %s on empty installation",
-                APP_VERSION,
-            )
             return True
 
-        reason = f"software_version:{APP_VERSION}"
+        reason = f"clustering_recipe:{CLUSTERING_RECIPE_VERSION}"
+        active = auto_cluster_queue.snapshot().get("task")
+        if active and active.get("reason") == reason and active.get("status") in {"queued", "running", "paused"}:
+            _version_clustering_pending = False
+            return True
         task = auto_cluster_queue.start(
             reason,
             kind="full_recluster",
-            count_callable=count_reclusterable_faces,
+            count_callable=count_faces,
             repair_callable=_apply_version_clustering_upgrade,
             priority=PRIORITY_VERSION_UPGRADE,
+            run_when_empty=state == "pending",
         )
         if task and task.get("reason") == reason:
             _version_clustering_pending = False
             logger.info(
-                "Scheduled one-time clustering upgrade for software version %s",
-                APP_VERSION,
+                "Scheduled clustering recipe %s",
+                CLUSTERING_RECIPE_VERSION,
             )
         else:
             _version_clustering_pending = True
@@ -879,10 +894,18 @@ def is_backend_idle_for_reclustering() -> bool:
 # enough that thinking time never triggers a rebuild.
 IDLE_RECLUSTER_DEBOUNCE_SECONDS = 90.0
 
+
+def _schedule_idle_reclustering(reason: str) -> dict | bool | None:
+    if get_clustering_recipe_state() == "pending" and schedule_version_clustering_upgrade():
+        return True
+    return schedule_full_recluster(reason, scoped=True)
+
+
 idle_recluster_scheduler = IdleReclusterScheduler(
     is_backend_idle_for_reclustering,
-    lambda reason: schedule_full_recluster(reason, scoped=True),
+    _schedule_idle_reclustering,
     debounce_seconds=IDLE_RECLUSTER_DEBOUNCE_SECONDS,
+    has_work=lambda: get_clustering_recipe_state() == "pending" or bool(count_scoped_reclusterable_faces()),
 )
 
 
@@ -951,9 +974,7 @@ _VISUAL_BACKGROUND_POLLING = {
 
 
 def _visual_analysis_may_run() -> bool:
-    if not photo_work.may_start():
-        return False
-    return is_backend_idle_for_thumbnail_warmup()
+    return photo_work.may_start() and _source_scan_idle()
 
 
 visual_search = VisualSearchService(
@@ -1190,6 +1211,7 @@ async def lifespan(_app: FastAPI):
         photo_data_backfill.start()
         if not schedule_version_clustering_upgrade():
             run_startup_repairs()
+            idle_recluster_scheduler.resume_pending()
         face_thumbnail_warmup_queue.start()
         person_suggestion_worker.start()
         assignment_review_worker.start()
@@ -1219,6 +1241,11 @@ async def lifespan(_app: FastAPI):
             await asyncio.sleep(0.25)
 
     photo_work.reopen()
+    try:
+        photo_work.set_idle_acceleration(load_ui_preferences().get("photo_work_idle_acceleration") is True)
+    except (OSError, sqlite3.Error, ValueError):
+        photo_work.set_idle_acceleration(False)
+        logger.warning("Could not read the idle photo work preference", exc_info=True)
     try:
         try:
             event_hub.bind_loop(asyncio.get_running_loop())
@@ -1294,6 +1321,12 @@ def photo_work_status():
     return photo_work.status()
 
 
+@app.post("/api/photo-work/interaction", status_code=204)
+async def note_photo_work_interaction():
+    photo_work.note_interaction()
+    return Response(status_code=204)
+
+
 @app.post("/api/photo-work/boost")
 def boost_photo_work(until_complete: bool = False):
     library.get_generation()
@@ -1341,7 +1374,7 @@ async def log_unhandled_request_errors(request: Request, call_next):
         request.method != "GET" or path not in _VISUAL_BACKGROUND_POLLING
     )
     mutation = (path.startswith("/api/") and request.method in {"POST", "PUT", "PATCH", "DELETE"}
-                and path != "/api/updates/install")
+                and path not in {"/api/updates/install", "/api/photo-work/interaction"})
     if not photo_work.begin_request(foreground=track_foreground, mutation=mutation):
         return JSONResponse(status_code=409, content={"detail": "Face Manager wird geschlossen."})
     started = monotonic()
@@ -1800,7 +1833,10 @@ def api_update_ui_preferences(payload: object = Body(...)) -> dict:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
-        return update_ui_preferences(values, only_if_absent=only_if_absent)
+        preferences = update_ui_preferences(values, only_if_absent=only_if_absent)
+        if "photo_work_idle_acceleration" in values:
+            photo_work.set_idle_acceleration(preferences.get("photo_work_idle_acceleration") is True)
+        return preferences
     except (OSError, sqlite3.Error, ValueError) as exc:
         logger.warning("Could not save UI preferences", exc_info=True)
         raise HTTPException(
@@ -2397,9 +2433,11 @@ def api_import_database(
             notify_clusters_changed("database_import")
             person_suggestion_worker.wake()
             assignment_review_worker.wake()
+            idle_recluster_scheduler.clear()
             try:
                 if not schedule_version_clustering_upgrade():
                     run_startup_repairs("database_import")
+                    idle_recluster_scheduler.resume_pending()
             except Exception:
                 logger.exception("Could not schedule post-restore clustering")
 
@@ -2772,6 +2810,12 @@ def api_accept_person_suggestions(data: dict = Body(...)):
                 updated, history_action = accept_person_suggestion_assignments(assignments, record_history=True)
             else:
                 updated = accept_person_suggestion_assignments(assignments)
+    except PersonSuggestionPhotoConflict as exc:
+        return JSONResponse(status_code=409, content={
+            "code": "person_suggestion_photo_conflict",
+            "detail": str(exc),
+            "conflicts": exc.conflicts,
+        })
     except StalePersonSuggestionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (TypeError, ValueError) as exc:
@@ -3343,13 +3387,13 @@ def api_assignment_review_references(
 
 
 @app.post("/api/assignment-review/references")
-@safe_cluster_mutation
+@safe_cluster_mutation(interactive=True)
 def api_confirm_assignment_review_references(selection: _AssignmentReviewReferences):
     _require_assignment_review_library(selection.library_id)
     expected = _expected_face_assignments(selection.expected_faces)
     review_metadata = _expected_review_face_metadata(selection.expected_faces)
     try:
-        with shared_library_preview.local_face_history_allowed() as record_history:
+        with shared_library_preview.local_face_history_allowed() as record_history, _handle_sqlite_write_contention():
             count, history_action = set_trusted_assignment_examples(
                 selection.face_ids, selection.person_id, trusted=selection.trusted, expected_faces=expected,
                 record_history=record_history, expected_review_metadata=review_metadata,

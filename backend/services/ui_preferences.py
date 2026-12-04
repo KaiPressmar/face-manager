@@ -11,6 +11,7 @@ _PREFERENCE_CHOICES = {
     "map_style": ("standard", "landscape", "satellite"),
     "map_country_names": (False, True),
     "image_grid_size": ("xsmall", "small", "medium", "large"),
+    "photo_work_idle_acceleration": (False, True),
     "help_introduction_seen": (False, True),
     "help_introduction_v2": ("not_started", "step_1", "step_2", "step_3", "step_4", "completed", "skipped"),
 }

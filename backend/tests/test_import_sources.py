@@ -1,10 +1,11 @@
 import hashlib
 import ntpath
+import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-from threading import RLock
+from threading import Event, RLock, Thread
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -77,6 +78,54 @@ class ImportSourcesTest(unittest.TestCase):
         result = self.run_next()
         self.assertEqual((result["status"], result["scanned_files"]), ("completed", 0))
         self.enqueue.assert_not_called()
+
+    def test_scan_dispatch_retries_busy_writer_without_logging_a_failure(self):
+        retry = Event()
+        resume = Event()
+
+        def wait_to_retry(_timeout):
+            retry.set()
+            resume.wait(5)
+
+        def stop_after_scan(_source_id, status, *_counts):
+            if status == "completed":
+                self.sources._stop.set()
+
+        self.sources.schedule(self.source_id)
+        self.publish.reset_mock(side_effect=True)
+        self.publish.side_effect = stop_after_scan
+        worker = Thread(target=self.sources._run, daemon=True)
+        with (closing(schema.get_conn()) as writer,
+              patch.object(self.sources, "_scan", wraps=self.sources._scan) as scan,
+              patch.object(self.sources._wake, "wait", side_effect=wait_to_retry),
+              patch.object(import_sources.logger, "exception") as dispatch_error):
+            writer.execute("BEGIN IMMEDIATE")
+            worker.start()
+            try:
+                self.assertTrue(retry.wait(2), "Dispatch waited too long for the SQLite writer")
+                acquired = self.sources._library_lock.acquire(timeout=.15)
+                self.assertTrue(acquired)
+                if acquired:
+                    self.sources._library_lock.release()
+                row = writer.execute("SELECT status, last_scan_at FROM import_source WHERE id = ?", (self.source_id,)).fetchone()
+                self.assertEqual(tuple(row), ("queued", None))
+            finally:
+                writer.rollback()
+                resume.set()
+                worker.join(3)
+                self.sources._stop.set()
+            self.assertFalse(worker.is_alive())
+            dispatch_error.assert_not_called()
+            scan.assert_called_once()
+        self.assertEqual(self.sources.list()[0]["status"], "completed")
+
+    def test_scan_dispatch_logs_unexpected_database_errors(self):
+        with (patch.object(self.sources, "_next", side_effect=sqlite3.OperationalError("no such table")),
+              patch.object(self.sources._wake, "wait", side_effect=lambda _: self.sources._stop.set()),
+              self.assertLogs(import_sources.logger, level="ERROR") as errors):
+            self.sources._run()
+        self.assertIn("Could not dispatch a source scan", errors.output[0])
+        self.assertIn("no such table", errors.output[0])
 
     def test_remount_requires_original_and_refreshes_location_without_reimport(self):
         image_id = self.add_photo(self.root / "known.jpg")
@@ -153,6 +202,24 @@ class ImportSourcesTest(unittest.TestCase):
             self.sources.retry_offline_sources(str(self.root))
             self.assertEqual(self.run_next()["status"], "completed")
             self.enqueue.assert_not_called()
+
+    def test_remount_can_verify_a_later_original_when_earlier_files_are_missing(self):
+        for index in range(12):
+            missing = self.root / f"{index:02}.jpg"
+            self.add_photo(missing, f"original {index}".encode())
+            missing.unlink()
+        self.add_photo(self.root / "remaining.jpg")
+        stat = self.root.stat()
+        mountpoint = str(self.root)
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE import_source SET device = ?, inode = ?, mountpoint = ? WHERE id = ?",
+                         (str(stat.st_dev + 1), str(stat.st_ino), mountpoint, self.source_id))
+            expected = load_photo_source_expectation(conn, self.root)
+
+        with patch("backend.services.source_availability._linux_mountpoints", return_value={mountpoint}):
+            self.assertTrue(probe_photo_source(self.root, expected=expected).available)
+            (self.root / "remaining.jpg").write_bytes(b"not the original")
+            self.assertFalse(probe_photo_source(self.root, expected=expected).available)
 
     def test_discoveries_report_new_files_and_reuse_digests(self):
         self.add_photo(self.root / "known.jpg")

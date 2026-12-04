@@ -14,7 +14,8 @@ from threading import Event
 from .filesystem_paths import filesystem_path
 from .photo_identity import open_registered_photo
 
-SOURCE_WITNESS_LIMIT = 12
+SOURCE_WITNESS_LIMIT = 48
+_WITNESS_HASH_LIMIT = 12
 _WITNESS_BYTES = 64 * 1024 * 1024
 _REMOVABLE_PREFIXES = ("/media/", "/run/media/", "/mnt/")
 
@@ -119,6 +120,7 @@ def missing_source_mount(known_mounts: tuple[str, ...], current: set[str] | None
 
 def _verified_witness(root: str, witnesses: tuple[SourceWitness, ...], stop: Event | None) -> bool:
     remaining = _WITNESS_BYTES
+    hashes = 0
     resolved_root = os.path.realpath(filesystem_path(root))
     for witness in witnesses[:SOURCE_WITNESS_LIMIT]:
         if stop is not None and stop.is_set():
@@ -126,10 +128,13 @@ def _verified_witness(root: str, witnesses: tuple[SourceWitness, ...], stop: Eve
         if not witness.digest or not _contains(resolved_root, os.path.realpath(filesystem_path(witness.path))):
             continue
         try:
-            size = os.stat(filesystem_path(witness.path)).st_size
-            if size > remaining:
+            info = os.stat(filesystem_path(witness.path))
+            if not stat.S_ISREG(info.st_mode) or info.st_size > remaining:
                 continue
-            remaining -= size
+            if hashes == _WITNESS_HASH_LIMIT:
+                break
+            hashes += 1
+            remaining -= info.st_size
             stream, _ = open_registered_photo(witness.path, witness.digest, None)
             stream.close()
         except OSError:

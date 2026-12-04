@@ -67,7 +67,7 @@
 .app-shell .workspace-history button:not(:disabled):hover { background: var(--theme-group); }
 .app-shell .topbar__utilities { border-color: var(--theme-border); }
 
-.app-shell :is(.activity-center__trigger, .theme-toggle, .topbar-theme) {
+.app-shell :is(.activity-center__trigger, .theme-toggle, .topbar-theme__trigger) {
   min-height: 2.5rem;
   border-color: transparent;
   border-radius: var(--control-radius);
@@ -76,12 +76,12 @@
   box-shadow: none;
 }
 
-.app-shell :is(.activity-center__trigger:hover, .theme-toggle:hover, .topbar-theme:hover) {
+.app-shell :is(.activity-center__trigger:hover, .theme-toggle:hover, .topbar-theme__trigger:hover) {
   background: var(--theme-group);
   color: var(--theme-text);
 }
 
-.app-shell :is(.activity-center__trigger-copy strong, .theme-toggle, .topbar-theme__select) {
+.app-shell :is(.activity-center__trigger-copy strong, .theme-toggle) {
   color: var(--theme-text);
   font-size: .875rem;
 }
@@ -90,9 +90,6 @@
   color: var(--theme-text-secondary);
   font-size: .75rem;
 }
-
-.app-shell .topbar-theme__select option { background: var(--theme-panel); color: var(--theme-text); }
-.app-shell .topbar-theme__select { min-height: var(--control-min-height); }
 
 .app-shell .topbar-import-button {
   height: auto;
@@ -288,8 +285,7 @@
 .app-shell--photos .image-grid-status[role="alert"] { background: var(--theme-danger-surface); color: var(--theme-danger); }
 
 .app-shell :is(.sidebar, .workspace-header, .help-invitation) :focus-visible,
-.app-shell--photos :is(.people-page-heading, .filter-bar--photos, .collection-start, .photo-selection-toolbar) :focus-visible,
-.app-shell .topbar-theme:focus-within {
+.app-shell--photos :is(.people-page-heading, .filter-bar--photos, .collection-start, .photo-selection-toolbar) :focus-visible {
   outline: 2px solid var(--theme-focus);
   outline-offset: 3px;
   box-shadow: 0 0 0 3px var(--theme-panel);
@@ -345,7 +341,7 @@
 }
 
 @media (max-width: 699px) {
-  .app-shell :is(.topbar-import-button, .activity-center__trigger, .theme-toggle, .topbar-theme) {
+  .app-shell :is(.topbar-import-button, .activity-center__trigger, .theme-toggle, .topbar-theme__trigger) {
     min-height: max(44px, 2.5rem);
   }
 }
@@ -399,7 +395,6 @@
 @media (forced-colors: active) {
   .app-shell :is(.sidebar, .workspace-header, .help-invitation) :focus-visible,
   .app-shell--photos :is(.people-page-heading, .filter-bar--photos, .collection-start, .photo-selection-toolbar) :focus-visible,
-  .app-shell .topbar-theme:focus-within,
   .app-shell--photos .image-gallery-card__open:focus-visible {
     outline-color: Highlight;
     box-shadow: none;

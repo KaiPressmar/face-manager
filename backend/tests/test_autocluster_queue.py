@@ -283,6 +283,41 @@ class AutoClusterQueueTest(unittest.TestCase):
         self.assertTrue(queue.dismiss(task["id"]))
         self.assertIsNone(queue.snapshot()["task"])
 
+    def test_running_task_reports_refining_saving_and_finalizing(self):
+        phases = []
+
+        def capture_stage():
+            task = queue.snapshot()["task"]
+            if task is not None and task["stage"] not in phases:
+                phases.append(task["stage"])
+
+        def repair(progress_callback, stage_callback):
+            progress_callback(109729, 109730)
+            stage_callback("refining")
+            stage_callback("saving")
+            progress_callback(109730, 109730)
+            stage_callback("finalizing")
+            return 109730
+
+        queue = self._new_queue(count_callable=lambda: 109730, repair_callable=repair, on_change=capture_stage)
+        queue.start("manual", kind="full_recluster")
+        self.assertTrue(_wait_for(lambda: self._status(queue) == "completed"))
+        self.assertEqual(phases, ["processing", "refining", "saving", "finalizing", "completed"])
+
+    def test_pending_recipe_can_finalize_without_rebuilding_faces(self):
+        finalized = threading.Event()
+
+        def repair(progress_callback):
+            finalized.set()
+            return 0
+
+        queue = self._new_queue(count_callable=lambda: 0, repair_callable=repair)
+        self.assertIsNone(queue.start("ordinary"))
+        self.assertIsNotNone(queue.start("recipe", run_when_empty=True))
+        self.assertTrue(finalized.wait(1))
+        self.assertTrue(_wait_for(lambda: self._status(queue) == "completed"))
+        self.assertEqual(queue.snapshot()["task"]["processed_faces"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
