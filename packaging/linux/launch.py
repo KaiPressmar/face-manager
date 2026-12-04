@@ -34,22 +34,24 @@ def configure_desktop_identity() -> None:
 def check_runtime() -> None:
     """Check local GTK, native extensions and one CPU inference without a model download."""
     import gi
-
-    gi.require_version("Gtk", "3.0")
-    gi.require_version("WebKit2", "4.1")
-    from gi.repository import Gtk, WebKit2
+    from webview.platforms.gtk import gtk, webkit
 
     from backend import desktop_main
     from backend.desktop_runtime import check_inference_runtime
 
     assert desktop_main.APP_VERSION == (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-    assert Gtk.get_major_version() == 3 and WebKit2.get_major_version() == 2
+    assert gtk.get_major_version() == 3 and webkit.get_major_version() == 2
     ort_version = check_inference_runtime(ROOT / "vendor")
-    print(f"GTK 3, WebKitGTK 4.1, ONNX Runtime {ort_version} and CPU inference passed.")
+    webkit_api = gi.get_required_version("WebKit2")
+    print(f"GTK 3, WebKitGTK {webkit_api}, ONNX Runtime {ort_version} and CPU inference passed.")
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--gpu-diagnostic-worker"]:
+    if sys.argv[1:2] == ["--shared-sync-worker"]:
+        from backend.services.shared_sync_worker import main as shared_sync_worker_main
+
+        sys.exit(shared_sync_worker_main(sys.argv[2:]))
+    elif sys.argv[1:2] == ["--gpu-diagnostic-worker"]:
         from backend.services.gpu_diagnostics import diagnostic_worker_main
 
         sys.exit(diagnostic_worker_main(sys.argv[2:]))

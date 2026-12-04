@@ -113,40 +113,7 @@ if ($installerProductVersion -ne $version) {
 }
 
 if ($env:CI -eq "true") {
-    $smokeDirectory = Join-Path $buildDir "installed-smoke"
-    $savedDataDirectory = $env:FACE_MANAGER_DATA_DIR
-    $env:FACE_MANAGER_DATA_DIR = Join-Path $buildDir "installed-smoke-data"
-    $installed = $false
-    try {
-        $setup = Start-Process -PassThru -Wait -FilePath $installerPath -ArgumentList @(
-            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$smokeDirectory`""
-        )
-        if ($setup.ExitCode -ne 0) {
-            throw "Windows installer smoke test failed with exit code $($setup.ExitCode)."
-        }
-        $installed = $true
-        $reportPath = Join-Path $buildDir "installed-runtime-check.txt"
-        $smoke = Start-Process -PassThru -FilePath (Join-Path $smokeDirectory "FaceManager.exe") `
-            -ArgumentList "--check-runtime `"$reportPath`""
-        if (-not $smoke.WaitForExit(120000)) {
-            $smoke.Kill()
-            throw "Installed Face Manager runtime check timed out."
-        }
-        $report = if (Test-Path $reportPath) { Get-Content -Raw $reportPath } else { "No runtime report" }
-        if ($smoke.ExitCode -ne 0 -or $report -notlike "Face Manager $version,* CPU inference passed.*") {
-            throw "Installed Face Manager runtime check failed with exit code $($smoke.ExitCode): $report"
-        }
-        Write-Host $report
-    } finally {
-        $env:FACE_MANAGER_DATA_DIR = $savedDataDirectory
-        if ($installed) {
-            $uninstall = Start-Process -PassThru -Wait -FilePath (Join-Path $smokeDirectory "unins000.exe") `
-                -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
-            if ($uninstall.ExitCode -ne 0) {
-                throw "Uninstalling the clean smoke-test installation failed with exit code $($uninstall.ExitCode)."
-            }
-        }
-    }
+    & (Join-Path $scriptDir "test-installed-runtime.ps1") -Installer $installerPath -Version $version
 }
 
 foreach ($artifact in @($appExe, $installerPath)) {

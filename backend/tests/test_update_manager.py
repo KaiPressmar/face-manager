@@ -18,9 +18,10 @@ from backend.services.update_manager import (
 )
 
 
-def release_payload(version="1.2.0", variant="cpu", content=b"installer"):
+def release_payload(version="1.2.0", variant="cpu", content=b"installer", ubuntu_suffix=""):
     suffix = "-GPU" if variant == "gpu" else ""
-    installer = f"face-manager_{version}_amd64.deb" if variant == "linux" else f"FaceManager-Setup{suffix}-{version}.exe"
+    installer = (f"face-manager_{version}{ubuntu_suffix}_amd64.deb" if variant == "linux"
+                 else f"FaceManager-Setup{suffix}-{version}.exe")
     checksum = hashlib.sha256(content).hexdigest()
     base = f"https://github.com/KaiPressmar/face-manager/releases/download/v{version}"
     return {
@@ -89,17 +90,37 @@ class UpdateMetadataTest(unittest.TestCase):
         self.assertIsNone(candidate)
 
     def test_desktop_channels_select_the_packages_for_each_os(self):
-        linux_payload = release_payload(variant="linux")
-        windows_payload = release_payload(variant="windows")
-        combined = {**linux_payload, "assets": linux_payload["assets"] + windows_payload["assets"]}
-        for variant, filename in (
-            ("windows", "FaceManager-Setup-1.2.0.exe"),
-            ("linux", "face-manager_1.2.0_amd64.deb"),
+        combined = release_payload(variant="windows")
+        for suffix in ("", "_ubuntu-22.04", "_ubuntu-24.04"):
+            combined["assets"].extend(release_payload(variant="linux", ubuntu_suffix=suffix)["assets"])
+
+        for variant, abi, filename in (
+            ("windows", (3, 12), "FaceManager-Setup-1.2.0.exe"),
+            ("linux", (3, 10), "face-manager_1.2.0_ubuntu-22.04_amd64.deb"),
+            ("linux", (3, 12), "face-manager_1.2.0_ubuntu-24.04_amd64.deb"),
+            ("linux", (3, 14), "face-manager_1.2.0_amd64.deb"),
         ):
-            with self.subTest(variant=variant):
+            with (
+                self.subTest(variant=variant, abi=abi),
+                patch("backend.services.update_manager.platform.freedesktop_os_release", return_value={"ID": "ubuntu"}),
+                patch("backend.services.update_manager.sys.version_info", abi),
+            ):
                 result, candidate = parse_latest_release(combined, "1.1.0", variant)
                 self.assertEqual(result["installer_name"], filename)
                 self.assertTrue(candidate["checksum_url"].endswith(f"/{filename}.sha256"))
+
+    def test_linux_update_never_falls_back_to_an_incompatible_package(self):
+        payload = release_payload(variant="linux")
+        for os_id, abi in (("ubuntu", (3, 10)), ("ubuntu", (3, 13)), ("debian", (3, 14))):
+            with (
+                self.subTest(os_id=os_id, abi=abi),
+                patch("backend.services.update_manager.platform.freedesktop_os_release", return_value={"ID": os_id}),
+                patch("backend.services.update_manager.sys.version_info", abi),
+            ):
+                result, candidate = parse_latest_release(payload, "1.1.0", "linux")
+                self.assertTrue(result["update_available"])
+                self.assertFalse(result["download_available"])
+                self.assertIsNone(candidate)
 
     def test_prerelease_is_rejected(self):
         payload = release_payload()
@@ -347,6 +368,8 @@ class UpdateCacheTest(unittest.TestCase):
                 "FaceManager-Setup-1.2.0.exe",
                 "FaceManager-Setup-GPU-1.1.0.exe",
                 "face-manager_1.1.0_amd64.deb",
+                "face-manager_1.2.0_ubuntu-22.04_amd64.deb",
+                "face-manager_1.1.0_ubuntu-24.04_amd64.deb.part",
                 "FaceManager-Setup-1.0.0.exe.part",
                 "FaceManager-Setup-1.3.0.exe.abc_1234.part",
             }
@@ -354,6 +377,8 @@ class UpdateCacheTest(unittest.TestCase):
                 "FaceManager-Setup-1.3.0.exe",
                 "FaceManager-Setup-GPU-1.2.0.exe",
                 "face-manager_1.2.0_amd64.deb",
+                "face-manager_1.3.0_ubuntu-22.04_amd64.deb",
+                "face-manager_1.2.0_ubuntu-24.04_amd64.deb",
                 "OtherApp-Setup-1.0.0.exe",
                 "FaceManager-Setup-1.0.0.exe.bak",
             }

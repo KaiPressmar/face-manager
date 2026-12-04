@@ -321,9 +321,9 @@ boundary and records the complete `develop` history in `main`.
 ### 3. Automated publication after the merge
 
 A push to `main` runs **CI** first. Metadata checks always run. For a merged
-`develop` release PR, CI can reuse the successful backend, frontend, and Windows
-checks from the latest linked PR CI attempt when the tree recorded by that run
-matches the actual `main` commit tree. A changed CI workflow or verifier, a
+`develop` release PR, CI can reuse the successful backend, frontend, Windows,
+and Ubuntu package checks from the latest linked PR CI attempt when the tree
+recorded by that run matches the actual `main` commit tree. A changed CI workflow or verifier, a
 different tree, or unavailable verification triggers the full suite on `main`.
 The **Publish Release** workflow uses `workflow_run` for the exact `main`
 commit and proceeds only after that CI run succeeds.
@@ -335,15 +335,16 @@ The publication then performs these steps:
 3. Create and push the annotated `vX.Y.Z` tag if it does not exist.
 4. Create a GitHub Release draft from the curated notes or refresh the draft
    for an unchanged retry.
-5. Build and verify the Windows installer and Ubuntu 26.04 amd64 package on
-   their target runners. The Windows job tests upgrades from published CPU, GPU,
-   and combined installers.
+5. Build and verify the Windows installer and the amd64 packages for Ubuntu
+   22.04, 24.04, and 26.04 on their target runners. Each Ubuntu package uses the
+   target's system Python and WebKitGTK. The Windows job tests upgrades from
+   published CPU, GPU, and combined installers.
 6. Upload the desktop installers, the byte-identical Windows GPU compatibility
    copy, and their SHA-256 files to the draft. Public builds provide GitHub
    provenance attestations for the installers.
-7. After all packaging jobs succeed, verify the draft's tag, all six assets, and
-   the uploaded Windows installer digests and checksum contents. Publish the
-   draft and mark it as the latest release.
+7. After all packaging jobs succeed, verify the draft's tag, all ten assets,
+   and the uploaded installer digests and checksum contents. Publish the draft
+   and mark it as the latest release.
 
 Users continue to see the previous latest release until these checks succeed.
 
@@ -360,8 +361,12 @@ and notes before continuing with the artifacts.
 | `FaceManager-Setup-X.Y.Z.exe.sha256` | Windows installer checksum |
 | `FaceManager-Setup-GPU-X.Y.Z.exe` | Byte-identical compatibility copy for legacy Windows GPU updaters |
 | `FaceManager-Setup-GPU-X.Y.Z.exe.sha256` | Windows compatibility checksum with the legacy filename |
+| `face-manager_X.Y.Z_ubuntu-22.04_amd64.deb` | Ubuntu 22.04 amd64 package |
+| `face-manager_X.Y.Z_ubuntu-22.04_amd64.deb.sha256` | Ubuntu 22.04 package checksum |
+| `face-manager_X.Y.Z_ubuntu-24.04_amd64.deb` | Ubuntu 24.04 amd64 package |
+| `face-manager_X.Y.Z_ubuntu-24.04_amd64.deb.sha256` | Ubuntu 24.04 package checksum |
 | `face-manager_X.Y.Z_amd64.deb` | Ubuntu 26.04 amd64 package for NVIDIA, Intel GPU and CPU |
-| `face-manager_X.Y.Z_amd64.deb.sha256` | Ubuntu package checksum |
+| `face-manager_X.Y.Z_amd64.deb.sha256` | Ubuntu 26.04 package checksum |
 
 For public repositories, provenance can also be verified with GitHub CLI:
 

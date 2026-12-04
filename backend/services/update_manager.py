@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import platform
 import re
 import stat
 import subprocess
@@ -34,10 +35,12 @@ GITHUB_LATEST_RELEASE_URL = (
 UPDATE_CHECK_INTERVAL_SECONDS = 60 * 60
 SEMVER_PATTERN = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$", re.ASCII)
 SHA256_PATTERN = re.compile(r"([a-fA-F0-9]{64}) [ *](\S+)")
+_UBUNTU_PACKAGE_SUFFIXES = {(3, 10): "_ubuntu-22.04", (3, 12): "_ubuntu-24.04", (3, 14): ""}
 CACHE_PACKAGE_PATTERNS = (
     re.compile(r"FaceManager-Setup-(\d+\.\d+\.\d+)\.exe", re.ASCII),
     re.compile(r"FaceManager-Setup-GPU-(\d+\.\d+\.\d+)\.exe", re.ASCII),
-    re.compile(r"face-manager_(\d+\.\d+\.\d+)_amd64\.deb", re.ASCII),
+    *(re.compile(rf"face-manager_(\d+\.\d+\.\d+){re.escape(suffix)}_amd64\.deb", re.ASCII)
+      for suffix in _UBUNTU_PACKAGE_SUFFIXES.values()),
 )
 PARTIAL_SUFFIX = re.compile(r"(?:\.[a-z0-9_]{8})?\.part$")
 PARTIAL_MAX_AGE_SECONDS = 24 * 60 * 60
@@ -76,9 +79,17 @@ def _release_sections(body: str) -> list[dict[str, object]]:
     return [section for section in sections if section["items"]]
 
 
-def _asset_name(version: str, variant: str) -> str:
+def _asset_name(version: str, variant: str) -> str | None:
     if variant == "linux":
-        return f"face-manager_{version}_amd64.deb"
+        try:
+            release = platform.freedesktop_os_release()
+        except OSError:
+            return None
+        if release.get("ID") != "ubuntu":
+            return None
+        # The installed package runs with the distro Python used by PyGObject.
+        suffix = _UBUNTU_PACKAGE_SUFFIXES.get(sys.version_info[:2])
+        return f"face-manager_{version}{suffix}_amd64.deb" if suffix is not None else None
     suffix = "-GPU" if variant == "gpu" else ""
     return f"FaceManager-Setup{suffix}-{version}.exe"
 
@@ -98,7 +109,6 @@ def parse_latest_release(
         raise UpdateError("GitHub lieferte keine vertrauenswürdige Release-Adresse.")
 
     installer_name = _asset_name(version, variant)
-    checksum_name = f"{installer_name}.sha256"
     raw_assets = payload.get("assets", [])
     if not isinstance(raw_assets, list):
         raise UpdateError("GitHub lieferte eine ungültige Paketliste.")
@@ -107,10 +117,11 @@ def parse_latest_release(
         for asset in raw_assets
         if isinstance(asset, dict) and asset.get("name")
     }
-    installer = assets.get(installer_name)
-    checksum = assets.get(checksum_name)
     candidate = None
-    if installer is not None and checksum is not None:
+    if installer_name is not None and installer_name in assets and f"{installer_name}.sha256" in assets:
+        checksum_name = f"{installer_name}.sha256"
+        installer = assets[installer_name]
+        checksum = assets[checksum_name]
         candidate = {
             "version": version,
             "installer_name": installer_name,

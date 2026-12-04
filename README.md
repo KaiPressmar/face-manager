@@ -15,14 +15,17 @@ Wähle unter **Assets** das Paket für dein System. Zu den Installationspaketen 
 | System | Paket | Installation |
 | --- | --- | --- |
 | Windows 11 x64 | `FaceManager-Setup-X.Y.Z.exe` | Öffne den Installer. |
-| Ubuntu 26.04 amd64 | `face-manager_X.Y.Z_amd64.deb` | Installiere die heruntergeladene Datei mit APT. |
+| Ubuntu 22.04 LTS amd64 | `face-manager_X.Y.Z_ubuntu-22.04_amd64.deb` | Installiere die heruntergeladene Datei mit APT. |
+| Ubuntu 24.04 LTS amd64 | `face-manager_X.Y.Z_ubuntu-24.04_amd64.deb` | Installiere die heruntergeladene Datei mit APT. |
+| Ubuntu 26.04 LTS amd64 | `face-manager_X.Y.Z_amd64.deb` | Installiere die heruntergeladene Datei mit APT. |
 
-Ersetze unter Ubuntu im Download-Ordner `X.Y.Z` durch die Version im Dateinamen. Für ein manuelles Update schließt du zuerst Face Manager und verwendest denselben Befehl mit der neuen Datei.
+Führe unter Ubuntu im Download-Ordner `sudo apt install` mit dem Dateinamen des passenden Pakets aus. Für ein manuelles Update schließt du zuerst Face Manager und verwendest denselben Befehl mit der neuen Datei. Nach einem Upgrade von Ubuntu installierst du das Paket für die neue Ubuntu-Version.
 
 Ubuntu App Center zeigt beim Öffnen einer lokalen `.deb`-Datei den Paketnamen `face-manager`, die Kurzbeschreibung und ein allgemeines Paketsymbol. Nach der Installation erscheint Face Manager mit seinem eigenen Symbol im Anwendungsmenü. [Quellcode der lokalen Paketansicht](https://github.com/ubuntu/app-center/blob/203f985b128142350011a1a389b0087c257919d8/packages/app_center/lib/apps/app_title_bar.dart#L53-L64)
 
 ```bash
-sudo apt install ./face-manager_X.Y.Z_amd64.deb
+# Beispiel für Ubuntu 22.04. Ersetze X.Y.Z durch die heruntergeladene Version.
+sudo apt install ./face-manager_X.Y.Z_ubuntu-22.04_amd64.deb
 ```
 
 Öffne Face Manager im Anwendungsmenü. Bei der ersten Gesichtserkennung lädt die Desktop-App das Gesichtsmodell bei Bedarf herunter.
@@ -439,6 +442,6 @@ Starte im Projektordner `./scripts/dev-backend.sh` und in einem zweiten Terminal
 <details>
 <summary>Tests und Desktop-Installer</summary>
 
-Führe `./scripts/check-all.sh` aus, um Änderungen zu prüfen. Baue Installationspakete mit `./packaging/windows/build-release.ps1` unter Windows oder `./scripts/package-linux.sh` unter Ubuntu 26.04. [Voraussetzungen und Release-Prozess](CONTRIBUTING.md) · [Build-Konfiguration](.github/workflows/release.yml) · [Plan für Karte, Alben und Aktivitäten](docs/plans/photo-map-and-activities.md)
+Führe `./scripts/check-all.sh` aus, um Änderungen zu prüfen. Baue Installationspakete mit `./packaging/windows/build-release.ps1` unter Windows oder `./scripts/package-linux.sh` auf der jeweiligen Ubuntu-LTS-Version (22.04, 24.04 oder 26.04). [Voraussetzungen und Release-Prozess](CONTRIBUTING.md) · [Build-Konfiguration](.github/workflows/release.yml) · [Plan für Karte, Alben und Aktivitäten](docs/plans/photo-map-and-activities.md)
 
 </details>

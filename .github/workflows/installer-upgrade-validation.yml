@@ -9,6 +9,10 @@ on:
       - 'backend/requirements*.txt'
       - 'backend/desktop_main.py'
       - 'backend/desktop_runtime.py'
+      - 'backend/services/photo_source_probe.py'
+      - 'backend/services/shared_sync_io.py'
+      - 'backend/services/shared_sync_worker.py'
+      - 'backend/services/source_availability.py'
       - 'frontend/tsconfig.json'
       - 'frontend/vite.config.js'
       - 'scripts/inventory-dependencies.py'
@@ -47,9 +51,45 @@ jobs:
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
       - name: Build candidate installer
-        run: ./packaging/windows/build-release.ps1 -FastValidationInstaller
+        id: candidate
+        run: |
+          ./packaging/windows/build-release.ps1 -FastValidationInstaller
+          "version=$((Get-Content VERSION -Raw).Trim())" >> $env:GITHUB_OUTPUT
       - name: Verify upgrades from legacy CPU, legacy GPU, and combined installers
         timeout-minutes: 30
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./packaging/windows/test-installer-upgrade.ps1 -Version (Get-Content VERSION -Raw).Trim()
+      - name: Save the x64 candidate for Windows 11
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64-candidate
+          path: |
+            dist/FaceManager-Setup-${{ steps.candidate.outputs.version }}.exe
+            dist/FaceManager-Setup-${{ steps.candidate.outputs.version }}.exe.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+  windows-11-smoke:
+    name: Install x64 build on Windows 11 (ARM emulation)
+    needs: windows-upgrade
+    runs-on: windows-11-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-x64-candidate
+          path: candidate
+      - name: Verify the installed x64 runtime and photo source recovery
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $name = "FaceManager-Setup-$version.exe"
+          $installer = Join-Path candidate $name
+          $digest = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Content -LiteralPath "$installer.sha256" -Raw).TrimEnd() -cne "$digest  $name") {
+              throw "The downloaded x64 candidate checksum does not match."
+          }
+          ./packaging/windows/test-installed-runtime.ps1 -Installer $installer -Version $version

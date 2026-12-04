@@ -29,4 +29,4 @@ if [ -n "$cuda_dirs" ]; then
     export LD_LIBRARY_PATH="$cuda_dirs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 
-exec /usr/bin/python3.14 -I "$app_dir/launch.py" "$@"
+exec /usr/bin/python3 -I "$app_dir/launch.py" "$@"

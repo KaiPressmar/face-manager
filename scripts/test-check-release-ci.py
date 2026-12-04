@@ -24,7 +24,10 @@ SOURCE = "c" * 40
 TREE = "d" * 40
 PR = 147
 PASS = {"status": "completed", "conclusion": "success"}
-CHECKED_PATHS = ("diff", "--name-only", BASE, "HEAD", "--", verifier.WORKFLOW, verifier.VERIFIER)
+CHECKED_PATHS = (
+    "diff", "--name-only", BASE, "HEAD", "--",
+    verifier.WORKFLOW, verifier.UBUNTU_PACKAGE_ACTION, verifier.VERIFIER,
+)
 
 
 class ReleaseCIProofTest(unittest.TestCase):
@@ -100,7 +103,7 @@ class ReleaseCIProofTest(unittest.TestCase):
         self.assert_fallback("not a two-parent merge commit")
 
     def test_workflow_or_verifier_changes_require_full_ci(self):
-        for changed_path in (verifier.WORKFLOW, verifier.VERIFIER):
+        for changed_path in (verifier.WORKFLOW, verifier.UBUNTU_PACKAGE_ACTION, verifier.VERIFIER):
             with self.subTest(changed_path=changed_path):
                 self.git[CHECKED_PATHS] = changed_path
                 self.assert_fallback("workflow or verifier changed")
@@ -132,7 +135,8 @@ class ReleaseCIProofTest(unittest.TestCase):
         self.assert_fallback("does not prove the exact main tree")
 
     def test_latest_attempt_must_pass_all_jobs_and_both_smokes(self):
-        windows = self.jobs.pop()
+        windows = next(job for job in self.jobs if job["name"] == "Preview cache (Windows)")
+        self.jobs.remove(windows)
         self.assert_fallback("Preview cache (Windows) job")
         self.jobs.append(windows)
         self.jobs.append(windows.copy())
@@ -140,6 +144,15 @@ class ReleaseCIProofTest(unittest.TestCase):
         self.jobs.pop()
         self.jobs[1]["steps"][1]["conclusion"] = "skipped"
         self.assert_fallback("Verify browser journey step")
+
+    def test_latest_attempt_must_pass_each_ubuntu_package(self):
+        for job in self.jobs:
+            if not job["name"].startswith("Ubuntu "):
+                continue
+            with self.subTest(job=job["name"]):
+                job["conclusion"] = "skipped"
+                self.assert_fallback(f"{job['name']} job")
+                job["conclusion"] = "success"
 
     def test_api_timeout_requires_full_ci(self):
         with patch.object(verifier.subprocess, "check_output", side_effect=subprocess.TimeoutExpired("gh", 8)):
