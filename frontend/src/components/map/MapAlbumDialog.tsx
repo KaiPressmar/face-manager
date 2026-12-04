@@ -1,6 +1,7 @@
 import { loadStreetTiles, visiblePrintStreetTiles, type StreetTileData } from "./streetTiles";
 import { loadPrintRaster, loadPrintRelief } from "./MapPrintRaster";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { API_BASE, fetchMapPoints, fetchSelectedMapPoints, type MapPoint } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
@@ -46,6 +47,8 @@ export interface AlbumDraft {
   title: string;
   subtitle: string;
   format: AlbumFormat;
+  foldGuide?: boolean;
+  foldWidth?: number;
   dimensions: AlbumDimensions;
   dpi: AlbumDpi;
   palette: AlbumPalette;
@@ -100,6 +103,7 @@ const recommendedDesign = {
   showCountryNames: false,
 } as const;
 const defaultCustomDimensions = { width: 3000, height: 3000 };
+const foldWidthSettings = { min: 4, max: 30, step: 2, defaultValue: 12 };
 const normalizedColors = (colors?: AlbumCustomColors): AlbumCustomColors => Object.fromEntries(colorFields.flatMap(([field]) => {
   const value = colors?.[field];
   const normalized = typeof value === "string" ? normalizeAlbumColor(value) : undefined;
@@ -136,6 +140,8 @@ function readAlbumDraft(value: unknown) {
     subtitle: typeof draft.subtitle === "string" ? draft.subtitle.slice(0, 100) : undefined,
     format: draft.format === "square" || isChoice(formatOptions.map(([value]) => value), draft.format)
       ? draft.format : "a4" as const,
+    foldGuide: draft.foldGuide !== false,
+    foldWidth: frameValue(draft.foldWidth, foldWidthSettings.min, foldWidthSettings.max, foldWidthSettings.defaultValue),
     dimensions: albumOutputSize("custom", dpi, draft.dimensions) ?? defaultCustomDimensions,
     style: isChoice(["standard", "landscape", "satellite"], draft.style) ? draft.style : undefined,
     palette: isChoice(["coast", "ink"], draft.palette) ? draft.palette : "sand" as const,
@@ -233,8 +239,8 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const defaultTitle = opening.scopeTitle?.trim().slice(0, 72) || (hasJourney ? "Meine Reise" : "Meine Fotokarte");
   const [title, setTitle] = useState(draft?.title ?? defaultTitle);
   const [subtitle, setSubtitle] = useState(draft?.subtitle ?? "");
-  const [foldGuide, setFoldGuide] = useState(true);
-  const [foldWidth, setFoldWidth] = useState(12);
+  const [foldGuide, setFoldGuide] = useState(draft?.foldGuide ?? true);
+  const [foldWidth, setFoldWidth] = useState(draft?.foldWidth ?? foldWidthSettings.defaultValue);
   const [format, setFormat] = useState<AlbumFormat>(draft?.format ?? recommendedDesign.format);
   const [width, setWidth] = useState(String(draft?.dimensions.width ?? 3000));
   const [height, setHeight] = useState(String(draft?.dimensions.height ?? 3000));
@@ -305,14 +311,16 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const availableColorFields = colorFields.filter(([field]) => style !== "satellite" || field === "paper" || field === "accent");
   const invalidColor = availableColorFields.some(([field]) => Boolean(colors[field]?.trim() && !normalizeAlbumColor(colors[field])));
   const canRender = Boolean(sourceReady && size && !invalidColor);
-  const currentDesign: AlbumDraft = { version: 1, title: fileTitle, subtitle: subtitle.trim(), format, dimensions: savedDimensions,
+  const printDesign: AlbumDraft = { version: 1, title: fileTitle, subtitle: subtitle.trim(), format, dimensions: savedDimensions,
     dpi, palette, accent, colors: validColors, formatting,
     contextPercent, markerScale, useViewport, transports, style, showNames, showPeriod, showStopsList, fullBleed, framing,
     markerStyle, showPlaceNames, showRoute, placeNames: Object.fromEntries(Object.entries(placeNames).flatMap(([id, name]) =>
       name.trim() ? [[id, name.trim()]] : [])), stopAnchors, stopOverrides, viewportSnapshot: useViewport ? viewportSnapshot : undefined,
     source: restoredSource ?? initialOpening.source };
-  const designKey = JSON.stringify([currentDesign, format === "custom" && !size ? [width, height] : undefined,
+  const currentDesign = format === "book-spread" ? { ...printDesign, foldGuide, foldWidth } : printDesign;
+  const printDesignKey = JSON.stringify([printDesign, format === "custom" && !size ? [width, height] : undefined,
     invalidColor ? colors : undefined]);
+  const designKey = format === "book-spread" ? `${printDesignKey}:${foldGuide}:${foldWidth}` : printDesignKey;
   const savedDesign = useRef({ design: currentDesign, key: designKey });
   const dirty = savedDesign.current.key !== designKey;
   const markDesignSaved = () => { savedDesign.current = { design: currentDesign, key: designKey }; };
@@ -380,7 +388,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const allStopsHidden = Boolean(stops?.length && !printRoute.stops?.length);
   const unresolvedHiddenStop = annotations.overrides.unresolved.some((id) => stopOverrides[id].hidden);
   const canBuildPreview = canRender && !unresolvedHiddenStop && !allStopsHidden;
-  const renderKey = `${designKey}:${retry}:${onlineExportDetails}:${onlineSatelliteDetails}:${localPrintRelief}:${detailRetry}`;
+  const renderKey = `${printDesignKey}:${retry}:${onlineExportDetails}:${onlineSatelliteDetails}:${localPrintRelief}:${detailRetry}`;
   const pages = canBuildPreview && rendered?.key === renderKey && rendered.opening === opening && rendered.data === data
     ? rendered.pages : [];
   const page = pages[pageIndex];
@@ -705,6 +713,8 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     setTitle(initial.title);
     setSubtitle(initial.subtitle);
     setFormat(initial.format);
+    setFoldGuide(initial.foldGuide ?? true);
+    setFoldWidth(initial.foldWidth ?? foldWidthSettings.defaultValue);
     setSizeUnit("px");
     setWidth(String(initial.dimensions.width));
     setHeight(String(initial.dimensions.height));
@@ -737,7 +747,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     setResetKey(savedDesign.current.key);
   };
 
-  return <div className="gps-album-overlay">
+  return createPortal(<div className="gps-album-overlay">
     <section ref={dialog} className="gps-album-dialog" role="dialog" aria-modal="true" aria-labelledby="gps-album-title" aria-hidden={leaveDesign ? true : undefined}>
       <header className="gps-album-dialog__header">
         <h2 id="gps-album-title">Fotobuchbild erstellen</h2>
@@ -857,7 +867,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
             </label>
             {foldGuide && <label className="gps-album-dialog__fold-width">
               <span>Breite der Falzzone (mm)</span>
-              <input type="range" min={4} max={30} step={2} value={foldWidth}
+              <input type="range" min={foldWidthSettings.min} max={foldWidthSettings.max} step={foldWidthSettings.step} value={foldWidth}
                 aria-valuetext={`${foldWidth} mm`} onChange={(event) => setFoldWidth(Number(event.target.value))} />
               <output aria-hidden="true">{foldWidth} mm</output>
             </label>}
@@ -1220,7 +1230,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         </div>
       </section>
     </div>}
-  </div>;
+  </div>, document.body);
 }
 
 

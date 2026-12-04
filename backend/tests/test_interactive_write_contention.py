@@ -33,6 +33,7 @@ class InteractiveWriteContentionTest(unittest.TestCase):
                              (face_id, path, Path(path).name))
                 conn.execute("INSERT INTO face (id, image_id, cluster_id, embedding) VALUES (?, ?, ?, ?)",
                              (face_id, face_id, cluster_id, embedding.tobytes() if cluster_id != 3 else None))
+        storage.set_trusted_assignment_examples([2], 1, record_history=False)
         self.assertTrue(storage.refresh_pending_person_suggestions())
         [proposal] = storage.list_person_suggestions()
         selection = {"assignments": [dict(
@@ -48,6 +49,20 @@ class InteractiveWriteContentionTest(unittest.TestCase):
             ("POST", "/api/changelog/current/acknowledge", None),
         ]
         across_batch = ("POST", "/api/faces/batch", {"action": "remove_from_cluster", "cluster_id": 3, "face_ids": [6]})
+        review_faces = {face["face_id"]: face for face in app.list_assignment_review_references(
+            person_id=1, offset=0, limit=2,
+        )["items"]}
+        reference_path = "/api/assignment-review/references"
+        references = []
+        for face_id, trusted in ((1, True), (2, False)):
+            face = review_faces[face_id]
+            expected = {key: face[key] for key in (
+                "cluster_id", "review_status", "person_name", "assignment_origin", "is_trusted",
+            )}
+            references.append(("POST", reference_path, {
+                "library_id": app.get_person_suggestion_epoch(), "person_id": 1, "face_ids": [face_id],
+                "expected_faces": [{"id": face_id, **expected}], "trusted": trusted,
+            }))
 
         def short_wait():
             conn = schema.get_conn()
@@ -56,6 +71,9 @@ class InteractiveWriteContentionTest(unittest.TestCase):
 
         def submit(client, method, path, data):
             return client.request(method, path, json=data) if data is not None else client.request(method, path)
+
+        def trusted_faces(conn):
+            return [row[0] for row in conn.execute("SELECT face_id FROM face_assignment_metadata WHERE trusted_person_id = 1 ORDER BY face_id")]
 
         with (closing(TestClient(app.app)) as client,
               closing(schema.get_conn()) as writer,
@@ -67,13 +85,14 @@ class InteractiveWriteContentionTest(unittest.TestCase):
                 self.assertEqual(blocked.status_code, 503, blocked.text)
             writer.execute("BEGIN IMMEDIATE")
             try:
-                for method, path, data in [*requests, across_batch]:
-                    with self.subTest(path=path):
+                for method, path, data in [*requests, across_batch, *references]:
+                    with self.subTest(path=path, trusted=(data or {}).get("trusted")):
                         response = submit(client, method, path, data)
                         self.assertEqual(response.status_code, 503, response.text)
                         self.assertEqual(response.headers["Retry-After"], "2")
                         self.assertIn("Versuche es gleich erneut", response.json()["detail"])
                 self.assertEqual(writer.execute("SELECT COUNT(*) FROM face_action_history").fetchone()[0], 0)
+                self.assertEqual(trusted_faces(writer), [2])
                 self.assertEqual(writer.execute("SELECT COUNT(*) FROM app_settings WHERE key IN "
                                                 "('last_seen_changelog_version', 'file_log_level', 'ui_theme')").fetchone()[0], 0)
                 self.assertEqual(writer.execute("SELECT COUNT(*) FROM face WHERE cluster_id IN (2, 3)").fetchone()[0], 4)
@@ -85,6 +104,18 @@ class InteractiveWriteContentionTest(unittest.TestCase):
                 response = submit(client, method, path, data)
                 self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(writer.execute("SELECT COUNT(*) FROM face_action_history").fetchone()[0], 2)
+            stale_library = client.post(reference_path, json={**references[0][2], "library_id": "replaced-library"})
+            self.assertEqual(stale_library.status_code, 409, stale_library.text)
+            for entry, action in zip(references, ("trust_example", "untrust_example")):
+                response = submit(client, *entry)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["history_action"]["action"], action)
+                stale = submit(client, *entry)
+                self.assertEqual(stale.status_code, 409, stale.text)
+            self.assertEqual(trusted_faces(writer), [1])
+            self.assertEqual(dict(writer.execute("SELECT action, COUNT(*) FROM face_action_history "
+                                                 "WHERE action IN ('trust_example', 'untrust_example') GROUP BY action")),
+                             {"trust_example": 1, "untrust_example": 1})
             people = dict(writer.execute("""
                 SELECT f.id, p.name FROM face f JOIN cluster c ON c.id = f.cluster_id
                 JOIN person p ON p.id = c.person_id WHERE f.id BETWEEN 3 AND 6

@@ -1,7 +1,10 @@
 import importlib.util
+import io
+import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -148,3 +151,49 @@ class DesktopStartupTests(unittest.TestCase):
                 self.desktop.webview.SAVE_DIALOG, save_filename="Reise.zip", file_types=("ZIP (*.zip)",),
             )
             self.assertTrue(archive_path.is_file())
+
+    def test_native_backup_saves_a_restorable_file_and_preserves_a_file_on_incomplete_transfer(self):
+        server = SimpleNamespace(should_exit=False)
+        window = self.desktop.webview.create_window.return_value
+        with patch.object(self.desktop, "_start_server", return_value=(server, Mock(), 12345)):
+            self.desktop.main()
+        save_library_backup = window.expose.call_args.args[2]
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(self.desktop, "HTTPConnection") as connect:
+            source = Path(folder) / "library.sqlite"
+            with closing(sqlite3.connect(source)) as db, db:
+                db.execute("CREATE TABLE photo (name TEXT)")
+                db.execute("INSERT INTO photo VALUES ('Sommer.jpg')")
+            target = Path(folder) / "Meine Sicherung.sqlite"
+            window.get_current_url.return_value = "http://external.invalid/"
+            self.assertEqual(save_library_backup()["status"], "error")
+            window.create_file_dialog.assert_not_called()
+            window.get_current_url.return_value = "http://127.0.0.1:12345/#/einstellungen/daten"
+            window.create_file_dialog.return_value = None
+            self.assertEqual(save_library_backup(), {"status": "cancelled"})
+            connect.assert_not_called()
+
+            window.create_file_dialog.return_value = (str(target),)
+            payload = source.read_bytes()
+            connection = connect.return_value
+            response = io.BytesIO(payload)
+            response.status = 200
+            response.getheader = Mock(return_value=str(len(payload)))
+            connection.getresponse.return_value = response
+            self.assertEqual(save_library_backup(), {"status": "saved", "path": str(target)})
+            connection.request.assert_called_once_with("GET", "/api/database/export")
+            self.assertEqual(window.create_file_dialog.call_args.kwargs, {
+                "save_filename": "face-manager-database.sqlite", "file_types": ("SQLite (*.sqlite)",),
+            })
+            with closing(sqlite3.connect(target)) as db:
+                self.assertEqual(db.execute("SELECT name FROM photo").fetchall(), [("Sommer.jpg",)])
+
+            partial = io.BytesIO(payload[:512])
+            partial.status = 200
+            partial.getheader = Mock(return_value=str(len(payload)))
+            connection.getresponse.return_value = partial
+            window.create_confirmation_dialog.return_value = True
+            self.assertEqual(save_library_backup(True)["status"], "error")
+            connection.request.assert_called_with("GET", "/api/database/restore-backup/file")
+            self.assertEqual(target.read_bytes(), payload)
+            self.assertEqual(set(Path(folder).iterdir()), {source, target})

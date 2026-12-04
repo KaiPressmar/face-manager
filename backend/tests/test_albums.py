@@ -234,6 +234,12 @@ class AlbumsTest(unittest.TestCase):
         portrait = {**draft, "format": "book-portrait"}
         album_api.update_album(created["id"], album_api._AlbumUpdateBody(layout_draft=portrait))
         self.assertEqual(album_api.get_album(created["id"])["layout_draft"], portrait)
+        spread = {**draft, "format": "book-spread", "foldGuide": False, "foldWidth": 22}
+        album_api.update_album(created["id"], album_api._AlbumUpdateBody(layout_draft=spread))
+        self.assertEqual(album_api.get_album(created["id"])["layout_draft"], spread)
+        for invalid_width in (2, 13, 32, "22"):
+            with self.subTest(fold_width=invalid_width), self.assertRaises(ValidationError):
+                album_api._AlbumUpdateBody(layout_draft={**spread, "foldWidth": invalid_width})
 
         invalid_overrides = (
             {"x": {"hidden": True}},
@@ -252,7 +258,7 @@ class AlbumsTest(unittest.TestCase):
         for invalid in invalid_overrides:
             with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
                 album_api._AlbumUpdateBody(layout_draft={**draft, "stopOverrides": invalid})
-        self.assertEqual(album_api.get_album(created["id"])["layout_draft"], portrait)
+        self.assertEqual(album_api.get_album(created["id"])["layout_draft"], spread)
 
     def test_large_photobook_draft_saves_all_stop_corrections_and_anchors(self):
         stop_ids = range(10**18, 10**18 + 512)

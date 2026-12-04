@@ -137,7 +137,11 @@ class _AlbumLayoutDraftBody(_AlbumDraftOptions):
     version: Literal[1]
     title: Annotated[str, Field(max_length=72)] | None = None
     subtitle: Annotated[str, Field(max_length=100)] | None = None
-    format: Literal["a4", "portrait", "square", "square-210", "square-300", "book-landscape", "book-portrait", "custom"] | None = None
+    format: Literal[
+        "a4", "portrait", "square", "square-210", "square-300", "book-landscape", "book-portrait", "book-spread", "custom",
+    ] | None = None
+    foldGuide: bool | None = None
+    foldWidth: Annotated[int, Field(ge=4, le=30, multiple_of=2)] | None = None
     dimensions: _AlbumDraftDimensions | None = None
     dpi: Literal[150, 240, 300, 400] | None = None
     palette: Literal["sand", "coast", "ink"] | None = None

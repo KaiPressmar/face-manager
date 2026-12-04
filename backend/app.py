@@ -183,6 +183,7 @@ from .services.storage import (
     ManualFaceConflictError,
     StaleFaceAssignmentError,
     PersonSuggestionBusyError,
+    PersonSuggestionPhotoConflict,
     StalePersonSuggestionError,
     _safe_float,
     assign_cluster_to_person,
@@ -2809,6 +2810,12 @@ def api_accept_person_suggestions(data: dict = Body(...)):
                 updated, history_action = accept_person_suggestion_assignments(assignments, record_history=True)
             else:
                 updated = accept_person_suggestion_assignments(assignments)
+    except PersonSuggestionPhotoConflict as exc:
+        return JSONResponse(status_code=409, content={
+            "code": "person_suggestion_photo_conflict",
+            "detail": str(exc),
+            "conflicts": exc.conflicts,
+        })
     except StalePersonSuggestionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (TypeError, ValueError) as exc:
@@ -3380,13 +3387,13 @@ def api_assignment_review_references(
 
 
 @app.post("/api/assignment-review/references")
-@safe_cluster_mutation
+@safe_cluster_mutation(interactive=True)
 def api_confirm_assignment_review_references(selection: _AssignmentReviewReferences):
     _require_assignment_review_library(selection.library_id)
     expected = _expected_face_assignments(selection.expected_faces)
     review_metadata = _expected_review_face_metadata(selection.expected_faces)
     try:
-        with shared_library_preview.local_face_history_allowed() as record_history:
+        with shared_library_preview.local_face_history_allowed() as record_history, _handle_sqlite_write_contention():
             count, history_action = set_trusted_assignment_examples(
                 selection.face_ids, selection.person_id, trusted=selection.trusted, expected_faces=expected,
                 record_history=record_history, expected_review_metadata=review_metadata,

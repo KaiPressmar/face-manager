@@ -5,7 +5,7 @@ import { pathBasename } from "../../utils/pathDisplay";
 import "../import/import-sources.css";
 
 interface FolderPickerModalProps {
-  onClose: (queuedCount: number) => void;
+  onClose: (queuedJobIds: string[]) => void;
 }
 
 interface ImportSource {
@@ -25,11 +25,11 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose }) => {
   const [error, setError] = useState<string | null>(null);
   const [browseCancelled, setBrowseCancelled] = useState(false);
   const [showLinuxPath, setShowLinuxPath] = useState(false);
-  const queuedPaths = useRef(new Set<string>());
+  const queuedPaths = useRef(new Map<string, string>());
   const busyRef = useRef(false);
   const busy = isBrowsing || isStarting;
   const dialogRef = useRef<HTMLElement>(null);
-  const close = () => onClose(queuedPaths.current.size);
+  const close = () => onClose([...queuedPaths.current.values()]);
   useModalFocus(dialogRef, close, !busy);
   useEffect(() => {
     if (IS_DEVELOPMENT) return;
@@ -89,8 +89,8 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose }) => {
     for (const { path } of pending) {
       setStartingPath(path);
       try {
-        await processFolder(path);
-        queuedPaths.current.add(path);
+        const job = await processFolder(path);
+        queuedPaths.current.set(path, job.id);
         setQueuedCount(queuedPaths.current.size);
         setSources((current) => current.filter((source) => source.path !== path));
       } catch (requestError) {

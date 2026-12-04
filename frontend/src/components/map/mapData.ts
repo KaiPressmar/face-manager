@@ -35,6 +35,11 @@ export interface Journey {
 
 export type JourneyDetail = "trip" | "city";
 
+export function hasMapCoordinates({ latitude, longitude }: { latitude: unknown; longitude: unknown }): boolean {
+  return typeof latitude === "number" && Math.abs(latitude) <= 90 &&
+    typeof longitude === "number" && Math.abs(longitude) <= 180;
+}
+
 export async function fetchMapYears(albumId: string, signal: AbortSignal): Promise<string[]> {
   const query = albumId ? `?${new URLSearchParams({ album_id: albumId })}` : "";
   const response = await apiFetch(`${API_BASE}/map/years${query}`, { signal });

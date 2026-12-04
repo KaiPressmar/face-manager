@@ -111,7 +111,17 @@ async function test(browser, errors, newPage, webBase, width, height) {
     assert.ok(await pointerHits(close));
     await page.mouse.click(10, height - 12);
     await popup.waitFor({state:'hidden'});
-    console.log(`PASS #198 ${width}×${height}: live SSE while focused, hit testing, queue toast transition`);
+
+    await page.getByRole('button', {name:'Bilder hinzufügen', exact:true}).click();
+    await input.fill(source);
+    await input.press('Enter');
+    await picker.getByRole('button', {name:'Bilder hinzufügen', exact:true}).click();
+    await toast.waitFor();
+    await publish('imports', {...emptyQueue, jobs: [{...task, id: 'queued-folder'}]});
+    await toast.waitFor({state:'hidden'});
+    await activityTrigger.click();
+    await popup.getByText('Bilder aus „Reisefotos“ hinzufügen', {exact:true}).waitFor();
+    console.log(`PASS #198/#223 ${width}×${height}: live activity updates, hit testing, import notice clears after completion`);
   } finally { await page.close(); }
 }
 module.exports = async function activityNoticeFlow(browser, errors, newPage, webBase) {

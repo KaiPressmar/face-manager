@@ -979,7 +979,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
 
   const importDialog = showImport && (
     <FolderPickerModal onClose={(started) => {
-      if (started) setImportPending(true);
+      if (started.length) setImportPending(true);
       setShowImport(false);
     }} />
   );

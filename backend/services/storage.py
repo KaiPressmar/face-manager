@@ -2641,6 +2641,15 @@ class StalePersonSuggestionError(ValueError):
         super().__init__(message)
 
 
+class PersonSuggestionPhotoConflict(StalePersonSuggestionError):
+    def __init__(self, conflicts: set[tuple[int, ...]]):
+        super().__init__(
+            "Die betroffenen Gesichtsausschnitte widersprechen einer Zuordnung auf demselben Foto oder einer Kopie davon. "
+            "Prüfe die Ausschnitte oder ändere die Auswahl."
+        )
+        self.conflicts = sorted(conflicts)
+
+
 class PersonSuggestionBusyError(RuntimeError):
     """The background publisher currently owns the proposal snapshot."""
 
@@ -3520,6 +3529,7 @@ def _validate_proposal_photo_choices(cur, selections):
         if other_box is not None:
             for key in _same_photo_keys(related_row):
                 by_photo[key][related_row["id"]] = (related_row, other_box)
+    conflicts = set()
     for id_, (person_id, row, box) in choices.items():
         if box is None:
             continue
@@ -3531,22 +3541,16 @@ def _validate_proposal_photo_choices(cur, selections):
                 continue
             overlap = face_boxes_overlap(box, other_box)
             if overlap and person_id in rejected.get(other_id, ()):
-                raise StalePersonSuggestionError(
-                    "Ein ausgewählter Ausschnitt wurde für diese Person bereits ausgeschlossen. Prüfe die Auswahl erneut."
-                )
+                conflicts.add((id_,))
             if other_id in choices:
                 same_target = person_id == choices[other_id][0]
                 if same_target != overlap:
-                    raise StalePersonSuggestionError(
-                        "Die ausgewählten Zuordnungen widersprechen sich auf demselben Foto oder einer Kopie davon. "
-                        "Prüfe die Vorschläge einzeln."
-                    )
+                    conflicts.add(tuple(sorted((id_, other_id))))
             elif other["review_status"] == FACE_REVIEW_STATUS_ACTIVE and other["person_id"] is not None:
                 if _named_photo_conflict(person_id, other["person_id"], other["trusted_person_id"], overlap):
-                    raise StalePersonSuggestionError(
-                        "Eine ausgewählte Zuordnung widerspricht einer vorhandenen Zuordnung auf demselben Foto "
-                        "oder einer Kopie davon. Prüfe die Auswahl erneut."
-                    )
+                    conflicts.add((id_,))
+    if conflicts:
+        raise PersonSuggestionPhotoConflict(conflicts)
 
 
 def _validate_person_proposal_proof(cur, row, active_faces, eligible_ids):

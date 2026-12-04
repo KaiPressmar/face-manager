@@ -20,6 +20,7 @@ const windowedGalleryFlow = require('./windowed-gallery-flow.cjs');
 const mapFaceliftFlow = require('./map-facelift-flow.cjs');
 const { streetTileFixture } = require('./street-tile-fixture.cjs');
 const personDirectoryFlow = require('./person-directory-flow.cjs');
+const personSuggestionBatchFlow = require('./person-suggestion-batch-flow.cjs');
 const photoSearchFlow = require('./photo-search-flow.cjs');
 const visualSearchFlow = require('./visual-search-flow.cjs');
 const semanticSearchFlow = require('./semantic-search-flow.cjs');
@@ -332,6 +333,30 @@ async function localRecoveryFlow(browser, errors) {
     assert.equal(previous.suggestedFilename(), 'face-manager-vorherige-bibliothek.sqlite');
     assert.deepEqual(fs.readFileSync(await previous.path()), backupBytes);
     assert.equal(restores, 1);
+
+    await page.evaluate(() => {
+      const outcomes = [
+        { status: 'cancelled' },
+        { status: 'error', message: 'Der Zielordner ist schreibgeschützt.' },
+        { status: 'saved', path: '/fixture/Meine Sicherung.sqlite' },
+        { status: 'saved', path: '/fixture/Vorherige Bibliothek.sqlite' },
+      ];
+      window.nativeBackupCalls = [];
+      window.pywebview = { api: { save_library_backup: async (previous) => {
+        window.nativeBackupCalls.push(previous);
+        return outcomes.shift();
+      } } };
+    });
+    const createBackup = backupCard.getByRole('button', { name: 'Sicherung erstellen', exact: true });
+    await createBackup.click();
+    await backupCard.getByRole('status').getByText('Speichern abgebrochen.').waitFor();
+    await createBackup.click();
+    await backupCard.getByRole('alert').getByText('Der Zielordner ist schreibgeschützt.').waitFor();
+    await createBackup.click();
+    await backupCard.getByRole('status').getByText('Die Sicherung wurde gespeichert unter „/fixture/Meine Sicherung.sqlite“.').waitFor();
+    await backupCard.getByRole('button', { name: 'Vorherige Bibliothek speichern' }).click();
+    await backupCard.getByRole('status').getByText('Die vorherige Bibliothek wurde gespeichert unter „/fixture/Vorherige Bibliothek.sqlite“.').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.nativeBackupCalls), [false, false, false, true]);
 
     await page.evaluate(() => {
       window.recoveryTestEvents.dispatchEvent(new MessageEvent('imports', { data: JSON.stringify({
@@ -1471,7 +1496,8 @@ async function settingsFlow(browser, errors) {
     assert.equal(await page.locator('html').getAttribute('data-color-scheme'), 'light');
     await theme('System').click();
 
-    const themeSelect = page.getByRole('combobox', { name: 'Farbschema der Anwendung' });
+    const themeMenu = page.getByRole('button', { name: /^Farbschema der Anwendung/ });
+    const themeChoice = (name) => page.getByRole('menuitemradio', { name, exact: true });
     const failedSave = async (route) => {
       if (route.request().postDataJSON()?.ui_theme === 'dark') {
         await route.fulfill({ status: 503, json: { detail: 'Einstellung vorübergehend nicht verfügbar.' } });
@@ -1480,7 +1506,11 @@ async function settingsFlow(browser, errors) {
       }
     };
     await page.route('**/api/settings', failedSave);
-    await themeSelect.selectOption('dark');
+    await themeMenu.press('Alt+ArrowDown');
+    await themeChoice('System').and(page.locator(':focus')).waitFor();
+    await themeChoice('System').press('ArrowUp');
+    await themeChoice('Dunkel').and(page.locator(':focus')).waitFor();
+    await themeChoice('Dunkel').press('Enter');
     assert.ok(await theme('Dunkel').isChecked());
     const retryTheme = page.getByRole('button', { name: 'Darstellung erneut speichern' });
     await retryTheme.waitFor();
@@ -1489,7 +1519,18 @@ async function settingsFlow(browser, errors) {
       && response.request().postDataJSON()?.ui_theme === 'dark');
     await retryTheme.click();
     assert.equal((await savedTheme).status(), 200);
-    await themeSelect.selectOption('system');
+    await themeMenu.click();
+    assert.equal(await themeChoice('Dunkel').getAttribute('aria-checked'), 'true');
+    await screenshot(page, 'theme-menu-dark');
+    await themeChoice('Dunkel').press('Escape');
+    await themeMenu.and(page.locator(':focus')).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await themeMenu.click();
+    const themeBounds = await page.getByRole('menu', { name: 'Farbschema der Anwendung' }).boundingBox();
+    assert.ok(themeBounds && themeBounds.x >= 0 && themeBounds.x + themeBounds.width <= 390);
+    await screenshot(page, 'theme-menu-dark-compact');
+    await themeChoice('System').click();
+    await page.setViewportSize({ width: 1440, height: 1000 });
 
     await page.goto(`${webBase}/#/einstellungen/dateinamen`);
     const start = page.locator('.settings-format-presets[aria-label="Beginn des Personen-Anhangs"]');
@@ -2390,6 +2431,7 @@ async function suggestionRefreshFlow(browser, errors) {
       previewCacheSettingsFlow,
       responsiveFlow,
       reviewInboxFlow,
+      personSuggestionBatch: (browser, errors) => personSuggestionBatchFlow(browser, errors, newPage, webBase),
       suggestionRefreshFlow,
       albumLibrary: (browser, errors) => albumLibraryFlow(browser, errors, newPage, webBase),
       importReview: (browser, errors) => importReviewFlow(browser, errors, newPage, webBase),

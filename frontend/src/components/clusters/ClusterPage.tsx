@@ -27,6 +27,7 @@ import {
   listPersons,
   PersonSuggestion,
   PersonSuggestionDecision,
+  PersonSuggestionPhotoConflict,
   ReviewSuggestion,
   renameCluster,
 } from "../../utils/api";
@@ -1495,7 +1496,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     if (!signal.aborted) await loadTargetDetails(selectedTarget, true);
   }, [loadSidebarData, loadTargetDetails, selectedTarget]);
 
-  const runSuggestionAction = async (save: () => Promise<Omit<ReviewFeedback, "kind">>) => {
+  const runSuggestionAction = async (
+    save: () => Promise<Omit<ReviewFeedback, "kind">>,
+    onPhotoConflict?: (conflict: PersonSuggestionPhotoConflict) => void,
+  ) => {
     if (suggestionMutation.current || isMutating || suggestionsError) return false;
     const { signal } = libraryRequests.current;
     suggestionMutation.current = signal;
@@ -1512,6 +1516,11 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       return true;
     } catch (error) {
       if (signal.aborted) return false;
+      if (error instanceof PersonSuggestionPhotoConflict && onPhotoConflict) {
+        setWorkflowFeedback(null);
+        onPhotoConflict(error);
+        return false;
+      }
       const detail = error instanceof Error ? error.message : "";
       const message = /stale|no longer|not found/i.test(detail)
         ? "Mindestens ein Vorschlag hat sich geändert. Prüfe die aktualisierte Liste."
@@ -1540,7 +1549,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     setClusterDetailsMap(details);
   };
 
-  const handleAcceptSelectedPeople = (assignments: PersonSuggestionDecision[]) => {
+  const handleAcceptSelectedPeople = (assignments: PersonSuggestionDecision[],
+    onPhotoConflict?: (conflict: PersonSuggestionPhotoConflict) => void) => {
     if (personSuggestionsBlocked) return Promise.resolve(false);
     return runSuggestionAction(async () => {
       const { signal } = libraryRequests.current;
@@ -1550,7 +1560,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       const count = assignments.reduce((total, item) => total + item.face_ids.length, 0);
       return { message: count === 1 ? "Ein Gesicht wurde zugeordnet." : `${count} Gesichter wurden zugeordnet.`,
         undoActionId: result.history_action?.id };
-    });
+    }, onPhotoConflict);
   };
 
   const handleDismissSuggestion = (item: PersonSuggestion) => {
