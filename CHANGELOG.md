@@ -12,10 +12,9 @@ Requests, nicht in diese Versionshinweise.
 ### Verbessert
 
 - Face Manager bündelt schnell aufeinanderfolgende Gesichtszuordnungen für die Aktualisierung der Gesichtsgruppen.
+- Bei einem Widerspruch in der Sammelauswahl führt dich Face Manager direkt zur Schaltfläche „Ersten Widerspruch anzeigen“ und gibt die Zuordnung nach der Korrektur frei.
 
 ### Behoben
-
-- Bei widersprüchlichen Personenvorschlägen kannst du die Sammelauswahl erst wieder bestätigen, wenn du den Widerspruch in der Auswahl aufgelöst hast.
 
 ## [0.26.0] - 2026-12-04
 
