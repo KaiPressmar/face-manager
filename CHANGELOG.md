@@ -9,6 +9,14 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+### Verbessert
+
+### Behoben
+
+## [0.26.0] - 2026-12-04
+
+### Neu
+
 - Aktiviere unter „Aktivitäten“ die automatische Beschleunigung. Wenn du Face Manager eine Weile nicht bedienst, erhalten Hintergrundaufgaben mehr Rechenleistung.
 
 ### Verbessert
@@ -25,9 +33,9 @@ Requests, nicht in diese Versionshinweise.
 - Die Galerie zeigt das ganze Foto auch nach dem Laden an. „Auf Karte zeigen“ steht bei Fotos mit Aufnahmeort zur Verfügung.
 - Das Farbschema-Menü in der Kopfleiste übernimmt die helle oder dunkle Darstellung der Anwendung.
 - Speichere Sicherungen über den Dateidialog. Face Manager bestätigt den Speicherort nach dem erfolgreichen Speichern.
-- Nach dem Wiederherstellen älterer Sicherungen kannst du sofort neue Bilder hinzufügen. Ordnerprüfungen setzen ihren Start nach einer kurzen Wartezeit automatisch fort.
+- Nach dem Wiederherstellen älterer Sicherungen kannst du sofort neue Bilder hinzufügen. Verzögerte Ordnerprüfungen starten automatisch, sobald Face Manager bereit ist.
 - Bei einer vorübergehenden Sperre bleiben ausgewählte Referenzgesichter für einen weiteren Versuch markiert.
-- Fotobuch-Doppelseiten lassen sich im Album speichern und später wieder öffnen. Importhinweise verdecken den Fotobuch-Dialog nicht mehr.
+- Fotobuch-Doppelseiten lassen sich im Album speichern und später wieder öffnen. Der Fotobuch-Dialog bleibt auch bei sichtbaren Importhinweisen vollständig bedienbar.
 
 ## [0.25.0] - 2026-12-03
 
