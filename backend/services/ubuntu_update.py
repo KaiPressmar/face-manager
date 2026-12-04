@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shlex
 import stat
 import subprocess
 import tempfile
@@ -35,13 +36,16 @@ version=$6
 if ! /usr/bin/mkdir -- "$claim"; then
     exit 1
 fi
-report() {
-    pending=$(/usr/bin/mktemp -- "${result}.XXXXXXXX") || return
+report() (
+    # Ubuntu's mktemp requires a UTF-8 template, even if the directory does not.
+    cd -- "${result%/*}" || return
+    name=${result##*/}
+    pending=$(/usr/bin/mktemp -- "$name.XXXXXXXX") || return
     if ! printf '%s\n%s\n%s\n' "$version" "$1" "$2" > "$pending" ||
-        ! /usr/bin/mv -fT -- "$pending" "$result"; then
+        ! /usr/bin/mv -fT -- "$pending" "$name"; then
         /usr/bin/rm -f -- "$pending"
     fi
-}
+)
 fail() {
     printf '\n%s\n' "$1"
     printf 'Drücke die Eingabetaste, um dieses Fenster zu schließen. '
@@ -106,16 +110,18 @@ def read_ubuntu_install_result(directory: Path) -> dict[str, str | int] | None:
 def _try_terminal(command: tuple[str, ...], package: Path, checksum: str, version: str) -> None:
     environment = {key: value for key, value in os.environ.items()
                    if key not in {"LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT"}}
-    with tempfile.TemporaryDirectory(prefix="face-manager-install-") as directory:
+    # Ptyxis can pass the command through systemd, which expands variables in
+    # its arguments. Only pass a generated path and let sh read the script.
+    with tempfile.TemporaryDirectory(prefix="face-manager-install-", dir="/tmp") as directory:
         claim = Path(directory) / "claim"
         result = package.absolute().parent / _RESULT_NAME
+        script = Path(directory) / "install.sh"
+        arguments = (str(os.getpid()), str(package.absolute()), checksum, str(claim), str(result), version)
+        script.write_bytes(os.fsencode(f"set -- {shlex.join(arguments)}\n") + _INSTALL_SCRIPT.encode("utf-8"))
         terminal_error = Path(directory) / "terminal-error"
         with terminal_error.open("wb") as error:
             terminal = subprocess.Popen(
-                [
-                    *command, "/bin/sh", "-c", _INSTALL_SCRIPT, "face-manager-update",
-                    str(os.getpid()), str(package.absolute()), checksum, str(claim), str(result), version,
-                ],
+                [*command, "/bin/sh", str(script)],
                 env=environment, stderr=error, start_new_session=True,
             )
         deadline = time.monotonic() + _STARTUP_TIMEOUT
