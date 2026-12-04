@@ -188,6 +188,7 @@ class VisualSearchService:
         fingerprints: bool = True,
         parallelism: Callable[[], int] | None = None,
         work_slot: Callable[[], AbstractContextManager[bool]] | None = None,
+        preparation_slot: Callable[[], AbstractContextManager[bool]] | None = None,
         on_unavailable: Callable[[str], None] | None = None,
         source_available: Callable[[str], bool] = lambda _path: True,
     ):
@@ -211,6 +212,7 @@ class VisualSearchService:
         self._fingerprints = fingerprints
         self._parallelism = parallelism
         self._work_slot = work_slot or (lambda: nullcontext(True))
+        self._preparation_slot = preparation_slot or self._work_slot
         self._on_unavailable = on_unavailable
         self._source_available = source_available
         self._lock = threading.RLock()
@@ -1068,7 +1070,9 @@ class VisualSearchService:
     def _prepare_background_model(self, request: tuple[int, int]) -> bool:
         while self._wait_until_idle(request):
             try:
-                with self._work_slot() as granted:
+                # Lazy encoders reserve cold-model memory separately. No photo
+                # is being decoded while the model is prepared.
+                with self._preparation_slot() as granted:
                     if granted:
                         with self._inference(background=True) as encoder:
                             prepare_image = getattr(encoder, "prepare_image", None)

@@ -105,7 +105,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Namensvorschläge prüfen",
         text: "Vergleiche unter „Vorschläge“ die Gesichter mit bereits bestätigten Aufnahmen. Unter „Auffällige Zuordnungen“ kannst du auch bestehende Zuordnungen anhand der Originalfotos vergleichen und korrigieren.",
-        note: "Öffne „Vorschläge auswählen“ bei einer Person, um alle verfügbaren Empfehlungen gemeinsam zu markieren. Bei einem Widerspruch zeigt Face Manager die betroffenen Ausschnitte. Du kannst einzelne Gesichter aus der Auswahl nehmen.",
+        note: "Öffne „Vorschläge auswählen“ bei einer Person, um alle verfügbaren Empfehlungen gemeinsam zu markieren. Bei einem Widerspruch zeigt Face Manager die betroffenen Ausschnitte. Passe die Auswahl an, um die übrigen Gesichter zuzuordnen.",
         anchors: ["suggestions"],
         advance: { destination: "unnamed", label: "Ohne Namen öffnen und weiter" },
       },

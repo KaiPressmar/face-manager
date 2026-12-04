@@ -10,12 +10,16 @@ from urllib.parse import urlencode
 
 
 WORKFLOW = ".github/workflows/ci.yml"
+UBUNTU_PACKAGE_ACTION = ".github/actions/build-ubuntu-package/action.yml"
 VERIFIER = "scripts/check-release-ci.py"
 REQUIRED_JOBS = (
     "Metadata and scripts",
     "Backend",
     "Frontend",
     "Preview cache (Windows)",
+    "Ubuntu 22.04 package",
+    "Ubuntu 24.04 package",
+    "Ubuntu 26.04 package",
 )
 TREE_STEP_PREFIX = "Tested tree "
 BROWSER_STEPS = ("Verify browser workflows", "Verify browser journey")
@@ -143,7 +147,7 @@ def release_ci_proof(repository, sha):
     if len(parents) != 2:
         raise ProofUnavailable("the main push is not a two-parent merge commit")
     first_parent, source = parents
-    if git("diff", "--name-only", first_parent, "HEAD", "--", WORKFLOW, VERIFIER):
+    if git("diff", "--name-only", first_parent, "HEAD", "--", WORKFLOW, UBUNTU_PACKAGE_ACTION, VERIFIER):
         raise ProofUnavailable("the CI workflow or verifier changed in this merge")
     tree = git("rev-parse", "HEAD^{tree}")
 

@@ -180,8 +180,9 @@ try {
                 throw "Installed runtime check timed out on the upgrade from $legacyName."
             }
             Write-UpgradeTiming $legacyName "Check installed runtime" $timer
-            if ($process.ExitCode -ne 0 -or (Get-Content -LiteralPath $runtimeReport -Raw) -notlike "Face Manager $Version,* CPU inference passed.*") {
-                throw "The upgraded runtime from $legacyName did not pass its CPU inference check."
+            $report = if (Test-Path -LiteralPath $runtimeReport) { Get-Content -LiteralPath $runtimeReport -Raw } else { "No runtime report" }
+            if ($process.ExitCode -ne 0 -or $report -notlike "Face Manager $Version,* CPU inference passed. Photo source recovery passed.*") {
+                throw "The upgraded runtime from $legacyName did not pass its runtime check: $report"
             }
             Write-Host "Upgraded $legacyName in place and verified the original library, backup and installed runtime."
         } catch {

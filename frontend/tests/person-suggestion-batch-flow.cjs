@@ -13,9 +13,16 @@ module.exports = async function personSuggestionBatchFlow(browser, errors, newPa
   });
   let listing = suggestions;
   const submissions = [];
+  const conflictDetail = 'Prüfe die betroffenen Gesichtsausschnitte.';
 
   try {
-    await page.route('**/api/person-suggestions', (route) => route.fulfill({ json: listing }));
+    await page.route('**/api/person-suggestions', (route) => route.fulfill({
+      headers: {
+        'X-Person-Suggestions-Pending': submissions.length === 1 ? '1' : '0',
+        'X-Person-Suggestions-Reviewable': '1',
+      },
+      json: listing,
+    }));
     await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
     await page.route(/\/api\/faces\/10[0-5]\d\/crop\?/, (route) => route.fulfill({
       contentType: 'image/svg+xml', body: portrait,
@@ -26,8 +33,8 @@ module.exports = async function personSuggestionBatchFlow(browser, errors, newPa
       if (submissions.length === 1) {
         await route.fulfill({ status: 409, json: {
           code: 'person_suggestion_photo_conflict',
-          detail: 'Prüfe die betroffenen Gesichtsausschnitte.',
-          conflicts: [[1000, 1048]],
+          detail: conflictDetail,
+          conflicts: [[1000, 1048], [1020]],
         } });
         return;
       }
@@ -51,23 +58,45 @@ module.exports = async function personSuggestionBatchFlow(browser, errors, newPa
     const save = bulk.getByRole('button', { name: '50 Gesichter zuordnen' });
     await save.click();
 
-    await bulk.getByRole('alert').getByText('Prüfe die betroffenen Gesichtsausschnitte.').waitFor();
+    const alert = bulk.getByRole('alert').getByText(conflictDetail);
+    await alert.waitFor();
+    await inbox.getByText('Vorschläge werden aktualisiert. Vorhandene Vorschläge kannst du weiter prüfen.').waitFor();
+    assert.equal(await save.isDisabled(), true, 'An unchanged conflicting selection can be submitted again');
+    assert.equal(await save.getAttribute('aria-describedby'), await alert.getAttribute('id'));
+    const jump = bulk.getByRole('button', { name: 'Ersten Widerspruch anzeigen' });
+    await jump.and(page.locator(':focus')).waitFor();
+    assert.equal(submissions.length, 1);
     assert.equal(submissions[0].length, 25);
     assert.deepEqual(submissions[0][24].face_ids, [1048, 1049]);
     const affectedCrops = group.locator('[data-review-conflict]');
-    assert.deepEqual(await affectedCrops.evaluateAll((crops) => crops.map((crop) => crop.dataset.reviewFace)), ['1000', '1048']);
+    const affectedIds = () => affectedCrops.evaluateAll((crops) => crops.map((crop) => crop.dataset.reviewFace));
+    assert.deepEqual(await affectedIds(), ['1000', '1020', '1048']);
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await group.evaluate((section) => section.scrollWidth <= section.clientWidth + 1),
       'Grouped selection controls must fit within a compact viewport');
-    await bulk.getByRole('button', { name: 'Ersten Widerspruch anzeigen' }).click();
+    await jump.press('Enter');
     const firstConflict = group.locator('[data-review-face="1000"] input');
     await firstConflict.and(page.locator(':focus')).waitFor();
+    await firstConflict.press('Space');
+    assert.deepEqual(await affectedIds(), ['1020']);
+    assert.equal(await bulk.getByRole('button', { name: '49 Gesichter zuordnen' }).isDisabled(), true);
+    await firstConflict.check();
+    assert.deepEqual(await affectedIds(), ['1000', '1020', '1048']);
+    assert.equal(await save.isDisabled(), true);
     await firstConflict.uncheck();
+    await jump.click();
+    const remainingConflict = group.locator('[data-review-face="1020"] input');
+    await remainingConflict.and(page.locator(':focus')).waitFor();
+    await remainingConflict.uncheck();
     await affectedCrops.first().waitFor({ state: 'detached' });
-    await bulk.getByRole('button', { name: '49 Gesichter zuordnen' }).click();
+    await alert.waitFor({ state: 'hidden' });
+    await bulk.getByRole('button', { name: '48 Gesichter zuordnen' }).click();
     await bulk.waitFor({ state: 'hidden' });
-    assert.deepEqual(submissions[1], submissions[0].map((item, index) => index === 0 ? { ...item, face_ids: [1001] } : item));
-    console.log('PASS grouped suggestions: 25 recommendations, exact conflicts, keyboard focus, and preserved retry selection');
+    const excluded = new Set([1000, 1020]);
+    assert.deepEqual(submissions[1], submissions[0].map((item) => ({
+      ...item, face_ids: item.face_ids.filter((id) => !excluded.has(id)),
+    })));
+    console.log('PASS grouped suggestions: known conflicts block submission during refresh until all are resolved');
   } finally {
     await page.close();
   }

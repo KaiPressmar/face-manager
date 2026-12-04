@@ -17,6 +17,7 @@ from typing import Literal
 
 logger = logging.getLogger("face_manager.shared_sync")
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_UBUNTU_APP_ROOT = Path("/opt/face-manager")
 _MAX_RESULT_BYTES = 1024 * 1024
 
 
@@ -40,6 +41,11 @@ def _worker_command(args: list[str], result_path: Path) -> tuple[list[str], dict
         return [sys.executable, "--shared-sync-worker", *args, str(result_path)], {
             "env": dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"),
         }
+    if _PROJECT_ROOT == _UBUNTU_APP_ROOT:
+        return [
+            sys.executable, "-I", str(_PROJECT_ROOT / "launch.py"),
+            "--shared-sync-worker", *args, str(result_path),
+        ], {}
     return [
         sys.executable, "-E", "-s", "-m", "backend.services.shared_sync_worker",
         *args, str(result_path),
