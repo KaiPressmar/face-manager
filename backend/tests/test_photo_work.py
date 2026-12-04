@@ -296,6 +296,36 @@ class PhotoWorkTest(unittest.TestCase):
                 work.end_request(foreground=True, mutation=False)
         self.assertTrue(work.drain_background(timeout=0))
 
+    def test_index_setup_admits_cold_memory_without_reserving_decode_memory(self):
+        available = 850
+        work = PhotoWork(clock=lambda: self.now, boost_workers=1, memory_headroom=lambda: available)
+        with work.index_preparation_slot(lambda: False, "semantic-index") as denied:
+            self.assertFalse(denied)
+        with work.index_preparation_slot(lambda: True, "semantic-index") as preparing:
+            self.assertTrue(preparing)
+            with work.reserve_model_memory("semantic-image-model", 512) as model:
+                self.assertTrue(model)
+                self.assertEqual(work.measurements()["active_resources"],
+                                 {"cpu": 1, "memory_mib": 512, "gpu": 0, "io": 1})
+                with work.background_slot(lambda: True, "similarity-index") as denied:
+                    self.assertFalse(denied)
+        with work.background_slot(lambda: True, "similarity-index") as decoding:
+            self.assertTrue(decoding)
+
+        work.begin_request(foreground=True, mutation=False)
+        try:
+            with work.index_preparation_slot(lambda: True, "semantic-index") as denied:
+                self.assertFalse(denied)
+        finally:
+            work.end_request(foreground=True, mutation=False)
+        available = 767
+        self.now = 2.1
+        with work.index_preparation_slot(lambda: True, "semantic-index") as preparing:
+            self.assertTrue(preparing)
+            with work.reserve_model_memory("semantic-image-model", 512) as denied:
+                self.assertFalse(denied)
+        self.assertTrue(work.drain_background(timeout=0))
+
     def test_close_rejects_work_and_keeps_inflight_reservations_visible(self):
         with self.work.slot("job", foreground_job=True) as admitted:
             self.assertTrue(admitted)

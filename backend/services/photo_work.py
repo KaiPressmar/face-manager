@@ -5,7 +5,7 @@ import sys
 import threading
 from collections import defaultdict, deque
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic, time
@@ -131,6 +131,8 @@ class WorkCost:
 
 
 _INDEX_COST = WorkCost(memory_mib=192, io=1)
+# The model loader reserves its own memory. No photos are decoded during setup.
+_INDEX_PREPARATION_COST = WorkCost(memory_mib=0, io=1)
 
 
 class PhotoWork:
@@ -242,6 +244,10 @@ class PhotoWork:
     def background_slot(self, eligible: Callable[[], bool], name: str = "photo-index") -> Iterator[bool]:
         with self.slot(name, eligible, cost=_INDEX_COST, index=True) as admitted:
             yield admitted
+
+    def index_preparation_slot(self, eligible: Callable[[], bool], name: str = "photo-index") -> AbstractContextManager[bool]:
+        """Admit model setup with the normal index turn and CPU and I/O limits."""
+        return self.slot(name, eligible, cost=_INDEX_PREPARATION_COST, index=True)
 
     @contextmanager
     def reserve_model_memory(self, name: str, memory_mib: int) -> Iterator[bool]:
