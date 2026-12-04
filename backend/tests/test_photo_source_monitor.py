@@ -1,14 +1,62 @@
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 import threading
 import unittest
 from unittest.mock import patch
 
 from backend.services.photo_source_monitor import PhotoSourceMonitor
-from backend.services.source_availability import PhotoSourceProbe, probe_photo_source
+from backend.services.source_availability import PhotoSourceProbe, library_uses_photo_source, probe_photo_source
 
 
 class PhotoSourceMonitorTest(unittest.TestCase):
+    def test_warning_for_observed_folder_clears_after_last_photo_is_relinked(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            old_folder = root / "backup"
+            original = old_folder / "photo.jpg"
+            relocated = root / "backup-new" / "photo.jpg"
+            database = root / "library.db"
+            warning = threading.Event()
+            cleared = threading.Event()
+            recovered = []
+
+            def publish(snapshot):
+                (warning if snapshot["unavailable"] else cleared).set()
+
+            def probe(_generation, path, stop):
+                with closing(sqlite3.connect(database)) as conn:
+                    if not library_uses_photo_source(conn, path):
+                        return None
+                return probe_photo_source(path, stop=stop)
+
+            with closing(sqlite3.connect(database)) as conn, conn:
+                conn.execute("CREATE TABLE import_source (folder_path TEXT PRIMARY KEY)")
+                conn.execute("CREATE TABLE image_location (path TEXT PRIMARY KEY)")
+                conn.execute("INSERT INTO import_source VALUES (?)", (str(root / "empty-managed"),))
+                conn.execute("INSERT INTO image_location VALUES (?)", (str(original),))
+                self.assertTrue(library_uses_photo_source(conn, str(root / "empty-managed")))
+
+            monitor = PhotoSourceMonitor(
+                roots=lambda: (4, []), probe=probe, publish=publish,
+                recovered=lambda *args: recovered.append(args),
+            )
+            monitor.observe_failure(str(original))
+            monitor.start()
+            try:
+                self.assertTrue(warning.wait(3))
+                self.assertTrue(monitor.is_unavailable(str(original)))
+                with closing(sqlite3.connect(database)) as conn, conn:
+                    conn.execute("UPDATE image_location SET path = ?", (str(relocated),))
+                monitor.retry()
+                self.assertTrue(cleared.wait(3))
+                self.assertEqual(monitor.snapshot(), {"unavailable": []})
+                self.assertFalse(monitor.is_unavailable(str(original)))
+                self.assertEqual(recovered, [])
+            finally:
+                self.assertTrue(monitor.stop())
+
     def test_returning_folder_clears_warning_and_wakes_waiting_work(self):
         with TemporaryDirectory() as directory:
             source = Path(directory) / "Photos"

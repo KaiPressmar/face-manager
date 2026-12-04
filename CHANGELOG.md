@@ -11,7 +11,11 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
+- Du kannst Speicherwarnungen für absichtlich getrennte Datenträger unter „Aktivitäten“ ausblenden. Face Manager prüft die Verbindung weiter.
+
 ### Behoben
+
+- Unter „Aktivitäten“ verschwinden Speicherwarnungen für Ordner, die Face Manager nach einem Speicherortwechsel nicht mehr verwendet.
 
 ## [0.26.1] - 2026-12-04
 

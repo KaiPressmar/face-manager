@@ -553,7 +553,10 @@ const BackgroundTasksStatus: React.FC<{
   const queueRevision = useRef(0);
   const [clustering, setClustering] = useState<AutoClusterTask | null>(null);
   const [thumbnails, setThumbnails] = useState<ThumbnailWarmupTask | null>(null);
-  const [photoSourceStatus, setPhotoSourceStatus] = useState<PhotoSourceAvailability>({ unavailable: [] });
+  const [{ status: photoSourceStatus, hiddenPaths }, setPhotoSourceView] = useState<{
+    status: PhotoSourceAvailability;
+    hiddenPaths: Set<string>;
+  }>(() => ({ status: { unavailable: [] }, hiddenPaths: new Set() }));
   const sourceStatusRevision = useRef(0);
   const [checkingPhotoSources, setCheckingPhotoSources] = useState(false);
   const [libraryTasks, setLibraryTasks] = useState<BackgroundTaskView[]>([]);
@@ -573,7 +576,16 @@ const BackgroundTasksStatus: React.FC<{
   const activeLibraryIds = useRef<Set<string>>(new Set());
   const dismissedLibraryIds = useRef<Set<string>>(new Set());
   const photoSourcesOffline = photoSourceStatus.unavailable.length > 0;
+  const visibleSourceWarnings = photoSourceStatus.unavailable.filter((source) => !hiddenPaths.has(source.path));
+  const showSourceWarning = visibleSourceWarnings.length > 0;
   const photoSourcesRechecking = checkingPhotoSources || Boolean(photoSourceStatus.rechecking);
+
+  const applyPhotoSourceStatus = useCallback((status: PhotoSourceAvailability) => {
+    setPhotoSourceView((current) => ({
+      status,
+      hiddenPaths: new Set(status.unavailable.map((source) => source.path).filter((path) => current.hiddenPaths.has(path))),
+    }));
+  }, []);
 
   const refreshPhotoSources = useCallback(async (signal: AbortSignal) => {
     const revision = ++sourceStatusRevision.current;
@@ -581,10 +593,10 @@ const BackgroundTasksStatus: React.FC<{
       const state = await fetchPhotoSourceAvailability(signal);
       if (!signal.aborted && revision === sourceStatusRevision.current) {
         updatePhotoSourceScopes(state);
-        setPhotoSourceStatus(state);
+        applyPhotoSourceStatus(state);
       }
     } catch { /* Keep the last known state during a connection interruption. */ }
-  }, []);
+  }, [applyPhotoSourceStatus]);
 
   useEffect(() => {
     if (!photoSourcesOffline) return;
@@ -605,7 +617,7 @@ const BackgroundTasksStatus: React.FC<{
     const sourceRequest = new AbortController();
     const unsubscribePhotoSources = subscribeToTopic<PhotoSourceAvailability>("photo-sources", (state) => {
       sourceStatusRevision.current += 1;
-      setPhotoSourceStatus(state);
+      applyPhotoSourceStatus(state);
     });
     void refreshPhotoSources(sourceRequest.signal);
     let receivedPathEvent = false;
@@ -727,7 +739,7 @@ const BackgroundTasksStatus: React.FC<{
       unsubscribeUpdates();
       unsubscribeRestore();
     };
-  }, [refreshPhotoSources]);
+  }, [applyPhotoSourceStatus, refreshPhotoSources]);
 
   const localActivities = useMemo(() => [pathCleanupTask(pathCleanup), updateDownloadTask(updateDownload)]
     .filter((task): task is BackgroundTaskView => task !== null), [pathCleanup, updateDownload]);
@@ -941,7 +953,7 @@ const BackgroundTasksStatus: React.FC<{
     : sharedCount === 1 ? SHARED_ACTIVITY_STATUS[sharedFolders[0].status] : `${sharedCount} gemeinsame Ordner`;
   const sharedConflicts = sharedLibrary?.conflict_count ?? sharedLibrary?.conflicts?.length ?? 0;
   const compactLabel =
-    photoSourcesOffline ? "Speicher nicht erreichbar"
+    showSourceWarning ? "Speicher nicht erreichbar"
       : activeTasks.length > 0
       ? `${activeTasks.length} ${activeTasks.length === 1 ? "Aufgabe" : "Aufgaben"}`
       : unseenFinished > 0
@@ -970,10 +982,10 @@ const BackgroundTasksStatus: React.FC<{
         ref={triggerRef}
         data-help-anchor="activities"
         type="button"
-        className={`activity-center__trigger${activeTasks.length > 0 ? " activity-center__trigger--busy" : ""}${photoSourcesOffline ? " activity-center__trigger--source-offline" : ""}`}
+        className={`activity-center__trigger${activeTasks.length > 0 ? " activity-center__trigger--busy" : ""}${showSourceWarning ? " activity-center__trigger--source-offline" : ""}`}
         aria-expanded={open}
         aria-controls="activity-center-popover"
-        aria-label={activeTasks.length || photoSourcesOffline ? `Aktivitäten (${compactLabel})` : "Aktivitäten"}
+        aria-label={activeTasks.length || showSourceWarning ? `Aktivitäten (${compactLabel})` : "Aktivitäten"}
         onClick={() => onOpenChange(!open)}
         title="Aktivitäten öffnen"
       >
@@ -981,7 +993,7 @@ const BackgroundTasksStatus: React.FC<{
         <span className="activity-center__trigger-copy">
           <strong className="activity-center__status-label">{compactLabel}</strong>
           <strong className="activity-center__compact-label" aria-hidden="true">Aktivitäten</strong>
-          <small>{photoSourcesOffline ? "Wiederverbindung wird geprüft" : compactEta}</small>
+          <small>{showSourceWarning ? "Wiederverbindung wird geprüft" : compactEta}</small>
         </span>
         {unseenFinished > 0 && <b aria-label={`${unseenFinished} neue Abschlüsse`}>{unseenFinished}</b>}
       </button>
@@ -1014,15 +1026,16 @@ const BackgroundTasksStatus: React.FC<{
           {actionError && <p className="activity-center__connection" role="alert">{actionError}</p>}
           {actionNotice && <p className="activity-center__connection" role="status">{actionNotice}</p>}
 
-          {photoSourcesOffline && (
+          {showSourceWarning && (
             <section className="activity-center__section activity-center__sources" aria-labelledby="activity-photo-sources">
               <h3 id="activity-photo-sources">Foto-Speicherorte nicht erreichbar</h3>
               <p>Verbinde den Datenträger erneut. Wurde ein Ordner verschoben, wähle seinen neuen Speicherort unter Bilder → Ordner verwalten.</p>
               <ul>
-                {photoSourceStatus.unavailable.map((source) => (
+                {visibleSourceWarnings.map((source) => (
                   <li key={source.path}>
                     <strong>{source.path}</strong>
                     {source.folders.length > 1 && <small>{countWithLabel(source.folders.length, "Bilderordner", "Bilderordner")}</small>}
+                    {source.folders.length === 1 && source.folders[0] !== source.path && <p>{source.folders[0]}</p>}
                     {source.reasons?.map((reason) => <p key={reason}>{reason}</p>)}
                   </li>
                 ))}
@@ -1032,8 +1045,23 @@ const BackgroundTasksStatus: React.FC<{
                   {photoSourcesRechecking ? "Wird geprüft …" : "Jetzt erneut prüfen"}
                 </button>
                 <a href={navigationHash({ page: "people" })} onClick={openTaskDetails}>Bilder öffnen</a>
+                <button type="button" onClick={() => {
+                  closeRef.current?.focus();
+                  setPhotoSourceView((current) => ({
+                    ...current,
+                    hiddenPaths: new Set([...current.hiddenPaths, ...visibleSourceWarnings.map((source) => source.path)]),
+                  }));
+                }}>Warnung ausblenden</button>
               </div>
             </section>
+          )}
+          {hiddenPaths.size > 0 && (
+            <div className="activity-center__section activity-task__actions">
+              <button type="button" onClick={() => {
+                closeRef.current?.focus();
+                setPhotoSourceView((current) => ({ ...current, hiddenPaths: new Set() }));
+              }}>Speicherwarnungen wieder anzeigen</button>
+            </div>
           )}
 
           {activeTasks.length > 0 && (

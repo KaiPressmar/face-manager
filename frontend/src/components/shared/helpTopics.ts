@@ -70,6 +70,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Ordner im Blick behalten",
         text: "Unter „Ordner verwalten“ kannst du nach neuen Fotos suchen, den automatischen Import einschalten und einen verschobenen Ordner wieder verbinden. Wenn ein Datenträger wieder angeschlossen ist, kannst du ihn unter „Aktivitäten“ erneut prüfen.",
+        note: "Bleibt der Datenträger getrennt, kannst du unter „Aktivitäten“ die Warnung ausblenden und später wieder anzeigen.",
         anchors: ["folders"],
       },
       {

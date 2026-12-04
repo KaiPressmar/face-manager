@@ -91,6 +91,8 @@ Unter **Bilder → Ordner verwalten** findest du deine Bilderordner auch nach de
 
 Wenn eine zweite oder externe Festplatte beim Start fehlt, erscheint der Speicherort unter **Aktivitäten**. Binde den Datenträger über den Dateimanager wieder ein. Face Manager prüft die Verbindung automatisch. Mit **Jetzt erneut prüfen** kannst du die Prüfung sofort anstoßen. Wenn die Quelle wieder erreichbar ist, lädt die offene Galerie fehlgeschlagene Vorschauen von dort erneut. Falls du den Ordner verschoben hast, verwende **Speicherort ändern** unter **Bilder → Ordner verwalten**.
 
+Bleibt ein Datenträger absichtlich getrennt, wähle unter **Aktivitäten** die Aktion **Warnung ausblenden**. Face Manager prüft den Speicherort weiter. Mit **Speicherwarnungen wieder anzeigen** holst du die Warnung zurück.
+
 Unter Linux merkt sich Face Manager auch erkannte Datenträger, die innerhalb eines Fotoordners eingebunden sind. Fehlt einer davon, warten die betroffenen Importe, und die Pfadbereinigung erhält die zugehörigen Bildpfade.
 
 Mit **Speicherort ändern** prüfst du einen verschobenen Ordner am neuen Pfad. Die Vorschau zeigt verifizierte, unklare und fehlende Fotos. Bestätige den passenden Ordner mit **Neuen Speicherort übernehmen**. Bei mehreren passenden Dateien hilft **Unklare Speicherorte prüfen**. Die gewöhnliche Ordnerprüfung ist wieder verfügbar, sobald du die Vorschau übernommen oder verworfen hast.
@@ -363,7 +365,7 @@ Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit 
 
 ![Aktivitäten mit dem Grund für einen nicht erreichbaren Fotospeicher und einem wartenden Import](docs/screenshots/photo-source-unavailable.webp)
 
-![Dieselbe Speicherwarnung im kompakten Aktivitätenmenü mit der Schaltfläche für die erneute Prüfung](docs/screenshots/photo-source-unavailable-compact.webp)
+![Speicherwarnung im kompakten Aktivitätenmenü mit den Aktionen „Jetzt erneut prüfen“ und „Warnung ausblenden“](docs/screenshots/photo-source-unavailable-compact.webp)
 
 ![Hardwarestatus der Gesichtserkennung unter Aktivitäten](docs/screenshots/hardware.webp)
 

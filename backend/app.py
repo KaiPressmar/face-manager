@@ -135,7 +135,7 @@ from .services.filesystem_paths import filesystem_path
 from .services.photo_data_backfill import PhotoDataBackfill
 from .services.photo_identity import RegisteredPhotoChanged, file_identity
 from .services.photo_source_monitor import PhotoSourceMonitor
-from .services.source_availability import load_photo_source_expectation, remember_source_mounts
+from .services.source_availability import library_uses_photo_source, load_photo_source_expectation, remember_source_mounts
 from .services.photo_source_probe import probe_photo_source_isolated
 from .services.photo_work import PhotoWork, WorkCost
 from .services.library_recovery import (
@@ -1033,6 +1033,8 @@ def _probe_library_source(generation: int, path: str, stop: threading.Event):
     try:
         library.get_generation(generation)
         with closing(get_conn()) as conn:
+            if not library_uses_photo_source(conn, path):
+                return None
             expected = load_photo_source_expectation(conn, path)
     finally:
         library.finish_read()

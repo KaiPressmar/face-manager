@@ -13,6 +13,7 @@ from threading import Event
 
 from .filesystem_paths import filesystem_path
 from .photo_identity import open_registered_photo
+from .source_retry_scope import photo_location_scope
 
 SOURCE_WITNESS_LIMIT = 48
 _WITNESS_HASH_LIMIT = 12
@@ -54,6 +55,16 @@ def _contains(root: str, path: str) -> bool:
         return os.path.commonpath((_key(root), _key(path))) == _key(root)
     except ValueError:
         return False
+
+
+def library_uses_photo_source(conn: sqlite3.Connection, root: str) -> bool:
+    scope, bounds = photo_location_scope(root)
+    registered, has_photos = conn.execute(
+        f"""SELECT EXISTS (SELECT 1 FROM import_source WHERE folder_path = ?),
+                   EXISTS (SELECT 1 FROM image_location location WHERE {scope})""",
+        (root, *bounds),
+    ).fetchone()
+    return bool(registered or has_photos)
 
 
 def load_photo_source_expectation(conn: sqlite3.Connection, root: str | Path) -> SourceExpectation:
