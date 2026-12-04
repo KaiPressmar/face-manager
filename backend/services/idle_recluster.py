@@ -19,9 +19,11 @@ class IdleReclusterScheduler:
         *,
         debounce_seconds: float = 5.0,
         retry_seconds: float = 5.0,
+        has_work: Callable[[], bool] | None = None,
     ) -> None:
         self._is_idle = is_idle
         self._schedule = schedule
+        self._has_work = has_work
         self._debounce_seconds = max(0.0, debounce_seconds)
         self._retry_seconds = max(0.01, retry_seconds)
         self._lock = threading.Lock()
@@ -44,15 +46,25 @@ class IdleReclusterScheduler:
         with self._lock:
             self._stopped = False
 
+    def resume_pending(self) -> None:
+        """Check durable outstanding work after opening a library."""
+        with self._lock:
+            if self._has_work is not None and not self._stopped and not self._dirty:
+                self._dirty = True
+                self._last_reason = "resume_pending"
+                self._arm_locked(self._debounce_seconds)
+
     def check_now(self) -> bool:
         """Schedule pending work when idle; otherwise arrange another check."""
+        return self._check()
+
+    def _check(self, timer: threading.Timer | None = None) -> bool:
         with self._lock:
             current_timer = self._timer
+            if timer is not None and timer is not current_timer:
+                return False
             self._timer = None
-            if (
-                current_timer is not None
-                and current_timer is not threading.current_thread()
-            ):
+            if current_timer is not None and current_timer is not timer:
                 current_timer.cancel()
             if self._stopped or not self._dirty:
                 return False
@@ -63,21 +75,20 @@ class IdleReclusterScheduler:
             self._dirty = False
 
         try:
+            if self._has_work is not None and not self._has_work():
+                return False
             scheduled = self._schedule(f"idle:{reason}")
-            if scheduled is None:
-                with self._lock:
-                    if not self._stopped:
-                        self._dirty = True
-                        self._arm_locked(self._retry_seconds)
+            if scheduled is not None:
+                return True
+            if self._has_work is not None and not self._has_work():
                 return False
         except Exception:
             logger.exception("Could not schedule idle reclustering")
-            with self._lock:
-                if not self._stopped:
-                    self._dirty = True
-                    self._arm_locked(self._retry_seconds)
-            return False
-        return True
+        with self._lock:
+            if not self._stopped and not self._dirty:
+                self._dirty = True
+                self._arm_locked(self._retry_seconds)
+        return False
 
     def clear(self) -> None:
         """Discard pending automatic work, for example before a manual run."""
@@ -99,7 +110,7 @@ class IdleReclusterScheduler:
     def _arm_locked(self, delay: float) -> None:
         if self._timer is not None:
             self._timer.cancel()
-        timer = threading.Timer(delay, self.check_now)
+        timer = threading.Timer(delay, lambda: self._check(timer))
         timer.name = "idle-recluster-scheduler"
         timer.daemon = True
         self._timer = timer

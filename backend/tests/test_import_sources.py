@@ -154,6 +154,24 @@ class ImportSourcesTest(unittest.TestCase):
             self.assertEqual(self.run_next()["status"], "completed")
             self.enqueue.assert_not_called()
 
+    def test_remount_can_verify_a_later_original_when_earlier_files_are_missing(self):
+        for index in range(12):
+            missing = self.root / f"{index:02}.jpg"
+            self.add_photo(missing, f"original {index}".encode())
+            missing.unlink()
+        self.add_photo(self.root / "remaining.jpg")
+        stat = self.root.stat()
+        mountpoint = str(self.root)
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE import_source SET device = ?, inode = ?, mountpoint = ? WHERE id = ?",
+                         (str(stat.st_dev + 1), str(stat.st_ino), mountpoint, self.source_id))
+            expected = load_photo_source_expectation(conn, self.root)
+
+        with patch("backend.services.source_availability._linux_mountpoints", return_value={mountpoint}):
+            self.assertTrue(probe_photo_source(self.root, expected=expected).available)
+            (self.root / "remaining.jpg").write_bytes(b"not the original")
+            self.assertFalse(probe_photo_source(self.root, expected=expected).available)
+
     def test_discoveries_report_new_files_and_reuse_digests(self):
         self.add_photo(self.root / "known.jpg")
         new = self.root / "New folder" / "new.jpg"

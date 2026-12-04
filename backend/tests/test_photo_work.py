@@ -26,7 +26,7 @@ class PhotoWorkTest(unittest.TestCase):
 
     def test_boost_yields_on_foreground_and_expires(self):
         self.work.boost()
-        self.assertEqual(self.work.status(), {"boosted": True, "workers": 2, "expires_at": 110,
+        self.assertEqual(self.work.status(), {"boosted": True, "automatic_boost": False, "workers": 2, "expires_at": 110,
                                               "effective_workers": 2, "active_workers": 0, "admission_paused": False})
         with self.work.background_slot(lambda: True) as first:
             with self.work.background_slot(lambda: True) as second:
@@ -41,8 +41,61 @@ class PhotoWorkTest(unittest.TestCase):
         self.now = 1.0
         self.assertTrue(self.work.may_start())
         self.now = 10.0
-        self.assertEqual(self.work.status(), {"boosted": False, "workers": 1, "expires_at": None,
+        self.assertEqual(self.work.status(), {"boosted": False, "automatic_boost": False, "workers": 1, "expires_at": None,
                                               "effective_workers": 1, "active_workers": 0, "admission_paused": False})
+
+    def test_long_recluster_can_share_a_single_index_slot_and_both_indexes_get_turns(self):
+        with self.work.slot("recluster", cost=WorkCost(memory_mib=256)) as grouping:
+            self.assertTrue(grouping)
+            with self.work.background_slot(lambda: True, "similarity-index") as first:
+                self.assertTrue(first)
+                with self.work.background_slot(lambda: True, "semantic-index") as second:
+                    self.assertFalse(second)
+            with self.work.background_slot(lambda: True, "similarity-index") as first:
+                self.assertFalse(first)
+            with self.work.background_slot(lambda: True, "semantic-index") as second:
+                self.assertTrue(second)
+
+    def test_recluster_gets_a_turn_on_a_single_worker_and_abandoned_turns_expire(self):
+        work = PhotoWork(clock=lambda: self.now, boost_workers=1, memory_headroom=lambda: 2048)
+        with work.background_slot(lambda: True, "similarity-index") as reading:
+            self.assertTrue(reading)
+            with work.slot("recluster") as grouping:
+                self.assertFalse(grouping)
+        with work.background_slot(lambda: True, "similarity-index") as reading:
+            self.assertFalse(reading)
+        self.now += 3
+        with work.background_slot(lambda: True, "similarity-index") as reading:
+            self.assertTrue(reading)
+
+    def test_idle_acceleration_yields_after_interaction_without_preempting_work(self):
+        self.work.set_idle_acceleration(True)
+        self.assertFalse(self.work.status()["automatic_boost"])
+        self.work.note_interaction()
+        self.now = 89
+        self.assertEqual(self.work.parallelism(), 1)
+        self.now = 90
+        self.assertTrue(self.work.status()["automatic_boost"])
+        self.assertFalse(self.work.boosted())
+        with self.work.slot("photo-metadata") as first:
+            with self.work.background_slot(lambda: True, "similarity-index") as second:
+                self.assertTrue(first and second)
+                self.work.note_interaction()
+                self.assertFalse(self.work.status()["automatic_boost"])
+                self.assertEqual(self.work.status()["active_workers"], 1)
+            with self.work.background_slot(lambda: True, "similarity-index") as denied:
+                self.assertFalse(denied)
+        self.now = 180
+        self.assertTrue(self.work.status()["automatic_boost"])
+        self.work.reopen()
+        self.assertFalse(self.work.status()["automatic_boost"])
+        self.work.note_interaction()
+        self.now = 270
+        self.work.boost()
+        self.assertTrue(self.work.status()["boosted"])
+        self.assertFalse(self.work.status()["automatic_boost"])
+        self.work.reset_boost()
+        self.assertTrue(self.work.status()["automatic_boost"])
 
     def test_install_admission_precedes_drain_and_blocks_new_mutations(self):
         self.work.begin_request(foreground=False, mutation=True)

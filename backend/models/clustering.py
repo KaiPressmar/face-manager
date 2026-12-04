@@ -198,6 +198,7 @@ def consolidate_small_clusters(
     capture_ids=None,
     photo_ids=None,
     boxes=None,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> np.ndarray:
     """Conservatively merge small clusters into well-supported larger ones.
 
@@ -244,7 +245,17 @@ def consolidate_small_clusters(
     index.init_index(max_elements=values.shape[0], ef_construction=100, M=16)
     index.set_ef(min(100, values.shape[0]))
     row_ids = np.arange(values.shape[0])
-    index.add_items(values, row_ids, num_threads=1)
+    if check_cancelled is None:
+        index.add_items(values, row_ids, num_threads=1)
+    else:
+        # Keep the same single-threaded insertion order while yielding during
+        # the long index build for a large library.
+        batch_size = 1024
+        for start in range(0, len(values), batch_size):
+            check_cancelled()
+            stop = start + batch_size
+            index.add_items(values[start:stop], row_ids[start:stop], num_threads=1)
+        check_cancelled()
     neighbor_count = min(16, values.shape[0])
     neighbor_ids, neighbor_distances = index.knn_query(values, k=neighbor_count, num_threads=1)
 
@@ -279,6 +290,8 @@ def consolidate_small_clusters(
     source_choices: dict[int, int] = {}
 
     for source_cluster_id, source_rows in groups.items():
+        if check_cancelled is not None:
+            check_cancelled()
         if len(source_rows) > max_source_size or not all(movable[row] and valid[row] for row in source_rows):
             continue
         if any(any(key in photo_keys[other] for key in photo_keys[row]) and _distinct_boxes(boxes[row], boxes[other])
@@ -351,6 +364,8 @@ def consolidate_small_clusters(
 
     consolidated = labels.copy()
     for source_cluster_id, target_cluster_id in source_choices.items():
+        if check_cancelled is not None:
+            check_cancelled()
         rows = groups[source_cluster_id]
         if not all(compatible(row, target_cluster_id) for row in rows):
             continue
@@ -372,6 +387,7 @@ def split_heterogeneous_clusters(
     photo_ids=None,
     boxes=None,
     separate_small_outliers: bool = False,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> np.ndarray:
     """Recursively split rebuilt clusters with a broad, heterogeneous core.
 
@@ -407,6 +423,8 @@ def split_heterogeneous_clusters(
         groups.setdefault(int(cluster_id), []).append(row)
     pending = [np.asarray(group) for cluster_id, group in sorted(groups.items()) if len(group) >= 3]
     while pending:
+        if check_cancelled is not None:
+            check_cancelled()
         all_rows = pending.pop()
         if all_rows.size < 3 or not np.all(movable[all_rows] & valid[all_rows]):
             continue
@@ -1119,6 +1137,8 @@ def cluster_inbox_faces(
     cohesion_threshold: float | None = None,
     outlier_threshold: float | None = None,
     progress_callback: Callable[[int, int], None] | None = None,
+    stage_callback: Callable[[str], None] | None = None,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> np.ndarray:
     """Rebuild appearance groups in a stable order and return labels in input order."""
     values = np.asarray(embeddings, dtype=np.float32)
@@ -1154,10 +1174,15 @@ def cluster_inbox_faces(
         indexed, distance_threshold, allow_person_matches=False,
         progress_callback=progress_callback, **ordered_metadata,
     )
-    labels = consolidate_small_clusters(indexed, labels, distance_threshold, **ordered_metadata)
+    if stage_callback is not None:
+        stage_callback("refining")
+    labels = consolidate_small_clusters(
+        indexed, labels, distance_threshold, check_cancelled=check_cancelled, **ordered_metadata,
+    )
     labels = split_heterogeneous_clusters(
         indexed, labels, distance_threshold if cohesion_threshold is None else cohesion_threshold,
-        outlier_threshold=outlier_threshold, separate_small_outliers=True, **ordered_metadata,
+        outlier_threshold=outlier_threshold, separate_small_outliers=True,
+        check_cancelled=check_cancelled, **ordered_metadata,
     )
     result = np.empty(count, dtype=int)
     result[order] = labels

@@ -331,8 +331,8 @@ class ClusterApiTest(unittest.TestCase):
     @patch.object(app, "auto_cluster_queue")
     @patch.object(app, "import_queue")
     @patch("backend.app.count_reclusterable_faces", return_value=12)
-    @patch("backend.app.get_applied_clustering_version", return_value="older")
-    def test_new_software_version_schedules_one_full_upgrade(
+    @patch("backend.app.get_clustering_recipe_state", return_value="needed")
+    def test_needed_clustering_recipe_schedules_one_upgrade(
         self,
         get_version,
         count_faces,
@@ -342,29 +342,29 @@ class ClusterApiTest(unittest.TestCase):
         import_queue.has_work.return_value = False
         auto_cluster_queue.start.return_value = {
             "id": "upgrade-1",
-            "reason": f"software_version:{app.APP_VERSION}",
+            "reason": f"clustering_recipe:{app.CLUSTERING_RECIPE_VERSION}",
         }
         app._version_clustering_pending = False
 
         self.assertTrue(app.schedule_version_clustering_upgrade())
 
         auto_cluster_queue.start.assert_called_once_with(
-            f"software_version:{app.APP_VERSION}",
+            f"clustering_recipe:{app.CLUSTERING_RECIPE_VERSION}",
             kind="full_recluster",
             count_callable=app.count_reclusterable_faces,
             repair_callable=app._apply_version_clustering_upgrade,
             priority=app.PRIORITY_VERSION_UPGRADE,
+            run_when_empty=False,
         )
         self.assertFalse(app._version_clustering_pending)
 
     @patch.object(app, "auto_cluster_queue")
-    @patch("backend.app.get_applied_clustering_version")
-    def test_same_software_version_does_not_schedule_upgrade(
+    @patch("backend.app.get_clustering_recipe_state", return_value="current")
+    def test_current_clustering_recipe_does_not_schedule_upgrade(
         self,
         get_version,
         auto_cluster_queue,
     ):
-        get_version.return_value = app.APP_VERSION
         app._version_clustering_pending = True
 
         self.assertFalse(app.schedule_version_clustering_upgrade())
@@ -372,17 +372,21 @@ class ClusterApiTest(unittest.TestCase):
         auto_cluster_queue.start.assert_not_called()
         self.assertFalse(app._version_clustering_pending)
 
-    @patch("backend.app.set_applied_clustering_version")
+    @patch("backend.app.get_clustering_recipe_state", return_value="needed")
+    @patch("backend.app.prepare_clustering_recipe")
+    @patch("backend.app.complete_clustering_recipe", return_value=True)
     @patch("backend.app.recluster_all_active_faces", return_value=8)
     @patch(
         "backend.app.auto_tune_cluster_distance_threshold",
         side_effect=ValueError("not enough labels"),
     )
-    def test_upgrade_marks_version_only_after_successful_recluster(
+    def test_upgrade_marks_recipe_only_after_successful_recluster(
         self,
         auto_tune,
         recluster,
-        set_version,
+        complete_recipe,
+        prepare_recipe,
+        get_state,
     ):
         progress = object()
 
@@ -393,11 +397,36 @@ class ClusterApiTest(unittest.TestCase):
         recluster.assert_called_once_with(
             progress_callback=progress,
             cancel_token=None,
+            scoped=True,
+            stage_callback=None,
+            finalize_pending=True,
             commit_callback=app._notify_recluster_commit,
             work_slot=app._recluster_work_slot,
             observe=unittest.mock.ANY,
         )
-        set_version.assert_called_once_with(app.APP_VERSION)
+        prepare_recipe.assert_called_once_with()
+        complete_recipe.assert_called_once_with()
+
+    @patch.object(app, "auto_cluster_queue")
+    @patch.object(app, "import_queue")
+    @patch("backend.app.get_clustering_recipe_state", return_value="pending")
+    def test_pending_clustering_recipe_resumes_with_scoped_count(self, get_state, import_queue, queue):
+        import_queue.has_work.return_value = False
+        queue.start.return_value = {"reason": f"clustering_recipe:{app.CLUSTERING_RECIPE_VERSION}"}
+
+        self.assertTrue(app.schedule_version_clustering_upgrade())
+
+        self.assertIs(queue.start.call_args.kwargs["count_callable"], app.count_scoped_reclusterable_faces)
+        self.assertTrue(queue.start.call_args.kwargs["run_when_empty"])
+
+    @patch.object(app, "auto_cluster_queue")
+    @patch.object(app, "_source_scan_idle", return_value=True)
+    @patch.object(app.photo_work, "may_start", return_value=True)
+    def test_search_indexes_can_work_while_clustering_is_paused(self, may_start, source_idle, queue):
+        queue.snapshot.return_value = {"task": {"status": "paused"}}
+
+        self.assertTrue(app._visual_analysis_may_run())
+        self.assertFalse(app.is_backend_idle_for_thumbnail_warmup())
 
     @patch.object(app, "auto_cluster_queue")
     def test_run_startup_repairs_schedules_background_task(

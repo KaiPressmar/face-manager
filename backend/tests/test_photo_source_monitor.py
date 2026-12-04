@@ -2,6 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
 import unittest
+from unittest.mock import patch
 
 from backend.services.photo_source_monitor import PhotoSourceMonitor
 from backend.services.source_availability import PhotoSourceProbe, probe_photo_source
@@ -33,7 +34,8 @@ class PhotoSourceMonitorTest(unittest.TestCase):
                 self.assertTrue(warning.wait(3))
                 self.assertTrue(monitor.is_unavailable(str(source / "sample.jpg")))
                 self.assertEqual(monitor.snapshot(), {
-                    "unavailable": [{"path": str(source), "folders": [str(source)]}],
+                    "unavailable": [{"path": str(source), "folders": [str(source)],
+                                     "reasons": ["Der Bilderordner ist nicht erreichbar"]}],
                 })
                 source.mkdir()
                 monitor.retry()
@@ -41,6 +43,45 @@ class PhotoSourceMonitorTest(unittest.TestCase):
                 self.assertEqual(monitor.snapshot(), {"unavailable": []})
                 self.assertEqual(recovered, [(4, str(source))])
             finally:
+                self.assertTrue(monitor.stop())
+
+    def test_manual_recheck_is_preserved_when_an_older_probe_finishes(self):
+        path = "/test-photos"
+        warning = threading.Event()
+        probe_running = threading.Event()
+        release_probe = threading.Event()
+        recovered = threading.Event()
+        calls = []
+
+        def probe(*_):
+            calls.append(None)
+            if len(calls) == 1:
+                return PhotoSourceProbe(False, reason="Der Datenträger ist nicht eingehängt.")
+            if len(calls) == 2:
+                probe_running.set()
+                release_probe.wait(5)
+                return PhotoSourceProbe(False)
+            return PhotoSourceProbe(True)
+
+        monitor = PhotoSourceMonitor(
+            roots=lambda: (4, [path]), probe=probe,
+            publish=lambda state: warning.set() if state["unavailable"] else None,
+            recovered=lambda *_: recovered.set(),
+        )
+        with patch("backend.services.photo_source_monitor._FIRST_RETRY", 60):
+            monitor.start()
+            try:
+                self.assertTrue(warning.wait(3))
+                monitor.retry()
+                self.assertTrue(probe_running.wait(3))
+                self.assertTrue(monitor.snapshot()["rechecking"])
+                monitor.retry()
+                release_probe.set()
+                self.assertTrue(recovered.wait(3))
+                self.assertEqual(monitor.snapshot(), {"unavailable": []})
+                self.assertEqual(len(calls), 3)
+            finally:
+                release_probe.set()
                 self.assertTrue(monitor.stop())
 
     def test_missing_nested_mount_gates_only_its_photos(self):

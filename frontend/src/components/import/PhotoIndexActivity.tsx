@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useUiPreferences } from "../../hooks/useUiPreferences";
 import { fetchPhotoWorkStatus, fetchSemanticSearchStatus, setPhotoWorkBoost, type PhotoWorkStatus } from "../visual-search/semanticSearchApi";
 import { fetchVisualSearchStatus, type VisualSearchStatus } from "../visual-search/visualSearchApi";
 
@@ -12,6 +13,7 @@ export default function PhotoIndexActivity() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
+  const { values, loading, setPreference } = useUiPreferences();
 
   useEffect(() => {
     if (busy) return;
@@ -38,17 +40,28 @@ export default function PhotoIndexActivity() {
     };
   }, [busy]);
 
-  if (!status.similar?.enabled && !status.semantic?.enabled && !work?.boosted) return null;
+  const showIndexes = status.similar?.enabled || status.semantic?.enabled || work?.boosted;
+  if (!work && !showIndexes) return null;
   const number = new Intl.NumberFormat("de-DE");
   const indexes = [["Bildähnlichkeit", status.similar], ["Inhaltssuche", status.semantic]] as const;
   const ready = hasWork(status.similar) || hasWork(status.semantic);
-  return <section className="activity-center__section" aria-label="Fotoindizes">
-    <div className="activity-center__section-title">Fotoindizes</div>
+  const title = showIndexes ? "Fotoindizes" : "Hintergrundarbeit";
+  return <section className="activity-center__section" aria-label={title}>
+    <div className="activity-center__section-title">{title}</div>
     {indexes.map(([label, index]) => index?.enabled && <p key={label}>
         {label} · {number.format(index.indexed)} von {number.format(index.total)}
         {index.paused && " · pausiert"}
         {index.storage_limited && " · wartet auf freien Speicherplatz"}
       </p>)}
+    <label>
+      <input type="checkbox" checked={values.photo_work_idle_acceleration} disabled={loading}
+        onChange={(event) => setPreference("photo_work_idle_acceleration", event.currentTarget.checked)} />
+      Bei Inaktivität automatisch beschleunigen
+    </label>
+    {work?.automatic_boost && values.photo_work_idle_acceleration && ready &&
+      <p role="status">{work.effective_workers === 0
+        ? "Die automatische Beschleunigung wartet auf freien Arbeitsspeicher."
+        : "Die Fotoindizes werden bei inaktiver App automatisch beschleunigt."}</p>}
     {work && (ready || work.boosted) && <div>
       {work.boosted && <p role="status">
         {work.admission_paused ? "Die Beschleunigung wartet auf andere Aktivitäten."

@@ -196,6 +196,17 @@ async function returningPhotoSourceFlow(browser, errors) {
   const post = (url, body) => page.request.post(`${apiBase}${url}`, { data: body });
 
   try {
+    await page.addInitScript(() => {
+      const RealEventSource = window.EventSource;
+      window.EventSource = class TestEventSource extends RealEventSource {
+        addEventListener(type, listener, options) {
+          if (type !== 'photo-sources') return super.addEventListener(type, listener, options);
+          return super.addEventListener(type, (event) => {
+            if (!window.ignorePhotoSourceEvents) listener(event);
+          }, options);
+        }
+      };
+    });
     libraryId = (await (await page.request.get(`${apiBase}/library-identity`)).json()).library_id;
     const registered = await post('/import-sources', { folder_path: root, library_id: libraryId });
     assert.equal(registered.status(), 201);
@@ -209,6 +220,7 @@ async function returningPhotoSourceFlow(browser, errors) {
     await page.getByRole('button', { name: /Aktivitäten \(Speicher nicht erreichbar\)/ }).click();
     const warning = page.getByRole('region', { name: 'Foto-Speicherorte nicht erreichbar' });
     await warning.getByText(root, { exact: true }).waitFor();
+    await warning.getByText('Der Bilderordner ist nicht erreichbar', { exact: true }).waitFor();
     await page.getByText('Der Import wird fortgesetzt, sobald der Ordner wieder erreichbar ist.', { exact: true }).waitFor();
     if (screenshotDir) {
       await page.getByRole('region', { name: 'Aktivitäten', exact: true })
@@ -223,6 +235,7 @@ async function returningPhotoSourceFlow(browser, errors) {
         .screenshot({ path: path.join(screenshotDir, 'photo-source-unavailable-compact.png') });
     }
 
+    await page.evaluate(() => { window.ignorePhotoSourceEvents = true; });
     fs.renameSync(detached, root);
     await warning.getByRole('button', { name: 'Jetzt erneut prüfen' }).click();
     await warning.waitFor({ state: 'hidden' });
@@ -230,7 +243,7 @@ async function returningPhotoSourceFlow(browser, errors) {
       const imports = await (await fetch('/api/imports')).json();
       return imports.jobs.some((entry) => entry.id === id && entry.status === 'completed');
     }, job.id);
-    console.log('PASS photo source recovery: offline notice, compact recheck, and same import resumes');
+    console.log('PASS photo source recovery: offline reason, compact recheck without a live update, and same import resumes');
   } finally {
     if (job?.id) await page.request.delete(`${apiBase}/imports/${job.id}`).catch(() => {});
     if (source?.id) await page.request.delete(`${apiBase}/import-sources/${source.id}?library_id=${libraryId}`).catch(() => {});

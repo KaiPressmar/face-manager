@@ -44,6 +44,10 @@ CREATE TABLE face (
 CREATE TABLE recluster_dirty_person (
     person_id INTEGER PRIMARY KEY
 );
+CREATE TABLE app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 
@@ -508,6 +512,82 @@ class ReclusterConcurrencyTest(unittest.TestCase):
             )
             self.assertNotIn(1, remaining_dirty, "a rebuilt person is no longer dirty")
             self.assertEqual(committed_checkpoints, [(2, 2, 4)])
+
+    def test_recipe_resumes_only_uncommitted_groups_and_finishes_after_restart(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "database.sqlite"
+            self._seed(db_path, persons=["Anna", "Bob"], faces=[
+                (1, 10, 1, 0), (2, 10, 1, 120), (3, 11, 2, 40), (4, 12, None, 160),
+            ])
+            cancel = threading.Event()
+            first_group = []
+
+            def stop_after_first_group(processed, total):
+                first_group.append((processed, total))
+                cancel.set()
+
+            with patch.object(storage, "get_conn", lambda: self._make_connection(db_path)):
+                self.assertEqual(storage.get_clustering_recipe_state(), "needed")
+                storage.prepare_clustering_recipe()
+                self.assertEqual(storage.count_scoped_reclusterable_faces(), 4)
+                self.assertEqual(storage.recluster_all_active_faces(
+                    scoped=True, finalize_pending=True, commit_callback=stop_after_first_group, cancel_token=cancel,
+                ), 2)
+                self.assertEqual(first_group, [(2, 4)])
+                with self._make_connection(db_path) as check:
+                    committed_ids = check.execute("SELECT cluster_id FROM face WHERE id IN (1, 2) ORDER BY id").fetchall()
+                self.assertEqual(storage.get_clustering_recipe_state(), "pending")
+                self.assertFalse(storage.complete_clustering_recipe())
+                self.assertEqual(storage.count_scoped_reclusterable_faces(), 2)
+
+                cancel.clear()
+                storage.prepare_clustering_recipe()
+                stages = []
+
+                def stop_after_last_group(processed, total):
+                    if processed == total:
+                        cancel.set()
+
+                self.assertEqual(storage.recluster_all_active_faces(
+                    scoped=True, finalize_pending=True, commit_callback=stop_after_last_group, cancel_token=cancel,
+                    stage_callback=stages.append,
+                ), 2)
+                self.assertIn("refining", stages)
+                self.assertIn("saving", stages)
+                self.assertNotIn("finalizing", stages)
+                self.assertEqual(storage.count_scoped_reclusterable_faces(), 0)
+                self.assertFalse(storage.complete_clustering_recipe())
+                self.assertEqual(storage.get_clustering_recipe_state(), "pending")
+
+                stages.clear()
+                with patch.object(storage, "_read_review_suggestion_inputs", return_value=None) as suggestions:
+                    self.assertEqual(storage.recluster_all_active_faces(
+                        scoped=True, finalize_pending=True, stage_callback=stages.append,
+                    ), 0)
+                    suggestions.assert_called_once()
+                self.assertEqual(stages, ["finalizing"])
+                self.assertEqual(storage.get_clustering_recipe_state(), "current")
+                self.assertTrue(storage.complete_clustering_recipe())
+                with self._make_connection(db_path) as check:
+                    self.assertEqual(check.execute(
+                        "SELECT cluster_id FROM face WHERE id IN (1, 2) ORDER BY id"
+                    ).fetchall(), committed_ids)
+
+    def test_recipe_recognizes_completed_software_markers_and_ignores_empty_libraries(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "database.sqlite"
+            self._seed(db_path)
+            with self._make_connection(db_path) as conn:
+                conn.execute("INSERT INTO app_settings VALUES ('applied_clustering_version', '0.25.0')")
+            with patch.object(storage, "get_conn", lambda: self._make_connection(db_path)):
+                self.assertEqual(storage.get_clustering_recipe_state(), "current")
+                with self._make_connection(db_path) as conn:
+                    conn.execute("UPDATE app_settings SET value = '0.24.0'")
+                self.assertEqual(storage.get_clustering_recipe_state(), "needed")
+                storage.prepare_clustering_recipe()
+                self.assertEqual(storage.count_scoped_reclusterable_faces(), 0)
+                self.assertTrue(storage.complete_clustering_recipe())
+                self.assertEqual(storage.get_clustering_recipe_state(), "current")
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ import type { FaceReviewGroupKey } from "./utils/api";
 import { useSharedLibrary } from "./hooks/useSharedLibrary";
 import { useAppNavigation } from "./hooks/useAppNavigation";
 import { useUiPreferences } from "./hooks/useUiPreferences";
+import { usePhotoWorkInteraction } from "./hooks/usePhotoWorkInteraction";
 import { useTheme } from "./theme/ThemeContext";
 import { WorkspaceNavigationContext } from "./hooks/useWorkspaceNavigation";
 import ErrorBoundary from "./components/shared/ErrorBoundary";
@@ -169,8 +170,10 @@ const App: React.FC = () => {
   const [showUpdate, setShowUpdate] = useState(false);
   const updateRequest = useRef(0);
   const [initialNotesChecked, setInitialNotesChecked] = useState(false);
-  const { values: { help_introduction_seen: introSeen, help_introduction_v2: introProgress }, loading: preferencesLoading,
+  const { values: { help_introduction_seen: introSeen, help_introduction_v2: introProgress,
+    photo_work_idle_acceleration: idleAcceleration }, loading: preferencesLoading,
     failure: preferenceFailure, setPreference, retry: retryPreferences } = useUiPreferences();
+  usePhotoWorkInteraction(idleAcceleration);
   const libraryNeedsRecovery = preferenceFailure === "library-recovery";
   const [helpView, setHelpView] = useState<"menu" | "introduction" | null>(null);
   const [emptyPhotoLibrary, setEmptyPhotoLibrary] = useState(false);
