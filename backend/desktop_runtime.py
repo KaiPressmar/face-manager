@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 def check_inference_runtime(bundle_root: Path) -> str:
@@ -37,3 +38,20 @@ def check_inference_runtime(bundle_root: Path) -> str:
     value = np.array([42], dtype=np.float32)
     np.testing.assert_array_equal(session.run(None, {"value": value})[0], value)
     return ort.__version__
+
+
+def check_photo_source_runtime() -> None:
+    """Exercise the installed worker's file round trip without a real library."""
+    from backend.services.photo_source_probe import probe_photo_source_isolated
+    from backend.services.source_availability import SourceExpectation
+
+    with TemporaryDirectory(prefix="face-manager-runtime-") as directory:
+        root = Path(directory) / "Photo source"
+        expected = SourceExpectation()
+        missing = probe_photo_source_isolated(root, expected=expected)
+        if missing.available or missing.reason != "Der Bilderordner ist nicht erreichbar":
+            raise RuntimeError(f"Photo source worker failed to report the missing folder: {missing}")
+        root.mkdir()
+        reachable = probe_photo_source_isolated(root, expected=expected)
+        if not reachable.available or reachable.root_identity is None:
+            raise RuntimeError(f"Photo source worker failed to report the reachable folder: {reachable}")

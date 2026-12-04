@@ -9,9 +9,13 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Face Manager lässt sich jetzt auch auf Ubuntu 22.04 LTS und 24.04 LTS als Desktop-App installieren und aktualisieren.
+
 ### Verbessert
 
 ### Behoben
+
+- Unter Ubuntu erkennt Face Manager wieder erreichbare Bilderordner nach dem Einhängen des Datenträgers und blendet die Warnung in „Aktivitäten“ aus.
 
 ## [0.26.0] - 2026-12-04
 

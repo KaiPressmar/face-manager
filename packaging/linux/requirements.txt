@@ -1,6 +1,7 @@
-# The Ubuntu build uses the distro's Python 3.14 and PyGObject. Keep one ORT
-# distribution and retain the NVIDIA and OpenVINO wheel directory layouts.
-onnxruntime-gpu==1.26.0
+# Keep one ORT distribution and retain the NVIDIA and OpenVINO wheel layouts.
+# 1.23.2 is the last GPU release with wheels for Jammy's Python 3.10.
+onnxruntime-gpu==1.23.2; python_version == "3.10"
+onnxruntime-gpu==1.26.0; python_version >= "3.11"
 onnxruntime-ep-openvino==1.8.1
 nvidia-cuda-runtime-cu12==12.9.79
 nvidia-cuda-nvrtc-cu12==12.9.86

@@ -200,3 +200,17 @@ jobs:
           python -m unittest
           backend.tests.test_preview_cache_budget
           backend.tests.test_library_recovery.LibraryRecoveryTests
+
+  ubuntu-installer:
+    name: Ubuntu ${{ matrix.ubuntu }} package
+    needs: release-proof
+    if: ${{ !cancelled() && needs.release-proof.outputs.reuse != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ['22.04', '24.04', '26.04']
+    runs-on: ubuntu-${{ matrix.ubuntu }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/build-ubuntu-package

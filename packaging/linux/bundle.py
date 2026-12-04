@@ -2,6 +2,7 @@
 
 import argparse
 from configparser import ConfigParser
+from dataclasses import dataclass
 from importlib import metadata
 import json
 from pathlib import Path
@@ -18,9 +19,9 @@ from backend.changelog import find_release, load_changelog
 
 PACKAGE = "face-manager"
 APPLICATION_NAME = "Face Manager"
-TARGET = "Ubuntu 26.04 amd64"
 PREFIX = "opt/face-manager"
 MANIFEST = f"{PREFIX}/bundle-manifest.json"
+MANIFEST_FORMAT = 2
 DESKTOP_FILE = f"usr/share/applications/{PACKAGE}.desktop"
 DESKTOP_ICON = f"usr/share/icons/hicolor/scalable/apps/{PACKAGE}.svg"
 APPSTREAM_ID = "io.github.kaipressmar.facemanager"
@@ -32,10 +33,10 @@ VISUAL_ASSETS = {
     f"{PREFIX}/{VISUAL_ASSET_DIR}/{filename}"
     for filename in ("mobilenet.onnx", "mobilenet.json", "LICENSE")
 }
-EXPECTED_DISTRIBUTIONS = {
-    "onnxruntime-gpu": "1.26.0",
+COMMON_DISTRIBUTIONS = {
     "onnxruntime-ep-openvino": "1.8.1",
     "insightface": "0.7.3",
+    "pywebview": "5.4",
     "tokenizers": "0.22.2",
     "nvidia-cuda-runtime-cu12": "12.9.79",
     "nvidia-cuda-nvrtc-cu12": "12.9.86",
@@ -71,13 +72,11 @@ NVIDIA_LIBRARIES = {
     "cudnn/lib/libcudnn.so.9",
 }
 REQUIRED_FILES |= VISUAL_ASSETS | {f"{PREFIX}/vendor/nvidia/{name}" for name in NVIDIA_LIBRARIES}
-RUNTIME_DEPENDENCIES = (
-    "python3.14",
+COMMON_RUNTIME_DEPENDENCIES = (
     "python3-gi",
     "python3-gi-cairo",
     "python3-tk",
     "gir1.2-gtk-3.0",
-    "gir1.2-webkit2-4.1",
     "libgl1",
     "libgomp1",
     "librsvg2-common",
@@ -87,25 +86,78 @@ RUNTIME_DEPENDENCIES = (
 )
 
 
+@dataclass(frozen=True)
+class UbuntuTarget:
+    release: str
+    python_minor: int
+    onnxruntime: str
+    webkit_dependency: str = "gir1.2-webkit2-4.1"
+
+    @property
+    def label(self):
+        return f"Ubuntu {self.release} amd64"
+
+    @property
+    def python_abi(self):
+        return f"3.{self.python_minor}"
+
+    @property
+    def distributions(self):
+        return {**COMMON_DISTRIBUTIONS, "onnxruntime-gpu": self.onnxruntime}
+
+    @property
+    def runtime_dependencies(self):
+        return (
+            f"python3 (>= {self.python_abi}~)",
+            f"python3 (<< 3.{self.python_minor + 1}~)",
+            *COMMON_RUNTIME_DEPENDENCIES,
+            self.webkit_dependency,
+        )
+
+    @property
+    def onnxruntime_extension(self):
+        return (f"{PREFIX}/vendor/onnxruntime/capi/"
+                f"onnxruntime_pybind11_state.cpython-3{self.python_minor}-x86_64-linux-gnu.so")
+
+    def artifact_name(self, version):
+        suffix = "" if self.release == "26.04" else f"_ubuntu-{self.release}"
+        return f"{PACKAGE}_{version}{suffix}_amd64.deb"
+
+
+TARGETS = {
+    "22.04": UbuntuTarget("22.04", 10, "1.23.2", "gir1.2-webkit2-4.1 | gir1.2-webkit2-4.0"),
+    "24.04": UbuntuTarget("24.04", 12, "1.26.0"),
+    "26.04": UbuntuTarget("26.04", 14, "1.26.0"),
+}
+
+
 def normalize_name(name):
     return name.lower().replace("_", "-")
 
 
-def check_distributions(distributions):
-    for name, version in EXPECTED_DISTRIBUTIONS.items():
+def check_distributions(distributions, target):
+    for name, version in target.distributions.items():
         if distributions.get(name) != version:
             raise SystemExit(f"Expected {name} {version} in private dependencies")
     if {"onnxruntime", "onnxruntime-openvino"}.intersection(distributions):
         raise SystemExit("Found a second ONNX Runtime distribution")
 
 
-def manifest(root, version):
+def manifest(root, version, target):
+    if sys.version_info[:2] != (3, target.python_minor):
+        raise SystemExit(f"Build {target.label} with its default Python {target.python_abi}")
     distributions = {
         normalize_name(item.metadata["Name"]): item.version
         for item in metadata.distributions(path=[str(root / "vendor")])
     }
-    check_distributions(distributions)
-    data = {"version": version, "target": TARGET, "python_abi": "3.14", "distributions": distributions}
+    check_distributions(distributions, target)
+    data = {
+        "format": MANIFEST_FORMAT,
+        "version": version,
+        "target": target.label,
+        "python_abi": target.python_abi,
+        "distributions": distributions,
+    }
     (root / "bundle-manifest.json").write_text(json.dumps(data, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
 
@@ -145,8 +197,6 @@ def check(artifact, version):
     if not deb_field(artifact, "Description").startswith(f"{APPLICATION_NAME} "):
         raise SystemExit("The Debian package synopsis must identify Face Manager")
     depends = deb_field(artifact, "Depends").split(", ")
-    if not all(name in depends for name in RUNTIME_DEPENDENCIES):
-        raise SystemExit("Missing Ubuntu runtime dependencies")
 
     files = set()
     values = {}
@@ -216,30 +266,52 @@ def check(artifact, version):
     if values[f"{PREFIX}/BUILD_VARIANT"] != "linux":
         raise SystemExit("Unexpected desktop build variant")
     data = json.loads(values[MANIFEST])
-    if data["target"] != TARGET or data["python_abi"] != "3.14":
+    target = next((target for target in TARGETS.values() if data["target"] == target.label), None)
+    if target is None or data["python_abi"] != target.python_abi:
         raise SystemExit("Unexpected target in the Linux manifest")
+    if data.get("format") == MANIFEST_FORMAT:
+        runtime_dependencies = target.runtime_dependencies
+    elif "format" not in data and target.release == "26.04":
+        runtime_dependencies = ("python3.14", *COMMON_RUNTIME_DEPENDENCIES, target.webkit_dependency)
+    else:
+        raise SystemExit("Unexpected format in the Linux manifest")
+    if not all(name in depends for name in runtime_dependencies):
+        raise SystemExit("Missing Ubuntu runtime dependencies for the declared target")
+    if target.onnxruntime_extension not in files:
+        raise SystemExit("ONNX Runtime extension does not match the declared Python ABI")
     if data["version"] != values[f"{PREFIX}/VERSION"] or data["version"] != debian_version:
         raise SystemExit("Manifest version does not match the package")
-    check_distributions(data["distributions"])
-    for name, expected in EXPECTED_DISTRIBUTIONS.items():
+    check_distributions(data["distributions"], target)
+    for name, expected in target.distributions.items():
         wheel_record = f"{PREFIX}/vendor/{name.replace('-', '_')}-{expected}.dist-info/METADATA"
         if wheel_record not in files:
             raise SystemExit(f"Missing wheel metadata: {wheel_record}")
-    print(f"Verified Ubuntu package metadata, wheel layout and {size:,}-byte release size.")
+    print(f"Verified {target.label} package metadata, wheel layout and {size:,}-byte release size.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["manifest", "metainfo", "check", "depends"])
-    parser.add_argument("path", nargs="?", type=Path)
-    parser.add_argument("version", nargs="?")
+    commands = parser.add_subparsers(dest="action", required=True)
+    for name in ("manifest", "metainfo", "check"):
+        command = commands.add_parser(name)
+        command.add_argument("path", type=Path)
+        if name == "check":
+            command.add_argument("version", nargs="?")
+        else:
+            command.add_argument("version")
+        if name == "manifest":
+            command.add_argument("target", choices=TARGETS)
+    commands.add_parser("depends").add_argument("target", choices=TARGETS)
+    artifact = commands.add_parser("artifact")
+    artifact.add_argument("target", choices=TARGETS)
+    artifact.add_argument("version")
     args = parser.parse_args()
     if args.action == "depends":
-        print(", ".join(RUNTIME_DEPENDENCIES))
-    elif args.path is None or (args.action in {"manifest", "metainfo"} and args.version is None):
-        parser.error("a path is required, and manifest and metainfo also require a version")
+        print(", ".join(TARGETS[args.target].runtime_dependencies))
+    elif args.action == "artifact":
+        print(TARGETS[args.target].artifact_name(args.version))
     elif args.action == "manifest":
-        manifest(args.path, args.version)
+        manifest(args.path, args.version, TARGETS[args.target])
     elif args.action == "metainfo":
         metainfo(args.path, args.version)
     else:
