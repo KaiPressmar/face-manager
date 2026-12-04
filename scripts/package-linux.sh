@@ -96,7 +96,12 @@ Description: Face Manager organizes local photos by people and places
  for photo books. Your photos stay on your computer.
 EOF
 
-dpkg-deb --root-owner-group -Zzstd -z10 --build "$staging" "$work_dir/$artifact"
+compression_level=10
+if [[ "$VERSION_ID" == 22.04 ]]; then
+    # Jammy's dpkg-deb accepts zstd but caps the level at 9.
+    compression_level=9
+fi
+dpkg-deb --root-owner-group -Zzstd -z"$compression_level" --build "$staging" "$work_dir/$artifact"
 "$system_python" "$packaging_dir/bundle.py" check "$work_dir/$artifact" "$version"
 mv -- "$work_dir/$artifact" "$output_dir/$artifact"
 (cd "$output_dir" && sha256sum "$artifact" > "$artifact.sha256")
