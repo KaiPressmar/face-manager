@@ -142,8 +142,21 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     await mapPane.and(page.locator(':focus')).waitFor();
     await page.setViewportSize({ width: 320, height: 680 });
     await stopsPane.click();
+    await page.route('**/api/imports', (route) => route.request().method() === 'POST'
+      ? route.fulfill({ status: 202, json: { id: 'photobook-import-test', status: 'queued' } }) : route.continue());
+    await page.getByRole('button', { name: 'Bilder hinzufügen', exact: true }).click();
+    const picker = page.getByRole('dialog', { name: 'Bilderordner hinzufügen' });
+    await picker.getByRole('textbox', { name: 'Pfad zum Bilderordner' }).fill('/fixture/Reisefotos');
+    await picker.getByRole('button', { name: 'Bilder hinzufügen', exact: true }).click();
+    const notice = page.locator('.topbar-import-notice');
+    await notice.waitFor();
     await page.getByRole('button', { name: 'Fotobuchbild gestalten', exact: true }).click();
     const book = page.getByRole('dialog', { name: 'Fotobuchbild erstellen' });
+    await book.waitFor();
+    assert.ok(await notice.evaluate((element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return Boolean(document.elementFromPoint(x + width / 2, y + height / 2)?.closest('.gps-album-overlay'));
+    }), 'The import notice intercepts pointer input above the photobook dialog');
     const preview = book.locator('.gps-album-dialog__preview[aria-busy="false"] img');
     await preview.waitFor();
     assert.ok(await book.evaluate((element) => {

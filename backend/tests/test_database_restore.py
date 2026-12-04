@@ -9,9 +9,11 @@ from unittest.mock import ANY, patch
 
 from fastapi import HTTPException, Response
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from backend import app
 from backend.api import library
+from backend.db import schema
 from backend.services import preview_cache_budget as budget
 from backend.services.import_queue import ImportJob, ImportJobRepository, ImportQueue
 
@@ -250,6 +252,45 @@ class DatabaseRestoreTest(unittest.TestCase):
             self.assertEqual([(job["id"], job["status"]) for job in snapshot["jobs"]], [("new", "paused")])
             self.assertEqual(snapshot["queued_count"], 0)
             self.assertEqual(latest["imports"]["jobs"][0]["id"], "new")
+
+    def test_import_can_be_queued_after_restoring_a_library_without_hash_progress(self):
+        with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:
+            root = Path(folder)
+            current = root / "database.sqlite"
+            incoming = root / "incoming.sqlite"
+            photos = root / "Photos"
+            photos.mkdir()
+            Image.new("RGB", (16, 16)).save(photos / "photo.jpg")
+
+            with patch.object(schema, "DB_PATH", str(incoming)):
+                schema.init_db(scan_sources=False)
+                ImportJobRepository().insert(ImportJob(id="restored", folder_path="/restored/photos", status="running"))
+                with closing(schema.get_conn()) as conn, conn:
+                    conn.execute("ALTER TABLE import_job DROP COLUMN hashed_images")
+                    conn.execute("INSERT INTO person (name) VALUES ('Anna')")
+
+            patches.enter_context(patch.object(schema, "DB_PATH", str(current)))
+            schema.init_db(scan_sources=False)
+            repository = ImportJobRepository(ensure_schema=False)
+            queue = ImportQueue(repository=repository, auto_start=False)
+            self._isolate_restore(patches, current)
+            patches.enter_context(patch.object(app, "import_queue", queue))
+            client = patches.enter_context(closing(TestClient(app.app)))
+
+            response = client.post("/api/database/import", content=incoming.read_bytes(),
+                                   headers={"Content-Type": "application/octet-stream"})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual([(job["id"], job["status"]) for job in queue.snapshot()["jobs"]], [("restored", "paused")])
+
+            queued = client.post("/api/imports", json={"folder_path": str(photos)})
+            self.assertEqual(queued.status_code, 202, queued.text)
+            schema.init_db(scan_sources=False)
+            reopened = ImportQueue(repository=repository, auto_start=False)
+            self.assertEqual({job["id"]: job["status"] for job in reopened.snapshot()["jobs"]},
+                             {"restored": "paused", queued.json()["id"]: "queued"})
+            with closing(schema.get_conn()) as conn:
+                self.assertEqual(conn.execute("SELECT name FROM person").fetchone()[0], "Anna")
+                self.assertEqual({row[0] for row in conn.execute("SELECT hashed_images FROM import_job")}, {0})
 
     def test_failed_install_restores_old_database_without_copying_file_metadata(self):
         with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:

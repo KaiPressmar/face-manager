@@ -18,7 +18,7 @@ from statistics import median
 from typing import Callable, ContextManager, Optional, Protocol
 
 from ..db.errors import sqlite_is_busy
-from ..db.schema import create_import_review_tables, get_conn
+from ..db.schema import create_import_job_table, create_import_review_tables, get_conn
 from ..error_logging import configure_error_logging
 from ..models.face_model import get_compute_mode
 from .pipeline import (
@@ -684,59 +684,7 @@ class ImportJobRepository:
         """Create the import job table for standalone queue construction."""
         connection = self._connection_factory()
         try:
-            connection.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS import_job (
-                    id TEXT PRIMARY KEY,
-                    folder_path TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    started_at TEXT,
-                    finished_at TEXT,
-                    total_images INTEGER NOT NULL DEFAULT 0,
-                    hashed_images INTEGER NOT NULL DEFAULT 0,
-                    processed_images INTEGER NOT NULL DEFAULT 0,
-                    unavailable_images INTEGER NOT NULL DEFAULT 0,
-                    unreadable_images INTEGER NOT NULL DEFAULT 0,
-                    total_faces INTEGER NOT NULL DEFAULT 0,
-                    processed_faces INTEGER NOT NULL DEFAULT 0,
-                    stage TEXT,
-                    stage_started_at TEXT,
-                    stage_current INTEGER NOT NULL DEFAULT 0,
-                    stage_total INTEGER NOT NULL DEFAULT 0,
-                    current_file TEXT,
-                    last_error TEXT,
-                    issue_report TEXT NOT NULL DEFAULT '{}',
-                    retry_paths TEXT NOT NULL DEFAULT '[]',
-                    queue_order INTEGER NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_import_job_queue_order
-                ON import_job(queue_order);
-                """
-            )
-            columns = {
-                row["name"]
-                for row in connection.execute(
-                    "PRAGMA table_info(import_job)"
-                ).fetchall()
-            }
-            additions = {
-                "stage": "TEXT",
-                "stage_started_at": "TEXT",
-                "stage_current": "INTEGER NOT NULL DEFAULT 0",
-                "stage_total": "INTEGER NOT NULL DEFAULT 0",
-                "current_file": "TEXT",
-                "hashed_images": "INTEGER NOT NULL DEFAULT 0",
-                "unavailable_images": "INTEGER NOT NULL DEFAULT 0",
-                "unreadable_images": "INTEGER NOT NULL DEFAULT 0",
-                "issue_report": "TEXT NOT NULL DEFAULT '{}'",
-                "retry_paths": "TEXT NOT NULL DEFAULT '[]'",
-            }
-            for column, definition in additions.items():
-                if column not in columns:
-                    connection.execute(
-                        f"ALTER TABLE import_job ADD COLUMN {column} {definition}"
-                    )
+            create_import_job_table(connection)
             create_import_review_tables(connection)
             connection.commit()
         finally:

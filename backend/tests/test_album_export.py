@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 from PIL import Image
 
-from backend.services import album_export
+from backend.services import album_export, export_file
 
 
 def png_page(size=(3508, 2480)):
@@ -93,7 +93,7 @@ class AlbumPngExportTest(unittest.TestCase):
             self.assertEqual(list(destination.parent.iterdir()), [destination])
 
     def test_publish_does_not_overwrite_target_created_after_selection(self):
-        publish_new_file = album_export._publish_new_file
+        publish_new_file = export_file._publish_new_file
         page = encoded(png_page((1200, 1200)))
         for suffix in ("png", "zip"):
             with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as folder:
@@ -106,7 +106,7 @@ class AlbumPngExportTest(unittest.TestCase):
                     publish_new_file(temporary, target)
 
                 with (
-                    patch.object(album_export, "_publish_new_file", side_effect=publish_with_competitor),
+                    patch.object(export_file, "_publish_new_file", side_effect=publish_with_competitor),
                     patch.object(album_export.os, "replace") as replace,
                 ):
                     save = getattr(exporter, f"save_album_{suffix}")

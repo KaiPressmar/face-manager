@@ -507,16 +507,20 @@ class PersonSuggestionTest(unittest.TestCase):
                              ((0, first_ids[0]), (100, second_ids[0])))
         initial = self._membership()
         first_proposal, second_proposal = self._refresh()
-        first_choice = self._decision(first_proposal, [first_ids[0]])
-        second_choice = self._decision(second_proposal, [second_ids[0]])
-        with self.assertRaisesRegex(storage.StalePersonSuggestionError, "Prüfe die Vorschläge einzeln"):
+        first_choice = self._decision(first_proposal, first_ids[:2])
+        second_choice = self._decision(second_proposal, second_ids[:2])
+        with self.assertRaises(storage.PersonSuggestionPhotoConflict) as conflict:
             storage.accept_person_suggestion_assignments([first_choice, second_choice], record_history=True)
+        self.assertEqual(conflict.exception.conflicts, [(first_ids[0], second_ids[0])])
         self.assertEqual(self._membership(), initial)
         self.assertIsNone(history.face_action_history(storage.get_person_suggestion_epoch())["undo"])
-        storage.accept_person_suggestion_assignments([first_choice], record_history=True)
-        self.assertEqual(self._membership()[first_ids[0]][1], person)
-        [remaining] = self._refresh()
-        self.assertEqual(remaining["face_ids"], first_ids[1:])
+        second_choice["face_ids"] = [second_ids[1]]
+        count, action = storage.accept_person_suggestion_assignments([first_choice, second_choice], record_history=True)
+        self.assertEqual((count, action["face_count"]), (2, 3))
+        assigned = self._membership()
+        self.assertEqual({face_id for face_id in assigned if assigned[face_id] != initial[face_id]},
+                         {*first_ids[:2], second_ids[1]})
+        self.assertEqual(assigned[first_ids[0]][1], person)
 
     def test_exact_duplicate_inherits_negative_or_conflicting_trusted_crop_for_suggestions(self):
         for evidence in ("negative", "trusted"):

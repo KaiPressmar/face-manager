@@ -34,6 +34,7 @@ function resolveDisplayPlatform() {
 const DISPLAY_PLATFORM = resolveDisplayPlatform();
 
 export const OPERATION_BLOCKED_EVENT = "face-manager:operation-blocked";
+const PERSON_SUGGESTION_PHOTO_CONFLICT = "person_suggestion_photo_conflict";
 
 export async function apiFetch(input: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers);
@@ -43,13 +44,12 @@ export async function apiFetch(input: string, init: RequestInit = {}) {
     headers,
   });
   if (response.status === 409) {
-    const detail = await readApiError(
-      response.clone(),
-      "Diese Aktion ist während der laufenden Hintergrundarbeit vorübergehend gesperrt.",
-    );
-    window.dispatchEvent(
-      new CustomEvent(OPERATION_BLOCKED_EVENT, { detail }),
-    );
+    const payload = await response.clone().json().catch(() => null);
+    if (payload?.code !== PERSON_SUGGESTION_PHOTO_CONFLICT) {
+      const detail = typeof payload?.detail === "string" ? payload.detail
+        : "Diese Aktion ist während der laufenden Hintergrundarbeit vorübergehend gesperrt.";
+      window.dispatchEvent(new CustomEvent(OPERATION_BLOCKED_EVENT, { detail }));
+    }
   }
   return response;
 }
@@ -348,6 +348,12 @@ export interface PersonSuggestionDecision {
   proposal_token: string;
   face_ids: number[];
   scope: "preview" | "detail";
+}
+
+export class PersonSuggestionPhotoConflict extends Error {
+  constructor(message: string, readonly conflicts: number[][]) {
+    super(message);
+  }
 }
 
 export interface ReviewSuggestion {
@@ -1187,7 +1193,18 @@ export async function acceptPersonSuggestionsWithHistory(
     body: JSON.stringify({ assignments, record_history: true }),
   });
   if (!res.ok) {
-    throw new Error(await readApiError(res, "Die Vorschläge konnten nicht übernommen werden."));
+    const fallback = "Die Vorschläge konnten nicht übernommen werden.";
+    if (res.status === 409) {
+      const payload = await res.clone().json().catch(() => null);
+      if (payload?.code === PERSON_SUGGESTION_PHOTO_CONFLICT && Array.isArray(payload.conflicts)) {
+        const conflicts = payload.conflicts.filter((ids: unknown): ids is number[] =>
+          Array.isArray(ids) && ids.length > 0 && ids.every((id) => typeof id === "number"));
+        if (conflicts.length) {
+          throw new PersonSuggestionPhotoConflict(typeof payload.detail === "string" ? payload.detail : fallback, conflicts);
+        }
+      }
+    }
+    throw new Error(await readApiError(res, fallback));
   }
   invalidatePersonsCache();
   const payload = await res.json();

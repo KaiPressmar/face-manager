@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { faceCropUrl, type PersonSuggestion, type PersonSuggestionDecision, type ReviewSuggestion } from "../../utils/api";
+import {
+  faceCropUrl, type PersonSuggestion, type PersonSuggestionDecision, type PersonSuggestionPhotoConflict, type ReviewSuggestion,
+} from "../../utils/api";
 import type { ReviewProposal } from "../../utils/navigation";
 import "./review-workflow.css";
 
@@ -17,7 +19,8 @@ interface Props {
   onOpenCluster: (clusterId: number) => void;
   onOpenFace?: (faceId: number, proposalToken: string, opener: HTMLButtonElement) => void;
   onAcceptPerson: (decision: PersonSuggestionDecision) => Promise<boolean>;
-  onAcceptSelectedPeople: (decisions: PersonSuggestionDecision[]) => Promise<boolean>;
+  onAcceptSelectedPeople: (decisions: PersonSuggestionDecision[],
+    onPhotoConflict: (conflict: PersonSuggestionPhotoConflict) => void) => Promise<boolean>;
   onDismissPerson: (item: PersonSuggestion) => Promise<boolean>;
   onAcceptReview: (suggestions: ReviewSuggestion[]) => Promise<boolean>;
   onDismissReview: (item: ReviewSuggestion) => Promise<boolean>;
@@ -31,6 +34,7 @@ type FaceLoads = Partial<Record<number, FaceStatus>>;
 type FaceAttempts = Partial<Record<number, number>>;
 type QueuePreviews = { loads: FaceLoads; attempts?: FaceAttempts };
 type OpenFace = (id: number, opener: HTMLButtonElement) => void;
+type BatchConflict = { error: PersonSuggestionPhotoConflict; submittedKeys: ReadonlySet<string> };
 const EMPTY_LOADS: FaceLoads = {};
 const NO_EXCLUDED_FACES: ReadonlySet<number> = new Set();
 const SAVING_REASON = "Die Änderung wird gespeichert. Danach kannst du weiter prüfen.";
@@ -39,7 +43,7 @@ const LOAD_ERROR_REASON = "Lade die Vorschläge erneut, um die Prüfung fortzuse
 
 const previewCropUrl = (id: number, attempt?: number) => faceCropUrl(id) + (attempt ? `&retry=${attempt}` : "");
 
-const personKey = (item: PersonSuggestion) => item.cluster_id + ":" + item.proposal_token;
+const personKey = (item: Pick<PersonSuggestion, "cluster_id" | "proposal_token">) => item.cluster_id + ":" + item.proposal_token;
 const archiveKey = (item: ReviewSuggestion) =>
   JSON.stringify([item.library_id, item.cluster_id, item.review_status, item.face_count, item.support_count, item.preview_face_ids]);
 
@@ -70,16 +74,19 @@ interface FaceSelectionProps {
   blocked: boolean;
   eager?: boolean;
   attempts?: FaceAttempts;
+  conflictingFaces?: ReadonlySet<number>;
   onLoad: (id: number, status: FaceStatus) => void;
   onToggle?: (id: number) => void;
   onOpenFace?: OpenFace;
 }
 
 const FaceSelection: React.FC<FaceSelectionProps> = ({
-  ids, loads, excluded, blocked, eager, attempts, onLoad, onToggle, onOpenFace,
-}) => (
-  <div className="review-person-faces">
+  ids, loads, excluded, blocked, eager, attempts, conflictingFaces, onLoad, onToggle, onOpenFace,
+}) => {
+  const conflictLabel = useId();
+  return <div className="review-person-faces">
     {ids.map((id, index) => {
+      const conflictId = conflictingFaces?.has(id) ? `${conflictLabel}-${id}` : undefined;
       const preview = loads[id] === "error" ? (
         <span className="review-person-face__unavailable">Vorschau nicht verfügbar</span>
       ) : (
@@ -93,6 +100,7 @@ const FaceSelection: React.FC<FaceSelectionProps> = ({
       );
       return (
         <div className="review-person-face" key={id} data-review-face={id} tabIndex={-1}
+          data-review-conflict={conflictId ? true : undefined}
           data-selected={Boolean(onToggle && loads[id] === "loaded" && !excluded.has(id)) || undefined}>
           {onOpenFace ? (
             <button
@@ -112,17 +120,19 @@ const FaceSelection: React.FC<FaceSelectionProps> = ({
               <input
                 type="checkbox"
                 aria-label={"Gesicht " + (index + 1) + " auswählen"}
+                aria-describedby={conflictId}
                 checked={loads[id] === "loaded" && !excluded.has(id)}
                 disabled={blocked || loads[id] !== "loaded"}
                 onChange={() => onToggle(id)}
               />
             </label>
           )}
+          {conflictId && <span className="review-person-face__conflict" id={conflictId}>Widerspruch</span>}
         </div>
       );
     })}
-  </div>
-);
+  </div>;
+};
 
 const ComparisonFaces: React.FC<{ ids: number[]; busy: boolean; onOpenFace?: OpenFace }> = ({
   ids, busy, onOpenFace,
@@ -438,6 +448,7 @@ const ReviewInbox: React.FC<Props> = ({
   const [batchPersonId, setBatchPersonId] = useState<number | null>(null);
   const [marks, setMarks] = useState<ReadonlySet<string>>(new Set());
   const [batchExclusions, setBatchExclusions] = useState<Record<string, ReadonlySet<number>>>({});
+  const [batchConflict, setBatchConflict] = useState<BatchConflict>();
   const [detailSnapshot, setDetailSnapshot] = useState<Proposal | undefined>();
   const rootRef = useRef<HTMLDivElement>(null);
   const queueRef = useRef<HTMLDivElement>(null);
@@ -460,7 +471,7 @@ const ReviewInbox: React.FC<Props> = ({
   }, [personSuggestions, reviewSuggestions]);
 
   const blocked = busy || !!error;
-  const shownPeople = groupedOrder.slice(0, visiblePersonCount);
+  const shownPeople = batchPersonId === null ? groupedOrder.slice(0, visiblePersonCount) : personGroups.get(batchPersonId) ?? [];
   const shownPersonGroups = groupByPerson(shownPeople);
   const batchPerson = batchPersonId === null ? undefined : personGroups.get(batchPersonId)?.[0];
   const shownArchive = reviewSuggestions.slice(0, visibleReviewCount);
@@ -564,8 +575,7 @@ const ReviewInbox: React.FC<Props> = ({
     return ids.length > 0 && batchEligible(proposal) && ids.every((id) => loads?.[id] === "loaded");
   };
 
-  const batchIncludesPerson = (item: PersonSuggestion) => batchPersonId === null || item.person_id === batchPersonId;
-  const peopleInBatch = shownPeople.filter(batchIncludesPerson);
+  const peopleInBatch = shownPeople.filter((item) => batchEligible({ kind: "person", item }));
   const chosenPeople = peopleInBatch.flatMap((item) => {
     const proposal = { kind: "person", item } as const;
     const ids = personIds(item);
@@ -578,6 +588,16 @@ const ReviewInbox: React.FC<Props> = ({
     && markable({ kind: "archive", item }, item.preview_face_ids));
   const readyBatchKeys = batch === "person" ? peopleInBatch.filter((item) => markable({ kind: "person", item }, personIds(item))).map(personKey)
     : shownArchive.filter((item) => markable({ kind: "archive", item }, item.preview_face_ids)).map(archiveKey);
+  const groupedBatchLoading = batchPersonId !== null && peopleInBatch.some((item) =>
+    personIds(item).some((id) => !previewsByKey[personKey(item)]?.loads[id]));
+  const conflictingFaces = new Set<number>();
+  if (batchConflict) {
+    const activeFaces = new Set(chosenPeople.filter((item) => batchConflict.submittedKeys.has(personKey(item)))
+      .flatMap((item) => item.face_ids));
+    for (const ids of batchConflict.error.conflicts) {
+      if (ids.every((id) => activeFaces.has(id))) ids.forEach((id) => conflictingFaces.add(id));
+    }
+  }
   const chosenCount = batch === "person" ? chosenPeople.length : chosenArchive.length;
   const chosenFaces = batch === "person" ? chosenPeople.reduce((count, item) => count + item.face_ids.length, 0)
     : chosenArchive.reduce((count, item) => count + item.face_count, 0);
@@ -606,6 +626,7 @@ const ReviewInbox: React.FC<Props> = ({
     if (batch === kind) returnToBatchOpener.current = batchPersonId === null ? kind : `person-${batchPersonId}`;
     setMarks(new Set());
     setBatchExclusions({});
+    setBatchConflict(undefined);
     setBatch(batch === kind ? null : kind);
     setBatchPersonId(batch === kind ? null : personId);
   };
@@ -629,8 +650,8 @@ const ReviewInbox: React.FC<Props> = ({
     const person = proposal.kind === "person" ? proposal.item : undefined;
     const archive = proposal.kind === "archive" ? proposal.item : undefined;
     const key = itemKey(proposal);
-    const inBatch = batch === proposal.kind && (!person || batchIncludesPerson(person)) && batchEligible(proposal);
-    const groupedBatch = inBatch && person && batchPersonId !== null;
+    const inBatch = batch === proposal.kind && batchEligible(proposal);
+    const personBatch = inBatch && person;
     const selectionBlocked = blocked || (!!person && personSuggestionsBlocked);
     const ids = person ? personIds(person) : item.preview_face_ids;
     const previews = previewsByKey[key];
@@ -647,7 +668,7 @@ const ReviewInbox: React.FC<Props> = ({
       : inBatch && person ? `${facesLabel(ids.length)} in der Vorschau` : facesLabel(item.face_count);
     const contents = (
       <>
-        {!groupedBatch && <QueuePhotos ids={previewIds} loads={loads} attempts={previews?.attempts}
+        {!personBatch && <QueuePhotos ids={previewIds} loads={loads} attempts={previews?.attempts}
           onLoad={(id, status) => faceLoaded(key, id, status)} />}
         <span className="review-queue-row__text"><strong>{label}</strong><small>{summary}</small></span>
       </>
@@ -656,7 +677,7 @@ const ReviewInbox: React.FC<Props> = ({
       <article key={key} aria-label={person ? `Personenvorschlag${position} für ${label}` : `Ablagevorschlag: ${label}`}
         tabIndex={-1} data-suggestion-anchor={anchor} className="review-queue-row">
         {inBatch ? (
-          <label className={`review-queue-row__control${groupedBatch ? " review-queue-row__control--selection" : ""}`}
+          <label className={`review-queue-row__control${personBatch ? " review-queue-row__control--selection" : ""}`}
             data-marked={marks.has(key) || undefined}>
             {contents}
             <input type="checkbox" checked={marks.has(key) && markable(proposal, ids)}
@@ -681,9 +702,10 @@ const ReviewInbox: React.FC<Props> = ({
             {contents}<span aria-hidden="true">›</span>
           </button>
         )}
-        {groupedBatch && <FaceSelection
+        {personBatch && <FaceSelection
           ids={ids} loads={loads} attempts={previews?.attempts}
           excluded={batchExclusions[key] ?? NO_EXCLUDED_FACES} eager
+          conflictingFaces={conflictingFaces}
           blocked={selectionBlocked} onLoad={(id, status) => faceLoaded(key, id, status)}
           onToggle={marks.has(key) ? (id) => toggleBatchFace(key, id) : undefined}
           onOpenFace={onOpenFace ? (id, opener) => onOpenFace(id, person.proposal_token, opener) : undefined}
@@ -725,24 +747,41 @@ const ReviewInbox: React.FC<Props> = ({
               {batchPerson && <>{batchPerson.person_name} · </>}
               {chosenCount === 1 ? "1 Vorschlag" : `${chosenCount} Vorschläge`} · {facesLabel(chosenFaces)}
               {batchBlockReason && <span id={batchReasonId} className="review-action-reason">{batchBlockReason}</span>}
+              {batchPerson && readyBatchKeys.length < peopleInBatch.length && <span className="review-action-reason">
+                {readyBatchKeys.length} von {peopleInBatch.length} Empfehlungen verfügbar
+              </span>}
+              {batchConflict && conflictingFaces.size > 0 && <span className="review-action-reason" role="alert">
+                {batchConflict.error.message}
+              </span>}
             </p>
             <div>
               <button className="review-inbox-bulk__select" type="button" disabled={busy} onClick={() => toggleBatch(batch)}>
                 Auswahl beenden
               </button>
-              {readyBatchKeys.length > 1 && <button className="review-inbox-bulk__select" type="button"
-                disabled={blocked || (batch === "person" && personSuggestionsBlocked) || readyBatchKeys.every((key) => marks.has(key))}
+              {(batchPerson ? peopleInBatch.length > 0 : readyBatchKeys.length > 1) && <button className="review-inbox-bulk__select" type="button"
+                disabled={blocked || groupedBatchLoading || (batch === "person" && personSuggestionsBlocked)
+                  || readyBatchKeys.every((key) => marks.has(key))}
                 aria-describedby={personSuggestionsBlocked && batch === "person" ? batchReasonId : undefined}
-                onClick={() => setMarks(new Set(readyBatchKeys))}>Geladene Empfehlungen markieren</button>}
+                onClick={() => setMarks((current) => new Set([...current, ...readyBatchKeys]))}>
+                {batchPerson ? "Alle verfügbaren Empfehlungen markieren" : "Geladene Empfehlungen markieren"}
+              </button>}
+              {conflictingFaces.size > 0 && <button className="review-inbox-bulk__select" type="button"
+                disabled={blocked || personSuggestionsBlocked}
+                onClick={() => queueRef.current?.querySelector<HTMLElement>("[data-review-conflict] input:enabled")?.focus()}>
+                Ersten Widerspruch anzeigen
+              </button>}
               <button className="primary-button" type="button" disabled={blocked || chosenCount === 0 || !!batchBlockReason}
                 aria-describedby={batchBlockReason ? batchReasonId : undefined} onClick={() => {
-                const result = batch === "person" ? onAcceptSelectedPeople(chosenPeople) : onAcceptReview(chosenArchive);
+                const result = batch === "person" ? onAcceptSelectedPeople(chosenPeople, (error) => {
+                  setBatchConflict({ error, submittedKeys: new Set(chosenPeople.map(personKey)) });
+                }) : onAcceptReview(chosenArchive);
                 void result.then((accepted) => {
                   if (accepted) {
                     setBatch(null);
                     setBatchPersonId(null);
                     setMarks(new Set());
                     setBatchExclusions({});
+                    setBatchConflict(undefined);
                     requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
                   }
                 });
@@ -772,7 +811,7 @@ const ReviewInbox: React.FC<Props> = ({
                   <section key={personId} className="review-queue__person" aria-label={`Vorschläge für ${name}`}>
                     <header className="review-queue__person-heading">
                       <div><h3>{name}</h3><span>{total} Vorschläge</span></div>
-                      {!batch && items.some((item) => batchEligible({ kind: "person", item })) && (
+                      {!batch && personGroups.get(personId)?.some((item) => batchEligible({ kind: "person", item })) && (
                         <button type="button" className="secondary-button" disabled={blocked}
                           data-batch-opener={`person-${personId}`}
                           aria-label={`Vorschläge für ${name} auswählen`} onClick={() => toggleBatch("person", personId)}>
@@ -787,7 +826,7 @@ const ReviewInbox: React.FC<Props> = ({
                 );
               })}
             </div>
-            {visiblePersonCount < groupedOrder.length && (
+            {batchPersonId === null && visiblePersonCount < groupedOrder.length && (
               <button className="review-inbox-load-more" type="button"
                 onClick={() => {
                   const next = groupedOrder[visiblePersonCount];

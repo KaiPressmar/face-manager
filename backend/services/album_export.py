@@ -7,16 +7,15 @@ import logging
 import ntpath
 import os
 import re
-import stat
 import struct
 import tempfile
 from io import BytesIO
 from pathlib import Path
-from shutil import copyfileobj
 from threading import Lock
 from typing import BinaryIO, Callable
 from zipfile import ZIP_STORED, ZipFile
 
+from .export_file import destination_identity, write_export_file
 from .filesystem_paths import filesystem_path
 
 logger = logging.getLogger("face_manager.album_export")
@@ -33,7 +32,6 @@ _MAX_ZIP_PAGES = 32
 _MAX_ZIP_PNG_BYTES = 64 * 1024 * 1024
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _WINDOWS_DEVICE_NAME = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.IGNORECASE)
-_DESTINATION_CHANGED = "Die Zieldatei wurde inzwischen geändert. Wähle den Speicherort erneut."
 
 
 def _album_filename(filename: str, extension: str) -> str:
@@ -65,50 +63,6 @@ def _decode_album_png(encoded: str) -> bytes:
         return data
     except (OSError, SyntaxError, ValueError, struct.error, Image.DecompressionBombError) as exc:
         raise ValueError("Das Albumblatt ist keine gültige PNG-Datei in einer unterstützten Größe.") from exc
-
-
-def _destination_identity(path: Path) -> tuple[int, ...] | None:
-    try:
-        info = path.lstat()
-    except FileNotFoundError:
-        return None
-    if not stat.S_ISREG(info.st_mode):
-        raise ValueError("Wähle eine reguläre Datei als Ziel für den Fotobuchexport.")
-    return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-
-
-def _publish_new_file(temporary: Path, path: Path) -> None:
-    if os.name == "nt":
-        # Windows rename fails if the destination exists.
-        os.rename(temporary, path)
-    else:
-        # Linking the complete temporary file publishes it exclusively.
-        os.link(temporary, path)
-
-
-def _write_output(path: Path, source: BinaryIO, approved: tuple[int, ...] | None) -> None:
-    fd, name = tempfile.mkstemp(prefix=".face-manager-album-", dir=path.parent)
-    temporary = Path(name)
-    try:
-        with os.fdopen(fd, "wb") as output:
-            copyfileobj(source, output)
-            output.flush()
-            os.fsync(output.fileno())
-        if approved is None:
-            try:
-                _publish_new_file(temporary, path)
-            except FileExistsError as exc:
-                raise ValueError(_DESTINATION_CHANGED) from exc
-        else:
-            try:
-                unchanged = _destination_identity(path) == approved
-            except ValueError as exc:
-                raise ValueError(_DESTINATION_CHANGED) from exc
-            if not unchanged:
-                raise ValueError(_DESTINATION_CHANGED)
-            os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 class AlbumPngExport:
@@ -175,11 +129,11 @@ class AlbumPngExport:
         path = Path(filesystem_path(destination))
         if path.suffix.lower() != extension:
             raise ValueError(f"Wähle einen Dateinamen mit der Endung {extension}.")
-        approved = _destination_identity(path)
+        approved = destination_identity(path)
         if approved is not None:
             if self._confirm_overwrite is None:
                 raise ValueError("Die Zieldatei ist bereits vorhanden. Wähle einen anderen Namen.")
             if not self._confirm_overwrite(path.name):
                 return {"status": "cancelled"}
-        _write_output(path, source, approved)
+        write_export_file(path, source, approved)
         return {"status": "saved"}

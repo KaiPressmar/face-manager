@@ -105,6 +105,15 @@ function saveDatabaseBlob(blob: Blob, name: string) {
   URL.revokeObjectURL(url);
 }
 
+type NativeBackupResult = { status: "saved"; path: string } | { status: "cancelled" }
+  | { status: "error"; message: string };
+
+function nativeBackup() {
+  return (window as Window & { pywebview?: { api?: {
+    save_library_backup(previous: boolean): Promise<NativeBackupResult>;
+  } } }).pywebview?.api;
+}
+
 function buildSuffixFormatPreview(
   blockSeparator: string,
   joiner: string,
@@ -763,14 +772,24 @@ const SettingsPage: React.FC<{
     setIsExporting(true);
     setBackupFeedback({ text: previous ? "Die vorherige Bibliothek wird vorbereitet …" : "Die Sicherung wird vorbereitet …" });
     try {
-      if (previous) {
+      const desktop = nativeBackup();
+      if (desktop?.save_library_backup) {
+        const result = await desktop.save_library_backup(previous);
+        if (result.status === "error") throw new Error(result.message);
+        if (result.status === "cancelled") {
+          setBackupFeedback({ text: "Speichern abgebrochen." });
+          return;
+        }
+        const subject = previous ? "Die vorherige Bibliothek" : "Die Sicherung";
+        setBackupFeedback({ text: `${subject} wurde gespeichert unter „${result.path}“.` });
+      } else if (previous) {
         saveDatabaseBlob(await downloadRestoreBackup(), "face-manager-vorherige-bibliothek.sqlite");
         setBackupFeedback({ text: "Der Download der vorherigen Bibliothek wurde gestartet." });
       } else {
         saveDatabaseBlob(await exportDatabase(), "face-manager-database.sqlite");
         setBackupFeedback({ text: "Der Sicherungsexport wurde erstellt. Der Download wurde gestartet." });
-        setBackupStatusRevision((revision) => revision + 1);
       }
+      if (!previous) setBackupStatusRevision((revision) => revision + 1);
     } catch (exportError) {
       setBackupFeedback({
         error: true,
@@ -1337,7 +1356,7 @@ const SettingsPage: React.FC<{
                     {countWithLabel(pathCleanup.last_check.scanned_paths, "Speicherort", "Speicherorten")} waren nicht erreichbar.
                   </> : "In dieser Sitzung wurden die Speicherorte noch nicht geprüft."}</dd>
                 </dl>
-                <p className="settings-card__copy">Der Sicherungsexport enthält Bibliotheksdaten wie Zuordnungen und Alben. Prüfe, wo dein Gerät die heruntergeladene Datei gespeichert hat. Sichere die Originalfotos separat. Vorschauen sind lokale Zwischendaten.</p>
+                <p className="settings-card__copy">Der Sicherungsexport enthält Bibliotheksdaten wie Zuordnungen und Alben. Bewahre die Sicherungsdatei an einem Ort auf, den du wiederfindest. Sichere die Originalfotos separat. Vorschauen sind lokale Zwischendaten.</p>
               </section>
               <nav className="settings-maintenance-nav" aria-label="Daten und Wartung">
                 {MAINTENANCE_DESTINATIONS.filter(({ id }) => id !== "shared-library-title" || sharedMaintenanceAvailable)
@@ -1375,7 +1394,7 @@ const SettingsPage: React.FC<{
                 {restoreButton}
                 {restoreBackupAvailable && <button className="secondary-button" type="button"
                   onClick={() => void handleExport(true)} disabled={backupActionDisabled}>
-                  Vorherige Bibliothek herunterladen
+                  {nativeBackup()?.save_library_backup ? "Vorherige Bibliothek speichern" : "Vorherige Bibliothek herunterladen"}
                 </button>}
               </div>
               {restoreFeedback}

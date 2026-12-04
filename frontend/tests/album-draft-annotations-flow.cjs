@@ -53,6 +53,8 @@ module.exports = async function albumDraftAnnotationsFlow(browser, errors, newPa
     const originalPosition = book.getByRole('button', { name: 'Ermittelte Position verwenden' });
     const mode = () => book.getByRole('group', { name: 'Verkehrsmittel pro Etappe' }).getByRole('combobox').first();
     const format = book.getByRole('combobox', { name: 'Format', exact: true });
+    const foldGuide = book.getByRole('checkbox', { name: 'Falzzone anzeigen' });
+    const foldWidth = book.getByRole('slider', { name: 'Breite der Falzzone (mm)' });
     const waitForDraft = async () => {
       await book.getByText('Entwurf im Album gespeichert.', { exact: true }).waitFor();
       return (await (await page.request.get(`${apiBase}/albums/${albumId}`)).json()).layout_draft;
@@ -97,8 +99,12 @@ module.exports = async function albumDraftAnnotationsFlow(browser, errors, newPa
     await width.fill('3200');
     await checkPreview('width="3200"');
     await width.fill('999999');
-    await format.selectOption('book-landscape');
-    await checkPreview('width="3307" height="2480"');
+    await format.selectOption('book-spread');
+    await checkPreview('width="6614" height="2480"');
+    assert.ok(await foldGuide.isChecked());
+    assert.equal(await foldWidth.inputValue(), '12');
+    await foldWidth.press('End');
+    await foldGuide.uncheck();
     await checkPreview('#aabbcc');
     await checkPreview('Alter Hafen');
     const sourceLocation = await photoLocation();
@@ -125,7 +131,9 @@ module.exports = async function albumDraftAnnotationsFlow(browser, errors, newPa
     assert.ok(await hidden.isDisabled(), 'The last visible stop could be hidden');
     await save();
     const saved = await waitForDraft();
-    assert.equal(saved.format, 'book-landscape');
+    assert.equal(saved.format, 'book-spread');
+    assert.equal(saved.foldGuide, false);
+    assert.equal(saved.foldWidth, 30);
     assert.equal(saved.colors.paper, '#aabbcc');
     assert.deepEqual(saved.dimensions, { width: 3200, height: 3000 });
     assert.equal(saved.placeNames[originalFrom], 'Alter Hafen');
@@ -144,7 +152,11 @@ module.exports = async function albumDraftAnnotationsFlow(browser, errors, newPa
     await sections();
     assert.equal(await name.inputValue(), 'Alter Hafen');
     assert.equal(await mode().inputValue(), 'train');
-    assert.equal(await format.inputValue(), 'book-landscape');
+    assert.equal(await format.inputValue(), 'book-spread');
+    assert.equal(await foldGuide.isChecked(), false);
+    await foldGuide.check();
+    assert.equal(await foldWidth.inputValue(), '30');
+    await foldGuide.uncheck();
     assert.equal(await latitude.inputValue(), '45.25');
     await checkRoutePreview({ hiddenStop: String(olderTo) });
     await page.setViewportSize({ width: 320, height: 680 });

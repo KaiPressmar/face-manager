@@ -105,6 +105,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Namensvorschläge prüfen",
         text: "Vergleiche unter „Vorschläge“ die Gesichter mit bereits bestätigten Aufnahmen. Unter „Auffällige Zuordnungen“ kannst du auch bestehende Zuordnungen anhand der Originalfotos vergleichen und korrigieren.",
+        note: "Öffne „Vorschläge auswählen“ bei einer Person, um alle verfügbaren Empfehlungen gemeinsam zu markieren. Bei einem Widerspruch zeigt Face Manager die betroffenen Ausschnitte. Du kannst einzelne Gesichter aus der Auswahl nehmen.",
         anchors: ["suggestions"],
         advance: { destination: "unnamed", label: "Ohne Namen öffnen und weiter" },
       },
@@ -177,7 +178,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Gestaltung weiterverwenden",
         text: "Wähle Format und Layout. Mit „Ausschnitt anpassen“ kannst du die Karte in der Vorschau verschieben und vergrößern. Unter „Stopps beschriften“ kannst du Namen und Position von Stopps ändern oder sie ausblenden. Unter „Datei exportieren“ speicherst du einzelne Seiten als PNG oder mehrere als ZIP.",
-        note: "Bei „Doppelseite“ ist die Falzzone als Vorschauhilfe einstellbar. Die Landschaftskarte nutzt feinere lokale Geländedetails. Unter „Darstellung“ kannst du Straßen, Gebäude und beim Satellitenstil höher aufgelöste Satellitenbilder einbetten. Mit „Entwurf im Album speichern“ kannst du später unter „Bilder → Alben“ weiterarbeiten.",
+        note: "Bei „Doppelseite“ ist die Falzzone als Vorschauhilfe einstellbar. Die Landschaftskarte nutzt feinere lokale Geländedetails. Unter „Darstellung“ kannst du Straßen, Gebäude und beim Satellitenstil höher aufgelöste Satellitenbilder einbetten. Mit „Entwurf im Album speichern“ kannst du später unter „Bilder → Alben“ mit denselben Einstellungen weiterarbeiten.",
         anchors: ["photobook"],
       },
     ],
@@ -210,7 +211,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Sicherung erstellen",
-        text: "Speichere deine Face-Manager-Sicherung an einem Ort, den du wiederfindest. Prüfe beim Wiederherstellen anhand der Vorschau, ob du die richtige Bibliothek gewählt hast.",
+        text: "Wähle in der Desktop-Anwendung im Dateidialog aus, wo du die Sicherung speichern möchtest. Face Manager zeigt den Speicherort nach dem Speichern an. Prüfe beim Wiederherstellen anhand der Vorschau, ob du die richtige Bibliothek gewählt hast.",
         note: "Die Sicherung enthält unter anderem Namen, Zuordnungen und Einstellungen. Sichere deine Fotodateien separat.",
         anchors: ["backup"],
       },

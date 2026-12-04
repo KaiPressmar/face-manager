@@ -81,6 +81,7 @@
 
 .review-queue__items {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   border-block-start: 1px solid var(--theme-border);
 }
 
@@ -94,6 +95,7 @@
 
 .review-queue__person {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
   padding-inline-start: 10px;
@@ -122,11 +124,11 @@
 
 .review-queue__person .review-queue__items { border-block-start: 0; }
 
-.review-queue__person .review-queue-row__control--selection {
+.review-queue-row__control.review-queue-row__control--selection {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
-.review-queue__person .review-person-faces {
+.review-queue-row .review-person-faces {
   margin: 4px 0 8px;
 }
 
@@ -412,6 +414,20 @@
 .review-person-face[data-selected] {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+
+.review-person-face[data-review-conflict] {
+  outline: 2px solid var(--theme-warning);
+  outline-offset: -2px;
+}
+
+.review-person-face__conflict {
+  display: block;
+  padding: 3px 4px;
+  background: var(--theme-warning-surface);
+  color: var(--theme-warning);
+  font-size: 11px;
+  text-align: center;
 }
 
 .review-person-face img,
