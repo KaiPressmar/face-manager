@@ -1,10 +1,11 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 
 from backend import app
 from backend.services.cache import app_cache
+from backend.services.idle_recluster import IdleReclusterScheduler
 
 
 class ClusterApiTest(unittest.TestCase):
@@ -66,6 +67,50 @@ class ClusterApiTest(unittest.TestCase):
             app.api_accept_person_suggestions({"assignments": [decision]})
         self.assertEqual(error.exception.status_code, 409)
         accept.assert_called_once_with([decision])
+
+    def test_quick_confirmations_keep_the_active_pass_and_queue_one_follow_up(self):
+        for active in ("queued", "running"):
+            with self.subTest(active=active):
+                now = 100.0
+                schedule = Mock(return_value={"status": "running"})
+                scheduler = IdleReclusterScheduler(
+                    app.is_backend_idle_for_reclustering, schedule,
+                    debounce_seconds=60, retry_seconds=60,
+                )
+                try:
+                    with (
+                        patch.object(app, "idle_recluster_scheduler", scheduler),
+                        patch.object(app, "auto_cluster_queue") as queue,
+                        patch.object(app, "_source_scan_idle", return_value=True),
+                        patch.object(app.photo_work, "may_start", return_value=True),
+                        patch.object(app, "person_suggestion_worker"),
+                        patch.object(app, "assignment_review_worker"),
+                        patch.object(app, "notify_clusters_changed"),
+                        patch.object(app, "reset_import_resources"),
+                        patch.object(app, "accept_person_suggestion_assignments", return_value=1) as accept,
+                        patch("backend.services.idle_recluster.monotonic", side_effect=lambda: now),
+                    ):
+                        queue.snapshot.return_value = {"task": {"status": active}}
+                        for face_id in range(1, 6):
+                            now += 1
+                            decision = {"proposal_token": f"reviewed-{face_id}", "face_ids": [face_id]}
+                            result = app.api_accept_person_suggestions({"assignments": [decision]})
+                            self.assertEqual(result["accepted_count"], 1)
+                            self.assertFalse(scheduler.check_now())
+                        self.assertEqual(accept.call_count, 5)
+                        queue.request_cancel.assert_not_called()
+                        schedule.assert_not_called()
+
+                        queue.snapshot.return_value = {"task": {"status": "completed"}}
+                        now += app.REVIEW_QUIET_SECONDS - 1
+                        self.assertFalse(app._person_suggestion_work_ready())
+                        now += 1
+                        self.assertTrue(app._person_suggestion_work_ready())
+                        self.assertTrue(scheduler.check_now())
+                        self.assertFalse(scheduler.check_now())
+                        schedule.assert_called_once_with("idle:accept_person_suggestions")
+                finally:
+                    scheduler.stop()
 
     @patch("backend.app.assign_faces_to_person")
     @patch("backend.app.get_person_suggestion_epoch", return_value="current-library")

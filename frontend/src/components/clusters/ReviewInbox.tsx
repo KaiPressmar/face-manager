@@ -453,11 +453,13 @@ const ReviewInbox: React.FC<Props> = ({
   const rootRef = useRef<HTMLDivElement>(null);
   const queueRef = useRef<HTMLDivElement>(null);
   const batchRef = useRef<HTMLElement>(null);
+  const jumpToConflictRef = useRef<HTMLButtonElement>(null);
   const returnToBatchOpener = useRef<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const openerRef = useRef<{ button: HTMLButtonElement; next: HTMLButtonElement | undefined; scrollTop: number } | null>(null);
   const wasOpen = useRef(false);
   const batchReasonId = useId();
+  const batchConflictReasonId = useId();
 
   const personGroups = useMemo(() => groupByPerson(personSuggestions), [personSuggestions]);
   const groupedOrder = useMemo(() => [...personGroups.values()].flat(), [personGroups]);
@@ -496,6 +498,10 @@ const ReviewInbox: React.FC<Props> = ({
       returnToBatchOpener.current = null;
     }
   }, [batch, batchPersonId]);
+
+  useLayoutEffect(() => {
+    if (batchConflict) jumpToConflictRef.current?.focus({ preventScroll: true });
+  }, [batchConflict]);
 
   useLayoutEffect(() => {
     const opening = Boolean(openProposal);
@@ -598,6 +604,7 @@ const ReviewInbox: React.FC<Props> = ({
       if (ids.every((id) => activeFaces.has(id))) ids.forEach((id) => conflictingFaces.add(id));
     }
   }
+  const activePhotoConflict = conflictingFaces.size > 0 ? batchConflict?.error : undefined;
   const chosenCount = batch === "person" ? chosenPeople.length : chosenArchive.length;
   const chosenFaces = batch === "person" ? chosenPeople.reduce((count, item) => count + item.face_ids.length, 0)
     : chosenArchive.reduce((count, item) => count + item.face_count, 0);
@@ -750,8 +757,8 @@ const ReviewInbox: React.FC<Props> = ({
               {batchPerson && readyBatchKeys.length < peopleInBatch.length && <span className="review-action-reason">
                 {readyBatchKeys.length} von {peopleInBatch.length} Empfehlungen verfügbar
               </span>}
-              {batchConflict && conflictingFaces.size > 0 && <span className="review-action-reason" role="alert">
-                {batchConflict.error.message}
+              {activePhotoConflict && <span id={batchConflictReasonId} className="review-action-reason" role="alert">
+                {activePhotoConflict.message}
               </span>}
             </p>
             <div>
@@ -765,13 +772,15 @@ const ReviewInbox: React.FC<Props> = ({
                 onClick={() => setMarks((current) => new Set([...current, ...readyBatchKeys]))}>
                 {batchPerson ? "Alle verfügbaren Empfehlungen markieren" : "Geladene Empfehlungen markieren"}
               </button>}
-              {conflictingFaces.size > 0 && <button className="review-inbox-bulk__select" type="button"
+              {activePhotoConflict && <button ref={jumpToConflictRef} className="review-inbox-bulk__select" type="button"
                 disabled={blocked || personSuggestionsBlocked}
                 onClick={() => queueRef.current?.querySelector<HTMLElement>("[data-review-conflict] input:enabled")?.focus()}>
                 Ersten Widerspruch anzeigen
               </button>}
-              <button className="primary-button" type="button" disabled={blocked || chosenCount === 0 || !!batchBlockReason}
-                aria-describedby={batchBlockReason ? batchReasonId : undefined} onClick={() => {
+              <button className="primary-button" type="button"
+                disabled={blocked || chosenCount === 0 || !!batchBlockReason || !!activePhotoConflict}
+                aria-describedby={batchBlockReason ? batchReasonId : activePhotoConflict ? batchConflictReasonId : undefined}
+                onClick={() => {
                 const result = batch === "person" ? onAcceptSelectedPeople(chosenPeople, (error) => {
                   setBatchConflict({ error, submittedKeys: new Set(chosenPeople.map(personKey)) });
                 }) : onAcceptReview(chosenArchive);
