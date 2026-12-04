@@ -9,6 +9,14 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+### Verbessert
+
+### Behoben
+
+## [0.26.1] - 2026-12-04
+
+### Neu
+
 - Face Manager lässt sich jetzt auch auf Ubuntu 22.04 LTS und 24.04 LTS als Desktop-App installieren und aktualisieren.
 
 ### Verbessert
