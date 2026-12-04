@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw
 
 from backend.db import schema
 from backend.models.semantic_model import SemanticModelBusy
+from backend.services.photo_work import PhotoWork
 from backend.services.visual_search import VisualSearchError, VisualSearchService, _photo_fingerprint, _photo_variant_scores
 
 
@@ -112,6 +113,25 @@ class VisualSearchTest(unittest.TestCase):
             service.search_text("rotes Foto")
         self.assertEqual(denied.exception.status_code, 503)
         memory_available.set()
+        self.wait(service, lambda status: status["indexed"] == 1)
+
+    def test_cold_model_can_start_when_only_its_own_memory_reservation_fits(self):
+        self.photo("photo", (255, 0, 0))
+        work = PhotoWork(memory_headroom=lambda: 800)
+
+        class ColdEncoder(ColourEncoder):
+            def prepare_image(self):
+                with work.reserve_model_memory("semantic-image-model", 512) as admitted:
+                    if not admitted:
+                        raise SemanticModelBusy("Zu wenig Arbeitsspeicher.")
+
+        service = self.service(
+            ColdEncoder, idle=work.may_start, fingerprints=False,
+            parallelism=work.parallelism,
+            work_slot=lambda: work.background_slot(work.may_start, "semantic-index"),
+            preparation_slot=lambda: work.index_preparation_slot(work.may_start, "semantic-index"),
+        )
+        service.set_enabled(True)
         self.wait(service, lambda status: status["indexed"] == 1)
 
     def test_ranking_only_uses_verified_photos_and_survives_paused_restart(self):

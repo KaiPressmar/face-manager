@@ -1005,6 +1005,7 @@ semantic_search = VisualSearchService(
     source_available=lambda path: not photo_source_monitor.is_unavailable(path),
     parallelism=photo_work.parallelism,
     work_slot=lambda: photo_work.background_slot(_visual_analysis_may_run, "semantic-index"),
+    preparation_slot=lambda: photo_work.index_preparation_slot(_visual_analysis_may_run, "semantic-index"),
 )
 
 

@@ -18,6 +18,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
+- Face Manager startet die Vorbereitung der Inhaltssuche, sobald genug Arbeitsspeicher dafür frei ist.
 - Unter Ubuntu erkennt Face Manager wieder erreichbare Bilderordner nach dem Einhängen des Datenträgers und blendet die Warnung in „Aktivitäten“ aus.
 
 ## [0.26.0] - 2026-12-04
