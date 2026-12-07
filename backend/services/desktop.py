@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from threading import Lock
 
+from backend.services.filesystem_paths import filesystem_path
+
 
 WINDOWS_DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 WINDOWS_UNC_PATH = re.compile(r"^\\\\[^\\]+\\[^\\]+")
@@ -306,18 +308,19 @@ def _reveal_with_windows_shell(path: str) -> None:
             co_uninitialize()
 
 
-def _build_powershell_reveal_command(path: str) -> list[str]:
-    """Build an injection-safe WSL bridge to the same native Shell API."""
+def _build_powershell_reveal_command(path: str, *, is_directory: bool = False) -> list[str]:
+    """Build an injection-safe WSL bridge to Windows Explorer."""
     path_payload = base64.b64encode(path.encode("utf-8")).decode("ascii")
-    type_payload = base64.b64encode(
-        POWERSHELL_REVEAL_TYPE.encode("utf-8")
-    ).decode("ascii")
-    script = (
-        f'$type = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("{type_payload}")); '
-        "Add-Type -TypeDefinition $type; "
-        f'$path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("{path_payload}")); '
-        "[FaceManagerExplorerReveal]::Open($path)"
-    )
+    script = f'$path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("{path_payload}")); '
+    if is_directory:
+        script += "Start-Process -FilePath $path -Verb Explore -ErrorAction Stop"
+    else:
+        type_payload = base64.b64encode(POWERSHELL_REVEAL_TYPE.encode("utf-8")).decode("ascii")
+        script += (
+            f'$type = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("{type_payload}")); '
+            "Add-Type -TypeDefinition $type; "
+            "[FaceManagerExplorerReveal]::Open($path)"
+        )
     encoded_script = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     return [
         "powershell.exe",
@@ -326,6 +329,24 @@ def _build_powershell_reveal_command(path: str) -> list[str]:
         "-EncodedCommand",
         encoded_script,
     ]
+
+
+def _reveal_via_wsl(path: str, *, is_directory: bool = False) -> None:
+    result = subprocess.run(
+        ["wslpath", "-w", path],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    windows_path = result.stdout.rstrip("\r\n")
+    if not windows_path:
+        raise OSError("Could not translate the file path for Windows Explorer")
+    subprocess.run(
+        _build_powershell_reveal_command(windows_path, is_directory=is_directory),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
 
 
 def open_file_location(path: str):
@@ -343,21 +364,7 @@ def open_file_location(path: str):
         raise OSError("Missing file path")
 
     if _is_wsl():
-        result = subprocess.run(
-            ["wslpath", "-w", normalized_path],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        windows_path = result.stdout.strip()
-        if not windows_path:
-            raise OSError("Could not translate the file path for Windows Explorer")
-        subprocess.run(
-            _build_powershell_reveal_command(windows_path),
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+        _reveal_via_wsl(normalized_path)
         return
 
     if sys.platform == "win32":
@@ -371,3 +378,32 @@ def open_file_location(path: str):
 
     containing_directory = os.path.dirname(os.path.abspath(normalized_path))
     subprocess.Popen(["xdg-open", containing_directory])
+
+
+def open_path_folder(path: str, *, is_file: bool = False) -> None:
+    """Open a directory or the containing directory of a file in the file manager."""
+    if not path or "\0" in path:
+        raise ValueError("Gib einen vollständigen Pfad zum Speicherort an.")
+    location = Path(normalize_import_folder_path(path))
+    if not location.is_absolute():
+        raise ValueError("Gib einen vollständigen Pfad zum Speicherort an.")
+    directory = location.parent if is_file else location
+    if not os.path.isdir(filesystem_path(directory)):
+        raise ValueError("Der Ordner ist nicht erreichbar. Prüfe den Pfad und die Verbindung zum Laufwerk.")
+
+    if _is_wsl():
+        _reveal_via_wsl(str(directory), is_directory=True)
+        return
+    if sys.platform == "win32":
+        os.startfile(str(directory), "explore")
+        return
+
+    command = "open" if sys.platform == "darwin" else "xdg-open"
+    process = subprocess.Popen([command, str(directory)])
+    try:
+        exit_code = process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        # Some desktop environments keep the launcher alive with the file manager.
+        return
+    if exit_code:
+        raise subprocess.CalledProcessError(exit_code, process.args)

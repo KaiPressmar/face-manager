@@ -14,6 +14,7 @@ Requests, nicht in diese Versionshinweise.
 - Du kannst Speicherwarnungen für absichtlich getrennte Datenträger unter „Aktivitäten“ ausblenden. Face Manager prüft die Verbindung weiter.
 - Die Bilderansicht lädt beim Start weniger Daten.
 - Große Sicherungsexporte benötigen weniger Arbeitsspeicher.
+- In der Desktop-App lassen sich die Speicherorte der Bibliothek, von Sicherungen und des Fehlerprotokolls sowie Foto- und Abgleichordner direkt im Dateimanager öffnen.
 
 ### Behoben
 

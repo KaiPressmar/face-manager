@@ -49,9 +49,24 @@
   grid-column: 1 / -1;
 }
 
-@media (max-width: 520px) {
+.shared-library__path-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.shared-library__path > .shared-library__path-actions {
+  max-inline-size: 21rem;
+}
+
+@media (max-width: 620px) {
   .shared-library__path {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shared-library__path > .shared-library__path-actions {
+    max-inline-size: none;
   }
 }
 

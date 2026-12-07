@@ -334,6 +334,9 @@ async function localRecoveryFlow(browser, errors) {
     assert.deepEqual(fs.readFileSync(await previous.path()), backupBytes);
     assert.equal(restores, 1);
 
+    const libraryFolder = backupCard.getByRole('button', { name: 'Bibliotheksordner öffnen' });
+    const backupFolder = backupCard.getByRole('button', { name: 'Sicherungsordner öffnen' });
+    assert.equal(await libraryFolder.count(), 0);
     await page.evaluate(() => {
       const outcomes = [
         { status: 'cancelled' },
@@ -342,21 +345,44 @@ async function localRecoveryFlow(browser, errors) {
         { status: 'saved', path: '/fixture/Vorherige Bibliothek.sqlite' },
       ];
       window.nativeBackupCalls = [];
-      window.pywebview = { api: { save_library_backup: async (previous) => {
-        window.nativeBackupCalls.push(previous);
-        return outcomes.shift();
-      } } };
+      window.openFolderCalls = [];
+      window.pywebview = { api: {
+        save_library_backup: async (previous) => {
+          window.nativeBackupCalls.push(previous);
+          return outcomes.shift();
+        },
+        open_folder: async (path, isFile) => {
+          window.openFolderCalls.push([path, isFile]);
+          return window.openFolderCalls.length === 2
+            ? { status: 'error', message: 'Der Ordner ist nicht erreichbar.' }
+            : { status: 'opened' };
+        },
+      } };
+      window.dispatchEvent(new Event('pywebviewready'));
     });
+    const logFolder = page.getByRole('button', { name: 'Protokollordner öffnen' });
+    const libraryPath = await storage.locator('code').textContent();
+    const logPath = await page.locator('details').filter({ hasText: 'Speicherort des Fehlerprotokolls' }).locator('code').textContent();
+    await libraryFolder.click();
+    await logFolder.press('Enter');
+    await page.getByRole('alert').getByText('Der Ordner ist nicht erreichbar.').waitFor();
     const createBackup = backupCard.getByRole('button', { name: 'Sicherung erstellen', exact: true });
     await createBackup.click();
     await backupCard.getByRole('status').getByText('Speichern abgebrochen.').waitFor();
+    assert.equal(await backupFolder.count(), 0);
     await createBackup.click();
     await backupCard.getByRole('alert').getByText('Der Zielordner ist schreibgeschützt.').waitFor();
     await createBackup.click();
     await backupCard.getByRole('status').getByText('Die Sicherung wurde gespeichert unter „/fixture/Meine Sicherung.sqlite“.').waitFor();
+    await backupFolder.click();
     await backupCard.getByRole('button', { name: 'Vorherige Bibliothek speichern' }).click();
     await backupCard.getByRole('status').getByText('Die vorherige Bibliothek wurde gespeichert unter „/fixture/Vorherige Bibliothek.sqlite“.').waitFor();
+    await backupFolder.click();
     assert.deepEqual(await page.evaluate(() => window.nativeBackupCalls), [false, false, false, true]);
+    assert.deepEqual(await page.evaluate(() => window.openFolderCalls), [
+      [libraryPath, true], [logPath, true], ['/fixture/Meine Sicherung.sqlite', true],
+      ['/fixture/Vorherige Bibliothek.sqlite', true],
+    ]);
 
     await page.evaluate(() => {
       window.recoveryTestEvents.dispatchEvent(new MessageEvent('imports', { data: JSON.stringify({

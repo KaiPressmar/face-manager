@@ -2,6 +2,7 @@ import html
 import json
 import logging
 import socket
+import subprocess
 import sys
 
 if __name__ == "__main__" and getattr(sys, "frozen", False) and sys.argv[1:2] == ["--shared-sync-worker"]:
@@ -29,7 +30,7 @@ import webview
 from backend.config import APP_VERSION, DB_PATH, get_error_log_path
 from backend.error_logging import configure_error_logging, install_global_exception_hooks
 from backend.services.album_export import AlbumPngExport
-from backend.services.desktop import start_native_folder_picker, stop_native_folder_picker
+from backend.services.desktop import open_path_folder, start_native_folder_picker, stop_native_folder_picker
 from backend.services.export_file import destination_identity, write_export_file
 from backend.services.filesystem_paths import filesystem_path
 from backend.services.update_manager import register_shutdown_callback
@@ -193,6 +194,24 @@ def _library_backup_bridge(
     return save_library_backup
 
 
+def _folder_bridge(is_app_page: Callable[[], bool]) -> Callable[..., dict[str, str]]:
+    def open_folder(path: str, is_file: bool = False) -> dict[str, str]:
+        if not is_app_page():
+            return {"status": "error", "message": "Ordner können nur aus Face Manager geöffnet werden."}
+        if not isinstance(path, str) or not isinstance(is_file, bool):
+            return {"status": "error", "message": "Der Speicherort ist ungültig."}
+        try:
+            open_path_folder(path, is_file=is_file)
+        except ValueError as exc:
+            return {"status": "error", "message": str(exc)}
+        except (OSError, subprocess.SubprocessError):
+            logger.exception("Could not open folder for %s", path)
+            return {"status": "error", "message": "Der Dateimanager konnte nicht geöffnet werden."}
+        return {"status": "opened"}
+
+    return open_folder
+
+
 def main() -> None:
     """Launch the packaged desktop application."""
     logger.info("Launching Face Manager desktop %s", APP_VERSION)
@@ -252,9 +271,12 @@ def main() -> None:
             min_size=(320, 400),
         )
 
-        def choose_destination(filename: str, file_type: str) -> str | None:
+        def is_app_page() -> bool:
             page = urlsplit(window.get_current_url() or "")
-            if f"{page.scheme}://{page.netloc}" != origin:
+            return f"{page.scheme}://{page.netloc}" == origin
+
+        def choose_destination(filename: str, file_type: str) -> str | None:
+            if not is_app_page():
                 raise ValueError("Dateien können nur aus Face Manager gespeichert werden.")
             selection = window.create_file_dialog(webview.SAVE_DIALOG, save_filename=filename, file_types=(file_type,))
             # PyWebView 5.4's Windows picker returns a path, GTK a sequence.
@@ -272,7 +294,7 @@ def main() -> None:
         # The picker only returns a path. Confirm the file the exporter actually found there.
         album_export = AlbumPngExport(choose_album_destination, confirm_overwrite)
         save_library_backup = _library_backup_bridge(host, port, choose_destination, confirm_overwrite)
-        window.expose(album_export.save_album_png, album_export.save_album_zip, save_library_backup)
+        window.expose(album_export.save_album_png, album_export.save_album_zip, save_library_backup, _folder_bridge(is_app_page))
         register_shutdown_callback(window.destroy)
         webview.start(debug=False)
     except Exception:

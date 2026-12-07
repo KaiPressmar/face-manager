@@ -69,7 +69,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Ordner im Blick behalten",
-        text: "Unter „Ordner verwalten“ kannst du nach neuen Fotos suchen, den automatischen Import einschalten und einen verschobenen Ordner wieder verbinden. Wenn ein Datenträger wieder angeschlossen ist, kannst du ihn unter „Aktivitäten“ erneut prüfen.",
+        text: "Unter „Ordner verwalten“ kannst du in der Desktop-Anwendung mit „Ordner öffnen“ zum Speicherort springen. Hier kannst du auch nach neuen Fotos suchen, den automatischen Import einschalten und einen verschobenen Ordner wieder verbinden. Wenn ein Datenträger wieder angeschlossen ist, kannst du ihn unter „Aktivitäten“ erneut prüfen.",
         note: "Bleibt der Datenträger getrennt, kannst du unter „Aktivitäten“ die Warnung ausblenden und später wieder anzeigen.",
         anchors: ["folders"],
       },
@@ -213,7 +213,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Sicherung erstellen",
-        text: "Wähle in der Desktop-Anwendung im Dateidialog aus, wo du die Sicherung speichern möchtest. Face Manager zeigt den Speicherort nach dem Speichern an. Prüfe beim Wiederherstellen anhand der Vorschau, ob du die richtige Bibliothek gewählt hast.",
+        text: "Wähle in der Desktop-Anwendung im Dateidialog aus, wo du die Sicherung speichern möchtest. Anschließend springst du mit „Sicherungsordner öffnen“ direkt dorthin. Prüfe beim Wiederherstellen anhand der Vorschau, ob du die richtige Bibliothek gewählt hast.",
         note: "Die Sicherung enthält unter anderem Namen, Zuordnungen und Einstellungen. Sichere deine Fotodateien separat.",
         anchors: ["backup"],
       },

@@ -152,6 +152,22 @@ class DesktopStartupTests(unittest.TestCase):
             )
             self.assertTrue(archive_path.is_file())
 
+    def test_open_folder_bridge_requires_the_app_origin(self):
+        server = SimpleNamespace(should_exit=False)
+        window = self.desktop.webview.create_window.return_value
+        with patch.object(self.desktop, "_start_server", return_value=(server, Mock(), 12345)):
+            self.desktop.main()
+        open_folder = window.expose.call_args.args[3]
+
+        with patch.object(self.desktop, "open_path_folder") as open_path:
+            window.get_current_url.return_value = "http://external.invalid/"
+            self.assertEqual(open_folder("/test/error.log", True)["status"], "error")
+            open_path.assert_not_called()
+
+            window.get_current_url.return_value = "http://127.0.0.1:12345/#/einstellungen/daten"
+            self.assertEqual(open_folder("/test/error.log", True), {"status": "opened"})
+            open_path.assert_called_once_with("/test/error.log", is_file=True)
+
     def test_native_backup_saves_a_restorable_file_and_preserves_a_file_on_incomplete_transfer(self):
         server = SimpleNamespace(should_exit=False)
         window = self.desktop.webview.create_window.return_value

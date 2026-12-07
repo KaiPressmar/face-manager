@@ -12,6 +12,7 @@ import {
   type SharedLibraryState,
 } from "../../utils/api";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
+import OpenPathFolder from "./OpenPathFolder";
 import "./shared-library.css";
 
 const STATUS_LABEL: Record<SharedLibraryState["status"], string> = {
@@ -75,6 +76,7 @@ function SharedFolderEditor({ folder, resource, controller, browsing, setBrowsin
   const canSave = Boolean(inputs.source_path?.trim());
   const conflictCount = folder?.conflict_count ?? folder?.conflicts?.length ?? 0;
   const parentPath = readError ? null : folder?.parent_source_path;
+  const savedSyncPath = folder?.sync_path !== folder?.source_path ? folder?.sync_path : null;
 
   const setConfigDraft = (next: SharedLibraryConfig | null) => {
     draftRef.current = next;
@@ -161,13 +163,23 @@ function SharedFolderEditor({ folder, resource, controller, browsing, setBrowsin
         {!readError && folder.status === "offline" && <p>Die lokale Bibliothek bleibt verfügbar. Der Abgleich läuft weiter, sobald der Ordner erreichbar ist.</p>}
         {!readError && folder.status === "read_only" && <p>Dieses Gerät kann den gemeinsamen Stand lesen. Änderungen benötigen Schreibzugriff.</p>}
         {!readError && folder.error && <p className="settings-feedback settings-feedback--error" role="alert">{folder.error}</p>}
-        {folder.source_path && <small className="shared-library__source-path">{folder.source_path}</small>}
+        {folder.source_path && <div className="shared-library__path-actions">
+          <small className="shared-library__source-path">{folder.source_path}</small>
+          <OpenPathFolder path={folder.source_path} label="Fotoordner öffnen" disabled={disabled} />
+        </div>}
+        {savedSyncPath && <div className="shared-library__path-actions">
+          <small className="shared-library__source-path"><strong>Abgleichordner</strong>{" "}{savedSyncPath}</small>
+          <OpenPathFolder path={savedSyncPath} label="Abgleichordner öffnen" disabled={disabled} />
+        </div>}
         {parentPath && parentPath !== inputs.source_path && <>
           <p id={`${scope}-parent`}>{parentPath}</p>
-          <button type="button" className="secondary-button" disabled={disabled}
-            aria-describedby={`${scope}-parent`} onClick={() => useParentFolder(parentPath)}>
-            Übergeordneten Fotoordner auswählen
-          </button>
+          <div className="shared-library__path-actions">
+            <button type="button" className="secondary-button" disabled={disabled}
+              aria-describedby={`${scope}-parent`} onClick={() => useParentFolder(parentPath)}>
+              Übergeordneten Fotoordner auswählen
+            </button>
+            <OpenPathFolder path={parentPath} label="Übergeordneten Ordner öffnen" disabled={disabled} />
+          </div>
         </>}
       </div>}
       {folder?.linked_paths && folder.linked_paths.length > 0 && <div className="shared-library__status">
@@ -175,6 +187,7 @@ function SharedFolderEditor({ folder, resource, controller, browsing, setBrowsin
         <ul className="shared-library__alias-list">
           {folder.linked_paths.map((path) => <li key={path}>
             <span>{path}</span>
+            <OpenPathFolder path={path} disabled={disabled} />
             {folderId && <button type="button" className="secondary-button" disabled={disabled} onClick={() =>
               setConfirmation({ type: "unlink", path })}>Verknüpfung lösen<span className="shared-library__sr-only"> mit {path}</span></button>}
           </li>)}
@@ -202,24 +215,36 @@ function SharedFolderEditor({ folder, resource, controller, browsing, setBrowsin
             <div className="shared-library__status">
               <p>Diese Unterordner sind von diesem Abgleich ausgenommen. Ihre Inhalte bleiben getrennt.</p>
               <ul className="shared-library__alias-list">
-                {folder.blocked_paths.map((path) => <li key={path}>{path}</li>)}
+                {folder.blocked_paths.map((path) => <li key={path}>
+                  <span>{path}</span>
+                  <OpenPathFolder path={path} disabled={disabled} />
+                </li>)}
               </ul>
             </div>}
           <p>Trage auf jedem Gerät den Pfad zum selben Fotoordner und zum selben Abgleichordner ein. Der Fotoordner darf schreibgeschützt sein.</p>
           {([
             ["source_path", "Fotoordner", "Hier liegen die Originale. Lesezugriff genügt."],
             ["sync_path", "Abgleichordner (optional)", "Ohne eigenen Pfad nutzt Face Manager den Fotoordner. Zum Beitragen braucht das Gerät hier Schreibzugriff."],
-          ] as const).map(([field, label, help]) => <div key={field} className="shared-library__path">
-            <label className="settings-field">
-              <span>{label}</span>
-              <input ref={field === "source_path" ? sourceInput : undefined} className="settings-number-input settings-text-input" value={inputs[field] ?? ""} disabled={disabled} required={field === "source_path"}
-                autoComplete="off" spellCheck={false} aria-describedby={`${scope}-${field}`} onChange={(event) => changePath(field, event.target.value)} />
-            </label>
-            <button type="button" className="secondary-button" disabled={disabled} onClick={(event) => void browse(field, event.currentTarget)}>
-              {browsingField === field ? "Ordnerauswahl wird geöffnet …" : field === "source_path" ? "Fotoordner auswählen" : "Abgleichordner auswählen"}
-            </button>
-            <p id={`${scope}-${field}`}>{help} Du kannst den Pfad auch eingeben.</p>
-          </div>)}
+          ] as const).map(([field, label, help]) => {
+            const isSource = field === "source_path";
+            const effectivePath = inputs[field]?.trim() || (isSource ? null : inputs.source_path?.trim());
+            const savedPath = isSource ? folder?.source_path : savedSyncPath;
+            return <div key={field} className="shared-library__path">
+              <label className="settings-field">
+                <span>{label}</span>
+                <input ref={isSource ? sourceInput : undefined} className="settings-number-input settings-text-input" value={inputs[field] ?? ""} disabled={disabled} required={isSource}
+                  autoComplete="off" spellCheck={false} aria-describedby={`${scope}-${field}`} onChange={(event) => changePath(field, event.target.value)} />
+              </label>
+              <div className="shared-library__path-actions">
+                <button type="button" className="secondary-button" disabled={disabled} onClick={(event) => void browse(field, event.currentTarget)}>
+                  {browsingField === field ? "Ordnerauswahl wird geöffnet …" : isSource ? "Fotoordner auswählen" : "Abgleichordner auswählen"}
+                </button>
+                {effectivePath !== savedPath && <OpenPathFolder path={effectivePath}
+                  label={isSource ? "Fotoordner öffnen" : "Abgleichordner öffnen"} disabled={disabled} />}
+              </div>
+              <p id={`${scope}-${field}`}>{help} Du kannst den Pfad auch eingeben.</p>
+            </div>;
+          })}
           <p>Wer auf den Abgleichordner zugreifen kann, kann gemeinsame Personennamen und Fotobezüge sehen.</p>
           {writeAvailable && <>
             <label className="shared-library__toggle">

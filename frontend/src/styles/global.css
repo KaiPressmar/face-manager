@@ -2303,6 +2303,14 @@ button:disabled {
 .settings-meta--details > summary { cursor: pointer; }
 .settings-meta--details[open] > code { display: block; margin-top: .5rem; }
 
+.settings-path-action {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-self: start;
+  max-width: 100%;
+}
+
 .rename-page-header {
   display: flex;
   align-items: flex-end;

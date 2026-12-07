@@ -7,6 +7,7 @@ import {
   resolveImportSourceConflict, type ImportSource, type ImportSourceConflict, type ImportSourcesSnapshot,
 } from "../../utils/importSources";
 import { pathBasename } from "../../utils/pathDisplay";
+import OpenPathFolder from "../settings/OpenPathFolder";
 import "./import-sources.css";
 
 const statusLabels: Record<ImportSource["status"], string> = {
@@ -203,6 +204,7 @@ export default function ImportSourcesDialog({ onClose }: { onClose: () => void }
       <div className="managed-sources__actions">
         <button type="button" ref={editorAction} className="secondary-button" aria-disabled={working}
           onClick={chooseFolder}>Ordner auswählen</button>
+        <OpenPathFolder path={path} disabled={working} />
         <button type="submit" className="primary-button" disabled={!path.trim() || working}>{label}</button>
         <button type="button" className="secondary-button" aria-disabled={working}
           onClick={() => { if (!working) dismissEditor(); }}>Abbrechen</button>
@@ -321,6 +323,7 @@ export default function ImportSourcesDialog({ onClose }: { onClose: () => void }
                         { focusSource: source.id })}>Neue Fotos importieren</button>}
                 </div>
                 <div className="managed-sources__actions managed-sources__source-actions managed-sources__maintenance" role="group" aria-label="Speicherort und Verwaltung">
+                  <OpenPathFolder path={folder} disabled={working} />
                   <button type="button" className="secondary-button" aria-disabled={working || pending}
                     aria-label={`Speicherort ändern: ${folder}`} onClick={(event) => {
                       if (!pending) startEditor(event.currentTarget, { type: "relink", id: source.id });
@@ -340,6 +343,7 @@ export default function ImportSourcesDialog({ onClose }: { onClose: () => void }
                   {source.conflicts > 0 && ` · ${countWithLabel(source.conflicts, "unklarer Treffer", "unklare Treffer")}`}
                   {` · ${countWithLabel(source.new_files, "neues Foto", "neue Fotos")}`}</p>}
                 <div className="managed-sources__actions">
+                  <OpenPathFolder path={source.pending_path} label="Neuen Ordner öffnen" disabled={working} />
                   {preview && <button type="button" className="primary-button" aria-disabled={working}
                     aria-label={`Neuen Speicherort übernehmen: ${preview}`} onClick={() =>
                       saveSource((libraryId) => relinkImportSource(source.id, libraryId, preview, true),

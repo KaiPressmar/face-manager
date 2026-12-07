@@ -16,6 +16,7 @@ import { useTheme } from "../../theme/ThemeContext";
 import { ThemeMode } from "../../utils/theme";
 import type { SettingsSection } from "../../utils/navigation";
 import PreviewCacheSettings from "./PreviewCacheSettings";
+import OpenPathFolder from "./OpenPathFolder";
 import SharedLibrarySettings from "./SharedLibrarySettings";
 import SemanticSearchSettings from "./SemanticSearchSettings";
 import VisualSearchSettings from "./VisualSearchSettings";
@@ -344,7 +345,7 @@ const SettingsPage: React.FC<{
   const [restoreBackupAvailable, setRestoreBackupAvailable] = useState(false);
   const [backupStatus, setBackupStatus] = useState<BackupStatus>({ status: "loading" });
   const [backupStatusRevision, setBackupStatusRevision] = useState(0);
-  const [backupFeedback, setBackupFeedback] = useState<{ text: string; error?: boolean } | null>(null);
+  const [backupFeedback, setBackupFeedback] = useState<{ text: string; error?: boolean; path?: string } | null>(null);
   const [pathCleanup, setPathCleanup] = useState<ReviewedImagePathCleanupStatus | null>(null);
   const backupInFlight = useRef(false);
   const backupActionDisabled = isExporting || isImporting || isInspectingBackup
@@ -781,7 +782,7 @@ const SettingsPage: React.FC<{
           return;
         }
         const subject = previous ? "Die vorherige Bibliothek" : "Die Sicherung";
-        setBackupFeedback({ text: `${subject} wurde gespeichert unter „${result.path}“.` });
+        setBackupFeedback({ text: `${subject} wurde gespeichert unter „${result.path}“.`, path: result.path });
       } else if (previous) {
         saveDatabaseBlob(await downloadRestoreBackup(), "face-manager-vorherige-bibliothek.sqlite");
         setBackupFeedback({ text: "Der Download der vorherigen Bibliothek wurde gestartet." });
@@ -887,10 +888,13 @@ const SettingsPage: React.FC<{
   const restoreInput = <input ref={fileInputRef} type="file" accept=".sqlite,.db,application/octet-stream"
     hidden onChange={handleImportChange} />;
   const restoreFeedback = backupFeedback && (
-    <p className={backupFeedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"}
-      role={backupFeedback.error ? "alert" : "status"}>
-      {backupFeedback.text}
-    </p>
+    <>
+      <p className={backupFeedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"}
+        role={backupFeedback.error ? "alert" : "status"}>
+        {backupFeedback.text}
+      </p>
+      <OpenPathFolder path={backupFeedback.path} isFile label="Sicherungsordner öffnen" />
+    </>
   );
 
   return (
@@ -1380,6 +1384,7 @@ const SettingsPage: React.FC<{
                 <summary>Speicherort der Bibliothek</summary>
                 <code>{settings?.database_path}</code>
               </details>
+              <OpenPathFolder path={settings?.database_path} isFile label="Bibliotheksordner öffnen" />
 
               <div className="settings-actions">
                 <button
@@ -1459,6 +1464,7 @@ const SettingsPage: React.FC<{
                 <summary>Speicherort des Fehlerprotokolls</summary>
                 <code>{settings?.error_log_path}</code>
               </details>
+              <OpenPathFolder path={settings?.error_log_path} isFile label="Protokollordner öffnen" />
 
               <div className="settings-actions">
                 <button
