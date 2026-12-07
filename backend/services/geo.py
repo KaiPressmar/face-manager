@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, NamedTuple
 from uuid import uuid4
 
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 from ..db.schema import HASH_CHUNK_SIZE, get_conn
 from .background_activities import ActivityStatus, BackgroundActivities, BackgroundActivity, background_activities
@@ -142,6 +142,9 @@ def extract_image_metadata(path_or_file, *, include_timing=False):
                 latitude = longitude = None
             exif_ifd = exif.get_ifd(34665) if 34665 in exif else {}
             metadata = CaptureMetadata(latitude, longitude, *_capture_time(exif, exif_ifd, gps))
+    except UnidentifiedImageError:
+        # A non-image has no EXIF. The importer records it during pixel decoding.
+        metadata = CaptureMetadata(None, None, None, None, "missing")
     except OSError as exc:
         if exc.errno is not None or getattr(exc, "winerror", None) is not None:
             metadata = CaptureMetadata(None, None, None, None, "unavailable")

@@ -878,7 +878,7 @@ class ImportProcessor:
                 except ImageDecodeError as exc:
                     conn.rollback()
                     unreadable_images += 1
-                    logger.warning("Skipping undecodable image %s: %s", image_path, exc)
+                    logger.debug("Skipping undecodable image %s: %s", image_path, exc)
                     last_error = _report_import_issue(
                         progress_callback, image_path, "image_unreadable", unreadable_images=unreadable_images,
                     )
@@ -913,6 +913,8 @@ class ImportProcessor:
                         }
                     )
 
+            if unreadable_images:
+                logger.warning("Skipped %d files that could not be decoded as images", unreadable_images)
             self._raise_if_cancelled(cancel_event)
             verify_source_root()
             if image_paths and successful_images == 0:

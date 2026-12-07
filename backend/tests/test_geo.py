@@ -36,7 +36,9 @@ class GeoMetadataTest(unittest.TestCase):
             path = Path(folder) / "broken.jpg"
             self.assertEqual(geo.extract_image_metadata(path), (None, None, None))
             path.write_bytes(b"not a JPEG")
-            self.assertEqual(geo.extract_image_metadata(path), (None, None, None))
+            with self.assertNoLogs("face_manager.geo", level="DEBUG"):
+                metadata = geo.extract_image_metadata(path, include_timing=True)
+            self.assertEqual(metadata, (None, None, None, None, "missing"))
 
     def test_large_library_map_payload_is_bounded_without_losing_photos(self):
         with tempfile.TemporaryDirectory() as folder:
