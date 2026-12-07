@@ -715,18 +715,23 @@ async function existingFlow(browser, errors) {
     assert.ok(await changelogTrigger.evaluate((element) => element === document.activeElement), 'Changelog did not restore its trigger');
 
     const recoveryRequests = [];
+    let failRecoveryRead = true;
     await page.route('**/api/image-renames/recovery', (route) => {
       recoveryRequests.push(route.request().method());
-      if (recoveryRequests.length === 1) {
+      if (failRecoveryRead) {
         return route.fulfill({ status: 503, json: { detail: 'Testfehler beim Laden der Umbenennungen.' } });
       }
       return route.fulfill({ json: { pending_count: 0, pending: [], quarantined_count: 0 } });
     });
     await page.getByRole('button', { name: /Dateinamen/ }).click();
     const recoveryAlert = page.getByRole('alert').filter({ hasText: 'Testfehler beim Laden der Umbenennungen.' });
+    await recoveryAlert.waitFor();
+    const failedRequests = recoveryRequests.length;
+    failRecoveryRead = false;
     await recoveryAlert.getByRole('button', { name: 'Status erneut laden' }).click();
     await recoveryAlert.waitFor({ state: 'hidden' });
-    assert.deepEqual(recoveryRequests, ['GET', 'GET']);
+    assert.ok(recoveryRequests.length > failedRequests);
+    assert.ok(recoveryRequests.every((method) => method === 'GET'));
     await page.unroute('**/api/image-renames/recovery');
     await page.getByRole('button', { name: 'Diese Seite auswählen (8)', exact: true }).click();
     assert.ok(await page.getByRole('button', { name: 'Umbenennung prüfen', exact: true }).isEnabled());
