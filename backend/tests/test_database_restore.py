@@ -1,6 +1,7 @@
 """Database restore retains a consistent copy of the previous library."""
 
 from contextlib import ExitStack, closing
+import asyncio
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -38,6 +39,58 @@ def marker_at(path: Path) -> str:
 
 
 class DatabaseRestoreTest(unittest.TestCase):
+    def test_database_export_downloads_snapshot_and_removes_temporary_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "library.sqlite"
+            make_database(source, "exported")
+            with (
+                patch.object(app, "DB_PATH", str(source)),
+                patch.object(app, "get_conn", side_effect=lambda: sqlite3.connect(source)),
+                patch.object(tempfile, "tempdir", folder),
+            ):
+                response = TestClient(app.app).get("/api/database/export", headers={"Range": "invalid"})
+                status = TestClient(app.app).get("/api/database/export-status")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["Content-Type"], "application/octet-stream")
+            self.assertEqual(response.headers["Content-Length"], str(len(response.content)))
+            self.assertEqual(response.headers["Content-Disposition"], 'attachment; filename="face-manager-database.sqlite"')
+            self.assertEqual(list(root.glob("face-manager-export-*.sqlite")), [])
+            self.assertTrue(status.json()["generated_at"])
+            downloaded = root / "downloaded.sqlite"
+            downloaded.write_bytes(response.content)
+            self.assertEqual(marker_at(downloaded), "exported")
+
+    def test_database_export_removes_temporary_file_if_snapshot_fails(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(tempfile, "tempdir", folder),
+            patch.object(app, "snapshot_database_backup", side_effect=sqlite3.OperationalError("backup failed")),
+            patch.object(app, "record_library_export") as record,
+            self.assertLogs("face_manager", level="ERROR"),
+        ):
+            with self.assertRaises(sqlite3.OperationalError):
+                app.api_export_database()
+            self.assertEqual(list(Path(folder).iterdir()), [])
+            record.assert_not_called()
+
+    def test_database_export_removes_temporary_file_after_interrupted_send(self):
+        async def receive():
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            if message["type"] == "http.response.body":
+                raise asyncio.CancelledError
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "snapshot.sqlite"
+            make_database(path, "interrupted")
+            response = app._DatabaseExportResponse(path)
+            scope = {"type": "http", "asgi": {"spec_version": "2.4"}}
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(response(scope, receive, send))
+            self.assertFalse(path.exists())
+
     def test_waiting_actions_cannot_change_the_restored_library(self):
         class LibraryChangesBeforeLock:
             def acquire(self, *, timeout=None):

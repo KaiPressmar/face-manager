@@ -12,10 +12,15 @@ Requests, nicht in diese Versionshinweise.
 ### Verbessert
 
 - Du kannst Speicherwarnungen für absichtlich getrennte Datenträger unter „Aktivitäten“ ausblenden. Face Manager prüft die Verbindung weiter.
+- Die Bilderansicht lädt beim Start weniger Daten.
+- Große Sicherungsexporte benötigen weniger Arbeitsspeicher.
 
 ### Behoben
 
 - Unter „Aktivitäten“ verschwinden Speicherwarnungen für Ordner, die Face Manager nach einem Speicherortwechsel nicht mehr verwendet.
+- Nach einem kurzen Verbindungsfehler aktualisiert die Inhaltssuche den Fortschritt wieder automatisch.
+- Die Einstellungen zur Bildähnlichkeit melden, wenn die Vorbereitung auf freien Speicherplatz wartet.
+- Wenn der Status unterbrochener Umbenennungen nicht geladen werden kann, zeigt Face Manager den Fehler an und bietet einen erneuten Versuch an.
 
 ## [0.26.1] - 2026-12-04
 

@@ -3,7 +3,7 @@ import {
   clearVisualSearchIndex,
   fetchVisualSearchStatus,
   updateVisualSearchSettings,
-  visualSearchStateLabels,
+  visualSearchStatusLabel,
   type VisualSearchStatus,
 } from "../visual-search/visualSearchApi";
 
@@ -62,7 +62,7 @@ export default function VisualSearchSettings() {
     </p>
     {status ? <>
       <p className="settings-card__copy">
-        {visualSearchStateLabels[status.state]}
+        {visualSearchStatusLabel(status)}
         {status.enabled && status.total > 0 && ` · ${number.format(status.indexed)} von ${number.format(status.total)} Fotos erfasst`}
       </p>
       <div className="settings-actions">

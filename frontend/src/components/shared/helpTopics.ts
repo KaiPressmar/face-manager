@@ -196,6 +196,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Endgültige Namen kontrollieren",
         text: "Markiere die gewünschten Dateien und wähle „Umbenennung prüfen“. Dort siehst du die endgültigen Namen. Erst deine Bestätigung ändert die Dateien.",
+        note: "Wenn der Status unterbrochener Umbenennungen nicht geladen werden konnte, wähle „Status erneut laden“.",
         anchors: ["rename-review"],
       },
     ],

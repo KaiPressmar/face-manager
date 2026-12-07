@@ -7,6 +7,8 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
   let enabled = false;
   let boosted = false;
   let paused = false;
+  let indexed = 2;
+  let failNextStatus = false;
   let albumId;
   let query;
   let releaseBoost;
@@ -14,7 +16,7 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
   const zip = Buffer.from('mock pack for the upload contract');
   const status = () => ({
     enabled, paused, state: enabled ? paused ? 'paused' : 'indexing' : 'disabled',
-    indexed: enabled ? 2 : 0, total: 85, unavailable: 0, limit: 50000, encoder_version: 'fixture',
+    indexed: enabled ? indexed : 0, total: 85, unavailable: 0, limit: 50000, encoder_version: 'fixture',
     model_installed: installed, model_bytes: 377366538, model_health: installed ? 'ready' : 'missing',
   });
 
@@ -32,6 +34,11 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     await page.route('**/api/semantic-search/**', (route) => {
       const request = route.request();
       const endpoint = new URL(request.url()).pathname.split('/').at(-1);
+      if (endpoint === 'status' && request.method() === 'GET' && failNextStatus) {
+        failNextStatus = false;
+        indexed = 3;
+        return route.fulfill({ status: 503, json: { detail: 'Status vorübergehend nicht erreichbar.' } });
+      }
       if (endpoint === 'model') {
         assert.equal(request.method(), 'POST');
         assert.equal(request.headers()['content-type'], 'application/zip');
@@ -84,6 +91,13 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     await dialog.getByRole('button', { name: 'Modell herunterladen und installieren' }).click();
     await dialog.getByRole('button', { name: 'Inhaltssuche aktivieren' }).click();
     assert.equal(downloadAttempts, 2);
+    await dialog.getByText('Inhaltssuche verwalten', { exact: true }).click();
+    await dialog.getByText('2 von 85 Fotos erfasst', { exact: false }).waitFor();
+    failNextStatus = true;
+    await dialog.getByRole('alert').filter({ hasText: 'Status vorübergehend nicht erreichbar.' }).waitFor();
+    await dialog.getByText('3 von 85 Fotos erfasst', { exact: false }).waitFor();
+    assert.equal(await dialog.getByRole('button', { name: 'Status erneut laden' }).count(), 0);
+    await dialog.getByText('Inhaltssuche verwalten', { exact: true }).click();
     await dialog.getByRole('searchbox', { name: 'Fotoinhalt beschreiben' }).fill('Hund am Strand');
     await dialog.getByRole('button', { name: 'Nach Inhalt suchen', exact: true }).click();
     await dialog.getByRole('button', { name: first.filename, exact: true }).waitFor();

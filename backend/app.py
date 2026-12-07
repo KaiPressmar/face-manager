@@ -2047,38 +2047,45 @@ def api_auto_tune_cluster_threshold(
     return result
 
 
+class _DatabaseExportResponse(StreamingResponse):
+    def __init__(self, path: Path):
+        self._path = path
+        super().__init__(
+            iter(self._read_chunk, b""),
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": 'attachment; filename="face-manager-database.sqlite"',
+                "Content-Length": str(path.stat().st_size),
+            },
+        )
+
+    def _read_chunk(self) -> bytes:
+        return self._source.read(256 * 1024)
+
+    async def __call__(self, scope, receive, send):
+        try:
+            with self._path.open("rb") as self._source:
+                await super().__call__(scope, receive, send)
+        finally:
+            self._path.unlink(missing_ok=True)
+
+
 @app.get("/api/database/export")
 def api_export_database():
     """Export a consistent SQLite snapshot of the current database."""
     ensure_database_is_idle()
-    fd, temp_path = tempfile.mkstemp(suffix=".sqlite", prefix="face-manager-export-")
-    os.close(fd)
-
-    source = get_conn()
-    target = sqlite3.connect(temp_path)
+    fd, name = tempfile.mkstemp(suffix=".sqlite", prefix="face-manager-export-")
+    path = Path(name)
     try:
-        source.backup(target)
-        target.execute("PRAGMA journal_mode = DELETE")
-        target.commit()
-        with open(temp_path, "rb") as exported:
-            payload = exported.read()
+        os.close(fd)
+        snapshot_database_backup(path)
+        response = _DatabaseExportResponse(path)
+        record_library_export(Path(DB_PATH).parent)
+        return response
     except Exception:
         logger.exception("Database export failed")
+        path.unlink(missing_ok=True)
         raise
-    finally:
-        target.close()
-        source.close()
-        if os.path.exists(temp_path):
-            os.unlink(temp_path)
-
-    record_library_export(Path(DB_PATH).parent)
-    return Response(
-        payload,
-        media_type="application/octet-stream",
-        headers={
-            "Content-Disposition": 'attachment; filename="face-manager-database.sqlite"'
-        },
-    )
 
 
 @app.get("/api/database/export-status")

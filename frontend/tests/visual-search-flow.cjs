@@ -10,9 +10,11 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
   let prepare = false;
   let indexCleared = false;
   let failExample = true;
+  let storageLimited = false;
   const status = () => ({
     enabled, paused, state: !enabled ? 'disabled' : paused ? 'paused' : prepare ? 'indexing' : 'pending',
     indexed: prepare && !indexCleared ? 12 : 0, total: 85, unavailable: 0, limit: 50000, encoder_version: 'fixture',
+    storage_limited: storageLimited,
   });
   const gallery = page.getByRole('dialog', { name: 'Bildansicht', exact: true });
   const dialog = page.getByRole('dialog', { name: 'Ähnliche Fotos suchen', exact: true });
@@ -139,6 +141,10 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
     await dialog.getByRole('button', { name: 'Suchindex jetzt löschen', exact: true }).click();
     await dialog.getByRole('heading', { name: 'Bildvergleich' }).waitFor({ state: 'hidden' });
     assert.ok(requests.includes('DELETE index'));
+    storageLimited = true;
+    await page.goto(`${webBase}/#/einstellungen/daten`);
+    const visualSettings = page.getByRole('region', { name: 'Bildähnlichkeit', exact: true });
+    await visualSettings.getByText('Die Vorbereitung wartet auf freien Speicherplatz.', { exact: false }).waitFor();
     console.log('PASS visual search: opt-in, partial pause, nested Back, comparison, raw local example, album and person scope, compact results and clear');
   } finally {
     if (albumId) await page.request.delete(`${webBase}/api/albums/${albumId}`);

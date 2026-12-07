@@ -458,6 +458,9 @@ async function collectSourcesFlow(browser, errors) {
 
 async function mapFlow(browser, errors) {
   const page = await newPage(browser, 1440, 1000, errors);
+  const stalePageFetched = gate();
+  const releaseStalePage = gate();
+  const stalePageFinished = gate();
   const waitForCount = (count) => page.waitForFunction(
     (expected) => document.querySelector('.gps-page__results-head > span')?.textContent === `${expected} Fotos`, count,
   );
@@ -618,20 +621,38 @@ async function mapFlow(browser, errors) {
     assert.equal(await page.locator('.gps-page__photo').count(), 36);
     await page.unroute('**/api/map/images?**');
     await page.route('**/api/map/images?**', async (route) => {
-      if (new URL(route.request().url()).searchParams.has('before_id')) {
-        await new Promise((resolve) => setTimeout(resolve, 800));
+      if (!new URL(route.request().url()).searchParams.has('before_id')) {
+        return route.continue();
       }
-      await route.continue().catch(() => {});
+      try {
+        const response = await route.fetch();
+        stalePageFetched.release(response.ok());
+        await releaseStalePage.ready;
+        await route.fulfill({ response }).catch(() => {});
+      } finally {
+        stalePageFetched.release(false);
+        stalePageFinished.release();
+      }
+    });
+    const paginationRetry = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return url.pathname === '/api/map/images' && url.searchParams.has('before_id');
     });
     await page.getByRole('button', { name: 'Weitere Fotos erneut laden', exact: true }).click();
+    await paginationRetry;
+    assert.ok(await stalePageFetched.ready, 'The previous viewport had a successful pending pagination response');
     await page.getByLabel('Kartenausschnitt', { exact: true }).selectOption('Europa');
     await waitForCount(29);
-    await page.waitForTimeout(900);
-    assert.equal(await page.locator('.gps-page__photo').count(), 29);
+    releaseStalePage.release();
+    await stalePageFinished.ready;
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await viewportRegion.inputValue(), 'Europa');
+    assert.equal(await page.locator('.gps-page__results .gps-page__photo').count(), 29);
     await page.unroute('**/api/map/images?**');
     await screenshot(page, 'map');
     console.log('PASS map flow: pagination, dates, region, marker, gallery, retry, stale requests');
   } finally {
+    releaseStalePage.release();
     await page.close();
   }
 }
@@ -693,7 +714,20 @@ async function existingFlow(browser, errors) {
     await changelog.waitFor({ state: 'hidden' });
     assert.ok(await changelogTrigger.evaluate((element) => element === document.activeElement), 'Changelog did not restore its trigger');
 
+    const recoveryRequests = [];
+    await page.route('**/api/image-renames/recovery', (route) => {
+      recoveryRequests.push(route.request().method());
+      if (recoveryRequests.length === 1) {
+        return route.fulfill({ status: 503, json: { detail: 'Testfehler beim Laden der Umbenennungen.' } });
+      }
+      return route.fulfill({ json: { pending_count: 0, pending: [], quarantined_count: 0 } });
+    });
     await page.getByRole('button', { name: /Dateinamen/ }).click();
+    const recoveryAlert = page.getByRole('alert').filter({ hasText: 'Testfehler beim Laden der Umbenennungen.' });
+    await recoveryAlert.getByRole('button', { name: 'Status erneut laden' }).click();
+    await recoveryAlert.waitFor({ state: 'hidden' });
+    assert.deepEqual(recoveryRequests, ['GET', 'GET']);
+    await page.unroute('**/api/image-renames/recovery');
     await page.getByRole('button', { name: 'Diese Seite auswählen (8)', exact: true }).click();
     assert.ok(await page.getByRole('button', { name: 'Umbenennung prüfen', exact: true }).isEnabled());
     await page.getByRole('button', { name: 'Auswahl aufheben', exact: true }).click();

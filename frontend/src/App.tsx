@@ -3,10 +3,6 @@ import Layout from "./components/layout/Layout";
 import type { TopbarAction } from "./components/layout/Topbar";
 import type { HelpAdvance, HelpDestination, HelpMapAction, HelpTopic } from "./components/shared/helpTopics";
 import PeopleWorkspace from "./components/people/PeoplePage";
-import ReviewWorkspace from "./components/clusters/ClusterPage";
-import PersonDirectory from "./components/clusters/PersonDirectory";
-import RenameWorkspace from "./components/renaming/ImageRenamePage";
-import SettingsWorkspace from "./components/settings/SettingsPage";
 import { VisualSearchNavigationContext } from "./components/visual-search/VisualSearchNavigation";
 import type { FaceReviewGroupKey } from "./utils/api";
 import { useSharedLibrary } from "./hooks/useSharedLibrary";
@@ -59,9 +55,10 @@ export interface ClusterNavigationTarget {
 }
 
 const PeoplePage = memo(PeopleWorkspace);
-const ClusterPage = memo(ReviewWorkspace);
-const ImageRenamePage = memo(RenameWorkspace);
-const SettingsPage = memo(SettingsWorkspace);
+const ClusterPage = memo(lazy(() => import("./components/clusters/ClusterPage")));
+const PersonDirectory = lazy(() => import("./components/clusters/PersonDirectory"));
+const ImageRenamePage = memo(lazy(() => import("./components/renaming/ImageRenamePage")));
+const SettingsPage = memo(lazy(() => import("./components/settings/SettingsPage")));
 const MapPage = memo(lazy(() => import("./components/map/MapPage")));
 const AssignmentReview = lazy(() => import("./components/clusters/AssignmentReview"));
 const HelpTour = lazy(() => import("./components/shared/HelpTour"));
@@ -224,6 +221,7 @@ const App: React.FC = () => {
   // of refetching and remounting.
   const visitedRef = useRef<Set<AppPage>>(new Set([page]));
   const reviewWorkspaceVisited = useRef(false);
+  const personDirectoryVisited = useRef(false);
   visitedRef.current.add(page);
 
   const reviewToken = useRef(0);
@@ -506,6 +504,7 @@ const App: React.FC = () => {
       case "review": {
         const directory = clusterNavigationTarget?.reviewView === "directory";
         const assignments = clusterNavigationTarget?.reviewView === "assignments";
+        if (active && directory) personDirectoryVisited.current = true;
         if (active && !directory && !assignments) reviewWorkspaceVisited.current = true;
         return (
           <>
@@ -514,18 +513,20 @@ const App: React.FC = () => {
                 {reviewPhotoOrigin.photoId ? "Zurück zum Foto" : "Zurück zu den Bildern"}
               </button>
             </div>}
-            <div hidden={!directory}>
-              <PersonDirectory
-                active={active && directory}
-                personId={directory ? clusterNavigationTarget?.personId : undefined}
-                onOpenPerson={(personId) => handleNavigateReview({ reviewView: "directory", personId })}
-                onBack={() => handleNavigateReview({ reviewView: "directory" })}
-                onReview={openGeneralReview}
-                onReviewAssignments={(personId) => handleNavigateReview({ reviewView: "assignments", personId })}
-                onCorrect={(person) => handleNavigateReview({ reviewView: "people", personId: person.id, personName: person.name })}
-                onNavigateToCluster={handleNavigateToCluster}
-              />
-            </div>
+            {personDirectoryVisited.current && <div hidden={!directory}>
+              <Suspense fallback={<p role="status">Personen werden geladen …</p>}>
+                <PersonDirectory
+                  active={active && directory}
+                  personId={directory ? clusterNavigationTarget?.personId : undefined}
+                  onOpenPerson={(personId) => handleNavigateReview({ reviewView: "directory", personId })}
+                  onBack={() => handleNavigateReview({ reviewView: "directory" })}
+                  onReview={openGeneralReview}
+                  onReviewAssignments={(personId) => handleNavigateReview({ reviewView: "assignments", personId })}
+                  onCorrect={(person) => handleNavigateReview({ reviewView: "people", personId: person.id, personName: person.name })}
+                  onNavigateToCluster={handleNavigateToCluster}
+                />
+              </Suspense>
+            </div>}
             {active && assignments && <Suspense fallback={<p role="status">Zuordnungen werden geladen …</p>}>
               <AssignmentReview key={`${clusterNavigationTarget?.personId ?? "all"}/${clusterNavigationTarget?.assignmentFaceId ?? "all"}`}
                 personId={clusterNavigationTarget?.personId} faceId={clusterNavigationTarget?.assignmentFaceId}
@@ -534,32 +535,38 @@ const App: React.FC = () => {
                 onNavigateReview={handleNavigateReview} onNavigateToCluster={handleNavigateToCluster} />
             </Suspense>}
             {reviewWorkspaceVisited.current && <div hidden={directory || assignments} className="review-workspace-slot">
-              <ClusterPage
-                navigationTarget={clusterNavigationTarget}
-                active={active && !directory && !assignments}
-                sharedLibrary={sharedLibrary}
-                onNavigateReview={handleNavigateReview}
-                onLeaveSharedReview={handleLeaveSharedReview}
-              />
+              <Suspense fallback={<p role="status">Gesichter werden geladen …</p>}>
+                <ClusterPage
+                  navigationTarget={clusterNavigationTarget}
+                  active={active && !directory && !assignments}
+                  sharedLibrary={sharedLibrary}
+                  onNavigateReview={handleNavigateReview}
+                  onLeaveSharedReview={handleLeaveSharedReview}
+                />
+              </Suspense>
             </div>}
           </>
         );
       }
       case "renaming":
         return (
-          <ImageRenamePage
-            active={active}
-            onOpenFilenameSettings={handleOpenFilenameSettings}
-          />
+          <Suspense fallback={<p role="status">Dateinamen werden geladen …</p>}>
+            <ImageRenamePage
+              active={active}
+              onOpenFilenameSettings={handleOpenFilenameSettings}
+            />
+          </Suspense>
         );
       case "settings":
         return (
-          <SettingsPage
-            active={active}
-            activeSection={settingsSection}
-            onNavigateSection={handleNavigateSettingsSection}
-            sharedLibrary={sharedLibrary}
-          />
+          <Suspense fallback={<p role="status">Einstellungen werden geladen …</p>}>
+            <SettingsPage
+              active={active}
+              activeSection={settingsSection}
+              onNavigateSection={handleNavigateSettingsSection}
+              sharedLibrary={sharedLibrary}
+            />
+          </Suspense>
         );
     }
   };

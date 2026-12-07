@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchSemanticSearchStatus, type SemanticSearchStatus } from "./semanticSearchApi";
 
+const STATUS_POLL_MS = 4000;
+const MAX_STATUS_RETRY_MS = 30000;
+
 export function useSemanticSearchStatus() {
   const [status, setStatus] = useState<SemanticSearchStatus>();
   const [error, setError] = useState("");
@@ -13,17 +16,22 @@ export function useSemanticSearchStatus() {
     if (busy) return;
     const controller = new AbortController();
     let timer: number | undefined;
+    let retryDelay = STATUS_POLL_MS;
     async function read() {
       try {
         const next = await fetchSemanticSearchStatus(controller.signal);
         if (controller.signal.aborted) return;
         setStatus(next);
         setError("");
+        retryDelay = STATUS_POLL_MS;
         if (next.enabled && !next.paused && next.state !== "unavailable") {
-          timer = window.setTimeout(() => void read(), 4000);
+          timer = window.setTimeout(() => void read(), STATUS_POLL_MS);
         }
       } catch (failure) {
-        if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : "Status konnte nicht geladen werden.");
+        if (controller.signal.aborted) return;
+        setError(failure instanceof Error ? failure.message : "Status konnte nicht geladen werden.");
+        timer = window.setTimeout(() => void read(), retryDelay);
+        retryDelay = Math.min(retryDelay * 2, MAX_STATUS_RETRY_MS);
       }
     }
     void read();

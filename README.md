@@ -234,6 +234,8 @@ Unter **Dateinamen** markierst du Dateien über das Kontrollkästchen oder den D
 Nach einem Abbruch prüft Face Manager offene Umbenennungen. Unter **Unterbrochene Umbenennungen** kannst du die betroffenen Pfade kopieren und die Prüfung erneut starten.
 Unter **Umbenennungen aus einer Sicherung** findest du Pfade aus fremden Bibliothekssicherungen zur manuellen Prüfung. Du kannst die Bibliothek währenddessen weiterverwenden.
 
+Falls Face Manager den Status unterbrochener Umbenennungen nicht laden kann, versuche es mit **Status erneut laden**.
+
 ![Dateiliste mit aktuellen und vorgeschlagenen Namen und zwei markierten Dateien](docs/screenshots/filenames.webp)
 
 </details>
