@@ -445,6 +445,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         limit: PAGE_SIZE,
         offset,
         signal,
+        prefetch: true,
       });
       if (
         signal?.aborted || !isMountedRef.current ||

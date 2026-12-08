@@ -27,6 +27,8 @@ def make_database(path: Path, marker: str) -> None:
                 bbox_x INTEGER, bbox_y INTEGER, bbox_w INTEGER, bbox_h INTEGER);
             CREATE TABLE cluster (id INTEGER PRIMARY KEY, label TEXT, person_id INTEGER);
             CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT);
+            CREATE TABLE photo_index_change_state (id INTEGER PRIMARY KEY CHECK (id = 1), epoch TEXT NOT NULL);
+            INSERT INTO photo_index_change_state VALUES (1, 'fixture-journal-epoch');
         """)
         connection.execute("CREATE TABLE marker (value TEXT)")
         connection.execute("INSERT INTO marker VALUES (?)", (marker,))
@@ -36,6 +38,11 @@ def make_database(path: Path, marker: str) -> None:
 def marker_at(path: Path) -> str:
     with closing(sqlite3.connect(path)) as connection:
         return connection.execute("SELECT value FROM marker").fetchone()[0]
+
+
+def index_epoch_at(path: Path) -> str:
+    with closing(sqlite3.connect(path)) as connection:
+        return connection.execute("SELECT epoch FROM photo_index_change_state WHERE id = 1").fetchone()[0]
 
 
 class DatabaseRestoreTest(unittest.TestCase):
@@ -141,6 +148,29 @@ class DatabaseRestoreTest(unittest.TestCase):
             result = app.api_update_settings({"ui_theme": "dark"}, expected_library_id="new-library")
             self.assertEqual((result["ui_theme"], result["library_id"]), ("dark", "new-library"))
             set_ui_theme.assert_called_once_with("dark", conn=ANY)
+
+    def test_database_restore_rotates_index_epoch_before_admitting_reads(self):
+        with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:
+            current = Path(folder) / "database.sqlite"
+            incoming = Path(folder) / "incoming.sqlite"
+            make_database(current, "old")
+            make_database(incoming, "new")
+            before = index_epoch_at(current)
+            self.assertEqual(index_epoch_at(incoming), before)
+            self._isolate_restore(patches, current)
+            patches.enter_context(patch.object(app, "init_db"))
+            commit_restore = app.commit_restore
+
+            def commit_with_rotated_epoch(path):
+                self.assertTrue(library.restoring)
+                self.assertNotEqual(index_epoch_at(path), before)
+                return commit_restore(path)
+
+            commit = patches.enter_context(patch.object(app, "commit_restore", side_effect=commit_with_rotated_epoch))
+            self.assertEqual(app.api_import_database(incoming.read_bytes()), {"status": "imported"})
+            commit.assert_called_once_with(current)
+            self.assertNotEqual(index_epoch_at(current), before)
+            self.assertEqual(index_epoch_at(app._latest_restore_backup()), before)
 
     def test_database_restore_keeps_device_preview_policy(self):
         with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:

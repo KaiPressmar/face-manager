@@ -7,6 +7,7 @@ import { VisualSearchNavigationContext } from "./VisualSearchNavigation";
 import SemanticSearchControls from "./SemanticSearchControls";
 import { searchPhotoContent, type SemanticSearchResult, type SemanticSearchScope } from "./semanticSearchApi";
 import { useSemanticSearchStatus } from "./useSemanticSearchStatus";
+import { photoIndexBlockedReasonLabel } from "./visualSearchApi";
 import "./visual-search.css";
 
 export default function SemanticSearchDialog({ scope, onClose }: {
@@ -29,6 +30,7 @@ export default function SemanticSearchDialog({ scope, onClose }: {
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState("");
   const canSearch = Boolean(control.status?.enabled && control.status.indexed > 0);
+  const preparationHint = photoIndexBlockedReasonLabel(control.status?.blocked_reason);
   const partialResult = result && (result.coverage?.indexed !== undefined
     ? result.coverage.indexed < result.coverage.total : result.status.indexed < result.status.total);
   useModalFocus(dialog, onClose, !control.busy);
@@ -94,7 +96,7 @@ export default function SemanticSearchDialog({ scope, onClose }: {
           <option value="all">Ganze Bibliothek</option>
         </select></label>}
         <button type="submit" className="primary-button" disabled={!canSearch || searching || !text.trim()}>Nach Inhalt suchen</button>
-        {!canSearch && <p role="status">Sobald erste Fotos vorbereitet sind, kannst du sie durchsuchen.</p>}
+        {!canSearch && <p role="status">{preparationHint ?? "Sobald erste Fotos vorbereitet sind, kannst du sie durchsuchen."}</p>}
       </form>}
       {searching && <p role="status">Fotos werden gesucht …</p>}
       {error && <p role="alert">{error}</p>}

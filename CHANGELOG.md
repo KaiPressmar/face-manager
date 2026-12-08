@@ -23,6 +23,9 @@ Requests, nicht in diese Versionshinweise.
 - Du kannst Speicherwarnungen für absichtlich getrennte Datenträger unter „Aktivitäten“ ausblenden. Face Manager prüft die Verbindung weiter.
 - Die Bilderansicht lädt beim Start weniger Daten.
 - Große Fotoimporte laufen zügiger weiter, während du Bilder ansiehst oder Gesichter prüfst.
+- Bildähnlichkeit und Inhaltssuche bereiten Fotos schneller vor und arbeiten beim Durchsehen der Bibliothek weiter.
+- Unter „Aktivitäten“ siehst du, was die Fotoindizes gerade vorbereiten und worauf sie warten.
+- Bei der Suche nach ähnlichen Fotos wird das ausgewählte Foto bevorzugt vorbereitet, und Suchen in Alben und Personenansichten starten schneller.
 - Bei vorhandener Vorschau zeigt die Galerie das Foto bereits an, während das Original lädt.
 - Auch große Sammlungen mit vielen Gesichtern lassen sich zuverlässig importieren und schneller neu gruppieren.
 - Kartenbewegungen werden flüssiger angezeigt und der Reiseverlauf lädt schneller.
