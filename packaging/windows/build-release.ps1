@@ -1,6 +1,8 @@
 param(
     [switch]$RequireSigned,
-    [switch]$FastValidationInstaller
+    [switch]$FastValidationInstaller,
+    # CI workflows run the clean installation check as a separate parallel job.
+    [switch]$SkipInstallSmoke
 )
 
 $ErrorActionPreference = "Stop"
@@ -112,7 +114,7 @@ if ($installerProductVersion -ne $version) {
     throw "Installer product version is '$installerProductVersion', expected '$version'"
 }
 
-if ($env:CI -eq "true") {
+if ($env:CI -eq "true" -and -not $SkipInstallSmoke) {
     & (Join-Path $scriptDir "test-installed-runtime.ps1") -Installer $installerPath -Version $version
 }
 

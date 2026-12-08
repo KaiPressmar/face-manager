@@ -112,19 +112,25 @@ def main() -> None:
     if "ChangesAssociations=yes" not in installer:
         raise RuntimeError("Windows installer does not notify the Shell about icon updates")
 
-    release_workflow = (PROJECT_ROOT / ".github/workflows/release.yml").read_text(
-        encoding="utf-8"
-    )
-    windows_job = re.search(r"(?ms)^  windows-installer:\n(.*?)(?=^  [\w-]+:|\Z)", release_workflow)
-    if windows_job is None:
-        raise RuntimeError("Windows installer job is missing")
-    windows_job = windows_job.group(1)
-    if "backend/requirements-desktop-gpu.txt" not in windows_job:
+    def workflow_job(path, name):
+        workflow = (PROJECT_ROOT / path).read_text(encoding="utf-8")
+        job = re.search(rf"(?ms)^  {re.escape(name)}:\n(.*?)(?=^  [\w-]+:|\Z)", workflow)
+        if job is None:
+            raise RuntimeError(f"Job {name} is missing from {path}")
+        return job.group(1)
+
+    build_job = workflow_job(".github/workflows/windows-installer.yml", "build")
+    if "backend/requirements-desktop-gpu.txt" not in build_job:
         raise RuntimeError("Windows GPU dependencies are missing from the pip cache key")
+    if "matrix:" in build_job or "INSTALLER_SUFFIX" in build_job:
+        raise RuntimeError("Windows release builds must publish one installer")
+    release_build = workflow_job(".github/workflows/release.yml", "windows-installer")
+    if "uses: ./.github/workflows/windows-installer.yml" not in release_build:
+        raise RuntimeError("The release must build with the shared Windows installer workflow")
+    release_upload = workflow_job(".github/workflows/release.yml", "windows-upload")
     if (
-        "matrix:" in windows_job
-        or "INSTALLER_SUFFIX" in windows_job
-        or '"dist/FaceManager-Setup-$env:VERSION.exe.sha256"' not in windows_job
+        "matrix:" in release_upload
+        or '"dist/FaceManager-Setup-${VERSION}.exe.sha256"' not in release_upload
     ):
         raise RuntimeError("Windows release builds must publish one installer")
 

@@ -503,12 +503,18 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     assert.ok(await detail.getByRole('button', { name: 'Zuordnung als Referenz bestätigen' }).isDisabled());
     assert.equal(await detail.getByRole('combobox').count(), 0, 'Multiple known co-photo faces could be assigned to one name');
     await detail.getByRole('button', { name: /Zu den Hinweisen/ }).press('Enter');
-    await page.getByRole('button', { name: /^Möglicher Widerspruch zu bestätigten Referenzen/ }).press('Enter');
+    // Closing a case returns focus to its list entry on the next animation frame.
+    // Wait for it: a key press sent before that frame would reach the closed case.
+    await page.getByRole('button', { name: /^Getrennte Gesichter auf Kopien desselben Fotos/ })
+      .and(page.locator(':focus')).waitFor();
+    const trustedConflictOpener = page.getByRole('button', { name: /^Möglicher Widerspruch zu bestätigten Referenzen/ });
+    await trustedConflictOpener.press('Enter');
     await detail.getByText('Vergleichsprofil', { exact: false }).first().waitFor();
     assert.equal(await detail.getByRole('checkbox').count(), 0);
     assert.equal(await detail.getByRole('button', { name: /zuordnen|verschieben|aussortieren|Referenz bestätigen|Zusammenführung/i }).count(), 0);
     assert.equal(await detail.getByRole('button', { name: 'Vergleichsprofil öffnen' }).count(), 1);
     await detail.getByRole('button', { name: /Zu den Hinweisen/ }).press('Enter');
+    await trustedConflictOpener.and(page.locator(':focus')).waitFor();
     showUnnamedCopy = true;
     await considerPairs.check();
     await page.getByRole('button', { name: /^Getrennte Gesichter auf Kopien desselben Fotos/ }).press('Enter');
