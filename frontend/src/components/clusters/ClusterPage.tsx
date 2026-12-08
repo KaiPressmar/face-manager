@@ -31,7 +31,7 @@ import {
   ReviewSuggestion,
   renameCluster,
 } from "../../utils/api";
-import { subscribeToTopic } from "../../utils/events";
+import { subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import ClusterFacesGrid from "./ClusterFacesGrid";
@@ -298,6 +298,12 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const appendedSectionFocus = useRef<{ key: string; scope: string }>();
   const liveRefreshTimerRef = useRef<number | null>(null);
   const needsCatchUpRefreshRef = useRef(false);
+  const reviewLiveRevision = useRef(0);
+  const reviewConnection = useRef<"connecting" | "open" | "closed">();
+  const reviewConnectionOpened = useRef(false);
+  const suggestionsBootstrapped = useRef(false);
+  const suggestionsNeedRefresh = useRef(false);
+  const followupSuggestions = useRef(false);
   const getDetailScroller = React.useCallback(
     () => {
       const inner = detailContentRef.current;
@@ -778,9 +784,12 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     }
   });
 
-  const loadSuggestions = React.useCallback(async () => {
+  const loadSuggestions = React.useCallback(async function load() {
     if (suggestionMutation.current) return;
-    suggestionRequest.current?.abort();
+    if (suggestionRequest.current && !suggestionRequest.current.signal.aborted) {
+      followupSuggestions.current = true;
+      return;
+    }
     const request = new AbortController();
     suggestionRequest.current = request;
     try {
@@ -796,13 +805,23 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       setReviewSuggestions(people.libraryId ? reviews.filter((item) => item.library_id === people.libraryId) : reviews);
       setSuggestionsPending(people.pending);
       setSuggestionsError(null);
+      suggestionsBootstrapped.current = true;
     } catch {
       if (!request.signal.aborted) {
         captureSuggestionAnchor();
         setSuggestionsError("Die Vorschläge konnten nicht geladen werden.");
       }
     } finally {
-      if (!request.signal.aborted) setSuggestionsLoading(false);
+      if (suggestionRequest.current === request) {
+        suggestionRequest.current = undefined;
+        if (!request.signal.aborted) {
+          setSuggestionsLoading(false);
+          if (followupSuggestions.current) {
+            followupSuggestions.current = false;
+            void load();
+          }
+        }
+      }
     }
   }, [captureSuggestionAnchor]);
 
@@ -915,6 +934,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     groupPhotoRequest.current?.abort();
     suggestionPhotoRequest.current?.abort();
     suggestionRequest.current?.abort();
+    followupSuggestions.current = false;
+    suggestionsBootstrapped.current = false;
     suggestionMutation.current = undefined;
     personManagementRequest.current?.abort();
     invalidatePersonsCache();
@@ -958,12 +979,31 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   }), [active, loadSidebarData]);
 
   useEffect(() => {
-    // Pause background polling while the cluster page is not the visible one so
-    // we do not hit the backend from a kept-alive page in the background.
-    if (!active) {
+    const markDirty = () => {
       needsCatchUpRefreshRef.current = true;
-      return;
-    }
+      reviewLiveRevision.current += 1;
+    };
+    const subscribeRefresh = (refresh: (delay: number, replace: boolean) => void) => {
+      const unsubscribe = subscribeToTopic<{ reason?: string }>("clusters", (update) => {
+        if (update?.reason === "database_import" || update?.reason === "library_identity") return;
+        markDirty();
+        const checkpoint = update?.reason === "background_progress";
+        refresh(checkpoint ? LIVE_REFRESH_BATCH_MS : FINAL_REFRESH_DELAY_MS, !checkpoint);
+      });
+      const unsubscribeConnection = subscribeToConnectionStatus((status) => {
+        const previous = reviewConnection.current;
+        reviewConnection.current = status;
+        if (status !== "open") return;
+        if (reviewConnectionOpened.current && previous !== "open") {
+          markDirty();
+          refresh(FINAL_REFRESH_DELAY_MS, true);
+        }
+        reviewConnectionOpened.current = true;
+      });
+      return () => { unsubscribe(); unsubscribeConnection(); };
+    };
+    // Hidden workspaces keep their revision but do not load a new view.
+    if (!active) return subscribeRefresh(() => {});
     let isMounted = true;
     let refreshInFlight = false;
     let refreshPending = false;
@@ -989,6 +1029,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       }
       refreshInFlight = true;
       const { signal } = libraryRequests.current;
+      const revision = reviewLiveRevision.current;
       // Reclustering is scoped now, so a change usually touches only some
       // groups. Dropping every cached group here would collapse all sections to
       // their reserved height and throw the user's scroll position and marking
@@ -1001,7 +1042,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         await loadTargetDetails(selectedTarget, true);
         if (!isMounted || signal.aborted) return;
         restoreDetailAnchor(anchor);
-        needsCatchUpRefreshRef.current = false;
+        if (revision === reviewLiveRevision.current) needsCatchUpRefreshRef.current = false;
       } finally {
         refreshInFlight = false;
         if (isMounted && refreshPending) {
@@ -1025,41 +1066,17 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       }, delay);
     };
 
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "visible") {
-        needsCatchUpRefreshRef.current = true;
-        maybeRefreshVisibleData(FINAL_REFRESH_DELAY_MS, true);
-      } else {
-        needsCatchUpRefreshRef.current = true;
-      }
-    };
-    const handleWindowFocus = () => {
-      needsCatchUpRefreshRef.current = true;
-      maybeRefreshVisibleData(FINAL_REFRESH_DELAY_MS, true);
+    const refreshIfChanged = () => {
+      if (!document.hidden && needsCatchUpRefreshRef.current) maybeRefreshVisibleData(FINAL_REFRESH_DELAY_MS, true);
     };
     const noteUserActivity = () => {
       userBusyUntil = performance.now() + USER_IDLE_DELAY_MS;
     };
-
-    // Import checkpoints are applied in bounded batches. Final and explicit
-    // changes arrive quickly, but even those wait until scrolling/pointer work
-    // has been idle briefly so the page never moves underneath the user.
-    const unsubscribeClusters = subscribeToTopic<{ reason?: string }>(
-      "clusters",
-      (update) => {
-        if (update?.reason === "database_import") return;
-        needsCatchUpRefreshRef.current = true;
-        const isBackgroundCheckpoint = update?.reason === "background_progress";
-        maybeRefreshVisibleData(
-          isBackgroundCheckpoint ? LIVE_REFRESH_BATCH_MS : FINAL_REFRESH_DELAY_MS,
-          !isBackgroundCheckpoint,
-        );
-      },
-    );
-    document.addEventListener("visibilitychange", handleVisibilityChange);
+    const unsubscribeRefresh = subscribeRefresh(maybeRefreshVisibleData);
+    document.addEventListener("visibilitychange", refreshIfChanged);
     document.addEventListener("scroll", noteUserActivity, true);
     document.addEventListener("pointerdown", noteUserActivity, true);
-    window.addEventListener("focus", handleWindowFocus);
+    window.addEventListener("focus", refreshIfChanged);
 
     if (needsCatchUpRefreshRef.current && !isMutating) {
       maybeRefreshVisibleData(FINAL_REFRESH_DELAY_MS, true);
@@ -1071,11 +1088,11 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         window.clearTimeout(liveRefreshTimerRef.current);
         liveRefreshTimerRef.current = null;
       }
-      unsubscribeClusters();
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      unsubscribeRefresh();
+      document.removeEventListener("visibilitychange", refreshIfChanged);
       document.removeEventListener("scroll", noteUserActivity, true);
       document.removeEventListener("pointerdown", noteUserActivity, true);
-      window.removeEventListener("focus", handleWindowFocus);
+      window.removeEventListener("focus", refreshIfChanged);
     };
   }, [
     active,
@@ -1087,40 +1104,65 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     selectedTarget,
   ]);
 
+  const followSuggestions = !sharedReviewActive && (workspaceView === "suggestions" || Boolean(proposalDetail) ||
+    Boolean(navigationTarget?.autoReview && (suggestionsLoading || suggestionsPending)));
   useEffect(() => {
-    if (!active) return;
+    const canLoad = active && !sharedReviewActive;
     let timer: number | undefined;
-    const schedule = () => {
-      if (document.hidden || timer !== undefined) return;
+    const run = () => {
+      suggestionsNeedRefresh.current = false;
+      void loadSuggestions();
+    };
+    const schedule = (terminal = false) => {
+      suggestionsNeedRefresh.current = true;
+      if (!canLoad || (!followSuggestions && !terminal) || document.hidden || timer !== undefined) return;
       timer = window.setTimeout(() => {
         timer = undefined;
-        if (!document.hidden) void loadSuggestions();
+        if (!document.hidden) run();
       }, FINAL_REFRESH_DELAY_MS);
     };
-    const unsubscribe = subscribeToTopic("person-suggestions", schedule);
+    const refreshIfNeeded = () => {
+      if (followSuggestions || suggestionsNeedRefresh.current) schedule(true);
+    };
+    const unsubscribe = subscribeToTopic("person-suggestions", () => schedule(true));
     const unsubscribeClusters = subscribeToTopic<{ reason?: string }>("clusters", (event) => {
-      if (event?.reason !== "background_progress") schedule();
+      if (event?.reason === "background_progress" || event?.reason === "library_identity") return;
+      schedule(event?.reason === "autocluster" || event?.reason === "import_completed" || event?.reason === "database_import");
     });
-    document.addEventListener("visibilitychange", schedule);
-    window.addEventListener("focus", schedule);
-    if (!document.hidden) void loadSuggestions();
+    let wasOpen = false;
+    let disconnected = false;
+    const unsubscribeConnection = subscribeToConnectionStatus((status) => {
+      if (status === "open") {
+        if (disconnected) schedule(true);
+        wasOpen = true;
+        disconnected = false;
+      } else if (wasOpen) disconnected = true;
+    });
+    document.addEventListener("visibilitychange", refreshIfNeeded);
+    window.addEventListener("focus", refreshIfNeeded);
+    if (canLoad && !document.hidden && (!suggestionsBootstrapped.current || suggestionsNeedRefresh.current)) run();
     return () => {
       window.clearTimeout(timer);
       unsubscribe();
       unsubscribeClusters();
-      document.removeEventListener("visibilitychange", schedule);
-      window.removeEventListener("focus", schedule);
-      suggestionRequest.current?.abort();
+      unsubscribeConnection();
+      document.removeEventListener("visibilitychange", refreshIfNeeded);
+      window.removeEventListener("focus", refreshIfNeeded);
+      if (suggestionRequest.current) {
+        suggestionsNeedRefresh.current = true;
+        suggestionRequest.current.abort();
+      }
+      followupSuggestions.current = false;
     };
-  }, [active, loadSuggestions]);
+  }, [active, followSuggestions, loadSuggestions, sharedReviewActive]);
 
   useEffect(() => {
-    if (!active || !suggestionsPending) return;
+    if (!active || !followSuggestions || !suggestionsPending) return;
     const timer = window.setInterval(() => {
       if (!document.hidden) void loadSuggestions();
     }, SUGGESTION_RETRY_DELAY_MS);
     return () => window.clearInterval(timer);
-  }, [active, loadSuggestions, suggestionsPending]);
+  }, [active, followSuggestions, loadSuggestions, suggestionsPending]);
 
   useEffect(() => {
     return () => suggestionPhotoRequest.current?.abort();

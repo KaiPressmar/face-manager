@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FaceImage, fetchImageDetail, fetchImages, fetchImportQueue, ImagePage, type ImportQueueState } from "../../utils/api";
+import { FaceImage, fetchImageDetail, fetchImages, fetchImportQueue, ImagePage, type AutoClusterTaskState, type ImportQueueState } from "../../utils/api";
 import type { GeoPhotoSelection } from "../../utils/geoPhotoSelection";
 import LibraryFilterBar from "../shared/LibraryFilterBar";
 import ImageGrid, {
@@ -15,7 +15,7 @@ import FolderPickerModal from "../shared/FolderPickerModal";
 import ImportSourcesDialog from "../import/ImportSourcesDialog";
 import AlbumPickerDialog, { AlbumLibraryDialog } from "../shared/AlbumPickerDialog";
 import { removePhotoAlbumImages, updatePhotoAlbum, usePhotoAlbums, type PhotoAlbum } from "../../utils/photoAlbums";
-import { subscribeToTopic } from "../../utils/events";
+import { subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
 import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import type { NavigateToFaceGroup } from "./FaceOverlay";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
@@ -65,6 +65,12 @@ interface PhotoWorkspace {
 }
 
 type PhotoWorkspacePosition = Pick<PhotoWorkspace, "queryKey" | "loadedCount" | "scrollTop" | "selection">;
+type PhotoRefresh = "import-progress" | "import-completed" | "full";
+type PhotoLibraryUpdate = { reason?: string; source?: "import" | "recluster" };
+const REFRESH_PRIORITY: Record<PhotoRefresh, number> = { "import-progress": 1, "import-completed": 2, full: 3 };
+type ReclusterStatus = NonNullable<AutoClusterTaskState["task"]>["status"];
+const reclusterStopped = (status?: ReclusterStatus) =>
+  status === "paused" || status === "completed" || status === "cancelled" || status === "failed";
 
 function applyImageGeometry(image: FaceImage, geometry?: ResolvedImageGeometry): FaceImage {
   if (!geometry || (image.image_width && image.image_height)) return image;
@@ -246,6 +252,11 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const hasActivatedLiveRefreshRef = useRef(false);
   const liveRevision = useRef(0);
   const appliedLiveRevision = useRef(0);
+  const pendingPhotoRefresh = useRef<PhotoRefresh>();
+  const reclusterChangedPhotos = useRef(false);
+  const reclusterStatus = useRef<ReclusterStatus>();
+  const photoConnection = useRef<"connecting" | "open" | "closed">();
+  const photoConnectionOpened = useRef(false);
   const handledRetry = useRef(0);
 
   useLayoutEffect(() => {
@@ -434,6 +445,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         limit: PAGE_SIZE,
         offset,
         signal,
+        prefetch: true,
       });
       if (
         signal?.aborted || !isMountedRef.current ||
@@ -594,21 +606,74 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
     };
     const keepPhotoView = () => galleryOpen.current || selectedAlbumImagesRef.current !== null ||
       (pageHeaderRef.current?.closest(".page-content")?.scrollTop ?? 0) >= 80;
-    const storeLiveChange = (update: { reason?: string }) => {
+    const queueRefreshKind = (kind: PhotoRefresh) => {
+      const current = pendingPhotoRefresh.current;
+      if (!current || REFRESH_PRIORITY[kind] >= REFRESH_PRIORITY[current]) pendingPhotoRefresh.current = kind;
+    };
+    const markDirty = (kind: PhotoRefresh) => {
+      queueRefreshKind(kind);
+      liveRevision.current += 1;
+    };
+    const storeLiveChange = (update: PhotoLibraryUpdate) => {
       closeGalleryAfterRestore(update);
       if (update?.reason === "library_identity") return false;
-      // Large, deep views reconcile at import completion. Re-reading every
-      // previously loaded page for each checkpoint competes with the import.
-      if (update?.reason === "background_progress" && loadedCountRef.current > REFRESH_PAGE_SIZE && !keepPhotoView()) return false;
-      liveRevision.current += 1;
+      if (update?.reason === "database_import") {
+        reclusterChangedPhotos.current = false;
+        reclusterStatus.current = undefined;
+        pendingPhotoRefresh.current = undefined;
+      }
+      if (update?.reason === "background_progress" && update.source === "recluster") {
+        // Individual group commits may change many photo memberships. Let the
+        // review view follow checkpoints; refresh the photo grid after the pass.
+        if (reclusterStopped(reclusterStatus.current)) {
+          markDirty("full");
+          return true;
+        }
+        reclusterChangedPhotos.current = true;
+        return false;
+      }
+      if (update?.reason === "background_progress" && !update.source &&
+          loadedCountRef.current > REFRESH_PAGE_SIZE && !keepPhotoView()) return false;
+      if (update?.reason === "autocluster") reclusterChangedPhotos.current = false;
+      if (update?.reason === "background_progress" && update.source === "import") {
+        markDirty("import-progress");
+      } else if (update?.reason === "import_completed" || update?.reason === "background_progress") {
+        markDirty("import-completed");
+      } else {
+        markDirty("full");
+      }
       return true;
     };
-    if (!active) return subscribeToTopic<{ reason?: string }>("clusters", storeLiveChange);
+    const subscribeRefresh = (refresh: (delay: number, replace: boolean) => void) => {
+      const unsubscribeClusters = subscribeToTopic<PhotoLibraryUpdate>("clusters", (update) => {
+        if (!storeLiveChange(update)) return;
+        const checkpoint = update?.reason === "background_progress";
+        refresh(checkpoint ? LIVE_REFRESH_BATCH_MS : FINAL_REFRESH_DELAY_MS, !checkpoint);
+      });
+      const unsubscribeTasks = subscribeToTopic<AutoClusterTaskState>("autocluster", ({ task }) => {
+        reclusterStatus.current = task?.status;
+        if (!reclusterChangedPhotos.current || !reclusterStopped(task?.status)) return;
+        reclusterChangedPhotos.current = false;
+        markDirty("full");
+        refresh(FINAL_REFRESH_DELAY_MS, true);
+      });
+      const unsubscribeConnection = subscribeToConnectionStatus((status) => {
+        const previous = photoConnection.current;
+        photoConnection.current = status;
+        if (status !== "open") return;
+        if (photoConnectionOpened.current && previous !== "open") {
+          markDirty("full");
+          refresh(FINAL_REFRESH_DELAY_MS, true);
+        }
+        photoConnectionOpened.current = true;
+      });
+      return () => { unsubscribeClusters(); unsubscribeTasks(); unsubscribeConnection(); };
+    };
+    if (!active) return subscribeRefresh(() => {});
     let isMounted = true;
     const libraryTotalRequest = new AbortController();
     let refreshInFlight = false;
     let refreshPending = false;
-    let importChanged = false;
     let userBusyUntil = 0;
     const captureViewportAnchor = (fresh: ReadonlyMap<number, FaceImage>, requestId: number) => {
       const scroller = pageHeaderRef.current?.closest(".page-content");
@@ -628,22 +693,23 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       return null;
     };
 
-    const refreshVisibleImages = async (preserveViewport: boolean, checkImport: boolean) => {
+    const refreshVisibleImages = async (preserveViewport: boolean, kind: PhotoRefresh) => {
       const requestId = latestQueryRef.current;
       const request = new AbortController();
       refreshImagesRequestRef.current = request;
       const count = loadedCountRef.current;
       try {
-        if (checkImport && !showNewPhotos.current && (keepPhotoView() || newPhotosRef.current > 0)) {
+        const deepImport = kind === "import-progress" && count > REFRESH_PAGE_SIZE;
+        if (kind !== "full" && !showNewPhotos.current && (deepImport || keepPhotoView() || newPhotosRef.current > 0)) {
           const preview = await fetchImages({
             folders: selectedFolders, persons: selectedPersons, search: photoSearch, faceStatuses, selection: geoSelection,
-            limit: 1, signal: request.signal,
+            sortBy: groupingMode, sortDirection, limit: 1, signal: request.signal,
           });
           if (request.signal.aborted || !isMounted || latestQueryRef.current !== requestId) return false;
           const added = Math.max(0, preview.total - totalImagesRef.current);
           newPhotosRef.current = added;
           setNewPhotos(added);
-          if (added > 0) return true;
+          if (added > 0 || kind === "import-progress") return true;
         }
 
         const freshById = new Map<number, FaceImage>();
@@ -757,16 +823,21 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       refreshInFlight = true;
       const requestId = latestQueryRef.current;
       const revision = liveRevision.current;
-      const checkImport = importChanged;
-      importChanged = false;
+      const kind = pendingPhotoRefresh.current ?? "full";
+      pendingPhotoRefresh.current = undefined;
+      const preserveDuringImport = kind === "import-progress" && !showNewPhotos.current &&
+        (loadedCountRef.current > REFRESH_PAGE_SIZE || keepPhotoView() || newPhotosRef.current > 0);
       try {
         const [imagesUpdated, totalUpdated] = await Promise.all([
-          refreshVisibleImages(preserveViewport, checkImport),
-          refreshLibraryTotal(),
+          refreshVisibleImages(preserveViewport, kind),
+          preserveDuringImport ? Promise.resolve(true) : refreshLibraryTotal(),
         ]);
         if (isMounted && latestQueryRef.current === requestId) {
-          if (imagesUpdated && totalUpdated) appliedLiveRevision.current = revision;
-          if (!imagesUpdated) importChanged ||= checkImport;
+          if (imagesUpdated && totalUpdated) {
+            appliedLiveRevision.current = revision;
+          } else {
+            queueRefreshKind(kind);
+          }
           setRefreshError(!imagesUpdated || !totalUpdated);
         }
       } finally {
@@ -808,19 +879,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
     document.addEventListener("scroll", noteUserActivity, true);
     document.addEventListener("pointerdown", noteUserActivity, true);
     window.addEventListener("focus", refreshIfChanged);
-    const unsubscribeClusters = subscribeToTopic<{ reason?: string }>(
-      "clusters",
-      (update) => {
-        if (!storeLiveChange(update)) return;
-        const isBackgroundCheckpoint = update?.reason === "background_progress";
-        importChanged ||= isBackgroundCheckpoint || update?.reason === "import_completed";
-        scheduleRefresh(
-          true,
-          isBackgroundCheckpoint ? LIVE_REFRESH_BATCH_MS : FINAL_REFRESH_DELAY_MS,
-          !isBackgroundCheckpoint,
-        );
-      },
-    );
+    const unsubscribeRefresh = subscribeRefresh((delay, replace) => scheduleRefresh(true, delay, replace));
 
     if (retryRefresh !== handledRetry.current) {
       handledRetry.current = retryRefresh;
@@ -843,7 +902,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         window.clearTimeout(liveRefreshTimerRef.current);
         liveRefreshTimerRef.current = null;
       }
-      unsubscribeClusters();
+      unsubscribeRefresh();
       document.removeEventListener("visibilitychange", refreshIfChanged);
       document.removeEventListener("scroll", noteUserActivity, true);
       document.removeEventListener("pointerdown", noteUserActivity, true);

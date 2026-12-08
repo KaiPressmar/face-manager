@@ -395,6 +395,7 @@ export interface FetchImagesParams {
   limit?: number;
   offset?: number;
   signal?: AbortSignal;
+  prefetch?: boolean;
 }
 
 export type ImportJobStatus =
@@ -915,6 +916,7 @@ export async function fetchImages({
   limit = 40,
   offset = 0,
   signal,
+  prefetch = false,
 }: FetchImagesParams = {}): Promise<ImagePage> {
   const params = new URLSearchParams();
   folders.forEach((folder) => params.append("folders", folder));
@@ -942,7 +944,10 @@ export async function fetchImages({
     if (selection?.from_date) params.set("from_date", selection.from_date);
     if (selection?.to_date) params.set("to_date", selection.to_date);
     if (selection?.album_id) params.set("album_id", selection.album_id);
-    res = await apiFetch(`${API_BASE}/images?${params}`, { signal });
+    res = await apiFetch(`${API_BASE}/images?${params}`, {
+      signal,
+      headers: prefetch ? { Purpose: "prefetch" } : undefined,
+    });
   }
   if (!res.ok) {
     throw new Error(await readApiError(res, "Die Bilder konnten nicht geladen werden."));

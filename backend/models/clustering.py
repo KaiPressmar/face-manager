@@ -226,7 +226,6 @@ def consolidate_small_clusters(
     photos = _metadata(photo_ids, len(values), "Photo IDs")
     captures = _capture_keys(capture_ids, photos)
     boxes = _metadata(boxes, len(values), "Boxes")
-    photo_keys = [_photo_keys(photo, capture, box) for photo, capture, box in zip(photos, captures, boxes)]
     norms = np.linalg.norm(values, axis=1, keepdims=True)
     valid = np.isfinite(norms[:, 0]) & (norms[:, 0] > 1e-12)
     values = np.divide(values, norms, out=np.zeros_like(values), where=valid[:, None])
@@ -241,23 +240,47 @@ def consolidate_small_clusters(
     if not eligible_targets:
         return labels.copy()
 
+    photo_keys = [_photo_keys(photo, capture, box) for photo, capture, box in zip(photos, captures, boxes)]
+    sources = []
+    for cluster_id, rows in groups.items():
+        if check_cancelled is not None:
+            check_cancelled()
+        if len(rows) > max_source_size or not all(movable[row] and valid[row] for row in rows):
+            continue
+        if any(any(key in photo_keys[other] for key in photo_keys[row]) and _distinct_boxes(boxes[row], boxes[other])
+               for row, other in combinations(rows, 2)):
+            continue
+        sources.append((cluster_id, rows))
+    if not sources:
+        return labels.copy()
+
     index = hnswlib.Index(space="cosine", dim=values.shape[1])
     index.init_index(max_elements=values.shape[0], ef_construction=100, M=16)
     index.set_ef(min(100, values.shape[0]))
     row_ids = np.arange(values.shape[0])
+    batch_size = 1024
     if check_cancelled is None:
         index.add_items(values, row_ids, num_threads=1)
     else:
         # Keep the same single-threaded insertion order while yielding during
         # the long index build for a large library.
-        batch_size = 1024
         for start in range(0, len(values), batch_size):
             check_cancelled()
             stop = start + batch_size
             index.add_items(values[start:stop], row_ids[start:stop], num_threads=1)
         check_cancelled()
     neighbor_count = min(16, values.shape[0])
-    neighbor_ids, neighbor_distances = index.knn_query(values, k=neighbor_count, num_threads=1)
+    source_rows = [row for _, rows in sources for row in rows]
+
+    def source_neighbors():
+        for start in range(0, len(source_rows), batch_size):
+            if check_cancelled is not None:
+                check_cancelled()
+            rows = source_rows[start:start + batch_size]
+            neighbor_ids, distances = index.knn_query(values[rows], k=neighbor_count, num_threads=1)
+            yield from zip(neighbor_ids, distances)
+
+    neighbors = source_neighbors()
 
     relaxed_threshold = min(
         1.0,
@@ -289,25 +312,19 @@ def consolidate_small_clusters(
 
     source_choices: dict[int, int] = {}
 
-    for source_cluster_id, source_rows in groups.items():
+    for source_cluster_id, rows in sources:
         if check_cancelled is not None:
             check_cancelled()
-        if len(source_rows) > max_source_size or not all(movable[row] and valid[row] for row in source_rows):
-            continue
-        if any(any(key in photo_keys[other] for key in photo_keys[row]) and _distinct_boxes(boxes[row], boxes[other])
-               for row, other in combinations(source_rows, 2)):
-            continue
-
+        # Consume the complete group's query results even if evidence for a
+        # member subsequently rules out this source.
+        results = [next(neighbors) for _ in rows]
         member_choices = []
         strict_links = []
-        needs_cross_links = len(source_rows) > 1 and len(_independent_rows(source_rows, captures, 2)) == 2
-        for row_index in source_rows:
+        needs_cross_links = len(rows) > 1 and len(_independent_rows(rows, captures, 2)) == 2
+        for row_index, (neighbor_ids, neighbor_distances) in zip(rows, results):
             candidate_neighbors: dict[int, list[tuple[int, float]]] = {}
             close_rows: list[int] = []
-            for neighbor_id, distance in zip(
-                neighbor_ids[row_index],
-                neighbor_distances[row_index],
-            ):
+            for neighbor_id, distance in zip(neighbor_ids, neighbor_distances):
                 neighbor_row = int(neighbor_id)
                 candidate_cluster_id = int(labels[neighbor_row])
                 if (
@@ -362,6 +379,8 @@ def consolidate_small_clusters(
                 and (not needs_cross_links or _has_independent_cross_links(strict_links, captures))):
             source_choices[source_cluster_id] = member_choices[0]
 
+    neighbors.close()
+    del index
     consolidated = labels.copy()
     for source_cluster_id, target_cluster_id in source_choices.items():
         if check_cancelled is not None:
@@ -654,6 +673,7 @@ class FaceClustering:
         """
         self.dim = dim
         self.space = space
+        self._initial_capacity = capacity
         self.index = self._create_index(capacity)
         self._named_index = None
         self._inbox_count = 0
@@ -679,6 +699,13 @@ class FaceClustering:
         index.init_index(max_elements=capacity, ef_construction=200, M=16)
         index.set_ef(100)
         return index
+
+    @staticmethod
+    def _reserve_index(index, additions: int) -> None:
+        required = index.get_current_count() + additions
+        capacity = index.get_max_elements()
+        if required > capacity:
+            index.resize_index(max(required, capacity + max(1, capacity // 2)))
 
     def reserve_cluster_ids_through(self, highest: int) -> None:
         """Keep new inbox IDs above IDs already allocated by storage."""
@@ -834,24 +861,30 @@ class FaceClustering:
             if normalized_person_ids.shape != (n,):
                 raise ValueError("Person IDs must align with embedding rows")
 
-        ids = np.arange(self._next_internal_id, self._next_internal_id + n)
-        self._next_internal_id += n
         photos = _metadata(photo_ids, n, "Photo IDs")
         captures = _capture_keys(capture_ids, photos)
         boxes = _metadata(boxes, n, "Boxes")
         valid = np.isfinite(embeddings).all(axis=1) & (np.linalg.norm(embeddings, axis=1) > 1e-12)
         unnamed = valid & (normalized_person_ids < 0)
         named = valid & ~unnamed
-        if unnamed.any():
-            if not self._inbox_count and int(unnamed.sum()) > 180_000:
-                self.index = self._create_index(int(unnamed.sum()) + 20_000)
-            self.index.add_items(embeddings[unnamed], ids[unnamed], num_threads=1)
-            self._inbox_count += int(unnamed.sum())
-        if named.any():
+        inbox_additions = int(unnamed.sum())
+        named_additions = int(named.sum())
+        if inbox_additions:
+            self._reserve_index(self.index, inbox_additions)
+        if named_additions:
             if self._named_index is None:
-                self._named_index = self._create_index(max(200_000, int(named.sum()) + 20_000))
+                self._named_index = self._create_index(max(self._initial_capacity, named_additions))
+            else:
+                self._reserve_index(self._named_index, named_additions)
+
+        ids = np.arange(self._next_internal_id, self._next_internal_id + n)
+        self._next_internal_id += n
+        if inbox_additions:
+            self.index.add_items(embeddings[unnamed], ids[unnamed], num_threads=1)
+            self._inbox_count += inbox_additions
+        if named_additions:
             self._named_index.add_items(embeddings[named], ids[named], num_threads=1)
-            self._named_count += int(named.sum())
+            self._named_count += named_additions
 
         for row_index, (internal_id, cid, person_id) in enumerate(
             zip(ids, cluster_ids, normalized_person_ids)
@@ -1082,7 +1115,6 @@ class FaceClustering:
 
         cluster_ids = np.empty(n, dtype=int)
         internal_ids = np.arange(self._next_internal_id, self._next_internal_id + n)
-        self._next_internal_id += n
         photos = _metadata(photo_ids, n, "Photo IDs")
         captures = _capture_keys(capture_ids, photos)
         boxes = _metadata(boxes, n, "Boxes")
@@ -1095,6 +1127,7 @@ class FaceClustering:
             if not np.isfinite(embedding).all() or np.linalg.norm(embedding) <= 1e-12:
                 cluster_ids[i] = self._next_cluster_id
                 self._next_cluster_id += 1
+                self._next_internal_id += 1
                 continue
             photo_keys = _photo_keys(photos[i], captures[i], boxes[i])
             person_match = None
@@ -1108,15 +1141,16 @@ class FaceClustering:
             elif self._inbox_count:
                 cid = self._query_inbox(row, distance_threshold, photo_keys, boxes[i])
 
+            index = self.index if person_id is None else self._named_index
+            self._reserve_index(index, 1)
+            index.add_items(row, [internal_id])
+            self._next_internal_id += 1
             if cid is None:
                 cid = self._next_cluster_id
                 self._next_cluster_id += 1
-
             if person_id is None:
-                self.index.add_items(row, [internal_id])
                 self._inbox_count += 1
             else:
-                self._named_index.add_items(row, [internal_id])
                 self._named_count += 1
             self._register_assignment(int(internal_id), cid, person_id, embedding, captures[i], photos[i], boxes[i])
             cluster_ids[i] = cid
@@ -1174,6 +1208,7 @@ def cluster_inbox_faces(
         indexed, distance_threshold, allow_person_matches=False,
         progress_callback=progress_callback, **ordered_metadata,
     )
+    del clusterer
     if stage_callback is not None:
         stage_callback("refining")
     labels = consolidate_small_clusters(

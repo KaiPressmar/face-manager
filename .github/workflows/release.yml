@@ -146,8 +146,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: windows-installer-1
+          artifact-ids: ${{ needs.windows-installer.outputs.artifact_id }}
           path: dist
+          merge-multiple: true
 
       - name: Restore the byte-identical compatibility installer
         run: |

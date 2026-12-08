@@ -13,11 +13,11 @@ import struct
 import tempfile
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import islice
 from math import log
 from pathlib import Path
@@ -30,9 +30,10 @@ from ..db import schema
 from ..db.errors import sqlite_is_busy
 from ..models.semantic_model import SemanticModelBusy
 from .geo_query import GeoPhotoSelection, photo_selection_sql
+from .photo_index_changes import read_changes, read_state
 from .photo_work import MAX_PHOTO_WORKERS
 from .source_retry_scope import photo_source_scope
-from .photo_identity import RegisteredPhotoChanged, file_identity, open_registered_photo
+from .photo_identity import RegisteredPhotoChanged, file_identity, matches_file_identity, open_registered_photo
 
 logger = logging.getLogger(__name__)
 MAX_IMAGE_PIXELS = 40_000_000
@@ -40,6 +41,8 @@ _MAX_VECTOR_SIZE = 1280
 _MAX_RESULTS = 100
 _IMAGE_EDGE = 768
 _BATCH_SIZE = 12
+_COMMIT_INTERVAL_SECONDS = .25
+_MAX_PRIORITY_PHOTOS = 32
 _DEFERRED = object()
 _SCAN_INTERVAL_SECONDS = 60
 _IDLE_RETRY_SECONDS = 2
@@ -73,6 +76,14 @@ _CURRENT_PHOTO = """
     AND image.content_hash IS NOT NULL AND image.content_hash != ''
     AND EXISTS (SELECT 1 FROM image_location WHERE image_id = image.id)
 """
+# A zero-length raster means the photo does not contain enough visual detail
+# to compare as a variant. It represents completed work, not a missing entry.
+_INVALID_FINGERPRINT = """
+    NOT EXISTS (
+        SELECT 1 FROM {vectors} entry WHERE entry.image_id = signature.image_id
+        AND entry.content_hash = signature.content_hash AND entry.vector IS NOT NULL
+    ) OR (raster IS NOT NULL AND (typeof(raster) != 'blob' OR length(raster) NOT IN (0, ?)))
+"""
 
 
 class VisualEncoder(Protocol):
@@ -84,10 +95,92 @@ class VisualEncoder(Protocol):
 class VisualSearchError(Exception):
     """An expected condition that can be presented without exposing local paths."""
 
-    def __init__(self, status_code: int, detail: str):
+    def __init__(self, status_code: int, detail: str, *, reference_pending: bool = False):
         super().__init__(detail)
         self.status_code = status_code
         self.detail = detail
+        self.reference_pending = reference_pending
+
+
+class RegisteredPhotoPixels:
+    """Share immutable decoded RGB pixels between the two search workers."""
+
+    def __init__(self, max_bytes: int = 24 * 1024 * 1024):
+        self._lock = threading.Lock()
+        self._max_bytes = max_bytes
+        self._size = 0
+        self._cache = OrderedDict()
+        self._decoding: dict[tuple, threading.Event] = {}
+
+    def _release(self, key: tuple, claim: threading.Event | None) -> None:
+        if claim is None:
+            return
+        with self._lock:
+            if self._decoding.get(key) is claim:
+                del self._decoding[key]
+                claim.set()
+
+    def _forget(self, key: tuple) -> None:
+        previous = self._cache.pop(key, None)
+        if previous is not None:
+            self._size -= len(previous[2])
+
+    @contextmanager
+    def open(self, generation: int, path: str, source_hash: str, identity, on_unavailable=None):
+        key = generation, path, source_hash, identity
+        claim = None
+        try:
+            while self._max_bytes:
+                with self._lock:
+                    cached = self._cache.get(key)
+                    waiter = self._decoding.get(key)
+                    if cached is not None:
+                        self._cache.move_to_end(key)
+                    elif waiter is None:
+                        claim = self._decoding[key] = threading.Event()
+                        break
+                if cached is not None:
+                    verified, size, data = cached
+                    if matches_file_identity(path, verified):
+                        with Image.frombytes("RGB", size, data) as pixels:
+                            yield pixels
+                        if not matches_file_identity(path, verified):
+                            raise RegisteredPhotoChanged(path)
+                        return
+                    with self._lock:
+                        if self._cache.get(key) is cached:
+                            self._forget(key)
+                elif not waiter.wait(.15):
+                    # Release this photo's scheduler slot while a slow source
+                    # read is already in flight in the other worker.
+                    raise VisualSearchError(409, "Die Bildanalyse bereitet dieses Foto bereits vor.")
+            try:
+                source, before = open_registered_photo(path, source_hash, identity)
+            except OSError as error:
+                if on_unavailable is not None and not isinstance(error, RegisteredPhotoChanged):
+                    try:
+                        on_unavailable(path)
+                    except Exception:
+                        logger.debug("Could not report unavailable photo source", exc_info=True)
+                raise
+            verified = file_identity(before)
+            with source, Image.open(source) as image, _analysis_pixels(image) as pixels:
+                if file_identity(os.fstat(source.fileno())) != verified:
+                    raise RegisteredPhotoChanged(path)
+                if pixels.width * pixels.height * 3 <= self._max_bytes:
+                    data = pixels.tobytes()
+                    with self._lock:
+                        self._forget(key)
+                        while self._cache and self._size + len(data) > self._max_bytes:
+                            self._forget(next(iter(self._cache)))
+                        self._cache[key] = verified, pixels.size, data
+                        self._size += len(data)
+                self._release(key, claim)
+                yield pixels
+                if file_identity(os.fstat(source.fileno())) != verified:
+                    raise RegisteredPhotoChanged(path)
+        finally:
+            self._release(key, claim)
 
 
 @contextmanager
@@ -171,6 +264,20 @@ class PhotoSearchScope:
             params.extend((self.person_id, schema.FACE_REVIEW_STATUS_ACTIVE))
         return " AND ".join(filters), params
 
+    def sources(self) -> tuple[str, list, PhotoSearchScope]:
+        """Start small scopes from their membership index before loading vectors."""
+        if self.selection.album_id is not None:
+            photos = "album_photo AS scoped CROSS JOIN image ON image.id = scoped.image_id AND scoped.album_id = ?"
+            return photos, [self.selection.album_id], replace(self, selection=replace(self.selection, album_id=None))
+        if self.person_id is not None:
+            photos = """
+                (SELECT DISTINCT face.image_id FROM cluster JOIN face ON face.cluster_id = cluster.id
+                 WHERE cluster.person_id = ? AND face.review_status = ?) AS scoped
+                CROSS JOIN image ON image.id = scoped.image_id
+            """
+            return photos, [self.person_id, schema.FACE_REVIEW_STATUS_ACTIVE], replace(self, person_id=None)
+        return "image", [], self
+
 
 class VisualSearchService:
     """Index verified library photos without changing library rows or originals."""
@@ -189,6 +296,8 @@ class VisualSearchService:
         parallelism: Callable[[], int] | None = None,
         work_slot: Callable[[], AbstractContextManager[bool]] | None = None,
         preparation_slot: Callable[[], AbstractContextManager[bool]] | None = None,
+        can_scan: Callable[[], bool] | None = None,
+        decoded_pixels: RegisteredPhotoPixels | None = None,
         on_unavailable: Callable[[str], None] | None = None,
         source_available: Callable[[str], bool] = lambda _path: True,
     ):
@@ -197,6 +306,7 @@ class VisualSearchService:
         self._index_path = self._data_root / f"{index_name}.sqlite"
         self._index_name = index_name
         self._is_idle = is_idle
+        self._can_scan = can_scan or is_idle
         self._generation = generation
         self._model_loader = model_loader
         self._known_version = encoder_version
@@ -213,6 +323,7 @@ class VisualSearchService:
         self._parallelism = parallelism
         self._work_slot = work_slot or (lambda: nullcontext(True))
         self._preparation_slot = preparation_slot or self._work_slot
+        self._decoded_pixels = decoded_pixels or RegisteredPhotoPixels(max_bytes=0)
         self._on_unavailable = on_unavailable
         self._source_available = source_available
         self._lock = threading.RLock()
@@ -225,11 +336,18 @@ class VisualSearchService:
         self._stop = threading.Event()
         self._worker: threading.Thread | None = None
         self._encoder: VisualEncoder | None = None
+        self._image_prepared = False
         self._enabled, self._paused = self._load_options()
         self._revision = 0
         self._readers = 0
         self._counts_loaded = False
         self._scan_generation: int | None = None
+        self._priority: OrderedDict[int, tuple[int, int, object]] = OrderedDict()
+        self._phase = "waiting"
+        self._wave_active = False
+        self._blocked_reason: str | None = None
+        self._waiting_since = 0.0
+        self._last_commit_at: int | None = None
         self._state = "paused" if self._paused else "pending"
         self._indexed = self._total = self._unavailable = 0
 
@@ -266,7 +384,9 @@ class VisualSearchService:
     def background_pending(self) -> bool:
         """Check admission state without opening a SQLite status snapshot."""
         with self._lock:
-            return self._enabled and not self._paused and self._state in {"pending", "indexing"}
+            return self._enabled and not self._paused and (
+                self._wave_active or self._state in {"pending", "indexing"}
+            )
 
     def status(self) -> dict:
         if self._enabled:
@@ -287,7 +407,19 @@ class VisualSearchService:
                 "storage_limited": self._storage_limited if self._enabled else False,
                 "encoder_version": (self._encoder.version if self._encoder else self._known_version)
                 if self._enabled else None,
+                "phase": self._phase if self._enabled and not self._paused else None,
+                "blocked_reason": self._blocked_reason if self._enabled and not self._paused else None,
+                "waiting_seconds": int(time.monotonic() - self._waiting_since)
+                if self._enabled and not self._paused and self._blocked_reason else None,
+                "last_commit_at": self._last_commit_at if self._enabled else None,
             }
+
+    def _progress(self, phase: str, blocked_reason: str | None = None) -> None:
+        with self._lock:
+            self._phase = phase
+            if self._blocked_reason != blocked_reason:
+                self._blocked_reason = blocked_reason
+                self._waiting_since = time.monotonic()
 
     def _observe_generation(self, generation: int) -> None:
         if self._scan_generation != generation:
@@ -295,6 +427,10 @@ class VisualSearchService:
             self._state = "pending"
             self._indexed = self._total = self._unavailable = 0
             self._counts_loaded = False
+            self._last_commit_at = None
+            self._next_vector_audit = 0.0
+            self._priority.clear()
+            self._progress("waiting")
 
     def _load_paused_counts(self, generation: int) -> None:
         if not self._enabled or not self._paused or self._counts_loaded:
@@ -326,9 +462,11 @@ class VisualSearchService:
                 self._paused = False
                 self._state = "pending"
                 self._revision += 1
+                self._priority.clear()
                 with self._inference_condition:
                     if not enabled and not self._inferences:
                         self._encoder = None
+                        self._image_prepared = False
                     self._inference_condition.notify_all()
         self.wake()
         return self.status()
@@ -340,6 +478,7 @@ class VisualSearchService:
                 self._paused = paused
                 self._state = "pending"
                 self._revision += 1
+                self._priority.clear()
         self.wake()
         return self.status()
 
@@ -353,9 +492,11 @@ class VisualSearchService:
                 self._save_options(True, True)
                 self._paused = True
             self._revision += 1
+            self._priority.clear()
             for suffix in ("", "-journal", "-wal", "-shm"):
                 self._index_path.with_name(self._index_path.name + suffix).unlink(missing_ok=True)
             self._indexed = self._unavailable = 0
+            self._last_commit_at = None
             self._state = "pending"
         self._signal.set()
         return self.status()
@@ -515,20 +656,24 @@ class VisualSearchService:
                     self._foreground_inference = False
                 if not self._enabled and not self._inferences:
                     self._encoder = None
+                    self._image_prepared = False
                 condition.notify_all()
 
     def _observe_dimensions(self, dimensions: int) -> None:
         with self._lock:
             if self._vector_dimensions is None:
                 self._vector_dimensions = dimensions
-                self._next_vector_audit = 0.0
-                self._signal.set()
+                if self._indexed:
+                    self._next_vector_audit = 0.0
+                    self._signal.set()
             elif self._vector_dimensions != dimensions:
                 raise RuntimeError("Visual encoder returned inconsistent vector dimensions")
 
     def _mark_vector_audit(self) -> None:
         with self._lock:
             self._next_vector_audit = 0.0
+            self._last_commit_at = None
+            self._priority.clear()
             self.wake()
 
     def _valid_vector_shape(self, vector) -> bool:
@@ -618,6 +763,15 @@ class VisualSearchService:
                     retry_after INTEGER
                 )
             """)
+            conn.execute("CREATE INDEX IF NOT EXISTS photo_vector_retry ON photo_vector(retry_after) WHERE retry_after IS NOT NULL")
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS photo_index_checkpoint (
+                    id INTEGER PRIMARY KEY CHECK(id = 1),
+                    epoch TEXT NOT NULL,
+                    seq INTEGER NOT NULL,
+                    encoder_version TEXT NOT NULL
+                )
+            """)
             if self._fingerprints:
                 conn.execute("""
                     CREATE TABLE IF NOT EXISTS photo_fingerprint (
@@ -690,7 +844,7 @@ class VisualSearchService:
                 """, affected)
 
     def _drain_source_retries(self, request: tuple[int, int]) -> None:
-        while self._wait_until_idle(request):
+        while self._wait_until_idle(request, maintenance=True):
             with self._lock:
                 self._check_current(*request)
                 roots = self._source_roots
@@ -728,48 +882,63 @@ class VisualSearchService:
         last_id = 0
         indexed = unavailable = 0
         vector_bytes = (self._vector_dimensions or 0) * _INDEX_DTYPE.itemsize
-        while self._wait_until_idle(request):
+        max_vector_bytes = _MAX_VECTOR_SIZE * _INDEX_DTYPE.itemsize
+        while self._wait_until_idle(request, maintenance=True):
+            previous_id = last_id
             with self._read_index(request) as conn:
-                rows = conn.execute(f"""
-                    SELECT entry.image_id, image.id, entry.encoder_version, entry.vector IS NOT NULL,
-                           typeof(entry.vector), length(entry.vector),
-                           CASE WHEN ? AND typeof(entry.vector) = 'blob' AND length(entry.vector) <= ?
-                                THEN entry.vector END, entry.retry_after
-                    FROM visual.photo_vector entry LEFT JOIN image
-                        ON image.id = entry.image_id AND image.content_hash = entry.content_hash AND {_CURRENT_PHOTO}
-                    WHERE entry.image_id > ? ORDER BY entry.image_id LIMIT ?
-                """, (audit, _MAX_VECTOR_SIZE * _INDEX_DTYPE.itemsize, last_id, _INDEX_CHECK_BATCH)).fetchall()
-            if not rows:
-                break
-            stale = []
-            for image_id, registered, saved_version, present, kind, size, vector, retry_after in rows:
-                if registered is not None and saved_version == version:
-                    if not present and isinstance(retry_after, int):
-                        unavailable += 1
-                        continue
-                    if (kind == "blob" and 0 < size <= _MAX_VECTOR_SIZE * _INDEX_DTYPE.itemsize
-                            and size % _INDEX_DTYPE.itemsize == 0 and size == (vector_bytes or size)
-                            and (not audit or self._valid_vector_values(vector))):
-                        indexed += 1
-                        continue
-                stale.append(image_id)
-            previous_id, last_id = last_id, rows[-1][0]
-            if stale or self._fingerprints:
+                # Aggregate within the current page. A normal scan never copies
+                # good vector rows into Python, even if an import wakes it.
+                last, valid, retryable, stale_json = conn.execute(f"""
+                    WITH page AS MATERIALIZED (
+                        SELECT entry.image_id, CASE
+                            WHEN image.id IS NULL OR entry.encoder_version != ? THEN 0
+                            WHEN entry.vector IS NULL AND typeof(entry.retry_after) = 'integer' THEN 1
+                            WHEN typeof(entry.vector) = 'blob'
+                                AND length(entry.vector) BETWEEN 1 AND ?
+                                AND length(entry.vector) % ? = 0
+                                AND (? = 0 OR length(entry.vector) = ?) THEN 2
+                            ELSE 0 END AS state
+                        FROM visual.photo_vector entry LEFT JOIN image
+                            ON image.id = entry.image_id AND image.content_hash = entry.content_hash AND {_CURRENT_PHOTO}
+                        WHERE entry.image_id > ? ORDER BY entry.image_id LIMIT ?
+                    )
+                    SELECT max(image_id), count(*) FILTER (WHERE state = 2), count(*) FILTER (WHERE state = 1),
+                           json_group_array(image_id) FILTER (WHERE state = 0)
+                    FROM page
+                """, (version, max_vector_bytes, _INDEX_DTYPE.itemsize, vector_bytes, vector_bytes,
+                      previous_id, _INDEX_CHECK_BATCH)).fetchone()
+                if last is None:
+                    break
+                last_id = last
+                stale = set(json.loads(stale_json))
+                vectors = conn.execute("""
+                    SELECT image_id, vector FROM visual.photo_vector
+                    WHERE image_id > ? AND image_id <= ? AND typeof(vector) = 'blob' AND length(vector) <= ?
+                """, (previous_id, last_id, max_vector_bytes)).fetchall() if audit else ()
+                fingerprint_cleanup = self._fingerprints and (bool(stale) or conn.execute(f"""
+                    SELECT 1 FROM visual.photo_fingerprint AS signature
+                    WHERE image_id > ? AND image_id <= ? AND
+                        ({_INVALID_FINGERPRINT.format(vectors="visual.photo_vector")})
+                    LIMIT 1
+                """, (previous_id, last_id, _FINGERPRINT_DTYPE.itemsize)).fetchone() is not None)
+            for image_id, vector in vectors:
+                if image_id not in stale and not self._valid_vector_values(vector):
+                    stale.add(image_id)
+                    valid -= 1
+            indexed += valid
+            unavailable += retryable
+            if stale or fingerprint_cleanup:
                 with self._lock:
                     self._check_current(*request)
                     with closing(self._connect_index()) as conn, conn:
-                        ids = json.dumps(stale)
                         if stale:
-                            conn.execute("DELETE FROM photo_vector WHERE image_id IN (SELECT value FROM json_each(?))", (ids,))
+                            conn.execute("DELETE FROM photo_vector WHERE image_id IN (SELECT value FROM json_each(?))",
+                                         (json.dumps(list(stale)),))
                         if self._fingerprints:
-                            conn.execute("""
+                            conn.execute(f"""
                                 DELETE FROM photo_fingerprint AS signature
-                                WHERE image_id > ? AND image_id <= ? AND (
-                                    NOT EXISTS (
-                                        SELECT 1 FROM photo_vector entry WHERE entry.image_id = signature.image_id
-                                        AND entry.content_hash = signature.content_hash AND entry.vector IS NOT NULL
-                                    ) OR (raster IS NOT NULL AND (typeof(raster) != 'blob' OR length(raster) != ?))
-                                )
+                                WHERE image_id > ? AND image_id <= ? AND
+                                    ({_INVALID_FINGERPRINT.format(vectors="photo_vector")})
                             """, (previous_id, last_id, _FINGERPRINT_DTYPE.itemsize))
         if self._fingerprints:
             self._remove_orphan_fingerprints(request, last_id)
@@ -777,22 +946,23 @@ class VisualSearchService:
 
     def _remove_orphan_fingerprints(self, request: tuple[int, int], after_id: int) -> None:
         while self._wait_until_idle(request):
+            with self._read_index(request) as conn:
+                results = conn.execute("""
+                    SELECT image_id FROM visual.photo_fingerprint
+                    WHERE image_id > ? ORDER BY image_id LIMIT ?
+                """, (after_id, _INDEX_CHECK_BATCH)).fetchall()
+            if not results:
+                return
+            last_id = results[-1][0]
             with self._lock:
                 self._check_current(*request)
                 with closing(self._connect_index()) as conn, conn:
-                    results = conn.execute("""
-                        SELECT image_id FROM photo_fingerprint
-                        WHERE image_id > ? ORDER BY image_id LIMIT ?
-                    """, (after_id, _INDEX_CHECK_BATCH)).fetchall()
-                    if not results:
-                        return
-                    last_id = results[-1][0]
                     conn.execute("""
                         DELETE FROM photo_fingerprint WHERE image_id > ? AND image_id <= ?
                     """, (after_id, last_id))
             after_id = last_id
 
-    def _start_scan(self, request: tuple[int, int], version: str) -> int:
+    def _initialize_cycle(self, request: tuple[int, int]) -> None:
         with self._lock:
             self._check_current(*request)
             try:
@@ -801,26 +971,23 @@ class VisualSearchService:
                 if self._recover_index_if_invalid(request, error):
                     raise VisualSearchError(409, "Der Suchindex wird neu aufgebaut.") from error
                 raise
-            audit = time.monotonic() >= self._next_vector_audit
-            retry = self._source_retries
+
+    def _start_scan(self, request: tuple[int, int], version: str) -> tuple[int, tuple[str, int, int] | None]:
+        audit = time.monotonic() >= self._next_vector_audit
         with self._read_index(request) as conn:
+            conn.execute("BEGIN")
+            observed = read_state(conn)
             total, max_id = conn.execute(f"""
                 SELECT count(*), coalesce(max(id), 0) FROM image WHERE {_CURRENT_PHOTO}
             """).fetchone()
-            affected = conn.execute(f"""
-                SELECT id, content_hash FROM image WHERE id IN (SELECT value FROM json_each(?)) AND {_CURRENT_PHOTO}
-            """, (json.dumps(list(retry[1])),)).fetchall() if retry and retry[0] == request[0] else []
+            existing = conn.execute("SELECT 1 FROM visual.photo_vector LIMIT 1").fetchone() is not None
         with self._lock:
             self._check_current(*request)
             self._total = total
-        indexed, unavailable = self._reconcile_index(request, version, audit)
-        self._drain_source_retries(request)
+        self._progress("reconciling")
+        indexed, unavailable = self._reconcile_index(request, version, audit) if existing else (0, 0)
         with self._lock:
             self._check_current(*request)
-            if affected:
-                self._reset_source_retries(affected)
-            if self._source_retries is retry:
-                self._source_retries = None
             if audit:
                 self._next_vector_audit = time.monotonic() + _VECTOR_AUDIT_SECONDS
             self._total = total
@@ -828,7 +995,127 @@ class VisualSearchService:
             self._unavailable = unavailable
             self._counts_loaded = True
             self._state = self._coverage_state_locked()
-        return max_id
+        return max_id, observed
+
+    def _retry_reported_locations(self, request: tuple[int, int]) -> None:
+        self._drain_source_retries(request)
+        with self._lock:
+            retry = self._source_retries
+        if retry is None or retry[0] != request[0]:
+            return
+        with self.library_read(*request) as conn:
+            affected = conn.execute(f"""
+                SELECT id, content_hash FROM image WHERE id IN (SELECT value FROM json_each(?)) AND {_CURRENT_PHOTO}
+            """, (json.dumps(list(retry[1])),)).fetchall()
+        with self._lock:
+            self._check_current(*request)
+            if affected:
+                self._reset_source_retries(affected)
+            if self._source_retries is retry:
+                self._source_retries = None
+
+    @staticmethod
+    def _write_checkpoint(conn: sqlite3.Connection, epoch: str, seq: int, version: str) -> None:
+        conn.execute("""
+            INSERT INTO photo_index_checkpoint VALUES (1, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET epoch=excluded.epoch, seq=excluded.seq,
+                encoder_version=excluded.encoder_version
+        """, (epoch, seq, version))
+
+    def _checkpoint(self, request: tuple[int, int], version: str) -> tuple[str, int, int] | None:
+        with self._read_index(request) as conn:
+            conn.execute("BEGIN")
+            journal = read_state(conn)
+            saved = conn.execute("SELECT epoch, seq FROM visual.photo_index_checkpoint WHERE encoder_version = ?",
+                                 (version,)).fetchone()
+        if journal is None or saved is None or saved[0] != journal[0] or not journal[1] <= saved[1] <= journal[2]:
+            return None
+        return (journal[0], saved[1], journal[2])
+
+    def _changes_page(self, request: tuple[int, int], epoch: str, cursor: int, upper: int, version: str):
+        with self._read_index(request) as conn:
+            conn.execute("BEGIN")
+            state = read_state(conn)
+            if state is None or epoch != state[0] or not state[1] <= cursor <= upper <= state[2]:
+                return None
+            changes = read_changes(conn, cursor, upper, _BATCH_SIZE)
+            if not changes or changes[0][0] != cursor + 1 or changes[-1][0] != cursor + len(changes):
+                return None
+            ids = json.dumps(sorted({image_id for _, image_id in changes}))
+            rows = conn.execute(f"""
+                SELECT affected.value, image.content_hash, entry.content_hash, entry.encoder_version,
+                       entry.vector IS NOT NULL, entry.retry_after IS NOT NULL
+                FROM json_each(?) affected LEFT JOIN image ON image.id = affected.value AND {_CURRENT_PHOTO}
+                LEFT JOIN visual.photo_vector entry ON entry.image_id = affected.value
+            """, (ids,)).fetchall()
+        stale, pending = [], []
+        for image_id, content_hash, old_hash, old_version, indexed, unavailable in rows:
+            current = content_hash is not None and old_hash == content_hash and old_version == version
+            if not current and old_version is not None:
+                stale.append(image_id)
+            if content_hash is not None and not (current and indexed):
+                pending.append((image_id, content_hash, current and unavailable))
+        return changes[-1][0], stale, pending
+
+    def _resume_changes(self, request, version, checkpoint, executor):
+        epoch, cursor, upper = checkpoint
+        if cursor < upper:
+            self._refresh_counts(request, version)
+        while cursor < upper:
+            if not self._wait_until_idle(request):
+                return False
+            if not self._run_priority(executor, version, request):
+                return False
+            page = self._changes_page(request, epoch, cursor, upper, version)
+            if page is None:
+                with self._lock:
+                    self._check_current(*request)
+                    with closing(self._connect_index()) as conn, conn:
+                        conn.execute("DELETE FROM photo_index_checkpoint")
+                    self._next_vector_audit = 0.0
+                return self._full_scan(executor, version, request)
+            next_seq, stale, pending = page
+            if stale:
+                with self._lock:
+                    self._check_current(*request)
+                    with closing(self._connect_index()) as conn, conn:
+                        ids = json.dumps(stale)
+                        conn.execute("DELETE FROM photo_vector WHERE image_id IN (SELECT value FROM json_each(?))", (ids,))
+                        if self._fingerprints:
+                            conn.execute("DELETE FROM photo_fingerprint WHERE image_id IN (SELECT value FROM json_each(?))", (ids,))
+            if pending and not self._run_pending(executor, pending, version, request):
+                return False
+            # Every prior write is committed and replay-safe before moving the checkpoint.
+            with self._lock:
+                self._check_current(*request)
+                with closing(self._connect_index()) as conn, conn:
+                    self._write_checkpoint(conn, epoch, next_seq, version)
+            cursor = next_seq
+        if checkpoint[1] != upper:
+            self._refresh_counts(request, version)
+        return True
+
+    def _refresh_counts(self, request, version):
+        with self._read_index(request) as conn:
+            total, indexed, unavailable = conn.execute(f"""
+                SELECT count(*), count(entry.vector), count(entry.retry_after)
+                FROM image LEFT JOIN visual.photo_vector entry ON entry.image_id = image.id
+                    AND entry.content_hash = image.content_hash AND entry.encoder_version = ?
+                WHERE {_CURRENT_PHOTO}
+            """, (version,)).fetchone()
+        with self._lock:
+            self._check_current(*request)
+            self._total, self._indexed, self._unavailable = total, indexed, unavailable
+            self._counts_loaded = True
+
+    def _pending_retries(self, request, version):
+        with self._read_index(request) as conn:
+            return conn.execute(f"""
+                SELECT image.id, image.content_hash, 1 FROM visual.photo_vector entry
+                JOIN image ON entry.image_id = image.id AND entry.content_hash = image.content_hash
+                WHERE entry.retry_after <= ? AND entry.encoder_version = ? AND {_CURRENT_PHOTO}
+                ORDER BY entry.retry_after LIMIT ?
+            """, (int(time.time()), version, _BATCH_SIZE)).fetchall()
 
     def _coverage_state_locked(self) -> str:
         if self._storage_limited:
@@ -846,6 +1133,42 @@ class VisualSearchService:
                 ORDER BY image.id LIMIT ?
                 """, (version, after_id, max_id, int(time.time()), _BATCH_SIZE)).fetchall()
 
+    def _request_reference(self, image_id: int, request: tuple[int, int]) -> bool:
+        with self._lock:
+            self._check_current(*request)
+            if self._paused or self._stop.is_set():
+                return False
+            if image_id not in self._priority and len(self._priority) >= _MAX_PRIORITY_PHOTOS:
+                self._priority.popitem(last=False)
+            self._priority[image_id] = (*request, object())
+            self._priority.move_to_end(image_id)
+            self.wake()
+            return True
+
+    def _run_priority(self, executor, version, request) -> bool:
+        with self._lock:
+            priority = dict(islice(((key, owner) for key, owner in reversed(self._priority.items())
+                                    if owner[:2] == request), _BATCH_SIZE))
+        if not priority:
+            return True
+        with self._read_index(request) as conn:
+            pending = conn.execute(f"""
+                SELECT image.id, image.content_hash, entry.retry_after IS NOT NULL
+                FROM json_each(?) request_photo JOIN image ON image.id = request_photo.value
+                LEFT JOIN visual.photo_vector entry ON entry.image_id = image.id
+                    AND entry.content_hash = image.content_hash AND entry.encoder_version = ?
+                WHERE {_CURRENT_PHOTO} AND (entry.image_id IS NULL OR entry.retry_after <= ?)
+                ORDER BY request_photo.key
+            """, (json.dumps(list(priority)), version, int(time.time()))).fetchall()
+        if pending and not self._run_pending(executor, pending, version, request):
+            return False
+        with self._lock:
+            self._check_current(*request)
+            for image_id, owner in priority.items():
+                if self._priority.get(image_id) is owner:
+                    del self._priority[image_id]
+        return True
+
     def _registered_features(self, image_id: int, content_hash: str, request: tuple[int, int],
                              encoder: VisualEncoder | None = None) -> tuple[bytes | None, bytes | None] | None:
         with self.library_read(*request) as conn:
@@ -861,16 +1184,7 @@ class VisualSearchService:
             if not self._source_available(path):
                 continue
             try:
-                source, was = open_registered_photo(path, source_hash, tuple(identity))
-            except OSError as error:
-                if self._on_unavailable is not None and not isinstance(error, RegisteredPhotoChanged):
-                    try:
-                        self._on_unavailable(path)
-                    except Exception:
-                        logger.debug("Could not report unavailable photo source", exc_info=True)
-                continue
-            try:
-                with source, Image.open(source) as image, _analysis_pixels(image) as pixels:
+                with self._decoded_pixels.open(request[0], path, source_hash, tuple(identity), self._on_unavailable) as pixels:
                     fingerprint = _photo_fingerprint(pixels) if self._fingerprints else None
                     vector = None
                     if encoder is not None:
@@ -883,8 +1197,7 @@ class VisualSearchService:
                         except Exception as error:
                             logger.debug("The visual image encoder is unavailable", exc_info=True)
                             raise VisualSearchError(503, "Das Modell für die Bildanalyse ist nicht verfügbar.") from error
-                    if file_identity(os.fstat(source.fileno())) == file_identity(was):
-                        return vector, fingerprint
+                return vector, fingerprint
             except (OSError, ValueError, Image.DecompressionBombError, VisualSearchError) as error:
                 if isinstance(error, VisualSearchError) and error.status_code != 422:
                     raise
@@ -911,26 +1224,50 @@ class VisualSearchService:
     def _save_vector(self, image_id: int, content_hash: str, version: str,
                      features: tuple[bytes | None, bytes | None] | None,
                      was_unavailable: bool, request: tuple[int, int]) -> None:
-        if not self._photo_is_current(image_id, content_hash, request):
+        self._save_vectors(((image_id, content_hash, was_unavailable, features),), version, request)
+
+    def _save_vectors(self, results, version: str, request: tuple[int, int]) -> None:
+        if not results:
             return
-        vector, fingerprint = features if features is not None else (None, None)
+        identifiers = json.dumps([image_id for image_id, *_ in results])
+        with self.library_read(*request) as conn:
+            current = dict(conn.execute(f"""
+                SELECT id, content_hash FROM image
+                WHERE id IN (SELECT value FROM json_each(?)) AND {_CURRENT_PHOTO}
+            """, (identifiers,)))
+        saved = 0
+        unavailable_delta = 0
+        vector_rows, fingerprints = [], []
+        retry_after = int(time.time()) + _RETRY_SECONDS
+        for image_id, content_hash, was_unavailable, features in results:
+            if current.get(image_id) != content_hash:
+                continue
+            vector, fingerprint = features if features is not None else (None, None)
+            vector_rows.append((image_id, content_hash, version, vector, None if vector is not None else retry_after))
+            if self._fingerprints and features is not None:
+                fingerprints.append((image_id, content_hash, fingerprint))
+            saved += vector is not None
+            unavailable_delta += int(vector is None) - int(was_unavailable)
+        if not vector_rows:
+            return
         with self._lock:
             self._check_current(*request)
             with closing(self._connect_index()) as conn, conn:
-                conn.execute("""
+                conn.executemany("""
                     INSERT INTO photo_vector(image_id, content_hash, encoder_version, vector, retry_after)
                     VALUES (?, ?, ?, ?, ?)
                     ON CONFLICT(image_id) DO UPDATE SET content_hash=excluded.content_hash,
                         encoder_version=excluded.encoder_version, vector=excluded.vector,
                         retry_after=excluded.retry_after
-                    """, (image_id, content_hash, version, vector, None if vector is not None
-                          else int(time.time()) + _RETRY_SECONDS))
-                if self._fingerprints and features is not None:
+                    """, vector_rows)
+                for image_id, content_hash, fingerprint in fingerprints:
                     self._write_fingerprint(conn, image_id, content_hash, fingerprint)
                 self._check_current(*request)
-            self._indexed += vector is not None
-            self._unavailable += int(vector is None) - int(was_unavailable)
-            self._state = self._coverage_state_locked()
+            self._indexed += saved
+            self._unavailable = max(0, self._unavailable + unavailable_delta)
+            if saved:
+                self._last_commit_at = int(time.time())
+            self._state = "indexing"
 
     def _backfill_fingerprints(self, request: tuple[int, int], version: str, max_id: int) -> None:
         """Extend older indexes in the background without rerunning the encoder."""
@@ -967,16 +1304,18 @@ class VisualSearchService:
     def _backfill_can_continue(self) -> bool:
         return not self._stop.is_set() and not self._signal.is_set() and self._is_idle()
 
-    def _wait_until_idle(self, request: tuple[int, int]) -> bool:
+    def _wait_until_idle(self, request: tuple[int, int], *, maintenance: bool = False) -> bool:
+        eligible = self._can_scan if maintenance else self._is_idle
         while not self._stop.is_set():
             self._check_current(*request)
-            if self._is_idle():
+            if eligible():
                 with self._lock:
                     self._check_current(*request)
-                    self._state = self._coverage_state_locked()
+                    self._state = "indexing" if self._counts_loaded else "pending"
                 return True
             with self._lock:
                 self._state = "pending"
+                self._progress("waiting", "waiting_for_library")
             self._signal.wait(_IDLE_RETRY_SECONDS)
             self._signal.clear()
         return False
@@ -1002,85 +1341,136 @@ class VisualSearchService:
         waiting = deque(pending)
         in_flight = {}
         deferred = deque()
+        buffered = []
+        buffered_since = 0.0
         while waiting or in_flight or deferred:
             if self._stop.is_set():
                 return False
-            if not in_flight and not self._wait_until_idle(request):
-                return False
+            if not in_flight:
+                if buffered and not self._is_idle():
+                    self._save_vectors(buffered, version, request)
+                    buffered.clear()
+                if not self._wait_until_idle(request):
+                    return False
             limit = self._worker_limit()
             while waiting and len(in_flight) < limit and self._is_idle():
                 photo = waiting.popleft()
                 in_flight[executor.submit(self._encode_pending, request, photo[0], photo[1])] = photo
             if not in_flight:
                 # Foreground work or another index can temporarily take every slot.
+                self._save_vectors(buffered, version, request)
+                buffered.clear()
+                self._progress("waiting", "waiting_for_capacity")
                 self._stop.wait(.1)
                 waiting.extend(deferred)
                 deferred.clear()
                 continue
-            completed, _ = wait(in_flight, return_when=FIRST_COMPLETED)
+            completed, _ = wait(in_flight, timeout=_COMMIT_INTERVAL_SECONDS, return_when=FIRST_COMPLETED)
             for future in completed:
                 photo = in_flight.pop(future)
                 features = future.result()
                 if features is _DEFERRED:
                     deferred.append(photo)
                     continue
-                image_id, content_hash, was_unavailable = photo
-                self._save_vector(image_id, content_hash, version, features, was_unavailable, request)
-                if limit == 1:
-                    self._stop.wait(.015)
+                self._progress("indexing")
+                if not buffered:
+                    buffered_since = time.monotonic()
+                buffered.append((*photo, features))
+            if len(buffered) >= _BATCH_SIZE or (buffered and time.monotonic() - buffered_since >= _COMMIT_INTERVAL_SECONDS):
+                self._save_vectors(buffered, version, request)
+                buffered.clear()
+        self._save_vectors(buffered, version, request)
         return True
 
     def _index_cycle(self) -> None:
         request = self._request_state()
         if not self._has_disk_space():
+            self._progress("waiting", "storage")
             return
         if self._known_version is None and self._encoder is None:
-            with self._work_slot() as granted:
-                if not granted:
-                    raise VisualSearchError(409, "Die Bildanalyse ist gerade beschäftigt. Versuche es erneut.")
-                version = self._encoder_version()
-        else:
-            version = self._encoder_version()
-        max_id = self._start_scan(request, version)
-        last_id = 0
-        prepared = False
+            if not self._prepare_background_model(request):
+                return
+        version = self._encoder_version()
+        self._initialize_cycle(request)
+        checkpoint = self._checkpoint(request, version)
+        audit_due = time.monotonic() >= self._next_vector_audit
+        full_scan = checkpoint is None or (audit_due and (not self._counts_loaded or self._can_scan()))
         workers = MAX_PHOTO_WORKERS if self._parallelism else 1
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix=f"{self._index_name}-encode") as executor:
-            while self._wait_until_idle(request):
-                if not self._has_disk_space():
+            if not self._run_priority(executor, version, request):
+                return
+            self._retry_reported_locations(request)
+            if full_scan:
+                if not self._full_scan(executor, version, request):
                     return
-                pending = self._pending(request, version, last_id, max_id)
-                if not pending:
+            elif checkpoint is not None:
+                if not self._resume_changes(request, version, checkpoint, executor):
+                    return
+                while True:
+                    if not self._run_priority(executor, version, request):
+                        return
+                    pending = self._pending_retries(request, version)
+                    if not pending:
+                        break
+                    if not self._run_pending(executor, pending, version, request):
+                        return
+            with self._lock:
+                self._check_current(*request)
+                incomplete = self._indexed < self._total
+                self._state = "partial" if incomplete else "ready"
+                self._progress("waiting" if incomplete else "ready", "sources" if incomplete and self._unavailable else None)
+
+    def _full_scan(self, executor, version, request) -> bool:
+        max_id, observed = self._start_scan(request, version)
+        last_id = 0
+        while self._wait_until_idle(request):
+            if not self._has_disk_space():
+                self._progress("waiting", "storage")
+                return False
+            if not self._run_priority(executor, version, request):
+                return False
+            pending = self._pending(request, version, last_id, max_id)
+            if not pending:
+                if observed is not None:
                     with self._lock:
                         self._check_current(*request)
-                        self._state = "partial" if self._indexed < self._total else "ready"
-                    if self._fingerprints:
-                        self._backfill_fingerprints(request, version, max_id)
-                    return
-                if not prepared:
-                    # Admit a cold tower before enqueueing photos. Otherwise a
-                    # full batch can hold all memory permits while waiting for it.
-                    if not self._prepare_background_model(request):
-                        return
-                    prepared = True
-                if not self._index_batch(executor, pending, version, request):
-                    return
-                last_id = pending[-1][0]
+                        with closing(self._connect_index()) as conn, conn:
+                            self._write_checkpoint(conn, observed[0], observed[2], version)
+                if self._fingerprints and self._backfill_can_continue():
+                    self._progress("fingerprints")
+                    self._backfill_fingerprints(request, version, max_id)
+                return True
+            if not self._run_pending(executor, pending, version, request):
+                return False
+            last_id = pending[-1][0]
+        return False
+
+    def _run_pending(self, executor, pending, version, request) -> bool:
+        if not self._has_disk_space():
+            self._progress("waiting", "storage")
+            return False
+        # A cold tower needs a separate memory reservation. Warm encoders can
+        # continue from photo slots under the scheduler's bounded read overlap.
+        if not self._image_prepared and not self._prepare_background_model(request):
+            return False
+        return self._index_batch(executor, pending, version, request)
 
     def _prepare_background_model(self, request: tuple[int, int]) -> bool:
-        while self._wait_until_idle(request):
+        while self._wait_until_idle(request, maintenance=True):
+            self._progress("preparing")
             try:
-                # Lazy encoders reserve cold-model memory separately. No photo
-                # is being decoded while the model is prepared.
                 with self._preparation_slot() as granted:
                     if granted:
                         with self._inference(background=True) as encoder:
                             prepare_image = getattr(encoder, "prepare_image", None)
                             if callable(prepare_image):
                                 prepare_image()
+                            self._check_current(*request)
+                            self._image_prepared = True
                             return True
+                    self._progress("waiting", "waiting_for_capacity")
             except SemanticModelBusy:
-                pass
+                self._progress("waiting", "model_memory")
             except VisualSearchError as error:
                 if error.status_code != 409:
                     raise
@@ -1100,6 +1490,8 @@ class VisualSearchService:
                 wait = _SCAN_INTERVAL_SECONDS
                 try:
                     if self._is_idle():
+                        with self._lock:
+                            self._wave_active = True
                         self._index_cycle()
                     else:
                         wait = _IDLE_RETRY_SECONDS
@@ -1107,15 +1499,21 @@ class VisualSearchService:
                     if error.status_code == 503:
                         with self._lock:
                             self._state = "unavailable"
+                            self._progress("waiting", "model")
                     elif error.status_code == 409:
                         wait = .35
                 except Exception:
                     # Restore gates can temporarily reject generation reads.
                     # The next idle iteration uses the current library again.
                     logger.debug("Visual index work deferred", exc_info=True)
+                finally:
+                    with self._lock:
+                        self._wave_active = False
                 with self._lock:
                     if self._source_roots and not self._storage_limited:
                         wait = min(wait, _IDLE_RETRY_SECONDS)
+                    if self._priority and not self._storage_limited and self._state != "unavailable":
+                        wait = min(wait, .35)
                 self._signal.wait(wait)
         finally:
             with self._lock:
@@ -1162,9 +1560,11 @@ class VisualSearchService:
         params = [version]
         scope_filter = ""
         if isinstance(eligible_ids, PhotoSearchScope):
-            clause, scope_params = eligible_ids.sql()
+            scoped_sources, source_params, remaining = eligible_ids.sources()
+            sources = f"{scoped_sources} CROSS JOIN visual.photo_vector entry"
+            clause, scope_params = remaining.sql()
             scope_filter = f"AND {clause}"
-            params.extend(scope_params)
+            params = [*source_params, version, *scope_params]
         elif eligible_ids is not None:
             ids = sorted({int(image_id) for image_id in eligible_ids})
             if not ids:
@@ -1240,6 +1640,12 @@ class VisualSearchService:
                 eligible_ids: Collection[int] | PhotoSearchScope | None = None) -> dict:
         request = self._request_state()
         version = self._encoder_version()
+        if not self._index_path.is_file():
+            with self.library_read(*request) as conn:
+                exists = conn.execute(f"SELECT 1 FROM image WHERE id = ? AND {_CURRENT_PHOTO}", (image_id,)).fetchone()
+            if exists is None:
+                raise VisualSearchError(404, "Das Foto ist nicht mehr in der Bibliothek verfügbar.")
+            raise self._reference_waiting(image_id, request)
         with self._read_index(request) as conn:
             conn.execute("BEGIN")
             fingerprint_column, fingerprint_join = (
@@ -1259,7 +1665,7 @@ class VisualSearchService:
             if row[0] is None:
                 if row[1] is not None:
                     raise VisualSearchError(409, "Dieses Foto konnte nicht vorbereitet werden. Prüfe, ob die Bilddatei verfügbar und lesbar ist.")
-                raise VisualSearchError(409, "Dieses Foto wird noch vorbereitet. Versuche die Suche später erneut.")
+                raise self._reference_waiting(image_id, request)
             if not self._valid_vector_shape(row[0]):
                 self._mark_vector_audit()
                 raise VisualSearchError(409, "Der Indexeintrag des Fotos wird erneut vorbereitet.")
@@ -1270,6 +1676,10 @@ class VisualSearchService:
                 raise VisualSearchError(409, "Der Indexeintrag des Fotos wird erneut vorbereitet.")
             items = self._rank(conn, query / norm, version, limit, eligible_ids, image_id, fingerprint=row[2], request=request)
         return self._result(items, *request)
+
+    def _reference_waiting(self, image_id: int, request: tuple[int, int]) -> VisualSearchError:
+        return VisualSearchError(409, "Dieses Foto wird noch vorbereitet. Versuche die Suche später erneut.",
+                                 reference_pending=self._request_reference(image_id, request))
 
     def search_image(self, image: Image.Image, *, limit: int = 24,
                      eligible_ids: Collection[int] | PhotoSearchScope | None = None) -> dict:
@@ -1306,15 +1716,17 @@ class VisualSearchService:
             """
             params.append(version)
         scope = ""
+        sources = "image"
         if isinstance(eligible_ids, PhotoSearchScope):
-            clause, scope_params = eligible_ids.sql()
+            sources, source_params, remaining = eligible_ids.sources()
+            clause, scope_params = remaining.sql()
             scope = f"AND {clause}"
-            params.extend(scope_params)
+            params = [*source_params, *params, *scope_params]
         elif eligible_ids is not None:
             scope = "AND image.id IN (SELECT value FROM json_each(?))"
             params.append(json.dumps(sorted({int(image_id) for image_id in eligible_ids})))
         matched, total = conn.execute(f"""
-            SELECT {indexed}, count(*) FROM image {join} WHERE {_CURRENT_PHOTO} {scope}
+            SELECT {indexed}, count(*) FROM {sources} {join} WHERE {_CURRENT_PHOTO} {scope}
             """, params).fetchone()
         return {"indexed": matched, "total": total}
 

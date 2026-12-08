@@ -1290,11 +1290,13 @@ async function pagedLibraryFacesFlow(browser, errors) {
 async function liveWorkflowFlow(browser, errors) {
   // Keep the initial gallery test separate from speculative grid pagination.
   const page = await newPage(browser, 1100, 650, errors);
-  const publishLibraryChange = (reason) => page.evaluate((reason) => {
-    window.workflowTestEvents.dispatchEvent(new MessageEvent('clusters', {
-      data: JSON.stringify({ reason }),
-    }));
-  }, reason);
+  const publishLibraryChange = (reason, source) => page.evaluate(({ reason, source }) => {
+    for (let index = 0; index < (source ? 6 : 1); index += 1) {
+      window.workflowTestEvents.dispatchEvent(new MessageEvent('clusters', {
+        data: JSON.stringify({ reason, source }),
+      }));
+    }
+  }, { reason, source });
   try {
     await page.addInitScript(() => {
       window.EventSource = class TestEventSource extends EventTarget {
@@ -1320,7 +1322,9 @@ async function liveWorkflowFlow(browser, errors) {
       return request.pathname === '/api/images' && request.searchParams.get('offset') === '0'
         && request.searchParams.get('limit') !== '1';
     };
+    const livePhotoReads = [];
     await page.route('**/api/images?**', async (route) => {
+      livePhotoReads.push(new URL(route.request().url()));
       const response = await route.fetch();
       const data = await response.json();
       data.total += 1;
@@ -1331,9 +1335,14 @@ async function liveWorkflowFlow(browser, errors) {
       ];
       await route.fulfill({ json: data });
     });
-    await publishLibraryChange('import_completed');
+    await publishLibraryChange('background_progress', 'import');
     const syntheticPhoto = page.locator('[data-image-id="987654321"]');
     await page.waitForFunction(() => document.body.textContent.includes('1 neues Foto verfügbar'));
+    assert.equal(livePhotoReads.filter((url) => url.searchParams.get('limit') === '1').length, 1,
+      'Import checkpoints did not coalesce to a single count probe');
+    assert.equal(livePhotoReads.filter((url) => isVisiblePageRefresh(url.href)).length, 0,
+      'An import checkpoint replaced the active photo view');
+    await publishLibraryChange('import_completed');
     assert.equal(await syntheticPhoto.count(), 0, 'Import changed the gallery before it was requested');
     assert.equal(await galleryTitle.textContent(), originalTitle, 'Import changed the active gallery photo');
     await gallery.getByRole('button', { name: 'Galerie schließen' }).click();

@@ -6,6 +6,7 @@ import time
 import unittest
 from collections import Counter
 from contextlib import closing, contextmanager
+from datetime import date
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -14,8 +15,14 @@ from PIL import Image, ImageDraw
 
 from backend.db import schema
 from backend.models.semantic_model import SemanticModelBusy
+from backend.services.geo_query import GeoPhotoSelection
+from backend.services.photo_identity import file_identity, open_registered_photo
+from backend.services.photo_index_changes import read_state
 from backend.services.photo_work import PhotoWork
-from backend.services.visual_search import VisualSearchError, VisualSearchService, _photo_fingerprint, _photo_variant_scores
+from backend.services.visual_search import (
+    PhotoSearchScope, RegisteredPhotoPixels, VisualSearchError, VisualSearchService,
+    _photo_fingerprint, _photo_variant_scores,
+)
 
 
 class ColourEncoder:
@@ -191,6 +198,33 @@ class VisualSearchTest(unittest.TestCase):
         with closing(sqlite3.connect(service._index_path)) as conn:
             self.assertEqual(conn.execute("SELECT vector FROM photo_vector WHERE image_id = ?", (good,)).fetchone()[0], good_vector)
 
+    def test_clean_reconciliation_does_not_open_writer_and_still_detects_same_id_replacement(self):
+        first, _ = self.photo("old", (255, 0, 0))
+        good, _ = self.photo("unchanged", (0, 255, 0))
+        service = self.service(vector_dimensions=1280)
+        service.set_enabled(True)
+        self.wait(service, lambda status: status["state"] == "ready" and status["indexed"] == 2)
+        self.assertTrue(service.stop())
+        service._stop.clear()
+        service._signal.clear()
+        request = service._request_state()
+
+        with patch.object(service, "_connect_index", side_effect=AssertionError("Clean scan opened a writer")), \
+                patch.object(service, "_valid_vector_values", side_effect=AssertionError("Clean scan audited values")):
+            self.assertEqual(service._reconcile_index(request, ColourEncoder.version, audit=False), (2, 0))
+        with patch.object(service, "_registered_features", side_effect=AssertionError("Empty fingerprint was retried")):
+            service._backfill_fingerprints(request, ColourEncoder.version, good)
+
+        # A library edit can replace the content without changing the count,
+        # highest image ID, or generation. It must still be found on a normal scan.
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE image SET content_hash = 'new-content' WHERE id = ?", (first,))
+        self.assertEqual(service._reconcile_index(request, ColourEncoder.version, audit=False), (1, 0))
+        self.assertEqual([row[0] for row in service._pending(request, ColourEncoder.version, 0, good)], [first])
+        with closing(sqlite3.connect(service._index_path)) as conn:
+            self.assertEqual(conn.execute("SELECT image_id FROM photo_vector").fetchall(), [(good,)])
+            self.assertEqual(conn.execute("SELECT image_id FROM photo_fingerprint").fetchall(), [(good,)])
+
     def test_corrupt_derived_database_is_quarantined_and_rebuilt_only_when_enabled(self):
         photo, _ = self.photo("registered", (255, 0, 0))
         service = self.service(vector_dimensions=1280)
@@ -262,6 +296,130 @@ class VisualSearchTest(unittest.TestCase):
         self.assertEqual(service.similar(source, eligible_ids=[source, 9999])["items"], [])
         with Image.new("RGB", (22, 16), (247, 0, 0)) as example:
             self.assertEqual(self.ids(service.search_image(example, eligible_ids=eligible)), [source, first, second])
+
+    def test_album_person_and_date_filter_share_exact_rank_and_coverage(self):
+        source, _ = self.photo("source", (255, 0, 0))
+        included, _ = self.photo("include", (250, 10, 0))
+        old, _ = self.photo("old", (200, 30, 0))
+        archived, _ = self.photo("archived", (240, 20, 0))
+        album_id = "a" * 32
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("INSERT INTO album(id, name, created_at, updated_at) VALUES (?, 'Album', 'now', 'now')", (album_id,))
+            conn.executemany("INSERT INTO album_photo VALUES (?, ?, ?)",
+                             ((album_id, image_id, i) for i, image_id in enumerate((included, old, archived))))
+            person = conn.execute("INSERT INTO person(name) VALUES ('Test')").lastrowid
+            cluster = conn.execute("INSERT INTO cluster(person_id) VALUES (?)", (person,)).lastrowid
+            for image_id, captured, state in ((included, "2024-01-02", "active"), (old, "2023-01-02", "active"),
+                                                (archived, "2024-01-02", "archived")):
+                conn.execute("UPDATE image SET captured_at = ? WHERE id = ?", (captured, image_id))
+                conn.execute("""
+                    INSERT INTO face(image_id, cluster_id, bbox_x, bbox_y, bbox_w, bbox_h, embedding, review_status)
+                    VALUES (?, ?, 0, 0, 1, 1, ?, ?)
+                """, (image_id, cluster, b"", state))
+        selection = GeoPhotoSelection(album_id=album_id, from_date=date(2024, 1, 1))
+        scope = PhotoSearchScope(selection, person)
+        service = self.service()
+        service.set_enabled(True)
+        self.wait(service, lambda status: status["state"] == "ready")
+        self.assertEqual(self.ids(service.similar(source, eligible_ids=scope)), [included])
+        self.assertEqual(self.ids(service.similar(source, eligible_ids=PhotoSearchScope(GeoPhotoSelection(), person))),
+                         self.ids(service.similar(source, eligible_ids=[included, old])))
+        with service._read_index(service._request_state()) as conn:
+            self.assertEqual(service._coverage(conn, ColourEncoder.version, scope), {"indexed": 1, "total": 1})
+
+    def test_incremental_changes_index_and_remove_without_full_scan(self):
+        removed, _ = self.photo("older", (255, 0, 0))
+        service = self.service()
+        service.set_enabled(True)
+        self.wait(service, lambda status: status["state"] == "ready" and status["indexed"] == 1
+                  and not service.background_pending())
+        with patch.object(service, "_start_scan", wraps=service._start_scan) as full_scan:
+            with closing(schema.get_conn()) as conn, conn:
+                conn.execute("DELETE FROM image_location WHERE image_id = ?", (removed,))
+            added, _ = self.photo("newer", (0, 0, 255))
+            with closing(schema.get_conn()) as conn:
+                _, _, newest = read_state(conn)
+            service.wake()
+
+            def checkpoint_caught_up(_status):
+                with closing(sqlite3.connect(service._index_path)) as conn:
+                    saved = conn.execute("SELECT seq FROM photo_index_checkpoint").fetchone()
+                return saved == (newest,) and not service.background_pending()
+
+            self.wait(service, checkpoint_caught_up)
+            with closing(sqlite3.connect(service._index_path)) as conn:
+                self.assertEqual(conn.execute("SELECT image_id FROM photo_vector").fetchall(), [(added,)])
+            full_scan.assert_not_called()
+        self.assertEqual(service.status()["total"], 1)
+
+    def test_journal_hole_falls_back_to_reconciliation(self):
+        self.photo("first", (255, 0, 0))
+        service = self.service()
+        service.set_enabled(True)
+        self.wait(service, lambda status: status["indexed"] == 1 and status["state"] == "ready")
+        with closing(schema.get_conn()) as conn:
+            _, _, past = read_state(conn)
+        self.photo("second", (200, 0, 0))
+        self.photo("third", (150, 0, 0))
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("DELETE FROM photo_index_change WHERE seq = ?", (past + 2,))
+        with patch.object(service, "_start_scan", wraps=service._start_scan) as full_scan:
+            service.wake()
+            self.wait(service, lambda status: status["indexed"] == 3 and status["state"] == "ready")
+            self.assertEqual(full_scan.call_count, 1)
+
+    def test_reference_is_prepared_first_even_before_index_exists(self):
+        first, _ = self.photo("early", (255, 0, 0))
+        reference, _ = self.photo("late", (0, 0, 255))
+        order = []
+
+        class OrderedEncoder(ColourEncoder):
+            def encode(inner, image):
+                colour = image.getpixel((0, 0))
+                order.append(reference if colour[2] else first)
+                return super().encode(image)
+
+        service = self.service(OrderedEncoder)
+        with patch.object(service, "wake"):
+            service.set_enabled(True)
+            with self.assertRaises(VisualSearchError) as error:
+                service.similar(reference)
+            self.assertTrue(error.exception.reference_pending)
+            self.assertFalse(service._index_path.exists())
+        service.wake()
+        self.wait(service, lambda status: status["state"] == "ready" and status["indexed"] == 2)
+        self.assertEqual(order, [reference, first])
+
+    def test_batch_rollback_leaves_vectors_and_progress_unchanged(self):
+        photo, _ = self.photo("atomic", (255, 0, 0))
+        service = self.service()
+        with patch.object(service, "wake"):
+            service.set_enabled(True)
+        request = service._request_state()
+        service._initialize_cycle(request)
+        with service.library_read(*request) as conn:
+            digest = conn.execute("SELECT content_hash FROM image WHERE id = ?", (photo,)).fetchone()[0]
+        with patch.object(service, "_write_fingerprint", side_effect=sqlite3.OperationalError("test write failure")):
+            with self.assertRaises(sqlite3.OperationalError):
+                service._save_vectors(((photo, digest, False, (b"vector", b"fingerprint")),), ColourEncoder.version, request)
+        with closing(sqlite3.connect(service._index_path)) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM photo_vector").fetchone()[0], 0)
+        self.assertIsNone(service.status()["last_commit_at"])
+
+    def test_shared_decode_reuses_bytes_and_detects_replaced_source(self):
+        _, path = self.photo("shared", (12, 34, 56))
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        identity = file_identity(path.stat())
+        pixels = RegisteredPhotoPixels()
+        with patch("backend.services.visual_search.open_registered_photo", wraps=open_registered_photo) as open_photo:
+            with pixels.open(1, str(path), digest, identity) as first:
+                with pixels.open(1, str(path), digest, identity) as second:
+                    self.assertEqual(first.tobytes(), second.tobytes())
+            self.assertEqual(open_photo.call_count, 1)
+            with Image.new("RGB", (22, 16), (0, 0, 0)) as new:
+                new.save(path)
+            with self.assertRaises(OSError), pixels.open(1, str(path), digest, identity):
+                self.fail("An old shared decode was reused for replaced bytes")
 
     def test_compressed_photo_variant_recovers_the_original_at_a_low_cosine_score(self):
         original_path = self.root / "original.png"
@@ -377,7 +535,7 @@ class VisualSearchTest(unittest.TestCase):
                 VALUES (?, ?, ?, ?, NULL)
             """, ((i, str(i), ColourEncoder.version, vector) for i in range(1, count + 1)))
         service.set_enabled(True)
-        self.wait(service, lambda status: status["state"] == "ready")
+        self.wait(service, lambda status: status["state"] == "ready" and status["indexed"] == count)
         self.assertEqual(service.status()["indexed"], count)
         self.assertEqual(self.ids(service.similar(count - 1, limit=2)), [1, 2])
         self.assertEqual(self.ids(service.similar(count - 1, eligible_ids={count})), [count])
@@ -553,7 +711,7 @@ class VisualSearchTest(unittest.TestCase):
         service = self.service(DeferredEncoder, idle.is_set, fingerprints=False,
                                parallelism=lambda: 2, work_slot=reserve)
         self.addCleanup(release.set)
-        save = service._save_vector
+        save = service._save_vectors
 
         def observe_save(*args):
             try:
@@ -561,7 +719,7 @@ class VisualSearchTest(unittest.TestCase):
             finally:
                 publication_checked.set()
 
-        with patch.object(service, "_save_vector", side_effect=observe_save):
+        with patch.object(service, "_save_vectors", side_effect=observe_save):
             service.set_enabled(True)
             self.assertTrue(denied.wait(5))
             self.assertFalse(entered.is_set())

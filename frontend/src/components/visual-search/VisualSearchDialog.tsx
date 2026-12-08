@@ -6,7 +6,8 @@ import { countWithLabel } from "../../utils/germanFormatting";
 import { VisualSearchNavigationContext } from "./VisualSearchNavigation";
 import {
   clearVisualSearchIndex, fetchVisualSearchStatus, MAX_VISUAL_EXAMPLE_BYTES, searchSimilarPhotos,
-  updateVisualSearchSettings, visualSearchStatusLabel, type VisualSearchMatch, type VisualSearchResult, type VisualSearchStatus,
+  updateVisualSearchSettings, VisualReferencePendingError, visualSearchStatusLabel,
+  type VisualSearchMatch, type VisualSearchResult, type VisualSearchStatus,
 } from "./visualSearchApi";
 import "./visual-search.css";
 
@@ -56,7 +57,7 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
   const [comparedPhotoId, setComparedPhotoId] = useState<number>();
   const [showOtherResults, setShowOtherResults] = useState(false);
   const [fileError, setFileError] = useState("");
-  const [searching, setSearching] = useState(false);
+  const [searchStage, setSearchStage] = useState<"searching" | "priority" | "idle">("idle");
   useModalFocus(dialog, onClose);
 
   const closeRef = useRef(onClose);
@@ -156,32 +157,54 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
   };
 
   const canSearch = Boolean(status?.enabled && status.indexed > 0);
+  // A registered reference can be queued before the first normal index entry.
+  // An older backend has no phase information and keeps its existing behavior.
+  const canQueueReference = Boolean(reference && "photo" in reference && status?.enabled &&
+    !status.paused && typeof status.phase === "string" && status.state !== "unavailable");
+  const canQuery = canSearch || canQueueReference;
   const albumId = useScope && scope && "albumId" in scope ? scope.albumId : undefined;
   const personId = useScope && scope && "personId" in scope ? scope.personId : undefined;
   useEffect(() => {
-    if (!reference || !canSearch) {
-      setSearching(false);
+    if (!reference || !canQuery) {
+      setSearchStage("idle");
       return;
     }
     const request = new AbortController();
     const source = "photo" in reference ? { imageId: reference.photo.id } : { file: reference.file };
-    setSearching(true);
-    setSearchError("");
     const selectedScope = albumId ? { albumId } : personId !== undefined ? { personId } : undefined;
-    void searchSimilarPhotos(source, selectedScope, request.signal).then((next) => {
-      if (!request.signal.aborted) setResult(next);
-    }).catch((error) => {
-      if (!request.signal.aborted) setSearchError(reportError(error, "Ähnliche Fotos konnten nicht gesucht werden."));
-    }).finally(() => {
-      if (!request.signal.aborted) setSearching(false);
-    });
-    return () => request.abort();
-  }, [albumId, canSearch, personId, reference, searchRevision]);
+    let retryTimer: number | undefined;
+    setSearchError("");
+    async function run(allowRetry: boolean) {
+      setSearchStage("searching");
+      try {
+        const next = await searchSimilarPhotos(source, selectedScope, request.signal);
+        if (!request.signal.aborted) setResult(next);
+      } catch (error) {
+        if (request.signal.aborted) return;
+        if (allowRetry && "imageId" in source && error instanceof VisualReferencePendingError) {
+          setSearchStage("priority");
+          retryTimer = window.setTimeout(() => {
+            retryTimer = undefined;
+            void run(false);
+          }, 1800);
+          return;
+        }
+        setSearchError(reportError(error, "Ähnliche Fotos konnten nicht gesucht werden."));
+      } finally {
+        if (!request.signal.aborted && retryTimer === undefined) setSearchStage("idle");
+      }
+    }
+    void run(true);
+    return () => {
+      request.abort();
+      window.clearTimeout(retryTimer);
+    };
+  }, [albumId, canQuery, personId, reference, searchRevision]);
 
   const sourcePhoto = reference && "photo" in reference ? reference.photo : undefined;
   const sourceName = example?.name || sourcePhoto?.filename || "Ausgangsfoto";
   const sourceUrl = sourcePhoto ? imageThumbnailUrl(sourcePhoto.id) : preview?.file === example ? preview?.url : undefined;
-  const allItems = canSearch ? result?.items : undefined;
+  const allItems = canQuery ? result?.items : undefined;
   const items = showOtherResults ? allItems : allItems?.filter((item) => item.is_variant || item.score >= MIN_VISIBLE_SIMILARITY);
   const hasOtherResults = Boolean(allItems && items && allItems.length > items.length);
   const comparison = items?.find((item) => item.id === comparedPhotoId) ?? items?.[0];
@@ -256,11 +279,12 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
         </div>
         {fileError && <p className="visual-search-dialog__error" role="alert">{fileError}</p>}
         {!reference && <p>Wähle ein JPEG-, PNG- oder WebP-Bild von diesem Gerät.</p>}
-        {reference && !canSearch && (status.state === "pending" || status.state === "indexing") &&
+        {reference && !canQuery && (status.state === "pending" || status.state === "indexing") &&
           <p>Die Suche startet, sobald erste Fotos vorbereitet sind.</p>}
-        {reference && !canSearch && status.paused && <p>Setze die Vorbereitung fort, um nach diesem Bild zu suchen.</p>}
-        {searching && <p role="status">Ähnliche Fotos werden gesucht …</p>}
-        {searchError && canSearch && <p className="visual-search-dialog__error" role="alert">{searchError}{" "}
+        {reference && !canQuery && status.paused && <p>Setze die Vorbereitung fort, um nach diesem Bild zu suchen.</p>}
+        {searchStage === "searching" && <p role="status">Ähnliche Fotos werden gesucht …</p>}
+        {searchStage === "priority" && <p role="status">Das Ausgangsfoto wird mit Vorrang vorbereitet. Die Suche wird dann einmal wiederholt.</p>}
+        {searchError && canQuery && <p className="visual-search-dialog__error" role="alert">{searchError}{" "}
           <button type="button" className="secondary-button" onClick={retrySearch}>Suche wiederholen</button>
         </p>}
 

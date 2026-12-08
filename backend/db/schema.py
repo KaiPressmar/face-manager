@@ -15,6 +15,7 @@ from ..services.library_recovery import has_pending_restore
 from ..config import DB_PATH
 from ..error_logging import configure_error_logging
 from ..services.face_geometry import face_boxes_overlap
+from ..services.photo_index_changes import initialize_photo_index_changes
 from .import_sources import create_import_source_tables
 
 configure_error_logging()
@@ -1199,6 +1200,7 @@ def _initialize_schema(conn, *, scan_sources: bool):
     initialize_face_calibration(cur)
     initialize_assignment_review_worker(cur)
     initialize_face_action_history(cur)
+    initialize_photo_index_changes(conn)
     conn.commit()
     # This repair snapshots the last committed library from a separate
     # connection before writing. It must run outside the schema transaction.

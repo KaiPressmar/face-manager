@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MapPoint } from "../../utils/api";
 import borders from "./world-borders.json";
 import countries from "./world-countries.json";
@@ -467,6 +467,29 @@ const WorldMap: React.FC<Props> = ({
   const suppressMarkerClick = useRef(false);
   const [dragBounds, setDragBounds] = useState<MapBounds | null>(null);
   const [previewView, setPreviewView] = useState<MapView | null>(null);
+  const pendingPreview = useRef<{ frame: number; view: MapView } | null>(null);
+  const discardPreview = useCallback(() => {
+    if (pendingPreview.current) cancelAnimationFrame(pendingPreview.current.frame);
+    pendingPreview.current = null;
+  }, []);
+  const clearPreview = useCallback(() => {
+    discardPreview();
+    setPreviewView(null);
+  }, [discardPreview]);
+  useLayoutEffect(() => discardPreview, [discardPreview]);
+
+  const previewOnNextFrame = (next: MapView) => {
+    if (pendingPreview.current) {
+      pendingPreview.current.view = next;
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      const preview = pendingPreview.current;
+      pendingPreview.current = null;
+      if (preview) setPreviewView(preview.view);
+    });
+    pendingPreview.current = { frame, view: next };
+  };
   const bounds = useMemo(() => boundsForView(view), [view]);
   const displayBounds = previewView ? boundsForView(previewView) : bounds;
   const markerViewBox = projectBounds(bounds);
@@ -533,15 +556,15 @@ const WorldMap: React.FC<Props> = ({
       gestureRef.current = null;
       releaseCapture(gesture.captureTarget, gesture.pointerId);
       setDragBounds(null);
-      setPreviewView(null);
+      clearPreview();
     }
     const pinch = pinchRef.current;
     if (pinch && (pinch.selecting !== selectionMode || pinch.initialView !== view || pinch.contacts.some(({ target }) => !target.isConnected))) {
       pinchRef.current = null;
       pinch.contacts.forEach(({ target, id }) => releaseCapture(target, id));
-      setPreviewView(null);
+      clearPreview();
     }
-  }, [selectionMode, view, points, journeyStops]);
+  }, [selectionMode, view, points, journeyStops, clearPreview]);
 
   const handlePointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
     if (event.button !== 0 || pinchRef.current) return;
@@ -586,7 +609,7 @@ const WorldMap: React.FC<Props> = ({
     const pinch = pinchRef.current;
     if (pinch) {
       const contact = pinch.contacts.find(({ id }) => id === event.pointerId);
-      if (contact) setPreviewView(pinchView(pinch, contact, event));
+      if (contact) previewOnNextFrame(pinchView(pinch, contact, event));
       return;
     }
     const gesture = gestureRef.current;
@@ -601,7 +624,7 @@ const WorldMap: React.FC<Props> = ({
     if (!gesture.dragging && distance < MIN_PAN_PIXELS) return;
     gesture.dragging = true;
     suppressMarkerClick.current = true;
-    setPreviewView(viewAfterPan(gesture, position));
+    previewOnNextFrame(viewAfterPan(gesture, position));
   };
 
   const finishGesture = (pointerId: number) => {
@@ -610,7 +633,7 @@ const WorldMap: React.FC<Props> = ({
     gestureRef.current = null;
     releaseCapture(gesture.captureTarget, pointerId);
     setDragBounds(null);
-    setPreviewView(null);
+    clearPreview();
     return gesture;
   };
 
@@ -620,7 +643,7 @@ const WorldMap: React.FC<Props> = ({
     if (!pinch || !contact) return false;
     pinchRef.current = null;
     pinch.contacts.forEach(({ target, id }) => releaseCapture(target, id));
-    setPreviewView(null);
+    clearPreview();
     if (commit) onViewChange(pinchView(pinch, contact, event));
     return true;
   };

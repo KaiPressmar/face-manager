@@ -24,6 +24,9 @@ on:
       installer_sha256:
         description: SHA-256 digest of the built installer
         value: ${{ jobs.build.outputs.installer_sha256 }}
+      artifact_id:
+        description: ID of an artifact with the installer and its checksum files
+        value: ${{ jobs.build.outputs.artifact_1 }}
 
 permissions:
   contents: read
@@ -36,6 +39,8 @@ jobs:
     outputs:
       version: ${{ steps.build.outputs.version }}
       installer_sha256: ${{ steps.build.outputs.installer_sha256 }}
+      artifact_1: ${{ steps.copy-1.outputs.artifact-id }}
+      artifact_2: ${{ steps.copy-2.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -70,11 +75,13 @@ jobs:
           "version=$((Get-Content VERSION -Raw).Trim())" >> $env:GITHUB_OUTPUT
       # Each verification job downloads its own copy: concurrent downloads of one
       # ~2 GB artifact share its storage throughput and took up to 15 minutes or
-      # failed after retries.
+      # failed after retries. Jobs download by artifact ID, so a re-run of failed
+      # jobs still gets the exact build its outputs describe.
       - name: Keep installer copy 1 for the verification jobs
+        id: copy-1
         uses: actions/upload-artifact@v7
         with:
-          name: windows-installer-1
+          name: windows-installer-1-${{ github.run_attempt }}
           path: |
             dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe
             dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe.sha256
@@ -82,12 +89,11 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
-          # Re-running a failed release rebuilds under the same artifact name.
-          overwrite: true
       - name: Keep installer copy 2 for the verification jobs
+        id: copy-2
         uses: actions/upload-artifact@v7
         with:
-          name: windows-installer-2
+          name: windows-installer-2-${{ github.run_attempt }}
           path: |
             dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe
             dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe.sha256
@@ -95,8 +101,6 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
-          # Re-running a failed release rebuilds under the same artifact name.
-          overwrite: true
 
   verify:
     name: ${{ matrix.name }}
@@ -106,15 +110,16 @@ jobs:
       matrix:
         include:
           - name: Clean installation
-            artifact: windows-installer-1
+            copy: 1
             check: clean
           - name: Upgrade from the previous release
-            artifact: windows-installer-2
+            copy: 2
             check: upgrade
     runs-on: windows-latest
     timeout-minutes: 40
     env:
       VERSION: ${{ needs.build.outputs.version }}
+      EXPECTED_INSTALLER_SHA256: ${{ needs.build.outputs.installer_sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -126,15 +131,17 @@ jobs:
           architecture: x64
       - uses: actions/download-artifact@v8
         with:
-          name: ${{ matrix.artifact }}
+          artifact-ids: ${{ matrix.copy == 1 && needs.build.outputs.artifact_1 || needs.build.outputs.artifact_2 }}
           path: dist
+          merge-multiple: true
       - name: Verify the installer checksum
         run: |
           $name = "FaceManager-Setup-$env:VERSION.exe"
           $installer = Join-Path dist $name
           $digest = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ((Get-Content -LiteralPath "$installer.sha256" -Raw).TrimEnd() -cne "$digest  $name") {
-              throw "The downloaded installer checksum does not match."
+          if ($digest -cne $env:EXPECTED_INSTALLER_SHA256 -or
+              (Get-Content -LiteralPath "$installer.sha256" -Raw).TrimEnd() -cne "$digest  $name") {
+              throw "The downloaded installer checksum does not match the built installer."
           }
       - name: Install and check the installed runtime
         if: matrix.check == 'clean'

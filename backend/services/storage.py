@@ -12,6 +12,7 @@ import struct
 import sys
 import unicodedata
 from collections import defaultdict
+from collections.abc import Sized
 from contextlib import closing, contextmanager, nullcontext
 from functools import lru_cache
 from itertools import groupby, islice
@@ -154,8 +155,10 @@ def _safe_float(v):
     raise TypeError(f"Unexpected bbox type: {type(v)}")
 
 
-def get_cluster_distance_threshold() -> float:
+def get_cluster_distance_threshold(*, conn=None) -> float:
     """Return the persisted clustering distance threshold."""
+    if conn is not None:
+        return _read_cluster_distance_threshold(conn)
     with closing(get_conn()) as conn:
         return _read_cluster_distance_threshold(conn)
 
@@ -1249,7 +1252,12 @@ def _plan_fresh_inbox_clusters(target_rows, profile, progress_callback=None, sta
 
     if stage_callback is not None:
         stage_callback("processing")
-    target_with_embeddings, matrix = _valid_face_vectors(target_rows)
+    def continue_loading() -> bool:
+        if check_cancelled is not None:
+            check_cancelled()
+        return True
+
+    target_with_embeddings, matrix = _valid_face_vectors(target_rows, continue_loading)
     face_ids = [row["id"] for row in target_with_embeddings]
     usable = set(face_ids)
     without_embeddings = [row["id"] for row in target_rows if row["id"] not in usable]
@@ -2694,7 +2702,9 @@ def is_person_suggestion_epoch_current(proposal_token: str) -> bool:
 
 
 def _valid_face_vectors(rows, can_continue=None):
-    usable_rows, vectors = [], []
+    usable_rows = []
+    capacity = len(rows) if isinstance(rows, Sized) else 0
+    matrix = np.empty((capacity, 512), dtype=np.float32)
     for index, row in enumerate(rows):
         if can_continue is not None and index % 512 == 0 and not can_continue():
             return None
@@ -2705,10 +2715,15 @@ def _valid_face_vectors(rows, can_continue=None):
         norm = np.linalg.norm(embedding)
         if not np.isfinite(norm) or norm <= 1e-12:
             continue
+        size = len(usable_rows)
+        if size == capacity:
+            capacity = max(512, 2 * capacity)
+            expanded = np.empty((capacity, 512), dtype=np.float32)
+            expanded[:size] = matrix
+            matrix = expanded
+        np.divide(embedding, norm, out=matrix[size])
         usable_rows.append(row)
-        vectors.append(embedding / norm)
-    matrix = np.vstack(vectors) if vectors else np.empty((0, 512), dtype=np.float32)
-    return usable_rows, matrix
+    return usable_rows, matrix[:len(usable_rows)]
 
 
 def _proposal_box(row):
@@ -4724,8 +4739,10 @@ def recluster_all_active_faces(
             if _recluster_database_identity(filename) != identity:
                 raise RuntimeError("Die Bibliothek wurde während der Gruppierung gewechselt.")
 
+        previous_group_plan = None
+
         def plan_group(person_id):
-            nonlocal total_faces, reported_faces
+            nonlocal total_faces, reported_faces, previous_group_plan
             stage("processing")
             check_database_identity()
             version, face_ids, rows, profile = _read_recluster_group(
@@ -4746,13 +4763,24 @@ def recluster_all_active_faces(
                     reported_faces = progress
                     progress_callback(progress, total_faces)
 
-            partition = _plan_fresh_inbox_clusters(
-                rows, profile, group_progress, stage,
-                lambda: _check_recluster_computation(cancel_token),
-            ) if rows else None
+            _check_recluster_computation(cancel_token)
+            if previous_group_plan is not None and (face_ids, rows, profile) == previous_group_plan[:3]:
+                # A database-wide version change can be unrelated to this
+                # group. The newly read version still gates publication.
+                partition = previous_group_plan[3]
+            else:
+                previous_group_plan = None
+                started = monotonic()
+                partition = _plan_fresh_inbox_clusters(
+                    rows, profile, group_progress, stage,
+                    lambda: _check_recluster_computation(cancel_token),
+                ) if rows else None
+                observe("plan", monotonic() - started)
+            previous_group_plan = face_ids, rows, profile, partition
             return version, face_ids, partition
 
         for person_id in groups:
+            previous_group_plan = None
             # Retry a transient conflict with a fresh snapshot. A sustained
             # conflict must not be reported as a successful full rebuild.
             for attempt in range(3):
@@ -4774,7 +4802,8 @@ def recluster_all_active_faces(
                     stage("saving")
                 waiting_since = monotonic()
                 cur.execute("BEGIN IMMEDIATE")
-                observe("writer_wait", monotonic() - waiting_since)
+                writing_since = monotonic()
+                observe("writer_wait", writing_since - waiting_since)
                 try:
                     check_database_identity()
                     if cancel_token is not None and cancel_token.is_set():
@@ -4799,7 +4828,7 @@ def recluster_all_active_faces(
                     committing_since = monotonic()
                     cur.execute("COMMIT")
                     observe("commit", monotonic() - committing_since)
-                    observe("write_transaction", monotonic() - waiting_since)
+                    observe("write_transaction", monotonic() - writing_since)
                 except Exception:
                     cur.execute("ROLLBACK")
                     raise

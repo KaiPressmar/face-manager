@@ -183,6 +183,65 @@ class DesktopStartupTests(unittest.TestCase):
         menubar.append_submenu.assert_called_once_with("Datei", submenu)
         app.set_menubar.assert_called_once_with(menubar)
 
+    def test_gtk_side_button_press_and_release_dispatch_one_guarded_history_command(self):
+        class GtkWebView:
+            pass
+
+        widget = GtkWebView()
+        widget.add_events = Mock()
+        callbacks = {}
+        widget.connect = callbacks.__setitem__
+        window = self.desktop.webview.create_window.return_value
+        window.native = SimpleNamespace(
+            get_application=Mock(),
+            get_children=lambda: [SimpleNamespace(get_children=lambda: [widget])],
+        )
+        gdk = SimpleNamespace(EventMask=SimpleNamespace(BUTTON_PRESS_MASK=1, BUTTON_RELEASE_MASK=2))
+        webkit = SimpleNamespace(WebView=GtkWebView)
+        allowed = Mock(return_value=True)
+        origin = "http://127.0.0.1:12345"
+
+        def fake_thread(*, target, args, daemon):
+            self.assertTrue(daemon)
+            return SimpleNamespace(start=lambda: target(*args))
+
+        with (
+            patch.object(self.desktop.sys, "platform", "linux"),
+            patch.object(self.desktop.threading, "Thread", side_effect=fake_thread),
+            patch.dict(sys.modules, {"gi.repository": SimpleNamespace(Gdk=gdk, WebKit2=webkit)}),
+        ):
+            self.desktop._desktop_actions(window, allowed, origin)
+            window.events.before_show[0]()
+            press = callbacks["button-press-event"]
+            release = callbacks["button-release-event"]
+
+            main_click = SimpleNamespace(button=1)
+            back = SimpleNamespace(button=8)
+            forward = SimpleNamespace(button=9)
+            self.assertFalse(press(widget, main_click))
+            self.assertFalse(release(widget, main_click))
+            self.assertTrue(release(widget, back))
+            window.evaluate_js.assert_not_called()
+
+            self.assertTrue(press(widget, back))
+            self.assertTrue(press(widget, back))
+            self.assertTrue(release(widget, back))
+            self.assertTrue(release(widget, back))
+            self.assertEqual(window.evaluate_js.call_count, 1)
+            self.assertIn('detail: "back"', window.evaluate_js.call_args.args[0])
+
+            self.assertTrue(press(widget, forward))
+            self.assertTrue(release(widget, forward))
+            self.assertEqual(window.evaluate_js.call_count, 2)
+            self.assertIn('detail: "forward"', window.evaluate_js.call_args.args[0])
+
+            allowed.return_value = False
+            self.assertTrue(press(widget, back))
+            self.assertTrue(release(widget, back))
+            self.assertEqual(window.evaluate_js.call_count, 2)
+
+        widget.add_events.assert_called_once_with(3)
+
     def test_native_drop_only_stages_local_folders(self):
         with tempfile.TemporaryDirectory() as root:
             folder, photo = Path(root) / "Urlaub", Path(root) / "Foto.jpg"
