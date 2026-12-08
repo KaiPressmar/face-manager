@@ -348,7 +348,7 @@
 
 @media (min-width: 900px) {
   .app-shell .workspace-header > .topbar { min-height: 3.5rem; }
-  .app-shell .workspace-history { padding-inline-start: var(--workspace-inline); }
+  .app-shell .workspace-location { padding-inline-start: var(--workspace-inline); }
   .app-shell .workspace-header > .topbar { padding-inline-end: var(--workspace-inline); }
 }
 

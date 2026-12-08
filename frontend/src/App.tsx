@@ -146,7 +146,7 @@ const App: React.FC = () => {
   type PhotoOrigin = { selection?: GeoPhotoSelection; historyId: string; generation?: number };
   const [photoMapOrigin, setPhotoMapOrigin] = useState<PhotoOrigin & { id: number }>();
   const [albumMapOrigin, setAlbumMapOrigin] = useState<PhotoOrigin & { id: string }>();
-  const [reviewPhotoOrigin, setReviewPhotoOrigin] = useState<PhotoOrigin & { photoId?: number }>();
+  const reviewPhotoOrigins = useRef(new Map<string, PhotoOrigin & { photoId?: number }>());
   const [openAlbumDraft, setOpenAlbumDraft] = useState<{ id: string; sequence: number }>();
   const albumDraftSequence = useRef(0);
   const [clusterNavigationTarget, setClusterNavigationTarget] =
@@ -216,9 +216,8 @@ const App: React.FC = () => {
     }
   }, [cancelHelpTripChoice, choosingHelpTrip, page]);
 
-  // Pages are mounted lazily on first visit and then kept alive, so returning
-  // to a page is instant and preserves its scroll position and state instead
-  // of refetching and remounting.
+  // Keep visited pages mounted so navigation can capture and restore their
+  // view state without remounting background work or pending settings saves.
   const visitedRef = useRef<Set<AppPage>>(new Set([page]));
   const reviewWorkspaceVisited = useRef(false);
   const personDirectoryVisited = useRef(false);
@@ -241,20 +240,18 @@ const App: React.FC = () => {
     setMapPhotoId(undefined);
     setPhotoMapOrigin(undefined);
     setAlbumMapOrigin(undefined);
-    setReviewPhotoOrigin(undefined);
+    reviewPhotoOrigins.current.clear();
+    setOpenAlbumDraft(undefined);
     setClusterNavigationTarget(null);
   }, []);
   const navigation = useAppNavigation(initialEntry, applyEntry, clearLibraryTargets);
   const { navigate } = navigation;
+  const reviewPhotoOrigin = reviewPhotoOrigins.current.get(navigation.id);
   const originContext = () => ({ selection: geoSelection, historyId: navigation.id,
     generation: workspaceHistoryMarker(window.history.state)?.generation });
   const canReturnToOrigin = (origin: PhotoOrigin) => navigation.backPage === "people"
     && navigation.backId === origin.historyId
     && workspaceHistoryMarker(window.history.state)?.generation === origin.generation;
-
-  useEffect(() => {
-    if (page !== "review") setReviewPhotoOrigin(undefined);
-  }, [page]);
 
   useEffect(() => {
     const check = (force = false) => {
@@ -376,11 +373,12 @@ const App: React.FC = () => {
   const handleNavigateToCluster = useCallback(
     (clusterId: number, personName?: string | null, groupKey?: FaceReviewGroupKey, assignmentFaceId?: number,
       originPhotoId?: number) => {
-      if (page === "people") setReviewPhotoOrigin({ ...originContext(), photoId: originPhotoId });
-      navigate(assignmentFaceId !== undefined ? { page: "review", reviewView: "assignments", assignmentFaceId }
+      const destinationId = navigate(assignmentFaceId !== undefined ? { page: "review", reviewView: "assignments", assignmentFaceId }
         : groupKey ? { page: "review", groupKey, archiveClusterId: clusterId } : { page: "review", clusterId, personName });
+      const origin = page === "people" ? { ...originContext(), photoId: originPhotoId } : reviewPhotoOrigin;
+      if (destinationId && origin) reviewPhotoOrigins.current.set(destinationId, origin);
     },
-    [geoSelection, navigation.id, navigate, page],
+    [geoSelection, navigation.id, navigate, page, reviewPhotoOrigin],
   );
 
   const handleOpenFilenameSettings = useCallback(() => {
@@ -393,8 +391,9 @@ const App: React.FC = () => {
   );
 
   const handleNavigateReview = useCallback((target: Omit<ClusterNavigationTarget, "token">) => {
-    navigate({ page: "review", ...target }, { preserveWorkspace: true });
-  }, [navigate]);
+    const destinationId = navigate({ page: "review", ...target }, { preserveWorkspace: true });
+    if (destinationId && reviewPhotoOrigin) reviewPhotoOrigins.current.set(destinationId, reviewPhotoOrigin);
+  }, [navigate, reviewPhotoOrigin]);
   const openGeneralReview = () => {
     handleNavigateReview({});
     window.requestAnimationFrame(() => {
@@ -450,7 +449,7 @@ const App: React.FC = () => {
       setTopbarAction({ destination, sequence: ++helpSequence.current });
       return;
     }
-    if (destination === "map") navigation.resume("map");
+    if (destination === "map") navigation.openOverview("map");
     else navigate({ page: "review", reviewView: "open" });
     if (queuedDialog) return;
     window.requestAnimationFrame(() => {
@@ -579,7 +578,7 @@ const App: React.FC = () => {
         navigation={navigation}
         sharedLibrary={sharedLibrary.resource}
         sharedLibraryReadError={sharedLibrary.readError}
-        onChangePage={navigation.resume}
+        onChangePage={navigation.openOverview}
         onShowReleaseNotes={openFullChangelog}
         onShowHelp={choosingHelpTrip ? cancelHelpTripChoice : () => showHelp("menu")}
         onImportStateChange={setImportDialogOpen}
@@ -658,7 +657,8 @@ const App: React.FC = () => {
         <HelpTour currentTopic={helpTopicForPage[page]} startIntroduction={helpView === "introduction"}
           choosingTrip={choosingHelpTrip} emptyPhotoLibrary={page === "people" && emptyPhotoLibrary}
           onClose={closeHelp} onOpenPage={openHelpDestination} onAdvance={advanceHelp}
-          onReturnToTopics={cancelHelpTripChoice} onShowWorkspace={navigation.resume}
+          onReturnToTopics={cancelHelpTripChoice}
+          onShowWorkspace={(target) => { if (target !== page) navigation.openOverview(target); }}
           introductionStep={introIndex} introductionResumable={introResumable}
           onIntroductionStep={setIntroStep}
           onIntroductionCompleted={() => setPreference("help_introduction_v2", "completed")}

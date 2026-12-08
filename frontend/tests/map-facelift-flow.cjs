@@ -62,7 +62,8 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     await page.getByRole('button', { name: 'Vorwärts', exact: true }).click();
     await locations.and(page.locator('[aria-pressed=true]')).waitFor();
     assert.equal(await from.inputValue(), '01.01.2025');
-    await page.getByRole('button', { name: 'Zur Ausgangsansicht', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Hauptnavigation' })
+      .getByRole('button', { name: 'Karte', exact: true }).click();
     await page.waitForFunction(() => location.hash === '#/weltkarte');
     await locations.and(page.locator('[aria-pressed=true]')).waitFor();
     assert.equal(await from.count(), 0);

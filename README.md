@@ -44,7 +44,9 @@ Beim manuellen Update unter Windows wähle **Keep current data and update the ap
 
 Unter **Hilfe → Rundtour starten** zeigt dir Face Manager die wichtigsten Bereiche in vier Schritten und markiert die passenden Schaltflächen. Über **Tipps anzeigen** bekommst du Hinweise zur aktuellen Ansicht oder zu einem Thema deiner Wahl.
 
-Mit **Zurück** und **Vorwärts** kehrst du zu früheren Ansichten zurück. Beim Wechsel zwischen den Bereichen bleiben deine zuletzt verwendeten Ansichten erhalten. **Zur Ausgangsansicht** bringt dich zu den Standardfiltern der aktuellen Seite. In schmalen Fenstern findest du **Dateinamen** und **Einstellungen** unter **Mehr**.
+Die Hauptnavigation öffnet die Standardansicht des gewählten Bereichs. Wähle den aktuellen Bereich erneut, um Details und Filter der Ansicht zurückzusetzen. Die Pfeile **Zurück** und **Vorwärts** neben dem Bereichsnamen führen zu früheren Ansichten mit ihren jeweiligen Filtern und Auswahlen. In schmalen Fenstern findest du **Dateinamen** und **Einstellungen** unter **Mehr**.
+
+[Hauptnavigation mit geöffnetem Mehr-Menü im schmalen Fenster](docs/screenshots/navigation-compact.webp)
 
 <a id="app-tour"></a>
 
@@ -113,7 +115,7 @@ Unter **Personen** findest du die bereits benannten Personen. **Gesichter prüfe
 
 Suche eine Person nach Namen und öffne ihr Profil. Dort siehst du ihre Fotos. **Alle Gesichter korrigieren** öffnet die Gesichter dieser Person. Unter **Person verwalten** kannst du ihren Namen ändern, sie mit einem anderen Eintrag zusammenführen oder sie aus dem Verzeichnis entfernen. Vor dem Zusammenführen oder Entfernen siehst du, wohin die zugeordneten Gesichter wechseln.
 
-![Personenverzeichnis mit Suchfeld und Porträts bestätigter Personen](docs/screenshots/people-directory.webp)
+![Personenverzeichnis mit Suchfeld, zwei Beispielporträts und Verlaufspfeilen in der Kopfleiste](docs/screenshots/people-directory.webp)
 
 ![Profil von Eileen Collins mit zugeordneten Fotos und Aktionen](docs/screenshots/people-profile.webp)
 
@@ -376,7 +378,7 @@ Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit 
 <details>
 <summary>Einstellungen und gemeinsame Ordner</summary>
 
-Wähle **Hell**, **Dunkel** oder **System** direkt in der Kopfleiste oder unter **Einstellungen → Darstellung**. **System** übernimmt die Einstellung deines Betriebssystems. In schmalen Fenstern wechselst du über **Einstellungsbereich** zu den gewünschten Optionen.
+Wähle **Hell**, **Dunkel** oder **System** über das Farbschema-Symbol in der Kopfleiste oder unter **Einstellungen → Darstellung**. **System** übernimmt die Einstellung deines Betriebssystems. In schmalen Fenstern wechselst du über **Einstellungsbereich** zu den gewünschten Optionen.
 
 Unter **Daten und Wartung → Sicherung** erstellst du eine Sicherung. In der Desktop-Anwendung wählst du den Speicherort im Dateidialog. Nach dem Speichern führt dich **Sicherungsordner öffnen** direkt dorthin. **Bibliotheksordner öffnen** zeigt den Speicherort der aktiven Bibliothek. Unter **Diagnose** findest du **Protokollordner öffnen**. Im Bibliotheksstatus steht der Zeitpunkt des letzten Sicherungsexports. Unter **Speicherorte und Vorschauen** stellst du die Größe des lokalen Vorschau-Speichers ein. **Speicherorte prüfen** zählt vorübergehend nicht erreichbare Originale. Mit **Bereinigung prüfen** siehst du vor der Bestätigung, wie viele Fotos, Gesichtszuordnungen und Albumzugehörigkeiten betroffen wären.
 

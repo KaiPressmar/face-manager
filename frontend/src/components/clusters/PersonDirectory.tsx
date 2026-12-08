@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { faceCropUrl, imageThumbnailUrl, type FaceImage } from "../../utils/api";
 import { subscribeToTopic } from "../../utils/events";
 import { countWithLabel } from "../../utils/germanFormatting";
@@ -31,7 +32,7 @@ type PagedResult<T> = {
 
 function usePagedResults<T extends { id: number }>(
   key: string, revision: number, active: boolean,
-  fetchPage: (offset: number, signal: AbortSignal) => Promise<Page<T>>,
+  fetchPage: (offset: number, signal: AbortSignal) => Promise<Page<T>>, minimumCount = 0,
 ) {
   const [result, setResult] = useState<PagedResult<T>>();
   const [loading, setLoading] = useState(false);
@@ -52,7 +53,7 @@ function usePagedResults<T extends { id: number }>(
       if (offset && prior?.key === key) prior.page?.items.forEach((item) => items.set(item.id, item));
       const loadedCount = prior?.key === key ? prior.page?.items.length ?? 0 : 0;
       const requestedCount = pendingPage.current?.key === key ? pendingPage.current.offset + 1 : 0;
-      const loadedUntil = offset ? offset : Math.max(loadedCount, requestedCount);
+      const loadedUntil = offset ? offset : Math.max(loadedCount, requestedCount, minimumCount);
       let page = await fetchPage(offset, controller.signal);
       for (;;) {
         if (controller.signal.aborted) return;
@@ -82,18 +83,19 @@ function usePagedResults<T extends { id: number }>(
         setLoading(false);
       }
     }
-  }, [active, fetchPage, key, revision]);
+  }, [active, fetchPage, key, revision, minimumCount]);
 
   useEffect(() => {
     if (pendingPage.current?.key !== key) pendingPage.current = undefined;
     const last = completed.current;
-    if (active && (last?.key !== key || last.revision !== revision || pendingPage.current?.key === key)) void load();
+    const needsMore = last?.page?.has_more && last.page.items.length < minimumCount;
+    if (active && (last?.key !== key || last.revision !== revision || pendingPage.current?.key === key || needsMore)) void load();
     return () => {
       request.current?.abort();
       request.current = undefined;
       setLoading(false);
     };
-  }, [active, key, revision, load]);
+  }, [active, key, revision, load, minimumCount]);
 
   return {
     page: current?.page,
@@ -164,6 +166,9 @@ export default function PersonDirectory({
   const profileOpen = personId != null;
   const version = revision + localRevision;
 
+  const [pagingKey, setPagingKey] = useState(0);
+  const [savedPaging, setSavedPaging] = useState<{ query: string; personId?: number; people: number; photos: number }>();
+
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search.trim()), 160);
     return () => window.clearTimeout(timer);
@@ -173,8 +178,30 @@ export default function PersonDirectory({
     fetchPersonDirectory({ search: query, offset, limit: PAGE_SIZE, signal }), [query]);
   const loadPhotos = useCallback((offset: number, signal: AbortSignal) =>
     fetchPersonPhotos(personId!, { offset, limit: PAGE_SIZE, signal }), [personId]);
-  const people = usePagedResults(`${libraryRevision}:${query}`, version + manualRevision, active && !profileOpen, loadPeople);
-  const photos = usePagedResults(`${libraryRevision}:${personId}`, version, active && profileOpen, loadPhotos);
+  const people = usePagedResults(`${libraryRevision}:${pagingKey}:${query}`, version + manualRevision, active && !profileOpen,
+    loadPeople, savedPaging?.query === query ? savedPaging.people : 0);
+  const photos = usePagedResults(`${libraryRevision}:${pagingKey}:${personId}`, version, active && profileOpen,
+    loadPhotos, savedPaging && savedPaging.personId === personId ? savedPaging.photos : 0);
+
+  useWorkspaceNavigation("person-directory", {
+    capture: () => ({
+      search, query, lastPerson: lastPerson.current,
+      paging: {
+        query, personId,
+        people: Math.max(people.page?.items.length ?? 0, savedPaging?.query === query ? savedPaging.people : 0),
+        photos: Math.max(photos.page?.items.length ?? 0, savedPaging && savedPaging.personId === personId ? savedPaging.photos : 0),
+      },
+    }),
+    restore: (saved) => {
+      setSearch(saved?.search ?? "");
+      setQuery(saved?.query ?? "");
+      lastPerson.current = saved?.lastPerson;
+      setSavedPaging(saved?.paging);
+      if (!saved) setPagingKey((key) => key + 1);
+      setManaging(false);
+      setGallery(undefined);
+    },
+  });
 
   useEffect(() => {
     let refreshTimer: number | undefined;

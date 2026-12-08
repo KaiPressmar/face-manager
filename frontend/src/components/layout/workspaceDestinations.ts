@@ -8,12 +8,12 @@ interface WorkspaceDestination {
 }
 
 export const PRIMARY_ITEMS: WorkspaceDestination[] = [
-  { page: "people", icon: "▦", label: "Bilder", hint: "Fotos und Alben" },
-  { page: "review", icon: "◉", label: "Personen", hint: "Gesichter benennen" },
-  { page: "map", icon: "◎", label: "Karte", hint: "Aufnahmeorte und Reisen" },
+  { page: "people", icon: "▦", label: "Bilder", hint: "Zur Bilderübersicht" },
+  { page: "review", icon: "◉", label: "Personen", hint: "Zum Personenverzeichnis" },
+  { page: "map", icon: "◎", label: "Karte", hint: "Zur Kartenübersicht" },
 ];
 
 export const SECONDARY_ITEMS: WorkspaceDestination[] = [
-  { page: "renaming", icon: "Aa", label: "Dateinamen", hint: "Personennamen ergänzen" },
-  { page: "settings", icon: "⚙︎", label: "Einstellungen", hint: "Face Manager verwalten" },
+  { page: "renaming", icon: "Aa", label: "Dateinamen", hint: "Zur Dateinamenübersicht" },
+  { page: "settings", icon: "⚙︎", label: "Einstellungen", hint: "Zu den Einstellungen" },
 ];

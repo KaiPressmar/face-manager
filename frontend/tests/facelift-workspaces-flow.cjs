@@ -50,13 +50,14 @@ async function checkPhotoFilter(page, webBase) {
   const sidebar = page.getByRole('navigation', { name: 'Hauptnavigation' });
   await sidebar.getByRole('button', { name: 'Personen', exact: true }).click();
   await sidebar.getByRole('button', { name: 'Bilder', exact: true }).click();
-  const sameCard = page.locator(`[data-image-id="${selectedId}"] .image-gallery-card__open`);
-  await sameCard.and(page.locator('[aria-pressed="true"]')).waitFor();
-  const nav = page.getByRole('navigation', { name: 'Ansichtsverlauf' });
-  await nav.getByRole('button', { name: 'Zur Ausgangsansicht' }).click();
   await choosePhotos.waitFor();
   assert.equal(await page.getByText('1 ausgewählt', { exact: true }).count(), 0);
-  await nav.getByRole('button', { name: 'Zurück', exact: true }).click();
+  const sameCard = page.locator(`[data-image-id="${selectedId}"] .image-gallery-card__open`);
+  const nav = page.getByRole('navigation', { name: 'Ansichtsverlauf' });
+  const back = nav.getByRole('button', { name: 'Zurück', exact: true });
+  await back.click();
+  await page.getByRole('heading', { name: 'Personen', exact: true }).waitFor();
+  await back.click();
   await sameCard.and(page.locator('[aria-pressed="true"]')).waitFor();
   const retainedCard = await page.locator(`[data-image-id="${selectedId}"]`).elementHandle();
 

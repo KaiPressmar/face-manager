@@ -9,7 +9,7 @@ import {
   type AppPage, type NavigationEntry, type WorkspaceHistoryMarker,
 } from "../utils/navigation";
 import { closeTopNavigationDialog, topNavigationDialog } from "../utils/navigationOverlays";
-import type { WorkspaceBinding, WorkspaceNavigationContextValue } from "./useWorkspaceNavigation";
+import type { WorkspaceBinding, WorkspaceNavigationContextValue, WorkspaceScope } from "./useWorkspaceNavigation";
 
 const OLD_LIBRARY_NOTICE = "Dieser Verlaufseintrag gehört zur vorherigen Bibliothek. Die Übersicht ist geöffnet.";
 const LIMITED_SELECTION_NOTICE = "Die genaue Fotoauswahl war zu groß, um sie nach dem Neuladen wiederherzustellen.";
@@ -21,6 +21,16 @@ interface NavigateOptions { replace?: boolean; preserveWorkspace?: boolean }
 
 function entryId() {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function overviewEntry(page: AppPage): NavigationEntry {
+  return page === "review" ? { page, reviewView: "directory" } : { page };
+}
+
+function workspaceScope(entry: NavigationEntry): WorkspaceScope | undefined {
+  if (entry.page !== "review") return entry.page;
+  if (entry.reviewView === "assignments") return undefined;
+  return entry.reviewView === "directory" ? "person-directory" : "review";
 }
 
 function paneContent(page: AppPage) {
@@ -75,7 +85,7 @@ function restoreFocus(pane: HTMLElement, focus?: Snapshot["focus"]) {
     .find((element) => element.textContent?.trim().replace(/\s+/g, " ") === focus.text) : undefined;
   const destination = [id, label, name, text, image?.querySelector<HTMLElement>("button, [tabindex], a[href]")]
     .find((element) => element && element.getClientRects().length && !element.matches(":disabled"))
-    ?? pane.querySelector<HTMLElement>("h1") ?? pane;
+    ?? [...pane.querySelectorAll<HTMLElement>("h1")].find((heading) => heading.getClientRects().length) ?? pane;
   if (destination.tabIndex < 0) destination.tabIndex = -1;
   destination.focus({ preventScroll: true });
 }
@@ -101,8 +111,7 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
   const known = useRef(new Map([[initial.position, initial]]));
   const snapshots = useRef(new Map<string, Snapshot>());
   const lastFocused = useRef(new Map<string, FocusAddress>());
-  const latestByPage = useRef(new Map<AppPage, RecordEntry>());
-  const bindings = useRef(new Map<AppPage, WorkspaceBinding>());
+  const bindings = useRef(new Map<WorkspaceScope, WorkspaceBinding>());
   const pending = useRef<{ id: string; snapshot?: Snapshot }>();
   const cursorReturn = useRef<string>();
   const deferredLibraryUpdate = useRef<() => void>();
@@ -112,20 +121,20 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
     const origin = current.current;
     const pane = paneContent(origin.entry.page);
     const previous = snapshots.current.get(origin.id);
-    const binding = bindings.current.get(origin.entry.page);
+    const scope = workspaceScope(origin.entry);
+    const binding = scope && bindings.current.get(scope);
     snapshots.current.set(origin.id, {
       state: binding ? binding.capture() : previous?.state,
       top: binding?.captureScrollTop?.() ?? pane?.scrollTop ?? previous?.top ?? 0,
       left: pane?.scrollLeft ?? previous?.left ?? 0,
       focus: focusAddress(pane) ?? lastFocused.current.get(origin.id) ?? previous?.focus,
     });
-    latestByPage.current.set(origin.entry.page, origin);
   }, []);
 
   const discardForward = useCallback((position: number) => {
     for (const [index, old] of known.current) {
       if (index < position) continue;
-      if (latestByPage.current.get(old.entry.page)?.id !== old.id) snapshots.current.delete(old.id);
+      snapshots.current.delete(old.id);
       lastFocused.current.delete(old.id);
       nativeForwardEntries.current.delete(old.id);
       known.current.delete(index);
@@ -142,9 +151,10 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
     if (updateRoute) applyEntry(next.entry);
     pending.current = undefined;
     if (!restore) return;
-    const binding = bindings.current.get(next.entry.page);
+    const scope = workspaceScope(next.entry);
+    const binding = scope && bindings.current.get(scope);
     if (binding) binding.restore(snapshot?.state);
-    else pending.current = { id: next.id, snapshot };
+    else if (scope) pending.current = { id: next.id, snapshot };
 
     // Data-dependent pages may need several frames to rebuild the old scroll range.
     let tries = 0;
@@ -169,7 +179,7 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
     window.requestAnimationFrame(() => window.requestAnimationFrame(positionPane));
   }, [applyEntry]);
 
-  const addEntry = useCallback((entry: NavigationEntry, options: NavigateOptions = {}, snapshot?: Snapshot, updateRoute = true) => {
+  const addEntry = useCallback((entry: NavigationEntry, options: NavigateOptions = {}, updateRoute = true) => {
     if (cursorReturn.current) return;
     const previous = current.current;
     captureCurrent();
@@ -193,46 +203,38 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
     }
     writeEntry(next, options.replace ?? false);
     setNotice(undefined);
-    activate(next, !options.preserveWorkspace, snapshot, updateRoute);
+    activate(next, !options.preserveWorkspace, undefined, updateRoute);
+    return next.id;
   }, [activate, captureCurrent, discardForward]);
 
-  const navigate = useCallback((entry: NavigationEntry, options?: NavigateOptions) => {
-    addEntry(entry, options);
-  }, [addEntry]);
+  const navigate = useCallback((entry: NavigationEntry, options?: NavigateOptions) => addEntry(entry, options), [addEntry]);
 
-  const resume = useCallback((page: AppPage) => {
-    if (current.current.entry.page === page) return;
-    const last = latestByPage.current.get(page);
-    const overview: NavigationEntry = page === "review" ? { page, reviewView: "directory" } : { page };
-    addEntry(last?.entry ?? overview, {}, last ? snapshots.current.get(last.id) : undefined);
-  }, [addEntry]);
-
-  const reset = useCallback(() => {
-    const { page, reviewView, personId, proposal } = current.current.entry;
-    if (!closeTopNavigationDialog()) {
-      addEntry(page === "review" && (reviewView === "directory" || personId !== undefined || proposal)
-        ? { page, reviewView: "directory" } : { page });
-    }
+  const openOverview = useCallback((page: AppPage) => {
+    addEntry(overviewEntry(page));
   }, [addEntry]);
 
   const workspace = useMemo<WorkspaceNavigationContextValue>(() => ({
-    register(page, binding) {
-      bindings.current.set(page, binding);
+    register(scope, binding) {
+      bindings.current.set(scope, binding);
       const deferred = pending.current;
-      if (deferred?.id === current.current.id && current.current.entry.page === page) {
+      if (deferred?.id === current.current.id && workspaceScope(current.current.entry) === scope) {
         pending.current = undefined;
         binding.restore(deferred.snapshot?.state);
       }
-      return () => { if (bindings.current.get(page) === binding) bindings.current.delete(page); };
+      return () => { if (bindings.current.get(scope) === binding) bindings.current.delete(scope); };
     },
-    checkpoint(page) {
-      if (current.current.entry.page === page) {
-        addEntry(current.current.entry, { preserveWorkspace: true }, undefined, false);
+    checkpoint(scope) {
+      if (workspaceScope(current.current.entry) === scope) {
+        addEntry(current.current.entry, { preserveWorkspace: true }, false);
       }
     },
-    replaceWithOverview(page) {
-      if (current.current.entry.page === page && navigationHash(current.current.entry) !== navigationHash({ page })) {
-        addEntry({ page }, { replace: true, preserveWorkspace: true });
+    replaceWithOverview(scope) {
+      const entry = current.current.entry;
+      // A missing cluster falls back to general review, where the original
+      // review tools remain available.
+      const fallback: NavigationEntry = { page: entry.page };
+      if (workspaceScope(entry) === scope && navigationHash(entry) !== navigationHash(fallback)) {
+        addEntry(fallback, { replace: true, preserveWorkspace: true });
         setNotice("Diese Auswahl ist nicht mehr verfügbar. Die Übersicht ist geöffnet.");
       }
     },
@@ -250,16 +252,16 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
     generation.current += 1;
     snapshots.current.clear();
     lastFocused.current.clear();
-    latestByPage.current.clear();
     known.current.clear();
-    const next = { ...current.current, entry: { page: current.current.entry.page }, generation: generation.current,
+    const next = { ...current.current, entry: overviewEntry(current.current.entry.page), generation: generation.current,
       libraryId: libraryId.current };
-    for (const [page, binding] of bindings.current) {
-      if (page !== next.entry.page) binding.restore(undefined);
+    const scope = workspaceScope(next.entry);
+    for (const [key, binding] of bindings.current) {
+      if (key !== scope) binding.restore(undefined);
     }
     writeEntry(next, true);
-    activate(next, true);
     onLibraryReplaced();
+    activate(next, true);
     setNotice("Die Bibliothek wurde gewechselt. Die Ansicht wurde zurückgesetzt.");
   }, [activate, onLibraryReplaced]);
 
@@ -392,7 +394,7 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
       const wrongIdentity = boundId && expectedId && boundId !== expectedId;
       const unverifiedSelection = routed.geoSelection && (!boundId || (!cached && routed.geoSelectionEpoch !== marker?.generation));
       const wrongLibrary = wrongGeneration || wrongIdentity || unverifiedSelection;
-      const entry = wrongLibrary ? { page: routed.page } : routed;
+      const entry = wrongLibrary ? overviewEntry(routed.page) : routed;
       const position = marker?.position ?? previous.position + 1;
       const id = marker?.id ?? entryId();
       const savedNativeEntries = marker?.nativeForwardEntries ?? [];
@@ -449,7 +451,7 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
   }, [activate, captureCurrent, discardForward, step]);
 
   return {
-    workspace, navigate, resume, reset, step, ready, notice, id: record.id,
+    workspace, navigate, openOverview, step, ready, notice, id: record.id,
     canBack: record.position > 0,
     canForward: record.hasForward,
     backPage: known.current.get(record.position - 1)?.entry.page,
