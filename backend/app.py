@@ -145,7 +145,7 @@ from .services.library_recovery import (
 )
 from .services.face_thumbnail_warmup import FaceThumbnailWarmupQueue
 from .services.face_action_history import FaceActionConflict, face_action_history, replay_face_action
-from .services.cache import app_cache
+from .services.cache import AppCache, app_cache
 from .services.autocluster_queue import (
     AutoClusterQueue,
     PRIORITY_IDLE_RECLUSTER,
@@ -335,6 +335,7 @@ if not library.recovery_required and _recovered_at_startup is None:
     init_db(scan_sources=False)
 
 _import_activity_lock = threading.Lock()
+_import_progress_review_cache = AppCache(default_ttl_seconds=1.0, max_entries=4, max_bytes=128 * 1024)
 _import_was_busy = False
 _last_import_progress: dict[str, tuple[int, int]] = {}
 _version_clustering_lock = threading.Lock()
@@ -457,7 +458,10 @@ def guard_import_library_change(function):
 def _publish_imports(*, library_replaced: bool = False) -> None:
     """Push the current import-queue snapshot to subscribed clients."""
     global _import_was_busy, _last_import_progress
-    snapshot = _add_import_review_summaries(import_queue.snapshot())
+    snapshot = import_queue.snapshot()
+    _add_import_review_summaries(
+        snapshot, progress=not library_replaced and bool(snapshot.get("running_count")),
+    )
     event_hub.publish("imports", snapshot)
     busy = bool(
         snapshot.get("running_count")
@@ -522,21 +526,22 @@ def _end_import_finalization() -> None:
     _wake_photo_indexes()
 
 
-def notify_clusters_changed(reason: str) -> None:
+def notify_clusters_changed(reason: str, *, source: str | None = None) -> None:
     """Broadcast that cluster/person/image data changed so clients refetch.
 
     Args:
         reason: Short label describing what triggered the change.
     """
     if reason != "background_progress":
+        _import_progress_review_cache.clear()
         shared_library_preview.library_changed()
-    library.publish_active_cluster_change(reason)
+    library.publish_active_cluster_change(reason, source=source)
 
 
-def _publish_background_cluster_progress() -> None:
+def _publish_background_cluster_progress(source: str) -> None:
     """Invalidate and broadcast a committed background-work checkpoint."""
     app_cache.clear()
-    notify_clusters_changed("background_progress")
+    notify_clusters_changed("background_progress", source=source)
 
 
 # Background workers emit progress far faster than the UI needs it, and each
@@ -545,7 +550,7 @@ def _publish_background_cluster_progress() -> None:
 _publish_imports_throttled = TrailingThrottle(_publish_imports, interval=0.2)
 _publish_autocluster_throttled = TrailingThrottle(_publish_autocluster, interval=0.2)
 _publish_background_cluster_progress_throttled = TrailingThrottle(
-    _publish_background_cluster_progress,
+    partial(_publish_background_cluster_progress, "import"),
     # A checkpoint invalidates several potentially large query caches. Keep
     # imports live, but batch adjacent images so the UI cannot turn a fast
     # import into a continuous stream of expensive overview rebuilds.
@@ -553,9 +558,14 @@ _publish_background_cluster_progress_throttled = TrailingThrottle(
 )
 
 
+_publish_recluster_progress_throttled = TrailingThrottle(
+    partial(_publish_background_cluster_progress, "recluster"), interval=2.0,
+)
+
+
 def _notify_recluster_commit(_processed_faces: int, _total_faces: int) -> None:
     """Publish reclustering only after a group transaction is visible."""
-    _publish_background_cluster_progress_throttled()
+    _publish_recluster_progress_throttled()
 
 
 _shared_analysis = SharedImportAnalysis(
@@ -584,6 +594,7 @@ _import_processor = ImportProcessor(
         cost=WorkCost(cpu=0, memory_mib=96, io=1), foreground_job=True, yield_to_foreground=True,
     ),
     write_slot=lambda: photo_work.import_writer_slot(_library_work_allowed),
+    slot_waiter=photo_work,
     observe=partial(photo_work.observe, "import-image"),
 )
 
@@ -1174,6 +1185,7 @@ def _stop_background_workers(assist_thread: threading.Thread | None, timeout: fl
     idle_recluster_scheduler.stop()
     for worker in workers:
         worker.request_stop()
+    photo_work.wake_waiters()
     with library.state_lock:
         global _image_geometry_timer
         if _image_geometry_timer is not None:
@@ -1193,7 +1205,7 @@ def _stop_background_workers(assist_thread: threading.Thread | None, timeout: fl
             logger.warning("Shared photo analysis did not finish before shutdown")
     for publish in (
         _publish_imports_throttled, _publish_autocluster_throttled,
-        _publish_background_cluster_progress_throttled,
+        _publish_background_cluster_progress_throttled, _publish_recluster_progress_throttled,
     ):
         publish.flush()
 
@@ -1379,6 +1391,13 @@ def _request_metric(path: str, method: str) -> str:
     return "library-read" if method in {"GET", "HEAD"} else "library-action"
 
 
+_READ_ONLY_POSTS = frozenset({
+    "/api/images/search",
+    "/api/map/images/selection",
+    "/api/map/points/selection",
+})
+
+
 @app.middleware("http")
 async def log_unhandled_request_errors(request: Request, call_next):
     """Log unexpected request failures and return a stable JSON response."""
@@ -1386,8 +1405,9 @@ async def log_unhandled_request_errors(request: Request, call_next):
     track_foreground = path.startswith(_VISUAL_FOREGROUND_PREFIXES) and (
         request.method != "GET" or path not in _VISUAL_BACKGROUND_POLLING
     )
+    read_only_post = request.method == "POST" and path in _READ_ONLY_POSTS
     mutation = (path.startswith("/api/") and request.method in {"POST", "PUT", "PATCH", "DELETE"}
-                and path not in {"/api/updates/install", "/api/photo-work/interaction"})
+                and not read_only_post and path not in {"/api/updates/install", "/api/photo-work/interaction"})
     if not photo_work.begin_request(foreground=track_foreground, mutation=mutation):
         return JSONResponse(status_code=409, content={"detail": "Face Manager wird geschlossen."})
     started = monotonic()
@@ -1395,7 +1415,7 @@ async def log_unhandled_request_errors(request: Request, call_next):
     try:
         if path.startswith("/api/") and path not in _RECOVERY_ENDPOINTS:
             try:
-                if request.method in {"GET", "HEAD"}:
+                if request.method in {"GET", "HEAD"} or read_only_post:
                     library.start_read()
                     read_admitted = True
                 else:
@@ -1731,9 +1751,17 @@ def serialize_import_snapshot(snapshot, display_platform: str):
     return snapshot
 
 
-def _add_import_review_summaries(snapshot):
+def _add_import_review_summaries(snapshot, *, progress: bool = False):
     jobs = snapshot.get("jobs", ())
-    summaries = get_import_review_summaries(job["id"] for job in jobs)
+    job_ids = tuple(job["id"] for job in jobs)
+    if progress:
+        # Keep the existing event payload during import, but do not recount
+        # all photos and reviewable faces for every progress tick. A job
+        # transition or library replacement gets a fresh authoritative view.
+        key = library.generation, tuple((job["id"], job.get("status")) for job in jobs)
+        summaries = _import_progress_review_cache.get_or_set(key, lambda: get_import_review_summaries(job_ids))
+    else:
+        summaries = get_import_review_summaries(job_ids)
     for job in jobs:
         job.update(summaries.get(job["id"], {}))
     return snapshot
@@ -2318,6 +2346,7 @@ def api_import_database(
             _pending_image_geometry.clear()
         photo_source_monitor.invalidate()
         photo_work.reset_boost()
+        photo_work.wake_waiters()
         if not all(service.drain_library_reads() for service in _photo_indexes()):
             raise HTTPException(409, "Die Bildsuche schließt noch eine Anfrage. Bitte versuche es erneut.")
         if not shared_library_preview.begin_restore(resume=recovering):
@@ -2738,6 +2767,7 @@ def api_pause_import(job_id: str):
     result = import_queue.pause(job_id)
     if result is None:
         raise HTTPException(status_code=409, detail="Die Aufgabe kann nicht pausiert werden.")
+    photo_work.wake_waiters()
     return result
 
 
@@ -2747,6 +2777,7 @@ def api_resume_import(job_id: str):
     result = import_queue.resume(job_id)
     if result is None:
         raise HTTPException(status_code=409, detail="Die Aufgabe kann nicht fortgesetzt werden.")
+    photo_work.wake_waiters()
     return result
 
 
@@ -2767,6 +2798,7 @@ def api_cancel_import(job_id: str):
     result = import_queue.cancel(job_id)
     if result is None:
         raise HTTPException(status_code=409, detail="Die Aufgabe kann nicht abgebrochen werden.")
+    photo_work.wake_waiters()
     import_sources.block_automatic_import(job_id)
     return result
 
@@ -2798,6 +2830,7 @@ def api_cancel_or_remove_import(job_id: str):
     if result is None:
         raise HTTPException(status_code=404, detail="Die Aufgabe wurde nicht gefunden.")
     if result.get("status") in {"cancelling", "cancelled"}:
+        photo_work.wake_waiters()
         import_sources.block_automatic_import(job_id)
     return result
 

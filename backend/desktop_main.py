@@ -347,6 +347,51 @@ def _start_desktop_window(window, menus: list[Menu]) -> None:
         webview.start(debug=False, menu=menus)
 
 
+def _connect_gtk_history_buttons(window, dispatch_command: Callable[[str], None]) -> None:
+    """Capture native history buttons before WebKitGTK translates them for the DOM."""
+    native = window.native
+    if not hasattr(native, "get_application"):
+        return
+    from gi.repository import Gdk, WebKit2
+
+    def find_webview(widget):
+        if isinstance(widget, WebKit2.WebView):
+            return widget
+        if hasattr(widget, "get_children"):
+            for child in widget.get_children():
+                webkit_view = find_webview(child)
+                if webkit_view is not None:
+                    return webkit_view
+        return None
+
+    widget = find_webview(native)
+    if widget is None:
+        return
+
+    directions = {8: "back", 9: "forward"}
+    pressed: set[int] = set()
+
+    def press(_widget, event) -> bool:
+        if event.button not in directions:
+            return False
+        pressed.add(event.button)
+        return True
+
+    def release(_widget, event) -> bool:
+        direction = directions.get(event.button)
+        if direction is None:
+            return False
+        if event.button in pressed:
+            pressed.remove(event.button)
+            # evaluate_js waits on the GTK loop. Dispatch after the native event returns.
+            threading.Thread(target=dispatch_command, args=(direction,), daemon=True).start()
+        return True
+
+    widget.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK)
+    widget.connect("button-press-event", press)
+    widget.connect("button-release-event", release)
+
+
 def _dropped_folders(event: dict) -> dict | None:
     files = event.get("dataTransfer", {}).get("files", [])
     if not files:
@@ -397,6 +442,11 @@ def _desktop_actions(window, is_app_page: Callable[[], bool], origin: str) -> li
             document.events.drop += drop_handler
 
     window.events.loaded += install_drop_handler
+    if sys.platform.startswith("linux"):
+        def install_history_buttons() -> None:
+            _connect_gtk_history_buttons(window, lambda name: dispatch("face-manager:command", name))
+
+        window.events.before_show += install_history_buttons
     return [
         Menu("Datei", [MenuAction("Bilder hinzufügen … (Strg+O)", command("import"))]),
         Menu("Bearbeiten", [MenuAction("Suchen (Strg+F)", command("search"))]),

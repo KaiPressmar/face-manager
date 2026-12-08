@@ -1,6 +1,7 @@
 """Coordinate API operations with replacement of the active library."""
 
 import threading
+from itertools import count
 from contextlib import contextmanager
 
 from fastapi import HTTPException
@@ -17,6 +18,7 @@ _restore_requested = False
 restoring = False
 generation = 0
 recovery_required = False
+_background_revisions = count(1)
 
 
 def get_generation(expected: int | None = None) -> int:
@@ -81,7 +83,10 @@ def set_recovery_required(required: bool) -> None:
             generation += 1
 
 
-def publish_active_cluster_change(reason: str) -> None:
+def publish_active_cluster_change(reason: str, *, source: str | None = None) -> None:
     with state_lock:
         if not restoring and not recovery_required:
-            publish_cluster_change(reason)
+            if source is None:
+                publish_cluster_change(reason)
+            else:
+                publish_cluster_change(reason, source=source, revision=next(_background_revisions))

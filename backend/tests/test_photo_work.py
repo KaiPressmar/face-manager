@@ -205,6 +205,49 @@ class PhotoWorkTest(unittest.TestCase):
                     self.assertTrue(first)
                     self.assertFalse(second)
 
+    def test_import_retries_a_denied_slot_when_release_precedes_wait(self):
+        from contextlib import contextmanager
+        from threading import Event
+
+        from backend.services.pipeline import ImportProcessor
+
+        attempts = 0
+
+        @contextmanager
+        def slot():
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                self.work.wake_waiters()
+            yield attempts > 1
+
+        processor = ImportProcessor(slot_waiter=self.work)
+        with patch.object(self.work._lock, "wait", side_effect=AssertionError("Lost slot wake-up")):
+            with processor._wait_for_slot(slot, Event()):
+                self.assertEqual(attempts, 2)
+
+    def test_slot_release_and_request_end_publish_resource_changes(self):
+        token = self.work.change_token()
+        with self.work.slot("preview", foreground_job=True) as admitted:
+            self.assertTrue(admitted)
+        self.assertNotEqual(self.work.change_token(), token)
+        self.assertTrue(self.work.begin_request(foreground=True, mutation=True))
+        token = self.work.change_token()
+        self.work.end_request(foreground=True, mutation=True)
+        self.assertNotEqual(self.work.change_token(), token)
+
+    def test_metrics_keep_peak_and_aggregate_after_recent_samples_expire(self):
+        for _ in range(32):
+            self.work.observe("probe", "wait", 0.2)
+        for _ in range(256):
+            self.work.observe("probe", "wait", 0.001)
+        summary = self.work.measurements()["durations"]["probe"]["wait"]
+        self.assertEqual(summary["samples"], 128)
+        self.assertEqual(summary["total_samples"], 288)
+        self.assertEqual(summary["p95_ms"], 1.0)
+        self.assertEqual(summary["aggregate_p95_ms"], 200.0)
+        self.assertEqual(summary["max_ms"], 200.0)
+
     def test_device_budgets_are_shared_with_explicit_import_work(self):
         gpu = WorkCost(cpu=0, memory_mib=96, gpu=1)
         io = WorkCost(cpu=0, memory_mib=32, io=1)
@@ -239,6 +282,32 @@ class PhotoWorkTest(unittest.TestCase):
             self.work.boost()
             with self.work.slot("import", foreground_job=True, yield_to_foreground=True) as next_import:
                 self.assertTrue(next_import)
+
+    def test_import_admits_a_waiting_quantum_during_reads_but_yields_to_writes(self):
+        self.assertTrue(self.work.begin_request(foreground=True, mutation=False))
+        try:
+            with self.work.import_writer_slot(lambda: True) as first:
+                self.assertFalse(first)
+            with self.work.slot("import-source", foreground_job=True, yield_to_foreground=True) as first:
+                self.assertFalse(first)
+
+            self.now += 2
+            with self.work.import_writer_slot(lambda: True) as admitted:
+                self.assertTrue(admitted)
+            with self.work.slot("import-source", foreground_job=True, yield_to_foreground=True) as admitted:
+                self.assertTrue(admitted)
+
+            self.assertTrue(self.work.begin_request(foreground=True, mutation=True))
+            try:
+                self.now += 10
+                with self.work.import_writer_slot(lambda: True) as denied:
+                    self.assertFalse(denied)
+                with self.work.slot("import-source", foreground_job=True, yield_to_foreground=True) as denied:
+                    self.assertFalse(denied)
+            finally:
+                self.work.end_request(foreground=True, mutation=True)
+        finally:
+            self.work.end_request(foreground=True, mutation=False)
 
     def test_import_writer_gives_waiting_interactive_changes_priority_in_boost(self):
         self.work.boost()

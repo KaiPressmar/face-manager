@@ -1,10 +1,11 @@
 """Map routes for photo aggregates, journeys, and detail tiles."""
 
 from datetime import date
+from functools import wraps
 from typing import Annotated
 
 from fastapi import APIRouter, Body, HTTPException, Path as ApiPath, Query
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 
 from ..services.geo import MAP_GRID_SIZE, list_map_images, list_map_points, list_map_years, list_selected_map_images
 from ..services.geo_query import GeoBounds, GeoPhotoSelection
@@ -143,7 +144,6 @@ def get_selected_map_images(
     return page
 
 
-@router.get("/journey")
 def get_map_journey(
     from_date: date | None = None,
     to_date: date | None = None,
@@ -159,6 +159,14 @@ def get_map_journey(
     result = get_journey(from_date, to_date, optional_map_bounds(west, east, south, north), detail, album_id=album_id)
     library.get_generation(generation)
     return result
+
+
+@router.get("/journey")
+@wraps(get_map_journey)
+def _map_journey_response(**query):
+    # Journey data already consists of JSON values. Avoid traversing the entire
+    # result with FastAPI's encoder before serializing it.
+    return JSONResponse(get_map_journey(**query))
 
 
 @router.get("/observed-places")

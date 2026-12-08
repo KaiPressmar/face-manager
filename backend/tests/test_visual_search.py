@@ -191,6 +191,33 @@ class VisualSearchTest(unittest.TestCase):
         with closing(sqlite3.connect(service._index_path)) as conn:
             self.assertEqual(conn.execute("SELECT vector FROM photo_vector WHERE image_id = ?", (good,)).fetchone()[0], good_vector)
 
+    def test_clean_reconciliation_does_not_open_writer_and_still_detects_same_id_replacement(self):
+        first, _ = self.photo("old", (255, 0, 0))
+        good, _ = self.photo("unchanged", (0, 255, 0))
+        service = self.service(vector_dimensions=1280)
+        service.set_enabled(True)
+        self.wait(service, lambda status: status["state"] == "ready" and status["indexed"] == 2)
+        self.assertTrue(service.stop())
+        service._stop.clear()
+        service._signal.clear()
+        request = service._request_state()
+
+        with patch.object(service, "_connect_index", side_effect=AssertionError("Clean scan opened a writer")), \
+                patch.object(service, "_valid_vector_values", side_effect=AssertionError("Clean scan audited values")):
+            self.assertEqual(service._reconcile_index(request, ColourEncoder.version, audit=False), (2, 0))
+        with patch.object(service, "_registered_features", side_effect=AssertionError("Empty fingerprint was retried")):
+            service._backfill_fingerprints(request, ColourEncoder.version, good)
+
+        # A library edit can replace the content without changing the count,
+        # highest image ID, or generation. It must still be found on a normal scan.
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE image SET content_hash = 'new-content' WHERE id = ?", (first,))
+        self.assertEqual(service._reconcile_index(request, ColourEncoder.version, audit=False), (1, 0))
+        self.assertEqual([row[0] for row in service._pending(request, ColourEncoder.version, 0, good)], [first])
+        with closing(sqlite3.connect(service._index_path)) as conn:
+            self.assertEqual(conn.execute("SELECT image_id FROM photo_vector").fetchall(), [(good,)])
+            self.assertEqual(conn.execute("SELECT image_id FROM photo_fingerprint").fetchall(), [(good,)])
+
     def test_corrupt_derived_database_is_quarantined_and_rebuilt_only_when_enabled(self):
         photo, _ = self.photo("registered", (255, 0, 0))
         service = self.service(vector_dimensions=1280)

@@ -1,5 +1,6 @@
 """Share local execution capacity between photo indexing and desktop activity."""
 
+import math
 import os
 import sys
 import threading
@@ -14,6 +15,7 @@ from time import monotonic, time
 MAX_PHOTO_WORKERS = 12
 IDLE_ACCELERATION_SECONDS = 90
 _TURN_TIMEOUT_SECONDS = 2.5
+_IMPORT_READ_YIELD_SECONDS = 1.0
 _MIB = 1024 * 1024
 _MEMORY_RESERVE_MIB = 256
 
@@ -135,6 +137,30 @@ _INDEX_COST = WorkCost(memory_mib=192, io=1)
 _INDEX_PREPARATION_COST = WorkCost(memory_mib=0, io=1)
 
 
+class _Durations:
+    """Keep recent exact timings and a fixed-resolution lifetime histogram."""
+
+    def __init__(self) -> None:
+        self.recent: deque[float] = deque(maxlen=128)
+        self.buckets: dict[int, int] = {}
+        self.total = 0
+        self.maximum = 0.0
+
+    def append(self, seconds: float) -> None:
+        self.recent.append(seconds)
+        self.total += 1
+        self.maximum = max(self.maximum, seconds)
+        # One millisecond for small values, then roughly 16–32 bins per
+        # power of two. Put durations over one day into the final bucket.
+        milliseconds = math.ceil(min(86400, seconds) * 1000)
+        width = 1 << max(0, milliseconds.bit_length() - 5)
+        bucket = (milliseconds + width - 1) // width * width
+        self.buckets[bucket] = self.buckets.get(bucket, 0) + 1
+
+    def snapshot(self):
+        return tuple(self.recent), self.buckets.copy(), self.total, self.maximum
+
+
 class PhotoWork:
     def __init__(
         self, *, clock: Callable[[], float] = monotonic, wall_time: Callable[[], float] = time,
@@ -153,12 +179,13 @@ class PhotoWork:
         self._memory_checked = float("-inf")
         self._memory_limit = 768
         self._lock = threading.Condition()
+        self._change_token = 0
         self._foreground = self._mutations = self._background = 0
         self._automatic = self._indexes = 0
         self._reclustering = 0
         self._import_writer = False
         self._used = [0, 0, 0, 0]
-        self._metrics: dict[tuple[str, str], deque[float]] = defaultdict(lambda: deque(maxlen=128))
+        self._metrics: dict[tuple[str, str], _Durations] = defaultdict(_Durations)
         self._waiting_since: dict[str, float] = {}
         self._waiting_turns: dict[str, tuple[float, tuple[int, int, int, int], bool]] = {}
         self._last_foreground = float("-inf")
@@ -176,16 +203,37 @@ class PhotoWork:
             workers = _available_cpus() - 1
         return max(1, min(MAX_PHOTO_WORKERS, workers))
 
+    def change_token(self) -> int:
+        """Capture the resource state before trying to acquire a slot."""
+        with self._lock:
+            return self._change_token
+
+    def wait_for_change(self, token: int, timeout: float) -> None:
+        """Wait for a state change, including one made before this call."""
+        with self._lock:
+            self._lock.wait_for(lambda: self._change_token != token, timeout=timeout)
+
+    def wake_waiters(self) -> None:
+        """Wake workers whose external eligibility may have changed."""
+        with self._lock:
+            self._notify_change_locked()
+
+    def _notify_change_locked(self) -> None:
+        self._change_token += 1
+        self._lock.notify_all()
+
     def reopen(self) -> None:
         with self._lock:
             self._closing = self._installing = False
             self._last_interaction = None
             self._waiting_turns.clear()
+            self._notify_change_locked()
 
     def close(self) -> None:
         with self._lock:
             self._closing = True
             self._boost_until = 0.0
+            self._notify_change_locked()
 
     def begin_request(self, *, foreground: bool, mutation: bool) -> bool:
         """Record admission before handing a request to its possibly queued handler."""
@@ -202,6 +250,8 @@ class PhotoWork:
             self._mutations -= mutation
             if foreground:
                 self._last_foreground = self._clock()
+            if (foreground and not self._foreground) or (mutation and not self._mutations):
+                self._notify_change_locked()
 
     def _may_start_locked(self, now: float) -> bool:
         return (not self._installing and not self._closing and not self._foreground and not self._mutations
@@ -273,12 +323,15 @@ class PhotoWork:
         with self._lock:
             if self._memory_checked != now:
                 return
+            previous_limits = self._boost_workers, self._memory_limit
             self._boost_workers = workers
             if headroom is not None:
                 # Reservations may not have been allocated yet. Account for
                 # them again conservatively rather than exhausting the host.
                 self._memory_limit = max(0, min(MAX_PHOTO_WORKERS * _INDEX_COST.memory_mib,
                                                 headroom - _MEMORY_RESERVE_MIB))
+            if (workers, self._memory_limit) != previous_limits:
+                self._notify_change_locked()
 
     def _normal_room_locked(self, name: str, index: bool) -> bool:
         # A long clustering calculation can share capacity with one index.
@@ -299,6 +352,14 @@ class PhotoWork:
             if self._normal_room_locked(contender, is_index)
             and all(not unit or used + unit <= limit for used, unit, limit in zip(self._used, demand, limits))
         ), None) == name
+
+    def _import_turn_locked(self, name: str, now: float, accelerated: bool) -> bool:
+        # A continuous stream of reads must still leave room for one import
+        # quantum. Interactive mutations always take priority.
+        return not self._mutations and (
+            not self._foreground or accelerated
+            or now - self._waiting_since.get(name, now) >= _IMPORT_READ_YIELD_SECONDS
+        )
 
     @contextmanager
     def slot(self, name: str, eligible: Callable[[], bool] = lambda: True, *,
@@ -330,7 +391,7 @@ class PhotoWork:
                 allowed = (
                     not self._installing and not self._closing
                     and (foreground_job or (can_start and automatic_room and has_turn))
-                    and (not yield_to_foreground or accelerated or not (self._foreground or self._mutations))
+                    and (not yield_to_foreground or self._import_turn_locked(name, now, accelerated))
                     and (not index or self._indexes < index_capacity)
                     and all(not demand or active + demand <= limit
                             for active, demand, limit in zip(self._used, units, limits))
@@ -360,7 +421,7 @@ class PhotoWork:
                     for i, unit in enumerate(units):
                         self._used[i] -= unit
                     self._metrics[name, "execution"].append(self._clock() - now)
-                    self._lock.notify_all()
+                    self._notify_change_locked()
 
     @contextmanager
     def import_writer_slot(self, eligible: Callable[[], bool]) -> Iterator[bool]:
@@ -369,8 +430,10 @@ class PhotoWork:
         if eligible():
             with self._lock:
                 now = self._clock()
-                admitted = (not self._installing and not self._closing and not self._mutations
-                            and not self._import_writer and (not self._foreground or now < self._boost_until))
+                admitted = (
+                    not self._installing and not self._closing and not self._import_writer
+                    and self._import_turn_locked("import-write", now, now < self._boost_until)
+                )
                 if admitted:
                     self._import_writer = True
                     self._background += 1
@@ -386,7 +449,7 @@ class PhotoWork:
                     self._import_writer = False
                     self._background -= 1
                     self._metrics["import-write", "execution"].append(self._clock() - now)
-                    self._lock.notify_all()
+                    self._notify_change_locked()
 
     def observe(self, name: str, phase: str, seconds: float) -> None:
         with self._lock:
@@ -394,14 +457,23 @@ class PhotoWork:
 
     def measurements(self) -> dict:
         with self._lock:
-            samples = {key: tuple(values) for key, values in self._metrics.items()}
+            samples = {key: value.snapshot() for key, value in self._metrics.items()}
             resources = dict(zip(("cpu", "memory_mib", "gpu", "io"), self._used))
             memory_limit = self._memory_limit
         durations = {}
-        for (name, phase), series in sorted(samples.items()):
+        for (name, phase), (series, buckets, total, maximum) in sorted(samples.items()):
             values = sorted(series)
+            remaining = (total * 95 + 99) // 100
+            for bucket, count in sorted(buckets.items()):
+                remaining -= count
+                if remaining <= 0:
+                    break
             durations.setdefault(name, {})[phase] = {
-                "samples": len(values), "p95_ms": round(1000 * values[(len(values) * 95 - 1) // 100], 1),
+                "samples": len(values),
+                "p95_ms": round(1000 * values[(len(values) * 95 - 1) // 100], 1),
+                "total_samples": total,
+                "aggregate_p95_ms": min(bucket, round(1000 * maximum, 1)),
+                "max_ms": round(1000 * maximum, 1),
             }
         return {"durations": durations, "active_resources": resources, "memory_limit_mib": memory_limit}
 
@@ -410,6 +482,7 @@ class PhotoWork:
             if not self._installing and not self._closing:
                 self._boost_sequence += 1
                 self._boost_until = float("inf") if until_complete else self._clock() + self._boost_seconds
+                self._notify_change_locked()
 
     def active_boost(self) -> int | None:
         with self._lock:
@@ -419,7 +492,9 @@ class PhotoWork:
         with self._lock:
             if expected is not None and expected != self._boost_sequence:
                 return False
-            self._boost_until = 0.0
+            if self._boost_until:
+                self._boost_until = 0.0
+                self._notify_change_locked()
             return True
 
     def status(self) -> dict:
@@ -448,6 +523,7 @@ class PhotoWork:
                 return False
             self._installing = True
             self._boost_until = 0.0
+            self._notify_change_locked()
             return True
 
     def drain_background(self, timeout: float = 3.0) -> bool:
@@ -457,3 +533,4 @@ class PhotoWork:
     def release_installer(self) -> None:
         with self._lock:
             self._installing = False
+            self._notify_change_locked()

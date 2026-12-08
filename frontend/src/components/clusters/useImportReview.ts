@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { API_BASE, apiFetch, fetchImportQueue, readApiError, type ImportJob } from "../../utils/api";
+import { API_BASE, apiFetch, fetchImportQueue, readApiError, type AutoClusterTaskState, type ImportJob } from "../../utils/api";
 import { subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
+
+type ReclusterStatus = NonNullable<AutoClusterTaskState["task"]>["status"];
+const reclusterStopped = (status?: ReclusterStatus) =>
+  status === "paused" || status === "completed" || status === "cancelled" || status === "failed";
 
 interface ImportReview {
   review_ready: boolean;
@@ -28,6 +32,9 @@ export function useImportReview(active: boolean, jobId?: string) {
     let disposed = false;
     let request: AbortController | undefined;
     let timer: number | undefined;
+    let scopeNeedsFollowup = false;
+    let reclusterChangedScope = false;
+    let reclusterStatus: ReclusterStatus | undefined;
     let queueRevision = 0;
     let scopeFromQueue: string | undefined;
     const loadJobs = () => {
@@ -37,8 +44,13 @@ export function useImportReview(active: boolean, jobId?: string) {
       }).catch(() => undefined);
     };
     const load = () => {
-      if (!jobId) return;
-      request?.abort();
+      if (!jobId || disposed) return;
+      window.clearTimeout(timer);
+      timer = undefined;
+      if (request) {
+        scopeNeedsFollowup = true;
+        return;
+      }
       const controller = new AbortController();
       request = controller;
       const { signal } = controller;
@@ -50,14 +62,24 @@ export function useImportReview(active: boolean, jobId?: string) {
         .then((data) => { if (!signal.aborted) setResult({ jobId, data }); })
         .catch((error: unknown) => {
           if (!signal.aborted) setResult({ jobId, error: error instanceof Error ? error.message : "Dieser Import konnte nicht geladen werden." });
+        }).finally(() => {
+          if (request !== controller) return;
+          request = undefined;
+          if (scopeNeedsFollowup) {
+            scopeNeedsFollowup = false;
+            load();
+          }
         });
     };
-    const schedule = () => {
-      if (!jobId || timer !== undefined) return;
-      timer = window.setTimeout(() => {
-        timer = undefined;
-        load();
-      }, 350);
+    const schedule = (urgent = false) => {
+      if (!jobId || disposed) return;
+      if (request) {
+        scopeNeedsFollowup = true;
+        return;
+      }
+      if (!urgent && timer !== undefined) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(load, urgent ? 0 : 350);
     };
     loadScope.current = load;
     loadJobs();
@@ -67,32 +89,51 @@ export function useImportReview(active: boolean, jobId?: string) {
       if (!Array.isArray(snapshot?.jobs)) return;
       setJobs(snapshot.jobs);
       const job = snapshot.jobs.find(({ id }) => id === jobId);
-      const scope = job ? `${job.review_ready}:${job.review_face_count}` : "";
+      const stopped = job?.status === "completed" || job?.status === "failed" || job?.status === "cancelled";
+      const scope = job ? `${job.review_ready}:${job.review_face_count}:${stopped}` : "";
       if (scope !== scopeFromQueue) {
         scopeFromQueue = scope;
-        schedule();
+        schedule(stopped || job?.review_ready === true);
       }
     });
-    const unsubscribeClusters = subscribeToTopic<{ reason?: string }>("clusters", (event) => {
+    const unsubscribeClusters = subscribeToTopic<{ reason?: string; source?: "import" | "recluster" }>("clusters", (event) => {
       if (event?.reason === "database_import") {
         queueRevision += 1;
         scopeFromQueue = undefined;
         request?.abort();
+        request = undefined;
         window.clearTimeout(timer);
         timer = undefined;
+        scopeNeedsFollowup = false;
+        reclusterChangedScope = false;
+        reclusterStatus = undefined;
         setJobs([]);
         setResult(undefined);
-      } else {
-        schedule();
+      } else if (event?.reason === "background_progress" && event.source === "recluster") {
+        if (reclusterStopped(reclusterStatus)) schedule(true);
+        else reclusterChangedScope = true;
+      } else if (event?.reason !== "library_identity" && !(event?.reason === "background_progress" && event.source === "import")) {
+        if (event?.reason === "autocluster") reclusterChangedScope = false;
+        schedule(event?.reason === "import_completed" || event?.reason === "autocluster");
       }
     });
+    const unsubscribeTasks = subscribeToTopic<AutoClusterTaskState>("autocluster", ({ task }) => {
+      reclusterStatus = task?.status;
+      if (!reclusterChangedScope || !reclusterStopped(reclusterStatus)) return;
+      reclusterChangedScope = false;
+      schedule(true);
+    });
+    let wasOpen = false;
     let observeReconnect = false;
     const unsubscribeConnection = subscribeToConnectionStatus((status) => {
-      if (observeReconnect && status === "open") {
-        loadJobs();
-        schedule();
-      }
-      observeReconnect = status !== "open";
+      if (status === "open") {
+        if (observeReconnect) {
+          loadJobs();
+          schedule(true);
+        }
+        wasOpen = true;
+        observeReconnect = false;
+      } else if (wasOpen) observeReconnect = true;
     });
     return () => {
       disposed = true;
@@ -101,6 +142,7 @@ export function useImportReview(active: boolean, jobId?: string) {
       loadScope.current = () => {};
       unsubscribeImports();
       unsubscribeClusters();
+      unsubscribeTasks();
       unsubscribeConnection();
     };
   }, [active, jobId]);

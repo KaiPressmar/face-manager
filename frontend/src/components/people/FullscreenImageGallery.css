@@ -180,3 +180,19 @@
     width: var(--gallery-details-width);
   }
 }
+
+.gallery-original-loading {
+  position: absolute;
+  inset-block-end: 8px;
+  inset-inline-start: 50%;
+  z-index: 3;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  background: #222630;
+  color: #eef0ff;
+  font-size: .8125rem;
+  white-space: nowrap;
+  pointer-events: none;
+}

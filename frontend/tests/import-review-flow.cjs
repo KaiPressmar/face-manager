@@ -10,6 +10,12 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
   let ready = false;
   let assigned = false;
   let requestedImportPhotos = false;
+  let reviewReads = 0;
+  let holdNextReview = false;
+  let reviewStarted;
+  let releaseReview;
+  const heldReview = new Promise((resolve) => { releaseReview = resolve; });
+  const heldReviewStarted = new Promise((resolve) => { reviewStarted = resolve; });
   let historyDeletes = 0;
   let historyRemoved = false;
   let showImportedGroup;
@@ -40,7 +46,13 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
   try {
     await page.addInitScript(() => {
       window.EventSource = class TestImportEvents extends EventTarget {
-        constructor() { super(); window.testImportEvents = this; }
+        static CONNECTING = 0;
+        readyState = 0;
+        constructor() {
+          super();
+          window.testImportEvents = this;
+          queueMicrotask(() => this.onopen?.(new Event('open')));
+        }
         close() {}
       };
     });
@@ -54,10 +66,19 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
       historyRemoved = true;
       return route.fulfill({ json: { status: 'removed' } });
     });
-    await page.route(`**/api/imports/${jobId}/review`, (route) => route.fulfill({ json: {
-      review_ready: ready, face_ids: ready && !assigned ? newFaceIds : [],
-      group_counts: ready && !assigned ? { 77: 3 } : {},
-    } }));
+    const reviewEndpoint = `**/api/imports/${jobId}/review`;
+    await page.route(reviewEndpoint, async (route) => {
+      reviewReads += 1;
+      if (holdNextReview) {
+        holdNextReview = false;
+        reviewStarted();
+        await heldReview;
+      }
+      return route.fulfill({ json: {
+        review_ready: ready, face_ids: ready && !assigned ? newFaceIds : [],
+        group_counts: ready && !assigned ? { 77: 3 } : {},
+      } });
+    });
     await page.route(/\/api\/images\?/, async (route) => {
       const url = new URL(route.request().url());
       if (url.searchParams.get('import_job_id') !== jobId) return route.continue();
@@ -129,9 +150,11 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
     await confirmation.getByRole('alert').getByText('Eintrag derzeit nicht erreichbar.').waitFor();
     await remove.click();
     await confirmation.waitFor({ state: 'hidden' });
+    const focusedActivitiesClose = panel.getByRole('button', { name: 'Aktivitäten schließen', exact: true }).and(page.locator(':focus'));
+    await focusedActivitiesClose.waitFor();
     await publishImports();
     await formatResult.waitFor({ state: 'hidden' });
-    await panel.getByRole('button', { name: 'Aktivitäten schließen', exact: true }).and(page.locator(':focus')).waitFor();
+    await focusedActivitiesClose.waitFor();
     assert.equal(historyDeletes, 2);
 
     let previewHistoryDeletes = 0;
@@ -199,6 +222,55 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
     await mixedGroup.waitFor();
     assert.equal(await filter.inputValue(), jobId);
     assert.equal(await sidebar.getByRole('button', { name: /Ältere offene Gruppe/ }).count(), 0);
+
+    const publishReviewEvent = (reason, source) => page.evaluate(({ reason, source }) => {
+      for (let index = 0; index < 6; index += 1) {
+        window.testImportEvents.dispatchEvent(new MessageEvent('clusters', {
+          data: JSON.stringify({ reason, source }),
+        }));
+      }
+    }, { reason, source });
+    await page.clock.install();
+    await page.clock.runFor(500);
+    const beforeProgress = reviewReads;
+    await publishReviewEvent('background_progress', 'import');
+    await publishReviewEvent('library_identity');
+    await page.clock.runFor(500);
+    assert.equal(reviewReads, beforeProgress, 'Unchanged import progress queried the review scope');
+    holdNextReview = true;
+    await publishReviewEvent('assignment');
+    await page.clock.runFor(400);
+    await heldReviewStarted;
+    await publishReviewEvent('assignment');
+    await publishReviewEvent('import_completed');
+    await page.clock.runFor(500);
+    assert.equal(reviewReads, beforeProgress + 1, 'A slow review response was superseded by another request');
+    const trailingReview = page.waitForResponse((response) =>
+      response.url().endsWith(`/api/imports/${jobId}/review`) && reviewReads >= beforeProgress + 2);
+    releaseReview();
+    await (await trailingReview).finished();
+    await page.clock.runFor(500);
+    assert.equal(reviewReads, beforeProgress + 2, 'The changed scope did not converge with a single trailing request');
+
+    const publishReclusterStatus = (status) => page.evaluate((task) => window.testImportEvents.dispatchEvent(
+      new MessageEvent('autocluster', { data: JSON.stringify({ task }) }),
+    ), { ...clusterTask, id: 'performance-test', status, stage: 'processing', finished_at: null });
+    await publishReclusterStatus('running');
+    await publishReviewEvent('background_progress', 'recluster');
+    await page.clock.runFor(500);
+    assert.equal(reviewReads, beforeProgress + 2, 'While running, recluster checkpoints queried the import review scope');
+    const pausedRecluster = page.waitForResponse(reviewEndpoint);
+    await publishReclusterStatus('paused');
+    await (await pausedRecluster).finished();
+    assert.equal(reviewReads, beforeProgress + 3, 'Pausing reclustering did not reconcile the import review scope');
+
+    const reconnected = page.waitForResponse(reviewEndpoint);
+    await page.evaluate(() => {
+      window.testImportEvents.onerror?.(new Event('error'));
+      window.testImportEvents.onopen?.(new Event('open'));
+    });
+    await (await reconnected).finished();
+    assert.equal(reviewReads, beforeProgress + 4, 'Reconnecting did not reconcile the import review scope');
     const assertReflow = async () => {
       const widths = await page.locator('[data-workspace-page="review"] > .page-content').evaluate((element) => [
         document.documentElement.scrollWidth - window.innerWidth, element.scrollWidth - element.clientWidth,
@@ -237,6 +309,7 @@ module.exports = async function importReviewFlow(browser, errors, newPage, webBa
     console.log('PASS import review: activity statuses, scoped photos, responsive review, preserved old faces and return to all');
   } finally {
     showImportedGroup();
+    releaseReview();
     await page.close();
   }
 };

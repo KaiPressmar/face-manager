@@ -73,6 +73,14 @@ _CURRENT_PHOTO = """
     AND image.content_hash IS NOT NULL AND image.content_hash != ''
     AND EXISTS (SELECT 1 FROM image_location WHERE image_id = image.id)
 """
+# A zero-length raster means the photo does not contain enough visual detail
+# to compare as a variant. It represents completed work, not a missing entry.
+_INVALID_FINGERPRINT = """
+    NOT EXISTS (
+        SELECT 1 FROM {vectors} entry WHERE entry.image_id = signature.image_id
+        AND entry.content_hash = signature.content_hash AND entry.vector IS NOT NULL
+    ) OR (raster IS NOT NULL AND (typeof(raster) != 'blob' OR length(raster) NOT IN (0, ?)))
+"""
 
 
 class VisualEncoder(Protocol):
@@ -728,48 +736,63 @@ class VisualSearchService:
         last_id = 0
         indexed = unavailable = 0
         vector_bytes = (self._vector_dimensions or 0) * _INDEX_DTYPE.itemsize
+        max_vector_bytes = _MAX_VECTOR_SIZE * _INDEX_DTYPE.itemsize
         while self._wait_until_idle(request):
+            previous_id = last_id
             with self._read_index(request) as conn:
-                rows = conn.execute(f"""
-                    SELECT entry.image_id, image.id, entry.encoder_version, entry.vector IS NOT NULL,
-                           typeof(entry.vector), length(entry.vector),
-                           CASE WHEN ? AND typeof(entry.vector) = 'blob' AND length(entry.vector) <= ?
-                                THEN entry.vector END, entry.retry_after
-                    FROM visual.photo_vector entry LEFT JOIN image
-                        ON image.id = entry.image_id AND image.content_hash = entry.content_hash AND {_CURRENT_PHOTO}
-                    WHERE entry.image_id > ? ORDER BY entry.image_id LIMIT ?
-                """, (audit, _MAX_VECTOR_SIZE * _INDEX_DTYPE.itemsize, last_id, _INDEX_CHECK_BATCH)).fetchall()
-            if not rows:
-                break
-            stale = []
-            for image_id, registered, saved_version, present, kind, size, vector, retry_after in rows:
-                if registered is not None and saved_version == version:
-                    if not present and isinstance(retry_after, int):
-                        unavailable += 1
-                        continue
-                    if (kind == "blob" and 0 < size <= _MAX_VECTOR_SIZE * _INDEX_DTYPE.itemsize
-                            and size % _INDEX_DTYPE.itemsize == 0 and size == (vector_bytes or size)
-                            and (not audit or self._valid_vector_values(vector))):
-                        indexed += 1
-                        continue
-                stale.append(image_id)
-            previous_id, last_id = last_id, rows[-1][0]
-            if stale or self._fingerprints:
+                # Aggregate within the current page. A normal scan never copies
+                # good vector rows into Python, even if an import wakes it.
+                last, valid, retryable, stale_json = conn.execute(f"""
+                    WITH page AS MATERIALIZED (
+                        SELECT entry.image_id, CASE
+                            WHEN image.id IS NULL OR entry.encoder_version != ? THEN 0
+                            WHEN entry.vector IS NULL AND typeof(entry.retry_after) = 'integer' THEN 1
+                            WHEN typeof(entry.vector) = 'blob'
+                                AND length(entry.vector) BETWEEN 1 AND ?
+                                AND length(entry.vector) % ? = 0
+                                AND (? = 0 OR length(entry.vector) = ?) THEN 2
+                            ELSE 0 END AS state
+                        FROM visual.photo_vector entry LEFT JOIN image
+                            ON image.id = entry.image_id AND image.content_hash = entry.content_hash AND {_CURRENT_PHOTO}
+                        WHERE entry.image_id > ? ORDER BY entry.image_id LIMIT ?
+                    )
+                    SELECT max(image_id), count(*) FILTER (WHERE state = 2), count(*) FILTER (WHERE state = 1),
+                           json_group_array(image_id) FILTER (WHERE state = 0)
+                    FROM page
+                """, (version, max_vector_bytes, _INDEX_DTYPE.itemsize, vector_bytes, vector_bytes,
+                      previous_id, _INDEX_CHECK_BATCH)).fetchone()
+                if last is None:
+                    break
+                last_id = last
+                stale = set(json.loads(stale_json))
+                vectors = conn.execute("""
+                    SELECT image_id, vector FROM visual.photo_vector
+                    WHERE image_id > ? AND image_id <= ? AND typeof(vector) = 'blob' AND length(vector) <= ?
+                """, (previous_id, last_id, max_vector_bytes)).fetchall() if audit else ()
+                fingerprint_cleanup = self._fingerprints and (bool(stale) or conn.execute(f"""
+                    SELECT 1 FROM visual.photo_fingerprint AS signature
+                    WHERE image_id > ? AND image_id <= ? AND
+                        ({_INVALID_FINGERPRINT.format(vectors="visual.photo_vector")})
+                    LIMIT 1
+                """, (previous_id, last_id, _FINGERPRINT_DTYPE.itemsize)).fetchone() is not None)
+            for image_id, vector in vectors:
+                if image_id not in stale and not self._valid_vector_values(vector):
+                    stale.add(image_id)
+                    valid -= 1
+            indexed += valid
+            unavailable += retryable
+            if stale or fingerprint_cleanup:
                 with self._lock:
                     self._check_current(*request)
                     with closing(self._connect_index()) as conn, conn:
-                        ids = json.dumps(stale)
                         if stale:
-                            conn.execute("DELETE FROM photo_vector WHERE image_id IN (SELECT value FROM json_each(?))", (ids,))
+                            conn.execute("DELETE FROM photo_vector WHERE image_id IN (SELECT value FROM json_each(?))",
+                                         (json.dumps(list(stale)),))
                         if self._fingerprints:
-                            conn.execute("""
+                            conn.execute(f"""
                                 DELETE FROM photo_fingerprint AS signature
-                                WHERE image_id > ? AND image_id <= ? AND (
-                                    NOT EXISTS (
-                                        SELECT 1 FROM photo_vector entry WHERE entry.image_id = signature.image_id
-                                        AND entry.content_hash = signature.content_hash AND entry.vector IS NOT NULL
-                                    ) OR (raster IS NOT NULL AND (typeof(raster) != 'blob' OR length(raster) != ?))
-                                )
+                                WHERE image_id > ? AND image_id <= ? AND
+                                    ({_INVALID_FINGERPRINT.format(vectors="photo_vector")})
                             """, (previous_id, last_id, _FINGERPRINT_DTYPE.itemsize))
         if self._fingerprints:
             self._remove_orphan_fingerprints(request, last_id)
@@ -777,16 +800,17 @@ class VisualSearchService:
 
     def _remove_orphan_fingerprints(self, request: tuple[int, int], after_id: int) -> None:
         while self._wait_until_idle(request):
+            with self._read_index(request) as conn:
+                results = conn.execute("""
+                    SELECT image_id FROM visual.photo_fingerprint
+                    WHERE image_id > ? ORDER BY image_id LIMIT ?
+                """, (after_id, _INDEX_CHECK_BATCH)).fetchall()
+            if not results:
+                return
+            last_id = results[-1][0]
             with self._lock:
                 self._check_current(*request)
                 with closing(self._connect_index()) as conn, conn:
-                    results = conn.execute("""
-                        SELECT image_id FROM photo_fingerprint
-                        WHERE image_id > ? ORDER BY image_id LIMIT ?
-                    """, (after_id, _INDEX_CHECK_BATCH)).fetchall()
-                    if not results:
-                        return
-                    last_id = results[-1][0]
                     conn.execute("""
                         DELETE FROM photo_fingerprint WHERE image_id > ? AND image_id <= ?
                     """, (after_id, last_id))
