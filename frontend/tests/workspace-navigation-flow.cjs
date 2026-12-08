@@ -20,7 +20,7 @@ module.exports = async function workspaceNavigationFlow(browser, errors, newPage
     const sidebar = page.getByRole('navigation', { name: 'Hauptnavigation' });
     const back = controls.getByRole('button', { name: 'Zurück', exact: true });
     const forward = controls.getByRole('button', { name: 'Vorwärts', exact: true });
-    const reset = controls.getByRole('button', { name: 'Zur Ausgangsansicht' });
+    const picturesNav = sidebar.getByRole('button', { name: 'Bilder', exact: true });
     await page.getByRole('button', { name: 'Einführung starten' }).waitFor();
     assert.equal(await page.getByRole('dialog').count(), 0, 'Fresh installation displayed automatic upgrade notes');
     const first = await marker(page);
@@ -34,7 +34,7 @@ module.exports = async function workspaceNavigationFlow(browser, errors, newPage
     assert.equal((await marker(page)).id, first.id, 'Skipping navigation added a history entry');
     const savedScroll = await pictures.evaluate((pane) => { pane.scrollTop = 400; return pane.scrollTop; });
     assert.ok(savedScroll > 150, 'Fixture does not have enough photos to test scroll restoration');
-    await reset.click();
+    await picturesNav.press('Enter');
     const second = await marker(page);
     assert.notEqual(first.id, second.id);
     assert.equal(new URL(page.url()).hash, '#/bilder');
@@ -87,7 +87,8 @@ module.exports = async function workspaceNavigationFlow(browser, errors, newPage
     await waitForEntry(page, review.id);
 
     await page.setViewportSize({ width: 320, height: 740 });
-    assert.equal(await controls.evaluate((nav) => nav.scrollWidth <= nav.clientWidth), true);
+    const locationBar = page.locator('.workspace-location');
+    assert.equal(await locationBar.evaluate((bar) => bar.scrollWidth <= bar.clientWidth), true);
     console.log('PASS workspace history: same-route reset, keyboard, browser overlay Back and Forward, native bridge, fresh install and 320px');
 
     await page.setViewportSize({ width: 1212, height: 799 });
@@ -105,6 +106,22 @@ module.exports = async function workspaceNavigationFlow(browser, errors, newPage
       await forward.click();
       await page.waitForFunction(() => location.hash === '#/einstellungen/dateinamen');
     }
+    await page.setViewportSize({ width: 320, height: 740 });
+    const fromCompactSettings = await marker(page);
+    const more = sidebar.getByRole('button', { name: /^Mehr/ });
+    await more.press('Enter');
+    const settings = sidebar.getByRole('button', { name: 'Einstellungen', exact: true });
+    await settings.waitFor();
+    await settings.press('Escape');
+    await more.and(page.locator(':focus')).waitFor();
+    await settings.waitFor({ state: 'hidden' });
+    await more.press('Enter');
+    await settings.click();
+    await locationBar.getByText('Einstellungen', { exact: true }).waitFor();
+    assert.equal(await more.getAttribute('aria-expanded'), 'false');
+    await back.click();
+    await waitForEntry(page, fromCompactSettings.id);
+
   } finally {
     await page.close();
   }
@@ -217,6 +234,16 @@ async function libraryIdentityFlow(browser, errors, newPage, webBase, storageBlo
     await history.getByRole('button', { name: 'Vorwärts', exact: true }).click();
     await page.getByText('Dieser Verlaufseintrag gehört zur vorherigen Bibliothek. Die Übersicht ist geöffnet.', { exact: true }).waitFor();
     assert.equal(new URL(page.url()).hash, '#/bilder');
+
+    await sidebar.getByRole('button', { name: 'Personen', exact: true }).click();
+    const directory = page.getByRole('searchbox', { name: 'Person suchen' });
+    await directory.fill('Vorherige Bibliothek');
+    library = 'workspace-library-f';
+    await publish(library, 'database_import');
+    await waitForLibrary(library);
+    assert.equal(new URL(page.url()).hash, '#/gesichter-pruefen/verzeichnis');
+    await directory.waitFor();
+    assert.equal(await directory.inputValue(), '');
     console.log('PASS library identity: startup guard, valid deep link, duplicate/missed and out-of-order SSE, reconnect');
   } finally {
     releaseVerification?.();

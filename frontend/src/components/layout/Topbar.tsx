@@ -55,8 +55,6 @@ function ThemeMenu() {
         openMenu(event.altKey ? THEME_MODES.indexOf(mode) : event.key === "ArrowDown" ? 0 : THEME_MODES.length - 1);
       }}>
       <span className="topbar-theme__icon" aria-hidden="true">{meta.icon}</span>
-      <span className="topbar-theme__label" aria-hidden="true">{meta.label}</span>
-      <span className="topbar-theme__label" aria-hidden="true">▾</span>
     </button>
     {open && <div id={menuId} className="topbar-theme__menu" role="menu" aria-label="Farbschema der Anwendung"
       onKeyDown={(event) => {

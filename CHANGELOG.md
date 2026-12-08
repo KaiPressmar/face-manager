@@ -11,6 +11,8 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
+- Die Hauptnavigation öffnet jeden Bereich in seiner Standardansicht. Mit den Pfeilen neben dem Bereichsnamen gelangst du zu früheren Ansichten samt Filtern und Auswahl zurück.
+
 - Du kannst Speicherwarnungen für absichtlich getrennte Datenträger unter „Aktivitäten“ ausblenden. Face Manager prüft die Verbindung weiter.
 - Die Bilderansicht lädt beim Start weniger Daten.
 - Große Sicherungsexporte benötigen weniger Arbeitsspeicher.

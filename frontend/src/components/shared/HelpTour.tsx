@@ -122,7 +122,7 @@ export default function HelpTour({ onClose, onOpenPage, onAdvance, onReturnToTop
         </label>
         <button type="button" className="help-tour__primary" onClick={() => show("topic")}>Tipps anzeigen</button>
         <div className="help-tour__introduction">
-          <p>Lerne in vier Schritten die wichtigsten Bereiche kennen.</p>
+          <p>Wähle einen Bereich in der Hauptnavigation, um seine Übersicht zu öffnen. Die Pfeile neben dem Bereichsnamen führen zu früheren Ansichten.</p>
           <button type="button" onClick={() => show("introduction")}>{introductionResumable ? "Einführung fortsetzen" : "Rundtour starten"}</button>
         </div>
       </div>}

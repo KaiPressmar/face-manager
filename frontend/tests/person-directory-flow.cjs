@@ -96,6 +96,16 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     await action(workspace, /^Ben Beispiel\b/).waitFor({ state: 'hidden' });
     await assertFits(page, workspace);
 
+    await action(nav, 'Personen').click();
+    assert.equal(await search.inputValue(), '', 'The active navigation item retained the directory search');
+    await action(workspace, /^Ben Beispiel\b/).waitFor();
+    await back.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.person-directory input[type=search]')?.value === 'Anna');
+    await forward.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.person-directory input[type=search]')?.value === '');
+    await back.press('Enter');
+    await action(workspace, /^Ben Beispiel\b/).waitFor({ state: 'hidden' });
+
     await portrait.press('Enter');
     await page.waitForURL(`**/${reviewRoute}/person/1`);
     const profileHash = new URL(page.url()).hash;
