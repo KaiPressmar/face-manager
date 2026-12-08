@@ -166,9 +166,10 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
         pane.scrollLeft = snapshot?.left ?? 0;
         if (Math.abs(pane.scrollTop - (snapshot?.top ?? 0)) <= 2 || tries >= 45) {
           // A route can paint before its scroll position is restored. Keep
-          // focus where the user moved it during those frames.
+          // user focus changes, but prefer the saved target to a page's default heading.
           const focused = document.activeElement;
-          if (!focused || focused === document.body || focused === focusAtActivation) {
+          const entryHeading = snapshot?.focus && focused?.hasAttribute("data-workspace-entry-heading");
+          if (!focused || focused === document.body || focused === focusAtActivation || entryHeading) {
             restoreFocus(pane, snapshot?.focus);
           }
           return;
@@ -245,6 +246,16 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
     const active = current.current;
     if (direction === -1 ? !active.position : !active.hasForward) return false;
     window.history.go(direction);
+    return true;
+  }, []);
+
+  const returnToEntry = useCallback((id: string) => {
+    const active = current.current;
+    const origin = [...known.current.values()].find((entry) =>
+      entry.id === id && entry.generation === active.generation && entry.position < active.position);
+    if (!origin) return false;
+    if (cursorReturn.current || closeTopNavigationDialog()) return true;
+    window.history.go(origin.position - active.position);
     return true;
   }, []);
 
@@ -451,7 +462,7 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
   }, [activate, captureCurrent, discardForward, step]);
 
   return {
-    workspace, navigate, openOverview, step, ready, notice, id: record.id,
+    workspace, navigate, openOverview, step, returnToEntry, ready, notice, id: record.id,
     canBack: record.position > 0,
     canForward: record.hasForward,
     backPage: known.current.get(record.position - 1)?.entry.page,

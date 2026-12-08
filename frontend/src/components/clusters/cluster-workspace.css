@@ -83,13 +83,18 @@
   }
 }
 
-.review-page[data-compact-detail] .review-page__header {
+.review-page[data-compact-detail]:not([data-profile-correction]) .review-page__header {
   position: absolute;
   width: 1px;
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+.review-page[data-profile-correction] .review-page__header h1 {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .review-page[data-compact-detail] .review-page-tabs {

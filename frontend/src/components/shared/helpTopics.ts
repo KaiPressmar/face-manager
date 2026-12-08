@@ -99,7 +99,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Gesichter prüfen",
-        text: "Unter „Gesichter prüfen“ findest du Namensvorschläge, Gesichter ohne Namen und auffällige Zuordnungen. Du erreichst die Prüfung auch über „Personen“.",
+        text: "Öffne „Personen“, um nach Namen zu suchen. Im Profil wechselst du zwischen „Fotos“, „Prüfhinweise“ und „Gesichter korrigieren“. Für die Prüfung der ganzen Bibliothek wählst du in der Personenübersicht „Gesichter prüfen“.",
         anchors: ["review-entry", "suggestions", "nav-people"],
         advance: { destination: "suggestions", label: "Vorschläge öffnen und weiter" },
       },
