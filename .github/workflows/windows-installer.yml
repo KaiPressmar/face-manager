@@ -2,7 +2,8 @@ name: Windows installer
 
 # Shared by installer-upgrade-validation.yml (pull requests) and release.yml.
 # The installer is built once; the clean installation and every upgrade path
-# are then verified in parallel jobs against that exact build.
+# are then verified in parallel jobs against that exact build. Face Manager
+# targets x64 desktop PCs only, so all checks run on x64 runners.
 
 on:
   workflow_call:
@@ -108,19 +109,6 @@ jobs:
           retention-days: 1
           # Re-running a failed release rebuilds under the same artifact name.
           overwrite: true
-      - name: Keep installer copy 4 for the verification jobs
-        uses: actions/upload-artifact@v7
-        with:
-          name: windows-installer-4
-          path: |
-            dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe
-            dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe.sha256
-            dist/FaceManager-Setup-GPU-${{ steps.build.outputs.version }}.exe.sha256
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-          # Re-running a failed release rebuilds under the same artifact name.
-          overwrite: true
 
   verify:
     name: ${{ matrix.name }}
@@ -132,22 +120,15 @@ jobs:
         # balanced so the longest job stays short.
         include:
           - name: Upgrade from GPU 0.13.0 with rollback
-            runner: windows-latest
             artifact: windows-installer-1
             checks: GPU-0.13.0
           - name: Clean installation and upgrade from 0.14.2
-            runner: windows-latest
             artifact: windows-installer-2
             checks: clean 0.14.2
           - name: Upgrades from 0.6.1 and the previous release
-            runner: windows-latest
             artifact: windows-installer-3
             checks: 0.6.1 previous
-          - name: Clean installation on Windows 11 (ARM emulation)
-            runner: windows-11-arm
-            artifact: windows-installer-4
-            checks: clean
-    runs-on: ${{ matrix.runner }}
+    runs-on: windows-latest
     timeout-minutes: 40
     env:
       VERSION: ${{ needs.build.outputs.version }}
