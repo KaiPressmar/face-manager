@@ -199,6 +199,9 @@ async function returningPhotoSourceFlow(browser, errors) {
 
   try {
     await page.addInitScript(() => {
+      const setTimeout = window.setTimeout.bind(window);
+      // The manual action must read availability without waiting for the background poll.
+      window.setTimeout = (callback, delay, ...args) => setTimeout(callback, delay === 3000 ? 60000 : delay, ...args);
       const RealEventSource = window.EventSource;
       window.EventSource = class TestEventSource extends RealEventSource {
         addEventListener(type, listener, options) {
@@ -239,13 +242,28 @@ async function returningPhotoSourceFlow(browser, errors) {
 
     await page.evaluate(() => { window.ignorePhotoSourceEvents = true; });
     fs.renameSync(detached, root);
+    await page.route('**/api/photo-sources/recheck', async (route) => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 202);
+      let unavailable;
+      // Hold the acknowledgement until the real probe finishes so its immediate read can observe recovery.
+      for (let attempt = 0; attempt < 100; attempt++) {
+        ({ unavailable } = await (await page.request.get(`${apiBase}/photo-sources/availability`)).json());
+        if (unavailable.length === 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.deepEqual(unavailable, []);
+      await route.fulfill({ response });
+    }, { times: 1 });
+    const refreshed = page.waitForResponse((response) => response.url().endsWith('/api/photo-sources/availability'));
     await warning.getByRole('button', { name: 'Jetzt erneut prüfen' }).click();
+    assert.deepEqual((await (await refreshed).json()).unavailable, []);
     await warning.waitFor({ state: 'hidden' });
     await page.waitForFunction(async (id) => {
       const imports = await (await fetch('/api/imports')).json();
       return imports.jobs.some((entry) => entry.id === id && entry.status === 'completed');
     }, job.id);
-    console.log('PASS photo source recovery: offline reason, compact recheck without a live update, and same import resumes');
+    console.log('PASS photo source recovery: offline reason, immediate compact recheck without SSE or polling, and same import resumes');
   } finally {
     if (job?.id) await page.request.delete(`${apiBase}/imports/${job.id}`).catch(() => {});
     if (source?.id) await page.request.delete(`${apiBase}/import-sources/${source.id}?library_id=${libraryId}`).catch(() => {});

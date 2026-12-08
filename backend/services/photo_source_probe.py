@@ -53,6 +53,7 @@ def probe_photo_source_isolated(
                     return PhotoSourceProbe(
                         bool(data["available"]), tuple(data["root_identity"]) if data["root_identity"] else None,
                         data["mountpoint"], data["reason"], observed_mounts=tuple(data["observed_mounts"]),
+                        verified_original=bool(data.get("verified_original", False)),
                     )
                 stopped.wait(.025)
         return unavailable

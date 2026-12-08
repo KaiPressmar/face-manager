@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from time import monotonic
 
-from .source_availability import PhotoSourceProbe
+from .source_availability import PhotoSourceProbe, VerifiedSourcePhoto
 
 logger = logging.getLogger("face_manager.photo_source_monitor")
 _HEALTHY_INTERVAL = 30.0
@@ -30,6 +30,7 @@ class _SourceState:
     rechecking: bool = False
     resume_pending: bool = False
     last_resume: float = float("-inf")
+    verified_photo: VerifiedSourcePhoto | None = None
 
 
 def _contains(root: str, path: str) -> bool:
@@ -162,6 +163,30 @@ class PhotoSourceMonitor:
                 source.rechecking = source.unavailable
             self._publish_locked()
         self._signal.set()
+
+    def observe_verified_photo(self, generation: int, photo: VerifiedSourcePhoto) -> None:
+        """Use a verified original as fresh evidence for unavailable sources."""
+        wake = False
+        with self._lock:
+            if self._generation != generation or self._stop.is_set():
+                return
+            for root, source in self._sources.items():
+                if not source.unavailable or not _contains(root, photo.path):
+                    continue
+                # The first proof accelerates the probe. Subsequent reads may
+                # improve the evidence without continuously rescheduling it.
+                if source.verified_photo is None:
+                    source.retry_requested = True
+                    source.due = 0.0
+                    wake = True
+                source.verified_photo = photo
+        if wake:
+            self._signal.set()
+
+    def verified_photo(self, generation: int, root: str) -> VerifiedSourcePhoto | None:
+        with self._lock:
+            source = self._sources.get(root)
+            return source.verified_photo if self._generation == generation and source else None
 
     def _snapshot_locked(self) -> dict:
         groups: dict[str, tuple[list[str], set[str]]] = {}

@@ -135,7 +135,8 @@ from .services.filesystem_paths import filesystem_path
 from .services.photo_data_backfill import PhotoDataBackfill
 from .services.photo_identity import RegisteredPhotoChanged, file_identity
 from .services.photo_source_monitor import PhotoSourceMonitor
-from .services.source_availability import library_uses_photo_source, load_photo_source_expectation, remember_source_mounts
+from .services.source_availability import (VerifiedSourcePhoto, library_uses_photo_source,
+                                           load_photo_source_expectation, remember_source_mounts)
 from .services.photo_source_probe import probe_photo_source_isolated
 from .services.photo_work import PhotoWork, WorkCost
 from .services.library_recovery import (
@@ -1085,18 +1086,37 @@ def _probe_library_source(generation: int, path: str, stop: threading.Event):
         with closing(get_conn()) as conn:
             if not library_uses_photo_source(conn, path):
                 return None
-            expected = load_photo_source_expectation(conn, path)
+            expected = load_photo_source_expectation(
+                conn, path, for_monitor=True, verified_photo=photo_source_monitor.verified_photo(generation, path),
+            )
     finally:
         library.finish_read()
     result = probe_photo_source_isolated(path, expected=expected, stop=stop)
     library.get_generation(generation)
     new_mounts = tuple(mount for mount in result.observed_mounts if mount not in expected.known_mounts)
-    if result.available and new_mounts and not stop.is_set():
+    if result.available and new_mounts:
+        # A mount omitted from the warning check may still be in the history.
+        with closing(get_conn()) as conn:
+            recorded_mounts = {row[0] for row in conn.execute("SELECT path FROM photo_source_mount")}
+        new_mounts = tuple(mount for mount in new_mounts if mount not in recorded_mounts)
+    update_identity = (
+        result.verified_original and expected.root_identity is not None and result.root_identity is not None
+        and result.root_identity != expected.root_identity and result.mountpoint == expected.mountpoint
+    )
+    if result.available and (new_mounts or update_identity) and not stop.is_set():
         # A read-only filesystem probe must finish before taking the writer.
         with library.write_lock:
             library.get_generation(generation)
             with closing(get_conn()) as conn, conn:
                 remember_source_mounts(conn, new_mounts)
+                if update_identity:
+                    # Remember an already registered root after verified recovery.
+                    # Do not overwrite changes made by a concurrent source scan.
+                    conn.execute(
+                        """UPDATE import_source SET device = ?, inode = ?
+                           WHERE folder_path = ? AND device = ? AND inode = ? AND mountpoint IS ?""",
+                        (*map(str, result.root_identity), path, *map(str, expected.root_identity), expected.mountpoint),
+                    )
     return result
 
 
@@ -4002,6 +4022,8 @@ async def get_image(image_id: int, request: Request = None):
         raise HTTPException(status_code=404, detail="Das Originalfoto ist nicht erreichbar.")
     try:
         library.get_generation(generation)
+        path, _, info = available
+        photo_source_monitor.observe_verified_photo(generation, VerifiedSourcePhoto(path, file_identity(info)))
         return _OriginalPhotoResponse(*available, request)
     except BaseException:
         _close_open_photo(available)
