@@ -146,7 +146,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: windows-installer
+          name: windows-installer-1
           path: dist
 
       - name: Restore the byte-identical compatibility installer

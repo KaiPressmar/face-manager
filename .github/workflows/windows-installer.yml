@@ -66,10 +66,52 @@ jobs:
           }
           ./packaging/windows/build-release.ps1 @arguments
           "version=$((Get-Content VERSION -Raw).Trim())" >> $env:GITHUB_OUTPUT
-      - name: Keep the installer for the verification jobs
+      # Each verification job downloads its own copy: concurrent downloads of one
+      # ~2 GB artifact share its storage throughput and took up to 15 minutes or
+      # failed after retries.
+      - name: Keep installer copy 1 for the verification jobs
         uses: actions/upload-artifact@v7
         with:
-          name: windows-installer
+          name: windows-installer-1
+          path: |
+            dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe
+            dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe.sha256
+            dist/FaceManager-Setup-GPU-${{ steps.build.outputs.version }}.exe.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          # Re-running a failed release rebuilds under the same artifact name.
+          overwrite: true
+      - name: Keep installer copy 2 for the verification jobs
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer-2
+          path: |
+            dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe
+            dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe.sha256
+            dist/FaceManager-Setup-GPU-${{ steps.build.outputs.version }}.exe.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          # Re-running a failed release rebuilds under the same artifact name.
+          overwrite: true
+      - name: Keep installer copy 3 for the verification jobs
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer-3
+          path: |
+            dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe
+            dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe.sha256
+            dist/FaceManager-Setup-GPU-${{ steps.build.outputs.version }}.exe.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          # Re-running a failed release rebuilds under the same artifact name.
+          overwrite: true
+      - name: Keep installer copy 4 for the verification jobs
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer-4
           path: |
             dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe
             dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe.sha256
@@ -86,42 +128,42 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Checks share a runner where they ran in sequence before; the groups are
+        # balanced so the longest job stays short.
         include:
-          - name: Clean installation
-            runner: windows-latest
-            fixture: ''
-          - name: Clean installation on Windows 11 (ARM emulation)
-            runner: windows-11-arm
-            fixture: ''
-          - name: Upgrade from 0.6.1
-            runner: windows-latest
-            fixture: '0.6.1'
           - name: Upgrade from GPU 0.13.0 with rollback
             runner: windows-latest
-            fixture: GPU-0.13.0
-          - name: Upgrade from 0.14.2
+            artifact: windows-installer-1
+            checks: GPU-0.13.0
+          - name: Clean installation and upgrade from 0.14.2
             runner: windows-latest
-            fixture: '0.14.2'
-          - name: Upgrade from the previous release
+            artifact: windows-installer-2
+            checks: clean 0.14.2
+          - name: Upgrades from 0.6.1 and the previous release
             runner: windows-latest
-            fixture: previous
+            artifact: windows-installer-3
+            checks: 0.6.1 previous
+          - name: Clean installation on Windows 11 (ARM emulation)
+            runner: windows-11-arm
+            artifact: windows-installer-4
+            checks: clean
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       VERSION: ${{ needs.build.outputs.version }}
-      FIXTURE: ${{ matrix.fixture }}
+      CHECKS: ${{ matrix.checks }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
       - uses: actions/setup-python@v7
-        if: matrix.fixture != ''
+        if: matrix.checks != 'clean'
         with:
           python-version: '3.12'
           architecture: x64
       - uses: actions/download-artifact@v8
         with:
-          name: windows-installer
+          name: ${{ matrix.artifact }}
           path: dist
       - name: Verify the installer checksum
         run: |
@@ -131,14 +173,18 @@ jobs:
           if ((Get-Content -LiteralPath "$installer.sha256" -Raw).TrimEnd() -cne "$digest  $name") {
               throw "The downloaded installer checksum does not match."
           }
-      - name: Install on a clean system
-        if: matrix.fixture == ''
-        run: ./packaging/windows/test-installed-runtime.ps1 -Installer "dist/FaceManager-Setup-$env:VERSION.exe" -Version $env:VERSION
-      - name: Upgrade an existing installation
-        if: matrix.fixture != ''
+          # The legacy GPU name is a byte-identical copy of the installer.
+          Copy-Item -LiteralPath $installer -Destination "dist/FaceManager-Setup-GPU-$env:VERSION.exe"
+      - name: Run ${{ matrix.checks }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # The legacy GPU name is a byte-identical copy of the installer.
-          Copy-Item -LiteralPath "dist/FaceManager-Setup-$env:VERSION.exe" -Destination "dist/FaceManager-Setup-GPU-$env:VERSION.exe"
-          ./packaging/windows/test-installer-upgrade.ps1 -Version $env:VERSION -FixtureName $env:FIXTURE
+          foreach ($check in $env:CHECKS -split ' ') {
+              Write-Host "::group::$check"
+              if ($check -eq "clean") {
+                  ./packaging/windows/test-installed-runtime.ps1 -Installer "dist/FaceManager-Setup-$env:VERSION.exe" -Version $env:VERSION
+              } else {
+                  ./packaging/windows/test-installer-upgrade.ps1 -Version $env:VERSION -FixtureName $check
+              }
+              Write-Host "::endgroup::"
+          }
