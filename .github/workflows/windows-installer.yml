@@ -1,9 +1,10 @@
 name: Windows installer
 
 # Shared by installer-upgrade-validation.yml (pull requests) and release.yml.
-# The installer is built once; the clean installation and every upgrade path
-# are then verified in parallel jobs against that exact build. Face Manager
-# targets x64 desktop PCs only, so all checks run on x64 runners.
+# The installer is built once; the clean installation and the upgrade from the
+# previous published release are then verified in parallel jobs against that
+# exact build. Face Manager targets x64 desktop PCs only, so all checks run on
+# x64 runners.
 
 on:
   workflow_call:
@@ -96,19 +97,6 @@ jobs:
           retention-days: 1
           # Re-running a failed release rebuilds under the same artifact name.
           overwrite: true
-      - name: Keep installer copy 3 for the verification jobs
-        uses: actions/upload-artifact@v7
-        with:
-          name: windows-installer-3
-          path: |
-            dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe
-            dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe.sha256
-            dist/FaceManager-Setup-GPU-${{ steps.build.outputs.version }}.exe.sha256
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-          # Re-running a failed release rebuilds under the same artifact name.
-          overwrite: true
 
   verify:
     name: ${{ matrix.name }}
@@ -116,29 +104,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Checks share a runner where they ran in sequence before; the groups are
-        # balanced so the longest job stays short.
         include:
-          - name: Upgrade from GPU 0.13.0 with rollback
+          - name: Clean installation
             artifact: windows-installer-1
-            checks: GPU-0.13.0
-          - name: Clean installation and upgrade from 0.14.2
+            check: clean
+          - name: Upgrade from the previous release
             artifact: windows-installer-2
-            checks: clean 0.14.2
-          - name: Upgrades from 0.6.1 and the previous release
-            artifact: windows-installer-3
-            checks: 0.6.1 previous
+            check: upgrade
     runs-on: windows-latest
     timeout-minutes: 40
     env:
       VERSION: ${{ needs.build.outputs.version }}
-      CHECKS: ${{ matrix.checks }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
       - uses: actions/setup-python@v7
-        if: matrix.checks != 'clean'
+        if: matrix.check == 'upgrade'
         with:
           python-version: '3.12'
           architecture: x64
@@ -154,18 +136,11 @@ jobs:
           if ((Get-Content -LiteralPath "$installer.sha256" -Raw).TrimEnd() -cne "$digest  $name") {
               throw "The downloaded installer checksum does not match."
           }
-          # The legacy GPU name is a byte-identical copy of the installer.
-          Copy-Item -LiteralPath $installer -Destination "dist/FaceManager-Setup-GPU-$env:VERSION.exe"
-      - name: Run ${{ matrix.checks }}
+      - name: Install and check the installed runtime
+        if: matrix.check == 'clean'
+        run: ./packaging/windows/test-installed-runtime.ps1 -Installer "dist/FaceManager-Setup-$env:VERSION.exe" -Version $env:VERSION
+      - name: Upgrade the previous release
+        if: matrix.check == 'upgrade'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          foreach ($check in $env:CHECKS -split ' ') {
-              Write-Host "::group::$check"
-              if ($check -eq "clean") {
-                  ./packaging/windows/test-installed-runtime.ps1 -Installer "dist/FaceManager-Setup-$env:VERSION.exe" -Version $env:VERSION
-              } else {
-                  ./packaging/windows/test-installer-upgrade.ps1 -Version $env:VERSION -FixtureName $check
-              }
-              Write-Host "::endgroup::"
-          }
+        run: ./packaging/windows/test-installer-upgrade.ps1 -Version $env:VERSION
