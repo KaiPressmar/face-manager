@@ -206,9 +206,21 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     });
 
     await page.goto(`${webBase}/${profile}`);
-    await page.getByRole('button', { name: 'Auffällige Zuordnungen prüfen', exact: true }).press('Enter');
+    const profileNav = page.getByRole('navigation', { name: 'Bereiche der Person' });
+    const hints = profileNav.getByRole('link', { name: 'Prüfhinweise', exact: true });
+    const photos = profileNav.getByRole('link', { name: 'Fotos', exact: true });
+    await hints.press('Enter');
     await page.waitForURL(`**/${review}`);
     await page.getByRole('heading', { name: 'Zuordnungen prüfen' }).waitFor();
+    assert.equal(await hints.getAttribute('aria-current'), 'page');
+    await photos.click();
+    await page.waitForURL(`**/${profile}`);
+    await page.getByRole('heading', { name: person.name, exact: true }).waitFor();
+    assert.equal(await photos.getAttribute('aria-current'), 'page');
+    await page.goBack();
+    await page.waitForURL(`**/${review}`);
+    assert.equal(await hints.getAttribute('aria-current'), 'page');
+    assert.equal(await page.getByRole('button', { name: 'Zur Person', exact: true }).count(), 0);
     assert.equal(await page.getByRole('checkbox', { name: 'Unbenannte Gruppen prüfen' }).count(), 0);
     assert.equal(archiveWrites.length + faceWrites.length, 0, 'Opening the review wrote an assignment');
     const archiveTab = page.getByRole('button', { name: /^Frühere Aussortierung\s+3$/ });
@@ -288,6 +300,7 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Small review has horizontal overflow');
     await page.goto(`${webBase}/#/gesichter-pruefen/zuordnungen/gesicht/${first.face_id}`);
     await page.getByRole('heading', { name: `Zuordnung zu ${person.name}` }).waitFor();
+    assert.equal(await profileNav.count(), 0, 'A single-face review displayed the profile navigation');
     assert.equal(await page.getByText('Auffällige Zuordnungen werden im Hintergrund gesucht.', { exact: true }).count(), 0,
       'Exact face review advertised an unrelated library-wide background scan');
     const directFace = page.getByRole('checkbox', { name: `Gesicht ${first.face_id} auswählen`, exact: true });
@@ -309,6 +322,27 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     await original.getByRole('button', { name: 'Bilddetails' }).click();
     await original.getByRole('button', { name: new RegExp(`${person.name}: Zuordnung prüfen`) }).click();
     await page.waitForURL('**/#/gesichter-pruefen/zuordnungen/gesicht/*');
+
+    const personPhotos = await page.request.get(`${webBase}/api/person-directory/${person.id}/photos?limit=1`);
+    const { items: [originPhoto] } = await personPhotos.json();
+    assert.ok(originPhoto, 'A named photo is required for the photo return path');
+    await page.goto(`${webBase}/#/bilder`);
+    const photoSearch = page.getByRole('searchbox', { name: 'Fotos suchen' });
+    await photoSearch.fill(originPhoto.filename);
+    await page.getByRole('search', { name: 'Fotobibliothek' })
+      .getByRole('button', { name: 'Suchen', exact: true }).click();
+    await page.getByRole('button', { name: `${originPhoto.filename} in Galerie öffnen`, exact: true }).click();
+    await original.getByRole('button', { name: 'Bilddetails' }).click();
+    await original.getByRole('button', { name: new RegExp(`${person.name}: Zuordnung prüfen`) }).click();
+    await page.getByRole('button', { name: `Profil von ${person.name} öffnen`, exact: true }).click();
+    await hints.click();
+    await page.waitForURL(`**/${review}`);
+    await page.getByRole('button', { name: 'Zurück zum Foto', exact: true }).click();
+    await page.waitForURL('**/#/bilder');
+    await original.waitFor();
+    assert.equal(await photoSearch.inputValue(), originPhoto.filename, 'Returning through the profile discarded the photo filter');
+    await page.keyboard.press('Escape');
+    await original.waitFor({ state: 'hidden' });
 
     await page.goto(`${webBase}/#/gesichter-pruefen/zuordnungen`);
     await currentTab.click();
@@ -509,7 +543,16 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     await more.click();
     await page.getByText('Die Hinweise wurden aktualisiert. Die Liste beginnt wieder auf der ersten Seite.').waitFor();
     assert.equal(await page.getByRole('button', { name: /^Getrennte Gesichter auf Kopien desselben Fotos/ }).count(), 0);
-    console.log('PASS assignment review: named correction, archive, partial scan, weak pair, neutral comparison and exact copy warnings');
+    assert.equal(await profileNav.count(), 0, 'The global assignment review displayed the profile navigation');
+
+    comparisonDismissed = false;
+    const scopedCase = `${review}/profilvergleiche/${neutralComparison.id}`;
+    await page.goto(`${webBase}/${scopedCase}`);
+    await detail.getByRole('heading', { name: /^Unterschiedliche Aufnahmen im Profil/ }).waitFor();
+    assert.equal(new URL(page.url()).hash, scopedCase);
+    assert.equal(await hints.getAttribute('aria-current'), 'page');
+    assert.equal(await photos.getAttribute('href'), profile);
+    console.log('PASS assignment review: profile links and direct case, archive, partial scan, weak pair, neutral comparison and exact copy warnings');
   } finally {
     await page.close();
   }

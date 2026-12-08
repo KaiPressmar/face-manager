@@ -123,11 +123,15 @@ Unter **Personen** findest du die bereits benannten Personen. **Gesichter prüfe
 <details>
 <summary>Personenverzeichnis, Profil und Verwaltung</summary>
 
-Suche eine Person nach Namen und öffne ihr Profil. Dort siehst du ihre Fotos. **Alle Gesichter korrigieren** öffnet die Gesichter dieser Person. Unter **Person verwalten** kannst du ihren Namen ändern, sie mit einem anderen Eintrag zusammenführen oder sie aus dem Verzeichnis entfernen. Vor dem Zusammenführen oder Entfernen siehst du, wohin die zugeordneten Gesichter wechseln.
+Suche eine Person nach Namen und öffne ihr Profil. Oben wechselst du zwischen **Fotos**, **Prüfhinweise** und **Gesichter korrigieren**. **Alle Personen** führt zur Übersicht mit deinem Suchfilter. Über **Personen** in der Hauptnavigation öffnest du die Übersicht direkt ohne Filter. Mit den Verlaufspfeilen kannst du zu vorherigen Ansichten zurück- und wieder vorwärtsgehen.
+
+Unter **Person verwalten** kannst du den Namen ändern, die Person mit einem anderen Eintrag zusammenführen oder sie aus dem Verzeichnis entfernen. Vor dem Zusammenführen oder Entfernen siehst du, wohin die zugeordneten Gesichter wechseln.
 
 ![Personenverzeichnis mit Suchfeld, zwei Beispielporträts und Verlaufspfeilen in der Kopfleiste](docs/screenshots/people-directory.webp)
 
-![Profil von Eileen Collins mit zugeordneten Fotos und Aktionen](docs/screenshots/people-profile.webp)
+![Profil von Eileen Collins mit Bereichsnavigation und zugeordneten Fotos](docs/screenshots/people-profile.webp)
+
+[Personenprofil im schmalen Fenster](docs/screenshots/people-profile-compact.webp)
 
 ![Personenverwaltung mit ausgewählter Zielperson für eine Zusammenführung](docs/screenshots/people-management.webp)
 
@@ -172,9 +176,9 @@ Ein laufender Import lässt gültige Vorschläge bedienbar. Nach einer Bestätig
 <details>
 <summary>Bestehende Zuordnungen korrigieren</summary>
 
-Öffne im Profil **Alle Gesichter korrigieren** oder im Prüfbereich **Alle Zuordnungen**, um zwischen Personen und Gruppen zu wechseln. Markiere falsch zugeordnete Gesichter und weise sie einer anderen Person zu. Über die weiteren Aktionen kannst du die markierten Gesichter auch wieder zur Prüfung vorlegen.
+Öffne im Profil **Gesichter korrigieren**, um die Gesichter dieser Person auszuwählen. Im allgemeinen Prüfbereich öffnet **Alle Zuordnungen** die Übersicht nach Personen und Gruppen. Markiere falsch zugeordnete Gesichter und weise sie einer anderen Person zu. Über die weiteren Aktionen kannst du die markierten Gesichter auch wieder zur Prüfung vorlegen.
 
-Unter **Auffällige Zuordnungen** siehst du mögliche Widersprüche, die Face Manager in ruhigen Momenten lokal prüft. Dazu gehören zwei getrennte Gesichtsausschnitte derselben Person auf einem Foto, auffällige Ähnlichkeiten oder Abweichungen und frühere Aussortierungen aus Sicherungen. Im Profil findest du denselben Bereich über **Auffällige Zuordnungen prüfen**. Unter **Gesichter im Profil** kannst du eindeutige Aufnahmen als Referenz bestätigen oder Gesichter aus mehreren Gruppen gemeinsam korrigieren. Öffne das jeweilige Foto für den Zusammenhang, markiere die betroffenen Gesichter und entscheide über das Ziel. **Zu „Ohne Namen“ verschieben** hält sie für die spätere Benennung sichtbar. **Als unbekannt aussortieren** verschiebt sie ins Archiv.
+Unter **Auffällige Zuordnungen** siehst du mögliche Widersprüche, die Face Manager in ruhigen Momenten lokal prüft. Dazu gehören zwei getrennte Gesichtsausschnitte derselben Person auf einem Foto, auffällige Ähnlichkeiten oder Abweichungen und frühere Aussortierungen aus Sicherungen. Im Profil öffnest du **Prüfhinweise** für die ausgewählte Person. Unter **Gesichter im Profil** kannst du eindeutige Aufnahmen als Referenz bestätigen oder Gesichter aus mehreren Gruppen gemeinsam korrigieren. Öffne das jeweilige Foto für den Zusammenhang, markiere die betroffenen Gesichter und entscheide über das Ziel. **Zu „Ohne Namen“ verschieben** hält sie für die spätere Benennung sichtbar. **Als unbekannt aussortieren** verschiebt sie ins Archiv.
 
 Referenzen mit Brille, aus verschiedenen Blickwinkeln oder aus unterschiedlichen Jahren helfen, das Profil bei späteren Prüfungen einzuordnen.
 

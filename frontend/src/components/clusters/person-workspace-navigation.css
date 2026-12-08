@@ -1,0 +1,107 @@
+.person-review-workspace {
+  display: contents;
+}
+
+.person-review-workspace--correction {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+}
+
+@media (max-width: 1180px), (max-height: 660px) {
+  .person-review-workspace--correction {
+    block-size: auto;
+  }
+}
+
+.person-review-workspace--correction > .review-workspace-slot:not([hidden]) {
+  flex: 1 1 0;
+  min-block-size: 0;
+  height: auto;
+}
+
+.person-workspace-navigation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  flex: none;
+  margin: 0 auto clamp(12px, 2vw, 20px);
+  padding-block-end: 6px;
+  inline-size: 100%;
+  max-inline-size: 1540px;
+  border-block-end: 1px solid var(--theme-border);
+}
+
+.person-workspace-navigation__sections {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.person-workspace-navigation a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 40px;
+  padding: 5px 9px;
+  border: 1px solid transparent;
+  border-block-end-width: 2px;
+  border-radius: var(--radius-md);
+  color: var(--text);
+  text-align: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  font-size: var(--font-control);
+}
+
+.person-workspace-navigation__sections a {
+  block-size: 100%;
+}
+
+.person-workspace-navigation a.person-workspace-navigation__parent {
+  padding-inline-start: 0;
+  color: var(--text-muted);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+
+.person-workspace-navigation a:hover {
+  background: var(--theme-group);
+  color: var(--text);
+}
+
+.person-workspace-navigation a[aria-current="page"] {
+  border-block-end-color: var(--theme-action);
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+  font-weight: 650;
+}
+
+.person-workspace-navigation a:focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: -2px;
+}
+
+@media (max-width: 550px) {
+  .person-workspace-navigation__sections {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    inline-size: 100%;
+  }
+
+  .person-workspace-navigation a {
+    min-block-size: 44px;
+  }
+}
+
+@media (pointer: coarse) {
+  .person-workspace-navigation a {
+    min-block-size: 44px;
+  }
+}

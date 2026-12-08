@@ -3,6 +3,7 @@ import Layout from "./components/layout/Layout";
 import type { TopbarAction } from "./components/layout/Topbar";
 import type { HelpAdvance, HelpDestination, HelpMapAction, HelpTopic } from "./components/shared/helpTopics";
 import PeopleWorkspace from "./components/people/PeoplePage";
+import PersonWorkspaceNavigation from "./components/clusters/PersonWorkspaceNavigation";
 import { VisualSearchNavigationContext } from "./components/visual-search/VisualSearchNavigation";
 import type { FaceReviewGroupKey } from "./utils/api";
 import { useSharedLibrary } from "./hooks/useSharedLibrary";
@@ -437,7 +438,7 @@ const App: React.FC = () => {
   const returnFromReviewPhoto = () => {
     const origin = reviewPhotoOrigin;
     if (!origin) return;
-    if (canReturnToOrigin(origin) && navigation.step(-1)) return;
+    if (navigation.returnToEntry(origin.historyId)) return;
     navigate(photoEntry(origin.selection));
   };
   const handleAssignmentRoute = useCallback((mode: AssignmentMode, caseId?: string) => {
@@ -507,17 +508,24 @@ const App: React.FC = () => {
           </Suspense>
         );
       case "review": {
-        const directory = clusterNavigationTarget?.reviewView === "directory";
-        const assignments = clusterNavigationTarget?.reviewView === "assignments";
+        const view = clusterNavigationTarget?.reviewView;
+        const personId = clusterNavigationTarget?.personId;
+        const directory = view === "directory";
+        const assignments = view === "assignments";
+        const personSection = view === "directory" || view === "assignments" || view === "people" ? view : undefined;
+        const personWorkspaceClass = personId !== undefined && view === "people"
+          ? "person-review-workspace--correction" : "person-review-workspace";
         if (active && directory) personDirectoryVisited.current = true;
         if (active && !directory && !assignments) reviewWorkspaceVisited.current = true;
         return (
-          <>
+          <div className={personWorkspaceClass}>
             {active && reviewPhotoOrigin && <div className="person-review-return">
               <button type="button" className="secondary-button" onClick={returnFromReviewPhoto}>
                 {reviewPhotoOrigin.photoId ? "Zurück zum Foto" : "Zurück zu den Bildern"}
               </button>
             </div>}
+            {active && personId !== undefined && personSection && <PersonWorkspaceNavigation
+              personId={personId} section={personSection} onNavigate={handleNavigateReview} />}
             {personDirectoryVisited.current && <div hidden={!directory}>
               <Suspense fallback={<p role="status">Personen werden geladen …</p>}>
                 <PersonDirectory
@@ -526,8 +534,6 @@ const App: React.FC = () => {
                   onOpenPerson={(personId) => handleNavigateReview({ reviewView: "directory", personId })}
                   onBack={() => handleNavigateReview({ reviewView: "directory" })}
                   onReview={openGeneralReview}
-                  onReviewAssignments={(personId) => handleNavigateReview({ reviewView: "assignments", personId })}
-                  onCorrect={(person) => handleNavigateReview({ reviewView: "people", personId: person.id, personName: person.name })}
                   onNavigateToCluster={handleNavigateToCluster}
                 />
               </Suspense>
@@ -550,7 +556,7 @@ const App: React.FC = () => {
                 />
               </Suspense>
             </div>}
-          </>
+          </div>
         );
       }
       case "renaming":

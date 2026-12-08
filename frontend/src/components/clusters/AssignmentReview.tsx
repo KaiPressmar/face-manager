@@ -552,6 +552,7 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
   const disabled = loading || busy || stale || !!readError;
   const historyActionDisabled = disabled || !result?.history_available;
   const globalReview = personId === undefined && faceId === undefined;
+  const scopePerson = result?.person && (personId === undefined || result.person.id === personId) ? result.person : undefined;
   const canAssignPerson = namedEvidence !== undefined && selected.length > 0;
   const latestArchive = result?.archive.latest_batch;
   const reviewPending = reviewMode === "findings" && faceId === undefined && result?.background_status?.pending === true;
@@ -810,11 +811,11 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
 
   return <section className="assignment-review">
     <header className="assignment-review__heading">
-      <h1 ref={titleRef} tabIndex={-1}>Zuordnungen prüfen</h1>
+      <h1 ref={titleRef} tabIndex={-1} data-workspace-entry-heading>Zuordnungen prüfen</h1>
       {!historyNearFeedback && history}
     </header>
 
-    {result?.person && <p className="assignment-review__scope">Person: <strong>{result.person.name}</strong></p>}
+    {scopePerson && <p className="assignment-review__scope">Person: <strong>{scopePerson.name}</strong></p>}
     {faceId !== undefined && <p className="assignment-review__scope">Einzelnes Gesicht{single?.filename && ` · ${single.filename}`}</p>}
     {(feedback || (historyNearFeedback && history)) && <div className="assignment-review__feedback" ref={feedbackRef}
       tabIndex={-1} aria-describedby={feedback ? feedbackId : undefined}>
@@ -1166,8 +1167,6 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
     </>}
     <footer className="assignment-review__footer">
       <div className="assignment-review__actions">
-        {personId !== undefined && <button type="button" className="secondary-button"
-          onClick={() => onNavigateReview({ reviewView: "directory", personId })}>Zur Person</button>}
         {!globalReview && <button type="button" className="secondary-button"
           onClick={() => onNavigateReview({ reviewView: "assignments" })}>Alle auffälligen Zuordnungen ansehen</button>}
         {globalReview && <button type="button" className="secondary-button"

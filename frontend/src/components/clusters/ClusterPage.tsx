@@ -183,7 +183,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const proposalDetail = navigationTarget?.proposal;
   const [matchesCompact, setMatchesCompact] = useState(() => window.matchMedia(COMPACT_REVIEW_QUERY).matches);
   const compact = matchesCompact && Boolean(onNavigateReview);
-  const compactDetail = compact && (navigationTarget?.clusterId !== undefined || Boolean(navigationTarget?.groupKey));
+  const hasGroupDestination = navigationTarget?.clusterId !== undefined || Boolean(navigationTarget?.groupKey);
+  const compactDetail = compact && !profileCorrection && hasGroupDestination;
   const showDetail = !compact || compactDetail || profileCorrection;
   useEffect(() => {
     const media = window.matchMedia(COMPACT_REVIEW_QUERY);
@@ -203,6 +204,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const profileName = profileId === undefined ? undefined
     : persons.find((person) => person.id === profileId)?.name;
   const [peopleStatus, setPeopleStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const correctionName = peopleStatus === "ready" ? profileName?.trim() : undefined;
   const [personSuggestions, setPersonSuggestions] = useState<PersonSuggestion[]>([]);
   const [reviewSuggestions, setReviewSuggestions] = useState<ReviewSuggestion[]>([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(true);
@@ -271,7 +273,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const suggestionAnchor = useRef<{ scroller: HTMLElement; cards: { key: string; top: number }[] }>();
   const detailsRequestIdRef = useRef(0);
   const appliedNavigationTokenRef = useRef<number | null>(null);
-  const compactRoutePending = compactDetail && appliedNavigationTokenRef.current !== navigationTarget?.token;
+  const compactRoutePending = compact && hasGroupDestination && appliedNavigationTokenRef.current !== navigationTarget?.token;
   const pendingNavigationClusterIdRef = useRef<number | null>(null);
   const pendingMainScrollClusterIdRef = useRef<number | null>(null);
   const selectionSourceRef = useRef<"explicit" | "navigation" | "scroll" | "system">("system");
@@ -507,10 +509,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const actionSectionFaceIds = actionSection?.faces.map((face) => face.id) ?? [];
   const actionSectionNewFaceIds = importJobId ? actionSectionFaceIds.filter((id) => newFaceIds.has(id)) : [];
   const scopedSections = useMemo(
-    () => compactDetail && !profileCorrection && activeSectionKey
+    () => compactDetail && activeSectionKey
       ? detailSections.filter((section) => section.key === activeSectionKey)
       : detailSections,
-    [activeSectionKey, compactDetail, detailSections, profileCorrection],
+    [activeSectionKey, compactDetail, detailSections],
   );
   const scopeFacesById = useMemo(
     () => new Map(scopedSections.flatMap((section) => section.faces.map((face) => [face.id, face] as const))),
@@ -541,7 +543,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   }, [active, detailSections, isDetailsLoading, isListLoading, workspaceView]);
 
   useLayoutEffect(() => {
-    if (!active || !compact || sharedReviewActive || workspaceView === "suggestions" || pendingWorkspaceScroll.current) return;
+    if (!active || !compact || profileCorrection || sharedReviewActive || workspaceView === "suggestions" || pendingWorkspaceScroll.current) return;
     const focus = compactFocus.current;
     const scroller = getDetailScroller();
     if (!scroller) return;
@@ -558,7 +560,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         ?.focus({ preventScroll: true });
       compactFocus.current = undefined;
     }
-  }, [active, compact, compactDetail, getDetailScroller, navigationTarget?.token, sharedReviewActive, workspaceView]);
+  }, [active, compact, compactDetail, getDetailScroller, navigationTarget?.token, profileCorrection, sharedReviewActive, workspaceView]);
   const faceGalleryContextLabel =
     selectedTarget?.type === "group"
       ? `Kategorie: ${selectedReviewGroupSummary?.label || "Gesichter prüfen"}`
@@ -2055,6 +2057,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
 
   const hasCompactDetail = compactDetail && workspaceView !== "suggestions" && !sharedReviewActive;
   const hasCompactList = compact && !compactDetail && !profileCorrection && workspaceView !== "suggestions" && !sharedReviewActive;
+  const correctionHeading = correctionName ? `Zuordnungen von ${correctionName}` : "Zuordnungen korrigieren";
+  const correctionLoading = profileCorrection && (
+    workspaceView !== "people" || peopleStatus === "loading" || peopleStatus === "idle" || (isListLoading && !currentScope)
+  );
   useLayoutEffect(() => {
     const navigation = compactNavigationRef.current;
     const scroller = getDetailScroller();
@@ -2088,7 +2094,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     >
       <div className="review-page__heading" hidden={!!proposalDetail}>
         <header className="review-page__header">
-          <h1>{profileCorrection && profileName ? `Zuordnungen von ${profileName}` : "Gesichter prüfen"}</h1>
+          <h1>{profileCorrection ? correctionHeading : "Gesichter prüfen"}</h1>
           {navigationTarget?.autoReview && autoReviewToken.current === navigationTarget.token &&
             (suggestionsLoading || suggestionsPending || isListLoading || (!listReady && !listError)) &&
             <p role="status">Prüfbereiche werden geladen …</p>}
@@ -2120,11 +2126,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         </div>}
       </div>
 
-      {profileCorrection ? <div className="person-review-return">
-        <button className="secondary-button" type="button" onClick={() => onNavigateReview?.({ reviewView: "directory", personId: profileId })}>
-          Zur Person
-        </button>
-      </div> : !proposalDetail && <nav className="person-review-navigation" aria-label="Prüfbereiche">
+      {!profileCorrection && !proposalDetail && <nav className="person-review-navigation" aria-label="Prüfbereiche">
         <div className="person-review-navigation__primary">
           <button type="button" onClick={() => onNavigateReview?.({ reviewView: "directory" })}>Personenverzeichnis</button>
           {([["suggestions", "Vorschläge", suggestionCount], ["open", "Ohne Namen", allOpenClusters.length]] as const).map(([view, label, count]) => (
@@ -2167,7 +2169,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         </div>
       )}
 
-      <div ref={suggestionPane} hidden={workspaceView !== "suggestions" || sharedReviewActive}>
+      <div ref={suggestionPane} hidden={workspaceView !== "suggestions" || sharedReviewActive || profileCorrection}>
         <ReviewInbox
           openProposal={proposalDetail}
           onNavigateProposal={(proposal) => onNavigateReview?.({ reviewView: "suggestions", proposal })}
@@ -2192,7 +2194,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           onOpenNewFaces={() => selectWorkspaceView("open")}
         />
       </div>
-      {workspaceView === "open" && !sharedReviewActive && (importJobs.length > 0 || importJobId) && (
+      {workspaceView === "open" && !sharedReviewActive && !profileCorrection && (importJobs.length > 0 || importJobId) && (
         <div className="review-import-scope">
           <label>
             <span>Gesichtsgruppen filtern</span>
@@ -2258,9 +2260,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       </aside>
 
       {showDetail && <div className="cluster-workspace__main">
-        {compactRoutePending || (isListLoading && !listReady) ? (
+        {compactRoutePending || correctionLoading || (isListLoading && !listReady) ? (
           <div role="status" style={{ opacity: 0.7, paddingTop: 24, textAlign: "center" }}>Ansicht wird geladen…</div>
-        ) : selectedTarget && (!importJobId || currentScope) ? (
+        ) : selectedTarget && (!importJobId || currentScope) && (!profileCorrection || (correctionName && currentScope)) ? (
           <div className="cluster-detail-layout">
             <header
               ref={headerRef}
@@ -2476,9 +2478,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           </div>
         ) : !listError && (
           <div style={{ opacity: 0.5, paddingTop: 40, textAlign: "center" }}>
-            {profileCorrection ? (isListLoading || peopleStatus === "loading" || peopleStatus === "idle"
-              ? "Zuordnungen werden geladen …"
-              : peopleStatus === "error"
+            {profileCorrection ? (peopleStatus === "error"
                 ? <button type="button" className="secondary-button" onClick={() => ensurePersonsLoaded(true)}>Personenliste erneut laden</button>
                 : "Für diese Person sind keine Zuordnungen verfügbar.") : "Kein Eintrag ausgewählt."}
           </div>
