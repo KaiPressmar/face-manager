@@ -47,14 +47,19 @@ interface GalleryLocation {
   directory: string;
 }
 
+interface GalleryMediaSize {
+  width: number;
+  height: number;
+}
+
 interface GalleryMediaState {
   url: string;
-  originalLoaded?: boolean;
+  originalSize?: GalleryMediaSize;
   originalUnavailable?: boolean;
   retryingOriginal?: boolean;
   originalRetry?: number;
   originalFailureEpoch?: number;
-  previewStatus?: "loaded" | "error";
+  preview?: GalleryMediaSize | "error";
   previewRetry?: number;
 }
 
@@ -150,7 +155,6 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const [message, setMessage] = useState("");
   const [showFaces, setShowFaces] = useState(true);
   const [media, setMedia] = useState<GalleryMediaState | null>(null);
-  const [measuredImage, setMeasuredImage] = useState<{ url: string; width: number; height: number } | null>(null);
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const [isDeleting, setIsDeleting] = useState(false);
   const [photoToDelete, setPhotoToDelete] = useState<GalleryImage>();
@@ -160,6 +164,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const [faceEditor, setFaceEditor] = useState<(ManualFaceEditorSource & { mediaUrl: string })>();
   const [manualFaces, setManualFaces] = useState<GalleryManualFace[]>([]);
   const stageRef = useRef<HTMLDivElement>(null);
+  const originalRef = useRef<HTMLImageElement>(null);
+  const previewRef = useRef<HTMLImageElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const detailsToggle = useRef<HTMLButtonElement>(null);
   const detailsId = useId();
@@ -189,18 +195,22 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     ? image.locations.map((location) => location.path) : [image.image_path].filter(Boolean);
   const { image_width: imageWidth, image_height: imageHeight } = image;
   const originalUrl = imageFileUrl(image.id);
+  // A return to a photo starts a new visit even if the intervening photo
+  // had not finished loading before the user navigated back.
+  if (media && media.url !== originalUrl) setMedia(null);
   const activeMedia = media?.url === originalUrl ? media : null;
   const originalUnavailable = activeMedia?.originalUnavailable ?? false;
   const originalSrc = imageFileUrl(image.id, activeMedia?.originalRetry);
   const previewSrc = imageThumbnailUrl(image.id, activeMedia?.previewRetry);
   const originalRequestEpoch = useMemo(() => photoMediaRequestEpoch(), [originalSrc]);
-  const naturalSize = measuredImage?.url === originalUrl ? measuredImage : { width: 0, height: 0 };
-  const matchingGeometry = Boolean(imageWidth && imageHeight &&
-    imageAspectRatiosMatch(imageWidth, imageHeight, naturalSize.width, naturalSize.height));
-  const canUsePreview = Boolean(originalUnavailable && activeMedia?.previewStatus === "loaded" &&
-    image.content_hash && matchingGeometry);
+  const originalSize = originalUnavailable ? undefined : activeMedia?.originalSize;
+  const previewSize = activeMedia?.preview === "error" ? undefined : activeMedia?.preview;
+  const activeSize = originalSize ?? (originalUnavailable ? previewSize : undefined);
+  const matchingGeometry = Boolean(imageWidth && imageHeight && activeSize &&
+    imageAspectRatiosMatch(imageWidth, imageHeight, activeSize.width, activeSize.height));
+  const canUsePreview = originalUnavailable && Boolean(previewSize && image.content_hash && matchingGeometry);
   const canMarkFace = !isDeleting && !sequence?.loading && !activeMedia?.retryingOriginal &&
-    (Boolean(activeMedia?.originalLoaded && !originalUnavailable) || canUsePreview);
+    (Boolean(originalSize) || canUsePreview);
   const nestedDialogOpen = photoToDelete !== undefined || albumPhotoId !== undefined || faceEditor !== undefined || showVisualSearch;
   const updateMedia = useCallback((change: Omit<GalleryMediaState, "url">) => {
     setMedia((current) => ({
@@ -216,16 +226,17 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
         updateMedia({
           originalRetry: Math.max(Date.now(), (activeMedia.originalRetry ?? 0) + 1),
           retryingOriginal: true,
-          ...(activeMedia.previewStatus === "error" ? {
+          ...(activeMedia.preview === "error" ? {
             previewRetry: Math.max(Date.now(), (activeMedia.previewRetry ?? 0) + 1),
-            previewStatus: undefined,
+            preview: undefined,
           } : {}),
         });
       },
     );
   }, [activeMedia, image, updateMedia]);
-  const measureImage = (element: HTMLImageElement) => {
-    setMeasuredImage({ url: originalUrl, width: element.naturalWidth, height: element.naturalHeight });
+  const originalFailed = (element: HTMLImageElement) => {
+    if (element === originalRef.current) updateMedia({ originalSize: undefined, originalUnavailable: true,
+      retryingOriginal: false, originalFailureEpoch: originalRequestEpoch });
   };
   const faceContext = Boolean(sequence?.groupLabel);
   const navigationIndex = sequence?.activeIndex ?? activeIndex;
@@ -269,17 +280,17 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     return () => observer.disconnect();
   }, []);
 
-  const scale =
-    naturalSize.width && naturalSize.height
-      ? Math.min(
-          stageSize.width / naturalSize.width,
-          stageSize.height / naturalSize.height
-        )
-      : 0;
+  // The pending preview is visual feedback only. Its dimensions do not
+  // authorize interaction with face coordinates while the original is loading.
+  const displaySize = originalSize ?? previewSize ?? { width: 0, height: 0 };
+  const scale = displaySize.width && displaySize.height
+    ? Math.min(stageSize.width / displaySize.width, stageSize.height / displaySize.height)
+    : 0;
   const renderedSize = {
-    width: naturalSize.width * scale,
-    height: naturalSize.height * scale,
+    width: displaySize.width * scale,
+    height: displaySize.height * scale,
   };
+  const photoLabel = image.filename || pathBasename(image.image_path) || "Foto";
 
   const copyImage = async () => {
     try {
@@ -459,7 +470,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
                 aria-pressed={showFaces} onClick={() => setShowFaces((current) => !current)}>
                 Gesichtsrahmen
               </button>
-              <button type="button" onClick={copyImage} disabled={originalUnavailable}>Bild kopieren</button>
+              <button type="button" onClick={copyImage} disabled={!originalSize}>Bild kopieren</button>
               {onDelete && !sequence && (
                 <button type="button" className="gallery-delete-action" onClick={() => setPhotoToDelete(image)}
                   disabled={isDeleting}>
@@ -538,38 +549,60 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
         >
           <img
             key={originalSrc}
+            ref={originalRef}
             className="gallery-image"
             src={originalSrc}
-            style={originalUnavailable ? { display: "none" } : undefined}
-            alt={image.filename || ""}
+            style={!originalSize ? { display: "none" } : undefined}
+            alt={photoLabel}
             draggable={false}
             onLoad={(event) => {
-              updateMedia({ originalLoaded: true, originalUnavailable: false, retryingOriginal: false });
-              measureImage(event.currentTarget);
+              const element = event.currentTarget;
+              const showOriginal = () => {
+                if (element !== originalRef.current) return;
+                if (!element.naturalWidth || !element.naturalHeight) {
+                  originalFailed(element);
+                  return;
+                }
+                updateMedia({
+                  originalSize: { width: element.naturalWidth, height: element.naturalHeight },
+                  originalUnavailable: false,
+                  retryingOriginal: false,
+                });
+              };
+              if (typeof element.decode === "function") {
+                void element.decode().then(showOriginal, () => originalFailed(element));
+              } else showOriginal();
             }}
-            onError={() => updateMedia({ originalLoaded: false, originalUnavailable: true, retryingOriginal: false,
-              originalFailureEpoch: originalRequestEpoch })}
+            onError={(event) => originalFailed(event.currentTarget)}
           />
-          {originalUnavailable && activeMedia?.previewStatus !== "error" && (
+          {!originalSize && activeMedia?.preview !== "error" && (
             <img
               key={previewSrc}
+              ref={previewRef}
               className="gallery-image gallery-image--preview"
               src={previewSrc}
-              alt={`Vorschau von ${image.filename || "Foto"}`}
+              style={!previewSize ? { display: "none" } : undefined}
+              alt={`Vorschau von ${photoLabel}`}
               draggable={false}
               onLoad={(event) => {
-                updateMedia({ previewStatus: "loaded" });
-                measureImage(event.currentTarget);
+                const element = event.currentTarget;
+                if (element !== previewRef.current) return;
+                updateMedia({ preview: { width: element.naturalWidth, height: element.naturalHeight } });
               }}
-              onError={() => updateMedia({ previewStatus: "error" })}
+              onError={(event) => {
+                if (event.currentTarget === previewRef.current) updateMedia({ preview: "error" });
+              }}
             />
           )}
-          {showFaces && !isDeleting && naturalSize.width > 0 && renderedFaces.map((face) => (
+          {showFaces && !isDeleting && (originalSize || canUsePreview) && renderedFaces.map((face) => (
             <FaceOverlay key={face.id} face={face} naturalWidth={1} naturalHeight={1}
               stackIndex={faceLanes.get(face.id) ?? 0} highlighted={face.id === sequence?.highlightedFaceId}
               onNavigateToCluster={onNavigateToCluster} />
           ))}
         </div>
+        {!originalSize && !originalUnavailable && !sequence?.loading && (
+          <p className="gallery-original-loading" role="status">Original wird geladen …</p>
+        )}
         {sequence?.loading && (
           <div className="gallery-sequence-loading" role="status">
             Nächstes Bild wird geladen…
@@ -594,10 +627,10 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             <p role={activeMedia?.retryingOriginal ? "status" : "alert"}>
               {activeMedia?.retryingOriginal ? "Original wird erneut geladen …" : "Die Bilddatei konnte nicht geöffnet werden."}
               {" "}
-              {activeMedia?.previewStatus === "loaded"
+              {previewSize
                 ? "Die lokale Vorschau wird angezeigt. Verbinde den Bilderordner, um das Original zu öffnen."
-                : activeMedia?.previewStatus === "error" ? "Auch die Vorschau ist nicht verfügbar." : "Vorschau wird geladen …"}
-              {activeMedia?.previewStatus === "loaded" && !canUsePreview &&
+                : activeMedia?.preview === "error" ? "Auch die Vorschau ist nicht verfügbar." : "Vorschau wird geladen …"}
+              {previewSize && !canUsePreview &&
                 " Zum Markieren wird das Original benötigt, weil sich die Bildmaße der Vorschau nicht bestätigen lassen."}
             </p>
             <button
@@ -612,9 +645,9 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
                 });
               }}
             >Original erneut laden</button>
-            {activeMedia?.previewStatus === "error" && (
+            {activeMedia?.preview === "error" && (
               <button type="button" className="secondary-button" onClick={() => {
-                updateMedia({ previewRetry: Math.max(Date.now(), (activeMedia?.previewRetry ?? 0) + 1), previewStatus: undefined });
+                updateMedia({ previewRetry: Math.max(Date.now(), (activeMedia?.previewRetry ?? 0) + 1), preview: undefined });
               }}>Vorschau erneut laden</button>
             )}
           </div>

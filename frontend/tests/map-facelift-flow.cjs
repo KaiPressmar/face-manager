@@ -494,6 +494,9 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
 
     const mapControls = page.getByRole('group', { name: 'Kartensteuerung' });
     const resetMap = mapControls.getByRole('button', { name: 'Weltkarte anzeigen' });
+    await mapControls.getByRole('button', { name: 'Vergrößern' }).click();
+    await verifyGestureFrames(map);
+    await resetMap.click();
     const touch = await page.context().newCDPSession(page);
     await verifyPinch(page, map, touch);
     assert.equal(await mapButton.getAttribute('aria-pressed'), 'true', 'Pinching activated a map marker');
@@ -584,6 +587,89 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
   } finally {
     await page.close();
   }
+}
+
+async function verifyGestureFrames(map) {
+  const result = await map.evaluate(async (svg) => {
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 15));
+    const frame = svg.getBoundingClientRect();
+    const frames = new Map();
+    const request = window.requestAnimationFrame;
+    const cancel = window.cancelAnimationFrame;
+    const capture = svg.setPointerCapture;
+    const readView = () => svg.getAttribute('viewBox').split(' ').map(Number);
+
+    let frameId = 0;
+    window.requestAnimationFrame = (callback) => {
+      frames.set(++frameId, callback);
+      return frameId;
+    };
+    window.cancelAnimationFrame = (id) => frames.delete(id);
+    svg.setPointerCapture = () => {}; // Synthetic pointers have no native capture.
+    const pointer = (type, x, id = 1, pointerType = 'mouse') => svg.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, clientX: frame.x + x * frame.width, clientY: frame.y + frame.height / 2,
+      pointerId: id, pointerType, button: 0,
+    }));
+    try {
+      const initial = readView();
+      pointer('pointerdown', .5);
+      pointer('pointermove', .54);
+      await flush();
+      pointer('pointermove', .57);
+      await flush();
+      const beforeFrame = readView();
+      const frameCount = frames.size;
+      for (const [id, callback] of [...frames]) {
+        frames.delete(id);
+        callback(performance.now());
+      }
+      await flush();
+      const preview = readView();
+
+      pointer('pointermove', .58);
+      pointer('pointerup', .62);
+      await flush();
+      const pan = readView();
+      const afterPanFrames = frames.size;
+
+      pointer('pointerdown', .5);
+      pointer('pointermove', .54);
+      pointer('pointercancel', .54);
+      await flush();
+      const afterCancelFrames = frames.size;
+      const afterCancel = readView();
+
+      pointer('pointerdown', .35, 2, 'touch');
+      pointer('pointerdown', .65, 3, 'touch');
+      pointer('pointermove', .74, 3, 'touch');
+      await flush();
+      const beforePinch = readView();
+      const pinchFrames = frames.size;
+      pointer('pointerup', .8, 3, 'touch');
+      await flush();
+      return { initial, beforeFrame, frameCount, preview, pan, afterPanFrames, afterCancelFrames, afterCancel,
+        beforePinch, pinchFrames, pinch: readView(), afterPinchFrames: frames.size };
+    } finally {
+      window.requestAnimationFrame = request;
+      window.cancelAnimationFrame = cancel;
+      svg.setPointerCapture = capture;
+      frames.forEach((callback) => request(callback));
+    }
+  });
+  assert.equal(result.frameCount, 1, 'Pan bursts should schedule a single preview frame');
+  assert.deepEqual(result.beforeFrame, result.initial);
+  assert.ok(Math.abs((result.initial[0] - result.preview[0]) / result.initial[2] - .07) < .005,
+    'The preview must use the newest point in the frame');
+  assert.ok(Math.abs((result.initial[0] - result.pan[0]) / result.initial[2] - .12) < .005,
+    'Releasing the pointer must commit its position before a pending frame');
+  assert.equal(result.afterPanFrames, 0);
+  assert.equal(result.afterCancelFrames, 0);
+  assert.deepEqual(result.afterCancel, result.pan);
+  assert.equal(result.pinchFrames, 1);
+  assert.deepEqual(result.beforePinch, result.pan);
+  assert.ok(Math.abs(result.pinch[2] / result.pan[2] - 2 / 3) < .005,
+    'Pinch release must commit the last contact positions');
+  assert.equal(result.afterPinchFrames, 0);
 }
 
 async function verifyPinch(page, map, touch) {

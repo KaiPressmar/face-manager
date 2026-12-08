@@ -357,6 +357,28 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                     SELECT f.id, c.person_id FROM face f JOIN cluster c ON c.id = f.cluster_id
                 """)), {1: None, 2: 1})
 
+    def test_unrelated_write_reuses_an_identical_group_plan(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "database.sqlite"
+            self._seed(db_path, faces=[(1, 10, None, 0), (2, 10, None, 2)])
+            attempts = 0
+            original_plan = storage._plan_fresh_inbox_clusters
+
+            def write_during_plan(rows, *args):
+                nonlocal attempts
+                attempts += 1
+                with self._make_connection(db_path) as writer:
+                    writer.execute("INSERT INTO app_settings(key, value) VALUES ('ui_test', 'dark')")
+                return original_plan(rows, *args)
+
+            with (
+                patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
+                patch.object(storage, "_plan_fresh_inbox_clusters", side_effect=write_during_plan),
+            ):
+                self.assertEqual(storage.recluster_all_active_faces(), 2)
+
+            self.assertEqual(attempts, 1)
+
     def test_sustained_group_conflict_keeps_dirty_marker_and_existing_partition(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             db_path = Path(temp_dir) / "database.sqlite"

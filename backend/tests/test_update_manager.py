@@ -3,9 +3,11 @@ import io
 import json
 import os
 import tempfile
+import threading
 import time
 import unittest
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -159,6 +161,69 @@ class UpdateMetadataTest(unittest.TestCase):
 
         request.assert_called_once()
         self.assertEqual(first, second)
+
+    def test_slow_release_check_leaves_verified_cache_readable(self):
+        manager = UpdateManager()
+        manager._cached_result, manager._candidate = parse_latest_release(release_payload(), "1.1.0", "cpu")
+        manager._last_checked = time.monotonic()
+        started = threading.Event()
+        finish = threading.Event()
+
+        def delayed_request(url):
+            started.set()
+            if not finish.wait(5):
+                raise TimeoutError("Test did not finish the release fetch")
+            return FakeResponse(json.dumps(release_payload("1.3.0")).encode(), url)
+
+        with patch.object(manager, "_request", side_effect=delayed_request) as request, ThreadPoolExecutor(2) as workers:
+            refresh = workers.submit(manager.check, "1.1.0", "cpu", force=True)
+            try:
+                self.assertTrue(started.wait(5))
+                read = workers.submit(manager.get_cached_release, "1.2.0")
+                self.assertEqual(read.result(timeout=2)["latest_version"], "1.2.0")
+                cache_hit = workers.submit(manager.check, "1.1.0", "cpu")
+                self.assertEqual(cache_hit.result(timeout=2)["latest_version"], "1.2.0")
+            finally:
+                finish.set()
+            self.assertEqual(refresh.result(timeout=5)["latest_version"], "1.3.0")
+            request.assert_called_once()
+
+    def test_overlapping_forced_checks_share_matching_release(self):
+        manager = UpdateManager()
+        started = threading.Event()
+        waiter = threading.Event()
+        finish = threading.Event()
+        fetch_lock = manager._release_fetch_lock
+
+        class ObservedFetchLock:
+            def __enter__(self):
+                if started.is_set():
+                    waiter.set()
+                return fetch_lock.__enter__()
+
+            def __exit__(self, *args):
+                return fetch_lock.__exit__(*args)
+
+        def delayed_request(url):
+            started.set()
+            if not finish.wait(5):
+                raise TimeoutError("Test did not finish the release fetch")
+            return FakeResponse(json.dumps(release_payload()).encode(), url)
+
+        with (
+            patch.object(manager, "_release_fetch_lock", ObservedFetchLock()),
+            patch.object(manager, "_request", side_effect=delayed_request) as request,
+            ThreadPoolExecutor(2) as workers,
+        ):
+            first = workers.submit(manager.check, "1.1.0", "cpu", force=True)
+            try:
+                self.assertTrue(started.wait(5))
+                second = workers.submit(manager.check, "1.1.0", "cpu", force=True)
+                self.assertTrue(waiter.wait(5))
+            finally:
+                finish.set()
+            self.assertEqual(first.result(timeout=5), second.result(timeout=5))
+            request.assert_called_once()
 
 
 class UpdateDownloadTest(unittest.TestCase):

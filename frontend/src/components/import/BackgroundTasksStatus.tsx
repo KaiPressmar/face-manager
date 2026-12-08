@@ -795,6 +795,13 @@ const BackgroundTasksStatus: React.FC<{
   const retryInFlight = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [historyConfirmation, setHistoryConfirmation] = useState<BackgroundTaskView | "all" | null>(null);
+  const focusAfterHistoryDelete = useRef(false);
+  useEffect(() => {
+    if (historyConfirmation || !focusAfterHistoryDelete.current) return;
+    // The dialog has released focus. Its opener may disappear on a later queue snapshot.
+    focusAfterHistoryDelete.current = false;
+    (closeRef.current ?? triggerRef.current)?.focus({ preventScroll: true });
+  }, [historyConfirmation]);
 
   const checkPhotoSources = async () => {
     setCheckingPhotoSources(true);
@@ -1173,7 +1180,7 @@ const BackgroundTasksStatus: React.FC<{
         onConfirm={async () => {
           if (historyConfirmation === "all") await clearHistory();
           else await deleteHistoryTask(historyConfirmation);
-          requestAnimationFrame(() => (closeRef.current ?? triggerRef.current)?.focus({ preventScroll: true }));
+          focusAfterHistoryDelete.current = true;
         }}
         returnFocusRef={closeRef}
         errorMessage={historyConfirmation === "all" ? "Die Historie konnte nicht gelöscht werden." : "Der Eintrag konnte nicht gelöscht werden."}

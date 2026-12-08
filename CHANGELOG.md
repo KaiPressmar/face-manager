@@ -22,11 +22,16 @@ Requests, nicht in diese Versionshinweise.
 
 - Du kannst Speicherwarnungen für absichtlich getrennte Datenträger unter „Aktivitäten“ ausblenden. Face Manager prüft die Verbindung weiter.
 - Die Bilderansicht lädt beim Start weniger Daten.
+- Große Fotoimporte laufen zügiger weiter, während du Bilder ansiehst oder Gesichter prüfst.
+- Bei vorhandener Vorschau zeigt die Galerie das Foto bereits an, während das Original lädt.
+- Auch große Sammlungen mit vielen Gesichtern lassen sich zuverlässig importieren und schneller neu gruppieren.
+- Kartenbewegungen werden flüssiger angezeigt und der Reiseverlauf lädt schneller.
 - Große Sicherungsexporte benötigen weniger Arbeitsspeicher.
 - In der Desktop-App lassen sich die Speicherorte der Bibliothek, von Sicherungen und des Fehlerprotokolls sowie Foto- und Abgleichordner direkt im Dateimanager öffnen.
 
 ### Behoben
 
+- Unter Ubuntu führen die seitlichen Maustasten im Desktop-Fenster wieder zuverlässig vor und zurück.
 - Unter „Aktivitäten“ verschwinden Speicherwarnungen für Ordner, die Face Manager nach einem Speicherortwechsel nicht mehr verwendet.
 - Nach einem kurzen Verbindungsfehler aktualisiert die Inhaltssuche den Fortschritt wieder automatisch.
 - Die Einstellungen zur Bildähnlichkeit melden, wenn die Vorbereitung auf freien Speicherplatz wartet.
