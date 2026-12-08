@@ -543,8 +543,8 @@ export async function fetchPhotoSourceAvailability(signal: AbortSignal): Promise
   return await response.json();
 }
 
-export async function recheckPhotoSources(): Promise<void> {
-  const response = await apiFetch(`${API_BASE}/photo-sources/recheck`, { method: "POST" });
+export async function recheckPhotoSources(signal?: AbortSignal): Promise<void> {
+  const response = await apiFetch(`${API_BASE}/photo-sources/recheck`, { method: "POST", signal });
   if (!response.ok) throw new Error(await readApiError(response, "Die Prüfung konnte nicht gestartet werden."));
 }
 

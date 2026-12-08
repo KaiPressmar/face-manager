@@ -22,6 +22,7 @@ Requests, nicht in diese Versionshinweise.
 - In jedem Personenprofil sind Fotos, Prüfhinweise und Gesichtskorrektur über dieselben Bereichslinks erreichbar. Über „Alle Personen“ gelangst du mit deiner Suche zurück zur Übersicht.
 
 - Du kannst Speicherwarnungen für absichtlich getrennte Datenträger unter „Aktivitäten“ ausblenden. Face Manager prüft die Verbindung weiter.
+- Nach dem Wiedereinhängen erkennt Face Manager wieder erreichbare Originale zuverlässiger und aktualisiert die Speicherwarnung unter „Aktivitäten“.
 - Die Bilderansicht lädt beim Start weniger Daten.
 - Große Fotoimporte laufen zügiger weiter, während du Bilder ansiehst oder Gesichter prüfst.
 - Bildähnlichkeit und Inhaltssuche bereiten Fotos schneller vor und arbeiten beim Durchsehen der Bibliothek weiter.

@@ -1,9 +1,11 @@
 import hashlib
+import json
 import ntpath
 import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
+from dataclasses import asdict
 from pathlib import Path
 from threading import Event, RLock, Thread
 from types import SimpleNamespace
@@ -17,7 +19,10 @@ from backend.services.import_queue import ImportQueue
 from backend.services import import_sources
 from backend.services.import_sources import ImportSources
 from backend.services.photo_identity import file_identity
-from backend.services.source_availability import load_photo_source_expectation, probe_photo_source
+from backend.services.shared_sync_worker import run_request
+from backend.services.source_availability import (
+    SOURCE_WITNESS_LIMIT, VerifiedSourcePhoto, load_photo_source_expectation, probe_photo_source,
+)
 from backend.services.source_reconciliation import ObservedFile
 
 
@@ -156,7 +161,9 @@ class ImportSourcesTest(unittest.TestCase):
             (self.root / "known.jpg").write_bytes(b"shadow data")
             self.assertFalse(probe_photo_source(self.root, expected=expected).available)
             (self.root / "known.jpg").write_bytes((original / "known.jpg").read_bytes())
-            self.assertTrue(probe_photo_source(self.root, expected=expected).available)
+            remounted = probe_photo_source(self.root, expected=expected)
+            self.assertTrue(remounted.available)
+            self.assertFalse(remounted.verified_original)
             self.sources.retry_offline_sources(mountpoint)
             self.assertEqual(self.run_next()["status"], "completed")
             self.enqueue.assert_not_called()
@@ -220,6 +227,123 @@ class ImportSourcesTest(unittest.TestCase):
             self.assertTrue(probe_photo_source(self.root, expected=expected).available)
             (self.root / "remaining.jpg").write_bytes(b"not the original")
             self.assertFalse(probe_photo_source(self.root, expected=expected).available)
+
+    def test_monitor_ignores_only_historic_child_mounts_without_registered_paths(self):
+        self.add_photo(self.root / "current.jpg")
+        stale = str(self.root / ".failed_files")
+        archive = self.root / "archive"
+        original = archive / "original.jpg"
+        with patch("backend.services.source_availability._linux_mountpoints", return_value=set()):
+            with closing(schema.get_conn()) as conn, conn:
+                conn.execute("INSERT INTO photo_source_mount(path) VALUES (?)", (stale,))
+                strict = load_photo_source_expectation(conn, self.root)
+                monitored = load_photo_source_expectation(conn, self.root, for_monitor=True)
+            self.assertFalse(probe_photo_source(self.root, expected=strict).available)
+            self.assertTrue(probe_photo_source(self.root, expected=monitored).available)
+
+            self.add_photo(original, b"archived photo")
+            original.unlink()
+            with closing(schema.get_conn()) as conn, conn:
+                conn.execute("INSERT INTO photo_source_mount(path) VALUES (?)", (str(archive),))
+                monitored = load_photo_source_expectation(conn, self.root, for_monitor=True)
+            result = probe_photo_source(self.root, expected=monitored)
+            self.assertFalse(result.available)
+            self.assertEqual(result.mountpoint, str(archive))
+
+            managed = self.root / "managed"
+            managed.mkdir()
+            self.sources.register(str(managed))
+            with closing(schema.get_conn()) as conn, conn:
+                conn.execute("INSERT INTO photo_source_mount(path) VALUES (?)", (str(managed),))
+                monitored = load_photo_source_expectation(conn, self.root, for_monitor=True)
+            self.assertIn(str(managed), monitored.known_mounts)
+
+    def test_monitor_checks_registered_photo_past_witness_sample_after_remount(self):
+        from backend import app
+
+        for index in range(SOURCE_WITNESS_LIMIT):
+            missing = self.root / f"{index:02}.jpg"
+            self.add_photo(missing, f"missing original {index}".encode())
+            missing.unlink()
+        original = self.root / "remaining.jpg"
+        self.add_photo(original)
+        unregistered = self.root / "unregistered.jpg"
+        unregistered.write_bytes(original.read_bytes())
+        root_info = self.root.stat()
+        verified = VerifiedSourcePhoto(str(original), file_identity(original.stat()))
+        mountpoint = str(self.root)
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute(
+                "UPDATE import_source SET device = ?, inode = ?, mountpoint = ? WHERE id = ?",
+                (str(root_info.st_dev + 1), str(root_info.st_ino), mountpoint, self.source_id),
+            )
+            without_evidence = load_photo_source_expectation(conn, self.root, for_monitor=True)
+            monitored = load_photo_source_expectation(conn, self.root, for_monitor=True, verified_photo=verified)
+            unregistered_evidence = load_photo_source_expectation(
+                conn, self.root, for_monitor=True,
+                verified_photo=VerifiedSourcePhoto(str(unregistered), file_identity(unregistered.stat())),
+            )
+        self.assertIsNone(unregistered_evidence.verified_photo)
+        with patch("backend.services.source_availability._linux_mountpoints", return_value={mountpoint}):
+            self.assertFalse(probe_photo_source(self.root, expected=without_evidence).available)
+            request = json.loads(json.dumps({
+                "action": "photo_source_probe", "path": str(self.root), "expected": asdict(monitored),
+            }))
+            result = run_request(request)
+            self.assertTrue(result["available"])
+            self.assertTrue(result["verified_original"])
+
+            def probe_during_concurrent_update(path, *, expected, stop):
+                result = probe_photo_source(path, expected=expected, stop=stop)
+                with closing(schema.get_conn()) as conn, conn:
+                    conn.execute(
+                        "UPDATE import_source SET device = ? WHERE id = ?",
+                        (str(root_info.st_dev + 2), self.source_id),
+                    )
+                return result
+
+            generation = app.library.get_generation()
+            with (
+                patch.object(app.photo_source_monitor, "verified_photo", return_value=verified),
+                patch.object(app, "probe_photo_source_isolated", side_effect=probe_during_concurrent_update),
+            ):
+                self.assertTrue(app._probe_library_source(generation, mountpoint, Event()).verified_original)
+            with closing(schema.get_conn()) as conn:
+                concurrent = load_photo_source_expectation(conn, self.root, for_monitor=True)
+            self.assertEqual(concurrent.root_identity, (root_info.st_dev + 2, root_info.st_ino))
+
+            with (
+                patch.object(app.photo_source_monitor, "verified_photo", return_value=verified),
+                patch.object(app, "probe_photo_source_isolated", side_effect=probe_photo_source),
+            ):
+                self.assertTrue(app._probe_library_source(generation, mountpoint, Event()).verified_original)
+            with closing(schema.get_conn()) as conn:
+                after_restart = load_photo_source_expectation(conn, self.root, for_monitor=True)
+            self.assertIsNone(after_restart.verified_photo)
+            self.assertEqual(after_restart.root_identity, (root_info.st_dev, root_info.st_ino))
+            self.assertTrue(probe_photo_source(self.root, expected=after_restart).available)
+
+            original.write_bytes(b"new contents")
+            result = run_request(request)
+            self.assertFalse(result["available"])
+            self.assertFalse(result["verified_original"])
+
+    def test_child_mount_cannot_prove_changed_parent_returned(self):
+        child = self.root / "archive"
+        original = child / "original.jpg"
+        self.add_photo(original)
+        root_info = self.root.stat()
+        verified = VerifiedSourcePhoto(str(original), file_identity(original.stat()))
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute(
+                "UPDATE import_source SET device = ?, inode = ?, mountpoint = ? WHERE id = ?",
+                (str(root_info.st_dev + 1), str(root_info.st_ino), str(self.root), self.source_id),
+            )
+            expected = load_photo_source_expectation(conn, self.root, for_monitor=True, verified_photo=verified)
+        with patch("backend.services.source_availability._linux_mountpoints", return_value={str(self.root), str(child)}):
+            probe = probe_photo_source(self.root, expected=expected)
+        self.assertFalse(probe.available)
+        self.assertFalse(probe.verified_original)
 
     def test_discoveries_report_new_files_and_reuse_digests(self):
         self.add_photo(self.root / "known.jpg")

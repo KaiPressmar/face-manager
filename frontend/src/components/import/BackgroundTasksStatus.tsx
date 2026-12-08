@@ -558,6 +558,7 @@ const BackgroundTasksStatus: React.FC<{
     hiddenPaths: Set<string>;
   }>(() => ({ status: { unavailable: [] }, hiddenPaths: new Set() }));
   const sourceStatusRevision = useRef(0);
+  const sourceCheckRequest = useRef<AbortController | null>(null);
   const [checkingPhotoSources, setCheckingPhotoSources] = useState(false);
   const [libraryTasks, setLibraryTasks] = useState<BackgroundTaskView[]>([]);
   const [pathCleanup, setPathCleanup] = useState<ImagePathCleanupStatus | null>(null);
@@ -712,6 +713,10 @@ const BackgroundTasksStatus: React.FC<{
     });
     const unsubscribeRestore = subscribeToTopic<{ reason?: string }>("clusters", (update) => {
       if (update.reason !== "database_import") return;
+      sourceCheckRequest.current?.abort();
+      sourceCheckRequest.current = null;
+      setCheckingPhotoSources(false);
+      void refreshPhotoSources(sourceRequest.signal);
       receivedPathEvent = true;
       discardedPathId = lastPathState?.started_at ?? discardedPathId;
       lastPathState = null;
@@ -728,6 +733,8 @@ const BackgroundTasksStatus: React.FC<{
     return () => {
       mounted = false;
       sourceRequest.abort();
+      sourceCheckRequest.current?.abort();
+      sourceCheckRequest.current = null;
       unsubscribePhotoSources();
       window.clearTimeout(pathTimer);
       unsubscribeImports();
@@ -804,15 +811,22 @@ const BackgroundTasksStatus: React.FC<{
   }, [historyConfirmation]);
 
   const checkPhotoSources = async () => {
+    if (sourceCheckRequest.current) return;
+    const request = new AbortController();
+    sourceCheckRequest.current = request;
     setCheckingPhotoSources(true);
     setActionError(null);
     setActionNotice(null);
     try {
-      await recheckPhotoSources();
+      await recheckPhotoSources(request.signal);
+      await refreshPhotoSources(request.signal);
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Die Prüfung konnte nicht gestartet werden.");
+      if (!request.signal.aborted) setActionError(error instanceof Error ? error.message : "Die Prüfung konnte nicht gestartet werden.");
     } finally {
-      setCheckingPhotoSources(false);
+      if (sourceCheckRequest.current === request) {
+        sourceCheckRequest.current = null;
+        setCheckingPhotoSources(false);
+      }
     }
   };
 
