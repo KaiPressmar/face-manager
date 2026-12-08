@@ -77,7 +77,9 @@ Beim Entfernen zeigt dir Face Manager den Umfang der Änderung. **Aus Album entf
 
 Mit **Mit Bild suchen** kannst du zum Beispiel einen Ausschnitt aus einem Chat auswählen und ihn mit ähnlichen Fotos aus deiner Bibliothek vergleichen. In sehr schmalen Fenstern heißt die Aktion **Mit Bild**. In der Galerie startest du mit **Ähnliche Fotos** direkt vom geöffneten Bild aus. Die optionale Bildanalyse speichert ihre Ergebnisse auf deinem Gerät und arbeitet im Hintergrund. Du kannst bereits erfasste Fotos durchsuchen und den Index unter **Daten und Wartung** verwalten.
 
-Mit **Fotos nach Inhalt suchen** findest du Fotos anhand von Begriffen. In sehr schmalen Fenstern heißt die Aktion **Nach Inhalt**. Wähle **Modell herunterladen und installieren** oder eine vorhandene ZIP-Datei und aktiviere die Inhaltssuche. Face Manager wertet deine Fotos lokal aus. Unter **Modell reparieren** kannst du das geprüfte Paket erneut installieren. Während der Vorbereitung siehst du, wie viele Fotos im Suchbereich bereits erfasst sind. Unter **Aktivitäten → Fotoindizes** kannst du beide Suchen bis zum Abschluss beschleunigen oder die Beschleunigung jederzeit beenden.
+Mit **Fotos nach Inhalt suchen** findest du Fotos anhand von Begriffen. In sehr schmalen Fenstern heißt die Aktion **Nach Inhalt**. Wähle **Modell herunterladen und installieren** oder eine vorhandene ZIP-Datei und aktiviere die Inhaltssuche. Face Manager wertet deine Fotos lokal aus. Unter **Modell reparieren** kannst du das geprüfte Paket erneut installieren. Während der Vorbereitung siehst du, wie viele Fotos im Suchbereich bereits erfasst sind.
+
+Unter **Aktivitäten → Fotoindizes** siehst du den Fortschritt beider Suchen, die aktuelle Phase und den Grund, falls eine Suche wartet. Du kannst den Aufbau der Indizes vorübergehend beschleunigen. Suchst du von einem noch nicht vorbereiteten Foto aus nach ähnlichen Bildern, bereitet Face Manager dieses Ausgangsfoto mit Vorrang vor.
 
 Mit **Bei Inaktivität automatisch beschleunigen** gibst du Hintergrundaufgaben nach 90 Sekunden ohne Eingabe in Face Manager mehr Rechenleistung. Bei der nächsten Eingabe plant die App neue Arbeit wieder mit dem normalen Umfang. Sie berücksichtigt dabei die verfügbaren Prozessorkerne und den freien Arbeitsspeicher.
 
@@ -373,7 +375,9 @@ Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit 
 
 ![Abgeschlossener Import in den Aktivitäten mit Fotozugriff und Hinweis auf ein übersprungenes Bildformat](docs/screenshots/activities.webp)
 
-![Aktivitäten mit dem Fortschritt beider Fotosuchen und der Einstellung für automatische Beschleunigung](docs/screenshots/photo-index-activities.webp)
+![Aktivitäten mit der aktuellen Phase, dem letzten Fortschritt und der Wartezeit der Fotoindizes](docs/screenshots/photo-index-activities.webp)
+
+[Fotoindizes im schmalen Fenster](docs/screenshots/photo-index-activities-compact.webp)
 
 ![Aktivitäten mit dem Grund für einen nicht erreichbaren Fotospeicher und einem wartenden Import](docs/screenshots/photo-source-unavailable.webp)
 

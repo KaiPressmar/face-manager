@@ -98,7 +98,8 @@ def create_visual_search_router(service: VisualSearchService) -> APIRouter:
             result = service.similar(body.image_id, eligible_ids=_scope(body.album_id, body.person_id))
             return _with_photo_names(service, result, generation)
         except VisualSearchError as error:
-            raise HTTPException(error.status_code, error.detail) from error
+            headers = {"X-Face-Manager-Reference-Pending": "1"} if error.reference_pending else None
+            raise HTTPException(error.status_code, error.detail, headers=headers) from error
 
     def query_example(body: bytearray, album_id: str | None, person_id: int | None, generation: int):
         library.get_generation(generation)

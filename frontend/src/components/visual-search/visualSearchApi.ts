@@ -10,6 +10,10 @@ export interface VisualSearchStatus {
   total: number;
   unavailable: number;
   storage_limited?: boolean;
+  phase?: string;
+  blocked_reason?: string | null;
+  waiting_seconds?: number | null;
+  last_commit_at?: number | null;
   limit: number;
   encoder_version: string | null;
 }
@@ -24,10 +28,55 @@ export const visualSearchStateLabels: Record<VisualSearchStatus["state"], string
   unavailable: "Das Modell ist gerade nicht verfügbar. Prüfe den Status erneut.",
 };
 
+const indexPhases: Readonly<Record<string, string>> = {
+  waiting: "Wartet",
+  reconciling: "Gleicht Bibliothek ab",
+  preparing: "Lädt Suchmodell",
+  indexing: "Bereitet Fotos vor",
+  fingerprints: "Prüft auf Bildvarianten",
+  ready: "Vorbereitung abgeschlossen",
+};
+
+const indexBlockers: Readonly<Record<string, string>> = {
+  storage: "Wartet auf freien Speicherplatz.",
+  memory: "Wartet auf freien Arbeitsspeicher.",
+  model_memory: "Wartet auf Arbeitsspeicher für das Suchmodell.",
+  model: "Das Suchmodell ist noch nicht einsatzbereit.",
+  waiting_for_capacity: "Wartet auf freie Rechenkapazität.",
+  waiting_for_library: "Wartet auf die Bibliothek.",
+  sources: "Wartet auf erreichbare Bilderordner.",
+  library_restore: "Die Bibliothek wird wiederhergestellt.",
+  library_recovery: "Die Bibliothek wird überprüft.",
+  import_finalizing: "Ein Import wird abgeschlossen.",
+  application_stopping: "Face Manager wird beendet.",
+  update_install: "Ein Update wird installiert.",
+  foreground_write: "Eine Änderung an der Bibliothek hat Vorrang.",
+  interactive_read: "Angeforderte Fotos und Ansichten haben Vorrang.",
+  concurrent_import: "Ein Import hat gerade Vorrang.",
+};
+
+export function photoIndexBlockedReasonLabel(reason?: string | null) {
+  return reason && Object.prototype.hasOwnProperty.call(indexBlockers, reason) ? indexBlockers[reason] : undefined;
+}
+
+export function photoIndexPhaseLabel(status: VisualSearchStatus) {
+  if (status.paused) return "Pausiert";
+  const phase = status.phase;
+  return phase && Object.prototype.hasOwnProperty.call(indexPhases, phase) ? indexPhases[phase] : undefined;
+}
+
 export function visualSearchStatusLabel(status: VisualSearchStatus) {
-  return status.storage_limited
-    ? "Die Vorbereitung wartet auf freien Speicherplatz. Bereits erfasste Fotos bleiben durchsuchbar."
-    : visualSearchStateLabels[status.state];
+  if (status.storage_limited) {
+    return "Die Vorbereitung wartet auf freien Speicherplatz. Bereits erfasste Fotos bleiben durchsuchbar.";
+  }
+  if (status.enabled && !status.paused) {
+    const blocker = photoIndexBlockedReasonLabel(status.blocked_reason);
+    if (blocker) return blocker;
+    if (status.phase === "reconciling") return "Vorhandene Suchdaten werden mit der Bibliothek abgeglichen.";
+    if (status.phase === "preparing") return "Das Suchmodell wird geladen.";
+    if (status.phase === "fingerprints") return "Bildvarianten bereits erfasster Fotos werden geprüft.";
+  }
+  return visualSearchStateLabels[status.state];
 }
 
 export interface VisualSearchMatch {
@@ -46,11 +95,19 @@ type SettingsChange = { enabled: boolean } | { paused: boolean };
 type SearchSource = { imageId: number } | { file: File };
 type SearchScope = { albumId: string } | { personId: number };
 
+export class VisualReferencePendingError extends Error {}
+
 // Visual search has recoverable conflicts of its own. Keep their feedback
 // inside this workflow rather than opening a global background-task notice.
 async function visualRequest<T>(path: string, fallback: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}/visual-search${path}`, init);
-  if (!response.ok) throw new Error(await readApiError(response, fallback));
+  if (!response.ok) {
+    const message = await readApiError(response, fallback);
+    if (response.status === 409 && response.headers.get("X-Face-Manager-Reference-Pending") === "1") {
+      throw new VisualReferencePendingError(message);
+    }
+    throw new Error(message);
+  }
   return await response.json() as T;
 }
 

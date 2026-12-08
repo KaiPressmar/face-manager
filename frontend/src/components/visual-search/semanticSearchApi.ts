@@ -24,6 +24,9 @@ export interface PhotoWorkStatus {
   effective_workers?: number;
   active_workers?: number;
   admission_paused?: boolean;
+  index_lane_limit?: number;
+  index_mode?: "idle" | "foreground" | "import";
+  index_blocked_reason?: string | null;
   expires_at: number | null;
 }
 
