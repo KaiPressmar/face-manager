@@ -4,6 +4,13 @@ const DEFAULT_LEVEL = SCALE_LEVELS.indexOf(1);
 const WHEEL_STEP_PIXELS = 40;
 const WHEEL_IDLE_MS = 180;
 
+function desktopZoomApi() {
+  return (window as Window & { pywebview?: { api?: {
+    get_workspace_zoom?: () => Promise<number | null>;
+    set_workspace_zoom?: (scale: number) => Promise<boolean>;
+  } } }).pywebview?.api;
+}
+
 /** Divide viewport geometry by this scale to get the layout units used by scrollTop and offsetWidth. */
 export function workspaceLayoutScale() {
   const scale = Number(document.documentElement.style.getPropertyValue("--app-view-scale"));
@@ -38,6 +45,32 @@ export function installWorkspaceZoom(): void {
   let appliedLevel = DEFAULT_LEVEL;
   let wheelDelta = 0;
   let lastWheelEvent = 0;
+  let zoomChanged = false;
+  let stored = Promise.resolve();
+
+  const persistDesktopZoom = () => {
+    const save = desktopZoomApi()?.set_workspace_zoom;
+    if (!save) return;
+    const scale = SCALE_LEVELS[preferredLevel];
+    stored = stored.then(async () => { await save(scale); }).catch(() => undefined);
+  };
+
+  const restoreDesktopZoom = () => {
+    const load = desktopZoomApi()?.get_workspace_zoom;
+    if (!load) return;
+    window.removeEventListener("pywebviewready", restoreDesktopZoom);
+    if (zoomChanged) {
+      persistDesktopZoom();
+      return;
+    }
+    void load().then((scale) => {
+      const level = scale === null ? -1 : SCALE_LEVELS.indexOf(scale);
+      if (!zoomChanged && level >= 0) {
+        preferredLevel = level;
+        applyScale();
+      }
+    }).catch(() => undefined);
+  };
 
   const applyScale = () => {
     appliedLevel = Math.min(preferredLevel, maximumLevel());
@@ -50,7 +83,9 @@ export function installWorkspaceZoom(): void {
     const next = Math.max(0, Math.min(level, maximumLevel()));
     if (next === appliedLevel && level !== DEFAULT_LEVEL) return;
     preferredLevel = next;
+    zoomChanged = true;
     applyScale();
+    persistDesktopZoom();
     try {
       window.localStorage.setItem(STORAGE_KEY, String(SCALE_LEVELS[preferredLevel]));
     } catch {
@@ -59,6 +94,8 @@ export function installWorkspaceZoom(): void {
   };
 
   applyScale();
+  window.addEventListener("pywebviewready", restoreDesktopZoom);
+  restoreDesktopZoom();
   window.addEventListener("resize", applyScale);
   window.addEventListener("wheel", (event) => {
     if (!event.ctrlKey || event.defaultPrevented || !event.deltaY ||

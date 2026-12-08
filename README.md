@@ -48,6 +48,8 @@ Die Hauptnavigation öffnet die Standardansicht des gewählten Bereichs. Wähle 
 
 [Hauptnavigation mit geöffnetem Mehr-Menü im schmalen Fenster](docs/screenshots/navigation-compact.webp)
 
+**Strg+O** öffnet die Importauswahl. **Strg+F** springt zum sichtbaren Suchfeld des aktuellen Bereichs. In der Desktop-App kannst du Bilderordner auch aus dem Dateimanager in die Importauswahl ziehen. Prüfe die Liste und starte den Import, wenn die richtigen Ordner ausgewählt sind.
+
 <a id="app-tour"></a>
 
 ## Bebilderte Tour
@@ -59,7 +61,13 @@ Die Porträts und Reisefotos im älteren Bedienvideo wurden mit OpenAI erzeugt. 
 <details>
 <summary>Bilder, Galerie und Import</summary>
 
-Wähle unter **Bilder hinzufügen** mehrere Ordner auf einmal aus. In **Bilder** kannst du nach Dateinamen und Ordnerpfaden suchen und die Auswahl nach Personen, Ordnern und Aufnahmezeitraum eingrenzen. In kleinen Fenstern findest du diese Optionen unter **Filter und Sortierung**, in sehr schmalen Fenstern unter **Filter**. Wenn du aus einem anderen Bereich zurückkehrst, bleiben deine Fotoauswahl und die Scrollposition erhalten. Öffne ein Foto für die Vollbildgalerie. Unter **Bilddetails** findest du die Speicherorte und Dateiaktionen.
+Wähle unter **Bilder hinzufügen** mehrere Ordner auf einmal aus. In **Bilder** kannst du nach Dateinamen und Ordnerpfaden suchen und die Auswahl nach Personen, Ordnern und Aufnahmezeitraum eingrenzen. In kleinen Fenstern findest du diese Optionen unter **Filter und Sortierung**, in sehr schmalen Fenstern unter **Filter**. Über die Verlaufspfeile kehrst du zu deiner Fotoauswahl und Scrollposition zurück. Öffne ein Foto für die Vollbildgalerie. Unter **Bilddetails** findest du die Speicherorte und Dateiaktionen. In einem breiten Fenster kannst du die Breite der Bilddetails einstellen und festlegen, ob sie beim Öffnen eines Fotos angezeigt werden.
+
+Markiere zwei Fotos und wähle **Fotos vergleichen**. Bei einem Profilvergleich führt **Originalfotos vergleichen** direkt zu den beiden Bildern. Im Vergleich kannst du beide Originale einzeln zoomen oder **Zoom und Ausschnitt koppeln**. Das Rechtsklickmenü am Foto enthält die Aktionen für die aktuelle Auswahl. Unter **Gespeicherte Filter** kannst du wiederkehrende Foto- und Prüfsuchen benennen und erneut aufrufen.
+
+![Zwei Originalfotos von Grace Hopper im Vergleich mit getrenntem Zoom und optionaler Kopplung](docs/screenshots/photo-comparison.webp)
+
+[Fotovergleich im schmalen Fenster](docs/screenshots/photo-comparison-compact.webp)
 
 Mit **Fotos auswählen** markierst du Fotos für ein Album. Ein Umschalt-Klick markiert den Bereich seit dem letzten Klick. Über den Pfeil am einzelnen Foto kannst du es ansehen und danach mit deiner Auswahl weiterarbeiten. **Auswahl aufheben** leert die Markierungen. **Geladene wählen** markiert alle geladenen Fotos und zeigt ihre Anzahl.
 

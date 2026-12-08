@@ -498,3 +498,30 @@
     position: static;
   }
 }
+
+.photo-context-menu {
+  position: fixed;
+  z-index: 100;
+  display: grid;
+  width: 222px;
+  max-width: calc(100vw - 8px);
+  padding: 4px;
+  border: 1px solid var(--border-solid);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-card-hover);
+  color: var(--text);
+}
+
+.photo-context-menu > button {
+  min-height: 36px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  text-align: start;
+}
+
+.photo-context-menu > button:hover,
+.photo-context-menu > button:focus-visible { background: var(--surface-2); }

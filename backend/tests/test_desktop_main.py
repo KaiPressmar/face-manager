@@ -13,12 +13,26 @@ from backend.app import app  # Load shared dependencies before substituting nati
 from backend.services import album_export
 
 
+class Callbacks(list):
+    def __iadd__(self, callback):
+        self.append(callback)
+        return self
+
+
 def load_desktop():
     source = Path(__file__).resolve().parents[1] / "desktop_main.py"
     spec = importlib.util.spec_from_file_location("face_manager_desktop_test", source)
     module = importlib.util.module_from_spec(spec)
     webview = SimpleNamespace(create_window=Mock(), start=Mock(), SAVE_DIALOG=30)
-    with patch.dict(sys.modules, {"webview": webview}):
+    webview.create_window.return_value.events = SimpleNamespace(
+        before_show=Callbacks(), closing=Callbacks(), loaded=Callbacks(),
+    )
+    menu = SimpleNamespace(
+        Menu=lambda label, actions: SimpleNamespace(title=label, items=actions),
+        MenuAction=lambda label, action: SimpleNamespace(title=label, function=action),
+    )
+    dom = SimpleNamespace(DOMEventHandler=lambda callback, **_kwargs: callback)
+    with patch.dict(sys.modules, {"webview": webview, "webview.menu": menu, "webview.dom": dom}):
         spec.loader.exec_module(module)
     return module
 
@@ -92,6 +106,94 @@ class DesktopStartupTests(unittest.TestCase):
 
         self.assertTrue(server.should_exit)
         thread.join.assert_called_once_with(timeout=10)
+
+    def test_native_window_and_zoom_use_device_settings(self):
+        state = self.desktop.WindowPreferences(1550, 1150, True)
+        window = self.desktop.webview.create_window.return_value
+        server = SimpleNamespace(should_exit=False)
+        self.desktop.webview.screens = [
+            SimpleNamespace(x=-1920, y=0, width=1920, height=1080),
+            SimpleNamespace(x=0, y=0, width=1920, height=1200),
+        ]
+        with (
+            patch.object(self.desktop.sys, "platform", "win32"),
+            patch.object(self.desktop, "_windows_system_dpi", return_value=144),
+            patch.object(self.desktop, "_start_server", return_value=(server, Mock(), 12345)),
+            patch.object(self.desktop, "load_window_preferences", return_value=state),
+            patch.object(self.desktop, "load_desktop_zoom", return_value=1.25) as load_zoom,
+            patch.object(self.desktop, "save_desktop_zoom", return_value=True) as save_zoom,
+        ):
+            self.desktop.main()
+            size = self.desktop.webview.create_window.call_args.kwargs
+            self.assertEqual((size["width"], size["height"], size["maximized"]), (1280, 736, True))
+            get_zoom, set_zoom = window.expose.call_args.args[-2:]
+            window.get_current_url.return_value = "https://external.invalid/"
+            self.assertIsNone(get_zoom())
+            self.assertFalse(set_zoom(1.1))
+            load_zoom.assert_not_called()
+            save_zoom.assert_not_called()
+            window.get_current_url.return_value = "http://127.0.0.1:12345/#/bilder"
+            self.assertEqual(get_zoom(), 1.25)
+            self.assertTrue(set_zoom(1.1))
+            save_zoom.assert_called_once_with(1.1)
+            self.desktop.webview.start.call_args.kwargs["menu"][0].items[0].function()
+            window.evaluate_js.assert_called_once_with(
+                'window.location.origin === "http://127.0.0.1:12345" && '
+            'window.dispatchEvent(new CustomEvent("face-manager:command", {detail: "import"}))'
+            )
+
+    def test_minimized_windows_reopens_maximized_with_normal_bounds(self):
+        state = self.desktop.WindowPreferences(1100, 700)
+        window = self.desktop.webview.create_window.return_value
+        window.native = SimpleNamespace(
+            WindowState="Normal",
+            Resize=Callbacks(),
+            DeviceDpi=144,
+            RestoreBounds=SimpleNamespace(Width=1851, Height=1224),
+        )
+        with (
+            patch.object(self.desktop.sys, "platform", "win32"),
+            patch.object(self.desktop, "save_window_preferences") as save,
+        ):
+            self.desktop._track_native_window(window, state)
+            window.events.before_show[0]()
+            window.native.WindowState = "Maximized"
+            window.native.Resize[0](None, None)
+            window.native.WindowState = "Minimized"
+            window.native.Resize[0](None, None)
+            window.events.closing[0]()
+            save.assert_called_once_with(self.desktop.WindowPreferences(1234, 816, True))
+
+    def test_gtk_menu_uses_valid_action_ids_for_localized_labels(self):
+        window = self.desktop.webview.create_window.return_value
+        window.native = Mock()
+        app = window.native.get_application.return_value
+        menubar, submenu = Mock(), Mock()
+        gio = SimpleNamespace(Menu=Mock(side_effect=[menubar, submenu]), SimpleAction=Mock())
+        menu_item = SimpleNamespace(title="Bilder hinzufügen …", function=Mock())
+        with (
+            patch.object(self.desktop.sys, "platform", "linux"),
+            patch.dict(sys.modules, {"gi.repository": SimpleNamespace(Gio=gio)}),
+        ):
+            self.desktop._start_desktop_window(window, [SimpleNamespace(title="Datei", items=[menu_item])])
+            self.desktop.webview.start.assert_called_once_with(debug=False)
+            window.events.before_show[0]()
+        gio.SimpleAction.new.assert_called_once_with("face-manager-0-0", None)
+        submenu.append.assert_called_once_with(menu_item.title, "app.face-manager-0-0")
+        menubar.append_submenu.assert_called_once_with("Datei", submenu)
+        app.set_menubar.assert_called_once_with(menubar)
+
+    def test_native_drop_only_stages_local_folders(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, photo = Path(root) / "Urlaub", Path(root) / "Foto.jpg"
+            folder.mkdir()
+            photo.write_bytes(b"example")
+            files = [{"pywebviewFullPath": str(path)} for path in (folder, folder, photo)]
+            files += [{"name": "unknown"}, {"pywebviewFullPath": "relative"}]
+            self.assertEqual(
+                self.desktop._dropped_folders({"dataTransfer": {"files": files}}),
+                {"paths": [str(folder)], "ignored": 3},
+            )
 
     def test_native_window_can_reach_narrow_layout_and_stops_picker_before_server(self):
         server = SimpleNamespace(should_exit=False)

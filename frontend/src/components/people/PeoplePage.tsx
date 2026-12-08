@@ -7,6 +7,8 @@ import ImageGrid, {
   type ImageGridSize,
 } from "./ImageGrid";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
+import PhotoComparisonDialog from "./PhotoComparisonDialog";
+import { SavedPhotoFilters } from "../shared/SavedFilters";
 import { countWithLabel } from "../../utils/germanFormatting";
 import FolderFilterModal from "../shared/FolderFilterModal";
 import FolderPickerModal from "../shared/FolderPickerModal";
@@ -179,6 +181,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const [selectedAlbumImages, setSelectedAlbumImages] = useState<ReadonlySet<number> | null>(null);
   const selectedAlbumImagesRef = useRef(selectedAlbumImages);
   const selectionAnchor = useRef<number | null>(null);
+  const [comparison, setComparison] = useState<readonly [FaceImage, FaceImage]>();
   const photoSelectionActive = selectedAlbumImages !== null;
   const [albumStatus, setAlbumStatus] = useState<{ text: string; error?: boolean }>();
   const [albumPending, setAlbumPending] = useState(false);
@@ -307,6 +310,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       setGroupingMode(snapshot?.sortBy ?? "date");
       setSortDirection(snapshot?.sortDirection ?? "desc");
       setSelectedAlbumImages(null);
+      setComparison(undefined);
       setAlbumPickerIds(null);
       setShowAlbumLibrary(false);
       setShowVisualSearch(false);
@@ -1045,7 +1049,10 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       </button>}
     </> : undefined;
   const selectedCount = selectedAlbumImages?.size ?? 0;
+  const selectionBlocked = albumPending || staleResults || isLoading || loadError;
+  const comparisonPhotos = selectedCount === 2 ? images.filter((image) => selectedAlbumImages?.has(image.id)) : [];
   const toggleAlbumPhoto = useCallback((id: number, extend: boolean) => {
+    if (selectionBlocked) return;
     if (extend && selectionAnchor.current !== null) {
       const start = images.findIndex((image) => image.id === selectionAnchor.current);
       const end = images.findIndex((image) => image.id === id);
@@ -1058,13 +1065,26 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
 
     selectionAnchor.current = id;
     setSelectedAlbumImages((current) => {
-      if (!current) return null;
-      const next = new Set(current);
+      const next = new Set(current ?? []);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  }, [images]);
+  }, [images, selectionBlocked]);
+  const selectLoaded = () => {
+    if (selectionBlocked) return;
+    selectionAnchor.current = null;
+    setSelectedAlbumImages((current) => new Set([...(current ?? []), ...images.map((image) => image.id)]));
+  };
+  const endSelection = () => {
+    if (albumPending) return;
+    const target = images.length > 0 && !staleResults && !isLoading && !loadError
+      ? albumSelectionButton.current : albumLibraryButton.current;
+    target?.focus({ preventScroll: true });
+    selectionAnchor.current = null;
+    setAlbumStatus(undefined);
+    setSelectedAlbumImages(null);
+  };
   const updateActiveAlbum = async (removal?: NonNullable<typeof albumRemoval>) => {
     if (!albumId || albumMutation.current || staleResults || isLoading || loadError ||
         (removal && removal.albumId !== albumId)) {
@@ -1220,7 +1240,23 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         faceStatuses={faceStatuses}
         onFaceStatusesChange={setFaceStatuses}
         onResetFilters={hasActiveFilters ? resetFilters : undefined}
-        photoTools={<PhotoDateFilter from={startDate} to={endDate} onApply={setDateRange} />}
+        photoTools={<>
+          <PhotoDateFilter from={startDate} to={endDate} onApply={setDateRange} />
+          <SavedPhotoFilters
+            value={{ search: photoSearchDraft.trim(), folders: selectedFolders, persons: selectedPersons, statuses: faceStatuses,
+              fromDate: startDate, toDate: endDate }}
+            canSave={!geoSelection?.bounds && !geoSelection?.image_ids && !geoSelection?.import_job_id && !geoSelection?.visual_search && !albumId}
+            onApply={({ search, folders, persons, statuses, fromDate, toDate }) => {
+              checkpoint();
+              pendingResume.current = undefined;
+              if (geoSelection || fromDate || toDate) onChangeGeoSelection({ from_date: fromDate, to_date: toDate });
+              setPhotoSearchDraft(search);
+              setPhotoSearch(search);
+              setSelectedFolders(folders);
+              setSelectedPersons(persons);
+              setFaceStatuses(statuses);
+            }} />
+        </>}
         activeFilters={activeFilterChips}
         actions={<>
           <button type="button" className={`filter-bar__control${albumId ? " filter-bar__control--active" : ""}`}
@@ -1289,7 +1325,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         </select>
       </LibraryFilterBar>
 
-      {selectedAlbumImages && <div ref={albumSelectionToolbar} className="photo-selection-toolbar" role="group" aria-label="Fotoauswahl für Alben">
+      {selectedAlbumImages && <div ref={albumSelectionToolbar} className="photo-selection-toolbar" role="group" aria-label="Fotoauswahl">
         <span className="photo-selection-toolbar__count" role="status">{selectedCount.toLocaleString("de-DE")} ausgewählt</span>
         <button type="button" className="neon-button" aria-label="Zum Album hinzufügen"
           disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
@@ -1297,13 +1333,13 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
           <span>Zum Album<span className="photo-selection-toolbar__album-label-suffix"> hinzufügen</span></span>
         </button>
         <div className="photo-selection-toolbar__actions">
+          {selectedCount === 2 && <button type="button" className="secondary-button"
+            disabled={selectionBlocked || comparisonPhotos.length !== 2}
+            onClick={() => setComparison([comparisonPhotos[0], comparisonPhotos[1]])}>Fotos vergleichen</button>}
           <button ref={selectLoadedPhotosButton} type="button" className="secondary-button"
             disabled={albumPending || staleResults || isLoading || loadError}
             aria-label={`Geladene Fotos auswählen (${images.length.toLocaleString("de-DE")})`}
-            onClick={() => {
-              selectionAnchor.current = null;
-              setSelectedAlbumImages((current) => current && new Set([...current, ...images.map((image) => image.id)]));
-            }}>Geladene wählen ({images.length.toLocaleString("de-DE")})</button>
+            onClick={selectLoaded}>Geladene wählen ({images.length.toLocaleString("de-DE")})</button>
           <button type="button" className="secondary-button"
             disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
             onClick={() => {
@@ -1322,13 +1358,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
           </>}
         </div>
         <button type="button" className="secondary-button photo-selection-toolbar__close" aria-label="Auswahl beenden"
-          title="Auswahl beenden" disabled={albumPending} onClick={() => {
-          const focusTarget = images.length > 0 && !staleResults && !isLoading && !loadError
-            ? albumSelectionButton.current : albumLibraryButton.current;
-          focusTarget?.focus();
-          setAlbumStatus(undefined);
-          setSelectedAlbumImages(null);
-        }}>×</button>
+          title="Auswahl beenden" disabled={albumPending} onClick={endSelection}>×</button>
       </div>}
       {albumStatus && <p className="image-grid-status" role={albumStatus.error ? "alert" : "status"}>{albumStatus.text}</p>}
 
@@ -1378,7 +1408,11 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         galleryReturnFocusRef={albumLibraryButton}
         onLoadMore={loadMoreImages}
         onImageGeometryNeeded={requestImageGeometry}
-        photoSelection={selectedAlbumImages ? { ids: selectedAlbumImages, onToggle: toggleAlbumPhoto } : undefined}
+        photoSelection={selectedAlbumImages ?? undefined}
+        onToggleSelection={toggleAlbumPhoto}
+        onSelectLoaded={selectLoaded}
+        onEndSelection={endSelection}
+        onAddToAlbum={(ids) => { if (!selectionBlocked) setAlbumPickerIds(ids); }}
         onManualFaceSaved={(detail, faceId) => {
           if (faceStatuses.length && !faceStatuses.includes("active")) return;
           const face = detail.faces.find((item) => item.id === faceId);
@@ -1402,6 +1436,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         }}
         />
       )}
+
+      {active && comparison && <PhotoComparisonDialog photos={comparison} onClose={() => setComparison(undefined)} />}
 
       {showFolderFilter && (
         <FolderFilterModal

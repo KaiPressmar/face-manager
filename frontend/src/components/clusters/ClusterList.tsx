@@ -33,6 +33,7 @@ interface ClusterListProps {
   onSelectArchiveSection?: (sectionKey: string) => void;
   searchTerm: string;
   onSearch: (value: string) => void;
+  searchAction?: React.ReactNode;
   isLoading: boolean;
   ready: boolean;
   archiveLoading: boolean;
@@ -56,6 +57,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
   onSelectArchiveSection,
   searchTerm,
   onSearch,
+  searchAction,
   isLoading,
   ready,
   archiveLoading,
@@ -303,7 +305,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
   return (
     <div className="cluster-nav-shell">
       <section className="cluster-nav-search">
-        <div className="cluster-nav-search__row">
+        <div className={`cluster-nav-search__row${searchAction ? " cluster-nav-search__row--with-action" : ""}`}>
           <label className="cluster-nav-search__field">
             <input
               aria-label={mode === "people" ? "Person suchen" : "Gesichtsgruppe suchen"}
@@ -314,7 +316,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
               type="search"
             />
           </label>
-
+          {searchAction}
         </div>
 
         <div className="cluster-nav-search__meta">

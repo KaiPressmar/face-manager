@@ -48,7 +48,11 @@ interface ImageGridProps {
   onImageGeometryNeeded: (image: FaceImage) => void;
   onImageDeleted: (imageId: number) => void;
   onManualFaceSaved: (detail: FaceImage, faceId: number) => void;
-  photoSelection?: { ids: ReadonlySet<number>; onToggle: (id: number, extend: boolean) => void };
+  photoSelection?: ReadonlySet<number>;
+  onToggleSelection: (id: number, extend: boolean) => void;
+  onSelectLoaded: () => void;
+  onEndSelection: () => void;
+  onAddToAlbum: (ids: number[]) => void;
 }
 
 const BREAKPOINT_COLUMNS: Record<ImageGridSize, Record<string, number>> = {
@@ -95,6 +99,7 @@ const ImageCard = React.memo(function ImageCard({
   onImageGeometryNeeded,
   onOpen,
   onTogglePhoto,
+  selecting,
   selected,
   copyImagePath,
   revealImage,
@@ -109,7 +114,8 @@ const ImageCard = React.memo(function ImageCard({
   onNavigateToCluster: NavigateToFaceGroup;
   onImageGeometryNeeded: (image: FaceImage) => void;
   onOpen: (imageId: number) => void;
-  onTogglePhoto?: (imageId: number, extend: boolean) => void;
+  onTogglePhoto: (imageId: number, extend: boolean) => void;
+  selecting: boolean;
   selected: boolean;
   copyImagePath: (event: React.MouseEvent<HTMLButtonElement>, image: FaceImage) => Promise<void>;
   revealImage: (event: React.MouseEvent<HTMLButtonElement>, image: FaceImage) => Promise<void>;
@@ -188,14 +194,22 @@ const ImageCard = React.memo(function ImageCard({
       <button
         type="button"
         className="image-gallery-card__open"
-        aria-label={onTogglePhoto ? `${img.filename || "Bild"} auswählen` : `${img.filename || "Bild"} in Galerie öffnen`}
-        aria-pressed={onTogglePhoto ? selected : undefined}
+        aria-label={selecting ? `${img.filename || "Bild"} auswählen` : `${img.filename || "Bild"} in Galerie öffnen`}
+        aria-pressed={selecting ? selected : undefined}
         disabled={interactionsDisabled}
-        onClick={(event) => onTogglePhoto ? onTogglePhoto(img.id, event.shiftKey) : onOpen(img.id)}
-      >{onTogglePhoto && <span className="image-gallery-card__selection" aria-hidden="true">
+        onClick={(event) => {
+          if (selecting || event.ctrlKey || event.metaKey || event.shiftKey) onTogglePhoto(img.id, event.shiftKey);
+          else onOpen(img.id);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== " " || selecting) return;
+          event.preventDefault();
+          onTogglePhoto(img.id, event.shiftKey);
+        }}
+      >{selecting && <span className="image-gallery-card__selection" aria-hidden="true">
         {selected && "✓"}
       </span>}</button>
-      {onTogglePhoto && <button
+      {selecting && <button
         type="button"
         className="image-gallery-card__preview"
         aria-label={`${img.filename || "Bild"} in Galerie öffnen`}
@@ -215,7 +229,7 @@ const ImageCard = React.memo(function ImageCard({
         </button>
       )}
 
-      {!onTogglePhoto && <div className="image-file-actions">
+      {!selecting && <div className="image-file-actions">
         <button
           type="button"
           disabled={interactionsDisabled}
@@ -247,12 +261,12 @@ const ImageCard = React.memo(function ImageCard({
         </span>
       )}
 
-      {preview !== "error" && !onTogglePhoto && <span className="image-open-cue" aria-hidden="true">
+      {preview !== "error" && !selecting && <span className="image-open-cue" aria-hidden="true">
         <span className="image-open-cue__icon">↗</span>
         <span>Vollbild öffnen</span>
       </span>}
 
-      {!onTogglePhoto && faceOverlayMode !== "none" &&
+      {!selecting && faceOverlayMode !== "none" &&
         sourceSize && previewSize &&
         (() => {
           const visibleFaces = img.faces.filter(
@@ -297,6 +311,10 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   onImageDeleted,
   onManualFaceSaved,
   photoSelection,
+  onToggleSelection,
+  onSelectLoaded,
+  onEndSelection,
+  onAddToAlbum,
 }) => {
   const [galleryImageId, setGalleryImageId] = useState<number | null>(null);
   const galleryReturnPhoto = useRef<number>();
@@ -313,6 +331,53 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     onGalleryOpenChange(galleryOpen);
     return () => onGalleryOpenChange(false);
   }, [galleryOpen, onGalleryOpenChange]);
+  const [photoMenu, setPhotoMenu] = useState<{ id: number; x: number; y: number; opener: HTMLElement }>();
+  const photoMenuRef = useRef<HTMLDivElement>(null);
+  const menuImage = photoMenu && images.find((image) => image.id === photoMenu.id);
+  const dismissPhotoMenu = useCallback((returnFocus = false) => {
+    if (returnFocus) photoMenu?.opener.focus({ preventScroll: true });
+    setPhotoMenu(undefined);
+  }, [photoMenu]);
+
+  useLayoutEffect(() => {
+    if (!photoMenu) return;
+    if (!active || interactionsDisabled || !menuImage) {
+      setPhotoMenu(undefined);
+      return;
+    }
+    photoMenuRef.current?.querySelector("button")?.focus({ preventScroll: true });
+  }, [active, interactionsDisabled, menuImage?.id, photoMenu]);
+
+  useEffect(() => {
+    if (!photoMenu) return;
+    const dismissOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !photoMenuRef.current?.contains(event.target)) dismissPhotoMenu();
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    window.addEventListener("resize", dismissPhotoMenuOnResize);
+    function dismissPhotoMenuOnResize() { dismissPhotoMenu(); }
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside);
+      window.removeEventListener("resize", dismissPhotoMenuOnResize);
+    };
+  }, [dismissPhotoMenu, photoMenu]);
+
+  const openPhotoMenu = (target: EventTarget | null, x?: number, y?: number) => {
+    if (!active || interactionsDisabled || !(target instanceof Element)) return false;
+    const card = target.closest<HTMLElement>("[data-image-id]");
+    const opener = card?.querySelector<HTMLButtonElement>(".image-gallery-card__open");
+    if (!card || !opener) return false;
+    const bounds = opener.getBoundingClientRect();
+    const scale = workspaceLayoutScale();
+    const inline = (x ?? bounds.left) / scale;
+    const block = (y ?? bounds.bottom) / scale;
+    setPhotoMenu({ id: Number(card.dataset.imageId), opener,
+      x: Math.max(4, Math.min(inline, window.innerWidth / scale - 226)),
+      y: Math.max(4, Math.min(block, window.innerHeight / scale - 185)),
+    });
+    return true;
+  };
+
   const currentImagesRef = useRef(images);
   const [fileActionMessage, setFileActionMessage] = useState<string | null>(null);
   const fileActionTimerRef = useRef<number | null>(null);
@@ -542,8 +607,9 @@ const ImageGrid: React.FC<ImageGridProps> = ({
       onNavigateToCluster={onNavigateToCluster}
       onImageGeometryNeeded={onImageGeometryNeeded}
       onOpen={openGallery}
-      onTogglePhoto={photoSelection?.onToggle}
-      selected={photoSelection?.ids.has(img.id) ?? false}
+      onTogglePhoto={onToggleSelection}
+      selecting={photoSelection !== undefined}
+      selected={photoSelection?.has(img.id) ?? false}
       copyImagePath={copyImagePath}
       revealImage={revealImage}
       previews={previews.current}
@@ -554,6 +620,22 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   return (
     <>
       <div ref={gridRef} className="image-grid-viewport" aria-busy={isUpdating || isLoadingMore}
+        onContextMenu={(event) => {
+          if (openPhotoMenu(event.target, event.clientX, event.clientY)) event.preventDefault();
+        }}
+        onKeyDown={(event) => {
+          if (event.defaultPrevented || interactionsDisabled) return;
+          if ((event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) && openPhotoMenu(event.target)) {
+            event.preventDefault();
+          } else if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "a" &&
+              event.target instanceof Element && event.target.closest("[data-image-id]")) {
+            event.preventDefault();
+            onSelectLoaded();
+          } else if (photoSelection && event.key === "Escape") {
+            event.preventDefault();
+            onEndSelection();
+          }
+        }}
         onFocusCapture={(event) => {
           const photo = (event.target as HTMLElement).closest<HTMLElement>("[data-image-id]");
           if (!photo) return;
@@ -586,6 +668,44 @@ const ImageGrid: React.FC<ImageGridProps> = ({
         >
           {images.map(renderCard)}
         </Masonry>}
+        {photoMenu && menuImage && active && !interactionsDisabled && <div ref={photoMenuRef}
+          className="photo-context-menu" role="menu" aria-label="Fotoaktionen"
+          style={{ left: photoMenu.x, top: photoMenu.y }}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) dismissPhotoMenu();
+          }}
+          onKeyDown={(event) => {
+            const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+            const index = items.indexOf(document.activeElement as HTMLButtonElement);
+            switch (event.key) {
+              case "Escape": dismissPhotoMenu(true); break;
+              case "ArrowDown": items[(index + 1) % items.length]?.focus(); break;
+              case "ArrowUp": items[(index - 1 + items.length) % items.length]?.focus(); break;
+              case "Home": items[0]?.focus(); break;
+              case "End": items[items.length - 1]?.focus(); break;
+              default: return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+          }}>
+          <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
+            dismissPhotoMenu(true);
+            openGallery(menuImage.id);
+          }}>In Galerie öffnen</button>
+          <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
+            dismissPhotoMenu(true);
+            onAddToAlbum(photoSelection?.has(menuImage.id) ? [...photoSelection] : [menuImage.id]);
+          }}>{photoSelection?.has(menuImage.id) && photoSelection.size > 1
+              ? `${photoSelection.size.toLocaleString("de-DE")} Fotos zum Album hinzufügen` : "Zum Album hinzufügen"}</button>
+          <button type="button" role="menuitem" tabIndex={-1} onClick={(event) => {
+            dismissPhotoMenu(true);
+            void revealImage(event, menuImage);
+          }}>Im Ordner anzeigen</button>
+          <button type="button" role="menuitem" tabIndex={-1} onClick={(event) => {
+            dismissPhotoMenu(true);
+            void copyImagePath(event, menuImage);
+          }}>Dateipfad kopieren</button>
+        </div>}
       </div>
 
       {fileActionMessage && (
