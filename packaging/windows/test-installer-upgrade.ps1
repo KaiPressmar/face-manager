@@ -1,6 +1,9 @@
 param(
     [Parameter(Mandatory = $true)]
-    [string]$Version
+    [string]$Version,
+    # CI runs each fixture as a separate parallel job; "all" runs them in sequence.
+    [ValidateSet("all", "0.6.1", "GPU-0.13.0", "0.14.2", "previous")]
+    [string]$Fixture = "all"
 )
 
 $ErrorActionPreference = "Stop"
@@ -52,11 +55,44 @@ with sqlite3.connect(sys.argv[1]) as connection:
     assert connection.execute("SELECT label FROM library_probe").fetchall() == [("Existing library",)]
 '@
 
+function Get-PreviousReleaseVersion {
+    param([string]$CandidateVersion)
+    # The newest published release older than the candidate is the upgrade
+    # path that the in-app updater takes for current installations.
+    $candidate = [version]$CandidateVersion
+    $releases = (gh api "repos/$legacyRepository/releases?per_page=100") -join "`n" | ConvertFrom-Json
+    $versions = foreach ($release in $releases) {
+        if ($release.draft -or $release.prerelease -or $release.tag_name -notmatch '^v(\d+\.\d+\.\d+)$') {
+            continue
+        }
+        $releaseVersion = $release.tag_name.Substring(1)
+        if ([version]$releaseVersion -lt $candidate -and
+            @($release.assets.name) -contains "FaceManager-Setup-$releaseVersion.exe") {
+            [version]$releaseVersion
+        }
+    }
+    $previous = $versions | Sort-Object -Descending | Select-Object -First 1
+    if ($null -eq $previous) {
+        throw "No published Windows installer older than $CandidateVersion was found."
+    }
+    return $previous.ToString()
+}
+
 $fixtures = @(
-    @{ Version = "0.6.1"; Suffix = ""; TestFailure = $false; UseDefaultData = $true },
-    @{ Version = "0.13.0"; Suffix = "-GPU"; TestFailure = $true; UseDefaultData = $false },
-    @{ Version = "0.14.2"; Suffix = ""; TestFailure = $false; UseDefaultData = $true }
+    @{ Name = "0.6.1"; Version = "0.6.1"; Suffix = ""; TestFailure = $false; UseDefaultData = $true },
+    @{ Name = "GPU-0.13.0"; Version = "0.13.0"; Suffix = "-GPU"; TestFailure = $true; UseDefaultData = $false },
+    @{ Name = "0.14.2"; Version = "0.14.2"; Suffix = ""; TestFailure = $false; UseDefaultData = $true },
+    @{ Name = "previous"; Version = $null; Suffix = ""; TestFailure = $false; UseDefaultData = $true }
 )
+if ($Fixture -ne "all") {
+    $fixtures = @($fixtures | Where-Object { $_.Name -eq $Fixture })
+}
+foreach ($fixture in $fixtures) {
+    if ($fixture.Name -eq "previous") {
+        $fixture.Version = Get-PreviousReleaseVersion $Version
+        Write-Host "Previous published release: $($fixture.Version)"
+    }
+}
 
 try {
     foreach ($fixture in $fixtures) {
@@ -156,6 +192,10 @@ try {
             }
             if ($fixture.UseDefaultData -and (Test-Path (Join-Path $installDirectory "_internal"))) {
                 throw "The successful setup left the old runtime with the default library configuration."
+            }
+            if ($fixture.UseDefaultData -and
+                (Test-Path (Join-Path $installDirectory "_internal-$legacyVersion"))) {
+                throw "The successful setup left the previous versioned runtime with the default library configuration."
             }
             if ($madeMachineRecord -and
                 (Get-ItemProperty -LiteralPath $machineRegistryPath).InstallLocation -ne $testRoot) {

@@ -217,6 +217,15 @@ The **CI** workflow runs for pull requests and pushes to `develop` and `main`:
 Newer runs on the same branch cancel older in-progress CI runs. A pull request
 is ready to merge only when all required checks pass and review is complete.
 
+Pull requests into `develop` that touch the Windows installer, its runtime
+dependencies, or the release workflow also run **Installer migration
+validation** once they are no longer drafts. It builds the installer once and
+then checks, in parallel, a clean installation on Windows x64 and on Windows 11
+ARM (x64 emulation) and upgrades from 0.6.1, the legacy GPU installer 0.13.0
+(including a failed-setup rollback), 0.14.2, and the previous published
+release. The release workflow runs the same checks through the shared
+`.github/workflows/windows-installer.yml` workflow.
+
 Use a squash merge for ordinary pull requests into `develop` so each focused
 change has one integration commit.
 
@@ -337,8 +346,10 @@ The publication then performs these steps:
    for an unchanged retry.
 5. Build and verify the Windows installer and the amd64 packages for Ubuntu
    22.04, 24.04, and 26.04 on their target runners. Each Ubuntu package uses the
-   target's system Python and WebKitGTK. The Windows job tests upgrades from
-   published CPU, GPU, and combined installers.
+   target's system Python and WebKitGTK. The Windows installer is built once
+   and then checked in parallel: clean installations on Windows x64 and
+   Windows 11 ARM, and upgrades from published CPU, GPU, and combined
+   installers, including the previous release.
 6. Upload the desktop installers, the byte-identical Windows GPU compatibility
    copy, and their SHA-256 files to the draft. Public builds provide GitHub
    provenance attestations for the installers.

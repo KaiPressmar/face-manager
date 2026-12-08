@@ -117,60 +117,45 @@ jobs:
             --notes-file "${RELEASE_NOTES_PATH}"
 
   windows-installer:
-    name: Build Windows installer
+    name: Windows installer
     if: needs.release.outputs.publish == 'true'
     needs:
       - release
-    runs-on: windows-latest
-    timeout-minutes: 60
-    outputs:
-      installer_sha256: ${{ steps.build.outputs.installer_sha256 }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/windows-installer.yml
+    with:
+      ref: ${{ github.event.workflow_run.head_sha }}
+
+  windows-upload:
+    name: Upload Windows installer
+    if: needs.release.outputs.publish == 'true'
+    needs:
+      - release
+      - windows-installer
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
     env:
-      RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
       VERSION: ${{ needs.release.outputs.version }}
+      INSTALLER_SHA256: ${{ needs.windows-installer.outputs.installer_sha256 }}
+      BUILT_VERSION: ${{ needs.windows-installer.outputs.version }}
     permissions:
       contents: write
       id-token: write
       attestations: write
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
-          ref: ${{ env.RELEASE_SHA }}
+          name: windows-installer
+          path: dist
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          # ONNX Runtime GPU 1.26 has no Windows wheel for Python 3.10.
-          python-version: '3.12'
-          architecture: x64
-          cache: pip
-          cache-dependency-path: |
-            backend/requirements.txt
-            backend/requirements-desktop.txt
-            backend/requirements-desktop-gpu.txt
-
-      - name: Install Inno Setup
-        run: choco install innosetup --no-progress -y
-
-      - name: Build Windows release bundle
-        id: build
-        shell: pwsh
-        run: ./packaging/windows/build-release.ps1
-
-      - name: Exercise upgrades from legacy and combined Windows installers
-        shell: pwsh
-        timeout-minutes: 30
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: ./packaging/windows/test-installer-upgrade.ps1 -Version $env:VERSION
+      - name: Restore the byte-identical compatibility installer
+        run: |
+          [[ "${BUILT_VERSION}" == "${VERSION}" ]]
+          installer="dist/FaceManager-Setup-${VERSION}.exe"
+          [[ "${INSTALLER_SHA256}" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$(sha256sum "${installer}" | cut -d' ' -f1)" == "${INSTALLER_SHA256}" ]]
+          cp -- "${installer}" "dist/FaceManager-Setup-GPU-${VERSION}.exe"
 
       - name: Attest Windows installer provenance
         if: github.event.repository.visibility == 'public'
@@ -179,15 +164,15 @@ jobs:
           subject-path: dist/FaceManager-Setup-${{ env.VERSION }}.exe
 
       - name: Upload installer to GitHub Release
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release upload "v$env:VERSION" `
-            "dist/FaceManager-Setup-$env:VERSION.exe" `
-            "dist/FaceManager-Setup-$env:VERSION.exe.sha256" `
-            "dist/FaceManager-Setup-GPU-$env:VERSION.exe#Compatibility installer for legacy GPU updaters" `
-            "dist/FaceManager-Setup-GPU-$env:VERSION.exe.sha256" `
+          gh release upload "v${VERSION}" \
+            "dist/FaceManager-Setup-${VERSION}.exe" \
+            "dist/FaceManager-Setup-${VERSION}.exe.sha256" \
+            "dist/FaceManager-Setup-GPU-${VERSION}.exe#Compatibility installer for legacy GPU updaters" \
+            "dist/FaceManager-Setup-GPU-${VERSION}.exe.sha256" \
             --clobber
 
   linux-installer:
@@ -227,7 +212,7 @@ jobs:
   publish:
     name: Publish verified release
     if: needs.release.outputs.publish == 'true'
-    needs: [release, windows-installer, linux-installer]
+    needs: [release, windows-installer, windows-upload, linux-installer]
     runs-on: ubuntu-26.04
     permissions:
       contents: write
