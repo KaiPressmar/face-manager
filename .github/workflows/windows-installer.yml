@@ -141,4 +141,4 @@ jobs:
         run: |
           # The legacy GPU name is a byte-identical copy of the installer.
           Copy-Item -LiteralPath "dist/FaceManager-Setup-$env:VERSION.exe" -Destination "dist/FaceManager-Setup-GPU-$env:VERSION.exe"
-          ./packaging/windows/test-installer-upgrade.ps1 -Version $env:VERSION -Fixture $env:FIXTURE
+          ./packaging/windows/test-installer-upgrade.ps1 -Version $env:VERSION -FixtureName $env:FIXTURE

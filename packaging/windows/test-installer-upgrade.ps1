@@ -2,8 +2,9 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Version,
     # CI runs each fixture as a separate parallel job; "all" runs them in sequence.
+    # Not $Fixture: PowerShell names are case-insensitive and the loops use $fixture.
     [ValidateSet("all", "0.6.1", "GPU-0.13.0", "0.14.2", "previous")]
-    [string]$Fixture = "all"
+    [string]$FixtureName = "all"
 )
 
 $ErrorActionPreference = "Stop"
@@ -84,8 +85,8 @@ $fixtures = @(
     @{ Name = "0.14.2"; Version = "0.14.2"; Suffix = ""; TestFailure = $false; UseDefaultData = $true },
     @{ Name = "previous"; Version = $null; Suffix = ""; TestFailure = $false; UseDefaultData = $true }
 )
-if ($Fixture -ne "all") {
-    $fixtures = @($fixtures | Where-Object { $_.Name -eq $Fixture })
+if ($FixtureName -ne "all") {
+    $fixtures = @($fixtures | Where-Object { $_.Name -eq $FixtureName })
 }
 foreach ($fixture in $fixtures) {
     if ($fixture.Name -eq "previous") {
