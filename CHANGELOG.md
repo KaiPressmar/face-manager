@@ -9,7 +9,14 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Du kannst zwei Originalfotos nebeneinander öffnen und beim Vergleichen Zoom und Ausschnitt koppeln.
+- Speichere häufig verwendete Foto- und Prüffilter unter einem Namen, um sie später wieder zu öffnen.
+
 ### Verbessert
+
+- Die Desktop-App merkt sich Fenstergröße, Maximierung und Ansichtszoom. Die Bilddetails in der Galerie lassen sich in der gewünschten Breite anzeigen.
+- Das Kontextmenü am Foto bündelt Aktionen für das Foto und die aktuelle Auswahl.
+- Mit Strg+O öffnest du die Importauswahl, mit Strg+F springst du zur Suche im aktuellen Bereich. In der Desktop-App kannst du Bilderordner vor dem Import per Ziehen zur Auswahl hinzufügen.
 
 - Die Hauptnavigation öffnet jeden Bereich in seiner Standardansicht. Mit den Pfeilen neben dem Bereichsnamen gelangst du zu früheren Ansichten samt Filtern und Auswahl zurück.
 

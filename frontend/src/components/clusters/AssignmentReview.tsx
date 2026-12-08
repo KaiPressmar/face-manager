@@ -12,6 +12,7 @@ import { addArchiveRepairSnapshot, type ArchiveRepairBatch } from "../../utils/l
 import { fetchPersonProfile, type PersonDirectoryEntry } from "../../utils/personDirectoryApi";
 import type { NavigateToFaceGroup } from "../people/FaceOverlay";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
+import PhotoComparisonDialog, { type ComparisonPhoto } from "../people/PhotoComparisonDialog";
 import FaceActionHistory from "./FaceActionHistory";
 import PersonAssignment, { type PersonOption } from "./PersonAssignment";
 import PersonManagement from "./PersonManagement";
@@ -373,6 +374,9 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
   const [peopleStatus, setPeopleStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [profile, setProfile] = useState<{ person: PersonDirectoryEntry; sourceName: string; mergeTarget?: PersonOption }>();
   const [gallery, setGallery] = useState<{ image: FaceImage; highlight: number }>();
+  const [photoComparison, setPhotoComparison] = useState<{
+    caseId: string; photos: readonly [ComparisonPhoto, ComparisonPhoto];
+  }>();
   const [contextLoading, setContextLoading] = useState(false);
 
   const updateCase = useCallback((id?: string) => {
@@ -532,6 +536,13 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
   const faces = neutralComparison ? [...neutralComparison.faces, ...neutralComparison.comparison_faces] : evidence?.faces ?? [];
   const selected = faces.filter((face) => (faceId === undefined || face.face_id === faceId) && marked.has(face.face_id)
     && face.review_status === "active" && face.person_id === evidence?.person_id);
+  const firstOriginal = selected.length === 2 ? selected[0]
+    : neutralComparison?.faces.find((face) => face.image_id !== neutralComparison.comparison_faces[0]?.image_id)
+      ?? neutralComparison?.faces[0];
+  const secondOriginal = selected.length === 2 ? selected[1]
+    : neutralComparison?.comparison_faces.find((face) => face.image_id !== firstOriginal?.image_id);
+  const canCompareOriginals = (selected.length === 0 || selected.length === 2) &&
+    firstOriginal && secondOriginal && firstOriginal.image_id !== secondOriginal.image_id;
   const scopedFace = faces.find((face) => face.face_id === faceId);
   const selectedArchive = result?.archive.items.filter((item) => item.archive_token && archivePreviews[item.archive_token] === "ready"
     && archiveMarked.has(item.archive_token)) ?? [];
@@ -996,13 +1007,21 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
         </header>
 
         {neutralComparison && <>
-          {result.history_available && <div className="assignment-review__actions">
-            <button type="button" className="secondary-button" disabled={disabled || contextLoading}
+          <div className="assignment-review__actions">
+            <button type="button" className="secondary-button" disabled={disabled || contextLoading || !canCompareOriginals}
+              onClick={() => {
+                if (!canCompareOriginals) return;
+                setPhotoComparison({ caseId: neutralComparison.id, photos: [
+                  { id: firstOriginal.image_id, filename: firstOriginal.filename },
+                  { id: secondOriginal.image_id, filename: secondOriginal.filename },
+                ] });
+              }}>Originalfotos vergleichen</button>
+            {result.history_available && <button type="button" className="secondary-button" disabled={disabled || contextLoading}
               aria-pressed={editingComparison} onClick={() => {
                 setMarked(new Set());
                 setEditingComparisonId(editingComparison ? undefined : neutralComparison.id);
-              }}>Gesichter auswählen</button>
-          </div>}
+              }}>Gesichter auswählen</button>}
+          </div>
           <div className="assignment-review__neutral-comparison">
             <ComparisonGroup title="Teilgruppe 1" faces={neutralComparison.faces} count={neutralComparison.cohort_face_count}
               disabled={contextLoading} onOpen={openPhoto} selection={comparisonSelection} />
@@ -1163,6 +1182,8 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
         onNavigateReview({ reviewView: "assignments", personId: nextId });
       } else void load();
     }} />}
+    {photoComparison && photoComparison.caseId === neutralComparison?.id &&
+      <PhotoComparisonDialog photos={photoComparison.photos} onClose={() => setPhotoComparison(undefined)} />}
     {gallery && <FullscreenImageGallery images={[gallery.image]} activeIndex={0} onChange={() => undefined}
       onClose={closePhoto} onNavigateToCluster={(...target) => {
         setGallery(undefined);

@@ -167,7 +167,10 @@ from .services.person_suggestion_worker import PersonSuggestionWorker
 from .services.background_activities import BackgroundActivity, background_activities
 from .services.geo import PHOTO_METADATA_ACTIVITY, geo_backfill
 from .services.geo_query import GeoPhotoSelection
-from .services.ui_preferences import load_ui_preferences, update_ui_preferences, validate_ui_preferences
+from .services.ui_preferences import (
+    SavedFilterConflict, change_saved_filter, list_saved_filters, load_ui_preferences,
+    update_ui_preferences, validate_ui_preferences,
+)
 from .services.visual_search import VisualSearchService
 from .services.update_manager import (
     UpdateError,
@@ -1852,6 +1855,37 @@ def api_update_ui_preferences(payload: object = Body(...)) -> dict:
         raise HTTPException(
             status_code=503, detail="Die Anzeigeeinstellungen konnten nicht gespeichert werden.",
         ) from exc
+
+
+@app.get("/api/ui-preferences/saved-filters/{kind}")
+def api_list_saved_filters(
+    kind: Literal["photos", "review"],
+    library_id: Annotated[str, Query(min_length=1, max_length=200)],
+    response: Response,
+) -> list[dict]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return list_saved_filters(kind, library_id)
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        logger.warning("Could not read saved filters", exc_info=True)
+        raise HTTPException(status_code=503, detail="Die gespeicherten Filter konnten nicht geladen werden.") from exc
+
+
+@app.patch("/api/ui-preferences/saved-filters/{kind}")
+def api_change_saved_filter(
+    kind: Literal["photos", "review"],
+    library_id: Annotated[str, Query(min_length=1, max_length=200)],
+    payload: object = Body(...),
+) -> list[dict]:
+    try:
+        return change_saved_filter(kind, library_id, payload)
+    except SavedFilterConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (OSError, sqlite3.Error) as exc:
+        logger.warning("Could not modify saved filters", exc_info=True)
+        raise HTTPException(status_code=503, detail="Der Filter konnte nicht gespeichert werden.") from exc
 
 
 @app.get("/api/settings")

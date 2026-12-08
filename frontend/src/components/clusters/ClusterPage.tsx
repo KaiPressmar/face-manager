@@ -48,6 +48,8 @@ import FaceActionHistory, { describeFaceAction } from "./FaceActionHistory";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { fetchPersonProfile, type PersonDirectoryEntry } from "../../utils/personDirectoryApi";
 import { importReviewLabel, useImportReview } from "./useImportReview";
+import { SavedReviewFilters } from "../shared/SavedFilters";
+import type { ReviewFilter } from "../../utils/savedFilters";
 import "./cluster-workspace.css";
 
 const UNKNOWN_PERSON_LABEL = "Noch zu prüfen";
@@ -231,6 +233,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const [assignmentRevision, setAssignmentRevision] = useState(0);
   const [archiveSelection, setArchiveSelection] = useState<ArchiveSelection | null>(null);
   const [clusterSearch, setClusterSearch] = useState("");
+  const savedFilterNavigation = useRef<ReviewFilter>();
   const [visibleSectionCount, setVisibleSectionCount] = useState(SECTION_BATCH_SIZE);
   // Groups to continue with when the current one disappears after a mutation.
   const workflowFallbackRef = useRef<number[]>([]);
@@ -311,6 +314,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       sidebarTop: sidebarRef.current?.querySelector(".cluster-nav-section__body--scroll, .cluster-person-tree__list")?.scrollTop ?? 0,
     }),
     restore: (snapshot) => {
+      savedFilterNavigation.current = undefined;
       restoredReview.current = snapshot;
       pendingWorkspaceScroll.current = { scrollTop: snapshot?.scrollTop ?? 0, sidebarTop: snapshot?.sidebarTop ?? 0 };
       compactFocus.current = undefined;
@@ -1262,6 +1266,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     if (appliedNavigationTokenRef.current === navigationTarget.token) {
       return;
     }
+    const savedFilter = savedFilterNavigation.current;
+    savedFilterNavigation.current = undefined;
     appliedNavigationTokenRef.current = navigationTarget.token;
     autoReviewToken.current = navigationTarget.autoReview && !restored ? navigationTarget.token : undefined;
     if (restored) return;
@@ -1280,7 +1286,13 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     }
     if (!navigationTarget.groupKey && navigationTarget.clusterId === undefined && navigationTarget.reviewView) {
       cancelPendingNavigation();
-      if (resolvedWorkspaceViewRef.current !== navigationTarget.reviewView) setClusterSearch("");
+      if (savedFilter?.view === navigationTarget.reviewView) {
+        setClusterSearch(savedFilter.search);
+        setSelectedTarget(null);
+        setArchiveSelection(null);
+        setSelectedFaceIds([]);
+        setVisibleSectionCount(SECTION_BATCH_SIZE);
+      } else if (resolvedWorkspaceViewRef.current !== navigationTarget.reviewView) setClusterSearch("");
       setWorkspaceView(navigationTarget.reviewView);
       return;
     }
@@ -1967,6 +1979,19 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     setWorkspaceView(view);
   };
 
+  const applySavedReviewFilter = (filter: ReviewFilter) => {
+    if (onNavigateReview) {
+      savedFilterNavigation.current = filter;
+      onNavigateReview({ reviewView: filter.view });
+      return;
+    }
+    selectWorkspaceView(filter.view);
+    setClusterSearch(filter.search);
+    setSelectedTarget(null);
+    setArchiveSelection(null);
+    setSelectedFaceIds([]);
+  };
+
   const renderSecondaryAction = (item: (typeof secondaryActions)[number]) => {
     const requiresSelection = item.action === "remove_from_cluster";
     const actionCount = requiresSelection ? removableFaceIds.length : checkedFaceIds.length;
@@ -2000,6 +2025,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     observer.observe(scroller);
     return () => observer.disconnect();
   }, [getDetailScroller, hasCompactDetail]);
+
+  const savedReviewFilters = active && !compactDetail && !sharedReviewActive && <SavedReviewFilters
+    value={{ view: workspaceView, search: workspaceView === "suggestions" ? "" : clusterSearch.trim() }}
+    canSave={!importJobId} onApply={applySavedReviewFilter} compact={hasCompactList} />;
 
   return (
     <div
@@ -2072,6 +2101,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
             onClick={() => selectWorkspaceView("archive")}>Aussortiert <b>{listReady ? archivedFaceCount.toLocaleString() : "–"}</b></button>
           {sharedLibrary.configured && <a aria-current={sharedReviewActive ? "page" : undefined}
             href={navigationHash({ page: "review", reviewView: "shared" })}>Abgleich prüfen</a>}
+          {!hasCompactList && savedReviewFilters}
         </div>
       </nav>}
 
@@ -2175,6 +2205,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           onSelectArchiveSection={selectArchiveSection}
           searchTerm={clusterSearch}
           onSearch={setClusterSearch}
+          searchAction={hasCompactList ? savedReviewFilters : undefined}
           isLoading={isListLoading}
           ready={listReady}
           archiveLoading={loadingArchive !== null}

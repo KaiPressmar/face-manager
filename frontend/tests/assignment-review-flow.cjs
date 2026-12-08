@@ -412,6 +412,15 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     assert.equal(await detail.getByRole('checkbox').count(), 0);
     assert.equal(await detail.getByRole('button', { name: /zuordnen|verschieben|aussortieren|Referenz bestätigen|Zusammenführung/i }).count(), 0);
     assert.equal(await detail.getByRole('button', { name: 'Personenprofil öffnen' }).count(), 1);
+    const compareOriginals = detail.getByRole('button', { name: 'Originalfotos vergleichen', exact: true });
+    await compareOriginals.press('Enter');
+    const originalComparison = page.getByRole('dialog', { name: 'Fotos vergleichen', exact: true });
+    await originalComparison.waitFor();
+    assert.equal(await originalComparison.getByRole('combobox', { name: /^Zoom für/ }).count(), 2);
+    await page.keyboard.press('Escape');
+    await originalComparison.waitFor({ state: 'hidden' });
+    await compareOriginals.and(page.locator(':focus')).waitFor();
+    assert.equal(await detail.getByRole('checkbox', { checked: true }).count(), 0);
     const chooseCompared = detail.getByRole('button', { name: 'Gesichter auswählen', exact: true });
     await chooseCompared.press('Enter');
     assert.equal(await detail.getByRole('checkbox', { checked: true }).count(), 0);

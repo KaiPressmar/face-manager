@@ -11,6 +11,7 @@ import React, {
   type RefObject,
 } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
+import { useUiPreferences } from "../../hooks/useUiPreferences";
 import { fetchImageDetail, imageFileUrl, imageThumbnailUrl, openImageLocation, type FaceImage } from "../../utils/api";
 import { photoMediaRequestEpoch, subscribeToPhotoSourceRecovery } from "../../utils/events";
 import { pathBasename } from "../../utils/pathDisplay";
@@ -162,7 +163,9 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const dialogRef = useRef<HTMLDivElement>(null);
   const detailsToggle = useRef<HTMLButtonElement>(null);
   const detailsId = useId();
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const { values: { photo_gallery_details_open: rememberDetails, photo_gallery_details_width: detailsWidth },
+    setPreference } = useUiPreferences();
+  const [detailsOpen, setDetailsOpen] = useState(rememberDetails);
   useModalFocus(dialogRef, onClose, !isDeleting, true, undefined, () => {
     if (!detailsOpen) return false;
     setDetailsOpen(false);
@@ -378,7 +381,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     <><div
       ref={dialogRef}
       tabIndex={-1}
-      className="fullscreen-gallery"
+      className={`fullscreen-gallery${detailsOpen ? " fullscreen-gallery--with-details" : ""}`}
+      data-details-width={detailsWidth}
       role="dialog"
       aria-modal="true"
       aria-label="Bildansicht"
@@ -434,6 +438,22 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             Bilddetails
           </button>
           <section id={detailsId} className="gallery-details" aria-label="Bilddetails" hidden={!detailsOpen}>
+            <label className="gallery-details__preference"><input type="checkbox" checked={rememberDetails}
+              onChange={(event) => setPreference("photo_gallery_details_open", event.target.checked)} />
+              Details beim Öffnen anzeigen
+            </label>
+            <label className="gallery-details__preference gallery-details__width">Breite der Bilddetails
+              <select value={detailsWidth} onChange={(event) => {
+                const width = event.currentTarget.value;
+                if (width === "narrow" || width === "medium" || width === "wide") {
+                  setPreference("photo_gallery_details_width", width);
+                }
+              }}>
+                <option value="narrow">Schmal</option>
+                <option value="medium">Mittel</option>
+                <option value="wide">Breit</option>
+              </select>
+            </label>
             <div className="gallery-actions">
               <button type="button" className={showFaces ? "gallery-action--active" : ""}
                 aria-pressed={showFaces} onClick={() => setShowFaces((current) => !current)}>

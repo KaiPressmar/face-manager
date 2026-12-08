@@ -23,6 +23,28 @@ module.exports = async function workspaceNavigationFlow(browser, errors, newPage
     const picturesNav = sidebar.getByRole('button', { name: 'Bilder', exact: true });
     await page.getByRole('button', { name: 'Einführung starten' }).waitFor();
     assert.equal(await page.getByRole('dialog').count(), 0, 'Fresh installation displayed automatic upgrade notes');
+    await page.keyboard.press('Control+f');
+    await page.getByRole('searchbox', { name: 'Fotos suchen' }).and(page.locator(':focus')).waitFor();
+    await page.keyboard.press('Control+o');
+    const importDialog = page.getByRole('dialog', { name: 'Bilderordner hinzufügen' });
+    await importDialog.waitFor();
+    let queuedDrop = false;
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/imports') queuedDrop = true;
+    });
+    await page.evaluate(() => {
+      for (const detail of [
+        { paths: ['/Albums/Example', '/Albums/Example'], ignored: 1 },
+        { paths: ['/Albums/Other'], ignored: 0 },
+      ]) {
+        window.dispatchEvent(new CustomEvent('face-manager:folder-drop', { detail }));
+      }
+    });
+    await importDialog.getByText('2 ausgewählte Ordner', { exact: true }).waitFor();
+    await importDialog.getByText('Einige abgelegte Elemente konnten nicht als Ordner übernommen werden.').waitFor();
+    await page.keyboard.press('Escape');
+    await importDialog.waitFor({ state: 'hidden' });
+    assert.equal(queuedDrop, false, 'Dropping or cancelling a folder unexpectedly started an import');
     const first = await marker(page);
     assert.equal(await back.isDisabled(), true);
     const pictures = page.locator('[data-workspace-page="people"] > .page-content');
@@ -49,6 +71,26 @@ module.exports = async function workspaceNavigationFlow(browser, errors, newPage
     const review = await marker(page);
     await sidebar.getByRole('button', { name: 'Karte', exact: true }).click();
     const map = await marker(page);
+    const cdp = await page.context().newCDPSession(page);
+    await page.evaluate(() => { window.pywebview = {}; });
+    const mouseButton = async (button, buttons) => {
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', button, buttons, x: 250, y: 145, clickCount: 1 });
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button, buttons: 0, x: 250, y: 145, clickCount: 1 });
+    };
+    await mouseButton('back', 8);
+    await waitForEntry(page, review.id);
+    await mouseButton('forward', 16);
+    await waitForEntry(page, map.id);
+    // A native host may deliver an auxiliary click without moving its browser cursor.
+    const hostButton = (button) => page.evaluate((value) => document.body.dispatchEvent(
+      new MouseEvent('auxclick', { button: value, bubbles: true, cancelable: true }),
+    ), button);
+    await hostButton(3);
+    await waitForEntry(page, review.id);
+    await hostButton(4);
+    await waitForEntry(page, map.id);
+    await page.evaluate(() => { delete window.pywebview; });
+    await cdp.detach();
     await back.click();
     await waitForEntry(page, review.id);
     await page.reload();

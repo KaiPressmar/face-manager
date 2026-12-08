@@ -193,6 +193,8 @@ export function subscribeToVerifiedLibraryIdentity(handler: (id: string) => void
   return () => { verifiedLibraryHandlers.delete(handler); };
 }
 
+export function getVerifiedWorkspaceLibraryId() { return verifiedLibraryId; }
+
 function ensureConnection() {
   if (source) return;
   setStatus("connecting");

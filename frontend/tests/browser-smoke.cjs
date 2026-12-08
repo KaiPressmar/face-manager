@@ -22,6 +22,7 @@ const { streetTileFixture } = require('./street-tile-fixture.cjs');
 const personDirectoryFlow = require('./person-directory-flow.cjs');
 const personSuggestionBatchFlow = require('./person-suggestion-batch-flow.cjs');
 const photoSearchFlow = require('./photo-search-flow.cjs');
+const savedFiltersFlow = require('./saved-filters-flow.cjs');
 const visualSearchFlow = require('./visual-search-flow.cjs');
 const semanticSearchFlow = require('./semantic-search-flow.cjs');
 const ubuntuStatusFlow = require('./ubuntu-status-flow.cjs');
@@ -2472,6 +2473,7 @@ async function suggestionRefreshFlow(browser, errors) {
       onlineMapDetailsFlow,
       previewFlow,
       photoSearch: (browser, errors) => photoSearchFlow(browser, errors, newPage, webBase),
+      savedFilters: (browser, errors) => savedFiltersFlow(browser, errors, newPage, webBase),
       visualSearch: (browser, errors) => visualSearchFlow(browser, errors, newPage, webBase),
       semanticSearch: (browser, errors) => semanticSearchFlow(browser, errors, newPage, webBase),
       firstAssignmentFlow,

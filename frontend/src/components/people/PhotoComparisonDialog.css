@@ -1,0 +1,101 @@
+.photo-comparison-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  display: grid;
+  place-items: center;
+  padding: clamp(6px, 2vw, 24px);
+  background: #10131bd9;
+}
+
+.photo-comparison {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(100%, 112rem);
+  height: 100%;
+  min-width: 0;
+  border: 1px solid var(--border-solid);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  color: var(--text);
+  overflow: hidden;
+}
+
+.photo-comparison__header,
+.photo-comparison__pane header,
+.photo-comparison__pane footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 8px 12px;
+}
+
+.photo-comparison h2,
+.photo-comparison h3 { margin: 0; }
+.photo-comparison h2 { font-size: 1.1rem; }
+.photo-comparison h3 {
+  flex: 1 1 7rem;
+  min-width: 0;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.photo-comparison__panes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-height: 0;
+  gap: 1px;
+  background: var(--border-solid);
+}
+
+.photo-comparison__pane {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface-1);
+}
+
+.photo-comparison__pane select {
+  max-width: 100%;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.photo-comparison__viewport {
+  position: relative;
+  display: grid;
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  min-width: 0;
+  background: #15171c;
+  color: #eef0ff;
+}
+
+.photo-comparison__viewport img {
+  display: block;
+  margin: auto;
+  max-width: none;
+}
+
+.photo-comparison__viewport p {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 12px;
+}
+
+.photo-comparison__pane footer { font-size: .8125rem; }
+
+@media (max-width: 610px) {
+  .photo-comparison__panes {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -26,11 +26,21 @@ from urllib.parse import urlsplit
 
 import uvicorn
 import webview
+from webview.dom import DOMEventHandler
+from webview.menu import Menu, MenuAction
 
 from backend.config import APP_VERSION, DB_PATH, get_error_log_path
 from backend.error_logging import configure_error_logging, install_global_exception_hooks
 from backend.services.album_export import AlbumPngExport
 from backend.services.desktop import open_path_folder, start_native_folder_picker, stop_native_folder_picker
+from backend.services.desktop_preferences import (
+    MIN_WINDOW_SIZE,
+    WindowPreferences,
+    load_desktop_zoom,
+    load_window_preferences,
+    save_desktop_zoom,
+    save_window_preferences,
+)
 from backend.services.export_file import destination_identity, write_export_file
 from backend.services.filesystem_paths import filesystem_path
 from backend.services.update_manager import register_shutdown_callback
@@ -212,6 +222,191 @@ def _folder_bridge(is_app_page: Callable[[], bool]) -> Callable[..., dict[str, s
     return open_folder
 
 
+def _windows_system_dpi() -> int:
+    from ctypes import windll
+
+    # PyWebView sets the same awareness when it creates the WinForms window.
+    # Set it before reading screen bounds so they and the DPI are both physical.
+    windll.user32.SetProcessDPIAware()
+    return windll.user32.GetDpiForSystem() or 96
+
+
+def _fit_native_screen(state: WindowPreferences) -> None:
+    try:
+        windows = sys.platform == "win32"
+        dpi = _windows_system_dpi() if windows else 96
+        screens = getattr(webview, "screens", ())
+        if not screens:
+            return
+        if windows:
+            screen = next((item for item in screens if item.x == item.y == 0), screens[0])
+            state.fit_screen(screen.width * 96 // dpi, screen.height * 96 // dpi)
+        else:
+            state.fit_screen(screens[0].width, screens[0].height)
+    except Exception:
+        logger.debug("Could not detect the desktop screen size", exc_info=True)
+
+
+def _track_native_window(window, state: WindowPreferences) -> None:
+    """Track normal bounds on the native UI thread and save on close."""
+    if sys.platform == "win32":
+        def save() -> None:
+            form = window.native
+            mode = str(form.WindowState)
+            bounds = form.Size if mode == "Normal" else form.RestoreBounds
+            # PyWebView constructs WinForms with 96-DPI AutoScaleDimensions.
+            # Persist logical sizes so WinForms can scale them on next launch.
+            dpi = form.DeviceDpi or 96
+            width, height = round(bounds.Width * 96 / dpi), round(bounds.Height * 96 / dpi)
+            if width >= MIN_WINDOW_SIZE[0] and height >= MIN_WINDOW_SIZE[1]:
+                state.width, state.height = width, height
+            if mode != "Minimized":
+                state.maximized = mode == "Maximized"
+            save_window_preferences(state)
+
+        def attach() -> None:
+            form = window.native
+
+            def remember_maximized(_sender, _args) -> None:
+                mode = str(form.WindowState)
+                if mode != "Minimized":
+                    state.maximized = mode == "Maximized"
+
+            form.Resize += remember_maximized
+    elif sys.platform.startswith("linux"):
+        def save() -> None:
+            native = window.native
+            if not hasattr(native, "is_maximized"):
+                return
+            if not iconified(native):
+                state.maximized = native.is_maximized()
+            save_window_preferences(state)
+
+        def iconified(native) -> bool:
+            from gi.repository import Gdk
+
+            surface = native.get_window()
+            return surface is not None and bool(surface.get_state() & Gdk.WindowState.ICONIFIED)
+
+        def attach() -> None:
+            native = window.native
+            if not hasattr(native, "is_maximized"):
+                return
+
+            def remember_size(_native, event) -> bool:
+                if not native.is_maximized() and not iconified(native):
+                    if event.width >= MIN_WINDOW_SIZE[0] and event.height >= MIN_WINDOW_SIZE[1]:
+                        state.width, state.height = event.width, event.height
+                return False
+
+            def remember_maximized(_native, event) -> bool:
+                from gi.repository import Gdk
+
+                if event.changed_mask & Gdk.WindowState.MAXIMIZED:
+                    state.maximized = bool(event.new_window_state & Gdk.WindowState.MAXIMIZED)
+                return False
+
+            native.connect("configure-event", remember_size)
+            native.connect("window-state-event", remember_maximized)
+    else:
+        return
+
+    window.events.before_show += attach
+    window.events.closing += save
+
+
+def _start_desktop_window(window, menus: list[Menu]) -> None:
+    if sys.platform.startswith("linux"):
+        def install_gtk_menu() -> None:
+            native = window.native
+            if not hasattr(native, "get_application"):
+                return
+            from gi.repository import Gio
+
+            app = native.get_application()
+            menubar = Gio.Menu()
+            for group_index, group in enumerate(menus):
+                submenu = Gio.Menu()
+                for action_index, item in enumerate(group.items):
+                    # GAction identifiers permit ASCII letters, digits, periods,
+                    # and hyphens. Menu labels may contain spaces and Unicode.
+                    name = f"face-manager-{group_index}-{action_index}"
+                    action = Gio.SimpleAction.new(name, None)
+                    action.connect("activate", lambda _action, _value, callback=item.function:
+                                   threading.Thread(target=callback, daemon=True).start())
+                    app.add_action(action)
+                    submenu.append(item.title, f"app.{name}")
+                menubar.append_submenu(group.title, submenu)
+            app.set_menubar(menubar)
+            native.set_show_menubar(True)
+
+        # PyWebView 5.4 derives GTK action IDs from translated labels.
+        window.events.before_show += install_gtk_menu
+        webview.start(debug=False)
+    else:
+        webview.start(debug=False, menu=menus)
+
+
+def _dropped_folders(event: dict) -> dict | None:
+    files = event.get("dataTransfer", {}).get("files", [])
+    if not files:
+        return None
+    paths: list[str] = []
+    ignored = 0
+    for file in files:
+        path = file.get("pywebviewFullPath") if isinstance(file, dict) else None
+        try:
+            if isinstance(path, str) and Path(path).is_absolute() and Path(filesystem_path(path)).is_dir():
+                if path not in paths:
+                    paths.append(path)
+                continue
+        except (OSError, ValueError):
+            pass
+        ignored += 1
+    return {"paths": paths, "ignored": ignored}
+
+
+def _desktop_actions(window, is_app_page: Callable[[], bool], origin: str) -> list[Menu]:
+    def dispatch(event: str, detail: object) -> None:
+        if not is_app_page():
+            return
+        try:
+            window.evaluate_js(
+                f"window.location.origin === {json.dumps(origin)} && "
+                f"window.dispatchEvent(new CustomEvent({json.dumps(event)}, {{detail: {json.dumps(detail)}}}))"
+            )
+        except Exception:
+            logger.debug("Could not dispatch desktop event %s", event, exc_info=True)
+
+    def command(name: str):
+        return lambda: dispatch("face-manager:command", name)
+
+    def drop(event: dict) -> None:
+        if is_app_page():
+            folders = _dropped_folders(event)
+            if folders is not None:
+                dispatch("face-manager:folder-drop", folders)
+
+    drop_handler = DOMEventHandler(drop, prevent_default=True, stop_propagation=True)
+    dragover_handler = DOMEventHandler(lambda _event: None, prevent_default=True, debounce=300)
+
+    def install_drop_handler() -> None:
+        if is_app_page():
+            document = window.dom.document
+            document.events.dragover += dragover_handler
+            document.events.drop += drop_handler
+
+    window.events.loaded += install_drop_handler
+    return [
+        Menu("Datei", [MenuAction("Bilder hinzufügen … (Strg+O)", command("import"))]),
+        Menu("Bearbeiten", [MenuAction("Suchen (Strg+F)", command("search"))]),
+        Menu("Ansicht", [
+            MenuAction("Zurück (Alt+Links)", command("back")),
+            MenuAction("Vorwärts (Alt+Rechts)", command("forward")),
+        ]),
+    ]
+
+
 def main() -> None:
     """Launch the packaged desktop application."""
     logger.info("Launching Face Manager desktop %s", APP_VERSION)
@@ -263,13 +458,17 @@ def main() -> None:
 
     try:
         origin = f"http://{host}:{port}"
+        state = load_window_preferences()
+        _fit_native_screen(state)
         window = webview.create_window(
             title=f"Face Manager {APP_VERSION}",
             url=origin,
-            width=1100,
-            height=700,
-            min_size=(320, 400),
+            width=state.width,
+            height=state.height,
+            min_size=MIN_WINDOW_SIZE,
+            maximized=state.maximized,
         )
+        _track_native_window(window, state)
 
         def is_app_page() -> bool:
             page = urlsplit(window.get_current_url() or "")
@@ -294,9 +493,18 @@ def main() -> None:
         # The picker only returns a path. Confirm the file the exporter actually found there.
         album_export = AlbumPngExport(choose_album_destination, confirm_overwrite)
         save_library_backup = _library_backup_bridge(host, port, choose_destination, confirm_overwrite)
-        window.expose(album_export.save_album_png, album_export.save_album_zip, save_library_backup, _folder_bridge(is_app_page))
+        def get_workspace_zoom() -> float | None:
+            return load_desktop_zoom() if is_app_page() else None
+
+        def set_workspace_zoom(zoom: object) -> bool:
+            return is_app_page() and save_desktop_zoom(zoom)
+
+        window.expose(
+            album_export.save_album_png, album_export.save_album_zip, save_library_backup, _folder_bridge(is_app_page),
+            get_workspace_zoom, set_workspace_zoom,
+        )
         register_shutdown_callback(window.destroy)
-        webview.start(debug=False)
+        _start_desktop_window(window, _desktop_actions(window, is_app_page, origin))
     except Exception:
         logger.exception("Desktop webview failed during startup or runtime")
         raise

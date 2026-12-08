@@ -4,6 +4,7 @@ import { useTheme } from "../../theme/ThemeContext";
 import { THEME_MODES, type ThemeMode } from "../../utils/theme";
 import { subscribeToTopic } from "../../utils/events";
 import BackgroundTasksStatus from "../import/BackgroundTasksStatus";
+import { topNavigationDialog } from "../../utils/navigationOverlays";
 import FolderPickerModal from "../shared/FolderPickerModal";
 import RuntimeStatus, { type RuntimeStatusInfo } from "./RuntimeStatus";
 
@@ -99,6 +100,7 @@ const Topbar: React.FC<{
   // Adding pictures is the one setup action that stays relevant forever, so it
   // lives here and is reachable from every view instead of behind a page.
   const [showImport, setShowImport] = useState(false);
+  const [droppedFolders, setDroppedFolders] = useState<{ paths: string[]; ignored: number }>();
   const [importNotice, setImportNotice] = useState<string[]>([]);
   const [activitiesFocusRequest, setActivitiesFocusRequest] = useState(0);
   const [activitiesOpen, setActivitiesOpen] = useState(false);
@@ -109,11 +111,30 @@ const Topbar: React.FC<{
     if (action?.destination === "import") {
       importButton.current?.focus();
       setShowImport(true);
+      onImportStateChange(true);
     } else if (action?.destination === "activities") {
       setActivitiesOpen(true);
       setActivitiesFocusRequest((value) => value + 1);
     }
-  }, [action]);
+  }, [action, onImportStateChange]);
+
+  useEffect(() => {
+    const receiveFolders = (event: Event) => {
+      const dropped = (event as CustomEvent<{ paths: string[]; ignored: number }>).detail;
+      if (!dropped || !Array.isArray(dropped.paths)) return;
+      const modal = topNavigationDialog();
+      if (modal && (!showImport || !modal.classList.contains("folder-picker-modal"))) return;
+      if (!modal) importButton.current?.focus();
+      setDroppedFolders((previous) => ({
+        paths: [...new Set([...(previous?.paths ?? []), ...dropped.paths])],
+        ignored: (previous?.ignored ?? 0) + dropped.ignored,
+      }));
+      setShowImport(true);
+      onImportStateChange(true);
+    };
+    window.addEventListener("face-manager:folder-drop", receiveFolders);
+    return () => window.removeEventListener("face-manager:folder-drop", receiveFolders);
+  }, [onImportStateChange, showImport]);
 
   useEffect(() => {
     let cancelled = false;
@@ -203,8 +224,9 @@ const Topbar: React.FC<{
             type="button"
             className="topbar-import-button"
             aria-label="Bilder hinzufügen"
+            aria-keyshortcuts="Control+O"
             onClick={() => { setShowImport(true); onImportStateChange(true); }}
-            title="Bilder aus einem oder mehreren Ordnern hinzufügen"
+            title="Bilder aus einem oder mehreren Ordnern hinzufügen (Strg+O)"
           >
             <span className="topbar-import-button__icon" aria-hidden="true">＋</span>
             <span className="topbar-import-button__label" aria-hidden="true">
@@ -239,8 +261,13 @@ const Topbar: React.FC<{
 
       {showImport && (
         <FolderPickerModal
+          droppedFolders={droppedFolders}
+          onFoldersStaged={(batch) => {
+            setDroppedFolders((current) => current === batch ? undefined : current);
+          }}
           onClose={(queuedJobIds) => {
             setShowImport(false);
+            setDroppedFolders(undefined);
             onImportStateChange(false);
             if (queuedJobIds.some((id) => !finishedImports.current.has(id))) setImportNotice(queuedJobIds);
           }}

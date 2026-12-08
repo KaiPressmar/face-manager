@@ -6,6 +6,7 @@ import PeopleWorkspace from "./components/people/PeoplePage";
 import { VisualSearchNavigationContext } from "./components/visual-search/VisualSearchNavigation";
 import type { FaceReviewGroupKey } from "./utils/api";
 import { useSharedLibrary } from "./hooks/useSharedLibrary";
+import { useDesktopCommands } from "./hooks/useDesktopCommands";
 import { useAppNavigation } from "./hooks/useAppNavigation";
 import { useUiPreferences } from "./hooks/useUiPreferences";
 import { usePhotoWorkInteraction } from "./hooks/usePhotoWorkInteraction";
@@ -246,6 +247,11 @@ const App: React.FC = () => {
   }, []);
   const navigation = useAppNavigation(initialEntry, applyEntry, clearLibraryTargets);
   const { navigate } = navigation;
+  const openImportFromCommand = useCallback(() => {
+    setTopbarAction({ destination: "import", sequence: ++helpSequence.current });
+  }, []);
+  useDesktopCommands(openImportFromCommand, navigation.step);
+
   const reviewPhotoOrigin = reviewPhotoOrigins.current.get(navigation.id);
   const originContext = () => ({ selection: geoSelection, historyId: navigation.id,
     generation: workspaceHistoryMarker(window.history.state)?.generation });

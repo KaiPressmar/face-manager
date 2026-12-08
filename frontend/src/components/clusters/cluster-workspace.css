@@ -650,3 +650,12 @@
 .shared-library--review .shared-library__decision {
   border-radius: var(--radius-md);
 }
+
+.review-page .cluster-nav-search__row--with-action {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.review-page .cluster-nav-search__row--with-action .cluster-nav-search__field {
+  min-width: 0;
+}
