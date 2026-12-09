@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect } from "react";
 import { API_BASE, apiFetch, readApiError } from "./api";
-import { subscribeToTopic } from "./events";
+import { useApiResource } from "../hooks/useApiResource";
 import type { GeoPhotoSelection } from "./geoPhotoSelection";
 
 export interface PhotoAlbum {
@@ -70,40 +70,26 @@ export const removePhotoAlbumImages = (id: string, imageIds: readonly number[]) 
     { method: "DELETE", body: { image_ids: imageIds } });
 
 export function usePhotoAlbums(active = true) {
-  const [albums, setAlbums] = useState<PhotoAlbum[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [revision, setRevision] = useState(0);
-  const reload = useCallback(() => setRevision((value) => value + 1), []);
+  const { data, loading, error, reload } = useApiResource(
+    "albums",
+    (signal) => fetchPhotoAlbums(signal),
+    {
+      active,
+      topics: ["clusters"],
+      // A library swap invalidates every album, so none may stay visible meanwhile.
+      shouldReload: (_topic, update: { reason?: string } | null) =>
+        update?.reason === "database_import" ? "reset" : update?.reason === "albums_changed",
+      fallbackError: "Alben konnten nicht geladen werden.",
+    },
+  );
 
   useEffect(() => {
     if (!active) return;
-    const unsubscribe = subscribeToTopic<{ reason?: string }>("clusters", (update) => {
-      if (update.reason === "database_import") {
-        setAlbums([]);
-        reload();
-      } else if (update.reason === "albums_changed") reload();
-    });
     window.addEventListener(albumsEvent, reload);
-    return () => {
-      unsubscribe();
-      window.removeEventListener(albumsEvent, reload);
-    };
+    return () => window.removeEventListener(albumsEvent, reload);
   }, [active, reload]);
 
-  useEffect(() => {
-    if (!active) return;
-    const controller = new AbortController();
-    setLoading(true);
-    setError("");
-    void fetchPhotoAlbums(controller.signal)
-      .then(({ albums: result }) => { if (!controller.signal.aborted) setAlbums(result); })
-      .catch((failure) => {
-        if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : "Alben konnten nicht geladen werden.");
-      })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [active, revision]);
-
-  return { albums, loading, error, reload };
+  return { albums: data?.albums ?? EMPTY_ALBUMS, loading, error, reload };
 }
+
+const EMPTY_ALBUMS: PhotoAlbum[] = [];
