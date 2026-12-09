@@ -4,7 +4,7 @@ import type { TopbarAction } from "./components/layout/Topbar";
 import type { HelpAdvance, HelpDestination, HelpMapAction, HelpTopic } from "./components/shared/helpTopics";
 import PeopleWorkspace from "./components/people/PeoplePage";
 import PersonWorkspaceNavigation from "./components/clusters/PersonWorkspaceNavigation";
-import { VisualSearchNavigationContext } from "./components/visual-search/VisualSearchNavigation";
+import { VisualSearchNavigationContext, type VisualSearchOpenOptions } from "./components/visual-search/VisualSearchNavigation";
 import type { FaceReviewGroupKey } from "./utils/api";
 import { useSharedLibrary } from "./hooks/useSharedLibrary";
 import { useDesktopCommands } from "./hooks/useDesktopCommands";
@@ -369,8 +369,8 @@ const App: React.FC = () => {
   const handleOpenImages = useCallback((selection: GeoPhotoSelection) => {
     navigate(photoEntry(selection));
   }, [navigate]);
-  const openVisualMatches = useCallback((imageIds: number[], kind?: "semantic") => {
-    handleOpenImages({ image_ids: imageIds, visual_search: kind ?? true });
+  const openVisualMatches = useCallback((imageIds: number[], kind?: "semantic", options?: VisualSearchOpenOptions) => {
+    handleOpenImages({ image_ids: imageIds, visual_search: kind ?? true, ...(options?.favoritesOnly && { favorites_only: true as const }) });
   }, [handleOpenImages]);
 
   const handleChangeGeoSelection = useCallback((selection?: GeoPhotoSelection) => {

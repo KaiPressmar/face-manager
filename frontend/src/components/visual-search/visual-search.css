@@ -203,6 +203,16 @@
   min-width: 0;
 }
 
+.visual-search-dialog__match-item { position: relative; }
+
+/* Display-only heart over the thumbnail corner; the match button stays one control. */
+.visual-search-dialog__match-favorite {
+  position: absolute;
+  top: 9px;
+  inset-inline-end: 9px;
+  pointer-events: none;
+}
+
 .visual-search-dialog__match {
   display: grid;
   grid-template-rows: auto 1fr auto;

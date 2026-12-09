@@ -72,11 +72,12 @@ interface Props {
   from: string;
   to: string;
   albumId: string;
+  favoritesOnly?: boolean;
   onSelect: (place: ObservedPlace, period?: ObservedPlacePeriod) => void;
   onSetHome?: (place: TravelHome) => void;
 }
 
-export default function MapObservedPlaces({ active, revision, from, to, albumId, onSelect, onSetHome }: Props) {
+export default function MapObservedPlaces({ active, revision, from, to, albumId, favoritesOnly = false, onSelect, onSetHome }: Props) {
   const panel = useRef<HTMLDetailsElement>(null);
   const summary = useRef<HTMLElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
@@ -87,7 +88,7 @@ export default function MapObservedPlaces({ active, revision, from, to, albumId,
   const [failure, setFailure] = useState<{ key: string; offset: number; message: string }>();
   const [visibleLimit, setVisibleLimit] = useState(RESULTS_PER_PAGE);
   const [focusedPlace, setFocusedPlace] = useState<string>();
-  const scope = JSON.stringify([from, to, albumId]);
+  const scope = JSON.stringify([from, to, albumId, favoritesOnly]);
   const requestKey = JSON.stringify([scope, revision]);
   const latest = pages.latest?.scope === scope ? pages.latest : undefined;
   const current = latest?.revision === revision ? latest : undefined;
@@ -111,6 +112,7 @@ export default function MapObservedPlaces({ active, revision, from, to, albumId,
     if (from) params.set("from_date", from);
     if (to) params.set("to_date", to);
     if (albumId) params.set("album_id", albumId);
+    if (favoritesOnly) params.set("favorites_only", "true");
     const request = apiFetch(`${API_BASE}/map/observed-places?${params}`, { signal: controller.signal }).then(async (response) => {
       if (!response.ok) throw new Error(await readApiError(response, "Fotoorte konnten nicht geladen werden."));
       return response.json() as Promise<{ places: Cell[]; next_offset: number | null }>;
@@ -126,7 +128,7 @@ export default function MapObservedPlaces({ active, revision, from, to, albumId,
       if (!controller.signal.aborted) setFailure({ key: requestKey, offset, message: reason instanceof Error ? reason.message : "Fotoorte konnten nicht geladen werden." });
     });
     return () => controller.abort();
-  }, [loading, from, to, albumId, offset, scope, requestKey, revision]);
+  }, [loading, from, to, albumId, favoritesOnly, offset, scope, requestKey, revision]);
 
   const visible = useMemo(() => {
     if (!open || !displayed) return [];

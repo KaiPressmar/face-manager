@@ -5,6 +5,8 @@ export interface PhotoFilter {
   statuses: string[];
   fromDate?: string;
   toDate?: string;
+  /** Only favorite photos. Filters saved before favorites existed lack the field. */
+  favoritesOnly?: boolean;
 }
 
 export interface ReviewFilter {

@@ -184,7 +184,8 @@ export function SavedPhotoFilters({ value, canSave = true, onApply }: FilterProp
     (entries) => entries.length <= 100 && entries.every((item) => item.trim().length && item.length <= 4096),
   ) && value.statuses.every((status) => PHOTO_STATUSES.has(status))
     && isOptionalIsoDay(value.fromDate) && isOptionalIsoDay(value.toDate)
-    && (!value.fromDate || !value.toDate || value.fromDate <= value.toDate);
+    && (!value.fromDate || !value.toDate || value.fromDate <= value.toDate)
+    && (value.favoritesOnly === undefined || typeof value.favoritesOnly === "boolean");
   const reason = !canSave ? "In Alben und Sonderauswahlen kannst du gespeicherte Filter öffnen. Zum Speichern öffne zuerst die Bilderübersicht."
     : "Verkleinere die aktuelle Filterauswahl, um sie zu speichern.";
   return <FilterButton kind="photos" value={value} onApply={onApply} canSave={canSave && fits} unavailableReason={reason} />;

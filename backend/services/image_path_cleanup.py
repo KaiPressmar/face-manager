@@ -38,6 +38,7 @@ class _CleanupImpact:
     faces: tuple[tuple, ...]
     memberships: tuple[tuple, ...]
     album_covers: tuple[tuple, ...]
+    favorites: tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,7 @@ class _CleanupReview:
             "assignments": sum(face[3] is not None and face[4] == "active" for face in self.impact.faces),
             "album_memberships": len(self.impact.memberships),
             "album_covers": len(self.impact.album_covers),
+            "favorites": len(self.impact.favorites),
         }
 
 
@@ -442,6 +444,11 @@ class ImagePathCleanup:
                 """SELECT album.id, album.cover_image_id FROM cleanup_photo
                    JOIN album ON album.cover_image_id = cleanup_photo.id
                    ORDER BY album.id"""
+            )),
+            favorites=tuple(row[0] for row in conn.execute(
+                """SELECT image_favorite.image_id
+                   FROM cleanup_photo JOIN image_favorite ON image_favorite.image_id = cleanup_photo.id
+                   ORDER BY image_favorite.image_id"""
             )),
         )
 

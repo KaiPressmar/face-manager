@@ -281,7 +281,7 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({
         <section ref={confirmation} className="settings-card library-maintenance-dialog"
           role="dialog" aria-modal="true" aria-labelledby="remove-missing-photos-title">
           <h2 id="remove-missing-photos-title">Auswirkungen der Bereinigung</h2>
-          <p>Die Bereinigung entfernt Einträge aus der Bibliothek. Fehlt der letzte Speicherort eines Fotos, werden dessen Gesichter, Zuordnungen und Albumzugehörigkeiten entfernt.</p>
+          <p>Die Bereinigung entfernt Einträge aus der Bibliothek. Fehlt der letzte Speicherort eines Fotos, werden dessen Gesichter, Zuordnungen, Albumzugehörigkeiten und Favoriten-Markierung entfernt.</p>
           {error ? <p role="alert">{error}</p> : running ? <p role="status">Die Auswirkungen werden geprüft…</p>
             : review && review.paths > 0 ? <>
               <ul>
@@ -290,7 +290,8 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({
                 <li>{countWithLabel(review.faces, "Gesicht", "Gesichter")}, davon {countWithLabel(review.assignments,
                   "bestätigte Personenzuordnung", "bestätigte Personenzuordnungen")}</li>
                 <li>{countWithLabel(review.album_memberships, "Albumzugehörigkeit", "Albumzugehörigkeiten")}
-                  {review.album_covers > 0 && `, ${countWithLabel(review.album_covers, "Albumtitelbild", "Albumtitelbilder")}`}</li>
+                  {review.album_covers > 0 && `, ${countWithLabel(review.album_covers, "Albumtitelbild", "Albumtitelbilder")}`}
+                  {(review.favorites ?? 0) > 0 && `, ${countWithLabel(review.favorites ?? 0, "Favorit", "Favoriten")}`}</li>
               </ul>
               <p>Face Manager prüft diese Auswahl vor dem Entfernen erneut. Bei Änderungen ist eine neue Vorschau erforderlich.</p>
             </> : pathCleanup?.status === "failed" ? <p role="alert">Die Vorschau konnte nicht erstellt werden.</p>

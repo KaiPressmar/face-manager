@@ -246,3 +246,32 @@
   inset-block-end: auto;
   transform: translate(-50%, -50%);
 }
+
+/* Favorite heart in the header: dark media surface, label stays visible in compact windows. */
+.fullscreen-gallery .gallery-header .gallery-actions .favorite-toggle {
+  color: var(--text-strong);
+}
+
+.fullscreen-gallery .gallery-header .gallery-actions .favorite-toggle.favorite-toggle--active,
+.fullscreen-gallery .gallery-header .gallery-actions .favorite-toggle--active .favorite-toggle__icon {
+  color: var(--media-favorite);
+}
+
+.fullscreen-gallery .gallery-header .gallery-actions .favorite-toggle .favorite-toggle__icon {
+  display: inline-flex;
+  font-size: 1rem;
+}
+
+.fullscreen-gallery .gallery-header .gallery-actions .favorite-toggle__error {
+  align-self: center;
+  color: #ffb4b4;
+}
+
+@media (max-width: 850px) {
+  .fullscreen-gallery .gallery-actions .favorite-toggle .favorite-toggle__icon { display: none; }
+
+  .fullscreen-gallery .gallery-actions .favorite-toggle .favorite-toggle__label {
+    display: inline;
+    font-size: .8125rem;
+  }
+}

@@ -1588,7 +1588,8 @@ def get_image_detail_rows(image_id: int, *, include_archived: bool = False):
                 f.cluster_id,
                 p.name AS person_name,
                 f.review_status,
-                f.is_manual
+                f.is_manual,
+                EXISTS (SELECT 1 FROM image_favorite fav WHERE fav.image_id = i.id) AS is_favorite
             FROM image i
             LEFT JOIN ranked_locations location
               ON location.image_id = i.id AND location.location_rank = 1
@@ -1929,7 +1930,10 @@ def list_images_page(
                 f.bbox_h,
                 f.cluster_id,
                 p.name AS person_name,
-                f.review_status
+                f.review_status,
+                EXISTS (
+                    SELECT 1 FROM image_favorite fav WHERE fav.image_id = paged_images.image_id
+                ) AS is_favorite
             FROM paged_images
             {image_join} image i ON i.id = paged_images.image_id
             LEFT JOIN face f ON f.image_id = paged_images.image_id
