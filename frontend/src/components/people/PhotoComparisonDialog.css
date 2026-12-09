@@ -99,3 +99,12 @@
     grid-template-rows: repeat(2, minmax(0, 1fr));
   }
 }
+
+.photo-comparison__pane header .favorite-toggle {
+  flex: none;
+  color: var(--text);
+}
+
+.photo-comparison__pane header .favorite-toggle.favorite-toggle--active { color: var(--theme-favorite); }
+
+.photo-comparison__pane header .favorite-toggle__error { flex-basis: 100%; }

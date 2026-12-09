@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { imageFileUrl, imageThumbnailUrl } from "../../utils/api";
+import FavoriteToggle from "../shared/FavoriteToggle";
 import "./PhotoComparisonDialog.css";
 
 const zoomLevels = [1, 1.5, 2, 3, 4];
@@ -20,6 +21,8 @@ function moveTo(view: HTMLElement, position: ReturnType<typeof scrollFraction>) 
 export interface ComparisonPhoto {
   id: number;
   filename?: string | null;
+  /** Loaded favorite state; only used when the dialog offers favorites. */
+  is_favorite?: boolean;
 }
 
 interface PhotoPaneProps {
@@ -29,9 +32,10 @@ interface PhotoPaneProps {
   onZoom: (zoom: number) => void;
   onScroll: () => void;
   viewRef: (view: HTMLDivElement | null) => void;
+  favorites: boolean;
 }
 
-function PhotoPane({ photo, index, zoom, onZoom, onScroll, viewRef }: PhotoPaneProps) {
+function PhotoPane({ photo, index, zoom, onZoom, onScroll, viewRef, favorites }: PhotoPaneProps) {
   const view = useRef<HTMLDivElement | null>(null);
   const position = useRef({ x: .5, y: .5 });
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -58,6 +62,7 @@ function PhotoPane({ photo, index, zoom, onZoom, onScroll, viewRef }: PhotoPaneP
   return <section className="photo-comparison__pane" aria-label={name}>
     <header>
       <h3 title={name}>{name}</h3>
+      {favorites && <FavoriteToggle imageId={photo.id} loaded={photo.is_favorite} filename={name} variant="inline" />}
       <label>Zoom <select value={zoom} onChange={(event) => onZoom(Number(event.target.value))}
         aria-label={`Zoom für ${name}`}>
         {zoomLevels.map((level) => <option key={level} value={level}>
@@ -95,9 +100,11 @@ function PhotoPane({ photo, index, zoom, onZoom, onScroll, viewRef }: PhotoPaneP
   </section>;
 }
 
-export default function PhotoComparisonDialog({ photos, onClose }: {
+export default function PhotoComparisonDialog({ photos, onClose, favorites = false }: {
   photos: readonly [ComparisonPhoto, ComparisonPhoto];
   onClose: () => void;
+  /** Show the heart per photo; only for full photo data from the library. */
+  favorites?: boolean;
 }) {
   const dialog = useRef<HTMLDivElement>(null);
   const viewports = useRef<Array<HTMLDivElement | null>>([]);
@@ -141,7 +148,7 @@ export default function PhotoComparisonDialog({ photos, onClose }: {
         <button type="button" className="secondary-button" onClick={onClose}>Schließen</button>
       </header>
       <div className="photo-comparison__panes">
-        {photos.map((photo, index) => <PhotoPane key={photo.id} photo={photo} index={index} zoom={zoom[index]}
+        {photos.map((photo, index) => <PhotoPane key={photo.id} photo={photo} index={index} zoom={zoom[index]} favorites={favorites}
           onZoom={(value) => setZoom((current) => sync ? [value, value] : index === 0 ? [value, current[1]] : [current[0], value])}
           viewRef={(element) => { viewports.current[index] = element; }} onScroll={() => syncScroll(index)} />)}
       </div>

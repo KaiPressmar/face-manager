@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { faceCropUrl, imageThumbnailUrl, type FaceImage } from "../../utils/api";
 import { subscribeToTopic } from "../../utils/events";
+import { useFavoritesRefresh } from "../../utils/favorites";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { navigationHash } from "../../utils/navigation";
 import { pathBasename } from "../../utils/pathDisplay";
@@ -10,6 +11,7 @@ import {
 } from "../../utils/personDirectoryApi";
 import type { NavigateToFaceGroup } from "../people/FaceOverlay";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
+import FavoriteToggle, { FavoriteHeartIcon } from "../shared/FavoriteToggle";
 import PersonManagement from "./PersonManagement";
 import "./person-directory.css";
 
@@ -161,11 +163,18 @@ export default function PersonDirectory({
   const [profile, setProfile] = useState<{ id: number; value?: PersonDirectoryEntry | null; error?: string }>();
   const [profileRetry, setProfileRetry] = useState(0);
   const [gallery, setGallery] = useState<{ personId: number; imageId: number; pendingIndex?: number }>();
+  // The favorites filter belongs to the person whose photos are shown.
+  const [favoriteFilter, setFavoriteFilter] = useState<{ personId: number; value: boolean }>();
+  const favoritesOnly = personId != null && favoriteFilter?.personId === personId && favoriteFilter.value;
+  const retainedPhoto = useRef<{ photo: FaceImage; index: number }>();
   const profileOpen = personId != null;
   const version = revision + localRevision;
 
   const [pagingKey, setPagingKey] = useState(0);
   const [savedPaging, setSavedPaging] = useState<{ query: string; personId?: number; people: number; photos: number }>();
+  const favoritesRefresh = useCallback(() => setLocalRevision((value) => value + 1), []);
+  // A heart only changes the list while it is filtered; missed events reload it too.
+  useFavoritesRefresh(active && profileOpen && favoritesOnly, favoritesRefresh);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search.trim()), 160);
@@ -175,15 +184,15 @@ export default function PersonDirectory({
   const loadPeople = useCallback((offset: number, signal: AbortSignal) =>
     fetchPersonDirectory({ search: query, offset, limit: PAGE_SIZE, signal }), [query]);
   const loadPhotos = useCallback((offset: number, signal: AbortSignal) =>
-    fetchPersonPhotos(personId!, { offset, limit: PAGE_SIZE, signal }), [personId]);
+    fetchPersonPhotos(personId!, { offset, limit: PAGE_SIZE, signal, favoritesOnly }), [personId, favoritesOnly]);
   const people = usePagedResults(`${libraryRevision}:${pagingKey}:${query}`, version + manualRevision, active && !profileOpen,
     loadPeople, savedPaging?.query === query ? savedPaging.people : 0);
-  const photos = usePagedResults(`${libraryRevision}:${pagingKey}:${personId}`, version, active && profileOpen,
+  const photos = usePagedResults(`${libraryRevision}:${pagingKey}:${personId}:${favoritesOnly ? "favorites" : "all"}`, version, active && profileOpen,
     loadPhotos, savedPaging && savedPaging.personId === personId ? savedPaging.photos : 0);
 
   useWorkspaceNavigation("person-directory", {
     capture: () => ({
-      search, query, lastPerson: lastPerson.current,
+      search, query, lastPerson: lastPerson.current, favoriteFilter,
       paging: {
         query, personId,
         people: Math.max(people.page?.items.length ?? 0, savedPaging?.query === query ? savedPaging.people : 0),
@@ -195,6 +204,7 @@ export default function PersonDirectory({
       setQuery(saved?.query ?? "");
       lastPerson.current = saved?.lastPerson;
       setSavedPaging(saved?.paging);
+      setFavoriteFilter(saved?.favoriteFilter);
       if (!saved) setPagingKey((key) => key + 1);
       setManaging(false);
       setGallery(undefined);
@@ -261,9 +271,18 @@ export default function PersonDirectory({
     setGallery(undefined);
   }, [active, personId]);
 
-  const photoItems = photos.page?.items ?? [];
+  const listedPhotos = photos.page?.items ?? [];
   const currentGallery = active && gallery?.personId === personId ? gallery : undefined;
-  const galleryIndex = currentGallery ? photoItems.findIndex(({ id }) => id === currentGallery.imageId) : -1;
+  const listedIndex = currentGallery ? listedPhotos.findIndex(({ id }) => id === currentGallery.imageId) : -1;
+  if (currentGallery && listedIndex >= 0) retainedPhoto.current = { photo: listedPhotos[listedIndex], index: listedIndex };
+  // Unmarking the open photo while the favorites filter is active removes it
+  // from the list; the gallery stays on it until the viewer moves on.
+  const retained = favoritesOnly && currentGallery && listedIndex < 0 && !photos.loading
+    && retainedPhoto.current?.photo.id === currentGallery.imageId ? retainedPhoto.current : undefined;
+  const photoItems = retained
+    ? [...listedPhotos.slice(0, retained.index), retained.photo, ...listedPhotos.slice(retained.index)]
+    : listedPhotos;
+  const galleryIndex = retained ? Math.min(retained.index, listedPhotos.length) : listedIndex;
   const activeProfile = profile?.id === personId ? profile : undefined;
   const person = activeProfile?.value;
 
@@ -352,7 +371,7 @@ export default function PersonDirectory({
             <div className="person-directory__identity">
               <h1 ref={heading} tabIndex={-1} data-workspace-entry-heading>{person?.name ?? "Person"}</h1>
               {person && <div className="person-directory__profile-meta">
-                <p>{countWithLabel(photos.page?.total ?? person.photo_count, "Foto", "Fotos")}</p>
+                <p>{countWithLabel(favoritesOnly ? person.photo_count : photos.page?.total ?? person.photo_count, "Foto", "Fotos")}</p>
                 <button type="button" className="person-directory__manage" onClick={() => setManaging(true)}>Person verwalten</button>
               </div>}
             </div>
@@ -369,20 +388,33 @@ export default function PersonDirectory({
             : !person ? <p role="status">Personenprofil wird geladen …</p> : (
             <>
               <section className="person-directory__photos" aria-label="Fotos" aria-busy={photos.loading}>
-                {photoItems.length > 0 && (
+                <div className="person-directory__photo-tools" role="group" aria-label="Fotofilter">
+                  <button type="button" className={`secondary-button person-directory__favorites${favoritesOnly ? " person-directory__favorites--active" : ""}`}
+                    aria-pressed={favoritesOnly} title={favoritesOnly ? "Nur Favoriten werden angezeigt" : "Nur Favoriten anzeigen"}
+                    onClick={() => setFavoriteFilter({ personId: person.id, value: !favoritesOnly })}>
+                    <FavoriteHeartIcon filled={favoritesOnly} />
+                    Favoriten
+                  </button>
+                </div>
+                {listedPhotos.length > 0 && (
                   <ul className="person-directory__grid person-directory__grid--photos">
-                    {photoItems.map((photo) => (
+                    {listedPhotos.map((photo) => (
                       <li key={photo.id} data-image-id={photo.id}>
                         <button type="button" className="person-directory__tile"
                           aria-label={`Foto öffnen: ${photo.filename || pathBasename(photo.image_path) || "Foto"}`}
                           onClick={() => openPhoto(photo.id)}>
                           <Preview src={imageThumbnailUrl(photo.id)} fallback="Vorschau nicht verfügbar" />
                         </button>
+                        <FavoriteToggle imageId={photo.id} loaded={photo.is_favorite} variant="overlay"
+                          filename={photo.filename || pathBasename(photo.image_path) || "Foto"}
+                          className="person-directory__favorite" />
                       </li>
                     ))}
                   </ul>
                 )}
-                {photos.page && photoItems.length === 0 && <p>Für diese Person sind keine Fotos vorhanden.</p>}
+                {photos.page && listedPhotos.length === 0 && !photos.loading && (favoritesOnly
+                  ? <p>Noch keine Favoriten unter den Fotos dieser Person.</p>
+                  : <p>Für diese Person sind keine Fotos vorhanden.</p>)}
                 <PageControls loading={photos.loading} error={photos.error} hasMore={photos.page?.has_more}
                   loadMore={photos.loadMore} itemLabel="Fotos" />
               </section>
@@ -408,7 +440,7 @@ export default function PersonDirectory({
                     onManualFaceSaved?.(detail, faceId);
                   }}
                   sequence={{
-                    activeIndex: galleryIndex, length: photos.page?.has_more ? photos.page.total : photoItems.length,
+                    activeIndex: galleryIndex, length: photos.page?.has_more ? photos.page.total + (retained ? 1 : 0) : photoItems.length,
                     onChange: navigatePhoto, itemLabel: "Foto", wrap: false,
                     loading: pendingIndex !== undefined && photos.loading,
                     error: pendingIndex !== undefined ? photos.error : undefined,

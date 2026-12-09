@@ -642,3 +642,11 @@
 @media (prefers-reduced-motion: reduce) {
   .image-gallery-card__favorite.favorite-toggle--overlay:not(.favorite-toggle--active) { transition: none; }
 }
+
+.filter-bar__control--favorites {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.filter-bar__control--favorites[aria-pressed="true"] .favorite-heart { color: var(--theme-favorite); }

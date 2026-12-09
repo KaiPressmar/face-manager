@@ -1582,7 +1582,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         />
       )}
 
-      {active && comparison && <PhotoComparisonDialog photos={comparison} onClose={() => setComparison(undefined)} />}
+      {active && comparison && <PhotoComparisonDialog photos={comparison} favorites onClose={() => setComparison(undefined)} />}
 
       {showFolderFilter && (
         <FolderFilterModal
