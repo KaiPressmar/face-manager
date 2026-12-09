@@ -53,13 +53,15 @@ from .config import (
     get_frontend_dist_dir,
 )
 from .db.errors import sqlite_is_busy
-from .db.schema import get_conn, init_db, sqlite_busy_timeout
+from .db.migrations import SCHEMA_VERSION, LibraryNewerThanAppError
+from .db.schema import count_embedding_space_mismatches, get_conn, init_db, sqlite_busy_timeout
 from .error_logging import (
     DEFAULT_FILE_LOG_LEVEL,
     configure_error_logging,
     install_global_exception_hooks,
 )
-from .models.face_model import get_compute_mode, get_runtime_provider_details
+from .models.embedding_space import CANONICAL_EMBEDDING_SPACE
+from .models.face_model import get_active_embedding_space, get_compute_mode, get_runtime_provider_details
 from .models.semantic_model import SEMANTIC_ENCODER_VERSION, load_semantic_encoder
 from .models.visual_model import VISUAL_ENCODER_VERSION, load_visual_encoder
 from .services.archive_repair import (
@@ -305,6 +307,14 @@ def validate_database_file(path: Path) -> dict[str, int]:
     try:
         conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
         conn.execute("PRAGMA trusted_schema = OFF")
+        if conn.execute("PRAGMA user_version").fetchone()[0] > SCHEMA_VERSION:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Diese Sicherung wurde mit einer neueren Version von Face Manager erstellt. "
+                    "Installiere die aktuelle Version, um sie wiederherzustellen."
+                ),
+            )
         rows = conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'"
         ).fetchall()
@@ -333,6 +343,50 @@ def validate_database_file(path: Path) -> dict[str, int]:
             conn.close()
 
 
+def _refuse_newer_library(error: LibraryNewerThanAppError) -> None:
+    """Keep a library from a newer app closed and unchanged."""
+    logger.error(
+        "Library schema version %s at %s is newer than supported version %s; it stays closed",
+        error.library_version, DB_PATH, error.supported_version,
+    )
+    library.set_recovery_required(True, reason=error.reason)
+
+
+_embedding_space_lock = threading.Lock()
+_embedding_space_status: tuple[str, int] | None = None
+
+
+def _refresh_embedding_space_status(space: str | None = None) -> tuple[str, int] | None:
+    """Count stored embeddings from another model setup and log them once."""
+    global _embedding_space_status
+    space = space or get_active_embedding_space() or CANONICAL_EMBEDDING_SPACE
+    try:
+        with closing(get_conn()) as conn:
+            mismatches = count_embedding_space_mismatches(conn, space)
+    except sqlite3.Error:
+        logger.warning("Could not check the embedding space of stored faces", exc_info=True)
+        return None
+    if mismatches:
+        logger.warning(
+            "%s stored faces were analyzed with a different face model setup than %s", mismatches, space,
+        )
+    with _embedding_space_lock:
+        _embedding_space_status = (space, mismatches)
+    return _embedding_space_status
+
+
+def _embedding_space_details() -> dict:
+    space = get_active_embedding_space() or CANONICAL_EMBEDDING_SPACE
+    with _embedding_space_lock:
+        status = _embedding_space_status
+    if status is None or status[0] != space:
+        status = _refresh_embedding_space_status(space)
+    return {
+        "embedding_space": space,
+        "embedding_space_mismatch_count": status[1] if status is not None else None,
+    }
+
+
 _startup_database = Path(DB_PATH)
 _recovered_at_startup = None
 try:
@@ -340,11 +394,18 @@ try:
     if _recovered_at_startup is RestoreOutcome.ROLLBACK:
         init_db(recover=False, scan_sources=False)
         commit_restore(_startup_database)
+except LibraryNewerThanAppError as error:
+    _refuse_newer_library(error)
 except (LibraryRecoveryError, OSError, HTTPException, sqlite3.Error):
     logger.exception("The interrupted library restore requires attention")
     library.set_recovery_required(True)
 if not library.recovery_required and _recovered_at_startup is None:
-    init_db(scan_sources=False)
+    try:
+        init_db(scan_sources=False)
+    except LibraryNewerThanAppError as error:
+        _refuse_newer_library(error)
+if not library.recovery_required:
+    _refresh_embedding_space_status()
 
 _import_activity_lock = threading.Lock()
 _import_progress_review_cache = AppCache(default_ttl_seconds=1.0, max_entries=4, max_bytes=128 * 1024)
@@ -1524,6 +1585,7 @@ async def log_unhandled_request_errors(request: Request, call_next):
                 content = {"detail": error.detail}
                 if error.status_code == 503 and library.recovery_required:
                     content["code"] = "library_recovery_required"
+                    content["reason"] = library.recovery_reason
                 return JSONResponse(status_code=error.status_code, content=content)
         response = await call_next(request)
         if (response.status_code >= 400 and request.method in {"GET", "HEAD"}
@@ -1763,6 +1825,7 @@ def api_runtime():
         hardware = linux_hardware_inventory()
     return {
         **get_runtime_provider_details(),
+        **_embedding_space_details(),
         "host_platform": platform,
         "display_platform": platform,
         "hardware": hardware,
@@ -2385,6 +2448,7 @@ def api_undo_archive_repair(selection: _ArchiveRepairUndo):
 
 def _initialize_restored_library(*, from_backup: bool = True) -> int:
     init_db(recover=False, scan_sources=False)
+    _refresh_embedding_space_status()
     rename_quarantined_count = 0
     if from_backup:
         # A backup can contain the same journal epoch and sequence as a local
@@ -2414,6 +2478,8 @@ if _recovered_at_startup is RestoreOutcome.EXTERNAL:
     try:
         _initialize_interrupted_restore(_recovered_at_startup)
         commit_restore(_startup_database)
+    except LibraryNewerThanAppError as error:
+        _refuse_newer_library(error)
     except (LibraryRecoveryError, OSError, HTTPException, sqlite3.Error):
         logger.exception("The interrupted external restore could not be completed")
         library.set_recovery_required(True)

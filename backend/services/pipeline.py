@@ -520,6 +520,17 @@ class _BudgetedFaceModel:
     def shared_pipeline_signature(self):
         return self._model.shared_pipeline_signature()
 
+    @property
+    def embedding_space(self):
+        return self._model.embedding_space
+
+
+def _model_embedding_space(model) -> str | None:
+    """Return the space of the vectors the active model writes."""
+    space = getattr(model, "embedding_space", None)
+    # Test doubles without a model identity leave the space unrecorded.
+    return space if isinstance(space, str) else None
+
 
 class ImportProcessor:
     """Process one folder import at a time.
@@ -1204,6 +1215,9 @@ class ImportProcessor:
             faces = shared_faces
         if image_np is not None:
             faces = [{**face, "comparison_quality": face_comparison_quality(image_np, face["bbox"])} for face in faces]
+        # Shared results are accepted only for the local pipeline signature,
+        # which includes the weights. They belong to the local model's space.
+        embedding_space = _model_embedding_space(model) if faces else None
         distance_threshold = get_cluster_distance_threshold(conn=connection)
         prepared_clusterer = clusterer
 
@@ -1223,7 +1237,7 @@ class ImportProcessor:
             assert prepared_clusterer is not None
             committed = self._commit_faces(
                 cursor, connection, image_id, faces, prepared_clusterer, distance_threshold, pending_source,
-                import_job_id=import_job_id,
+                import_job_id=import_job_id, embedding_space=embedding_space,
             )
 
         invalidate_image_query_cache()
@@ -1277,6 +1291,7 @@ class ImportProcessor:
         pending_source: HashedImage | None,
         *,
         import_job_id: str | None = None,
+        embedding_space: str | None = None,
     ) -> tuple[int, list[int], list[tuple[int, tuple[int, int, int, int]]]] | None:
         """Persist prepared faces, or only attach the path for a raced duplicate."""
         index_dirty = False
@@ -1351,9 +1366,9 @@ class ImportProcessor:
                     """
                     INSERT INTO face(
                         image_id, bbox_x, bbox_y, bbox_w, bbox_h,
-                        cluster_id, review_status, embedding, comparison_quality
+                        cluster_id, review_status, embedding, embedding_space, comparison_quality
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         image_id,
@@ -1364,6 +1379,7 @@ class ImportProcessor:
                         cluster_id,
                         FACE_REVIEW_STATUS_ACTIVE,
                         embedding.astype("float32").tobytes(),
+                        embedding_space,
                         face.get("comparison_quality"),
                     ),
                 )
