@@ -62,7 +62,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Ordner importieren",
-        text: "Öffne „Bilder hinzufügen“ (im schmalen Fenster „Import“) und nutze „Ordner auswählen“. Prüfe die Liste und starte den Import. In den Aktivitäten kannst du den Fortschritt verfolgen.",
+        text: "Öffne „Bilder hinzufügen“ über das Plus in der Kopfleiste und nutze „Ordner auswählen“. Prüfe die Liste und starte den Import. In den Aktivitäten kannst du den Fortschritt verfolgen.",
         note: "Mit Strg+O öffnest du die Importauswahl. In der Desktop-App kannst du Ordner aus dem Dateimanager ablegen. Einen eingegebenen Pfad übernimmst du mit „Zur Liste hinzufügen“.",
         action: openImport,
         anchors: ["import"],
@@ -75,9 +75,9 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Aufnahmezeitraum eingrenzen",
-        text: "Wähle unter „Zeitraum“ ein Start- und Enddatum. Du kannst auch nur eine Grenze setzen, um Fotos ab oder bis zu einem bestimmten Datum zu sehen.",
+        text: "Öffne „Filter und Sortierung“ und wähle unter „Zeitraum“ ein Start- und Enddatum. Du kannst auch nur eine Grenze setzen, um Fotos ab oder bis zu einem bestimmten Datum zu sehen.",
         emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du den Zeitraum bei den Filtern.",
-        anchors: ["photo-dates"],
+        anchors: ["photo-dates", "photo-filters"],
       },
       {
         title: "Fotos suchen",
@@ -87,7 +87,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Mit einem Beispielbild suchen",
-        text: "Wähle „Mit Bild suchen“, um zum Beispiel für einen Ausschnitt ähnliche Fotos zu finden. In der Galerie kannst du mit „Ähnliche Fotos“ vom geöffneten Bild ausgehen.",
+        text: "Wähle unter „Sucharten“ die Option „Mit Bild suchen“, um zum Beispiel für einen Ausschnitt ähnliche Fotos zu finden. In der Galerie kannst du mit „Ähnliche Fotos“ vom geöffneten Bild ausgehen.",
         note: "Nach dem Einschalten erfasst Face Manager deine Fotos im Hintergrund. Bereits erfasste Fotos sind sofort durchsuchbar.",
         anchors: ["visual-photo-search", "photo-search"],
       },
@@ -134,13 +134,13 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Aufnahmeorte suchen",
-        text: "Unter „Ort suchen“ findest du Orte aus deinen Fotos. Wähle einen Treffer, um den Ort auf der Karte zu sehen, oder grenze die Suche auf ein Aufnahmejahr ein.",
-        anchors: ["map-search"],
+        text: "Unter „Ort suchen“ findest du Orte aus deinen Fotos. In einem schmalen Fenster öffnest du die Suche über „Kartenfilter“. Wähle einen Treffer, um den Ort auf der Karte zu sehen, oder grenze die Suche auf ein Aufnahmejahr ein.",
+        anchors: ["map-search", "map-filters"],
       },
       {
         title: "Kartenausschnitt auswählen",
         text: "Mit „Sichtbaren Bereich wählen“ übernimmst du den ganzen sichtbaren Ausschnitt. Wähle „Bereich wählen“ und ziehe ein Rechteck für einen eigenen Ausschnitt.",
-        anchors: ["map-area"],
+        anchors: ["map-area", "map-position"],
       },
     ],
   },
@@ -150,7 +150,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Fotos in zeitlicher Reihenfolge sehen",
-        text: "Wechsle zu „Verlauf“ und grenze den Zeitraum ein. Wenn du bereits Fotos auf der Karte ausgewählt hast, nutze „Verlauf dieser Auswahl“.",
+        text: "Wechsle zu „Verlauf“ und grenze den Zeitraum ein. Wenn du bereits Fotos auf der Karte ausgewählt hast, nutze „Verlauf dieser Auswahl“. In schmalen Fenstern findest du diese Aktion unter „Auswahl“.",
         anchors: ["map-journey"],
         advance: { destination: "journey", label: "Verlauf öffnen und weiter" },
       },
@@ -162,8 +162,8 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Die Reise als Album speichern",
-        text: "Wähle nach „Fertig“ die markierte Schaltfläche „Reisealbum erstellen“ und gib dem Album einen Namen. Du findest es später über „Alben“ in „Bilder“ oder über den Albumfilter der Karte.",
-        anchors: ["map-save-trip"],
+        text: "Wähle nach „Fertig“ die Schaltfläche „Reisealbum erstellen“ und gib dem Album einen Namen. In schmalen Fenstern findest du die Aktion unter „Auswahl“. Du findest dein Album später über „Alben“ in „Bilder“ oder über den Albumfilter der Karte.",
+        anchors: ["map-save-trip", "map-selection"],
       },
     ],
   },
@@ -173,12 +173,12 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Fotobuchgestaltung öffnen",
-        text: "Wähle auf der Karte einen Bereich, eine Reise oder ein Album. Über „Fotobuchbild gestalten“ öffnest du die Vorschau.",
-        anchors: ["photobook", "map-area", "map-journey"],
+        text: "Wähle auf der Karte einen Bereich, eine Reise oder ein Album. Über „Fotobuchbild gestalten“ öffnest du die Vorschau. In schmalen Fenstern findest du die Aktion unter „Auswahl“.",
+        anchors: ["photobook", "map-selection", "map-area", "map-journey"],
       },
       {
         title: "Gestaltung weiterverwenden",
-        text: "Wähle Format und Layout. Mit „Ausschnitt anpassen“ kannst du die Karte in der Vorschau verschieben und vergrößern. Unter „Stopps beschriften“ kannst du Namen und Position von Stopps ändern oder sie ausblenden. Unter „Datei exportieren“ speicherst du einzelne Seiten als PNG oder mehrere als ZIP.",
+        text: "Wähle Format und Layout. In einem schmalen Fenster findest du beides unter „Gestaltung“. Mit „Ausschnitt anpassen“ kannst du die Karte in der Vorschau verschieben und vergrößern. Unter „Stopps beschriften“ kannst du Namen und Position von Stopps ändern oder sie ausblenden. Am unteren Rand speicherst du einzelne Seiten als PNG oder mehrere als ZIP.",
         note: "Bei „Doppelseite“ ist die Falzzone als Vorschauhilfe einstellbar. Die Landschaftskarte nutzt feinere lokale Geländedetails. Unter „Darstellung“ kannst du Straßen, Gebäude und beim Satellitenstil höher aufgelöste Satellitenbilder einbetten. Mit „Entwurf im Album speichern“ kannst du später unter „Bilder → Alben“ mit denselben Einstellungen weiterarbeiten.",
         anchors: ["photobook"],
       },

@@ -235,99 +235,75 @@
   z-index: auto;
 }
 
-@media (max-width: 900px) {
-  .app-shell {
-    flex-direction: column;
-  }
-
-  .app-main { min-height: 0; }
-
-  .workflow-sidebar {
-    width: 100%;
-    flex: 0 0 auto;
-    gap: 6px;
-    padding: 8px 10px;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .workflow-sidebar--expanded {
-    z-index: 10;
-  }
-
-  .workflow-sidebar .sidebar__header { gap: 8px; }
-  .workflow-sidebar .sidebar__brand-mark { width: 28px; height: 28px; flex-basis: 28px; }
-  .workflow-sidebar .sidebar__title { font-size: 16px; }
-  .workflow-sidebar .sidebar__section-label { display: none; }
-  .workflow-sidebar .sidebar__brand-meta { display: flex; }
-
-  .workflow-sidebar__nav {
-    position: relative;
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 5px;
-    overflow: visible;
-    padding: 0;
-  }
-
-  .workflow-sidebar .sidebar__nav .neon-card {
-    min-height: 44px;
-    display: flex;
-    justify-content: center;
-    gap: 4px;
-    width: 100%;
-    margin: 0;
-    padding: 6px 3px;
-    text-align: center;
-  }
-
-  .workflow-sidebar__nav .workflow-sidebar__more {
-    display: flex;
-  }
-
-  .workflow-sidebar__additional {
-    position: absolute;
-    display: none;
-    inset-inline-end: 0;
-    top: calc(100% + 5px);
-    width: min(235px, 100%);
-    padding: 7px;
-    gap: 5px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-lg);
-    background: var(--panel-solid);
-    box-shadow: var(--shadow-dialog);
-  }
-
-  .workflow-sidebar--expanded .workflow-sidebar__additional {
-    display: grid;
-  }
-
-  .workflow-sidebar__additional .neon-card {
-    justify-content: flex-start;
-    padding-inline: 12px;
-    text-align: left;
-  }
+:root[data-workspace-compact] .app-shell {
+  flex-direction: column;
 }
 
-@media (max-width: 900px) {
-  .topbar {
-    height: auto;
-    min-height: 3.25rem;
-    padding-block: .35rem;
-  }
+:root[data-workspace-compact] .app-main { min-height: 0; }
 
-  .topbar__actions {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    max-width: 100%;
-    gap: .35rem;
-  }
+:root[data-workspace-compact] .workflow-sidebar {
+  width: 100%;
+  flex: 0 0 auto;
+  gap: 6px;
+  padding: 5px 8px;
+  border-right: 0;
+  border-bottom: 1px solid var(--border);
+}
 
-  .topbar__workflow,
-  .topbar__utilities {
-    flex: 0 0 auto;
-  }
+:root[data-workspace-compact] .workflow-sidebar--expanded {
+  z-index: 10;
+}
+
+
+
+:root[data-workspace-compact] .workflow-sidebar .sidebar__section-label { display: none; }
+
+:root[data-workspace-compact] .workflow-sidebar__nav {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  overflow: visible;
+  padding: 0;
+}
+
+:root[data-workspace-compact] .workflow-sidebar .sidebar__nav .neon-card {
+  min-height: 44px;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  margin: 0;
+  padding: 6px 3px;
+  text-align: center;
+}
+
+:root[data-workspace-compact] .workflow-sidebar__nav .workflow-sidebar__more {
+  display: flex;
+}
+
+:where(:root[data-workspace-compact]) .workflow-sidebar__additional {
+  position: absolute;
+  display: none;
+  inset-inline-end: 0;
+  top: calc(100% + 5px);
+  width: min(235px, 100%);
+  padding: 7px;
+  gap: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--panel-solid);
+  box-shadow: var(--shadow-dialog);
+}
+
+:root[data-workspace-compact] .workflow-sidebar--expanded .workflow-sidebar__additional {
+  display: grid;
+}
+
+:root[data-workspace-compact] .workflow-sidebar .workflow-sidebar__additional .neon-card {
+  justify-content: flex-start;
+  padding-inline: 12px;
+  text-align: left;
 }
 
 @media (max-width: 670px) {
@@ -354,34 +330,31 @@
   .filter-bar__chips button { min-height: 34px; }
 }
 
+:root[data-workspace-tight] .workflow-sidebar__nav > .neon-card,
+:root[data-workspace-tight] .workflow-sidebar__nav .workflow-sidebar__more {
+  flex-direction: column;
+  gap: 2px;
+}
+
+:root[data-workspace-tight] .workflow-sidebar__nav .neon-card > span:first-child {
+  font-size: 12px;
+  line-height: 1;
+}
+
+:root[data-workspace-tight] .workflow-sidebar .sidebar__nav .neon-card strong { font-size: .8125rem; }
+
 @media (max-width: 360px) {
-  .workflow-sidebar__nav > .neon-card,
-  .workflow-sidebar__nav .workflow-sidebar__more {
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .workflow-sidebar__nav .neon-card > span:first-child {
-    font-size: 12px;
-    line-height: 1;
-  }
-
-  .workflow-sidebar .sidebar__nav .neon-card strong { font-size: .8125rem; }
-
   .filter-bar__tools .filter-bar__control { padding-inline: 8px; }
   .filter-bar__tools .folder-icon { display: none; }
 }
 
-@media (max-width: 540px), (max-width: 900px) and (max-height: 680px) {
-  .workflow-sidebar { padding: 5px 8px; }
-  .workflow-sidebar .sidebar__header { display: none; }
-  .workflow-sidebar__compact-info {
-    display: grid;
-    gap: 4px;
-    padding-top: 6px;
-    border-top: 1px solid var(--border);
-    color: var(--text-muted);
-    font-size: 12px;
-  }
-  .workflow-sidebar__compact-info button { min-height: 36px; }
+:root[data-workspace-compact] .workflow-sidebar .sidebar__header { display: none; }
+:root[data-workspace-compact] .workflow-sidebar__compact-info {
+  display: grid;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
 }
+:root[data-workspace-compact] .workflow-sidebar__compact-info button { min-height: 36px; }

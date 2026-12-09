@@ -9,16 +9,21 @@ import React, {
 
 import { fetchSettings, updateSettings, type AppSettings } from "../utils/api";
 import { subscribeToTopic } from "../utils/events";
-import { applyTheme, readCachedTheme, ThemeMode } from "../utils/theme";
+import { applyTheme, readCachedAccent, readCachedTheme, type Appearance, type ThemeMode } from "../utils/theme";
+import { readAccent } from "../utils/accentColor";
+
+type PersistedAppearance = Pick<AppSettings, "ui_theme" | "ui_accent_color" | "library_id">;
 
 interface ThemeContextValue {
   /** The active preference: system (follow OS), light or dark. */
   mode: ThemeMode;
+  accent: string | null;
+  setAccent: (accent: string | null) => void;
   /** Persist a new preference (applies immediately, saves to the DB). */
   setMode: (mode: ThemeMode) => void;
   saveFailed: boolean;
   retrySave: () => void;
-  adoptPersistedSettings: (settings: Pick<AppSettings, "ui_theme" | "library_id">) => void;
+  adoptPersistedSettings: (settings: PersistedAppearance) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -26,7 +31,13 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const [mode, setModeState] = useState<ThemeMode>(() => readCachedTheme());
+  const [appearance, setAppearance] = useState<Appearance>(() => ({ mode: readCachedTheme(), accent: readCachedAccent() }));
+  const currentAppearance = useRef(appearance);
+  const applyAppearance = useCallback((next: Appearance) => {
+    currentAppearance.current = next;
+    setAppearance(next);
+    applyTheme(next.mode, next.accent);
+  }, []);
   const [saveFailed, setSaveFailed] = useState(false);
   const revision = useRef(0);
   const libraryId = useRef<string>();
@@ -34,18 +45,29 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
   const editedLibraryId = useRef<string>();
   const pendingRead = useRef<Promise<void>>();
   const pendingWrites = useRef(Promise.resolve());
-  const adoptPersistedSettings = useCallback((settings: Pick<AppSettings, "ui_theme" | "library_id">) => {
-    // A settings page may finish its own restore read after the user picks a theme.
-    if (settings.library_id && settings.library_id === editedLibraryId.current
-        && settings.library_id === libraryId.current) return;
-    revision.current += 1;
+  // Before the first authoritative read, cached values are only for display.
+  // Keep the user's edited fields so the untouched values come from the DB.
+  const unhydratedEdits = useRef<Partial<Appearance>>({});
+  const hydrateAppearance = useCallback((settings: PersistedAppearance, edits: Partial<Appearance> = {}) => {
     libraryId.current = settings.library_id;
     loadedThemeLibraryId.current = settings.library_id;
+    unhydratedEdits.current = {};
+    applyAppearance({ mode: settings.ui_theme, accent: readAccent(settings.ui_accent_color), ...edits });
+  }, [applyAppearance]);
+  const adoptPersistedSettings = useCallback((settings: PersistedAppearance) => {
+    // A settings page may finish its own restore read after the user edits.
+    if (settings.library_id && settings.library_id === editedLibraryId.current
+        && settings.library_id === loadedThemeLibraryId.current) return;
+    if (settings.library_id && (!libraryId.current || settings.library_id === libraryId.current)
+        && Object.keys(unhydratedEdits.current).length) {
+      hydrateAppearance(settings, unhydratedEdits.current);
+      return;
+    }
+    revision.current += 1;
     editedLibraryId.current = undefined;
-    setModeState(settings.ui_theme);
     setSaveFailed(false);
-    applyTheme(settings.ui_theme);
-  }, []);
+    hydrateAppearance(settings);
+  }, [hydrateAppearance]);
 
   useEffect(() => {
     let cancelled = false;
@@ -53,7 +75,6 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const reload = (expectedLibraryId?: string, retry = true) => {
       if (expectedLibraryId && (loadedThemeLibraryId.current === expectedLibraryId
-          || editedLibraryId.current === expectedLibraryId
           || (pendingRead.current && readingLibraryId === expectedLibraryId))) return;
       clearTimeout(retryTimer);
       const readRevision = revision.current;
@@ -61,7 +82,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
         if (cancelled || pendingRead.current !== request) return;
         if (expectedLibraryId && settings.library_id !== expectedLibraryId) throw new Error("Bibliothek gewechselt.");
         if (readRevision === revision.current) adoptPersistedSettings(settings);
-        else if (!libraryId.current) libraryId.current = settings.library_id;
+        else if (settings.library_id && (!libraryId.current || libraryId.current === settings.library_id)
+            && loadedThemeLibraryId.current !== settings.library_id) {
+          hydrateAppearance(settings, unhydratedEdits.current);
+        }
       }).catch(() => {
         // A transient read failure must not mark a restored library as loaded.
         if (retry && expectedLibraryId && !cancelled && pendingRead.current === request
@@ -85,6 +109,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
       revision.current += 1;
       libraryId.current = update.library_id;
       editedLibraryId.current = undefined;
+      unhydratedEdits.current = {};
       reload(update.library_id);
     });
     return () => {
@@ -92,39 +117,52 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
       clearTimeout(retryTimer);
       unsubscribe();
     };
-  }, [adoptPersistedSettings]);
+  }, [adoptPersistedSettings, hydrateAppearance]);
 
-  const saveMode = useCallback((next: ThemeMode) => {
+  const saveAppearance = useCallback(() => {
     const nextRevision = ++revision.current;
     const expectedLibraryId = libraryId.current;
     editedLibraryId.current = expectedLibraryId;
     const previousRead = pendingRead.current;
     setSaveFailed(false);
     pendingWrites.current = pendingWrites.current.then(async () => {
-      if (!expectedLibraryId) await previousRead;
+      if (!expectedLibraryId || loadedThemeLibraryId.current !== expectedLibraryId) await previousRead;
       if (nextRevision !== revision.current) return;
       try {
-        const verifiedId = expectedLibraryId ?? libraryId.current ?? (await fetchSettings()).library_id;
-        if (!verifiedId) throw new Error("Bibliothek konnte nicht bestätigt werden.");
-        if (nextRevision !== revision.current) return;
-        libraryId.current = editedLibraryId.current = verifiedId;
-        await updateSettings({ ui_theme: next }, verifiedId);
+        let verifiedId = expectedLibraryId ?? libraryId.current;
+        if (!verifiedId || loadedThemeLibraryId.current !== verifiedId) {
+          const settings = await fetchSettings();
+          if (nextRevision !== revision.current) return;
+          if (!settings.library_id || (verifiedId && verifiedId !== settings.library_id)) {
+            throw new Error("Bibliothek konnte nicht bestätigt werden.");
+          }
+          hydrateAppearance(settings, unhydratedEdits.current);
+          verifiedId = settings.library_id;
+        }
+        editedLibraryId.current = verifiedId;
+        const { mode, accent } = currentAppearance.current;
+        await updateSettings({ ui_theme: mode, ui_accent_color: accent }, verifiedId);
       } catch {
         if (nextRevision === revision.current) setSaveFailed(true);
       }
     });
-  }, []);
+  }, [hydrateAppearance]);
 
-  const setMode = useCallback((next: ThemeMode) => {
-    setModeState(next);
-    applyTheme(next);
-    saveMode(next);
-  }, [saveMode]);
-
-  const retrySave = useCallback(() => saveMode(mode), [mode, saveMode]);
+  const changeAppearance = useCallback((change: Partial<Appearance>) => {
+    if (!libraryId.current || loadedThemeLibraryId.current !== libraryId.current) {
+      unhydratedEdits.current = { ...unhydratedEdits.current, ...change };
+    }
+    applyAppearance({ ...currentAppearance.current, ...change });
+    saveAppearance();
+  }, [applyAppearance, saveAppearance]);
+  const setMode = useCallback((mode: ThemeMode) => changeAppearance({ mode }), [changeAppearance]);
+  const setAccent = useCallback((accent: string | null) => {
+    if (accent === null || readAccent(accent)) changeAppearance({ accent: readAccent(accent) });
+  }, [changeAppearance]);
+  const retrySave = saveAppearance;
 
   return (
-    <ThemeContext.Provider value={{ mode, setMode, saveFailed, retrySave, adoptPersistedSettings }}>
+    <ThemeContext.Provider value={{ ...appearance, setMode, setAccent, saveFailed, retrySave, adoptPersistedSettings }}>
       {children}
     </ThemeContext.Provider>
   );

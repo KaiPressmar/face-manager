@@ -20,7 +20,6 @@ import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import type { NavigateToFaceGroup } from "./FaceOverlay";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { useUiPreferences } from "../../hooks/useUiPreferences";
-import "../visual-search/visual-search-entry.css";
 
 const SemanticSearchDialog = lazy(() => import("../visual-search/SemanticSearchDialog"));
 const VisualSearchDialog = lazy(() => import("../visual-search/VisualSearchDialog"));
@@ -170,6 +169,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const [photoSearch, setPhotoSearch] = useState("");
   const [displayedPhotoSearch, setDisplayedPhotoSearch] = useState("");
   const photoSearchInput = useRef<HTMLInputElement>(null);
+  const searchModesId = useId();
+  const searchModesButton = useRef<HTMLButtonElement>(null);
+  const [searchModesOpen, setSearchModesOpen] = useState(false);
   const [showFolderFilter, setShowFolderFilter] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showImportSources, setShowImportSources] = useState(false);
@@ -326,6 +328,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       setShowAlbumLibrary(false);
       setShowVisualSearch(false);
       setShowSemanticSearch(false);
+      setSearchModesOpen(false);
       setShowFolderFilter(false);
       setShowImport(false);
       setShowImportSources(false);
@@ -1031,6 +1034,13 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
     IMAGE_GRID_SIZE_OPTIONS.findIndex((option) => option.value === imageGridSize),
   );
 
+  const openPhotoSearchMode = (mode: "visual" | "semantic") => {
+    searchModesButton.current?.focus({ preventScroll: true });
+    setSearchModesOpen(false);
+    if (mode === "visual") setShowVisualSearch(true);
+    else setShowSemanticSearch(true);
+  };
+
   const pageHeader = (
     <header ref={pageHeaderRef} className="people-page-heading people-page-heading--with-actions">
       <h1>Bilder</h1>
@@ -1264,6 +1274,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         resultNoun="Bilder"
         resultSingular="Bild"
         resultsUnavailable={loadError}
+        photoPanelContext={active ? queryRevision : -1}
         photoSearch={<div className="photo-library-search">
           <form className="filter-bar__photo-search" role="search" aria-label="Fotobibliothek" data-help-anchor="photo-search"
             onSubmit={(event) => {
@@ -1281,19 +1292,32 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
                   photoSearchInput.current?.focus({ preventScroll: true });
                 }}>×</button>}
             </div>
-            <button type="submit" className="filter-bar__control">Suchen</button>
+            <button type="submit" className="filter-bar__control photo-library-search__submit" aria-label="Suchen" title="Suchen">
+              <span className="photo-library-search__submit-icon" aria-hidden="true" />
+              <span className="photo-library-search__submit-label">Suchen</span>
+            </button>
           </form>
-          <div className="visual-search-entry-actions" role="group" aria-label="Weitere Fotosuchen">
-            <button type="button" className="filter-bar__control" data-help-anchor="visual-photo-search" aria-haspopup="dialog"
-              aria-label="Mit Bild suchen" onClick={() => setShowVisualSearch(true)}>
-              <span className="visual-search-entry-actions__full">Mit Bild suchen</span>
-              <span className="visual-search-entry-actions__compact">Mit Bild</span>
+          <div className="photo-library-search__modes" onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setSearchModesOpen(false);
+          }} onKeyDown={(event) => {
+            if (!searchModesOpen || event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            searchModesButton.current?.focus({ preventScroll: true });
+            setSearchModesOpen(false);
+          }}>
+            <button ref={searchModesButton} type="button" className="filter-bar__control"
+              data-help-anchor="visual-photo-search" aria-expanded={searchModesOpen} aria-controls={searchModesId}
+              onClick={() => setSearchModesOpen((open) => !open)}>
+              Sucharten
             </button>
-            <button type="button" className="filter-bar__control" aria-haspopup="dialog"
-              aria-label="Fotos nach Inhalt suchen" onClick={() => setShowSemanticSearch(true)}>
-              <span className="visual-search-entry-actions__full">Fotos nach Inhalt suchen</span>
-              <span className="visual-search-entry-actions__compact">Nach Inhalt</span>
-            </button>
+            <div id={searchModesId} hidden={!searchModesOpen} className="photo-library-search__modes-panel"
+              role="group" aria-label="Weitere Fotosuchen">
+              <button type="button" className="filter-bar__control" aria-haspopup="dialog"
+                onClick={() => openPhotoSearchMode("visual")}>Mit Bild suchen</button>
+              <button type="button" className="filter-bar__control" aria-haspopup="dialog"
+                onClick={() => openPhotoSearchMode("semantic")}>Fotos nach Inhalt suchen</button>
+            </div>
           </div>
         </div>}
         faceStatuses={faceStatuses}
@@ -1454,6 +1478,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         images={searchResultsPending ? [] : images}
         isLoading={searchResultsPending || ((isLoading || staleResults) && images.length === 0)}
         interactionsDisabled={staleResults || isLoading || loadError}
+        gallerySelectionStale={staleResults}
         isUpdating={isLoading}
         hasMore={hasMore && !staleResults && !loadMoreError && !loadError}
         hasUnloadedPhotos={totalImages > images.length}

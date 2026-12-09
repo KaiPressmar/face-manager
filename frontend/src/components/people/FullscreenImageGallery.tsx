@@ -5,6 +5,7 @@ import React, {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -258,24 +259,19 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     [isDeleting, navigationIndex, navigationLength, nestedDialogOpen, onChange, sequence]
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
 
-    const updateStageSize = () => {
-      const styles = window.getComputedStyle(stage);
-      const horizontalPadding =
-        parseFloat(styles.paddingLeft) + parseFloat(styles.paddingRight);
-      const verticalPadding =
-        parseFloat(styles.paddingTop) + parseFloat(styles.paddingBottom);
-      setStageSize({
-        width: Math.max(0, stage.clientWidth - horizontalPadding),
-        height: Math.max(0, stage.clientHeight - verticalPadding),
-      });
+    const updateStageSize = (width: number, height: number) => {
+      setStageSize((current) => current.width === width && current.height === height ? current : { width, height });
     };
-
-    updateStageSize();
-    const observer = new ResizeObserver(updateStageSize);
+    const styles = window.getComputedStyle(stage);
+    updateStageSize(
+      Math.max(0, stage.clientWidth - parseFloat(styles.paddingLeft) - parseFloat(styles.paddingRight)),
+      Math.max(0, stage.clientHeight - parseFloat(styles.paddingTop) - parseFloat(styles.paddingBottom)),
+    );
+    const observer = new ResizeObserver(([entry]) => updateStageSize(entry.contentRect.width, entry.contentRect.height));
     observer.observe(stage);
     return () => observer.disconnect();
   }, []);
@@ -372,9 +368,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     }
   };
 
-  const hasOverlayGeometry = Boolean(imageWidth && imageHeight && (image.content_hash || matchingGeometry));
   const renderedFaces: GalleryFace[] = [];
-  if (hasOverlayGeometry && imageWidth && imageHeight) {
+  if (matchingGeometry && imageWidth && imageHeight) {
     for (const face of image.faces) {
       if (sequence?.highlightedFaceId && face.id !== sequence.highlightedFaceId) continue;
       renderedFaces.push({ ...face, bbox_x: face.bbox_x / imageWidth, bbox_y: face.bbox_y / imageHeight,
@@ -448,65 +443,6 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             <span aria-hidden="true">⋯</span>
             Bilddetails
           </button>
-          <section id={detailsId} className="gallery-details" aria-label="Bilddetails" hidden={!detailsOpen}>
-            <label className="gallery-details__preference"><input type="checkbox" checked={rememberDetails}
-              onChange={(event) => setPreference("photo_gallery_details_open", event.target.checked)} />
-              Details beim Öffnen anzeigen
-            </label>
-            <label className="gallery-details__preference gallery-details__width">Breite der Bilddetails
-              <select value={detailsWidth} onChange={(event) => {
-                const width = event.currentTarget.value;
-                if (width === "narrow" || width === "medium" || width === "wide") {
-                  setPreference("photo_gallery_details_width", width);
-                }
-              }}>
-                <option value="narrow">Schmal</option>
-                <option value="medium">Mittel</option>
-                <option value="wide">Breit</option>
-              </select>
-            </label>
-            <div className="gallery-actions">
-              <button type="button" className={showFaces ? "gallery-action--active" : ""}
-                aria-pressed={showFaces} onClick={() => setShowFaces((current) => !current)}>
-                Gesichtsrahmen
-              </button>
-              <button type="button" onClick={copyImage} disabled={!originalSize}>Bild kopieren</button>
-              {onDelete && !sequence && (
-                <button type="button" className="gallery-delete-action" onClick={() => setPhotoToDelete(image)}
-                  disabled={isDeleting}>
-                  {isDeleting ? "Wird entfernt …" : "Aus Bibliothek entfernen"}
-                </button>
-              )}
-            </div>
-            {image.faces.some((face) => face.review_status === "active" && face.person_name && face.cluster_id !== null) && (
-              <div className="gallery-locations">
-                <strong>Gesichtszuordnungen</strong>
-                <div className="gallery-actions">
-                  {image.faces.filter((face) => face.review_status === "active" && face.person_name && face.cluster_id !== null)
-                    .map((face, index, assigned) => {
-                      const duplicate = assigned.some((other) => other.id !== face.id && other.person_name === face.person_name);
-                      const label = `${face.person_name}${duplicate ? ` (Gesicht ${index + 1})` : ""}`;
-                      return <button type="button" key={face.id} disabled={isDeleting || nestedDialogOpen || sequence?.loading}
-                        onClick={() => onNavigateToCluster(face.cluster_id!, face.person_name, undefined, face.id)}>
-                        {label}: Zuordnung prüfen
-                      </button>;
-                    })}
-                </div>
-              </div>
-            )}
-            {locationPaths.length > 0 && <div className="gallery-locations">
-              <strong>Speicherorte</strong>
-              {locationPaths.map((path) => (
-                <div className="gallery-location-row" key={path}>
-                  <code>{path}</code>
-                  <div>
-                    <button type="button" aria-label={`Pfad kopieren: ${path}`} onClick={() => void copyImagePath(path)}>Pfad kopieren</button>
-                    <button type="button" aria-label={`Speicherort öffnen: ${path}`} onClick={() => void revealImage(path)}>Speicherort öffnen</button>
-                  </div>
-                </div>
-              ))}
-            </div>}
-          </section>
           <button
             type="button"
             className="gallery-close"
@@ -520,9 +456,70 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
         </div>
       </header>
 
+      <section id={detailsId} className="gallery-details" aria-label="Bilddetails" hidden={!detailsOpen}>
+        <label className="gallery-details__preference"><input type="checkbox" checked={rememberDetails}
+          onChange={(event) => setPreference("photo_gallery_details_open", event.target.checked)} />
+          Details beim Öffnen anzeigen
+        </label>
+        <label className="gallery-details__preference gallery-details__width">Breite der Bilddetails
+          <select value={detailsWidth} onChange={(event) => {
+            const width = event.currentTarget.value;
+            if (width === "narrow" || width === "medium" || width === "wide") {
+              setPreference("photo_gallery_details_width", width);
+            }
+          }}>
+            <option value="narrow">Schmal</option>
+            <option value="medium">Mittel</option>
+            <option value="wide">Breit</option>
+          </select>
+        </label>
+        <div className="gallery-actions">
+          <button type="button" className={showFaces ? "gallery-action--active" : ""}
+            aria-pressed={showFaces} onClick={() => setShowFaces((current) => !current)}>
+            Gesichtsrahmen
+          </button>
+          <button type="button" onClick={copyImage} disabled={!originalSize}>Bild kopieren</button>
+          {onDelete && !sequence && (
+            <button type="button" className="gallery-delete-action" onClick={() => setPhotoToDelete(image)}
+              disabled={isDeleting}>
+              {isDeleting ? "Wird entfernt …" : "Aus Bibliothek entfernen"}
+            </button>
+          )}
+        </div>
+        {image.faces.some((face) => face.review_status === "active" && face.person_name && face.cluster_id !== null) && (
+          <div className="gallery-locations">
+            <strong>Gesichtszuordnungen</strong>
+            <div className="gallery-actions">
+              {image.faces.filter((face) => face.review_status === "active" && face.person_name && face.cluster_id !== null)
+                .map((face, index, assigned) => {
+                  const duplicate = assigned.some((other) => other.id !== face.id && other.person_name === face.person_name);
+                  const label = `${face.person_name}${duplicate ? ` (Gesicht ${index + 1})` : ""}`;
+                  return <button type="button" key={face.id} disabled={isDeleting || nestedDialogOpen || sequence?.loading}
+                    onClick={() => onNavigateToCluster(face.cluster_id!, face.person_name, undefined, face.id)}>
+                    {label}: Zuordnung prüfen
+                  </button>;
+                })}
+            </div>
+          </div>
+        )}
+        {locationPaths.length > 0 && <div className="gallery-locations">
+          <strong>Speicherorte</strong>
+          {locationPaths.map((path) => (
+            <div className="gallery-location-row" key={path}>
+              <code>{path}</code>
+              <div>
+                <button type="button" aria-label={`Pfad kopieren: ${path}`} onClick={() => void copyImagePath(path)}>Pfad kopieren</button>
+                <button type="button" aria-label={`Speicherort öffnen: ${path}`} onClick={() => void revealImage(path)}>Speicherort öffnen</button>
+              </div>
+            </div>
+          ))}
+        </div>}
+      </section>
+
       <div
         ref={stageRef}
         className="gallery-stage"
+        data-navigation={navigationLength > 1 || undefined}
         onMouseDown={(event) => {
           if (!isDeleting && !nestedDialogOpen && event.target === event.currentTarget) onClose();
         }}
@@ -542,9 +539,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
           key={image.id}
           className="gallery-image-frame"
           style={{
-            width: renderedSize.width || 1,
-            height: renderedSize.height || 1,
-            opacity: scale ? 1 : 0,
+            width: renderedSize.width,
+            height: renderedSize.height,
           }}
         >
           <img
@@ -552,7 +548,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             ref={originalRef}
             className="gallery-image"
             src={originalSrc}
-            style={!originalSize ? { display: "none" } : undefined}
+            hidden={!originalSize}
             alt={photoLabel}
             draggable={false}
             onLoad={(event) => {
@@ -581,13 +577,15 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
               ref={previewRef}
               className="gallery-image gallery-image--preview"
               src={previewSrc}
-              style={!previewSize ? { display: "none" } : undefined}
+              hidden={!previewSize}
               alt={`Vorschau von ${photoLabel}`}
               draggable={false}
+              fetchPriority="high"
               onLoad={(event) => {
                 const element = event.currentTarget;
                 if (element !== previewRef.current) return;
-                updateMedia({ preview: { width: element.naturalWidth, height: element.naturalHeight } });
+                const { naturalWidth, naturalHeight } = element;
+                updateMedia({ preview: naturalWidth && naturalHeight ? { width: naturalWidth, height: naturalHeight } : "error" });
               }}
               onError={(event) => {
                 if (event.currentTarget === previewRef.current) updateMedia({ preview: "error" });
@@ -601,12 +599,12 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
           ))}
         </div>
         {!originalSize && !originalUnavailable && !sequence?.loading && (
-          <p className="gallery-original-loading" role="status">Original wird geladen …</p>
+          <p className={`gallery-original-loading${previewSize ? "" : " gallery-original-loading--center"}`}
+            role="status">Original wird geladen …</p>
         )}
         {sequence?.loading && (
-          <div className="gallery-sequence-loading" role="status">
-            Nächstes Bild wird geladen…
-          </div>
+          <p className={`gallery-original-loading${scale ? "" : " gallery-original-loading--center"}`}
+            role="status">Nächstes Bild wird geladen …</p>
         )}
         {navigationLength > 1 && (
           <button

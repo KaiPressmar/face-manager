@@ -8,9 +8,9 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
     const response = await page.request.get(`${webBase}/api/settings`);
     assert.ok(response.ok());
     const settings = await response.json();
-    const previous = { ...settings, library_id: 'previous-library', ui_theme: 'system',
+    const previous = { ...settings, library_id: 'previous-library', ui_theme: 'system', ui_accent_color: '#356bd5',
       preview_cache_limit_mib: 768, preview_cache_limit_error: false };
-    const restored = { ...previous, library_id: 'restored-library', ui_theme: 'dark',
+    const restored = { ...previous, library_id: 'restored-library', ui_theme: 'dark', ui_accent_color: '#c79824',
       preview_cache_limit_mib: 2048 };
     const externalRestore = { ...restored, library_id: 'restored-in-another-tab' };
     const retryRestore = { ...restored, library_id: 'restored-after-transient-error' };
@@ -53,11 +53,11 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
         return route.fulfill({ json: snapshot });
       }
       const libraryId = route.request().headers()['x-library-id'];
-      const mode = route.request().postDataJSON().ui_theme;
-      themeWrites.push([libraryId, mode]);
+      const { ui_theme: mode, ui_accent_color: accent } = route.request().postDataJSON();
+      themeWrites.push([libraryId, mode, accent]);
       if (snapshot === externalRestore) {
         if (libraryId !== externalRestore.library_id) return route.fulfill({ status: 409, json: { detail: 'Bibliothek gewechselt' } });
-        return route.fulfill({ json: { ...externalRestore, ui_theme: mode } });
+        return route.fulfill({ json: { ...externalRestore, ui_theme: mode, ui_accent_color: accent } });
       }
       noteThemeWrite();
       await pendingWrite;
@@ -114,7 +114,7 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
     await page.evaluate(() => new Promise((resolve) => {
       requestAnimationFrame(() => requestAnimationFrame(resolve));
     }));
-    assert.deepEqual(themeWrites, [['previous-library', 'light']]);
+    assert.deepEqual(themeWrites, [['previous-library', 'light', '#356bd5']]);
     assert.equal(await theme.getAttribute('aria-label'), 'Farbschema der Anwendung: Dunkel');
 
     snapshot = externalRestore;
@@ -130,16 +130,13 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
     const externalWrite = page.waitForResponse((result) =>
       result.request().method() === 'PUT' && result.url().endsWith('/api/settings'));
     await selectTheme('Hell');
-    const persisted = await externalWrite;
-    assert.ok(persisted.ok(), 'A post-restore theme change wrote against the previous library');
-    assert.deepEqual(themeWrites[1], [verifiedLibraryId, 'light']);
     const externalRead = page.waitForResponse((result) =>
       result.request().method() === 'GET' && result.url().endsWith('/api/settings'));
     releaseExternalRead();
     await (await externalRead).finished();
-    await page.evaluate(() => new Promise((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(resolve));
-    }));
+    const persisted = await externalWrite;
+    assert.ok(persisted.ok(), 'A post-restore theme change wrote against the previous library');
+    assert.deepEqual(themeWrites[1], [verifiedLibraryId, 'light', '#c79824']);
     assert.equal(await theme.getAttribute('aria-label'), 'Farbschema der Anwendung: Hell',
       'A later settings read replaced the newly selected theme');
 
@@ -154,6 +151,7 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
     }, verifiedLibraryId);
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
     assert.equal(retryReads, 2, 'Theme should retry the transient failure without opening Settings');
+    assert.equal(await page.evaluate(() => localStorage.getItem('fm-accent-color')), '#c79824');
 
     snapshot = null;
     confirmedChecksum = undefined;

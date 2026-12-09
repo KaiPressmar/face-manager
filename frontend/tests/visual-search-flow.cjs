@@ -23,6 +23,11 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
   const gallery = page.getByRole('dialog', { name: 'Bildansicht', exact: true });
   const dialog = page.getByRole('dialog', { name: 'Ähnliche Fotos suchen', exact: true });
   const openSimilarity = gallery.getByRole('button', { name: 'Ähnliche Fotos', exact: true });
+  const searchModes = page.getByRole('button', { name: 'Sucharten', exact: true });
+  const openExampleSearch = async () => {
+    await searchModes.click();
+    await page.getByRole('button', { name: 'Mit Bild suchen', exact: true }).click();
+  };
   const visualRoutes = '**/api/visual-search/**';
   let albumId;
   try {
@@ -117,13 +122,14 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
     priorityMode = true;
     paused = false;
     await page.goto(`${webBase}/#/bilder`);
-    await page.getByRole('button', { name: 'Mit Bild suchen', exact: true }).click();
+    await openExampleSearch();
     const examplesBefore = requests.filter((request) => request === 'POST example').length;
     await dialog.locator('input[type="file"]').setInputFiles({ name: 'Beispiel.png', mimeType: 'image/png', buffer: exampleBytes });
     await dialog.getByText('Die Suche startet, sobald erste Fotos vorbereitet sind.').waitFor();
     assert.equal(requests.filter((request) => request === 'POST example').length, examplesBefore);
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
+    await searchModes.and(page.locator(':focus')).waitFor();
     await page.getByRole('button', { name: `${source.filename} in Galerie öffnen`, exact: true }).click();
     await openSimilarity.click();
     await dialog.getByText('Das Ausgangsfoto wird mit Vorrang vorbereitet.', { exact: false }).waitFor();
@@ -142,7 +148,7 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
     albumId = (await created.json()).id;
     await page.getByRole('button', { name: 'Alben', exact: true }).click();
     await page.getByRole('button', { name: `Album ${albumName} anzeigen`, exact: true }).click();
-    await page.getByRole('button', { name: 'Mit Bild suchen', exact: true }).click();
+    await openExampleSearch();
     await dialog.getByRole('combobox', { name: 'Suchbereich', exact: true }).selectOption('scope');
     const scopedExample = page.waitForRequest((request) => new URL(request.url()).searchParams.get('album_id') === albumId);
     await dialog.locator('input[type="file"]').setInputFiles({ name: 'Albumbeispiel.png', mimeType: 'image/png', buffer: exampleBytes });
@@ -152,7 +158,7 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
     await page.getByRole('navigation', { name: 'Hauptnavigation' })
-      .getByRole('button', { name: 'Personen', exact: true }).click();
+      .getByRole('link', { name: 'Personen', exact: true }).click();
     const profile = page.locator('[data-directory-person]').first();
     await profile.waitFor();
     const personId = Number(await profile.getAttribute('data-directory-person'));

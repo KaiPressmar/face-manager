@@ -62,7 +62,7 @@ const Layout: React.FC<{
             </nav>
             <span className="workspace-location__label">{labels[page]}</span>
           </div>
-          <Topbar route={`${navigation.id}:${window.location.hash}`}
+          <Topbar page={page} route={`${navigation.id}:${window.location.hash}`}
             sharedLibrary={sharedLibrary} sharedLibraryReadError={sharedLibraryReadError} onShowHelp={onShowHelp}
             onImportStateChange={onImportStateChange} action={topbarAction} />
         </div>

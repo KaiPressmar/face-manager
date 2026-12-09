@@ -262,8 +262,19 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     const currentTab = page.getByRole('button', { name: /^Aktuelle Hinweise/ });
     await currentTab.click();
     const caseButton = page.getByRole('button', { name: /^Ungewöhnlich/ });
+    await page.setViewportSize({ width: 320, height: 568 });
     await caseButton.press('Enter');
     await page.getByRole('heading', { name: 'Gesichter zum Prüfen', exact: true }).waitFor();
+    const firstCrop = page.locator('.assignment-review__face-photo').first();
+    await page.waitForFunction(button => {
+      const bounds = button.getBoundingClientRect();
+      const top = Math.max(bounds.top, 0);
+      const bottom = Math.min(bounds.bottom, innerHeight);
+      return bottom - top >= 44 && button.contains(document.elementFromPoint(
+        bounds.left + bounds.width / 2, top + 22,
+      ));
+    }, await firstCrop.elementHandle());
+    await page.setViewportSize({ width: 390, height: 740 });
     await page.getByText(/Der Ausschnitt öffnet das Originalfoto/).waitFor();
     const firstCheck = page.getByRole('checkbox', { name: `Gesicht ${first.face_id} auswählen`, exact: true });
     const secondCheck = page.getByRole('checkbox', { name: `Gesicht ${second.face_id} auswählen`, exact: true });
@@ -272,6 +283,7 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     await firstCheck.and(page.locator('input:enabled')).waitFor();
     await firstCheck.press('Space');
     assert.equal(await secondCheck.isChecked(), false);
+    await screenshot(page, 'people-assignment-review');
     assert.ok(await page.locator('.assignment-review__detail').evaluate((detail) =>
       detail.scrollWidth <= detail.clientWidth + 1), 'Selecting a face makes the review wider than its container');
     await move.click();
@@ -297,7 +309,13 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     });
 
     await page.setViewportSize({ width: 320, height: 720 });
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Small review has horizontal overflow');
+    await page.waitForFunction(() => document.documentElement.scrollWidth <= window.innerWidth).catch(async (error) => {
+      const overflowing = await page.evaluate(() => [...document.querySelectorAll('body *')].filter((element) => {
+        const bounds = element.getBoundingClientRect();
+        return bounds.width && bounds.right > innerWidth + 1;
+      }).slice(0, 10).map(element => element.className || element.tagName));
+      throw new Error(`Small review has horizontal overflow: ${overflowing.join(', ')}`, { cause: error });
+    });
     await page.goto(`${webBase}/#/gesichter-pruefen/zuordnungen/gesicht/${first.face_id}`);
     await page.getByRole('heading', { name: `Zuordnung zu ${person.name}` }).waitFor();
     assert.equal(await profileNav.count(), 0, 'A single-face review displayed the profile navigation');
@@ -483,7 +501,7 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
       await page.keyboard.press('Escape');
       await photo.and(page.locator(':focus')).waitFor();
     }
-    await detail.getByRole('button', { name: /Zu den Hinweisen/ }).press('Enter');
+    await page.getByRole('button', { name: /Zu den Hinweisen/ }).press('Enter');
     await openComparison.and(page.locator(':focus')).waitFor();
     await openComparison.press('Enter');
     await detail.getByRole('button', { name: 'Vergleich ausblenden' }).press('Enter');
@@ -502,7 +520,7 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     await detail.getByRole('checkbox', { name: `Gesicht ${second.face_id} auswählen` }).check();
     assert.ok(await detail.getByRole('button', { name: 'Zuordnung als Referenz bestätigen' }).isDisabled());
     assert.equal(await detail.getByRole('combobox').count(), 0, 'Multiple known co-photo faces could be assigned to one name');
-    await detail.getByRole('button', { name: /Zu den Hinweisen/ }).press('Enter');
+    await page.getByRole('button', { name: /Zu den Hinweisen/ }).press('Enter');
     // Closing a case returns focus to its list entry on the next animation frame.
     // Wait for it: a key press sent before that frame would reach the closed case.
     await page.getByRole('button', { name: /^Getrennte Gesichter auf Kopien desselben Fotos/ })
@@ -513,7 +531,7 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     assert.equal(await detail.getByRole('checkbox').count(), 0);
     assert.equal(await detail.getByRole('button', { name: /zuordnen|verschieben|aussortieren|Referenz bestätigen|Zusammenführung/i }).count(), 0);
     assert.equal(await detail.getByRole('button', { name: 'Vergleichsprofil öffnen' }).count(), 1);
-    await detail.getByRole('button', { name: /Zu den Hinweisen/ }).press('Enter');
+    await page.getByRole('button', { name: /Zu den Hinweisen/ }).press('Enter');
     await trustedConflictOpener.and(page.locator(':focus')).waitFor();
     showUnnamedCopy = true;
     await considerPairs.check();
@@ -548,7 +566,16 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     comparisonDismissed = false;
     const scopedCase = `${review}/profilvergleiche/${neutralComparison.id}`;
     await page.goto(`${webBase}/${scopedCase}`);
+    await page.reload();
     await detail.getByRole('heading', { name: /^Unterschiedliche Aufnahmen im Profil/ }).waitFor();
+    const historyOpener = page.getByRole('button', { name: 'Änderungsverlauf', exact: true });
+    await historyOpener.waitFor();
+    assert.match((await historyOpener.innerText()).trim(), /^(Änderungsverlauf|Verlauf)$/);
+    await historyOpener.press('Enter');
+    const historyDialog = page.getByRole('dialog', { name: 'Änderungsverlauf', exact: true });
+    await historyDialog.waitFor();
+    await page.keyboard.press('Escape');
+    await historyOpener.and(page.locator(':focus')).waitFor();
     assert.equal(new URL(page.url()).hash, scopedCase);
     assert.equal(await hints.getAttribute('aria-current'), 'page');
     assert.equal(await photos.getAttribute('href'), profile);

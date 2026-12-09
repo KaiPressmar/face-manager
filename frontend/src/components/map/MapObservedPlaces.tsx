@@ -161,7 +161,7 @@ export default function MapObservedPlaces({ active, revision, from, to, albumId,
   const focusedResult = visible.find(([key]) => key === focusedPlace);
   if (focusedResult && !visiblePlaces.some(([key]) => key === focusedPlace)) visiblePlaces.push(focusedResult);
 
-  return <details ref={panel} className="gps-map-discovery gps-observed-places" onToggle={(event) => {
+  return <details ref={panel} className="gps-map-discovery gps-observed-places" name="map-discovery" onToggle={(event) => {
     const expanded = event.currentTarget.open;
     setOpen(expanded);
     if (expanded && document.activeElement === summary.current) {

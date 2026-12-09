@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
+import type { AppPage } from "../../App";
 import { fetchRuntimeInfo, type ImportQueueState, type SharedLibraryState } from "../../utils/api";
 import { useTheme } from "../../theme/ThemeContext";
 import { THEME_MODES, type ThemeMode } from "../../utils/theme";
@@ -7,6 +8,7 @@ import BackgroundTasksStatus from "../import/BackgroundTasksStatus";
 import { topNavigationDialog } from "../../utils/navigationOverlays";
 import FolderPickerModal from "../shared/FolderPickerModal";
 import RuntimeStatus, { type RuntimeStatusInfo } from "./RuntimeStatus";
+import { useBoundedPanel } from "./useBoundedPanel";
 
 const THEME_META: Record<ThemeMode, { icon: string; label: string }> = {
   system: { icon: "◐", label: "System" },
@@ -20,9 +22,11 @@ function ThemeMenu() {
   const menuId = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
   const choices = useRef<Array<HTMLButtonElement | null>>([]);
   const initialChoice = useRef(0);
   const meta = THEME_META[mode];
+  useBoundedPanel(open, trigger, popup);
 
   useEffect(() => {
     if (!open) return;
@@ -57,7 +61,7 @@ function ThemeMenu() {
       }}>
       <span className="topbar-theme__icon" aria-hidden="true">{meta.icon}</span>
     </button>
-    {open && <div id={menuId} className="topbar-theme__menu" role="menu" aria-label="Farbschema der Anwendung"
+    {open && <div ref={popup} id={menuId} className="topbar-theme__menu" role="menu" aria-label="Farbschema der Anwendung"
       onKeyDown={(event) => {
         const index = choices.current.findIndex((choice) => choice === document.activeElement);
         const last = THEME_MODES.length - 1;
@@ -88,13 +92,14 @@ function ThemeMenu() {
 export type TopbarAction = { destination: "import" | "activities"; sequence: number };
 
 const Topbar: React.FC<{
+  page: AppPage;
   route: string;
   sharedLibrary?: SharedLibraryState | null;
   sharedLibraryReadError?: string | null;
   onShowHelp: () => void;
   onImportStateChange: (open: boolean) => void;
   action?: TopbarAction;
-}> = ({ route, sharedLibrary, sharedLibraryReadError, onShowHelp, onImportStateChange, action }) => {
+}> = ({ page, route, sharedLibrary, sharedLibraryReadError, onShowHelp, onImportStateChange, action }) => {
   const [runtime, setRuntime] = useState<RuntimeStatusInfo | null>(null);
   const [runtimeUnavailable, setRuntimeUnavailable] = useState(false);
   // Adding pictures is the one setup action that stays relevant forever, so it
@@ -105,7 +110,12 @@ const Topbar: React.FC<{
   const [activitiesFocusRequest, setActivitiesFocusRequest] = useState(0);
   const [activitiesOpen, setActivitiesOpen] = useState(false);
   const importButton = useRef<HTMLButtonElement | null>(null);
+  const importNoticeRef = useRef<HTMLDivElement>(null);
   const finishedImports = useRef(new Set<string>());
+  const showImportNotice = importNotice.length > 0 && !activitiesOpen && !showImport;
+  useBoundedPanel(showImportNotice, importButton, importNoticeRef);
+
+  useEffect(() => { setImportNotice([]); }, [page]);
 
   useEffect(() => {
     if (action?.destination === "import") {
@@ -237,8 +247,8 @@ const Topbar: React.FC<{
           <BackgroundTasksStatus sharedLibrary={sharedLibrary} sharedLibraryReadError={sharedLibraryReadError}
             open={activitiesOpen} focusRequest={activitiesFocusRequest} onOpenChange={setActivitiesOpen}
             diagnostics={<RuntimeStatus runtime={runtime} unavailable={runtimeUnavailable} route={route} />} />
-          {importNotice.length > 0 && !activitiesOpen && !showImport && (
-            <div className="topbar-import-notice">
+          {showImportNotice && (
+            <div className="topbar-import-notice" ref={importNoticeRef}>
               <span role="status">{importNotice.length === 1 ? "1 Ordner eingereiht" : `${importNotice.length} Ordner eingereiht`}</span>
               <button type="button" className="secondary-button" onClick={() => {
                 setImportNotice([]);
@@ -254,7 +264,10 @@ const Topbar: React.FC<{
         </div>
 
         <div className="topbar__utilities" role="group" aria-label="Anwendung">
-          <button id="app-help-trigger" data-help-anchor="help" className="theme-toggle" type="button" aria-haspopup="dialog" onClick={onShowHelp}>Hilfe</button>
+          <button id="app-help-trigger" data-help-anchor="help" className="theme-toggle" type="button" aria-haspopup="dialog"
+            aria-label="Hilfe" title="Hilfe öffnen" onClick={onShowHelp}>
+            <span className="topbar-help-icon" aria-hidden="true">?</span><span className="topbar-help-label">Hilfe</span>
+          </button>
           <ThemeMenu />
         </div>
       </div>

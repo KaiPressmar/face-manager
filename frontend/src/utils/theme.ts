@@ -1,8 +1,32 @@
+import { accentRoles, readAccent } from "./accentColor";
+
 export type ThemeMode = "system" | "light" | "dark";
 
 export const THEME_MODES: ThemeMode[] = ["system", "light", "dark"];
 
 const STORAGE_KEY = "fm-theme";
+const ACCENT_STORAGE_KEY = "fm-accent-color";
+
+export interface Appearance {
+  mode: ThemeMode;
+  accent: string | null;
+}
+
+export function accentVariables(accent: string | null): Record<string, string> {
+  const valid = readAccent(accent);
+  if (!valid) return {};
+  return Object.fromEntries((["dark", "light"] as const).flatMap((scheme) =>
+    Object.entries(accentRoles(valid, scheme)).map(([role, color]) => [`--user-accent-${scheme}-${role}`, color])));
+}
+
+export function readCachedAccent(): string | null {
+  try {
+    return readAccent(window.localStorage.getItem(ACCENT_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
 const SYSTEM_LIGHT_QUERY = "(prefers-color-scheme: light)";
 
 function isThemeMode(value: unknown): value is ThemeMode {
@@ -29,12 +53,21 @@ export function readCachedTheme(): ThemeMode {
  * Keep the saved choice separate from the resolved palette. Both explicit
  * Light and System with a light preference use the same CSS palette.
  */
-export function applyTheme(mode: ThemeMode): void {
-  const { dataset } = document.documentElement;
+export function applyTheme(mode: ThemeMode, accent: string | null = readCachedAccent()): void {
+  const { dataset, style } = document.documentElement;
+  const variables = accentVariables(accent);
+  for (const property of Array.from(style)) {
+    if (property.startsWith("--user-accent-") && !(property in variables)) style.removeProperty(property);
+  }
+  for (const [property, value] of Object.entries(variables)) style.setProperty(property, value);
+  if (readAccent(accent)) dataset.customAccent = "true";
+  else delete dataset.customAccent;
   dataset.theme = mode;
   dataset.colorScheme = mode === "system" ? (window.matchMedia(SYSTEM_LIGHT_QUERY).matches ? "light" : "dark") : mode;
   try {
     window.localStorage.setItem(STORAGE_KEY, mode);
+    if (readAccent(accent)) window.localStorage.setItem(ACCENT_STORAGE_KEY, accent!);
+    else window.localStorage.removeItem(ACCENT_STORAGE_KEY);
   } catch {
     // Ignore persistence failures; the DB remains the source of truth.
   }

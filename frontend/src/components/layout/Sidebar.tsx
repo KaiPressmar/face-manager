@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { AppPage } from "../../App";
+import { navigationHash } from "../../utils/navigation";
+import { useBoundedPanel } from "./useBoundedPanel";
 import { PRIMARY_ITEMS, SECONDARY_ITEMS } from "./workspaceDestinations";
 
 type NavItem = (typeof PRIMARY_ITEMS)[number] | (typeof SECONDARY_ITEMS)[number];
@@ -13,6 +15,8 @@ const Sidebar: React.FC<{
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
   const secondaryRef = useRef<HTMLDivElement>(null);
+  const additionalRef = useRef<HTMLDivElement>(null);
+  useBoundedPanel(moreOpen, moreRef, additionalRef);
   const secondaryPage = SECONDARY_ITEMS.find((item) => item.page === page);
 
   useEffect(() => {
@@ -33,19 +37,23 @@ const Sidebar: React.FC<{
   };
 
   const renderItem = (item: NavItem) => (
-    <button
+    <a
       key={item.page}
       data-help-anchor={item.page === "review" ? "nav-people" : item.page === "map" ? "nav-map" : undefined}
-      type="button"
+      href={navigationHash(item.page === "review" ? { page: "review", reviewView: "directory" } : { page: item.page })}
       className={`neon-card${page === item.page ? " neon-card--active" : ""}`}
       aria-current={page === item.page ? "page" : undefined}
       aria-label={item.label}
       title={item.hint}
-      onClick={() => openPage(item)}
+      onClick={(event) => {
+        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        openPage(item);
+      }}
     >
       <span aria-hidden="true">{item.icon}</span>
       <strong>{item.label}</strong>
-    </button>
+    </a>
   );
 
   return (
@@ -115,7 +123,7 @@ const Sidebar: React.FC<{
           >
             <span aria-hidden="true">···</span><strong>Mehr</strong>
           </button>
-          <div id="additional-navigation" className="workflow-sidebar__additional">
+          <div id="additional-navigation" className="workflow-sidebar__additional" ref={additionalRef}>
             <div className="sidebar__section-label">Werkzeuge</div>
             {SECONDARY_ITEMS.map(renderItem)}
             <div className="workflow-sidebar__compact-info">

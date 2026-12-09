@@ -4,6 +4,8 @@ import FaceOverlay, { type NavigateToFaceGroup } from "./FaceOverlay";
 import { assignLabelLanes } from "../../utils/faceLabels";
 import FullscreenImageGallery from "./FullscreenImageGallery";
 import {
+  API_BASE,
+  apiFetch,
   deleteImage,
   FaceImage,
   imageThumbnailUrl,
@@ -33,6 +35,7 @@ interface ImageGridProps {
   images: FaceImage[];
   isLoading: boolean;
   interactionsDisabled: boolean;
+  gallerySelectionStale: boolean;
   isUpdating: boolean;
   hasMore: boolean;
   hasUnloadedPhotos: boolean;
@@ -295,6 +298,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   images,
   isLoading,
   interactionsDisabled,
+  gallerySelectionStale,
   isUpdating,
   hasMore,
   hasUnloadedPhotos,
@@ -316,7 +320,8 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   onEndSelection,
   onAddToAlbum,
 }) => {
-  const [galleryImageId, setGalleryImageId] = useState<number | null>(null);
+  const [gallerySelection, setGallerySelection] = useState<{ photo: FaceImage; index: number } | null>(null);
+  const galleryImageId = gallerySelection?.photo.id ?? null;
   const galleryReturnPhoto = useRef<number>();
   const openPhotoMap = useCallback((id: number) => {
     galleryReturnPhoto.current = id;
@@ -325,8 +330,17 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   const galleryOpenerId = useRef<number | null>(null);
   const [closingGalleryOpener, setClosingGalleryOpener] = useState<number | null>(null);
   const [focusedPhotoId, setFocusedPhotoId] = useState<number | null>(null);
-  const galleryIndex = galleryImageId === null ? -1 : images.findIndex((image) => image.id === galleryImageId);
-  const galleryOpen = active && galleryIndex >= 0 && !interactionsDisabled;
+  const listedGalleryIndex = galleryImageId === null ? -1 : images.findIndex((image) => image.id === galleryImageId);
+  const retainedGalleryPhoto = listedGalleryIndex < 0 ? gallerySelection : null;
+  const galleryIndex = retainedGalleryPhoto ? Math.min(retainedGalleryPhoto.index, images.length) : listedGalleryIndex;
+  const galleryImages = useMemo(() => {
+    if (!retainedGalleryPhoto) return images;
+    // Keep the open photo in the modal sequence without putting it back in the filtered grid.
+    return [...images.slice(0, galleryIndex), retainedGalleryPhoto.photo, ...images.slice(galleryIndex)];
+  }, [galleryIndex, images, retainedGalleryPhoto]);
+  const returningToGallery = galleryReturnPhoto.current === galleryImageId;
+  const galleryOpen = active && !gallerySelectionStale && !isUpdating &&
+    (listedGalleryIndex >= 0 || (retainedGalleryPhoto !== null && !returningToGallery));
   useEffect(() => {
     onGalleryOpenChange(galleryOpen);
     return () => onGalleryOpenChange(false);
@@ -407,13 +421,15 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     return visible.sort((left, right) => left.index - right.index);
   }, [closingGalleryOpener, focusedPhotoId, galleryImageId, positioned, viewport.height, viewport.bandTop]);
   const openGallery = useCallback((id: number) => {
+    const index = currentImagesRef.current.findIndex((image) => image.id === id);
+    if (index < 0) return;
     galleryOpenerId.current = id;
-    setGalleryImageId(id);
+    setGallerySelection({ photo: currentImagesRef.current[index], index });
   }, []);
   const closeGallery = () => {
     // The modal restores focus after unmounting. Keep its opener mounted if it is outside the window.
     if (windowed) setClosingGalleryOpener(galleryOpenerId.current);
-    setGalleryImageId(null);
+    setGallerySelection(null);
   };
   useEffect(() => {
     if (closingGalleryOpener !== null) setClosingGalleryOpener(null);
@@ -431,12 +447,36 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   useLayoutEffect(() => {
     currentImagesRef.current = images;
     onLoadMoreRef.current = onLoadMore;
-    if (galleryReturnPhoto.current === galleryImageId) {
-      if (!active || isUpdating || interactionsDisabled) return;
+    if (!gallerySelection) return;
+    if (returningToGallery) {
+      if (!active || gallerySelectionStale || isUpdating) return;
       galleryReturnPhoto.current = undefined;
     }
-    if (galleryImageId !== null && (galleryIndex < 0 || interactionsDisabled)) setGalleryImageId(null);
-  }, [active, images, galleryIndex, galleryImageId, interactionsDisabled, isUpdating, onLoadMore]);
+    if (gallerySelectionStale || isUpdating || (returningToGallery && listedGalleryIndex < 0)) {
+      setGallerySelection(null);
+      return;
+    }
+    const listedPhoto = images[listedGalleryIndex];
+    if (listedPhoto && (gallerySelection.photo !== listedPhoto || gallerySelection.index !== listedGalleryIndex)) {
+      setGallerySelection({ photo: listedPhoto, index: listedGalleryIndex });
+    }
+  }, [active, gallerySelection, gallerySelectionStale, images, isUpdating, listedGalleryIndex, onLoadMore, returningToGallery]);
+
+  useEffect(() => {
+    if (!galleryOpen || listedGalleryIndex >= 0 || galleryImageId === null) return;
+    const request = new AbortController();
+    // A photo can disappear from a refreshed page because its order or filter
+    // membership changed. Only an authoritative detail 404 confirms deletion.
+    void apiFetch(`${API_BASE}/images/${galleryImageId}/detail`, { signal: request.signal, cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok && response.status !== 404) return;
+        const detail: FaceImage | null = response.ok ? await response.json() : null;
+        if (request.signal.aborted) return;
+        setGallerySelection((current) => current?.photo.id !== galleryImageId ? current : detail ? { ...current, photo: detail } : null);
+      })
+      .catch(() => { /* Keep the last photo when the detail request fails. */ });
+    return () => request.abort();
+  }, [galleryImageId, galleryOpen, images, listedGalleryIndex]);
 
   useLayoutEffect(() => {
     if (windowed === previousWindowing.current || (windowed && !positioned)) return;
@@ -506,16 +546,21 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   }, [active, breakpointCols, hasMore, images.length, isLoading, isLoadingMore, positioned, windowed]);
 
   useEffect(() => {
-    const image = images[galleryIndex];
+    const image = images[listedGalleryIndex];
     if (active && image && needsImageGeometry(image)) onImageGeometryNeeded(image);
-  }, [active, galleryIndex, images, onImageGeometryNeeded]);
+  }, [active, images, listedGalleryIndex, onImageGeometryNeeded]);
 
   const removeImage = async (imageId: number) => {
     await deleteImage(imageId);
     const currentImages = currentImagesRef.current;
     const deletedIndex = currentImages.findIndex((item) => item.id === imageId);
-    const adjacent = deletedIndex < 0 ? null : currentImages[deletedIndex + 1] ?? currentImages[deletedIndex - 1];
-    setGalleryImageId((current) => current === imageId ? adjacent?.id ?? null : current);
+    setGallerySelection((current) => {
+      if (current?.photo.id !== imageId) return current;
+      const index = deletedIndex < 0 ? Math.min(current.index, currentImages.length - 1)
+        : deletedIndex === currentImages.length - 1 ? deletedIndex - 1 : deletedIndex + 1;
+      const photo = currentImages[index];
+      return photo ? { photo, index } : null;
+    });
     onImageDeleted(imageId);
   };
 
@@ -723,7 +768,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
 
       {galleryOpen && (
         <FullscreenImageGallery
-          images={images}
+          images={galleryImages}
           activeIndex={galleryIndex}
           hasMorePhotos={hasUnloadedPhotos}
           onNavigateToCluster={(clusterId, personName, groupKey, assignmentFaceId) => {
@@ -733,7 +778,10 @@ const ImageGrid: React.FC<ImageGridProps> = ({
           }}
           onOpenPhotoMap={onOpenPhotoMap ? openPhotoMap : undefined}
           visualSearchScope={visualSearchScope}
-          onChange={(index) => setGalleryImageId(images[index]?.id ?? null)}
+          onChange={(index) => {
+            const photo = galleryImages[index];
+            if (photo) setGallerySelection({ photo, index });
+          }}
           onClose={closeGallery}
           returnFocusRef={galleryReturnFocusRef}
           onDelete={(image) => removeImage(image.id)}

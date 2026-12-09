@@ -15,7 +15,8 @@ async function checkPhotoFilter(page, webBase) {
   await page.goto(`${webBase}/#/bilder`);
   const gridCards = page.locator('[data-image-id]');
   await gridCards.first().waitFor();
-  const person = page.locator('.filter-bar__chips button.person-filter__chip').filter({ hasText: /Beispiel/ }).first();
+  await page.getByRole('button', { name: 'Filter und Sortierung', exact: true }).click();
+  const person = page.getByRole('group', { name: 'Nach Personen filtern' }).getByRole('button', { name: /Beispiel/ }).first();
   await person.waitFor();
   let release;
   const responseGate = new Promise((resolve) => { release = resolve; });
@@ -48,8 +49,8 @@ async function checkPhotoFilter(page, webBase) {
   await selectedCard.locator('.image-gallery-card__open').click();
   await page.getByText('1 ausgewählt', { exact: true }).waitFor();
   const sidebar = page.getByRole('navigation', { name: 'Hauptnavigation' });
-  await sidebar.getByRole('button', { name: 'Personen', exact: true }).click();
-  await sidebar.getByRole('button', { name: 'Bilder', exact: true }).click();
+  await sidebar.getByRole('link', { name: 'Personen', exact: true }).click();
+  await sidebar.getByRole('link', { name: 'Bilder', exact: true }).click();
   await choosePhotos.waitFor();
   assert.equal(await page.getByText('1 ausgewählt', { exact: true }).count(), 0);
   const sameCard = page.locator(`[data-image-id="${selectedId}"] .image-gallery-card__open`);
@@ -71,7 +72,7 @@ async function checkPhotoFilter(page, webBase) {
     const waitForSavedScroll = () => page.waitForFunction((scroll) => Math.abs(
       document.querySelector('[data-workspace-page="people"] > .page-content').scrollTop - scroll,
     ) < 3, savedScroll);
-    await sidebar.getByRole('button', { name: 'Karte', exact: true }).click();
+    await sidebar.getByRole('link', { name: 'Karte', exact: true }).click();
     let releaseResume;
     let releaseRetry;
     const resumeGate = new Promise((resolve) => { releaseResume = resolve; });
@@ -163,6 +164,7 @@ async function checkPeopleHistory(page, webBase) {
   assert.equal((await archived.json()).history_action.action, 'mark_unknown_person');
 
   await page.goto(`${webBase}/#/bilder`);
+  await page.getByRole('button', { name: 'Filter und Sortierung', exact: true }).click();
   await page.getByText('Ausgesonderte Gesichter', { exact: true }).click();
   await page.getByRole('button', { name: 'Als unbekannt aussortiert', exact: true }).click();
   const badge = page.locator(`[data-face-id="${faceId}"]`).getByRole('button', { name: 'Als unbekannt aussortiert im Archiv öffnen' });

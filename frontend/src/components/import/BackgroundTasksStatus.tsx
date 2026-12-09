@@ -40,6 +40,7 @@ import { navigationHash } from "../../utils/navigation";
 import { pathBasename } from "../../utils/pathDisplay";
 import { countWithLabel } from "../../utils/germanFormatting";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
+import { useBoundedPanel } from "../layout/useBoundedPanel";
 import PhotoIndexActivity from "./PhotoIndexActivity";
 import TaskActionIcon from "./TaskActionIcon";
 import { importSkippedImages } from "./importSkippedImages";
@@ -570,7 +571,9 @@ const BackgroundTasksStatus: React.FC<{
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  useBoundedPanel(open, triggerRef, panelRef);
   const knownImportTerminalIds = useRef<Set<string> | null>(null);
   const previousClusterState = useRef<string | null>(null);
   const previousThumbnailState = useRef<string | null>(null);
@@ -1008,8 +1011,9 @@ const BackgroundTasksStatus: React.FC<{
         aria-controls="activity-center-popover"
         aria-label={activeTasks.length || showSourceWarning ? `Aktivitäten (${compactLabel})` : "Aktivitäten"}
         onClick={() => onOpenChange(!open)}
-        title="Aktivitäten öffnen"
+        title={compactLabel === "Aktivitäten" ? "Aktivitäten öffnen" : `Aktivitäten öffnen · ${compactLabel}`}
       >
+        <span className="activity-center__trigger-icon" aria-hidden="true">{showSourceWarning ? "!" : "≡"}</span>
         <span className="activity-center__indicator" aria-hidden="true" />
         <span className="activity-center__trigger-copy">
           <strong className="activity-center__status-label">{compactLabel}</strong>
@@ -1020,7 +1024,7 @@ const BackgroundTasksStatus: React.FC<{
       </button>
 
       {open && (
-        <section id="activity-center-popover" className="activity-center__popover" aria-label="Aktivitäten">
+        <section ref={panelRef} id="activity-center-popover" className="activity-center__popover" aria-label="Aktivitäten">
           <header className="activity-center__header">
             <div>
               <h2>Aktivitäten</h2>

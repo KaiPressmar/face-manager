@@ -117,16 +117,22 @@ export default function MapTrips({ journey, home, onClearHome, selection, canSav
     void loadJourneyPlaces().then((data) => { if (mounted) setPlaces(data); }).catch(() => {});
     return () => { mounted = false; };
   }, [open, places.length]);
-  return <details className="gps-map-discovery gps-map-trips" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+  return <details className="gps-map-discovery gps-map-trips" name="map-discovery" open={open}
+    onToggle={(event) => setOpen(event.currentTarget.open)} onKeyDown={(event) => {
+      if (event.key !== "Escape" || !event.currentTarget.open) return;
+      event.stopPropagation();
+      setOpen(false);
+      summary.current?.focus({ preventScroll: true });
+    }}>
     <summary ref={summary} data-help-anchor="map-trips">{selection
-      ? compact ? <strong>Reiseoptionen</strong>
+      ? compact ? <><strong>Reiseoptionen</strong><span>{selection.title || tripTitle(selection.trip, places)}</span></>
         : <><strong>{selection.title || tripTitle(selection.trip, places)}</strong><span>{currentPeriod}</span></>
       : <strong>Reisen entdecken</strong>}</summary>
     <div className="gps-map-discovery__content">
       {home ? <div className="gps-map-discovery__actions">
         <span>Heimatort für diese Sitzung: {home.name}</span>
         <button type="button" onClick={onClearHome}>Heimatort entfernen</button>
-      </div> : <p>Unter „Ort suchen“ kannst du einen Heimatort für An- und Rückreise festlegen.</p>}
+      </div> : <p>Lege unter {compact ? "„Kartenfilter“ und „Ort suchen“" : "„Ort suchen“"} einen Heimatort für An- und Rückreise fest.</p>}
       {selection ? <>
         <div className="gps-map-discovery__actions">
           <label>Reisetag<select aria-label="Reisetag" value={selection.day} onChange={(event) => onChange({ ...selection, day: event.target.value })}>
@@ -185,6 +191,7 @@ export default function MapTrips({ journey, home, onClearHome, selection, canSav
             return <button type="button" key={trip.id} ref={index === 0 ? firstSuggestion : trip.id === nextFocusTripId.current ? addedSuggestion : undefined}
               onClick={() => {
               onChange({ trip, title: title === "Reisevorschlag" ? undefined : title, includeArrival: false, includeDeparture: false, day: "" });
+              if (!focusHelpSelection) setOpen(false);
               summary.current?.focus();
             }}>{title} <small><time dateTime={startDay}>{labelDay(startDay)}</time>
               {startDay !== endDay && <> – <time dateTime={endDay}>{labelDay(endDay)}</time></>}

@@ -204,6 +204,7 @@ export interface AppSettings {
   file_log_level: "DEBUG" | "INFO" | "WARNING" | "ERROR";
   file_log_level_default: "DEBUG" | "INFO" | "WARNING" | "ERROR";
   ui_theme: ThemeMode;
+  ui_accent_color?: string | null;
   ui_theme_default: ThemeMode;
   automatic_update_checks: boolean;
   automatic_update_checks_default: boolean;
@@ -234,6 +235,7 @@ export interface UpdateSettingsPayload {
   filename_person_joiner?: string;
   file_log_level?: "DEBUG" | "INFO" | "WARNING" | "ERROR";
   ui_theme?: ThemeMode;
+  ui_accent_color?: string | null;
   automatic_update_checks?: boolean;
   preview_cache_limit_mib?: number | null;
 }

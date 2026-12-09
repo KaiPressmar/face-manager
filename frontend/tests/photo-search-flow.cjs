@@ -32,7 +32,7 @@ module.exports = async function photoSearchFlow(browser, errors, newPage, webBas
     releaseInitialPagination();
 
     await page.getByRole('navigation', { name: 'Hauptnavigation' })
-      .getByRole('button', { name: 'Personen', exact: true }).click();
+      .getByRole('link', { name: 'Personen', exact: true }).click();
     await page.getByRole('heading', { name: 'Personen', exact: true }).waitFor();
     await page.getByRole('navigation', { name: 'Ansichtsverlauf' })
       .getByRole('button', { name: 'Zurück', exact: true }).click();

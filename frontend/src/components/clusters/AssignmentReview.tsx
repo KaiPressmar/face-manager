@@ -16,6 +16,7 @@ import PhotoComparisonDialog, { type ComparisonPhoto } from "../people/PhotoComp
 import FaceActionHistory from "./FaceActionHistory";
 import PersonAssignment, { type PersonOption } from "./PersonAssignment";
 import PersonManagement from "./PersonManagement";
+import "./review-workflow.css";
 import "./assignment-review.css";
 
 interface Props {
@@ -809,13 +810,16 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
       await load();
     }} />;
 
-  return <section className="assignment-review">
+  return <section className="assignment-review" data-case-open={opened ? "" : undefined}>
     <header className="assignment-review__heading">
       <h1 ref={titleRef} tabIndex={-1} data-workspace-entry-heading>Zuordnungen prüfen</h1>
+      {opened && <button type="button" className="secondary-button assignment-review__back" onClick={closeCase}>
+        <span aria-hidden="true">← </span>Zu den Hinweisen
+      </button>}
       {!historyNearFeedback && history}
     </header>
 
-    {scopePerson && <p className="assignment-review__scope">Person: <strong>{scopePerson.name}</strong></p>}
+    {scopePerson && !opened && <p className="assignment-review__scope">Person: <strong>{scopePerson.name}</strong></p>}
     {faceId !== undefined && <p className="assignment-review__scope">Einzelnes Gesicht{single?.filename && ` · ${single.filename}`}</p>}
     {(feedback || (historyNearFeedback && history)) && <div className="assignment-review__feedback" ref={feedbackRef}
       tabIndex={-1} aria-describedby={feedback ? feedbackId : undefined}>
@@ -834,12 +838,12 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
     {contextLoading && <p className="assignment-review__scope" role="status">Foto oder Profil wird geladen …</p>}
     {result && <>
       {result.history_blocked_reason && <p className="assignment-review__scope">{result.history_blocked_reason}</p>}
-      {!opened && reviewMode === "findings" && <nav className="assignment-review__tabs" aria-label="Bereiche der Zuordnungsprüfung">
+      {!opened && reviewMode === "findings" && <div className="assignment-review__tabs" role="group" aria-label="Bereiche der Zuordnungsprüfung">
         <button type="button" className="secondary-button" aria-pressed={tab === "current"}
           onClick={() => setTab("current")}>Aktuelle Hinweise <span>{result.total}</span></button>
         <button type="button" className="secondary-button" aria-pressed={tab === "archive"}
           onClick={() => setTab("archive")}>Frühere Aussortierung <span>{result.archive.total}</span></button>
-      </nav>}
+      </div>}
 
       {!opened && <>
         <div className="assignment-review__filters">
@@ -855,8 +859,6 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
               Unbenannte Gruppen prüfen
             </label>}
           </>}
-          <button type="button" className="secondary-button" disabled={busy || loading}
-            onClick={() => void load("reset")}>Erneut prüfen</button>
         </div>
         {showProfileComparisons && <p className="assignment-review__scope">
           Vergleiche die Originalfotos beider Teilgruppen.
@@ -865,41 +867,7 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
         {tab === "current" && reviewPending && <p className="assignment-review__scope" role="status">
           Auffällige Zuordnungen werden im Hintergrund gesucht.
         </p>}
-        {tab === "current" && (comparisonLimited || moreCoverage || coverage.current.length > 1) && <div className="assignment-review__coverage">
-          <p ref={coverageStatusRef} className="assignment-review__scope" tabIndex={-1}>
-            {comparisonLimited ? "Vergleich nur teilweise möglich." : moreCoverage
-              ? "Für weitere Gesichter steht noch eine Prüfung aus." : "Letzter Prüfbereich erreicht."}
-          </p>
-          {comparisonLimited && <details className="assignment-review__references">
-            <summary>Warum ist der Vergleich begrenzt?</summary>
-            <p className="assignment-review__scope">Bei sehr vielen Vergleichsgesichtern oder Profilen berücksichtigt Face Manager nur einen Teil der Aufnahmen. Wenn dir eine Zuordnung auffällt, kannst du ihr Originalfoto oder das Personenprofil direkt prüfen.</p>
-          </details>}
-          {(moreCoverage || coverage.current.length > 1) && <div className="assignment-review__actions">
-            <span className="assignment-review__scope">Prüfbereich {coverage.current.length}
-              {reviewMode === "findings" && ` · ${faceCount(result.scanned_count)} geprüft`}</span>
-            {coverage.current.length > 1 && <button type="button" className="secondary-button" disabled={disabled}
-              onClick={() => void load("previousCoverage")}>Vorheriger Prüfbereich</button>}
-            {moreCoverage && <button type="button" className="secondary-button" disabled={disabled}
-              onClick={() => void load("nextCoverage")}>Nächster Prüfbereich</button>}
-          </div>}
-        </div>}
         {tab === "archive" && <>
-          <p className="assignment-review__scope">
-            {countWithLabel(result.archive.checked_backups, "passende Sicherung geprüft", "passende Sicherungen geprüft")}.
-            {result.archive.skipped_conflicts > 0 && ` Bei ${faceCount(result.archive.skipped_conflicts)} waren die Sicherungsangaben widersprüchlich oder mehrdeutig.`}
-            {result.archive.dismissed_count > 0 && ` ${caseCount(result.archive.dismissed_count)} ausgeblendet.`}
-          </p>
-          {result.archive.diagnostics && <details className="assignment-review__diagnostics assignment-review__references">
-            <summary>Geprüfte Sicherungen und Grenzen</summary>
-            {result.archive.diagnostics.scan_limited && <p>Nur ein Teil der verfügbaren Sicherungen oder Fotos wurde geprüft.</p>}
-            <p>{countWithLabel(result.archive.diagnostics.available_backups, "Sicherung gefunden", "Sicherungen gefunden")}.
-              {result.archive.diagnostics.skipped_backups > 0 && ` ${countWithLabel(result.archive.diagnostics.skipped_backups, "Sicherung übersprungen", "Sicherungen übersprungen")}.`}</p>
-            {!!result.archive.diagnostics.backup_sources.length && <ul>
-              {result.archive.diagnostics.backup_sources.map((source) => <li key={`${source.name}:${source.date}`}>
-                {source.name}{sourceDate(source.date) && ` · ${sourceDate(source.date)}`} · {backupStates[source.state]}
-              </li>)}
-            </ul>}
-          </details>}
           {(selectedArchive.length > 0 || readyArchive.length > 1) && <div className="assignment-review__actions">
             {selectedArchive.length > 0 && <button type="button" className="primary-button" disabled={historyActionDisabled}
               onClick={() => setConfirmation({ kind: "archive", items: selectedArchive })}>
@@ -919,9 +887,6 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
             Letzte Archivkorrektur rückgängig machen
           </button>}
         </>}
-        {personId !== undefined && result.person && <References personId={personId} revision={referenceRevision}
-          disabled={disabled || contextLoading} onOpen={openPhoto} onChange={changeReferences}
-          onCorrect={(action, picked) => applyFaces(action, undefined, picked)} />}
         {cases.length === 0 ? <p className="assignment-review__empty">
           {tab === "current" ? showWeakPairs ? "In diesem Prüfbereich wurden keine unsicheren Zweiergruppen gefunden."
             : reviewPending ? "Sobald Hinweise gefunden werden, erscheinen sie hier."
@@ -935,6 +900,8 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
             return <li key={item.id} className="assignment-review__case">
             <button type="button" className="assignment-review__case-open" data-case-id={item.id} onClick={() => {
               if (item.kind === "profile_comparison") rememberCase(item.id);
+              setFeedback(undefined);
+              setHistoryNearFeedback(false);
               updateCase(item.id);
               setMarked(new Set());
             }}>
@@ -969,45 +936,79 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
         </ul>}
         {(tab === "current" ? result.has_more : result.archive.has_more) && <button type="button" className="secondary-button"
           disabled={disabled} onClick={() => void load(tab)}>Weitere Hinweise laden</button>}
-        {tab === "archive" && <div className="assignment-review__actions">
-          <button type="button" className="secondary-button" disabled={disabled}
-            onClick={() => snapshotInput.current?.click()}>Sicherung zum Vergleich hinzufügen</button>
-          <input ref={snapshotInput} type="file" hidden accept=".sqlite,.sqlite3,.db,application/octet-stream"
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = "";
-              if (file) void run(async () => {
-                await addArchiveRepairSnapshot(file);
-                return { text: "Die Sicherung wurde zum Vergleich hinzugefügt." };
-              });
-            }} />
+        {tab === "current" && (comparisonLimited || moreCoverage || coverage.current.length > 1) && <div className="assignment-review__coverage">
+          <p ref={coverageStatusRef} className="assignment-review__scope" tabIndex={-1}>
+            {comparisonLimited ? "Vergleich nur teilweise möglich." : moreCoverage
+              ? "Für weitere Gesichter steht noch eine Prüfung aus." : "Letzter Prüfbereich erreicht."}
+          </p>
+          {comparisonLimited && <details className="assignment-review__references">
+            <summary>Warum ist der Vergleich begrenzt?</summary>
+            <p className="assignment-review__scope">Bei sehr vielen Vergleichsgesichtern oder Profilen berücksichtigt Face Manager nur einen Teil der Aufnahmen. Wenn dir eine Zuordnung auffällt, kannst du ihr Originalfoto oder das Personenprofil direkt prüfen.</p>
+          </details>}
+          {(moreCoverage || coverage.current.length > 1) && <div className="assignment-review__actions">
+            <span className="assignment-review__scope">Prüfbereich {coverage.current.length}
+              {reviewMode === "findings" && ` · ${faceCount(result.scanned_count)} geprüft`}</span>
+            {coverage.current.length > 1 && <button type="button" className="secondary-button" disabled={disabled}
+              onClick={() => void load("previousCoverage")}>Vorheriger Prüfbereich</button>}
+            {moreCoverage && <button type="button" className="secondary-button" disabled={disabled}
+              onClick={() => void load("nextCoverage")}>Nächster Prüfbereich</button>}
+          </div>}
         </div>}
+        {personId !== undefined && result.person && <References personId={personId} revision={referenceRevision}
+          disabled={disabled || contextLoading} onOpen={openPhoto} onChange={changeReferences}
+          onCorrect={(action, picked) => applyFaces(action, undefined, picked)} />}
+        <div className="assignment-review__actions">
+          <button type="button" className="secondary-button" disabled={busy || loading}
+            onClick={() => void load("reset")}>Erneut prüfen</button>
+        </div>
+        {tab === "archive" && <>
+          <p className="assignment-review__scope">
+            {countWithLabel(result.archive.checked_backups, "passende Sicherung geprüft", "passende Sicherungen geprüft")}.
+            {result.archive.skipped_conflicts > 0 && ` Bei ${faceCount(result.archive.skipped_conflicts)} waren die Sicherungsangaben widersprüchlich oder mehrdeutig.`}
+            {result.archive.dismissed_count > 0 && ` ${caseCount(result.archive.dismissed_count)} ausgeblendet.`}
+          </p>
+          {result.archive.diagnostics && <details className="assignment-review__diagnostics assignment-review__references">
+            <summary>Geprüfte Sicherungen und Grenzen</summary>
+            {result.archive.diagnostics.scan_limited && <p>Nur ein Teil der verfügbaren Sicherungen oder Fotos wurde geprüft.</p>}
+            <p>{countWithLabel(result.archive.diagnostics.available_backups, "Sicherung gefunden", "Sicherungen gefunden")}.
+              {result.archive.diagnostics.skipped_backups > 0 && ` ${countWithLabel(result.archive.diagnostics.skipped_backups, "Sicherung übersprungen", "Sicherungen übersprungen")}.`}</p>
+            {!!result.archive.diagnostics.backup_sources.length && <ul>
+              {result.archive.diagnostics.backup_sources.map((source) => <li key={`${source.name}:${source.date}`}>
+                {source.name}{sourceDate(source.date) && ` · ${sourceDate(source.date)}`} · {backupStates[source.state]}
+              </li>)}
+            </ul>}
+          </details>}
+          <div className="assignment-review__actions">
+            <button type="button" className="secondary-button" disabled={disabled}
+              onClick={() => snapshotInput.current?.click()}>Sicherung zum Vergleich hinzufügen</button>
+            <input ref={snapshotInput} type="file" hidden accept=".sqlite,.sqlite3,.db,application/octet-stream"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file) void run(async () => {
+                  await addArchiveRepairSnapshot(file);
+                  return { text: "Die Sicherung wurde zum Vergleich hinzugefügt." };
+                });
+              }} />
+          </div>
+        </>}
       </>}
 
       {evidence ? <section className="assignment-review__detail" aria-labelledby="assignment-review-detail">
-        {opened && <button type="button" className="secondary-button assignment-review__back" onClick={closeCase}>← Zu den Hinweisen</button>}
         <header>
           <h2 id="assignment-review-detail" ref={detailRef} tabIndex={-1}>
             {evidence.kind === "single" ? `Zuordnung zu ${evidence.person_name}`
               : evidence.person_name ? `${caseTitle(evidence)} · ${evidence.person_name}` : caseTitle(evidence)}
           </h2>
-          {opened && <p>{caseExplanation(opened)}</p>}
-          {neutralComparison?.has_limited_quality && <p>
-            Mindestens ein Ausschnitt ist schwer vergleichbar. Öffne bei Bedarf das Originalfoto.
-          </p>}
-          {opened?.archive_token && <p>
-            {archiveLabel(opened.restore_status)}
-            {opened.source_name && ` · ${opened.source_name}`}
-            {sourceDate(opened.source_date) && ` · ${sourceDate(opened.source_date)}`}
-          </p>}
-          {opened?.kind === "recurrence" && opened.reason_code !== "explicit_rejection" && !!opened.support_count &&
-            <p>{countWithLabel(opened.support_count, "ähnliche frühere Entscheidung", "ähnliche frühere Entscheidungen")}</p>}
-          {opened?.target_person_name && opened.kind !== "profile_comparison" && <p>
-            {opened.kind === "similar_name" ? "Ähnlicher Name" : "Vergleichsprofil"} <strong>{opened.target_person_name}</strong>
-          </p>}
         </header>
 
         {neutralComparison && <>
+          <div className="assignment-review__neutral-comparison">
+            <ComparisonGroup title="Teilgruppe 1" faces={neutralComparison.faces} count={neutralComparison.cohort_face_count}
+              disabled={contextLoading} onOpen={openPhoto} selection={comparisonSelection} />
+            <ComparisonGroup title="Teilgruppe 2" faces={neutralComparison.comparison_faces} count={neutralComparison.comparison_face_count}
+              disabled={contextLoading} onOpen={openPhoto} selection={comparisonSelection} />
+          </div>
           <div className="assignment-review__actions">
             <button type="button" className="secondary-button" disabled={disabled || contextLoading || !canCompareOriginals}
               onClick={() => {
@@ -1022,12 +1023,6 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
                 setMarked(new Set());
                 setEditingComparisonId(editingComparison ? undefined : neutralComparison.id);
               }}>Gesichter auswählen</button>}
-          </div>
-          <div className="assignment-review__neutral-comparison">
-            <ComparisonGroup title="Teilgruppe 1" faces={neutralComparison.faces} count={neutralComparison.cohort_face_count}
-              disabled={contextLoading} onOpen={openPhoto} selection={comparisonSelection} />
-            <ComparisonGroup title="Teilgruppe 2" faces={neutralComparison.comparison_faces} count={neutralComparison.comparison_face_count}
-              disabled={contextLoading} onOpen={openPhoto} selection={comparisonSelection} />
           </div>
           {editingComparison && <p className="assignment-review__scope" role="status">{faceCount(selected.length)} ausgewählt</p>}
           <div className="assignment-review__actions">
@@ -1086,18 +1081,35 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
         </>}
         {!readOnlyEvidence && !!faces.length && <div className="assignment-review__evidence">
           <h3>{faces.length === 1 ? "Gesicht zum Prüfen" : "Gesichter zum Prüfen"}</h3>
-          <p className="assignment-review__scope">{weakPair
-            ? "Markiere beide Gesichter, um die Gruppe zu bestätigen oder zu trennen."
-            : faceId !== undefined && faces.length > 1
-              ? "Hier kannst du nur das geöffnete Gesicht auswählen. Die anderen Ausschnitte dienen zum Vergleich."
-            : "Der Ausschnitt öffnet das Originalfoto. Das Häkchen wählt das Gesicht für eine Aktion aus."}</p>
           <ul className={weakPair ? "assignment-review__faces assignment-review__faces--pair" : "assignment-review__faces"}>
             {faces.map((face) => <FaceEvidence key={face.face_id} face={face} occurrence={faceOccurrence(faces, face)} selected={marked.has(face.face_id)}
               disabled={disabled || contextLoading} selectionDisabled={correctionDisabled}
               selectable={faceId === undefined || face.face_id === faceId}
               onChange={(value) => toggleFace(face.face_id, value)} onOpen={() => openPhoto(face)} />)}
           </ul>
+          <p className="assignment-review__scope">{weakPair
+            ? "Markiere beide Gesichter, um die Gruppe zu bestätigen oder zu trennen."
+            : faceId !== undefined && faces.length > 1
+              ? "Hier kannst du nur das geöffnete Gesicht auswählen. Die anderen Ausschnitte dienen zum Vergleich."
+              : "Der Ausschnitt öffnet das Originalfoto. Das Häkchen wählt das Gesicht für eine Aktion aus."}</p>
         </div>}
+        {opened && <div className="assignment-review__case-context">
+          <p>{caseExplanation(opened)}</p>
+          {neutralComparison?.has_limited_quality && <p>
+            Mindestens ein Ausschnitt ist schwer vergleichbar. Öffne bei Bedarf das Originalfoto.
+          </p>}
+          {opened?.archive_token && <p>
+            {archiveLabel(opened.restore_status)}
+            {opened.source_name && ` · ${opened.source_name}`}
+            {sourceDate(opened.source_date) && ` · ${sourceDate(opened.source_date)}`}
+          </p>}
+          {opened?.kind === "recurrence" && opened.reason_code !== "explicit_rejection" && !!opened.support_count &&
+            <p>{countWithLabel(opened.support_count, "ähnliche frühere Entscheidung", "ähnliche frühere Entscheidungen")}</p>}
+          {opened?.target_person_name && opened.kind !== "profile_comparison" && <p>
+            {opened.kind === "similar_name" ? "Ähnlicher Name" : "Vergleichsprofil"} <strong>{opened.target_person_name}</strong>
+          </p>}
+        </div>}
+
         {!readOnlyEvidence && <p className="assignment-review__scope" role="status">{faceCount(selected.length)} ausgewählt</p>}
 
         {weakPair && <div className="assignment-review__actions">

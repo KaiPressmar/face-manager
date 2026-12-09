@@ -20,7 +20,9 @@ module.exports = async function workspaceNavigationFlow(browser, errors, newPage
     const sidebar = page.getByRole('navigation', { name: 'Hauptnavigation' });
     const back = controls.getByRole('button', { name: 'Zurück', exact: true });
     const forward = controls.getByRole('button', { name: 'Vorwärts', exact: true });
-    const picturesNav = sidebar.getByRole('button', { name: 'Bilder', exact: true });
+    const picturesNav = sidebar.getByRole('link', { name: 'Bilder', exact: true });
+    assert.equal(await picturesNav.getAttribute('href'), '#/bilder');
+    assert.equal(await sidebar.getByRole('link', { name: 'Personen', exact: true }).getAttribute('href'), '#/gesichter-pruefen/verzeichnis');
     await page.getByRole('button', { name: 'Einführung starten' }).waitFor();
     assert.equal(await page.getByRole('dialog').count(), 0, 'Fresh installation displayed automatic upgrade notes');
     await page.keyboard.press('Control+f');
@@ -67,9 +69,9 @@ module.exports = async function workspaceNavigationFlow(browser, errors, newPage
     await page.keyboard.press('Alt+ArrowRight');
     await waitForEntry(page, second.id);
 
-    await sidebar.getByRole('button', { name: 'Personen', exact: true }).click();
+    await sidebar.getByRole('link', { name: 'Personen', exact: true }).click();
     const review = await marker(page);
-    await sidebar.getByRole('button', { name: 'Karte', exact: true }).click();
+    await sidebar.getByRole('link', { name: 'Karte', exact: true }).click();
     const map = await marker(page);
     const cdp = await page.context().newCDPSession(page);
     await page.evaluate(() => { window.pywebview = {}; });
@@ -152,17 +154,57 @@ module.exports = async function workspaceNavigationFlow(browser, errors, newPage
     const fromCompactSettings = await marker(page);
     const more = sidebar.getByRole('button', { name: /^Mehr/ });
     await more.press('Enter');
-    const settings = sidebar.getByRole('button', { name: 'Einstellungen', exact: true });
+    const settings = sidebar.getByRole('link', { name: 'Einstellungen', exact: true });
     await settings.waitFor();
     await settings.press('Escape');
     await more.and(page.locator(':focus')).waitFor();
     await settings.waitFor({ state: 'hidden' });
     await more.press('Enter');
     await settings.click();
-    await locationBar.getByText('Einstellungen', { exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Einstellungen', exact: true }).waitFor();
     assert.equal(await more.getAttribute('aria-expanded'), 'false');
     await back.click();
     await waitForEntry(page, fromCompactSettings.id);
+
+    const theme = page.getByRole('button', { name: /^Farbschema der Anwendung/ });
+    const activities = page.getByRole('button', { name: /^Aktivitäten(?: \(.+\))?$/ });
+    for (const viewport of [{ width: 320, height: 568 }, { width: 1680, height: 900 }]) {
+      await page.setViewportSize(viewport);
+      if (viewport.width === 1680) {
+        for (let step = 0; step < 5; step++) await page.keyboard.press('Control+Equal');
+        await page.waitForFunction(() => document.documentElement.style.zoom === '2');
+      } else {
+        const compactChrome = await page.locator('.workspace-header').evaluate((element) => element.getBoundingClientRect().bottom);
+        assert.ok(compactChrome <= 128, `Compact chrome covers ${compactChrome}px`);
+      }
+      for (const [trigger, panel] of [
+        [more, page.locator('#additional-navigation')],
+        [theme, page.getByRole('menu', { name: 'Farbschema der Anwendung' })],
+        [activities, page.getByRole('region', { name: 'Aktivitäten', exact: true })],
+      ]) {
+        await trigger.press('Enter');
+        await panel.waitFor();
+        const bounds = await panel.boundingBox();
+        assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= viewport.width + 1 &&
+          bounds.y + bounds.height <= viewport.height + 1, `Floating panel overflows at ${viewport.width}px: ${JSON.stringify(bounds)}`);
+        if (trigger === theme) {
+          await page.keyboard.press('Home');
+          await panel.getByRole('menuitemradio', { name: 'System' }).and(page.locator(':focus')).waitFor();
+          await page.keyboard.press('End');
+          await panel.getByRole('menuitemradio', { name: 'Dunkel' }).and(page.locator(':focus')).waitFor();
+        } else if (trigger === activities) {
+          const hardware = panel.getByRole('button', { name: /^Hardwarestatus:/ });
+          await hardware.focus();
+          const hardwareBounds = await hardware.boundingBox();
+          assert.ok(hardwareBounds && hardwareBounds.y >= 0 && hardwareBounds.y + hardwareBounds.height <= viewport.height + 1,
+            'The final activity control remains outside the viewport with keyboard focus');
+        }
+        await page.keyboard.press('Escape');
+        await panel.waitFor({ state: 'hidden' });
+        await trigger.and(page.locator(':focus')).waitFor();
+      }
+    }
+    await page.keyboard.press('Control+0');
 
   } finally {
     await page.close();
@@ -235,7 +277,7 @@ async function libraryIdentityFlow(browser, errors, newPage, webBase, storageBlo
     const sidebar = page.getByRole('navigation', { name: 'Hauptnavigation' });
     const history = page.getByRole('navigation', { name: 'Ansichtsverlauf' });
     const oldSettings = await marker(page);
-    await sidebar.getByRole('button', { name: 'Karte', exact: true }).click();
+    await sidebar.getByRole('link', { name: 'Karte', exact: true }).click();
     library = 'workspace-library-d';
     await page.evaluate(() => {
       const source = window.workspaceTestEvents;
@@ -277,7 +319,7 @@ async function libraryIdentityFlow(browser, errors, newPage, webBase, storageBlo
     await page.getByText('Dieser Verlaufseintrag gehört zur vorherigen Bibliothek. Die Übersicht ist geöffnet.', { exact: true }).waitFor();
     assert.equal(new URL(page.url()).hash, '#/bilder');
 
-    await sidebar.getByRole('button', { name: 'Personen', exact: true }).click();
+    await sidebar.getByRole('link', { name: 'Personen', exact: true }).click();
     const directory = page.getByRole('searchbox', { name: 'Person suchen' });
     await directory.fill('Vorherige Bibliothek');
     library = 'workspace-library-f';

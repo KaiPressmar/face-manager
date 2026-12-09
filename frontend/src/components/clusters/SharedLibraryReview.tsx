@@ -4,6 +4,7 @@ import { fetchSharedConflictEvidence, resolveSharedLibrary, sharedLibraryConflic
 import { navigationHash } from "../../utils/navigation";
 import { pathBasename } from "../../utils/pathDisplay";
 import "../settings/shared-library.css";
+import "./shared-library-review.css";
 
 const CONFLICT_REASON: Record<string, string> = {
   different_decision: "Für dieses Gesicht gibt es unterschiedliche Entscheidungen.",
@@ -219,15 +220,11 @@ export default function SharedLibraryReview({ controller }: { controller: Shared
         {!conflicts.length && count > 0 && <button className="secondary-button" type="button" onClick={() => void refresh(true)}>Stand neu laden</button>}
         <div className="shared-library__conflicts">
         {selectedCase && <section aria-labelledby="shared-library-case" className="shared-library__case">
-          <header className="shared-library__case-header" ref={caseHeader}>
+          <header className="shared-library__case-header shared-library__case-header--compact" ref={caseHeader}>
             <button type="button" className="secondary-button" disabled={working} onClick={closeCase}>
               <span aria-hidden="true">← </span>Zur Fallliste
             </button>
-            <div>
-              <h3 id="shared-library-case" tabIndex={-1} ref={caseHeading}>{pathBasename(selectedCase.relative_path)}</h3>
-              {selectedCase.relative_path !== pathBasename(selectedCase.relative_path) && <p>{selectedCase.relative_path}</p>}
-              {selectedCase.source_path && <p>Gemeinsamer Ordner: {selectedCase.source_path}</p>}
-            </div>
+            <h3 id="shared-library-case" tabIndex={-1} ref={caseHeading}>{pathBasename(selectedCase.relative_path)}</h3>
           </header>
           {stale ? <div className="settings-feedback settings-feedback--error">
             <p role="alert">Der Fall hat sich geändert.</p>
@@ -235,7 +232,6 @@ export default function SharedLibraryReview({ controller }: { controller: Shared
               onClick={() => void reloadCase()}>Aktuellen Fall laden</button>
           </div> : <>
             <p>{CONFLICT_REASON[selectedCase.reason] ?? "Dieser Fall braucht eine Prüfung."}</p>
-            {reviewMessage && <p className="shared-library__review-status" role="status">{reviewMessage}</p>}
             <div className="shared-library__decisions">
               {DECISION_SIDES.map((side) => {
                 const decision = selectedCase[side];
@@ -256,6 +252,7 @@ export default function SharedLibraryReview({ controller }: { controller: Shared
                 );
               })}
             </div>
+            {reviewMessage && <p className="shared-library__review-status" role="status">{reviewMessage}</p>}
             {previewFailed && <div className="settings-feedback settings-feedback--error">
               <p role="alert">Die geprüfte Vorschau konnte nicht geladen werden.</p>
               <button className="secondary-button" type="button" disabled={working}
@@ -271,6 +268,12 @@ export default function SharedLibraryReview({ controller }: { controller: Shared
               </div>
             </div>}
           </>}
+          {(selectedCase.relative_path !== pathBasename(selectedCase.relative_path) || selectedCase.source_path) &&
+            <details className="shared-library__case-location">
+              <summary>Speicherort des Fotos</summary>
+              {selectedCase.relative_path !== pathBasename(selectedCase.relative_path) && <p>{selectedCase.relative_path}</p>}
+              {selectedCase.source_path && <p>Gemeinsamer Ordner: {selectedCase.source_path}</p>}
+            </details>}
         </section>}
         <ul className="shared-library__case-list" hidden={Boolean(selectedCase)} ref={caseList}>
           {conflicts.map((item, index) => <li key={item.id}>
