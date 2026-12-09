@@ -109,7 +109,7 @@ Filter je Endpunkt (`favorites_only`):
 | Inhaltssuche (`SemanticQuery`, `_scope`) | Feld ergänzen, Favoritenfilter zählt als Bereich |
 | Ähnlichkeitssuche (`VisualSearchPhoto`, `/example`-Query, `_scope`) | Feld ergänzen, Favoritenfilter zählt als Bereich; `PhotoSearchScope.sources()` startet bei Favoriten von `image_favorite` |
 | Album hinzufügen per Auswahl | über die Auswahl (siehe oben) |
-| Fotobuch-Entwurf (`_AlbumDraftSource`, `extra=forbid`) | Feld `favorites_only` |
+| Fotobuch-Entwurf (`_AlbumDraftSource`, `extra=forbid`) | Feld `favoritesOnly` wie die übrigen Entwurfsfelder |
 | Gespeicherte Filter (`ui_preferences._valid_saved_filter`) | Schlüssel `favoritesOnly` (bool) erlauben |
 
 ## Frontend

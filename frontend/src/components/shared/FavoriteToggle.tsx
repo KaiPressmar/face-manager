@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 import { setFavorite, useFavorite } from "../../utils/favorites";
 import "./favorite-toggle.css";
 
@@ -34,7 +34,8 @@ interface FavoriteToggleProps {
 const FavoriteToggle: React.FC<FavoriteToggleProps> = ({
   imageId, loaded, filename, variant = "inline", className, showLabel = variant === "toolbar", disabled = false,
 }) => {
-  const { favorite, pending, error } = useFavorite(imageId, loaded);
+  const source = useId();
+  const { favorite, pending, error } = useFavorite(imageId, loaded, source);
   const classes = ["favorite-toggle", `favorite-toggle--${variant}`, favorite && "favorite-toggle--active", className]
     .filter(Boolean).join(" ");
   if (variant === "badge") {
@@ -60,12 +61,14 @@ const FavoriteToggle: React.FC<FavoriteToggleProps> = ({
         disabled={disabled}
         onPointerDown={stop}
         onMouseDown={stop}
-        onKeyDown={stop}
-        onContextMenu={stop}
+        onKeyDown={(event) => {
+          // Activation keys belong to the heart; menu and grid shortcuts keep working.
+          if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+        }}
         onClick={(event) => {
           event.stopPropagation();
           event.preventDefault();
-          setFavorite(imageId, !favorite);
+          setFavorite(imageId, !favorite, source);
         }}
       >
         <span className="favorite-toggle__icon" aria-hidden="true"><FavoriteHeartIcon filled={favorite} /></span>

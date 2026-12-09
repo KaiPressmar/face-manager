@@ -650,3 +650,10 @@
 }
 
 .filter-bar__control--favorites[aria-pressed="true"] .favorite-heart { color: var(--theme-favorite); }
+
+/* Narrow cards: keep the open cue's arrow only, so it never overlaps the heart (bottom-right). */
+.image-gallery-card { container-type: inline-size; }
+
+@container (max-width: 220px) {
+  .image-open-cue > span:not(.image-open-cue__icon) { display: none; }
+}

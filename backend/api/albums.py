@@ -117,7 +117,8 @@ class _AlbumDraftSource(_AlbumDraftDates):
     bounds: _AlbumDraftBounds
     viewport: _AlbumDraftBounds
     hasSelection: bool
-    favorites_only: bool = False
+    # Same camelCase spelling as the other draft fields the map stores.
+    favoritesOnly: bool | None = None
     journey: _AlbumDraftJourney | None = None
     trip: _AlbumDraftTrip | None = None
 
@@ -258,7 +259,7 @@ def create_album(data: _AlbumCreateBody):
     return _album_call(
         albums.create_album, data.name, write=True, **data.photo_kwargs(),
         journey=data.journey.metadata() if data.journey is not None else None,
-        layout_draft=data.layout_draft.model_dump(exclude_none=True, exclude_defaults=True) if data.layout_draft is not None else None,
+        layout_draft=data.layout_draft.model_dump(exclude_none=True) if data.layout_draft is not None else None,
     )
 
 
@@ -271,7 +272,7 @@ def update_album(album_id: str, data: _AlbumUpdateBody):
     if data.journey is not None:
         changes["journey"] = data.journey.metadata()
     if data.layout_draft is not None:
-        changes["layout_draft"] = data.layout_draft.model_dump(exclude_none=True, exclude_defaults=True)
+        changes["layout_draft"] = data.layout_draft.model_dump(exclude_none=True)
     return _album_call(albums.update_album, album_id, changes, write=True)
 
 

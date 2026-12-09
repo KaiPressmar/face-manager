@@ -172,7 +172,8 @@ export default function PersonDirectory({
 
   const [pagingKey, setPagingKey] = useState(0);
   const [savedPaging, setSavedPaging] = useState<{ query: string; personId?: number; people: number; photos: number }>();
-  const favoritesRefresh = useCallback(() => setLocalRevision((value) => value + 1), []);
+  const [photoRevision, setPhotoRevision] = useState(0);
+  const favoritesRefresh = useCallback(() => setPhotoRevision((value) => value + 1), []);
   // A heart only changes the list while it is filtered; missed events reload it too.
   useFavoritesRefresh(active && profileOpen && favoritesOnly, favoritesRefresh);
 
@@ -187,10 +188,10 @@ export default function PersonDirectory({
     fetchPersonPhotos(personId!, { offset, limit: PAGE_SIZE, signal, favoritesOnly }), [personId, favoritesOnly]);
   const people = usePagedResults(`${libraryRevision}:${pagingKey}:${query}`, version + manualRevision, active && !profileOpen,
     loadPeople, savedPaging?.query === query ? savedPaging.people : 0);
-  const photos = usePagedResults(`${libraryRevision}:${pagingKey}:${personId}:${favoritesOnly ? "favorites" : "all"}`, version, active && profileOpen,
+  const photos = usePagedResults(`${libraryRevision}:${pagingKey}:${personId}:${favoritesOnly ? "favorites" : "all"}`, version + photoRevision, active && profileOpen,
     loadPhotos, savedPaging && savedPaging.personId === personId ? savedPaging.photos : 0);
 
-  useWorkspaceNavigation("person-directory", {
+  const { checkpoint } = useWorkspaceNavigation("person-directory", {
     capture: () => ({
       search, query, lastPerson: lastPerson.current, favoriteFilter,
       paging: {
@@ -371,7 +372,9 @@ export default function PersonDirectory({
             <div className="person-directory__identity">
               <h1 ref={heading} tabIndex={-1} data-workspace-entry-heading>{person?.name ?? "Person"}</h1>
               {person && <div className="person-directory__profile-meta">
-                <p>{countWithLabel(favoritesOnly ? person.photo_count : photos.page?.total ?? person.photo_count, "Foto", "Fotos")}</p>
+                <p>{favoritesOnly
+                  ? photos.page ? countWithLabel(photos.page.total, "Favorit", "Favoriten") : "Favoriten werden geladen …"
+                  : countWithLabel(photos.page?.total ?? person.photo_count, "Foto", "Fotos")}</p>
                 <button type="button" className="person-directory__manage" onClick={() => setManaging(true)}>Person verwalten</button>
               </div>}
             </div>
@@ -391,7 +394,10 @@ export default function PersonDirectory({
                 <div className="person-directory__photo-tools" role="group" aria-label="Fotofilter">
                   <button type="button" className={`secondary-button person-directory__favorites${favoritesOnly ? " person-directory__favorites--active" : ""}`}
                     aria-pressed={favoritesOnly} title={favoritesOnly ? "Nur Favoriten werden angezeigt" : "Nur Favoriten anzeigen"}
-                    onClick={() => setFavoriteFilter({ personId: person.id, value: !favoritesOnly })}>
+                    onClick={() => {
+                      checkpoint();
+                      setFavoriteFilter({ personId: person.id, value: !favoritesOnly });
+                    }}>
                     <FavoriteHeartIcon filled={favoritesOnly} />
                     Favoriten
                   </button>
@@ -428,7 +434,9 @@ export default function PersonDirectory({
               )}
               {galleryIndex >= 0 && (
                 <FullscreenImageGallery images={photoItems} activeIndex={galleryIndex}
-                  visualSearchScope={{ personId: person.id, label: `Person „${person.name}“` }}
+                  visualSearchScope={favoritesOnly
+                    ? { personId: person.id, favoritesOnly: true, label: `Person „${person.name}“, nur Favoriten` }
+                    : { personId: person.id, label: `Person „${person.name}“` }}
                   onNavigateToCluster={(...target) => {
                     setGallery(undefined);
                     onNavigateToCluster(...target);

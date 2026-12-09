@@ -388,13 +388,13 @@ class FavoriteFilterTest(FavoritesTestCase):
         }
         album = album_api.create_album(album_api._AlbumCreateBody(name="Buch"))
         stored = album_api.update_album(album["id"], album_api._AlbumUpdateBody(
-            layout_draft={"version": 1, "source": {**source, "favorites_only": True}},
+            layout_draft={"version": 1, "source": {**source, "favoritesOnly": True}},
         ))
-        self.assertIs(stored["layout_draft"]["source"]["favorites_only"], True)
+        self.assertIs(stored["layout_draft"]["source"]["favoritesOnly"], True)
         plain = album_api.update_album(album["id"], album_api._AlbumUpdateBody(layout_draft={"version": 1, "source": source}))
         self.assertEqual(plain["layout_draft"]["source"], source)
         with self.assertRaises(ValidationError):
-            album_api._AlbumLayoutDraftBody(version=1, source={**source, "favorites_only": "ja"})
+            album_api._AlbumLayoutDraftBody(version=1, source={**source, "favoritesOnly": "ja"})
         with self.assertRaises(ValidationError):
             album_api._AlbumLayoutDraftBody(version=1, source={**source, "unknown": True})
 

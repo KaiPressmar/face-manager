@@ -15,7 +15,8 @@ import { pathBasename } from "../../utils/pathDisplay";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import { photoMediaRequestEpoch, subscribeToPhotoSourceRecovery } from "../../utils/events";
 import { workspaceLayoutScale } from "../../utils/workspaceZoom";
-import { updateFavorites, useFavorite } from "../../utils/favorites";
+import { useFavorite } from "../../utils/favorites";
+import { updateFavoritesChunked } from "../shared/favoriteChunks";
 import FavoriteToggle from "../shared/FavoriteToggle";
 import {
   CARD_GAP, galleryDimensions, photosInWindow, photoWindowBand, PHOTO_WINDOW_BAND, positionPhotos, type CachedPreview,
@@ -630,7 +631,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   const changeFavorites = useCallback(async (ids: number[], favorite: boolean) => {
     try {
       const count = new Set(ids).size;
-      await updateFavorites(ids, favorite);
+      await updateFavoritesChunked(ids, favorite);
       showFileActionMessage(count === 1
         ? (favorite ? "Als Favorit markiert" : "Aus Favoriten entfernt")
         : `${count.toLocaleString("de-DE")} Fotos ${favorite ? "zu Favoriten hinzugefügt" : "aus Favoriten entfernt"}`);

@@ -24,6 +24,7 @@ const personDirectoryFlow = require('./person-directory-flow.cjs');
 const personSuggestionBatchFlow = require('./person-suggestion-batch-flow.cjs');
 const photoSearchFlow = require('./photo-search-flow.cjs');
 const savedFiltersFlow = require('./saved-filters-flow.cjs');
+const favoritesFlow = require('./favorites-flow.cjs');
 const visualSearchFlow = require('./visual-search-flow.cjs');
 const semanticSearchFlow = require('./semantic-search-flow.cjs');
 const ubuntuStatusFlow = require('./ubuntu-status-flow.cjs');
@@ -2564,6 +2565,7 @@ async function suggestionRefreshFlow(browser, errors) {
       previewFlow,
       photoSearch: (browser, errors) => photoSearchFlow(browser, errors, newPage, webBase),
       savedFilters: (browser, errors) => savedFiltersFlow(browser, errors, newPage, webBase),
+      favorites: (browser, errors) => favoritesFlow(browser, errors, newPage, webBase),
       visualSearch: (browser, errors) => visualSearchFlow(browser, errors, newPage, webBase),
       semanticSearch: (browser, errors) => semanticSearchFlow(browser, errors, newPage, webBase),
       firstAssignmentFlow,
@@ -2601,6 +2603,7 @@ async function suggestionRefreshFlow(browser, errors) {
       manualFace: (browser, errors) => manualFaceFlow(browser, errors, newPage, webBase, apiBase, screenshot),
     };
     for (const [name, flow] of Object.entries(flows)) {
+      if (process.env.SKIP && process.env.SKIP.split(',').includes(name)) continue;
       console.log(`START browser smoke: ${name}`);
       await flow(browser, errors);
     }

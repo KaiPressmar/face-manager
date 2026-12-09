@@ -21,7 +21,8 @@ import type { NavigateToFaceGroup } from "./FaceOverlay";
 import type { VisualSearchScope } from "../visual-search/VisualSearchDialog";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { useUiPreferences } from "../../hooks/useUiPreferences";
-import { updateFavorites, useFavoritesRefresh } from "../../utils/favorites";
+import { useFavoritesRefresh } from "../../utils/favorites";
+import { updateFavoritesChunked } from "../shared/favoriteChunks";
 import { FavoriteHeartIcon } from "../shared/FavoriteToggle";
 
 const SemanticSearchDialog = lazy(() => import("../visual-search/SemanticSearchDialog"));
@@ -1213,7 +1214,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
     setAlbumPending(true);
     setAlbumStatus(undefined);
     try {
-      await updateFavorites(ids, favorite);
+      await updateFavoritesChunked(ids, favorite);
       selectionAnchor.current = null;
       setSelectedAlbumImages(null);
       setAlbumStatus({ text: `${countWithLabel(ids.length, "Foto", "Fotos")} ${favorite ? "zu Favoriten hinzugefügt" : "aus Favoriten entfernt"}.` });
