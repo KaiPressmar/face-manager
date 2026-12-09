@@ -130,9 +130,12 @@ from .services.preview_cache_budget import (
 from .services.filename_format import (
     DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR,
     DEFAULT_FILENAME_PERSON_JOINER,
+    DEFAULT_FILENAME_PERSON_NAME_FORM,
+    FILENAME_PERSON_NAME_FORMS,
     build_filename_person_format_summary,
 )
 from .services.filesystem_paths import filesystem_path
+from .services.person_names import clean_person_name_part
 from .services.photo_data_backfill import PhotoDataBackfill
 from .services.photo_identity import RegisteredPhotoChanged, file_identity
 from .services.photo_source_monitor import PhotoSourceMonitor
@@ -227,6 +230,7 @@ from .services.storage import (
     get_file_log_level,
     get_ui_appearance,
     get_filename_person_block_separator,
+    get_filename_person_name_form,
     get_filename_person_joiner,
     get_filename_person_suffix_format,
     list_image_locations,
@@ -235,6 +239,8 @@ from .services.storage import (
     MAX_PERSON_DIRECTORY_PAGE_SIZE,
     PendingImageRenameError,
     StalePersonRenameTargetError,
+    PersonChangedError,
+    PERSON_NAME_PART_FIELDS,
     get_person_directory_entry,
     get_person_faces,
     list_person_directory,
@@ -256,6 +262,8 @@ from .services.storage import (
     recover_interrupted_image_renames,
     rename_cluster,
     rename_person,
+    update_person_names,
+    preview_person_names,
     delete_person,
     rename_image_locations_to_match_people,
     restore_faces_to_manual_review,
@@ -276,6 +284,7 @@ from .services.storage import (
     set_ui_accent,
     set_ui_theme,
     set_filename_person_block_separator,
+    set_filename_person_name_form,
     set_filename_person_joiner,
     set_filename_person_suffix_format,
 )
@@ -2029,6 +2038,9 @@ def api_get_settings():
             "filename_person_block_separator_default": DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR,
             "filename_person_joiner": joiner,
             "filename_person_joiner_default": DEFAULT_FILENAME_PERSON_JOINER,
+            "filename_person_name_form": get_filename_person_name_form(),
+            "filename_person_name_form_default": DEFAULT_FILENAME_PERSON_NAME_FORM,
+            "filename_person_name_forms": list(FILENAME_PERSON_NAME_FORMS),
             "file_log_level": get_file_log_level(),
             "file_log_level_default": DEFAULT_FILE_LOG_LEVEL,
             "ui_theme": ui_theme,
@@ -2095,7 +2107,10 @@ def _update_library_settings(data: dict, expected_library_id: str | None = None)
     if expected_library_id is not None and expected_library_id != identity:
         raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Einstellungen neu.")
 
-    rename_keys = {"filename_person_block_separator", "filename_person_joiner", "filename_person_suffix_format"}
+    rename_keys = {
+        "filename_person_block_separator", "filename_person_joiner", "filename_person_suffix_format",
+        "filename_person_name_form",
+    }
     if not data.keys() & (rename_keys | {
         "cluster_distance_threshold", "clustering_strictness", "file_log_level", "ui_theme", "ui_accent_color", "automatic_update_checks",
     }):
@@ -2117,6 +2132,7 @@ def _update_library_settings(data: dict, expected_library_id: str | None = None)
         clustering_profile = get_clustering_profile()
         block_separator = get_filename_person_block_separator()
         joiner = get_filename_person_joiner()
+        name_form = get_filename_person_name_form()
         file_log_level = get_file_log_level()
         automatic_update_checks = get_automatic_update_checks()
 
@@ -2133,6 +2149,8 @@ def _update_library_settings(data: dict, expected_library_id: str | None = None)
                     block_separator = set_filename_person_block_separator(str(data["filename_person_block_separator"]), conn=conn)
                 if "filename_person_joiner" in data:
                     joiner = set_filename_person_joiner(str(data["filename_person_joiner"]), conn=conn)
+                if "filename_person_name_form" in data:
+                    name_form = set_filename_person_name_form(data["filename_person_name_form"], conn=conn)
                 if "filename_person_suffix_format" in data:
                     set_filename_person_suffix_format(str(data["filename_person_suffix_format"]), conn=conn)
                 if "file_log_level" in data:
@@ -2168,6 +2186,9 @@ def _update_library_settings(data: dict, expected_library_id: str | None = None)
         "filename_person_block_separator_default": DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR,
         "filename_person_joiner": joiner,
         "filename_person_joiner_default": DEFAULT_FILENAME_PERSON_JOINER,
+        "filename_person_name_form": name_form,
+        "filename_person_name_form_default": DEFAULT_FILENAME_PERSON_NAME_FORM,
+        "filename_person_name_forms": list(FILENAME_PERSON_NAME_FORMS),
         "file_log_level": file_log_level,
         "file_log_level_default": DEFAULT_FILE_LOG_LEVEL,
         "ui_theme": ui_theme,
@@ -3720,9 +3741,10 @@ def api_person_directory(
     search: Annotated[str, Query(max_length=200)] = "",
     limit: Annotated[int, Query(ge=1, le=MAX_PERSON_DIRECTORY_PAGE_SIZE)] = 24,
     offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
+    needs_review: bool = False,
 ):
     generation = library.get_generation()
-    result = list_person_directory(search, limit, offset)
+    result = list_person_directory(search, limit, offset, needs_review=needs_review)
     library.get_generation(generation)
     return result
 
@@ -3775,15 +3797,32 @@ def api_person_faces(person_id: int):
     return get_person_faces(person_id)
 
 
-@app.patch("/api/persons/{person_id}")
-@safe_cluster_mutation
-def api_rename_person(person_id: int, data: dict = Body(...)):
-    """Rename one person."""
-    if "expected_library_id" in data:
-        _require_person_management_library(data["expected_library_id"])
-    name = data.get("name") or data.get("person_name") or data.get("personName")
-    if not name or not str(name).strip():
-        raise HTTPException(status_code=400, detail="Gib einen Namen ein.")
+_PERSON_NAME_CONFLICT_MESSAGE = (
+    "Eine andere Person hat bereits diesen vollständigen Namen. "
+    "Führe die Personen zusammen oder ergänze den vollständigen Namen."
+)
+MAX_PERSON_NAME_LENGTH = 255
+
+
+def _person_name_parts_from_body(data: dict) -> dict:
+    """Validate and clean optional first, last and nickname fields."""
+    parts = {}
+    for field in PERSON_NAME_PART_FIELDS:
+        if field not in data:
+            continue
+        value = data[field]
+        if value is not None and not isinstance(value, str):
+            raise HTTPException(status_code=400, detail="Gib die Namen als Text ein.")
+        cleaned = clean_person_name_part(value)
+        if cleaned is not None and len(cleaned) > MAX_PERSON_NAME_LENGTH:
+            raise HTTPException(
+                status_code=400, detail=f"Ein Name darf höchstens {MAX_PERSON_NAME_LENGTH} Zeichen lang sein.",
+            )
+        parts[field] = cleaned
+    return parts
+
+
+def _rename_person_options(data: dict) -> dict:
     options = {}
     if "expected_target_person_id" in data:
         target_id = data["expected_target_person_id"]
@@ -3794,6 +3833,21 @@ def api_rename_person(person_id: int, data: dict = Body(...)):
         if not isinstance(data["expected_source_name"], str) or not data["expected_source_name"].strip():
             raise HTTPException(status_code=400, detail="Lade die Person erneut.")
         options["expected_source_name"] = data["expected_source_name"]
+    return options
+
+
+@app.patch("/api/persons/{person_id}")
+@safe_cluster_mutation
+def api_rename_person(person_id: int, data: dict = Body(...)):
+    """Rename one person or edit their first name, last name and nickname."""
+    if "expected_library_id" in data:
+        _require_person_management_library(data["expected_library_id"])
+    if data.keys() & {*PERSON_NAME_PART_FIELDS, "name_needs_review", "expected_name"}:
+        return _update_person_names(person_id, data)
+    name = data.get("name") or data.get("person_name") or data.get("personName")
+    if not name or not str(name).strip():
+        raise HTTPException(status_code=400, detail="Gib einen Namen ein.")
+    options = _rename_person_options(data)
     try:
         next_person_id = rename_person(person_id, str(name), **options)
     except StalePersonRenameTargetError as exc:
@@ -3806,6 +3860,69 @@ def api_rename_person(person_id: int, data: dict = Body(...)):
     person_suggestion_worker.wake()
     notify_clusters_changed("rename_person")
     return {"status": "ok", "person_id": next_person_id}
+
+
+def _update_person_names(person_id: int, data: dict):
+    parts = _person_name_parts_from_body(data)
+    if "name_needs_review" in data and data["name_needs_review"] is not False:
+        raise HTTPException(status_code=400, detail="Die Prüfmarkierung kann nur entfernt werden.")
+    expected_name = data.get("expected_name")
+    if (parts or "expected_name" in data) and not isinstance(expected_name, str):
+        raise HTTPException(status_code=400, detail="Lade die Person erneut.")
+    name = data.get("name")
+    if name is not None:
+        if not isinstance(name, str) or not name.strip():
+            raise HTTPException(status_code=400, detail="Gib einen vollständigen Namen ein.")
+        if len(name.strip()) > MAX_PERSON_NAME_LENGTH:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Der vollständige Name darf höchstens {MAX_PERSON_NAME_LENGTH} Zeichen lang sein.",
+            )
+    options = _rename_person_options(data)
+    # New clients rename in place; a merge needs an explicit target.
+    options.setdefault("expected_target_person_id", None)
+    try:
+        next_person_id, renamed = update_person_names(
+            person_id, expected_name=expected_name, name_parts=parts, name=name, **options,
+        )
+    except PersonChangedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except StalePersonRenameTargetError as exc:
+        if exc.conflict is not None and options["expected_target_person_id"] is None:
+            raise HTTPException(
+                status_code=409, detail={"message": _PERSON_NAME_CONFLICT_MESSAGE, "conflict": exc.conflict},
+            ) from exc
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if renamed:
+        reset_import_resources()
+        person_suggestion_worker.wake()
+        notify_clusters_changed("rename_person")
+    else:
+        notify_clusters_changed("person_names")
+    return {"status": "ok", "person_id": next_person_id}
+
+
+@app.post("/api/persons/name-preview")
+def api_preview_person_name(data: dict = Body(...)):
+    """Preview the label of an edited or new person and who else changes. Read-only."""
+    person_id = data.get("person_id")
+    if person_id is not None and (type(person_id) is not int or not 0 < person_id <= 2**63 - 1):
+        raise HTTPException(status_code=400, detail="Wähle eine gültige Person aus.")
+    parts = _person_name_parts_from_body(data)
+    name = data.get("name")
+    if name is not None and not isinstance(name, str):
+        raise HTTPException(status_code=400, detail="Gib einen vollständigen Namen ein.")
+    generation = library.get_generation()
+    try:
+        result = preview_person_names(person_id, parts, name)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.") from exc
+    library.get_generation(generation)
+    return result
 
 
 @app.delete("/api/persons/{person_id}")

@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..services.library_recovery import has_pending_restore
+from ..services.person_names import person_search_text, sync_person_name_parts
 from ..config import DB_PATH
 from ..error_logging import configure_error_logging
 from ..services.face_geometry import face_boxes_overlap
@@ -115,6 +116,20 @@ def _ensure_person_name_indexes(cur):
         ON person(TRIM(name) COLLATE NOCASE)
         """
     )
+
+
+def _ensure_person_name_part_columns(cur):
+    """Add optional name parts; the full name stays the person's identity."""
+    columns = {row["name"] for row in cur.execute("PRAGMA table_info(person)")}
+    for name, definition in (
+        ("first_name", "TEXT"),
+        ("last_name", "TEXT"),
+        ("nickname", "TEXT"),
+        ("name_parts_basis", "TEXT"),
+        ("name_needs_review", "INTEGER NOT NULL DEFAULT 0"),
+    ):
+        if name not in columns:
+            cur.execute(f"ALTER TABLE person ADD COLUMN {name} {definition}")
 
 
 def _reassign_zero_cluster_id(cur):
@@ -225,6 +240,7 @@ def _open_connection():
         conn.row_factory = sqlite3.Row
         conn.create_function("person_name_key", 1, normalize_person_name_key, deterministic=True)
         conn.create_function("person_name_sort_key", 1, person_name_sort_key, deterministic=True)
+        conn.create_function("person_search_text", 4, person_search_text, deterministic=True)
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute(f"PRAGMA busy_timeout = {5000 if budget is None else budget}")
         conn.execute("PRAGMA foreign_keys = ON")
@@ -627,6 +643,9 @@ def _migrate_image_locations(conn, *, scan_sources: bool):
             cur.execute(f"ALTER TABLE image_location ADD COLUMN {name} INTEGER")
     if "content_hash" not in location_columns:
         cur.execute("ALTER TABLE image_location ADD COLUMN content_hash TEXT")
+    if "person_name_suffix" not in location_columns:
+        # The exact person block Face Manager appended at the last rename.
+        cur.execute("ALTER TABLE image_location ADD COLUMN person_name_suffix TEXT")
     cur.execute(
         """
         INSERT OR IGNORE INTO image_location(
@@ -1211,6 +1230,8 @@ def _initialize_schema(conn, *, scan_sources: bool):
     )
     _repair_cluster_integrity(cur)
     _ensure_person_name_indexes(cur)
+    _ensure_person_name_part_columns(cur)
+    sync_person_name_parts(cur)
 
     from ..services.assignment_review_metadata import initialize_assignment_review_metadata
     from ..services.assignment_review_worker import initialize_assignment_review_worker

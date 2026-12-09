@@ -55,14 +55,17 @@ class PersonDirectoryTest(unittest.TestCase):
         self.assertEqual([person["id"] for person in first["items"]], [30, 40])
         self.assertEqual([person["id"] for person in second["items"]], [10, 20])
         self.assertFalse(second["has_more"])
+        name_fields = {"first_name": None, "last_name": None, "nickname": None, "name_needs_review": False}
         self.assertEqual(first["items"][0], {
             "id": 30, "name": "Anna", "representative_face_id": None, "photo_count": 0,
+            **name_fields, "label": "Anna",
         })
         self.assertEqual(app.api_person_profile(10), {
             **second["items"][0], "assignment_library_id": app.get_person_suggestion_epoch(),
         })
         self.assertEqual(second["items"][0], {
             "id": 10, "name": "Ben", "representative_face_id": 2, "photo_count": 2,
+            **name_fields, "label": "Ben",
         })
         self.assertEqual([item["id"] for item in app.api_person_directory(search=" ÄN ")["items"]], [30, 40])
         self.assertEqual([item["id"] for item in app.api_person_directory(search="%")["items"]], [20])

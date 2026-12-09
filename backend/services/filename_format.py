@@ -5,6 +5,13 @@ import re
 
 DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR = " "
 DEFAULT_FILENAME_PERSON_JOINER = ", "
+FILENAME_PERSON_NAME_FORMS = ("full", "first", "nickname")
+DEFAULT_FILENAME_PERSON_NAME_FORM = "full"
+
+
+def normalize_filename_person_name_form(value) -> str:
+    """Read a stored name form; unknown values keep the full-name behaviour."""
+    return value if value in FILENAME_PERSON_NAME_FORMS else DEFAULT_FILENAME_PERSON_NAME_FORM
 
 
 def build_filename_person_format_summary(
@@ -118,8 +125,15 @@ def build_person_filename_preview(
     joiner: str | None = None,
     *,
     filename_limit: int | None = None,
+    known_names: list[str] | None = None,
+    stored_suffix: str | None = None,
 ):
-    """Build a rename preview for one filename based on detected people."""
+    """Build a rename preview for one filename based on detected people.
+
+    ``detected_names`` are written in this order. ``known_names`` (default:
+    the detected names) are recognized in an existing appendix when no
+    ``stored_suffix`` (the exact text Face Manager appended last time) matches.
+    """
     ordered_names = _dedupe_names_in_order(detected_names)
     if not ordered_names:
         return None
@@ -129,19 +143,29 @@ def build_person_filename_preview(
         else block_separator
     )
     joiner = DEFAULT_FILENAME_PERSON_JOINER if joiner is None else joiner
+    recognized_names = ordered_names if known_names is None else [*ordered_names, *known_names]
 
     stem, extension = os.path.splitext(filename)
     names_text = joiner.join(ordered_names)
-    if not block_separator and stem.endswith(names_text):
-        return None
-    root_stem, current_suffix_names = _extract_trailing_person_names(
-        stem,
-        ordered_names,
-        block_separator=block_separator,
-        joiner=joiner,
-    )
-    if not root_stem:
-        root_stem = stem
+    stored_block = bool(stored_suffix) and len(stem) > len(stored_suffix) and stem.endswith(stored_suffix)
+    if stored_block:
+        root_stem = stem[: -len(stored_suffix)]
+        parsed_root, current_suffix_names = _extract_trailing_person_names(
+            stem, recognized_names, block_separator=block_separator, joiner=joiner,
+        )
+        if parsed_root != root_stem:
+            current_suffix_names = []
+    else:
+        if not block_separator and stem.endswith(names_text):
+            return None
+        root_stem, current_suffix_names = _extract_trailing_person_names(
+            stem,
+            recognized_names,
+            block_separator=block_separator,
+            joiner=joiner,
+        )
+        if not root_stem:
+            root_stem = stem
 
     next_filename = f"{root_stem}{block_separator}{names_text}".strip() + extension
     validation_error = None
@@ -162,10 +186,12 @@ def build_person_filename_preview(
                 validation_error = None
 
     if next_filename == filename and (
-        current_suffix_names == ordered_names or omitted_person_count
+        stored_block or current_suffix_names == ordered_names or omitted_person_count
     ):
         return None
 
+    proposed_stem = next_filename[: len(next_filename) - len(extension)] if extension else next_filename
+    appended = proposed_stem[len(root_stem):] if proposed_stem.startswith(root_stem) else ""
     return {
         "current_filename": filename,
         "proposed_filename": next_filename,
@@ -173,6 +199,7 @@ def build_person_filename_preview(
         "current_suffix_person_names": current_suffix_names,
         "validation_error": validation_error,
         "omitted_person_count": omitted_person_count,
+        "person_name_suffix": appended or None,
     }
 
 
