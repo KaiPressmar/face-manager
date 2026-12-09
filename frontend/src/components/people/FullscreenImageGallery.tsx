@@ -22,6 +22,7 @@ import { assignLabelLanes } from "../../utils/faceLabels";
 import { personAccessibleName } from "../../utils/personNameCore";
 import { usePersonLabeler, usePersonStoreReady } from "../../utils/personNames";
 import { copyTextToClipboard } from "../../utils/clipboard";
+import { lanApi } from "../layout/LanAccessButton";
 import type { NormalizedFaceRectangle, SavedManualFace } from "../../utils/manualFaces";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import AlbumPickerDialog from "../shared/AlbumPickerDialog";
@@ -501,6 +502,10 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             Gesichtsrahmen
           </button>
           <button type="button" onClick={copyImage} disabled={!originalSize}>Bild kopieren</button>
+          {lanApi() && <button type="button" disabled={isDeleting || nestedDialogOpen} onClick={() => {
+            const area = window.location.hash.startsWith("#/weltkarte") ? "weltkarte" : "bilder";
+            window.dispatchEvent(new CustomEvent("face-manager:open-lan-access", { detail: `#/${area}/foto/${image.id}` }));
+          }}>Auf anderem Gerät öffnen</button>}
           {onDelete && !sequence && (
             <button type="button" className="gallery-delete-action" onClick={() => setPhotoToDelete(image)}
               disabled={isDeleting}>

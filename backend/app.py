@@ -1291,6 +1291,7 @@ async def lifespan(_app: FastAPI):
     assist_thread = None
     photo_work_watch = None
     recovery_watch = None
+    lan_access = getattr(_app.state, "lan_access", None)
 
     def start_library_workers() -> None:
         nonlocal assist_thread, photo_work_watch
@@ -1347,20 +1348,26 @@ async def lifespan(_app: FastAPI):
                 recovery_watch = asyncio.create_task(start_after_recovery())
             else:
                 start_library_workers()
+            if lan_access is not None:
+                await lan_access.attach()
         except Exception:
             logger.exception("Could not start import queue during application startup")
             raise
         yield
     finally:
-        photo_work.close()
-        assist_stop.set()
-        if recovery_watch is not None:
-            recovery_watch.cancel()
-            await asyncio.gather(recovery_watch, return_exceptions=True)
-        if photo_work_watch is not None:
-            photo_work_watch.cancel()
-            await asyncio.gather(photo_work_watch, return_exceptions=True)
-        await run_in_threadpool(_stop_background_workers, assist_thread)
+        try:
+            if lan_access is not None:
+                await lan_access.close()
+        finally:
+            photo_work.close()
+            assist_stop.set()
+            if recovery_watch is not None:
+                recovery_watch.cancel()
+                await asyncio.gather(recovery_watch, return_exceptions=True)
+            if photo_work_watch is not None:
+                photo_work_watch.cancel()
+                await asyncio.gather(photo_work_watch, return_exceptions=True)
+            await run_in_threadpool(_stop_background_workers, assist_thread)
 
 
 def configure_cors(application: FastAPI) -> None:
@@ -2454,6 +2461,9 @@ def api_import_database(
         upload.write_bytes(payload)
         validate_database_file(upload)
 
+        lan_access = getattr(app.state, "lan_access", None)
+        if lan_access is not None:
+            lan_access.invalidate_library()
         with library.state_lock:
             library.restoring = restore_gate = True
             library.generation += 1

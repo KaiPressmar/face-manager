@@ -1,0 +1,159 @@
+.lan-access-trigger__phone {
+  position: relative;
+  display: block;
+  inline-size: 10px;
+  block-size: 15px;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+  flex: none;
+}
+
+.lan-access-trigger__phone::after {
+  position: absolute;
+  inset-inline: 2px;
+  inset-block-end: 2px;
+  block-size: 1px;
+  background: currentColor;
+  content: "";
+}
+
+.lan-access-trigger[data-active] {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.lan-access-trigger__count, .lan-access-trigger__request {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.lan-access__announcement {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.lan-access__overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20010;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  background: var(--theme-scrim);
+}
+
+.lan-access__dialog {
+  inline-size: min(560px, 100%);
+  max-block-size: calc(100dvh - 24px);
+  overflow: auto;
+  padding: clamp(14px, 3vw, 24px);
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-xl);
+  background: var(--surface-1);
+  color: var(--text);
+  box-shadow: var(--shadow-dialog);
+}
+
+.lan-access__header, .lan-access__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.lan-access__header { justify-content: space-between; }
+
+.lan-access__dialog h2, .lan-access__dialog h3, .lan-access__dialog p { margin: 0; }
+.lan-access__dialog h2 { font-size: 1.25rem; }
+.lan-access__dialog h3 { font-size: 1rem; }
+.lan-access__dialog p, .lan-access__device-copy span { color: var(--text-muted); }
+
+.lan-access__body, .lan-access__section {
+  display: grid;
+  gap: 10px;
+}
+
+.lan-access__body { margin-block-start: 14px; }
+
+.lan-access__section {
+  padding: 12px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-lg);
+  background: var(--theme-group);
+}
+
+.lan-access__section summary { cursor: pointer; }
+.lan-access__section details p, .lan-access__section[open] p { margin-block-start: 8px; }
+.lan-access__dialog .lan-access__error { color: var(--danger); }
+
+.lan-access__request { border-color: var(--accent-border); }
+
+.lan-access__dialog .lan-access__code {
+  color: var(--text);
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: .12em;
+  font-variant-numeric: tabular-nums;
+}
+
+.lan-access__invitation { justify-items: start; }
+
+.lan-access__qr {
+  display: block;
+  inline-size: min(200px, 100%);
+  block-size: auto;
+  border-radius: var(--radius-sm);
+  image-rendering: pixelated;
+}
+
+.lan-access__link, .lan-access__rename label {
+  display: grid;
+  gap: 4px;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.lan-access__link input, .lan-access__rename input {
+  inline-size: 100%;
+  min-block-size: 36px;
+  padding: 6px 9px;
+  border: 1px solid var(--theme-control-border);
+  border-radius: var(--radius-md);
+  background: var(--theme-canvas);
+  color: var(--text);
+  font: inherit;
+}
+
+.lan-access__target { margin-inline-end: auto; }
+.lan-access__dialog footer { justify-content: flex-end; }
+
+.lan-access__devices {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lan-access__devices li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--theme-border);
+}
+
+.lan-access__device-copy, .lan-access__rename { display: grid; gap: 5px; }
+.lan-access__device-copy { overflow-wrap: anywhere; }
+.lan-access__rename { inline-size: 100%; }
+
+@media (max-width: 820px) {
+  .topbar__utilities .lan-access-trigger { inline-size: auto; min-inline-size: 36px; padding-inline: 6px; }
+  .lan-access-trigger__label { display: none; }
+}

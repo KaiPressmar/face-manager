@@ -8,11 +8,13 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "check": "npm run typecheck && npm run build",
+    "build:lan": "vite build --config vite.lan.config.js",
+    "check": "npm run typecheck && npm run build && npm run build:lan",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview"
   },
   "dependencies": {
+    "qrcode-generator": "^2.0.4",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-masonry-css": "^1.0.16"

@@ -7,6 +7,7 @@ import { subscribeToTopic } from "../../utils/events";
 import BackgroundTasksStatus from "../import/BackgroundTasksStatus";
 import { topNavigationDialog } from "../../utils/navigationOverlays";
 import FolderPickerModal from "../shared/FolderPickerModal";
+import LanAccessButton from "./LanAccessButton";
 import RuntimeStatus, { type RuntimeStatusInfo } from "./RuntimeStatus";
 import { useBoundedPanel } from "./useBoundedPanel";
 
@@ -264,6 +265,7 @@ const Topbar: React.FC<{
         </div>
 
         <div className="topbar__utilities" role="group" aria-label="Anwendung">
+          <LanAccessButton />
           <button id="app-help-trigger" data-help-anchor="help" className="theme-toggle" type="button" aria-haspopup="dialog"
             aria-label="Hilfe" title="Hilfe öffnen" onClick={onShowHelp}>
             <span className="topbar-help-icon" aria-hidden="true">?</span><span className="topbar-help-label">Hilfe</span>

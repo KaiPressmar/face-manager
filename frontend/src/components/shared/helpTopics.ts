@@ -93,6 +93,12 @@ export const helpTopics: Record<HelpTopic, Topic> = {
         anchors: ["photo-favorites", "photo-search"],
       },
       {
+        title: "Fotos auf einem anderen Gerät öffnen",
+        text: "Öffne in der Desktop-Kopfleiste „Auf anderem Gerät öffnen“. Scanne den QR-Code mit dem Handy im gleichen Heimnetz und bestätige den Vergleichscode am Rechner.",
+        note: "Unter „Verbundene Geräte“ siehst du, welche Browser gekoppelt sind, und kannst ihren Zugriff einzeln beenden.",
+        anchors: ["lan-access"],
+      },
+      {
         title: "Mit einem Beispielbild suchen",
         text: "Wähle unter „Sucharten“ die Option „Mit Bild suchen“, um zum Beispiel für einen Ausschnitt ähnliche Fotos zu finden. In der Galerie kannst du mit „Ähnliche Fotos“ vom geöffneten Bild ausgehen.",
         note: "Nach dem Einschalten erfasst Face Manager deine Fotos im Hintergrund. Bereits erfasste Fotos sind sofort durchsuchbar.",

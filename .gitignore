@@ -2,6 +2,7 @@ frontend/node_modules
 *.jks
 *.keystore
 frontend/dist
+frontend/dist-lan
 build
 dist
 backend/.venv
