@@ -86,6 +86,13 @@ export const helpTopics: Record<HelpTopic, Topic> = {
         anchors: ["photo-search"],
       },
       {
+        title: "Favoriten markieren",
+        text: "Markiere Lieblingsfotos mit dem Herz am Foto oder in der Galerie mit „Favorit“. Mit „Favoriten“ neben „Alben“ zeigst du nur deine Favoriten an und kannst sie mit Suche und Filtern kombinieren.",
+        note: "In der Galerie setzt oder entfernst du das Herz mit der Taste F. Auch auf der Karte und im Personenprofil kannst du dich auf Favoriten beschränken.",
+        emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du den Favoritenfilter neben den Alben.",
+        anchors: ["photo-favorites", "photo-search"],
+      },
+      {
         title: "Mit einem Beispielbild suchen",
         text: "Wähle unter „Sucharten“ die Option „Mit Bild suchen“, um zum Beispiel für einen Ausschnitt ähnliche Fotos zu finden. In der Galerie kannst du mit „Ähnliche Fotos“ vom geöffneten Bild ausgehen.",
         note: "Nach dem Einschalten erfasst Face Manager deine Fotos im Hintergrund. Bereits erfasste Fotos sind sofort durchsuchbar.",

@@ -9,6 +9,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Markiere Lieblingsfotos mit einem Herz – in Bilder, in der Galerie, im Personenprofil und auf der Karte. Mit dem Filter „Favoriten“ siehst du nur diese Fotos, auch auf der Karte, im Reiseverlauf, im Fotobuch und bei der Bildsuche.
 - Du kannst zwei Originalfotos nebeneinander öffnen und beim Vergleichen Zoom und Ausschnitt koppeln.
 - Speichere häufig verwendete Foto- und Prüffilter unter einem Namen, um sie später wieder zu öffnen.
 - Wähle unter „Darstellung“ deine Akzentfarbe. Face Manager passt sie für helle und dunkle Fenster an, damit Texte und Bedienelemente lesbar bleiben.
