@@ -16,8 +16,6 @@ from .storage import QUERY_CACHE_TAG_IMAGES, get_person_suggestion_epoch, invali
 
 FAVORITES_TOPIC = "favorites"
 MAX_FAVORITE_IMAGES = 10_000
-# Larger changes are announced without IDs so clients reload instead.
-MAX_EVENT_IMAGE_IDS = 500
 
 _revision_lock = threading.Lock()
 # Start above any revision a previous process handed to a connected client.
@@ -99,7 +97,8 @@ def announce_favorites(result: dict) -> int:
     event_hub.publish(FAVORITES_TOPIC, {
         "library_id": get_person_suggestion_epoch(),
         "revision": revision,
-        "image_ids": image_ids if len(image_ids) <= MAX_EVENT_IMAGE_IDS else None,
+        # Every ID is sent so other windows update hearts they keep loaded.
+        "image_ids": image_ids,
         "favorite": result["favorite"],
     })
     return revision

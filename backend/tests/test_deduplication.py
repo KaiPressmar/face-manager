@@ -216,6 +216,7 @@ class DeduplicationMigrationTest(unittest.TestCase):
                     raw_height INTEGER,
                     exif_orientation INTEGER
                 );
+                CREATE TABLE image_favorite (image_id INTEGER PRIMARY KEY, favorited_at TEXT NOT NULL);
                 CREATE TABLE image_location (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     image_id INTEGER NOT NULL,
@@ -533,6 +534,7 @@ class DeduplicationMigrationTest(unittest.TestCase):
                     raw_height INTEGER,
                     exif_orientation INTEGER
                 );
+                CREATE TABLE image_favorite (image_id INTEGER PRIMARY KEY, favorited_at TEXT NOT NULL);
                 CREATE TABLE image_location (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     image_id INTEGER NOT NULL,
@@ -635,6 +637,7 @@ class DeduplicationMigrationTest(unittest.TestCase):
                     raw_height INTEGER,
                     exif_orientation INTEGER
                 );
+                CREATE TABLE image_favorite (image_id INTEGER PRIMARY KEY, favorited_at TEXT NOT NULL);
                 CREATE TABLE image_location (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     image_id INTEGER NOT NULL,

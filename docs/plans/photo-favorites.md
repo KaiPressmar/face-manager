@@ -69,8 +69,9 @@ Neues Modul `backend/services/favorites.py`:
   `{library_id, revision, image_ids, favorite}`; `revision` zählt je Prozess
   hoch. Das Thema `clusters` bleibt unberührt, weil es dort volle Neuladungen
   von Bildern und Prüfwarteschlangen auslöst und als zusammengefasstes letztes
-  Ereignis andere Gründe verdrängen würde. Mehr als 500 IDs werden als
-  `image_ids: null` („Unbekannte Menge, neu laden“) gesendet.
+  Ereignis andere Gründe verdrängen würde. Das Ereignis enthält alle
+  geänderten IDs (höchstens 10 000), damit andere Fenster geladene Herzen
+  aktualisieren.
 
 Neuer Router `backend/api/favorites.py`:
 

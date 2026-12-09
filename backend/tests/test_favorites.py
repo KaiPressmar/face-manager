@@ -222,14 +222,14 @@ class FavoriteEventTest(FavoritesTestCase):
             self.assertEqual(result["revision"], before)
             event.assert_not_called()
 
-    def test_large_changes_are_announced_without_ids(self):
-        count = favorites.MAX_EVENT_IMAGE_IDS + 1
+    def test_large_changes_announce_every_id(self):
+        count = 501
         self._photos([(index, 0, 0, None) for index in range(1, count + 1)])
         with patch.object(app.event_hub, "publish") as event:
             result = favorite_api.set_favorites(favorite_api._FavoritesBody(favorite=True, image_ids=list(range(1, count + 1))))
         self.assertEqual(result["changed"], count)
         payload = event.call_args.args[1]
-        self.assertIsNone(payload["image_ids"])
+        self.assertEqual(payload["image_ids"], list(range(1, count + 1)))
         self.assertEqual(payload["revision"], result["revision"])
 
     def test_events_endpoint_streams_and_replays_the_favorites_topic(self):
