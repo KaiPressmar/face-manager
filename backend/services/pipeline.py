@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterable, Iterator, Literal, Optional, Set, Tuple, TypedDict
 
 import numpy as np
-from PIL import Image, ImageFile, UnidentifiedImageError
+from PIL import Image, ImageFile
 
 from ..db.schema import HASH_CHUNK_SIZE, calculate_file_hash, get_conn, get_file_created_at
 from ..error_logging import configure_error_logging
@@ -51,7 +51,8 @@ from .filesystem_paths import (
     stored_path as _stored_filesystem_path,
 )
 from .assignment_review_metadata import record_assignment_provenance
-from . import import_inflight
+from . import decode_workers, import_inflight
+from .decode_workers import ImageDecodeError, SourceChangedError
 from .import_inflight import ANALYSIS_INTERRUPTED, AnalysisInterrupted, InflightMarker
 from .capture_evidence import capture_evidence
 from .storage import (
@@ -155,14 +156,6 @@ def check_waiting_import_source(folder: str | Path) -> tuple[int, int]:
     if not probe.available or probe.root_identity is None:
         raise ImportSourceUnavailable(folder, probe.reason)
     return probe.root_identity
-
-
-class SourceChangedError(OSError):
-    """Signal that a file no longer matches the version selected for import."""
-
-
-class ImageDecodeError(OSError):
-    """Signal that an accessible file could not be decoded as an image."""
 
 
 class SourceUnavailableError(OSError):
@@ -309,27 +302,16 @@ class ImagePreparer:
         Returns:
             RGB image represented as a NumPy array.
         """
-        with _source_access(), open(_filesystem_path(path), "rb") as source:
-            if expected is not None and _file_identity(os.fstat(source.fileno())) != expected.identity:
-                raise SourceChangedError("Die Datei wurde während des Imports geändert.")
-            try:
-                with Image.open(source) as image:
-                    if expected is not None:
-                        expected.geometry = get_image_geometry(image)
-                    pixels = np.asarray(image.convert("RGB"))
-                    if expected is not None:
-                        # An empty fingerprint denotes a format we decoded but
-                        # cannot compare safely after its bytes have changed.
-                        expected.visual_hash = visual_photo_hash(image, expected.geometry, pixels) or ""
-            except (UnidentifiedImageError, Image.DecompressionBombError, ValueError) as exc:
-                raise ImageDecodeError(str(exc)) from exc
-            except OSError as exc:
-                if exc.errno is not None or getattr(exc, "winerror", None) is not None:
-                    raise
-                raise ImageDecodeError(str(exc)) from exc
-            if expected is not None and _file_identity(os.fstat(source.fileno())) != expected.identity:
-                raise SourceChangedError("Die Datei wurde während des Imports geändert.")
+        # A native decoder crash ends a helper process instead of the app.
+        with _source_access():
+            pixels, geometry, visual_hash = decode_workers.decode(
+                _filesystem_path(path),
+                expected.identity if expected is not None else None,
+                describe=expected is not None,
+            )
         if expected is not None:
+            expected.geometry = geometry
+            expected.visual_hash = visual_hash
             expected.verify_current()
         return pixels
 
@@ -727,6 +709,7 @@ class ImportProcessor:
         candidates = None
         marker_conn = None
         uncleared_markers: list[InflightMarker] = []
+        decode_pool = None
 
         def begin_analysis(hashed: HashedImage, *, check_crashes: bool = True) -> InflightMarker | None:
             """Mark the photo before decoding, unless earlier attempts ended the app."""
@@ -757,6 +740,7 @@ class ImportProcessor:
         try:
             cursor = conn.cursor()
             worker_count = get_import_worker_count(get_compute_mode())
+            decode_pool = decode_workers.retain(worker_count)
 
             def hash_input(path: Path) -> HashedImage:
                 with self._wait_for_slot(self._input_slot, cancel_event):
@@ -1022,6 +1006,7 @@ class ImportProcessor:
             finally:
                 if processing_slot_acquired:
                     self._release_processing_slot()
+                decode_workers.release(decode_pool)
                 conn.close()
                 if marker_conn is not None:
                     for marker in uncleared_markers:
