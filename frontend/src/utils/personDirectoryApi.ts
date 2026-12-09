@@ -43,9 +43,10 @@ export async function fetchPersonProfile(id: number, signal?: AbortSignal): Prom
 }
 
 export async function fetchPersonPhotos(id: number, {
-  offset = 0, limit = 24, signal,
-}: PageOptions = {}): Promise<ImagePage> {
+  offset = 0, limit = 24, signal, favoritesOnly = false,
+}: PageOptions & { favoritesOnly?: boolean } = {}): Promise<ImagePage> {
   const query = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  if (favoritesOnly) query.set("favorites_only", "true");
   const response = await apiFetch(`${API_BASE}/person-directory/${id}/photos?${query}`, { signal });
   if (!response.ok) {
     throw new Error(await readApiError(response, "Die Fotos konnten nicht geladen werden."));

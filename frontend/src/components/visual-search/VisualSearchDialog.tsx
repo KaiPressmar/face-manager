@@ -3,7 +3,8 @@ import { useModalFocus } from "../../hooks/useModalFocus";
 import { imageThumbnailUrl } from "../../utils/api";
 import { subscribeToTopic } from "../../utils/events";
 import { countWithLabel } from "../../utils/germanFormatting";
-import { VisualSearchNavigationContext } from "./VisualSearchNavigation";
+import FavoriteToggle from "../shared/FavoriteToggle";
+import { VisualSearchNavigationContext, type VisualSearchOpenOptions } from "./VisualSearchNavigation";
 import {
   clearVisualSearchIndex, fetchVisualSearchStatus, MAX_VISUAL_EXAMPLE_BYTES, searchSimilarPhotos,
   updateVisualSearchSettings, VisualReferencePendingError, visualSearchStatusLabel,
@@ -12,7 +13,8 @@ import {
 import "./visual-search.css";
 
 type LibraryPhoto = { id: number; filename: string };
-export type VisualSearchScope = { label: string } & ({ albumId: string } | { personId: number });
+export type VisualSearchScope = { label: string; favoritesOnly?: true } &
+  ({ albumId: string } | { personId: number } | { favoritesOnly: true });
 type Reference = { photo: LibraryPhoto } | { file: File };
 type SettingsAction = "enable" | "disable" | "pause" | "resume" | "clear";
 const MIN_VISIBLE_SIMILARITY = 0.55;
@@ -21,7 +23,7 @@ interface VisualSearchDialogProps {
   initialPhoto?: LibraryPhoto;
   scope?: VisualSearchScope;
   onClose: () => void;
-  onOpenPhotos?: (imageIds: number[]) => void;
+  onOpenPhotos?: (imageIds: number[], options?: VisualSearchOpenOptions) => void;
 }
 
 function Thumbnail({ url }: { url: string }) {
@@ -34,7 +36,6 @@ const reportError = (error: unknown, fallback: string) => error instanceof Error
 
 export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpenPhotos }: VisualSearchDialogProps) {
   const navigateToPhotos = useContext(VisualSearchNavigationContext);
-  const openPhotos = onOpenPhotos ?? navigateToPhotos;
   const dialog = useRef<HTMLElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const comparisonHeading = useRef<HTMLHeadingElement>(null);
@@ -164,6 +165,12 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
   const canQuery = canSearch || canQueueReference;
   const albumId = useScope && scope && "albumId" in scope ? scope.albumId : undefined;
   const personId = useScope && scope && "personId" in scope ? scope.personId : undefined;
+  const favoritesOnly = useScope && scope?.favoritesOnly === true ? true as const : undefined;
+  const openPhotos = onOpenPhotos || navigateToPhotos ? (imageIds: number[]) => {
+    const options = favoritesOnly ? { favoritesOnly } : undefined;
+    if (onOpenPhotos) onOpenPhotos(imageIds, options);
+    else navigateToPhotos?.(imageIds, undefined, options);
+  } : undefined;
   useEffect(() => {
     if (!reference || !canQuery) {
       setSearchStage("idle");
@@ -171,7 +178,8 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
     }
     const request = new AbortController();
     const source = "photo" in reference ? { imageId: reference.photo.id } : { file: reference.file };
-    const selectedScope = albumId ? { albumId } : personId !== undefined ? { personId } : undefined;
+    const selectedScope = albumId || personId !== undefined || favoritesOnly
+      ? { albumId, personId, favoritesOnly } : undefined;
     let retryTimer: number | undefined;
     setSearchError("");
     async function run(allowRetry: boolean) {
@@ -199,7 +207,7 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
       request.abort();
       window.clearTimeout(retryTimer);
     };
-  }, [albumId, canQuery, personId, reference, searchRevision]);
+  }, [albumId, canQuery, favoritesOnly, personId, reference, searchRevision]);
 
   const sourcePhoto = reference && "photo" in reference ? reference.photo : undefined;
   const sourceName = example?.name || sourcePhoto?.filename || "Ausgangsfoto";
@@ -310,7 +318,7 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
             {partialResult && " Durchsucht wurden die bereits vorbereiteten Fotos."}
           </p>
           {!!items.length && <ol className="visual-search-dialog__matches-grid">
-            {items.map((item) => <li key={item.id}>
+            {items.map((item) => <li key={item.id} className="visual-search-dialog__match-item">
               <button type="button" aria-pressed={comparison?.id === item.id} className="visual-search-dialog__match"
                 onClick={(event) => {
                   comparisonOpener.current = event.currentTarget;
@@ -321,6 +329,9 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
                 <span>{photoName(item)}</span>
                 <span className="visual-search-dialog__match-action">Vergleichen</span>
               </button>
+              <span className="visual-search-dialog__match-favorite">
+                <FavoriteToggle imageId={item.id} loaded={item.is_favorite} filename={photoName(item)} variant="badge" />
+              </span>
             </li>)}
           </ol>}
           <div className="visual-search-dialog__tools">

@@ -40,8 +40,11 @@ export function hasMapCoordinates({ latitude, longitude }: { latitude: unknown; 
     typeof longitude === "number" && Math.abs(longitude) <= 180;
 }
 
-export async function fetchMapYears(albumId: string, signal: AbortSignal): Promise<string[]> {
-  const query = albumId ? `?${new URLSearchParams({ album_id: albumId })}` : "";
+export async function fetchMapYears(albumId: string, signal: AbortSignal, favoritesOnly = false): Promise<string[]> {
+  const params = new URLSearchParams();
+  if (albumId) params.set("album_id", albumId);
+  if (favoritesOnly) params.set("favorites_only", "true");
+  const query = params.toString() ? `?${params}` : "";
   const response = await apiFetch(`${API_BASE}/map/years${query}`, { signal });
   if (!response.ok) throw new Error(await readApiError(response, "Aufnahmejahre konnten nicht geladen werden."));
   const { years } = await response.json() as { years: string[] };
@@ -66,12 +69,14 @@ export function omitInferredPhotos(journey: Journey): Journey {
 
 export async function fetchJourney(
   from: string, to: string, bounds: MapBounds | null, detail: JourneyDetail, signal: AbortSignal, albumId = "",
+  favoritesOnly = false,
 ): Promise<Journey> {
   const query = new URLSearchParams();
   if (from) query.set("from_date", from);
   if (to) query.set("to_date", to);
   if (detail === "city") query.set("detail", detail);
   if (albumId) query.set("album_id", albumId);
+  if (favoritesOnly) query.set("favorites_only", "true");
   if (bounds) {
     for (const [edge, value] of Object.entries(bounds)) query.set(edge, String(value));
   }
@@ -85,7 +90,8 @@ export async function fetchMapSelection(
 ): Promise<MapImagesResponse> {
   if (!selection.image_ids) {
     return fetchMapImages({
-      ...selection.bounds, from_date: selection.from_date, to_date: selection.to_date, album_id: selection.album_id, ...cursor, limit,
+      ...selection.bounds, from_date: selection.from_date, to_date: selection.to_date, album_id: selection.album_id,
+      favorites_only: selection.favorites_only, ...cursor, limit,
     }, signal);
   }
   const query = new URLSearchParams({ limit: String(limit) });

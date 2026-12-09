@@ -36,6 +36,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .api import library
 from .api.albums import router as albums_router
+from .api.favorites import router as favorites_router
 from .api.import_sources import create_import_sources_router, normalized_source_path
 from .api.map import router as map_router
 from .api.photo_selection import _GeoSelectionBody, optional_map_bounds, validated_photo_selection
@@ -2822,7 +2823,8 @@ async def api_events():
     """Stream live backend state to subscribed clients via Server-Sent Events.
 
     On connect the client receives the latest snapshot for every topic
-    (``imports``, ``autocluster``, ``thumbnail-warmup``, ``clusters``), then
+    (``imports``, ``autocluster``, ``thumbnail-warmup``, ``clusters``,
+    ``favorites``), then
     incremental updates as they happen. This replaces the previous polling.
     """
     return StreamingResponse(
@@ -3742,12 +3744,16 @@ def api_person_photos(
     person_id: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
     limit: Annotated[int, Query(ge=1, le=MAX_PERSON_DIRECTORY_PAGE_SIZE)] = 24,
     offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
+    favorites_only: bool = False,
 ):
     generation = library.get_generation()
     if get_person_directory_entry(person_id) is None:
         library.get_generation(generation)
         raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.")
-    rows, total = list_images_page(limit=limit, offset=offset, person_id=person_id)
+    rows, total = list_images_page(
+        limit=limit, offset=offset, person_id=person_id,
+        **({"selection": GeoPhotoSelection(favorites_only=True)} if favorites_only else {}),
+    )
     items = _group_image_rows(rows, get_display_platform(request))
     library.get_generation(generation)
     return {
@@ -4454,6 +4460,7 @@ def _group_image_rows(
                 "created_at": r["created_at"],
                 "content_hash": r["content_hash"],
                 "location_count": r["location_count"],
+                "is_favorite": bool("is_favorite" in r.keys() and r["is_favorite"]),
                 "faces": [],
             }
 
@@ -4772,6 +4779,7 @@ def api_face_image(request: Request, face_id: int, proposal_token: str | None = 
 
 
 app.include_router(albums_router)
+app.include_router(favorites_router)
 app.include_router(map_router)
 app.include_router(create_import_sources_router(import_sources, get_display_platform))
 
@@ -4794,6 +4802,7 @@ def get_images(
     from_date: date | None = None,
     to_date: date | None = None,
     album_id: str | None = None,
+    favorites_only: bool = False,
     import_job_id: str | None = None,
     search: Annotated[str | None, Query(max_length=1024)] = None,
 ):
@@ -4807,14 +4816,17 @@ def get_images(
         limit: Maximum number of images returned in one page.
         offset: Starting image offset for pagination.
         search: Optional literal substring of a stored filename or path.
+        favorites_only: Restrict the page to photos marked as favorites.
 
     Returns:
         Paginated image dictionaries containing nested face data.
     """
     bounds = optional_map_bounds(west, east, south, north)
     selection = None
-    if bounds or from_date or to_date or album_id is not None:
-        selection = validated_photo_selection(GeoPhotoSelection(bounds, from_date, to_date, album_id=album_id))
+    if bounds or from_date or to_date or album_id is not None or favorites_only:
+        selection = validated_photo_selection(GeoPhotoSelection(
+            bounds, from_date, to_date, album_id=album_id, favorites_only=favorites_only,
+        ))
     return _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
                             face_statuses, all_photos, selection, import_job_id, search)
 

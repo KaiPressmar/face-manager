@@ -27,6 +27,8 @@ import ManualFaceEditor, { type ManualFaceEditorSource } from "./ManualFaceEdito
 import { fetchMapSelection, hasMapCoordinates } from "../map/mapData";
 import type { VisualSearchScope } from "../visual-search/VisualSearchDialog";
 import { VisualSearchNavigationContext } from "../visual-search/VisualSearchNavigation";
+import FavoriteToggle from "../shared/FavoriteToggle";
+import { toggleFavorite } from "../../utils/favorites";
 import "./FullscreenImageGallery.css";
 
 const VisualSearchDialog = lazy(() => import("../visual-search/VisualSearchDialog"));
@@ -83,6 +85,8 @@ export interface GalleryImage {
   location_count: number;
   locations: GalleryLocation[];
   faces: GalleryFace[];
+  /** Loaded favorite state; live changes come from the favorites store. */
+  is_favorite?: boolean;
 }
 
 interface FullscreenImageGalleryProps {
@@ -395,8 +399,20 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
       aria-hidden={nestedDialogOpen || undefined}
       aria-busy={isDeleting}
       onKeyDown={(event) => {
-        if (event.defaultPrevented || (event.key !== "ArrowLeft" && event.key !== "ArrowRight") ||
-            (event.target as HTMLElement).closest(".gallery-details")) return;
+        if (event.defaultPrevented) return;
+        const target = event.target as HTMLElement;
+        if (event.key.toLowerCase() === "f") {
+          // Plain F toggles the favorite, but never while typing, in the
+          // details panel, or inside another dialog above the gallery.
+          if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing ||
+              event.repeat || isDeleting || nestedDialogOpen || sequence?.loading ||
+              target.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"]), .gallery-details") ||
+              target.closest('[aria-modal="true"]') !== event.currentTarget) return;
+          event.preventDefault();
+          toggleFavorite(image.id, image.is_favorite);
+          return;
+        }
+        if ((event.key !== "ArrowLeft" && event.key !== "ArrowRight") || target.closest(".gallery-details")) return;
         event.preventDefault();
         move(event.key === "ArrowLeft" ? -1 : 1);
       }}
@@ -429,6 +445,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             <span aria-hidden="true">⊞</span>
             Gesicht markieren
           </button>
+          <FavoriteToggle imageId={image.id} loaded={image.is_favorite} variant="toolbar"
+            disabled={isDeleting || nestedDialogOpen || sequence?.loading} />
           <button className={faceContext ? undefined : "gallery-action--primary"} type="button"
             disabled={isDeleting || sequence?.loading} onClick={() => setAlbumPhotoId(image.id)}>
             <span aria-hidden="true">＋</span>
@@ -651,7 +669,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
           </div>
         )}
         <small>
-          ← → {sequence && sequence.itemLabel !== "Foto" ? "durch die Gruppe navigieren" : "navigieren"} · Esc schließen
+          ← → {sequence && sequence.itemLabel !== "Foto" ? "durch die Gruppe navigieren" : "navigieren"} · F Favorit · Esc schließen
         </small>
       </footer>
 
@@ -678,9 +696,9 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
       onSaved={(face, name, rectangle) => manualFaceSaved(faceEditor, face, name, rectangle)} />}
     {showVisualSearch && <Suspense fallback={null}>
       <VisualSearchDialog initialPhoto={{ id: image.id, filename: image.filename || pathBasename(image.image_path) }}
-      scope={visualSearchScope} onClose={() => setShowVisualSearch(false)} onOpenPhotos={openVisualPhotos ? (ids) => {
+      scope={visualSearchScope} onClose={() => setShowVisualSearch(false)} onOpenPhotos={openVisualPhotos ? (ids, options) => {
         onClose();
-        openVisualPhotos(ids);
+        openVisualPhotos(ids, undefined, options);
       } : undefined} />
     </Suspense>}
     </>

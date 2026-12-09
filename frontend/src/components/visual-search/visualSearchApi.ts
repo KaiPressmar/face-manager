@@ -84,6 +84,7 @@ export interface VisualSearchMatch {
   filename: string;
   score: number;
   is_variant?: boolean;
+  is_favorite?: boolean;
 }
 
 export interface VisualSearchResult {
@@ -93,7 +94,7 @@ export interface VisualSearchResult {
 
 type SettingsChange = { enabled: boolean } | { paused: boolean };
 type SearchSource = { imageId: number } | { file: File };
-type SearchScope = { albumId: string } | { personId: number };
+type SearchScope = { albumId?: string; personId?: number; favoritesOnly?: true };
 
 export class VisualReferencePendingError extends Error {}
 
@@ -124,12 +125,14 @@ export const clearVisualSearchIndex = (signal?: AbortSignal) =>
 
 export function searchSimilarPhotos(source: SearchSource, scope?: SearchScope, signal?: AbortSignal) {
   const fallback = "Ähnliche Fotos konnten nicht gesucht werden.";
-  const albumId = scope && "albumId" in scope ? scope.albumId : undefined;
-  const personId = scope && "personId" in scope ? scope.personId : undefined;
+  const albumId = scope?.albumId;
+  const personId = scope?.personId;
+  const favoritesOnly = scope?.favoritesOnly ? true : undefined;
   if ("file" in source) {
     const params = new URLSearchParams();
     if (albumId) params.set("album_id", albumId);
     if (personId !== undefined) params.set("person_id", String(personId));
+    if (favoritesOnly) params.set("favorites_only", "true");
     const query = params.size ? `?${params}` : "";
     return visualRequest<VisualSearchResult>(`/example${query}`, fallback, {
       method: "POST",
@@ -141,7 +144,7 @@ export function searchSimilarPhotos(source: SearchSource, scope?: SearchScope, s
   return visualRequest<VisualSearchResult>("/query", fallback, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image_id: source.imageId, album_id: albumId, person_id: personId }),
+    body: JSON.stringify({ image_id: source.imageId, album_id: albumId, person_id: personId, favorites_only: favoritesOnly }),
     signal,
   });
 }

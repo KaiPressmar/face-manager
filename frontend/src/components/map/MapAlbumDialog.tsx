@@ -27,6 +27,8 @@ export interface MapAlbumOpening {
   bounds: MapBounds;
   viewport: MapBounds;
   hasSelection: boolean;
+  /** Only favorites, carried over from the map filter. */
+  favoritesOnly?: true;
   style: MapStyle;
   showCountryNames: boolean;
   fromDate: string;
@@ -241,6 +243,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const opening = useMemo(() => restoredSource ? {
     ...initialOpening,
     bounds: restoredSource.bounds, viewport: restoredSource.viewport, hasSelection: restoredSource.hasSelection,
+    favoritesOnly: restoredSource.favoritesOnly,
     fromDate: restoredSource.fromDate || "", toDate: restoredSource.toDate || "", journeyDetail: restoredSource.journey?.detail,
     journey: sourceResult?.result?.journey, locationPhotoIds: sourceResult?.result?.imageIds,
   } : initialOpening, [initialOpening, restoredSource, sourceResult]);
@@ -464,7 +467,8 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     setData(null);
     const timer = window.setTimeout(() => {
       const places = loadJourneyPlaces().catch(() => undefined);
-      const dates = { from_date: opening.fromDate || undefined, to_date: opening.toDate || undefined, album_id: opening.albumId };
+      const dates = { from_date: opening.fromDate || undefined, to_date: opening.toDate || undefined, album_id: opening.albumId,
+        favorites_only: opening.favoritesOnly };
       const viewport = { ...queryBounds, grid_columns: 18, grid_rows: 12 };
       const mapPoints = opening.journey ? Promise.resolve(undefined) : opening.locationPhotoIds || opening.hasSelection || queryingCrop
         ? fetchSelectedMapPoints(viewport, { ...dates, image_ids: opening.locationPhotoIds,

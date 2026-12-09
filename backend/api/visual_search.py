@@ -28,12 +28,13 @@ class VisualSearchPhoto(BaseModel):
     image_id: int = Field(gt=0, le=2**63 - 1)
     album_id: str | None = None
     person_id: int | None = Field(default=None, gt=0, le=2**63 - 1)
+    favorites_only: bool = False
 
 
-def _scope(album_id: str | None, person_id: int | None) -> PhotoSearchScope | None:
-    if album_id is None and person_id is None:
+def _scope(album_id: str | None, person_id: int | None, favorites_only: bool = False) -> PhotoSearchScope | None:
+    if album_id is None and person_id is None and not favorites_only:
         return None
-    selection = GeoPhotoSelection(album_id=album_id)
+    selection = GeoPhotoSelection(album_id=album_id, favorites_only=favorites_only)
     try:
         validate_photo_selection(selection)
     except ValueError as error:
@@ -46,12 +47,14 @@ def _with_photo_names(service: VisualSearchService, result: dict, generation: in
     if items:
         marks = ",".join("?" for _ in items)
         with service.library_read(generation) as conn:
-            names = dict(conn.execute(
-                f"SELECT id, path FROM image WHERE id IN ({marks})",
+            names = {row[0]: (row[1], bool(row[2])) for row in conn.execute(
+                f"""SELECT id, path, id IN (SELECT image_id FROM image_favorite)
+                    FROM image WHERE id IN ({marks})""",
                 [item["id"] for item in items],
-            ).fetchall())
+            ).fetchall()}
         result["items"] = [
-            {**item, "filename": names[item["id"]].replace("\\", "/").rsplit("/", 1)[-1]}
+            {**item, "filename": names[item["id"]][0].replace("\\", "/").rsplit("/", 1)[-1],
+             "is_favorite": names[item["id"]][1]}
             for item in items if item["id"] in names
         ]
     library.get_generation(generation)
@@ -95,13 +98,14 @@ def create_visual_search_router(service: VisualSearchService) -> APIRouter:
         if not service.enabled:
             raise HTTPException(409, "Aktiviere zuerst die visuelle Suche.")
         try:
-            result = service.similar(body.image_id, eligible_ids=_scope(body.album_id, body.person_id))
+            result = service.similar(body.image_id, eligible_ids=_scope(body.album_id, body.person_id, body.favorites_only))
             return _with_photo_names(service, result, generation)
         except VisualSearchError as error:
             headers = {"X-Face-Manager-Reference-Pending": "1"} if error.reference_pending else None
             raise HTTPException(error.status_code, error.detail, headers=headers) from error
 
-    def query_example(body: bytearray, album_id: str | None, person_id: int | None, generation: int):
+    def query_example(body: bytearray, album_id: str | None, person_id: int | None, generation: int,
+                      favorites_only: bool = False):
         library.get_generation(generation)
         try:
             with Image.open(BytesIO(body), formats=_EXAMPLE_FORMATS) as image:
@@ -109,7 +113,7 @@ def create_visual_search_router(service: VisualSearchService) -> APIRouter:
                     raise HTTPException(422, "Das Beispielbild darf höchstens 40 Megapixel haben.")
                 if getattr(image, "n_frames", 1) != 1:
                     raise HTTPException(422, "Wähle ein Bild mit einer einzelnen Aufnahme.")
-                result = service.search_image(image, eligible_ids=_scope(album_id, person_id))
+                result = service.search_image(image, eligible_ids=_scope(album_id, person_id, favorites_only))
             return _with_photo_names(service, result, generation)
         except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
             raise HTTPException(422, "Wähle ein lesbares JPEG-, PNG- oder WebP-Bild.") from error
@@ -121,6 +125,7 @@ def create_visual_search_router(service: VisualSearchService) -> APIRouter:
         request: Request,
         album_id: str | None = None,
         person_id: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
+        favorites_only: bool = False,
     ):
         generation = library.get_generation()
         if not service.enabled:
@@ -133,7 +138,7 @@ def create_visual_search_router(service: VisualSearchService) -> APIRouter:
                 if len(body) + len(part) > _MAX_EXAMPLE_BYTES:
                     raise HTTPException(413, "Das Beispielbild darf höchstens 16 MiB groß sein.")
                 body.extend(part)
-            return await run_in_threadpool(query_example, body, album_id, person_id, generation)
+            return await run_in_threadpool(query_example, body, album_id, person_id, generation, favorites_only)
         except ClientDisconnect as error:
             raise HTTPException(400, "Die Übertragung des Beispielbilds wurde abgebrochen.") from error
         finally:

@@ -1,0 +1,88 @@
+.favorite-heart {
+  width: 1.1em;
+  height: 1.1em;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+.favorite-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.favorite-toggle--active {
+  color: var(--theme-favorite);
+}
+
+.favorite-toggle[aria-busy="true"] {
+  cursor: progress;
+}
+
+.favorite-toggle--inline {
+  min-width: 32px;
+  min-height: 32px;
+  justify-content: center;
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--theme-text-secondary);
+}
+
+.favorite-toggle--inline.favorite-toggle--active {
+  color: var(--theme-favorite);
+}
+
+.favorite-toggle--inline:hover {
+  border-color: var(--theme-control-border);
+}
+
+/* Photo overlays keep legible media colors on any picture. */
+.favorite-toggle--overlay,
+.favorite-toggle--badge {
+  min-width: 32px;
+  min-height: 32px;
+  justify-content: center;
+  padding: 5px;
+  border: 1px solid rgb(255 255 255 / .28);
+  border-radius: 999px;
+  background: rgb(10 10 16 / .62);
+  color: #fff;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.favorite-toggle--overlay.favorite-toggle--active,
+.favorite-toggle--badge {
+  color: var(--media-favorite);
+}
+
+.favorite-toggle--overlay:hover {
+  background: rgb(10 10 16 / .82);
+}
+
+.favorite-toggle--badge {
+  pointer-events: none;
+}
+
+.favorite-toggle:focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 2px;
+}
+
+.favorite-toggle--overlay:focus-visible {
+  outline-color: var(--media-focus-light);
+}
+
+.favorite-toggle--toolbar.favorite-toggle--active .favorite-toggle__icon {
+  color: var(--theme-favorite);
+}
+
+.favorite-toggle__error {
+  color: var(--theme-danger);
+  font-size: .8125rem;
+}

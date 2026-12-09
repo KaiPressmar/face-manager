@@ -18,8 +18,10 @@ from .photo_selection import _GeoSelectionBody, optional_map_bounds, validated_p
 router = APIRouter(prefix="/api/map")
 
 
-def _validate_map_bounds(west, east, south, north, from_date, to_date, album_id=None):
-    validated_photo_selection(GeoPhotoSelection(GeoBounds(west, east, south, north), from_date, to_date, album_id=album_id))
+def _validate_map_bounds(west, east, south, north, from_date, to_date, album_id=None, favorites_only=False):
+    validated_photo_selection(GeoPhotoSelection(
+        GeoBounds(west, east, south, north), from_date, to_date, album_id=album_id, favorites_only=favorites_only,
+    ))
 
 
 def _validate_map_cursor(offset, before_id, before_captured_at):
@@ -30,10 +32,10 @@ def _validate_map_cursor(offset, before_id, before_captured_at):
 
 
 @router.get("/years")
-def get_map_years(album_id: str | None = None):
+def get_map_years(album_id: str | None = None, favorites_only: bool = False):
     generation = library.get_generation()
-    validated_photo_selection(GeoPhotoSelection(album_id=album_id))
-    result = {"years": list_map_years(album_id)}
+    validated_photo_selection(GeoPhotoSelection(album_id=album_id, favorites_only=favorites_only))
+    result = {"years": list_map_years(album_id, favorites_only=favorites_only)}
     library.get_generation(generation)
     return result
 
@@ -50,11 +52,15 @@ def get_map_points(
     grid_columns: int = Query(default=MAP_GRID_SIZE, ge=1, le=MAP_GRID_SIZE),
     grid_rows: int = Query(default=MAP_GRID_SIZE, ge=1, le=MAP_GRID_SIZE),
     album_id: str | None = None,
+    favorites_only: bool = False,
 ):
     """Return bounded photo aggregates for a map viewport."""
     generation = library.get_generation()
-    _validate_map_bounds(west, east, south, north, from_date, to_date, album_id)
-    result = list_map_points(west, east, south, north, from_date, to_date, zoom, grid_columns, grid_rows, album_id=album_id)
+    _validate_map_bounds(west, east, south, north, from_date, to_date, album_id, favorites_only)
+    result = list_map_points(
+        west, east, south, north, from_date, to_date, zoom, grid_columns, grid_rows,
+        album_id=album_id, favorites_only=favorites_only,
+    )
     library.get_generation(generation)
     return result
 
@@ -115,14 +121,16 @@ def get_map_images(
     before_id: int | None = Query(default=None, ge=1, le=2**63 - 1),
     before_captured_at: str | None = Query(default=None, min_length=1, max_length=64),
     album_id: str | None = None,
+    favorites_only: bool = False,
 ):
     """Return a stable page of geotagged photos in a viewport."""
     generation = library.get_generation()
-    _validate_map_bounds(west, east, south, north, from_date, to_date, album_id)
+    _validate_map_bounds(west, east, south, north, from_date, to_date, album_id, favorites_only)
     _validate_map_cursor(offset, before_id, before_captured_at)
     page = list_map_images(
         west, east, south, north, from_date, to_date, limit, offset,
         before_id=before_id, before_captured_at=before_captured_at, album_id=album_id,
+        favorites_only=favorites_only,
     )
     library.get_generation(generation)
     return page
@@ -153,10 +161,14 @@ def get_map_journey(
     north: Annotated[float | None, Query(ge=-90, le=90)] = None,
     detail: JourneyDetail = "trip",
     album_id: str | None = None,
+    favorites_only: bool = False,
 ):
     """Return observed journey groups for the specified capture period."""
     generation = library.get_generation()
-    result = get_journey(from_date, to_date, optional_map_bounds(west, east, south, north), detail, album_id=album_id)
+    result = get_journey(
+        from_date, to_date, optional_map_bounds(west, east, south, north), detail,
+        album_id=album_id, favorites_only=favorites_only,
+    )
     library.get_generation(generation)
     return result
 
@@ -176,10 +188,11 @@ def get_observed_places(
     album_id: str | None = None,
     limit: Annotated[int, Query(ge=1, le=300)] = 150,
     offset: Annotated[int, Query(ge=0)] = 0,
+    favorites_only: bool = False,
 ):
     generation = library.get_generation()
     selection = validated_photo_selection(GeoPhotoSelection(
-        from_date=from_date, to_date=to_date, album_id=album_id,
+        from_date=from_date, to_date=to_date, album_id=album_id, favorites_only=favorites_only,
     ))
     result = list_observed_places(selection, limit, offset)
     library.get_generation(generation)

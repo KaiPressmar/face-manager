@@ -40,7 +40,7 @@ Beim manuellen Update unter Windows wähle **Keep current data and update the ap
 
 1. Öffne **Bilder hinzufügen** über das Plus in der Kopfleiste und wähle einen oder mehrere Bilderordner. Unter **Aktivitäten** siehst du den Fortschritt.
 2. Öffne **Personen → Gesichter prüfen → Ohne Namen**, öffne eine Gruppe und markiere die passenden Gesichter. Unter **Vorschläge** kannst du mögliche Zuordnungen prüfen.
-3. In **Bilder** findest du Fotos über das Suchfeld **Dateiname oder Ordner**. Die Suche aktualisiert sich beim Tippen. Mit **Suchen** oder Enter kannst du sie sofort anwenden. Kombiniere die Suche mit Personen, Ordnern oder Alben. Unter **Karte** findest du Fotos mit gespeicherten Aufnahmeorten.
+3. In **Bilder** findest du Fotos über das Suchfeld **Dateiname oder Ordner**. Die Suche aktualisiert sich beim Tippen. Mit **Suchen** oder Enter kannst du sie sofort anwenden. Kombiniere die Suche mit Personen, Ordnern, Alben oder deinen **Favoriten**. Unter **Karte** findest du Fotos mit gespeicherten Aufnahmeorten.
 
 Unter **Hilfe → Rundtour starten** zeigt dir Face Manager die wichtigsten Bereiche in vier Schritten und markiert die passenden Schaltflächen. Über **Tipps anzeigen** bekommst du Hinweise zur aktuellen Ansicht oder zu einem Thema deiner Wahl.
 
@@ -70,6 +70,12 @@ Markiere zwei Fotos und wähle **Fotos vergleichen**. Bei einem Profilvergleich 
 [Fotovergleich im schmalen Fenster](docs/screenshots/photo-comparison-compact.webp)
 
 Mit **Fotos auswählen** markierst du Fotos für ein Album. Ein Umschalt-Klick markiert den Bereich seit dem letzten Klick. Über den Pfeil am einzelnen Foto kannst du es ansehen und danach mit deiner Auswahl weiterarbeiten. **Auswahl aufheben** leert die Markierungen. **Geladene wählen** markiert alle geladenen Fotos und zeigt ihre Anzahl.
+
+Markiere Lieblingsfotos mit dem **Herz** unten rechts am Foto oder in der Galerie mit **Favorit**. In der Galerie setzt oder entfernst du das Herz auch mit der Taste **F**. Für mehrere Fotos wählst du in der Fotoauswahl **Zu Favoriten** oder **Aus Favoriten**, alternativ im Rechtsklickmenü. Die Schaltfläche **Favoriten** neben **Alben** zeigt nur deine Favoriten. Du kannst sie mit Suche, Personen, Ordnern, Zeitraum und Alben kombinieren und unter **Gespeicherte Filter** sichern. Auch im Personenprofil, auf der Karte und bei der Suche mit Bild oder nach Inhalt kannst du dich auf Favoriten beschränken. Favoriten gelten nur für deine eigene Bibliothek und werden nicht mit einer gemeinsamen Bibliothek abgeglichen.
+
+![Bilder mit aktivem Filter Favoriten und Herzen an den markierten Fotos](docs/screenshots/photo-favorites.webp)
+
+[Favoritenfilter im schmalen Fenster](docs/screenshots/photo-favorites-compact.webp)
 
 Beim Entfernen zeigt dir Face Manager den Umfang der Änderung. **Aus Album entfernen** löst die Verknüpfung zum geöffneten Album. **Aus Bibliothek entfernen** entfernt das Foto und seine Zuordnungen aus Face Manager. Die Originaldatei bleibt am Speicherort.
 
@@ -269,7 +275,7 @@ Falls Face Manager den Status unterbrochener Umbenennungen nicht laden kann, ver
 
 ![Fotoort bei Moab in der Ortssuche mit Aufnahmejahren 2025, 2024 und 2023](docs/screenshots/photo-map-place-years.webp)
 
-Die Auswahlzeile oberhalb der Karte zeigt Trefferzahl und Filter. Unter **Standorte** folgen die Fotos dem sichtbaren Kartenausschnitt, bis du einen festen Bereich auswählst. Mit **Sichtbaren Bereich wählen** übernimmst du den aktuellen Ausschnitt. Über **Bereich wählen** kannst du ein eigenes Rechteck zeichnen. Mit **Fotoorte auf Karte zeigen** zentrierst du die Karte auf die Fotoauswahl. In kleinen Fenstern wechselt die Ansicht dabei zur Karte, wo du mit der Tastatur weiterarbeiten kannst. **Verlauf dieser Auswahl** öffnet den Verlauf für denselben Bereich und Zeitraum.
+Die Auswahlzeile oberhalb der Karte zeigt Trefferzahl und Filter. Unter **Standorte** folgen die Fotos dem sichtbaren Kartenausschnitt, bis du einen festen Bereich auswählst. Mit **Sichtbaren Bereich wählen** übernimmst du den aktuellen Ausschnitt. Über **Bereich wählen** kannst du ein eigenes Rechteck zeichnen. Mit **Fotoorte auf Karte zeigen** zentrierst du die Karte auf die Fotoauswahl. In kleinen Fenstern wechselt die Ansicht dabei zur Karte, wo du mit der Tastatur weiterarbeiten kannst. **Verlauf dieser Auswahl** öffnet den Verlauf für denselben Bereich und Zeitraum. Mit **Favoriten** zeigt die Karte nur deine Favoriten an. Das gilt auch für Fotoorte, den Verlauf und Fotobücher aus dieser Auswahl.
 
 ![Drei Fotos aus Moab im Jahr 2025 mit Ortsfilter, Jahresfilter und der Schaltfläche Verlauf dieser Auswahl](docs/screenshots/photo-map-place-selection.webp)
 

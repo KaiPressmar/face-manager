@@ -25,6 +25,7 @@
   --theme-danger: #ff9cad;
   --theme-danger-surface: #3a2930;
   --theme-on-danger: #30191e;
+  --theme-favorite: #ff8fb4;
   --theme-scrim: rgb(11 10 17 / .72);
   --theme-shadow-rgb: 0, 0, 0;
   --theme-wash-rgb: 255, 255, 255;
@@ -33,6 +34,7 @@
   /* Categories keep their own colors on photos and maps. */
   --media-marker: #00e5ff;
   --media-focus-light: #fff;
+  --media-favorite: #ff6f9e;
   --media-focus-dark: #121719;
   --series-1: #3987e5;
   --series-2: #008300;
@@ -138,6 +140,7 @@
   --theme-danger: #97364a;
   --theme-danger-surface: #f8e7eb;
   --theme-on-danger: #fff;
+  --theme-favorite: #b0245a;
   --theme-scrim: rgb(28 24 42 / .46);
   --theme-shadow-rgb: 34, 26, 54;
   --theme-wash-rgb: 34, 26, 54;

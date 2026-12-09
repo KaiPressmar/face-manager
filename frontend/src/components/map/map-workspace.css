@@ -171,6 +171,28 @@
 .gps-page__toolbar .gps-page__field--region { flex-basis: 10.5rem; }
 .gps-page__toolbar .gps-page__field--period { flex-basis: 9.4rem; }
 .gps-page__toolbar .gps-page__field--detail { flex-basis: 11.25rem; }
+.gps-page__toolbar .gps-page__field--favorites { flex: 0 0 auto; }
+.gps-page__favorites-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--map-control-height);
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  background: var(--theme-panel);
+  font-size: .8125rem;
+  font-weight: 600;
+}
+.gps-page__favorites-toggle:hover { background: var(--theme-group); }
+.gps-page__favorites-toggle[aria-pressed="true"] {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.gps-page__favorites-toggle[aria-pressed="true"] .favorite-heart { color: var(--theme-favorite); }
+.gps-page__favorites-toggle:focus-visible { outline: 2px solid var(--theme-focus); outline-offset: 2px; }
 .gps-page__toolbar[hidden], .gps-page__map-card[hidden], .gps-page__results[hidden],
 .gps-page__current-selection[hidden], .gps-page__place-search[hidden] { display: none; }
 .gps-page__compact-controls {
@@ -328,6 +350,36 @@
 .gps-journey-inference label { display: flex; align-items: center; gap: 8px; min-height: 44px; color: var(--text-strong); }
 .gps-journey-inference input { flex-shrink: 0; width: 17px; height: 17px; accent-color: var(--accent); }
 .gps-journey-inference p { margin: 4px 0; line-height: 1.45; }
+.gps-page__photo-tile { position: relative; display: block; min-width: 0; }
+.gps-page__photo-tile > .gps-page__photo { width: 100%; }
+.gps-page__photo-favorite {
+  position: absolute;
+  top: 6px;
+  inset-inline-end: 6px;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: calc(100% - 12px);
+}
+.gps-page__photo-favorite .favorite-toggle__error {
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--theme-panel);
+  font-size: .75rem;
+  overflow-wrap: anywhere;
+}
+/* The heart stays visible for favorites; otherwise it appears on hover or focus. */
+.gps-page__photo-favorite .favorite-toggle:not(.favorite-toggle--active) { opacity: 0; }
+.gps-page__photo-tile:hover .favorite-toggle,
+.gps-page__photo-tile:focus-within .favorite-toggle { opacity: 1; }
+@media (hover: none) {
+  .gps-page__photo-favorite .favorite-toggle:not(.favorite-toggle--active) { opacity: 1; }
+}
+@media (pointer: coarse) {
+  .gps-page__photo-favorite .favorite-toggle { min-width: 40px; min-height: 40px; }
+}
 .gps-page__photo { display: grid; align-content: start; aspect-ratio: auto; gap: 0; border-radius: var(--radius-sm); }
 .gps-page__photo-image { display: block; position: relative; width: 100%; aspect-ratio: 1.25; overflow: hidden; }
 .gps-page__photo-preview-error {
@@ -396,6 +448,7 @@
 :where(.gps-page[data-compact]) .gps-results-actions button,
 :where(.gps-page[data-compact]) .gps-page__toolbar select,
 :where(.gps-page[data-compact]) .gps-page__toolbar input,
+:where(.gps-page[data-compact]) .gps-page__favorites-toggle,
 :where(.gps-page[data-compact]) .gps-page__filters button,
 :where(.gps-page[data-compact]) .gps-page__map-settings summary,
 :where(.gps-page[data-compact]) .gps-page__discovery summary,
@@ -438,6 +491,7 @@
 :where(.gps-page[data-narrow]) .gps-page__selection-scope { display: grid; grid-template-columns: minmax(0, 1fr) max-content; }
 :where(.gps-page[data-narrow]) .gps-page__selection-actions { margin-inline-start: 0; }
 :where(.gps-page[data-narrow]) .gps-page__photobook { margin-left: 0; }
+:where(.gps-page[data-small]) .gps-page__field--favorites .gps-page__favorites-toggle { width: 100%; }
 :where(.gps-page[data-narrow]) .gps-page__map-head { flex-wrap: wrap; min-height: var(--map-control-height); }
 :where(.gps-page[data-narrow]) .gps-page__map-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 :where(.gps-page[data-narrow]) .gps-page__map-actions button { min-width: 0; text-align: start; }

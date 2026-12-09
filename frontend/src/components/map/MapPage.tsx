@@ -22,6 +22,8 @@ import { mapViewportWidth, subscribeToMapViewport } from "./mapViewport";
 import { countWithLabel } from "../../utils/germanFormatting";
 import type { GeoPhotoSelection } from "../../utils/geoPhotoSelection";
 import { subscribeToTopic } from "../../utils/events";
+import { useFavoritesRefresh } from "../../utils/favorites";
+import { FavoriteHeartIcon } from "../shared/FavoriteToggle";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { useUiPreferences } from "../../hooks/useUiPreferences";
 import "./map.css";
@@ -84,6 +86,7 @@ interface MapWorkspace {
   dateDraft?: DateFields;
   dateEntryError?: DateError;
   albumId: string;
+  favoritesOnly?: boolean;
   journeyDetail: JourneyDetail;
   journeyStopId?: string;
   includeInferred: boolean;
@@ -159,7 +162,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
   const [dateDraft, setDateDraft] = useState<DateFields>();
   const [dateEntryError, setDateEntryError] = useState<DateError>();
   const [datePreset, setDatePreset] = useState("all");
-  const [mapYears, setMapYears] = useState<{ albumId: string; years: string[] }>();
+  const [mapYears, setMapYears] = useState<{ key: string; years: string[] }>();
   const [viewportWidth, setViewportWidth] = useState(mapViewportWidth);
   const compactLayout = viewportWidth <= 960;
   const [compactPane, setCompactPane] = useState<MapPane>("map");
@@ -196,6 +199,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
   const libraryGeneration = useRef(0);
   const [placeLibraryEpoch, setPlaceLibraryEpoch] = useState(0);
   const [albumId, setAlbumId] = useState("");
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const savedDraftAlbum = useRef<PhotoAlbum>();
   const { albums: albumList, loading: albumsLoading, error: albumsError, reload: reloadAlbums } = usePhotoAlbums(active);
   const [checkedAlbumRoute, setCheckedAlbumRoute] = useState<{ id: string; album?: PhotoAlbum; missing?: true; error?: string }>();
@@ -234,7 +238,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
 
   const { checkpoint } = useWorkspaceNavigation<MapWorkspace>("map", {
     capture: () => ({ view, mode, region, regionName, fromDate, toDate, datePreset, dateDraft, dateEntryError,
-      albumId, journeyDetail, journeyStopId, includeInferred, home, trip, compactPane, filtersOpen, journeyOrigin,
+      albumId, favoritesOnly, journeyDetail, journeyStopId, includeInferred, home, trip, compactPane, filtersOpen, journeyOrigin,
       photoContextId: appliedPhotoRoute.current, discoverTrips,
       resultScroll: showResultsPane ? resultsRef.current?.scrollTop ?? 0 : savedResultScroll.current,
       loadedResults: imageResult?.data?.extended && imageResult.revision === libraryRevision ? imageResult : undefined }),
@@ -249,6 +253,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
       setDateDraft(saved?.dateDraft);
       setDateEntryError(saved?.dateEntryError);
       setAlbumId(saved?.albumId ?? "");
+      setFavoritesOnly(saved?.favoritesOnly === true);
       setJourneyDetail(saved?.journeyDetail ?? "trip");
       setJourneyStopId(saved?.journeyStopId);
       setStopGroup(undefined);
@@ -294,9 +299,10 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
   const queryFrom = trip?.day || fromDate;
   const queryTo = trip?.day || toDate;
   const shownDates = dateDraft ?? { from: formatMapDate(fromDate), to: formatMapDate(toDate) };
-  const dates = { from_date: queryFrom || undefined, to_date: queryTo || undefined, album_id: albumId || undefined };
+  const dates = { from_date: queryFrom || undefined, to_date: queryTo || undefined, album_id: albumId || undefined,
+    favorites_only: favoritesOnly ? true as const : undefined };
   // A background refresh can keep displaying the last route for this exact selection.
-  const journeyKey = JSON.stringify([queryFrom, queryTo, region, journeyDetail, albumId]);
+  const journeyKey = JSON.stringify([queryFrom, queryTo, region, journeyDetail, albumId, favoritesOnly]);
   const journeyState = isJourney && canShowResults && journeyResult?.key === journeyKey ? journeyResult : null;
   const baseJourney = journeyState?.data;
   const tripsSource = baseJourney ?? (trip ? journeyResult?.data : null);
@@ -343,7 +349,8 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
   const pointsLoading = showPoints && !pointResult;
   const imagesLoading = showImages && !imageResult;
   const openedGallery = active ? gallery : null;
-  const availableYears = mapYears?.albumId === albumId ? mapYears.years : [];
+  const yearsKey = JSON.stringify([albumId, favoritesOnly]);
+  const availableYears = mapYears?.key === yearsKey ? mapYears.years : [];
 
   const clearGallery = useCallback(() => setGallery(null), []);
   useEffect(() => {
@@ -363,6 +370,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
       const day = photo.captured_at?.slice(0, 10) ?? "";
       const date = parseMapDate(day) === day ? day : "";
       setView(normalizedView({ latitude: photo.latitude, longitude: photo.longitude, zoom: 1600 }));
+      setFavoritesOnly(false);
       setRegion(null);
       setRegionName("");
       setFromDate(date);
@@ -441,13 +449,13 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
   useEffect(() => {
     if (!active || waitingForRouteAlbum) return;
     const controller = new AbortController();
-    void fetchMapYears(albumId, controller.signal).then((years) => {
-      if (!controller.signal.aborted) setMapYears({ albumId, years });
+    void fetchMapYears(albumId, controller.signal, favoritesOnly).then((years) => {
+      if (!controller.signal.aborted) setMapYears({ key: yearsKey, years });
     }).catch(() => {
       // Manual date filters remain available when the year list cannot load.
     });
     return () => controller.abort();
-  }, [active, albumId, libraryRevision, pointRefresh, waitingForRouteAlbum]);
+  }, [active, albumId, favoritesOnly, yearsKey, libraryRevision, pointRefresh, waitingForRouteAlbum]);
 
   useEffect(() => {
     if (!active || !isJourney || !journey?.stops.length || framedJourney.current === journeyFrameKey) return;
@@ -468,7 +476,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
   useEffect(() => {
     if (!canLoad || !isJourney) return;
     const controller = new AbortController();
-    void fetchJourney(queryFrom, queryTo, region, journeyDetail, controller.signal, albumId).then((data) => {
+    void fetchJourney(queryFrom, queryTo, region, journeyDetail, controller.signal, albumId, favoritesOnly).then((data) => {
       if (!controller.signal.aborted) setJourneyResult({ key: journeyKey, data, error: "" });
     }).catch((error) => {
       if (!controller.signal.aborted) setJourneyResult((current) => ({
@@ -477,7 +485,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
       }));
     });
     return () => controller.abort();
-  }, [canLoad, isJourney, queryFrom, queryTo, region, journeyDetail, journeyKey, journeyRetry, albumId, libraryRevision]);
+  }, [canLoad, isJourney, queryFrom, queryTo, region, journeyDetail, journeyKey, journeyRetry, albumId, favoritesOnly, libraryRevision]);
 
   useEffect(() => {
     if (!active || !journey?.indexing || openedGallery) return;
@@ -524,6 +532,9 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
       window.clearTimeout(timer);
     };
   }, [clearGallery]);
+
+  // With the favorites filter active, a changed heart changes the result lists.
+  useFavoritesRefresh(favoritesOnly, () => setLibraryRevision((value) => value + 1));
 
   useEffect(() => {
     if (!canLoadPoints) return;
@@ -686,15 +697,16 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
   };
   const dateLabel = describeMapDates(queryFrom, queryTo);
   const photoScope = journeyStop ? `Stopp ${journeyStop.number}` : regionName || (region ? "Gewählter Bereich" : "Sichtbarer Kartenausschnitt");
-  const scopeLabels = [photoScope, dateLabel, selectedAlbum?.name, !isJourney && trip?.title].filter(Boolean);
+  const scopeLabels = [photoScope, dateLabel, selectedAlbum?.name, favoritesOnly && "Favoriten", !isJourney && trip?.title].filter(Boolean);
   const resultsContext = journeyStop
-    ? [journeyStopLabel(journeyStop), regionName, selectedAlbum?.name].filter(Boolean).join(" · ")
-    : regionName || dateLabel || selectedAlbum ? scopeLabels.join(" · ") : "";
-  const hasFilters = !!(region || queryFrom || queryTo || dateDraft || albumId || trip);
+    ? [journeyStopLabel(journeyStop), regionName, selectedAlbum?.name, favoritesOnly && "Favoriten"].filter(Boolean).join(" · ")
+    : regionName || dateLabel || selectedAlbum || favoritesOnly ? scopeLabels.join(" · ") : "";
+  const hasFilters = !!(region || queryFrom || queryTo || dateDraft || albumId || favoritesOnly || trip);
   const selectionCount = isJourney
     ? journey ? `${countWithLabel(journey.stops.length, "Stopp", "Stopps")} · ${countWithLabel(journey.photo_count, "Foto", "Fotos")}` : undefined
     : imagesLoading ? "Fotos werden geladen …" : imageResult?.data ? countWithLabel(imageTotal, "Foto", "Fotos") : undefined;
-  const onlyDates = Boolean(dateLabel && !region && view.zoom === INITIAL_VIEW.zoom && !albumId);
+  const onlyDates = Boolean(dateLabel && !region && view.zoom === INITIAL_VIEW.zoom && !albumId && !favoritesOnly);
+  const onlyFavorites = Boolean(favoritesOnly && !region && !dateLabel && !albumId && !trip && view.zoom === INITIAL_VIEW.zoom);
   const selectRegion = (bounds: MapBounds | null, name = "") => {
     setRegion(bounds);
     setRegionName(name);
@@ -710,7 +722,16 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
     selectRegion(null);
     setPreset("all");
     setAlbumId("");
+    setFavoritesOnly(false);
     setJourneyOrigin(undefined);
+  };
+  const toggleFavoritesOnly = () => {
+    checkpoint();
+    setFavoritesOnly((value) => !value);
+    setRouteNotice("");
+    setTrip(undefined);
+    setJourneyOrigin(undefined);
+    setJourneyStopId(undefined);
   };
   const clearArea = () => {
     selectRegion(null);
@@ -911,18 +932,20 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
     const firstStop = trip && (trip.includeArrival && trip.trip.arrival || trip.trip.core[0]);
     const lastStop = trip && (trip.includeDeparture && trip.trip.departure || trip.trip.core[trip.trip.core.length - 1]);
     return { bounds: filterBounds, viewport, hasSelection: Boolean(region), fromDate: from, toDate: to, style: mapStyle,
+      favoritesOnly: favoritesOnly ? true as const : undefined,
       albumId: sourceAlbum?.id || albumId || undefined, draft: sourceAlbum?.layout_draft, showCountryNames: showNames,
       scopeTitle: trip?.title || sourceAlbum?.name || regionName || undefined, journeyDetail, locationPhotoIds,
       journey: isJourney ? journey ?? undefined : undefined,
       replaySource: newTravelAlbum,
       source: {
-        bounds: filterBounds, viewport, hasSelection: Boolean(region), fromDate: from || undefined, toDate: to || undefined,
+        bounds: filterBounds, viewport, hasSelection: Boolean(region),
+        ...(favoritesOnly ? { favoritesOnly: true as const } : {}), fromDate: from || undefined, toDate: to || undefined,
         journey: isJourney ? { fromDate: queryFrom || undefined, toDate: queryTo || undefined,
           bounds: region ?? undefined, detail: journeyDetail, includeInferred } : undefined,
         trip: !newTravelAlbum && trip?.source && firstStop && lastStop ? { ...trip.source,
           firstStopId: firstStop.id, lastStopId: lastStop.id } : undefined,
       } };
-  }, [activeTripDays, albumId, filterBounds, includeInferred, isJourney, journey, journeyDetail, locationPhotoIds, mapStyle, queryFrom,
+  }, [activeTripDays, albumId, favoritesOnly, filterBounds, includeInferred, isJourney, journey, journeyDetail, locationPhotoIds, mapStyle, queryFrom,
     queryTo, region, regionName, showNames, trip, tripDays, viewport]);
   const layoutDraft = selectedAlbum?.layout_draft;
   const hasSavedPhotobookScope = Boolean(layoutDraft && "source" in layoutDraft && readMapDraftSource(layoutDraft.source));
@@ -1134,6 +1157,10 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
             chooseAlbum("");
             selectionSummary.current?.focus({ preventScroll: true });
           }} aria-label={`Albumfilter entfernen: ${selectedAlbum.name}`}>{selectedAlbum.name} <span aria-hidden="true">×</span></button>}
+          {favoritesOnly && <button type="button" onClick={() => {
+            toggleFavoritesOnly();
+            selectionSummary.current?.focus({ preventScroll: true });
+          }} aria-label="Favoritenfilter entfernen">Favoriten <span aria-hidden="true">×</span></button>}
           <button type="button" className="gps-page__reset" onClick={() => {
             reset();
             selectionSummary.current?.focus({ preventScroll: true });
@@ -1237,6 +1264,13 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
             <option value="">Alle Fotos</option>
             {albums.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select></label>}
+        <div className="gps-page__field gps-page__field--favorites">
+          <span aria-hidden="true">Fotos</span>
+          <button type="button" className="gps-page__favorites-toggle" data-help-anchor="map-favorites"
+            aria-pressed={favoritesOnly} onClick={toggleFavoritesOnly}>
+            <FavoriteHeartIcon filled={favoritesOnly} />Favoriten
+          </button>
+        </div>
         {isJourney && <label className="gps-page__field gps-page__field--detail"><span>Stoppabstand</span><select aria-label="Stoppabstand" value={journeyDetail} onChange={(event) => {
           const detail = event.target.value === "city" ? "city" : "trip";
           checkpoint();
@@ -1253,7 +1287,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
       <div className="gps-page__discovery">
         <div id="gps-map-place-search" className="gps-page__place-search" hidden={compactLayout && !filtersOpen}>
         <MapObservedPlaces key={placeLibraryEpoch} active={active} revision={libraryRevision}
-          from={fromDate} to={toDate} albumId={albumId}
+          from={fromDate} to={toDate} albumId={albumId} favoritesOnly={favoritesOnly}
           onSelect={(place, period) => {
             checkpoint();
             selectRegion(place.bounds, place.name);
@@ -1417,10 +1451,14 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
         {!compactLayout && photoActions}
         {imageResult?.error && <div className="gps-page__error" role="alert">{imageResult.error} <button type="button" onClick={() => { setImageRefresh((value) => value + 1); }}>Erneut versuchen</button></div>}
         {imageResult?.data && !imageResult.error && imageTotal === 0 && <div className="gps-page__empty">
-          <strong>{points?.indexing ? "Deine Fotokarte entsteht gerade." : collection?.located_total === 0 ? "Noch keine Fotos mit Standort."
-            : onlyDates ? "Keine Fotos mit Standort in diesem Zeitraum." : "Hier sind noch keine Fotos."}</strong>
+          <strong>{points?.indexing ? "Deine Fotokarte entsteht gerade."
+            : favoritesOnly ? onlyFavorites ? "Noch keine Favoriten mit Standort." : "Keine Favoriten für diese Filter."
+              : collection?.located_total === 0 ? "Noch keine Fotos mit Standort."
+              : onlyDates ? "Keine Fotos mit Standort in diesem Zeitraum." : "Hier sind noch keine Fotos."}</strong>
           <p>{points?.indexing ? "Fotos mit Standort erscheinen automatisch, sobald sie gefunden werden."
-            : collection?.located_total === 0 ? "Sobald Fotos mit gespeicherten Standortdaten hinzugefügt werden, findest du sie hier."
+            : favoritesOnly ? onlyFavorites ? "Markiere Fotos mit dem Herz, um sie hier zu sammeln."
+              : "Wähle einen anderen Kartenausschnitt oder entferne einen Filter."
+              : collection?.located_total === 0 ? "Sobald Fotos mit gespeicherten Standortdaten hinzugefügt werden, findest du sie hier."
               : onlyDates ? "Wähle andere Aufnahmetage oder zeige alle Zeiten." : "Wähle einen anderen Kartenausschnitt oder entferne den Zeitfilter."}</p>
           {onlyDates ? <button type="button" onClick={() => setPreset("all")}>Alle Zeiten zeigen</button>
             : !points?.indexing && (hasFilters || view.zoom > INITIAL_VIEW.zoom) && <button type="button" onClick={() => {

@@ -54,7 +54,9 @@ def _valid_saved_filter(value: object, kind: str) -> bool:
                 and predicates["view"] in ("suggestions", "open", "people", "archive"))
     required = {"search", "folders", "persons", "statuses"}
     date_fields = {"fromDate", "toDate"}
-    if not required <= predicates.keys() or predicates.keys() - (required | date_fields):
+    if not required <= predicates.keys() or predicates.keys() - (required | date_fields | {"favoritesOnly"}):
+        return False
+    if "favoritesOnly" in predicates and type(predicates["favoritesOnly"]) is not bool:
         return False
     if any(not _iso_day(predicates[field]) for field in date_fields & predicates.keys()):
         return False

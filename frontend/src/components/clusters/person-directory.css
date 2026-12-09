@@ -295,3 +295,57 @@
 .person-directory__paging:empty {
   display: none;
 }
+
+.person-directory__photo-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.person-directory__favorites {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+}
+
+.person-directory__favorites--active {
+  border-color: var(--theme-favorite);
+  color: var(--theme-favorite);
+}
+
+.person-directory__grid--photos > li { position: relative; }
+
+/* Heart at the bottom-right of a photo tile; sibling of the tile button, never nested in it. */
+.person-directory__favorite {
+  position: absolute;
+  inset-block-end: 10px;
+  inset-inline-end: 10px;
+}
+
+.person-directory__favorite.favorite-toggle--overlay:not(.favorite-toggle--active) {
+  opacity: 0;
+  transition: opacity .18s ease;
+}
+
+.person-directory__grid--photos > li:hover .person-directory__favorite,
+.person-directory__grid--photos > li:focus-within .person-directory__favorite {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .person-directory__favorite.favorite-toggle--overlay:not(.favorite-toggle--active) { opacity: 1; }
+}
+
+.person-directory__grid--photos .favorite-toggle__error {
+  position: absolute;
+  inset-block-end: 48px;
+  inset-inline-end: 10px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--theme-panel);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .person-directory__favorite.favorite-toggle--overlay:not(.favorite-toggle--active) { transition: none; }
+}

@@ -76,6 +76,30 @@ test('image selection survives browser history without putting photo IDs in the 
   assert.deepEqual(parseNavigationHash('#/bilder', entry), { page: 'people' });
 });
 
+test('favorites filter survives browser history state, also without the oversized photo IDs', () => {
+  const marker = { id: 'f', position: 3, generation: 7 };
+  const favorites = { page: 'people', geoSelection: { favorites_only: true, album_id: 'a'.repeat(32) } };
+  const state = workspaceHistoryState(favorites, marker);
+  assert.equal(state.geoSelection.favorites_only, true);
+  assert.deepEqual(parseNavigationHash(navigationHash(favorites), state),
+    { ...favorites, geoSelectionEpoch: marker.generation });
+  const only = { page: 'people', geoSelection: { favorites_only: true } };
+  assert.deepEqual(parseNavigationHash(navigationHash(only), workspaceHistoryState(only, marker)),
+    { ...only, geoSelectionEpoch: marker.generation });
+  const ids = Array.from({ length: MAX_HISTORY_PHOTO_IDS + 1 }, (_, index) => index + 1);
+  const oversized = { page: 'people', geoSelection: { favorites_only: true, image_ids: ids, visual_search: true } };
+  const limited = workspaceHistoryState(oversized, marker);
+  assert.equal(workspaceSelectionLimited(limited), true);
+  assert.equal('image_ids' in limited.geoSelection, false);
+  assert.deepEqual(parseNavigationHash(navigationHash(oversized), limited),
+    { page: 'people', geoSelection: { favorites_only: true, visual_search: true }, geoSelectionEpoch: marker.generation });
+  const idsOnly = workspaceHistoryState({ page: 'people', geoSelection: { image_ids: ids } }, marker);
+  assert.equal('geoSelection' in idsOnly, false);
+  const bounded = { page: 'people', geoSelection: { favorites_only: true, image_ids: [4, 5], visual_search: 'semantic' } };
+  assert.deepEqual(parseNavigationHash(navigationHash(bounded), workspaceHistoryState(bounded, marker)),
+    { ...bounded, geoSelectionEpoch: marker.generation });
+});
+
 test('malformed group IDs never silently navigate to another group', () => {
   for (const id of ['1oops', '1.5', '-1', '0', 'Infinity', '9007199254740992', '1e2', '']) {
     assert.deepEqual(parseNavigationHash(`#/gesichter-pruefen/gruppe/${id}`), { page: 'review' });

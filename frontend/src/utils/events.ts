@@ -20,6 +20,7 @@ export type EventTopic =
   | "image-path-cleanup"
   | "update-download"
   | "person-suggestions"
+  | "favorites"
   | "clusters";
 
 export type ConnectionStatus = "connecting" | "open" | "closed";
@@ -47,6 +48,7 @@ const ALL_TOPICS: EventTopic[] = [
   "image-path-cleanup",
   "update-download",
   "person-suggestions",
+  "favorites",
   "clusters",
 ];
 

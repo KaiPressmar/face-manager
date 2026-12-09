@@ -409,6 +409,15 @@ def _create_album_tables(cur):
     cur.execute("CREATE INDEX IF NOT EXISTS idx_album_photo_position ON album_photo(album_id, position, image_id)")
 
 
+def _create_favorite_table(cur):
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS image_favorite (
+            image_id INTEGER PRIMARY KEY REFERENCES image(id) ON DELETE CASCADE,
+            favorited_at TEXT NOT NULL
+        )"""
+    )
+
+
 def calculate_file_hash(path: str):
     """Calculate a streaming SHA-256 digest.
 
@@ -584,6 +593,16 @@ def _merge_duplicate_album_photos(cur, canonical_id, duplicate_id):
     )
 
 
+def _merge_duplicate_favorites(cur, canonical_id, duplicate_id):
+    cur.execute(
+        """INSERT INTO image_favorite (image_id, favorited_at)
+           SELECT ?, favorited_at FROM image_favorite WHERE image_id = ?
+           ON CONFLICT (image_id) DO UPDATE
+           SET favorited_at = MIN(image_favorite.favorited_at, excluded.favorited_at)""",
+        (canonical_id, duplicate_id),
+    )
+
+
 def _migrate_image_locations(conn, *, scan_sources: bool):
     """Migrate legacy image paths and merge duplicate content.
 
@@ -671,6 +690,7 @@ def _migrate_image_locations(conn, *, scan_sources: bool):
             _merge_duplicate_image_faces(cur, canonical_id, duplicate_id)
             _merge_duplicate_image_metadata(cur, canonical_id, duplicate_id)
             _merge_duplicate_album_photos(cur, canonical_id, duplicate_id)
+            _merge_duplicate_favorites(cur, canonical_id, duplicate_id)
             cur.execute(
                 "UPDATE image_location SET image_id = ? WHERE image_id = ?",
                 (canonical_id, duplicate_id),
@@ -1081,6 +1101,7 @@ def _initialize_schema(conn, *, scan_sources: bool):
     _ensure_face_review_columns(cur)
 
     _create_album_tables(cur)
+    _create_favorite_table(cur)
     _migrate_image_locations(conn, scan_sources=scan_sources)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS photo_data_backfill_retry (

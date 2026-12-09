@@ -15,6 +15,9 @@ import { pathBasename } from "../../utils/pathDisplay";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import { photoMediaRequestEpoch, subscribeToPhotoSourceRecovery } from "../../utils/events";
 import { workspaceLayoutScale } from "../../utils/workspaceZoom";
+import { useFavorite } from "../../utils/favorites";
+import { updateFavoritesChunked } from "../shared/favoriteChunks";
+import FavoriteToggle from "../shared/FavoriteToggle";
 import {
   CARD_GAP, galleryDimensions, photosInWindow, photoWindowBand, PHOTO_WINDOW_BAND, positionPhotos, type CachedPreview,
 } from "./photoGridLayout";
@@ -56,6 +59,8 @@ interface ImageGridProps {
   onSelectLoaded: () => void;
   onEndSelection: () => void;
   onAddToAlbum: (ids: number[]) => void;
+  /** Replaces the generic empty message, e.g. for the favorites filter. */
+  emptyState?: { title: string; text?: string };
 }
 
 const BREAKPOINT_COLUMNS: Record<ImageGridSize, Record<string, number>> = {
@@ -264,6 +269,10 @@ const ImageCard = React.memo(function ImageCard({
         </span>
       )}
 
+      <FavoriteToggle imageId={img.id} loaded={img.is_favorite} filename={img.filename || "Bild"}
+        variant={selecting ? "badge" : "overlay"} className="image-gallery-card__favorite"
+        disabled={interactionsDisabled} />
+
       {preview !== "error" && !selecting && <span className="image-open-cue" aria-hidden="true">
         <span className="image-open-cue__icon">↗</span>
         <span>Vollbild öffnen</span>
@@ -293,6 +302,14 @@ const ImageCard = React.memo(function ImageCard({
   );
 });
 
+/** Context menu entry for one photo; reads the live state from the favorites store. */
+function SingleFavoriteMenuItem({ image, onSelect }: { image: FaceImage; onSelect: (favorite: boolean) => void }) {
+  const { favorite } = useFavorite(image.id, image.is_favorite);
+  return <button type="button" role="menuitem" tabIndex={-1} onClick={() => onSelect(!favorite)}>
+    {favorite ? "Aus Favoriten entfernen" : "Als Favorit markieren"}
+  </button>;
+}
+
 const ImageGrid: React.FC<ImageGridProps> = ({
   active,
   images,
@@ -319,6 +336,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   onSelectLoaded,
   onEndSelection,
   onAddToAlbum,
+  emptyState,
 }) => {
   const [gallerySelection, setGallerySelection] = useState<{ photo: FaceImage; index: number } | null>(null);
   const galleryImageId = gallerySelection?.photo.id ?? null;
@@ -385,9 +403,12 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     const scale = workspaceLayoutScale();
     const inline = (x ?? bounds.left) / scale;
     const block = (y ?? bounds.bottom) / scale;
-    setPhotoMenu({ id: Number(card.dataset.imageId), opener,
+    const id = Number(card.dataset.imageId);
+    // Items are 36px high; the multi-selection entries add a row and may wrap.
+    const menuHeight = photoSelection?.has(id) && photoSelection.size > 1 ? 290 : 225;
+    setPhotoMenu({ id, opener,
       x: Math.max(4, Math.min(inline, window.innerWidth / scale - 226)),
-      y: Math.max(4, Math.min(block, window.innerHeight / scale - 185)),
+      y: Math.max(4, Math.min(block, window.innerHeight / scale - menuHeight)),
     });
     return true;
   };
@@ -607,6 +628,18 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     }
   }, [showFileActionMessage]);
 
+  const changeFavorites = useCallback(async (ids: number[], favorite: boolean) => {
+    try {
+      const count = new Set(ids).size;
+      await updateFavoritesChunked(ids, favorite);
+      showFileActionMessage(count === 1
+        ? (favorite ? "Als Favorit markiert" : "Aus Favoriten entfernt")
+        : `${count.toLocaleString("de-DE")} Fotos ${favorite ? "zu Favoriten hinzugefügt" : "aus Favoriten entfernt"}`);
+    } catch (error) {
+      showFileActionMessage(error instanceof Error ? error.message : "Die Favoriten konnten nicht gespeichert werden.");
+    }
+  }, [showFileActionMessage]);
+
   if (isLoading) {
     const dummyHeights = ["350px", "200px", "400px", "250px", "300px", "220px"];
 
@@ -634,8 +667,8 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     return (
       <div className="empty-image-state">
         <span className="folder-icon" aria-hidden="true" />
-        <h3>Keine Bilder in dieser Auswahl</h3>
-        <p>Ändere die aktiven Filter, um andere Bilder zu sehen.</p>
+        <h3>{emptyState?.title ?? "Keine Bilder in dieser Auswahl"}</h3>
+        {(!emptyState || emptyState.text) && <p>{emptyState?.text ?? "Ändere die aktiven Filter, um andere Bilder zu sehen."}</p>}
       </div>
     );
   }
@@ -746,6 +779,19 @@ const ImageGrid: React.FC<ImageGridProps> = ({
             dismissPhotoMenu(true);
             void revealImage(event, menuImage);
           }}>Im Ordner anzeigen</button>
+          {photoSelection?.has(menuImage.id) && photoSelection.size > 1 ? <>
+            <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
+              dismissPhotoMenu(true);
+              void changeFavorites([...photoSelection], true);
+            }}>{`Auswahl zu Favoriten hinzufügen (${photoSelection.size.toLocaleString("de-DE")})`}</button>
+            <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
+              dismissPhotoMenu(true);
+              void changeFavorites([...photoSelection], false);
+            }}>{`Auswahl aus Favoriten entfernen (${photoSelection.size.toLocaleString("de-DE")})`}</button>
+          </> : <SingleFavoriteMenuItem image={menuImage} onSelect={(favorite) => {
+            dismissPhotoMenu(true);
+            void changeFavorites([menuImage.id], favorite);
+          }} />}
           <button type="button" role="menuitem" tabIndex={-1} onClick={(event) => {
             dismissPhotoMenu(true);
             void copyImagePath(event, menuImage);

@@ -598,3 +598,62 @@
 
 .photo-context-menu > button:hover,
 .photo-context-menu > button:focus-visible { background: var(--surface-2); }
+
+/* Favorite heart: bottom-right (top-right holds the location count, top-left the file actions). */
+.image-gallery-card__favorite {
+  position: absolute;
+  inset-block-end: 10px;
+  inset-inline-end: 10px;
+  z-index: 76;
+}
+
+.image-gallery-card__favorite.favorite-toggle--overlay:not(.favorite-toggle--active) {
+  opacity: 0;
+  transition: opacity .18s ease, background-color .18s ease;
+}
+
+.image-gallery-card:hover .image-gallery-card__favorite,
+.image-gallery-card:focus-within .image-gallery-card__favorite,
+.image-gallery-card__favorite.favorite-toggle--overlay:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .image-gallery-card__favorite.favorite-toggle--overlay:not(.favorite-toggle--active) { opacity: 1; }
+}
+
+/* Selection mode moves the location count to the bottom-right corner. */
+.image-gallery-card:has(.image-gallery-card__preview) .image-gallery-card__favorite {
+  inset-inline: 8px auto;
+}
+
+.image-gallery-card .favorite-toggle__error {
+  position: absolute;
+  inset-block-end: 48px;
+  inset-inline-end: 10px;
+  z-index: 76;
+  max-inline-size: calc(100% - 20px);
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--theme-panel);
+  line-height: 1.3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .image-gallery-card__favorite.favorite-toggle--overlay:not(.favorite-toggle--active) { transition: none; }
+}
+
+.filter-bar__control--favorites {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.filter-bar__control--favorites[aria-pressed="true"] .favorite-heart { color: var(--theme-favorite); }
+
+/* Narrow cards: keep the open cue's arrow only, so it never overlaps the heart (bottom-right). */
+.image-gallery-card { container-type: inline-size; }
+
+@container (max-width: 220px) {
+  .image-open-cue > span:not(.image-open-cue__icon) { display: none; }
+}
