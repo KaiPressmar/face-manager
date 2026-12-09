@@ -157,7 +157,10 @@
   box-shadow: var(--shadow-card);
   font-size: .875rem;
   font-weight: 650;
+  pointer-events: none;
 }
+
+.topbar-import-notice button { pointer-events: auto; }
 
 .theme-toggle {
   display: inline-flex;

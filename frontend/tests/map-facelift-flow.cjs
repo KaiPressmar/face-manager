@@ -434,6 +434,7 @@ async function verifyDraftSaveAndClose(page, webBase, apiBase, albumRoute, album
   assert.equal(album.layout_draft.title, title);
 
   await page.getByRole('link', { name: 'Bilder', exact: true }).click();
+  await page.locator('.topbar-import-notice').waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: 'Alben', exact: true }).click();
   const library = page.getByRole('dialog', { name: 'Fotoalben' });
   await library.getByText('Reisealbum · 12 Fotos · 01.01.2025 – 31.12.2025', { exact: true }).waitFor();

@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
+import type { AppPage } from "../../App";
 import { fetchRuntimeInfo, type ImportQueueState, type SharedLibraryState } from "../../utils/api";
 import { useTheme } from "../../theme/ThemeContext";
 import { THEME_MODES, type ThemeMode } from "../../utils/theme";
@@ -91,13 +92,14 @@ function ThemeMenu() {
 export type TopbarAction = { destination: "import" | "activities"; sequence: number };
 
 const Topbar: React.FC<{
+  page: AppPage;
   route: string;
   sharedLibrary?: SharedLibraryState | null;
   sharedLibraryReadError?: string | null;
   onShowHelp: () => void;
   onImportStateChange: (open: boolean) => void;
   action?: TopbarAction;
-}> = ({ route, sharedLibrary, sharedLibraryReadError, onShowHelp, onImportStateChange, action }) => {
+}> = ({ page, route, sharedLibrary, sharedLibraryReadError, onShowHelp, onImportStateChange, action }) => {
   const [runtime, setRuntime] = useState<RuntimeStatusInfo | null>(null);
   const [runtimeUnavailable, setRuntimeUnavailable] = useState(false);
   // Adding pictures is the one setup action that stays relevant forever, so it
@@ -112,6 +114,8 @@ const Topbar: React.FC<{
   const finishedImports = useRef(new Set<string>());
   const showImportNotice = importNotice.length > 0 && !activitiesOpen && !showImport;
   useBoundedPanel(showImportNotice, importButton, importNoticeRef);
+
+  useEffect(() => { setImportNotice([]); }, [page]);
 
   useEffect(() => {
     if (action?.destination === "import") {
