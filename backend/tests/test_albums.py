@@ -14,6 +14,7 @@ from backend.api import albums as album_api, library, map as map_api
 from backend.api.photo_selection import _GeoSelectionBody
 from backend.db import schema
 from backend.services import albums
+from backend.tests.router_endpoints import image_endpoints
 
 
 class AlbumsTest(unittest.TestCase):
@@ -125,7 +126,7 @@ class AlbumsTest(unittest.TestCase):
         album_id = album["id"]
         self.assertEqual(album["photo_count"], 242)
         request = SimpleNamespace(headers={})
-        library = app.get_images(
+        library = image_endpoints()["get_images"](
             request, folders=[], persons=[], face_statuses=[], all_photos=True, limit=3, offset=0,
             album_id=album_id, **area,
         )

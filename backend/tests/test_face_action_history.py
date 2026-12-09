@@ -11,6 +11,7 @@ from fastapi import HTTPException
 
 from backend import app
 from backend.db import schema
+from backend.services import reclustering
 from backend.services import face_action_history, storage
 from backend.services.shared_libraries import SharedLibraries
 
@@ -134,7 +135,7 @@ class FaceActionHistoryTest(unittest.TestCase):
     def test_background_regrouping_keeps_assignments_reversible(self):
         app.api_batch_update_faces({"action": "assign_person", "face_ids": [1], "person_name": "Ben"})
         prior_cluster = self.faces()[0][1]
-        storage.recluster_all_active_faces()
+        reclustering.recluster_all_active_faces()
         self.assertNotEqual(self.faces()[0][1], prior_cluster)
         self.assertEqual(self.faces()[0][3], "Ben")
         self.replay()

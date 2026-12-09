@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
+from backend.services import reclustering
 from backend.services import storage
 
 
@@ -195,13 +196,15 @@ class ReclusterConcurrencyTest(unittest.TestCase):
 
             def run():
                 try:
-                    outcome.append(storage.recluster_all_active_faces(scoped=True))
+                    outcome.append(reclustering.recluster_all_active_faces(scoped=True))
                 except BaseException as error:
                     outcome.append(error)
 
             with (
                 patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
+                patch.object(reclustering, "get_conn", lambda: self._make_connection(db_path)),
                 patch.object(storage, "_plan_fresh_inbox_clusters", side_effect=plan),
+                patch.object(reclustering, "_plan_fresh_inbox_clusters", side_effect=plan),
             ):
                 worker = threading.Thread(target=run)
                 worker.start()
@@ -269,9 +272,11 @@ class ReclusterConcurrencyTest(unittest.TestCase):
 
             with (
                 patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
+                patch.object(reclustering, "get_conn", lambda: self._make_connection(db_path)),
                 patch.object(storage, "_plan_fresh_inbox_clusters", side_effect=check_slot),
+                patch.object(reclustering, "_plan_fresh_inbox_clusters", side_effect=check_slot),
             ):
-                self.assertEqual(storage.recluster_all_active_faces(
+                self.assertEqual(reclustering.recluster_all_active_faces(
                     work_slot=work_slot, commit_callback=check_commit,
                 ), 1)
             self.assertEqual(permits, [False, True, True])
@@ -316,9 +321,11 @@ class ReclusterConcurrencyTest(unittest.TestCase):
 
             with (
                 patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
+                patch.object(reclustering, "get_conn", lambda: self._make_connection(db_path)),
                 patch.object(storage, "_plan_review_suggestions", side_effect=dismiss_after_scoring),
+                patch.object(reclustering, "_plan_review_suggestions", side_effect=dismiss_after_scoring),
             ):
-                self.assertEqual(storage.recluster_all_active_faces(), 2)
+                self.assertEqual(reclustering.recluster_all_active_faces(), 2)
 
             self.assertEqual(result_counts, [1, 0])
             with self._make_connection(db_path) as check:
@@ -347,9 +354,11 @@ class ReclusterConcurrencyTest(unittest.TestCase):
 
             with (
                 patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
+                patch.object(reclustering, "get_conn", lambda: self._make_connection(db_path)),
                 patch.object(storage, "_plan_incremental_inbox_clusters", side_effect=name_candidate_during_scoring),
+                patch.object(reclustering, "_plan_incremental_inbox_clusters", side_effect=name_candidate_during_scoring),
             ):
-                self.assertEqual(storage.repair_active_inbox_faces(), 1)
+                self.assertEqual(reclustering.repair_active_inbox_faces(), 1)
 
             self.assertEqual(attempts, [[10], []])
             with self._make_connection(db_path) as check:
@@ -373,9 +382,11 @@ class ReclusterConcurrencyTest(unittest.TestCase):
 
             with (
                 patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
+                patch.object(reclustering, "get_conn", lambda: self._make_connection(db_path)),
                 patch.object(storage, "_plan_fresh_inbox_clusters", side_effect=write_during_plan),
+                patch.object(reclustering, "_plan_fresh_inbox_clusters", side_effect=write_during_plan),
             ):
-                self.assertEqual(storage.recluster_all_active_faces(), 2)
+                self.assertEqual(reclustering.recluster_all_active_faces(), 2)
 
             self.assertEqual(attempts, 1)
 
@@ -394,10 +405,12 @@ class ReclusterConcurrencyTest(unittest.TestCase):
 
             with (
                 patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
+                patch.object(reclustering, "get_conn", lambda: self._make_connection(db_path)),
                 patch.object(storage, "_plan_fresh_inbox_clusters", side_effect=plan),
+                patch.object(reclustering, "_plan_fresh_inbox_clusters", side_effect=plan),
                 self.assertRaisesRegex(RuntimeError, "Starte die Gruppierung erneut"),
             ):
-                storage.recluster_all_active_faces()
+                reclustering.recluster_all_active_faces()
 
             self.assertEqual(attempts, 3)
             with self._make_connection(db_path) as check:
@@ -420,6 +433,7 @@ class ReclusterConcurrencyTest(unittest.TestCase):
             clusterer.add_and_assign.return_value = (np.array([0]), None)
             with (
                 patch("backend.services.storage.get_conn", limited_connection),
+                patch("backend.services.reclustering.get_conn", limited_connection),
                 patch("backend.services.storage.FaceClustering", return_value=clusterer),
                 patch(
                     "backend.services.storage.consolidate_small_clusters",
@@ -434,7 +448,7 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                     return_value=0.15,
                 ),
             ):
-                rebuilt = storage.recluster_all_active_faces()
+                rebuilt = reclustering.recluster_all_active_faces()
 
             check = self._make_connection(db_path)
             assigned = check.execute(
@@ -467,11 +481,15 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                     lambda: self._make_connection(db_path),
                 ),
                 patch(
+                    "backend.services.reclustering.get_conn",
+                    lambda: self._make_connection(db_path),
+                ),
+                patch(
                     "backend.services.storage.get_cluster_distance_threshold",
                     return_value=0.15,
                 ),
             ):
-                rebuilt = storage.recluster_all_active_faces(cancel_token=cancel)
+                rebuilt = reclustering.recluster_all_active_faces(cancel_token=cancel)
 
             check = self._make_connection(db_path)
             clusters = dict(
@@ -518,11 +536,15 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                     lambda: self._make_connection(db_path),
                 ),
                 patch(
+                    "backend.services.reclustering.get_conn",
+                    lambda: self._make_connection(db_path),
+                ),
+                patch(
                     "backend.services.storage.get_cluster_distance_threshold",
                     return_value=0.15,
                 ),
             ):
-                storage.recluster_all_active_faces(
+                reclustering.recluster_all_active_faces(
                     scoped=True,
                     commit_callback=after_commit,
                 )
@@ -561,11 +583,12 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                 first_group.append((processed, total))
                 cancel.set()
 
-            with patch.object(storage, "get_conn", lambda: self._make_connection(db_path)):
+            with (patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
+                  patch.object(reclustering, "get_conn", lambda: self._make_connection(db_path))):
                 self.assertEqual(storage.get_clustering_recipe_state(), "needed")
                 storage.prepare_clustering_recipe()
-                self.assertEqual(storage.count_scoped_reclusterable_faces(), 4)
-                self.assertEqual(storage.recluster_all_active_faces(
+                self.assertEqual(reclustering.count_scoped_reclusterable_faces(), 4)
+                self.assertEqual(reclustering.recluster_all_active_faces(
                     scoped=True, finalize_pending=True, commit_callback=stop_after_first_group, cancel_token=cancel,
                 ), 2)
                 self.assertEqual(first_group, [(2, 4)])
@@ -573,7 +596,7 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                     committed_ids = check.execute("SELECT cluster_id FROM face WHERE id IN (1, 2) ORDER BY id").fetchall()
                 self.assertEqual(storage.get_clustering_recipe_state(), "pending")
                 self.assertFalse(storage.complete_clustering_recipe())
-                self.assertEqual(storage.count_scoped_reclusterable_faces(), 2)
+                self.assertEqual(reclustering.count_scoped_reclusterable_faces(), 2)
 
                 cancel.clear()
                 storage.prepare_clustering_recipe()
@@ -583,20 +606,20 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                     if processed == total:
                         cancel.set()
 
-                self.assertEqual(storage.recluster_all_active_faces(
+                self.assertEqual(reclustering.recluster_all_active_faces(
                     scoped=True, finalize_pending=True, commit_callback=stop_after_last_group, cancel_token=cancel,
                     stage_callback=stages.append,
                 ), 2)
                 self.assertIn("refining", stages)
                 self.assertIn("saving", stages)
                 self.assertNotIn("finalizing", stages)
-                self.assertEqual(storage.count_scoped_reclusterable_faces(), 0)
+                self.assertEqual(reclustering.count_scoped_reclusterable_faces(), 0)
                 self.assertFalse(storage.complete_clustering_recipe())
                 self.assertEqual(storage.get_clustering_recipe_state(), "pending")
 
                 stages.clear()
-                with patch.object(storage, "_read_review_suggestion_inputs", return_value=None) as suggestions:
-                    self.assertEqual(storage.recluster_all_active_faces(
+                with patch.object(reclustering, "_read_review_suggestion_inputs", return_value=None) as suggestions:
+                    self.assertEqual(reclustering.recluster_all_active_faces(
                         scoped=True, finalize_pending=True, stage_callback=stages.append,
                     ), 0)
                     suggestions.assert_called_once()
@@ -614,13 +637,14 @@ class ReclusterConcurrencyTest(unittest.TestCase):
             self._seed(db_path)
             with self._make_connection(db_path) as conn:
                 conn.execute("INSERT INTO app_settings VALUES ('applied_clustering_version', '0.25.0')")
-            with patch.object(storage, "get_conn", lambda: self._make_connection(db_path)):
+            with (patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
+                  patch.object(reclustering, "get_conn", lambda: self._make_connection(db_path))):
                 self.assertEqual(storage.get_clustering_recipe_state(), "current")
                 with self._make_connection(db_path) as conn:
                     conn.execute("UPDATE app_settings SET value = '0.24.0'")
                 self.assertEqual(storage.get_clustering_recipe_state(), "needed")
                 storage.prepare_clustering_recipe()
-                self.assertEqual(storage.count_scoped_reclusterable_faces(), 0)
+                self.assertEqual(reclustering.count_scoped_reclusterable_faces(), 0)
                 self.assertTrue(storage.complete_clustering_recipe())
                 self.assertEqual(storage.get_clustering_recipe_state(), "current")
 

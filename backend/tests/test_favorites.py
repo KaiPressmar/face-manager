@@ -29,6 +29,7 @@ from backend.services.shared_sync_outbox import initialize_outbox, pending_chang
 from backend.services.storage import QUERY_CACHE_TAG_CLUSTERS, QUERY_CACHE_TAG_IMAGES, app_cache
 from backend.services.ui_preferences import _valid_saved_filter
 from backend.services.visual_search import PhotoSearchScope, VisualSearchService
+from backend.tests.router_endpoints import image_endpoints, person_endpoints
 
 ALBUM_ID = "a" * 32
 EVERYWHERE = dict(west=-180, east=180, south=-90, north=90)
@@ -101,7 +102,7 @@ class FavoritesTestCase(unittest.TestCase):
     def _images(self, **kwargs):
         filters = dict(folders=[], persons=[], face_statuses=[], limit=40, offset=0, all_photos=True)
         filters.update(kwargs)
-        return app.get_images(self.request, **filters)
+        return image_endpoints()["get_images"](self.request, **filters)
 
     @staticmethod
     def _ids(page):
@@ -305,7 +306,7 @@ class FavoriteFilterTest(FavoritesTestCase):
 
     def test_post_selection_search(self):
         def search(**selection):
-            return app.search_selected_images(
+            return image_endpoints()["search_selected_images"](
                 self.request, _GeoSelectionBody(**selection), folders=[], persons=[], face_statuses=[], all_photos=True,
             )
 
@@ -316,11 +317,11 @@ class FavoriteFilterTest(FavoritesTestCase):
         self.assertTrue(all(item["is_favorite"] for item in search(favorites_only=True)["items"]))
 
     def test_person_photos_filter_and_flag(self):
-        everyone = app.api_person_photos(self.request, 1)
+        everyone = person_endpoints()["api_person_photos"](self.request, 1)
         self.assertEqual({item["id"]: item["is_favorite"] for item in everyone["items"]}, {1: True, 2: False, 4: True})
-        only = app.api_person_photos(self.request, 1, favorites_only=True)
+        only = person_endpoints()["api_person_photos"](self.request, 1, favorites_only=True)
         self.assertEqual(({item["id"] for item in only["items"]}, only["total"]), ({1, 4}, 2))
-        self.assertEqual(app.api_person_photos(self.request, 2, favorites_only=True)["total"], 1)
+        self.assertEqual(person_endpoints()["api_person_photos"](self.request, 2, favorites_only=True)["total"], 1)
 
     def test_detail_and_face_image_carry_the_flag(self):
         self.assertIs(app.api_image_detail(self.request, 1)["is_favorite"], True)

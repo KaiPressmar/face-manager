@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from backend.db import schema
+from backend.services import image_listing
 from backend.services import filename_rename, storage
 from backend.services.filesystem_paths import filesystem_path
 from backend.services.filename_format import filename_validation_error
@@ -188,7 +189,7 @@ class RenameCandidateQueryTest(unittest.TestCase):
         with closing(schema.get_conn()) as conn:
             cluster = self._cluster(conn, "Kai")
             _, named = self._photo(conn, "old.jpg", [cluster], "2024-01-01T00:00:00")
-            for index in range(storage.MAX_IMAGE_PAGE_SIZE):
+            for index in range(image_listing.MAX_IMAGE_PAGE_SIZE):
                 self._photo(conn, f"new-{index}.jpg", [None], "2025-01-01T00:00:00")
             conn.commit()
 
@@ -639,12 +640,12 @@ class RenameCandidateQueryTest(unittest.TestCase):
             conn.commit()
 
         filters = {"persons": ["änNe", "STRASSE", "Änne"]}
-        rows, total = storage.list_images_page(**filters)
+        rows, total = image_listing.list_images_page(**filters)
         self.assertEqual({row["image_id"] for row in rows}, {both_id})
         self.assertEqual(total, 1)
         page, _ = filename_rename.list_filename_rename_candidates(**filters)
         self.assertEqual([item["path"] for item in page], [both_path])
-        rows, total = storage.list_images_page(persons=["ÄNNE", "unbekannt"])
+        rows, total = image_listing.list_images_page(persons=["ÄNNE", "unbekannt"])
         self.assertEqual({row["image_id"] for row in rows}, {unknown_id})
         self.assertEqual(total, 1)
 

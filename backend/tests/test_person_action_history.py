@@ -10,6 +10,7 @@ from backend import app
 from backend.db import schema
 from backend.services import shared_sync_apply
 from backend.services.shared_libraries import SharedLibraries
+from backend.tests.router_endpoints import person_endpoints
 
 
 class PersonActionHistoryTest(unittest.TestCase):
@@ -87,12 +88,12 @@ class PersonActionHistoryTest(unittest.TestCase):
         return conflict.exception.detail
 
     def rename(self, person_id, name, expected_name):
-        return app.api_rename_person(person_id, {
+        return person_endpoints()["api_rename_person"](person_id, {
             "name": name, "first_name": None, "last_name": None, "nickname": name, "expected_name": expected_name,
         })
 
     def merge(self):
-        return app.api_rename_person(1, {"name": "Thomas", "expected_target_person_id": 2, "expected_source_name": "Tom"})
+        return person_endpoints()["api_rename_person"](1, {"name": "Thomas", "expected_target_person_id": 2, "expected_source_name": "Tom"})
 
     def test_rename_undo_and_redo_restore_every_name_field(self):
         original = self.person(1)
@@ -109,7 +110,7 @@ class PersonActionHistoryTest(unittest.TestCase):
         self.replay(redo=True)
         self.assertEqual(self.person(1), renamed)
 
-        plain = app.api_rename_person(1, {"name": "Tommy", "expected_target_person_id": None, "expected_source_name": "Tom M."})
+        plain = person_endpoints()["api_rename_person"](1, {"name": "Tommy", "expected_target_person_id": None, "expected_source_name": "Tom M."})
         self.assertEqual(plain["history_action"]["previous_name"], "Tom M.")
         split = self.person(1)
         self.replay()
@@ -231,7 +232,7 @@ class PersonActionHistoryTest(unittest.TestCase):
                 ))
             self.assertEqual(guarded.exception.status_code, 409)
             self.assertNotIn("history_action", self.rename(1, "Tom B.", "Tom M."))
-            merged = app.api_rename_person(
+            merged = person_endpoints()["api_rename_person"](
                 1, {"name": "Thomas", "expected_target_person_id": 2, "expected_source_name": "Tom B."},
             )
             self.assertNotIn("history_action", merged)

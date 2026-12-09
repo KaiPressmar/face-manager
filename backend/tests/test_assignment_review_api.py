@@ -10,13 +10,14 @@ from fastapi import HTTPException
 
 from backend import app
 from backend.db import schema
+from backend.services import person_directory
 from backend.services import assignment_review
 from backend.services.assignment_review_metadata import dismiss_evidence, record_person_rejection
 from backend.services.assignment_review_worker import refresh_assignment_review
 from backend.services.cache import app_cache
 from backend.services.face_action_history import face_action_history, replay_face_action
 from backend.services.person_suggestions import refresh_pending_person_suggestions
-from backend.services.storage import recluster_all_active_faces
+from backend.services.reclustering import recluster_all_active_faces
 
 
 class AssignmentReviewApiTest(unittest.TestCase):
@@ -288,7 +289,7 @@ class AssignmentReviewApiTest(unittest.TestCase):
             app.api_batch_update_faces(body)
         self.assertEqual(stale.exception.status_code, 409)
         self.assertEqual(self.assignments()[1], (2, 1, "active"))
-        self.assertNotIn("Ben", [person["name"] for person in app.list_persons()])
+        self.assertNotIn("Ben", [person["name"] for person in person_directory.list_persons()])
 
     def test_late_reference_confirmation_blocks_an_old_batch_correction(self):
         old_faces = [self.reviewed_face(2), self.reviewed_face(3)]

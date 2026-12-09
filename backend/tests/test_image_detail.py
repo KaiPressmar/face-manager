@@ -16,6 +16,7 @@ from backend import app
 from backend.api import library
 from backend.db import schema
 from backend.services import storage
+from backend.tests.router_endpoints import image_endpoints
 
 
 class ImageDetailWithoutFacesTest(unittest.IsolatedAsyncioTestCase):
@@ -39,10 +40,10 @@ class ImageDetailWithoutFacesTest(unittest.IsolatedAsyncioTestCase):
                 conn.commit()
 
             request = SimpleNamespace(headers={})
-            library = app.get_images(request, folders=[], persons=[], limit=40, offset=0, all_photos=True)
+            library = image_endpoints()["get_images"](request, folders=[], persons=[], limit=40, offset=0, all_photos=True)
             self.assertEqual(library["total"], 4)
             self.assertEqual({item["id"]: len(item["faces"]) for item in library["items"]}, {1: 0, 2: 1, 3: 0, 4: 0})
-            archived = app.get_images(
+            archived = image_endpoints()["get_images"](
                 request, folders=[], persons=[], limit=40, offset=0, all_photos=True,
                 face_statuses=["not_face"],
             )
@@ -157,7 +158,7 @@ class ImageDetailWithoutFacesTest(unittest.IsolatedAsyncioTestCase):
                 corrupt.unlink()
                 with patch.object(app, "_run_source_work", side_effect=AssertionError("original touched")):
                     result = app.api_image_detail(request, 85)
-                    gallery = app.get_images(
+                    gallery = image_endpoints()["get_images"](
                         request, folders=[], persons=[], face_statuses=[], limit=40, offset=0, all_photos=True,
                     )
                     self.assertEqual(gallery["items"][0]["image_width"], 80)

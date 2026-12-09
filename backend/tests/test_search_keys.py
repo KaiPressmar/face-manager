@@ -11,6 +11,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from backend.db import migrations, schema
+from backend.services import image_listing
 from backend.services import filename_rename, import_sources, storage
 from backend.services.photo_identity import file_identity
 from backend.services.pipeline import ImagePreparer, ImportProcessor
@@ -52,7 +53,7 @@ class SearchKeyFunctionTest(unittest.TestCase):
         self.assertIsNone(photo_search_key(None))
         self.assertIsNone(path_search_key(None))
         # storage keeps its historical private name for the same function
-        self.assertIs(storage._photo_search_key, photo_search_key)
+        self.assertIs(image_listing._photo_search_key, photo_search_key)
 
 
 class MigrationTest(unittest.TestCase):
@@ -278,18 +279,18 @@ class WritePathKeyTest(LibraryTestCase):
 class SearchEquivalenceTest(LibraryTestCase):
     def _search(self, **kwargs):
         storage.app_cache.clear()
-        rows, total = storage.list_images_page(limit=100, **kwargs)
+        rows, total = image_listing.list_images_page(limit=100, **kwargs)
         return total, sorted({row["image_path"] for row in rows})
 
     def _legacy_matches(self, conn, search):
         """The expression every row was evaluated with before precomputed keys."""
         register_search_key_functions(conn)
-        path_keys = storage._photo_search_path_keys(search)
+        path_keys = image_listing._photo_search_path_keys(search)
         path_sql = " OR ".join("instr(photo_search_key(replace(location.path, char(92), '/')), ?) > 0" for _ in path_keys)
         rows = conn.execute(
             f"""SELECT DISTINCT location.path FROM image_location location
                 WHERE instr(photo_search_key(location.filename), ?) > 0 OR {path_sql}""",
-            (storage._photo_search_key(search), *path_keys),
+            (image_listing._photo_search_key(search), *path_keys),
         )
         return sorted(row[0] for row in rows)
 
@@ -329,7 +330,7 @@ class SearchEquivalenceTest(LibraryTestCase):
         self.assertEqual((total, paths), (1, ["/photos/Müller/IMG_1.jpg"]))
 
     def test_every_search_term_is_a_bound_parameter(self):
-        cte, params = storage._matching_images_cte(search="'; DROP TABLE image; --")
+        cte, params = image_listing._matching_images_cte(search="'; DROP TABLE image; --")
         self.assertNotIn("DROP", cte)
         self.assertIn("'; drop table image; --", params)
 

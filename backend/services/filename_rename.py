@@ -24,23 +24,25 @@ from .person_names import LABEL_BASES, compute_person_labels, given_name
 from .photo_identity import RegisteredPhotoChanged, database_file_identity, file_identity, open_registered_photo
 from .search_keys import location_search_keys
 from .storage import (
-    MAX_IMAGE_PAGE_SIZE,
     QUERY_CACHE_TAG_IMAGES,
     QUERY_CACHE_TAG_PERSONS,
     QUERY_CACHE_TAG_RENAMES,
     QUERY_CACHE_TAG_SETTINGS,
     QUERY_CACHE_TTL_SECONDS,
-    _descendant_filter,
     _id_batches,
-    _load_person_name_rows,
-    _matching_images_cte,
-    _normalize_person_filters,
     get_filename_person_block_separator,
     get_filename_person_joiner,
     get_filename_person_name_form,
     get_filename_person_suffix_format,
     invalidate_image_query_cache,
 )
+from .image_listing import (
+    MAX_IMAGE_PAGE_SIZE,
+    _descendant_filter,
+    _matching_images_cte,
+    _normalize_person_filters,
+)
+from .person_directory import _load_person_name_rows
 
 logger = logging.getLogger("face_manager.filename_rename")
 

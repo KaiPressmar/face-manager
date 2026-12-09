@@ -14,6 +14,7 @@ import numpy as np
 from PIL import Image, PngImagePlugin
 
 from backend.db import schema
+from backend.services import reclustering
 from backend.services import person_suggestions, storage
 from backend.services.face_image_quality import LIMITED_COMPARISON_QUALITY
 from backend.services.face_thumbnails import get_cached_face_thumbnail
@@ -819,7 +820,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 self.assertEqual(person_suggestions.list_person_suggestions(), [])
 
                 ImportProcessor(resources).process(str(root), lambda _: None, threading.Event())
-                self.assertEqual(storage.count_scoped_reclusterable_faces(), 0)
+                self.assertEqual(reclustering.count_scoped_reclusterable_faces(), 0)
                 published = threading.Event()
                 worker = PersonSuggestionWorker(
                     lambda: True, person_suggestions.refresh_pending_person_suggestions, published.set
