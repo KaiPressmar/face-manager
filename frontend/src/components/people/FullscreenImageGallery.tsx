@@ -669,7 +669,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
           </div>
         )}
         <small>
-          ← → {sequence && sequence.itemLabel !== "Foto" ? "durch die Gruppe navigieren" : "navigieren"} · Esc schließen
+          ← → {sequence && sequence.itemLabel !== "Foto" ? "durch die Gruppe navigieren" : "navigieren"} · F Favorit · Esc schließen
         </small>
       </footer>
 

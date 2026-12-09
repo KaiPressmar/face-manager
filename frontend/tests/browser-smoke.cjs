@@ -1201,7 +1201,7 @@ async function mapSelectionAndJourneyFlow(browser, errors) {
     const arrows = await page.locator('.gps-map__journey-direction').evaluateAll((paths) =>
       paths.map((path) => path.getAttribute('transform')?.split(' scale')[0]));
     assert.equal(new Set(arrows).size, 2, 'Return route direction arrows overlap');
-    await results.getByRole('button', { name: /Berlin-000/ }).waitFor();
+    await results.getByRole('button', { name: /^Berlin-000.* öffnen$/ }).waitFor();
     await exportButton.click();
     await book.getByLabel('Layout', { exact: true }).selectOption('list');
     await bookPreview.waitFor();
@@ -1224,7 +1224,7 @@ async function mapSelectionAndJourneyFlow(browser, errors) {
     await page.getByRole('button', { name: 'Entwurf verwerfen', exact: true }).click();
     await book.waitFor({ state: 'hidden' });
     await screenshot(page, 'map-journey');
-    await results.getByRole('button', { name: /Tokio-002/ }).waitFor();
+    await results.getByRole('button', { name: /^Tokio-002.* öffnen$/ }).waitFor();
     const exactSelection = page.waitForResponse((response) => response.url().includes('/api/images/search?') && response.ok());
     await results.getByRole('button', { name: 'In Bilder öffnen', exact: true }).click();
     const exact = await exactSelection;
@@ -2603,7 +2603,6 @@ async function suggestionRefreshFlow(browser, errors) {
       manualFace: (browser, errors) => manualFaceFlow(browser, errors, newPage, webBase, apiBase, screenshot),
     };
     for (const [name, flow] of Object.entries(flows)) {
-      if (name === 'mapSelectionAndJourneyFlow') continue;
       console.log(`START browser smoke: ${name}`);
       await flow(browser, errors);
     }

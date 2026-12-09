@@ -4,7 +4,7 @@ Die Screenshots zur Zuordnungsprüfung, zum Profilvergleich und zur Zweiergruppe
 
 Das Personenverzeichnis zeigt die gemeinfreien Porträts von Eileen Collins und Grace Hopper. Der Fotovergleich zeigt zwei Varianten des Porträts von Grace Hopper. [NASA-Porträt in scikit-image](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/astronaut.png) · [US-Navy-Porträt in Matplotlib](https://github.com/matplotlib/matplotlib/blob/v3.10.1/lib/matplotlib/mpl-data/sample_data/grace_hopper.jpg)
 
-Die Kartenansichten zum geöffneten Galeriefoto, zur ausgewählten Reise und zur Hilfe für Reisealben verwenden generierte Testbilder und beispielhafte Orts- und Zeitangaben.
+Die Kartenansichten zum geöffneten Galeriefoto, zur ausgewählten Reise und zur Hilfe für Reisealben sowie die Ansicht der Favoriten verwenden generierte Testbilder und beispielhafte Orts- und Zeitangaben.
 
 Die gezeigten Nationalparkfotos stammen aus der NPGallery des U.S. National Park Service. Die unten verlinkten Bilder sind dort als gemeinfrei ausgewiesen. Für die Screenshots wurden verkleinerte und zugeschnittene Kopien aus Vistarium verwendet. Die Datumsangaben und Standorte in der App dienen als Beispieldaten. [Vistarium](https://github.com/joshkaspar/vistarium)
 
