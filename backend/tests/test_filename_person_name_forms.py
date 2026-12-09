@@ -88,7 +88,7 @@ class FilenamePersonNameFormTest(unittest.TestCase):
 
         expected = {
             "full": "IMG_1 Anna Maria Müller, Tom Schmidt, Oma, Frau Müller.jpg",
-            "first": "IMG_1 Anna Maria, Tom, Oma, Müller.jpg",
+            "first": "IMG_1 Anna, Tom, Oma, Müller.jpg",
             "nickname": "IMG_1 Anni, Tom, Oma, Müller.jpg",
         }
         for form, filename in expected.items():

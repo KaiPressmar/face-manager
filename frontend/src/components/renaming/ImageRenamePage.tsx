@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   API_BASE,
   apiFetch,
@@ -12,6 +12,8 @@ import {
   openImageLocation,
   previewImageRenames,
   readApiError,
+  fetchSettings,
+  type FilenamePersonNameForm,
 } from "../../utils/api";
 import { pathBasename } from "../../utils/pathDisplay";
 import { copyTextToClipboard } from "../../utils/clipboard";
@@ -23,6 +25,11 @@ import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { countWithLabel } from "../../utils/germanFormatting";
 import "./ImageRenamePage.css";
 
+const NAME_FORM_LABELS: Record<FilenamePersonNameForm, string> = {
+  full: "Vollständiger Name",
+  first: "Vorname",
+  nickname: "Spitzname, sonst Vorname",
+};
 const DEFAULT_PAGE_SIZE = 25;
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 200];
 const SKELETON_ROW_COUNT = 6;
@@ -127,6 +134,7 @@ const ImageRenamePage: React.FC<{
 }> = ({ active, onOpenFilenameSettings }) => {
   const [items, setItems] = useState<ImageRenameCandidate[]>([]);
   const [availablePersons, setAvailablePersons] = useState<string[]>([]);
+  const [nameForm, setNameForm] = useState<FilenamePersonNameForm>("full");
   const [selectedPersons, setSelectedPersons] = useState<string[]>([]);
   const [selectedFolders, setSelectedFolders] = useState<string[]>([]);
   const [showFolderFilter, setShowFolderFilter] = useState(false);
@@ -177,6 +185,15 @@ const ImageRenamePage: React.FC<{
   const checkingRecoveryRef = useRef(false);
   const recoveryReadRef = useRef<AbortController | null>(null);
   const reviewOpenRef = useRef(false);
+  useEffect(() => {
+    if (!active) return;
+    let current = true;
+    void fetchSettings().then((settings) => {
+      if (current) setNameForm(settings.filename_person_name_form ?? "full");
+    }, () => undefined);
+    return () => { current = false; };
+  }, [active]);
+
   const hasFilters = selectedFolders.length > 0 || selectedPersons.length > 0;
   const [bulkActionsOpen, setBulkActionsOpen] = useState(false);
   const bulkActionsId = useId();
@@ -936,6 +953,11 @@ const ImageRenamePage: React.FC<{
           <p className="settings-page__copy">
             Ergänze Personennamen in deinen Fotodateien.
           </p>
+          <p className="settings-page__copy rename-name-form">
+            Namensform: <strong>{NAME_FORM_LABELS[nameForm]}</strong>
+            {" · "}
+            <button type="button" className="rename-name-form__link" onClick={onOpenFilenameSettings}>Ändern</button>
+          </p>
         </div>
         <button
           className="rename-settings-link"
@@ -1105,7 +1127,13 @@ const ImageRenamePage: React.FC<{
                       </span>
                       <span className="rename-row__details">
                         <span className="rename-row__path" title={item.directory ?? item.path}>{item.directory ?? item.path}</span>
-                        <span className="rename-row__people">{item.detected_person_names.join(", ")}</span>
+                        <span className="rename-row__people">{item.detected_person_names.map((written, index) => {
+                          const full = item.detected_person_full_names?.[index];
+                          return <Fragment key={`${index}:${written}`}>
+                            {index > 0 && ", "}
+                            <span title={full && full !== written ? full : undefined}>{written}</span>
+                          </Fragment>;
+                        })}</span>
                       </span>
                       {warning && <span className="rename-row__unavailable">{warning}</span>}
                     </span>

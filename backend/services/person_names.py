@@ -237,19 +237,35 @@ def _value(person, key):
     return getattr(person, key, None)
 
 
+def given_name(first_name: str | None) -> str | None:
+    """Return the first word of the first name: the name a person is called by.
+
+    The first-name field holds middle names too ("Anna Maria"). Labels and
+    filenames use only the first word; hyphenated names ("Hans-Peter") are one
+    word. A nickname overrides it where another given name is used.
+    """
+    cleaned = clean_person_name_part(first_name)
+    return cleaned.split(" ", 1)[0] if cleaned else None
+
+
+def _part(person, key: str) -> str | None:
+    value = _value(person, key)
+    return given_name(value) if key == "first_name" else clean_person_name_part(value)
+
+
 def display_base(person) -> tuple[str, bool]:
-    """Nickname, else first name, else last name, else the full name."""
+    """Nickname, else given name, else last name, else the full name."""
     for key in ("nickname", "first_name", "last_name"):
-        value = clean_person_name_part(_value(person, key))
+        value = _part(person, key)
         if value:
             return value, key == "nickname"
     return (_value(person, "name") or "").strip(), False
 
 
 def first_name_base(person) -> tuple[str, bool]:
-    """First name, else nickname, else last name, else the full name."""
+    """Given name, else nickname, else last name, else the full name."""
     for key in ("first_name", "nickname", "last_name"):
-        value = clean_person_name_part(_value(person, key))
+        value = _part(person, key)
         if value:
             return value, key == "nickname"
     return (_value(person, "name") or "").strip(), False

@@ -2,6 +2,8 @@ import React from "react";
 import { identityColor } from "../../utils/colors";
 import { faceLabelText } from "../../utils/faceLabels";
 import type { FaceReviewGroupKey } from "../../utils/api";
+import { personAccessibleName } from "../../utils/personNameCore";
+import { usePersonLabeler } from "../../utils/personNames";
 
 export type NavigateToFaceGroup = (
   clusterId: number, personName?: string | null, groupKey?: FaceReviewGroupKey, assignmentFaceId?: number,
@@ -42,6 +44,7 @@ const FaceOverlay: React.FC<FaceOverlayProps> = ({
   disabled = false,
   onNavigateToCluster,
 }) => {
+  const labelOf = usePersonLabeler();
   if (!naturalWidth || !naturalHeight) return null;
 
   // Umrechnung der Pixelwerte aus dem Backend in CSS-Prozente
@@ -53,7 +56,8 @@ const FaceOverlay: React.FC<FaceOverlayProps> = ({
   const canNavigate = face.cluster_id !== null && !disabled;
   // "Unbekannt" is the archived review status; a face that simply has no person
   // yet must not borrow that word — it reads as a different thing entirely.
-  const personLabel = faceLabelText(face);
+  const personLabel = faceLabelText(face, labelOf);
+  const fullLabel = faceLabelText(face);
   // Same colour for box and badge, so it is obvious which label belongs to
   // which face. Keyed by person where known, so the colour also matches that
   // person's filter chip; otherwise faces of one cluster still share a colour.
@@ -65,8 +69,9 @@ const FaceOverlay: React.FC<FaceOverlayProps> = ({
   // its width and is what makes badges collide in group photos, so it moves
   // into the tooltip and the accessible name instead.
   const labelText = personLabel;
+  const spokenName = personAccessibleName(personLabel, fullLabel);
   const detailText =
-    face.cluster_id === null ? personLabel : `${personLabel} · Gesichtsgruppe ${face.cluster_id}`;
+    face.cluster_id === null ? fullLabel : `${fullLabel} · Gesichtsgruppe ${face.cluster_id}`;
 
   // Anchor the badge on the side that keeps it inside the picture, and flip it
   // below the box when the face sits at the very top.
@@ -135,7 +140,7 @@ const FaceOverlay: React.FC<FaceOverlayProps> = ({
         style={labelPosition}
         onClick={handleNavigate}
         disabled={!canNavigate}
-        aria-label={canNavigate ? `${labelText} ${archive ? "im Archiv" : "unter „Personen“"} öffnen` : labelText}
+        aria-label={canNavigate ? `${spokenName} ${archive ? "im Archiv" : "unter „Personen“"} öffnen` : spokenName}
         title={
           canNavigate
             ? `${detailText} – ${archive ? "im Archiv" : "unter „Personen“"} öffnen`

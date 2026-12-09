@@ -1185,6 +1185,17 @@ button:disabled {
   font-size: 13px;
 }
 
+.cluster-person-combobox__option {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cluster-person-combobox__detail {
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
 .cluster-person-combobox__option:hover {
   background: var(--accent-soft);
   color: var(--text-strong);

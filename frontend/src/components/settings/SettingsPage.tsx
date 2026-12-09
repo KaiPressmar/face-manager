@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AppSettings,
+  type FilenamePersonNameForm,
   autoTuneClusterThreshold,
   checkForUpdates,
   exportDatabase,
@@ -74,7 +75,21 @@ const FILENAME_TO_NAMES_SEPARATOR_PRESETS = [
 ];
 
 const SAMPLE_BASENAME = "Sommerurlaub.jpg";
-const SAMPLE_PERSON_NAMES = ["Kai", "Regina"];
+/** Sample persons for the live preview of the file name pattern. */
+const SAMPLE_PEOPLE = [
+  { name: "Anna Maria Müller", first: "Anna", nickname: "Anni" },
+  { name: "Tom Schmidt", first: "Tom", nickname: null },
+];
+const NAME_FORM_OPTIONS: { value: FilenamePersonNameForm; label: string; description: string }[] = [
+  { value: "full", label: "Vollständiger Name", description: "Der vollständige Name, wie er unter „Person verwalten“ steht. So benennt Face Manager bisher." },
+  { value: "first", label: "Vorname", description: "Nur der Rufname, also der erste Vorname ohne Zweitnamen." },
+  { value: "nickname", label: "Spitzname, sonst Vorname", description: "Der Spitzname, wenn die Person einen hat." },
+];
+
+function sampleNames(form: FilenamePersonNameForm): string[] {
+  return SAMPLE_PEOPLE.map((person) => form === "first" ? person.first
+    : form === "nickname" ? person.nickname ?? person.first : person.name);
+}
 const LOG_LEVEL_OPTIONS = [
   {
     label: "Nur Fehler",
@@ -119,6 +134,7 @@ function nativeBackup() {
 function buildSuffixFormatPreview(
   blockSeparator: string,
   joiner: string,
+  form: FilenamePersonNameForm,
 ) {
   const extensionIndex = SAMPLE_BASENAME.lastIndexOf(".");
   const stem =
@@ -126,7 +142,7 @@ function buildSuffixFormatPreview(
       ? SAMPLE_BASENAME.slice(0, extensionIndex)
       : SAMPLE_BASENAME;
   const extension = extensionIndex >= 0 ? SAMPLE_BASENAME.slice(extensionIndex) : "";
-  const joinedNames = SAMPLE_PERSON_NAMES.join(joiner);
+  const joinedNames = sampleNames(form).join(joiner);
   const nextStem = `${stem}${blockSeparator}${joinedNames}`.trim();
   return `${nextStem}${extension}`;
 }
@@ -331,6 +347,7 @@ const SettingsPage: React.FC<{
   const [filenameBlockSeparatorInput, setFilenameBlockSeparatorInput] =
     useState(" ");
   const [personJoinerInput, setPersonJoinerInput] = useState(", ");
+  const [nameFormInput, setNameFormInput] = useState<FilenamePersonNameForm>("full");
   const [fileLogLevelInput, setFileLogLevelInput] =
     useState<AppSettings["file_log_level"]>("ERROR");
   const [isLoading, setIsLoading] = useState(true);
@@ -367,13 +384,16 @@ const SettingsPage: React.FC<{
   const suffixPreview = buildSuffixFormatPreview(
     filenameBlockSeparatorInput,
     personJoinerInput,
+    nameFormInput,
   );
+  const [sampleFirst, sampleSecond] = sampleNames(nameFormInput);
   const missingBlockSeparator = filenameBlockSeparatorInput.length === 0;
   const invalidBlockSeparator = missingBlockSeparator || hasInvalidFilenameCharacters(filenameBlockSeparatorInput);
   const invalidPersonJoiner = hasInvalidFilenameCharacters(personJoinerInput);
   const filenameFormatChanged = settings !== null && (
     filenameBlockSeparatorInput !== settings.filename_person_block_separator ||
-    personJoinerInput !== settings.filename_person_joiner
+    personJoinerInput !== settings.filename_person_joiner ||
+    nameFormInput !== (settings.filename_person_name_form ?? "full")
   );
   const canSaveFilenameFormat = filenameFormatChanged && !invalidBlockSeparator && !invalidPersonJoiner && !isSaving;
   const [settingsLoadError, setSettingsLoadError] = useState<{ text: string; recoveryRequired: boolean } | null>(null);
@@ -395,6 +415,7 @@ const SettingsPage: React.FC<{
     setStrictnessInput(data.clustering_strictness.toFixed(2));
     setFilenameBlockSeparatorInput(data.filename_person_block_separator);
     setPersonJoinerInput(data.filename_person_joiner);
+    setNameFormInput(data.filename_person_name_form ?? "full");
     setFileLogLevelInput(data.file_log_level);
   }, [retryPreferences]);
 
@@ -714,11 +735,13 @@ const SettingsPage: React.FC<{
       const next = await updateSettings({
         filename_person_block_separator: filenameBlockSeparatorInput,
         filename_person_joiner: personJoinerInput,
+        filename_person_name_form: nameFormInput,
       }, settingsLibraryId.current);
       if (epoch !== settingsEpoch.current) return;
       setSettings(next);
       setFilenameBlockSeparatorInput(next.filename_person_block_separator);
       setPersonJoinerInput(next.filename_person_joiner);
+      setNameFormInput(next.filename_person_name_form ?? "full");
       setFilenameFeedback({ text: "Einstellungen für Personennamen im Dateinamen gespeichert.", error: false });
     } catch (saveError) {
       if (epoch !== settingsEpoch.current) return;
@@ -1122,6 +1145,42 @@ const SettingsPage: React.FC<{
                 entscheidest du anschließend in der Dateinamen-Ansicht.
               </p>
 
+              <section className="filename-rule-card filename-rule-card--name" aria-labelledby="filename-rule-name">
+                <header className="filename-rule-card__header">
+                  <div>
+                    <h3 id="filename-rule-name">Welcher Name?</h3>
+                    <p>Wähle, welche Namensform in den Dateinamen steht. Jede Person behält dabei ihren vollständigen Namen.</p>
+                  </div>
+                </header>
+                <div className="settings-format-presets" role="group" aria-label="Namensform im Dateinamen">
+                  {NAME_FORM_OPTIONS.map((option) => (
+                    <button
+                      key={option.value}
+                      className={
+                        nameFormInput === option.value
+                          ? "settings-format-preset settings-format-preset--active"
+                          : "settings-format-preset"
+                      }
+                      type="button"
+                      disabled={isSaving}
+                      aria-pressed={nameFormInput === option.value}
+                      aria-describedby={`filename-name-form-${option.value}`}
+                      onClick={() => {
+                        setNameFormInput(option.value);
+                        setFilenameFeedback(null);
+                      }}
+                    >
+                      <strong>{option.label}</strong>
+                      <code id={`filename-name-form-${option.value}`}>{sampleNames(option.value)[0]}</code>
+                    </button>
+                  ))}
+                </div>
+                <small>
+                  {NAME_FORM_OPTIONS.find((option) => option.value === nameFormInput)?.description}
+                  {nameFormInput !== "full" && " Gleiche Namen im selben Foto werden mit dem Nachnamen unterschieden."}
+                </small>
+              </section>
+
               <div className="filename-rule-grid">
                 <section className="filename-rule-card" aria-labelledby="filename-rule-start">
                   <header className="filename-rule-card__header">
@@ -1135,7 +1194,7 @@ const SettingsPage: React.FC<{
                     <strong title="Verwendete Trennung">
                       {visibleSeparator(filenameBlockSeparatorInput)}
                     </strong>
-                    <span>Kai</span>
+                    <span>{sampleFirst}</span>
                   </div>
                   <div className="settings-format-presets" aria-label="Beginn des Personen-Anhangs">
                     {FILENAME_TO_NAMES_SEPARATOR_PRESETS.map((preset) => (
@@ -1155,7 +1214,7 @@ const SettingsPage: React.FC<{
                         }}
                       >
                         <strong>{preset.label}</strong>
-                        <code>{`Datei${preset.value}Kai.jpg`}</code>
+                        <code>{`Datei${preset.value}${sampleFirst}.jpg`}</code>
                       </button>
                     ))}
                   </div>
@@ -1198,11 +1257,11 @@ const SettingsPage: React.FC<{
                     </div>
                   </header>
                   <div className="filename-rule-card__formula" aria-label="Position der Einstellung">
-                    <span>Kai</span>
+                    <span>{sampleFirst}</span>
                     <strong title="Verwendete Verbindung">
                       {visibleSeparator(personJoinerInput)}
                     </strong>
-                    <span>Regina</span>
+                    <span>{sampleSecond}</span>
                   </div>
                   <div className="settings-format-presets" aria-label="Verbindung zwischen Personennamen">
                     {PERSON_NAME_JOINER_PRESETS.map((preset) => (
@@ -1222,7 +1281,7 @@ const SettingsPage: React.FC<{
                         }}
                       >
                         <strong>{preset.label}</strong>
-                        <code>{SAMPLE_PERSON_NAMES.join(preset.value)}</code>
+                        <code>{sampleNames(nameFormInput).join(preset.value)}</code>
                       </button>
                     ))}
                   </div>
@@ -1279,6 +1338,7 @@ const SettingsPage: React.FC<{
                       settings.filename_person_block_separator_default,
                     );
                     setPersonJoinerInput(settings.filename_person_joiner_default);
+                    setNameFormInput(settings.filename_person_name_form_default ?? "full");
                     setFilenameFeedback(null);
                   }}
                 >

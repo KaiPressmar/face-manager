@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import Masonry from "react-masonry-css";
 import FaceOverlay, { type NavigateToFaceGroup } from "./FaceOverlay";
 import { assignLabelLanes } from "../../utils/faceLabels";
+import { usePersonLabeler, usePersonStoreReady } from "../../utils/personNames";
 import FullscreenImageGallery from "./FullscreenImageGallery";
 import {
   API_BASE,
@@ -136,6 +137,8 @@ const ImageCard = React.memo(function ImageCard({
   const previewSrc = imageThumbnailUrl(img.id, retry);
   const requestEpoch = useMemo(() => photoMediaRequestEpoch(), [previewSrc]);
   const cardRef = useRef<HTMLDivElement>(null);
+  const personLabelsReady = usePersonStoreReady();
+  const labelOf = usePersonLabeler();
   const updatePreview = useCallback((next: CachedPreview) => {
     previews.set(previewUrl, next);
     const oldSize = galleryDimensions(img, preview);
@@ -278,14 +281,14 @@ const ImageCard = React.memo(function ImageCard({
         <span>Vollbild öffnen</span>
       </span>}
 
-      {!selecting && faceOverlayMode !== "none" &&
+      {!selecting && faceOverlayMode !== "none" && personLabelsReady &&
         sourceSize && previewSize &&
         (() => {
           const visibleFaces = img.faces.filter(
             (face) =>
               faceOverlayMode === "all" || Boolean(face.person_name),
           );
-          const lanes = assignLabelLanes(visibleFaces, sourceSize.w);
+          const lanes = assignLabelLanes(visibleFaces, sourceSize.w, 3, labelOf);
           return visibleFaces.map((face) => (
             <FaceOverlay
               key={face.id}

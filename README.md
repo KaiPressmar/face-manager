@@ -133,15 +133,15 @@ Suche eine Person nach Namen und öffne ihr Profil. Oben wechselst du zwischen *
 
 Unter **Person verwalten** pflegst du **Vorname** (mit Zweitnamen), **Nachname** und **Spitzname**, führst die Person mit einem anderen Eintrag zusammen oder entfernst sie aus dem Verzeichnis. Vor dem Zusammenführen oder Entfernen siehst du, wohin die zugeordneten Gesichter wechseln.
 
-Face Manager zeigt überall einen kurzen Namen: den Spitznamen, sonst den Vornamen. Gibt es den Vornamen mehrfach, kommt nur so viel vom Nachnamen dazu, wie zur Unterscheidung nötig ist, zum Beispiel „Anna M.“ und „Anna S.“. Den vollständigen Namen siehst du im Profil, in Auswahllisten und als Hinweis beim Zeigen auf den Namen. Beim ersten Start teilt Face Manager vorhandene Namen automatisch in Vor- und Nachname auf. Konnte das nicht sicher erkannt werden, etwa bei Zweit- oder Doppelnamen ohne Bindestrich, markiert die Übersicht die Person mit **Namen prüfen**.
+Face Manager zeigt überall einen kurzen Namen: den Spitznamen, sonst den ersten Vornamen ohne Zweitnamen. Gibt es den Vornamen mehrfach, kommt nur so viel vom Nachnamen dazu, wie zur Unterscheidung nötig ist, zum Beispiel „Anna M.“ und „Anna S.“. Den vollständigen Namen siehst du im Profil, in Auswahllisten und als Hinweis beim Zeigen auf den Namen. Beim ersten Start teilt Face Manager vorhandene Namen automatisch in Vor- und Nachname auf. Konnte das nicht sicher erkannt werden, etwa bei Zweit- oder Doppelnamen ohne Bindestrich, markiert die Übersicht die Person mit **Namen prüfen**.
 
-![Personenverzeichnis mit Suchfeld, zwei Beispielporträts und Verlaufspfeilen in der Kopfleiste](docs/screenshots/people-directory.webp)
+![Personenverzeichnis mit den Kurznamen Eileen und Grace, den vollständigen Namen darunter und dem Hinweis Namen prüfen](docs/screenshots/people-directory.webp)
 
 ![Profil von Eileen Collins mit Bereichsnavigation und zugeordneten Fotos](docs/screenshots/people-profile.webp)
 
 [Personenprofil im schmalen Fenster](docs/screenshots/people-profile-compact.webp)
 
-![Personenverwaltung mit ausgewählter Zielperson für eine Zusammenführung](docs/screenshots/people-management.webp)
+![Person verwalten mit Vorname, Nachname, Spitzname, vollständigem Namen und der Vorschau Angezeigt als Ellie](docs/screenshots/people-management.webp)
 
 </details>
 
@@ -256,13 +256,17 @@ Die Beispielporträts stammen von der NASA und der U.S. Navy. [NASA-Porträt in 
 
 Unter **Einstellungen → Dateinamen** legst du fest, welcher Name in die Dateinamen kommt: **Vollständiger Name**, **Vorname** oder **Spitzname, sonst Vorname**. So kannst du vollständige Namen pflegen und trotzdem kurze Dateinamen wie „IMG_1234 Anna, Tom.jpg“ erhalten. Sind zwei Personen mit gleichem Vornamen auf einem Foto, ergänzt Face Manager den Anfang des Nachnamens. Wechselst du die Namensform, ersetzt die nächste Umbenennung den früher angehängten Namensblock, statt einen zweiten anzuhängen.
 
+![Einstellungen für Dateinamen mit der Auswahl Welcher Name und der Vorschau Sommerurlaub Anna, Tom](docs/screenshots/settings-filenames.webp)
+
+[Namensform für Dateinamen im schmalen Fenster](docs/screenshots/settings-filenames-compact.webp)
+
 Unter **Dateinamen** markierst du Dateien über das Kontrollkästchen oder den Dateinamen. **Diese Seite auswählen** ergänzt die Markierungen der aktuellen Seite. **Umbenennung prüfen** zeigt den aktuellen und den vorgesehenen Namen. Die letzte Schaltfläche nennt die Zahl der Dateien, die umbenannt werden. Deine Markierungen bleiben erhalten, wenn du die Treffer anders sortierst oder die Seitengröße änderst. Beim Wechsel zu anderen Filtern meldet Face Manager, wenn es die Auswahl zurücksetzt.
 Nach einem Abbruch prüft Face Manager offene Umbenennungen. Unter **Unterbrochene Umbenennungen** kannst du die betroffenen Pfade kopieren und die Prüfung erneut starten.
 Unter **Umbenennungen aus einer Sicherung** findest du Pfade aus fremden Bibliothekssicherungen zur manuellen Prüfung. Du kannst die Bibliothek währenddessen weiterverwenden.
 
 Falls Face Manager den Status unterbrochener Umbenennungen nicht laden kann, versuche es mit **Status erneut laden**.
 
-![Dateiliste mit aktuellen und vorgeschlagenen Namen und zwei markierten Dateien](docs/screenshots/filenames.webp)
+![Dateiliste mit der Namensform Vorname, vorgeschlagenen Namen wie IMG_2401 Eileen.jpg und zwei markierten Dateien](docs/screenshots/filenames.webp)
 
 </details>
 

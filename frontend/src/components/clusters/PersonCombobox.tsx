@@ -1,11 +1,36 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { personKey, searchPersons } from "../../utils/personNameCore";
 
+/** A selectable person. `name` is the unique full name and the identity key. */
 export interface PersonOption {
   id: number;
   name: string;
+  /** Short unique display name; the full name while unknown. */
+  label?: string;
+  fullName?: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  nickname?: string | null;
+  needsReview?: boolean;
 }
 
-export const personKey = (name: string) => name.trim().normalize("NFC").toLocaleLowerCase("de");
+export { personKey };
+
+/** Second line of an option: full name and nickname, when they add information. */
+export function personSecondLine(person: PersonOption): string {
+  const label = person.label ?? person.name;
+  const parts: string[] = [];
+  if (label !== person.name) parts.push(person.name);
+  if (person.nickname && person.nickname !== label && person.nickname !== person.name) {
+    parts.push(`Spitzname ${person.nickname}`);
+  }
+  return parts.join(" · ");
+}
+
+function isExactMatch(person: PersonOption, search: string) {
+  return personKey(person.name) === search || personKey(person.label ?? person.name) === search ||
+    (person.nickname ? personKey(person.nickname) === search : false);
+}
 
 interface Props {
   people: PersonOption[];
@@ -29,13 +54,14 @@ export default function PersonCombobox({
   const [activePersonId, setActivePersonId] = useState<number | null>(null);
   const search = personKey(value);
   const options = useMemo(() => {
-    const matches = search ? people.filter((person) => personKey(person.name).includes(search)) : people;
-    if (!search) return matches;
+    if (!search) return people;
+    const matches = searchPersons(people, value);
     const exactIndex = matches.findIndex((person) => personKey(person.name) === search);
-    return exactIndex > 0
-      ? [matches[exactIndex], ...matches.slice(0, exactIndex), ...matches.slice(exactIndex + 1)]
+    const exact = exactIndex >= 0 ? exactIndex : matches.findIndex((person) => isExactMatch(person, search));
+    return exact > 0
+      ? [matches[exact], ...matches.slice(0, exact), ...matches.slice(exact + 1)]
       : matches;
-  }, [people, search]);
+  }, [people, search, value]);
 
   const expanded = open && !disabled && options.length > 0;
   const activeIndex = options.findIndex((person) => person.id === activePersonId);
@@ -111,7 +137,7 @@ export default function PersonCombobox({
               closeOptions();
               onConfirm();
             } else {
-              const exact = options.find((person) => personKey(person.name) === search);
+              const exact = options.find((person) => isExactMatch(person, search));
               if (exact) choosePerson(exact);
             }
           }
@@ -125,8 +151,12 @@ export default function PersonCombobox({
               aria-selected={activeIndex === index}
               className="cluster-person-combobox__option"
               onMouseDown={(event) => event.preventDefault()}
+              aria-label={personSecondLine(person) ? `${person.label ?? person.name}, ${personSecondLine(person)}` : undefined}
               onClick={() => choosePerson(person)}>
-              {person.name}
+              <span className="cluster-person-combobox__label">{person.label ?? person.name}</span>
+              {personSecondLine(person) && (
+                <span className="cluster-person-combobox__detail" aria-hidden="true">{personSecondLine(person)}</span>
+              )}
             </li>
           ))}
         </ul>

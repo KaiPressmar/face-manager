@@ -1,11 +1,20 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
-import { deletePerson, invalidatePersonsCache, listPersons, renamePerson } from "../../utils/api";
+import {
+  deletePerson, invalidatePersonsCache, previewPersonName, renamePerson, updatePersonNames, type PersonNamePreview,
+} from "../../utils/api";
 import type { PersonDirectoryEntry } from "../../utils/personDirectoryApi";
+import { matchesPerson } from "../../utils/personNameCore";
+import { listPersons } from "../../utils/personNames";
 import PersonCombobox, { personKey, type PersonOption } from "./PersonCombobox";
 import "./person-management.css";
 
-type Person = Pick<PersonDirectoryEntry, "id" | "name" | "photo_count" | "assignment_library_id">;
+type Person = Pick<PersonDirectoryEntry, "id" | "name" | "photo_count" | "assignment_library_id" | "first_name" | "last_name"
+  | "nickname" | "name_needs_review" | "label">;
+
+/** Cleans a name part like the server does: no edge or double spaces, empty means unset. */
+const cleanPart = (value: string): string | null => value.normalize("NFC").trim().replace(/\s+/g, " ") || null;
+const PREVIEW_DELAY_MS = 200;
 
 interface Props {
   person: Person;
@@ -33,9 +42,28 @@ export default function PersonManagement({ person, reviewScope, onClose, onChang
   const saving = useRef(false);
   const titleId = useId();
   const mergeHelpId = useId();
+  const firstId = useId();
+  const lastId = useId();
+  const nicknameId = useId();
+  const firstHintId = useId();
+  const nicknameHintId = useId();
   const [mode, setMode] = useState<Mode>(reviewScope?.mergeTarget ? "merge" : "rename");
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
-  const [name, setName] = useState(person.name);
+  // Servers without name parts leave the fields undefined; the whole name is then the first name.
+  const [original] = useState(() => {
+    const partless = person.first_name === undefined && person.last_name === undefined && person.nickname === undefined;
+    return {
+      first: partless ? cleanPart(person.name) : cleanPart(person.first_name ?? ""),
+      last: cleanPart(person.last_name ?? ""),
+      nickname: cleanPart(person.nickname ?? ""),
+    };
+  });
+  const [first, setFirst] = useState(original.first ?? "");
+  const [last, setLast] = useState(original.last ?? "");
+  const [nickname, setNickname] = useState(original.nickname ?? "");
+  const [fullNameInput, setFullNameInput] = useState<string | null>(null);
+  const [editingFullName, setEditingFullName] = useState(false);
+  const [preview, setPreview] = useState<PersonNamePreview | null>(null);
   const [query, setQuery] = useState(reviewScope?.mergeTarget?.name ?? "");
   const [targetId, setTargetId] = useState<number | null>(reviewScope?.mergeTarget?.id ?? null);
   const [destination, setDestination] = useState<ArchiveDestination | "">("");
@@ -66,11 +94,51 @@ export default function PersonManagement({ person, reviewScope, onClose, onChang
     return () => { active = false; };
   }, [person.id, listRevision]);
 
-  const proposedName = name.trim();
-  const match = people?.find((item) => personKey(item.name) === personKey(proposedName));
+  const firstPart = cleanPart(first);
+  const lastPart = cleanPart(last);
+  const nicknamePart = cleanPart(nickname);
+  const partsChanged = firstPart !== original.first || lastPart !== original.last || nicknamePart !== original.nickname;
+  // Changing first or last name suggests "Vorname Nachname" as the new full name;
+  // a nickname alone never touches it, and the user may overwrite the suggestion.
+  const nameFieldsChanged = firstPart !== original.first || lastPart !== original.last;
+  const suggestedName = [firstPart, lastPart].filter(Boolean).join(" ");
+  const proposedName = (fullNameInput !== null ? cleanPart(fullNameInput) ?? "" :
+    nameFieldsChanged && suggestedName ? suggestedName : person.name);
+  const nameChanged = proposedName !== person.name;
+  const hasAnyPart = Boolean(firstPart || lastPart || nicknamePart);
+  const needsReview = person.name_needs_review === true;
+  const localMatch = nameChanged
+    ? people?.find((item) => personKey(item.name) === personKey(proposedName)) : undefined;
+  const serverConflictId = nameChanged ? preview?.name_conflict?.id : undefined;
+  const match = localMatch ?? (serverConflictId !== undefined ? people?.find(({ id }) => id === serverConflictId) : undefined);
   const target = people?.find(({ id }) => id === targetId);
-  const searching = personKey(query);
-  const hasMatches = people?.some((item) => personKey(item.name).includes(searching));
+  const searching = query.trim();
+  const hasMatches = people?.some((item) => matchesPerson(item, searching));
+
+  const previewKey = JSON.stringify([firstPart, lastPart, nicknamePart, nameChanged ? proposedName : null]);
+  useEffect(() => {
+    if (mode !== "rename" || confirmation || !partsChanged && !nameChanged) {
+      setPreview(null);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void previewPersonName({
+        personId: person.id, first_name: firstPart, last_name: lastPart, nickname: nicknamePart,
+        name: nameChanged ? proposedName : undefined,
+      }, controller.signal).then((result) => {
+        if (!controller.signal.aborted) setPreview(result);
+      }, () => {
+        if (!controller.signal.aborted) setPreview(null);
+      });
+    }, PREVIEW_DELAY_MS);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+    // previewKey covers every input of the request.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewKey, mode, confirmation, person.id]);
   const photoCount = person.photo_count.toLocaleString("de-DE");
   const photoScope = photoCount + (person.photo_count === 1 ? " Foto im Profil" : " Fotos im Profil");
 
@@ -98,7 +166,11 @@ export default function PersonManagement({ person, reviewScope, onClose, onChang
       const nextId = await action();
       if (mounted.current) onChanged(nextId);
     } catch (failure) {
-      if (mounted.current) {
+      const conflict = (failure as { conflict?: { id: number } }).conflict;
+      const conflictTarget = conflict ? people?.find(({ id }) => id === conflict.id) : undefined;
+      if (conflictTarget && mounted.current) {
+        setConfirmation({ kind: "merge", target: conflictTarget });
+      } else if (mounted.current) {
         setError(failure instanceof Error ? failure.message : "Die Änderung konnte nicht gespeichert werden.");
       }
     } finally {
@@ -120,9 +192,13 @@ export default function PersonManagement({ person, reviewScope, onClose, onChang
         await deletePerson(person.id, destination, expectedLibraryId);
         return undefined;
       });
-    } else if (mode === "rename" && people && proposedName && proposedName !== person.name) {
+    } else if (mode === "rename" && canSaveNames) {
       if (match) setConfirmation({ kind: "merge", target: match });
-      else void write(async () => (await renamePerson(person.id, proposedName, null, expectedLibraryId, reviewScope?.sourceName ?? person.name)).person_id);
+      else void write(async () => (await updatePersonNames(person.id, {
+        first_name: firstPart, last_name: lastPart, nickname: nicknamePart,
+        expectedName: person.name, name: nameChanged ? proposedName : undefined,
+        confirmReview: needsReview, expectedLibraryId, expectedSourceName: reviewScope?.sourceName ?? person.name,
+      })).person_id);
     } else if (mode === "merge" && target) {
       setConfirmation({ kind: "merge", target });
     } else if (mode === "remove" && destination) {
@@ -130,14 +206,17 @@ export default function PersonManagement({ person, reviewScope, onClose, onChang
     }
   };
 
+  const canSaveNames = Boolean(people) && hasAnyPart && Boolean(proposedName) && (partsChanged || nameChanged || needsReview);
+
   const title = confirmation?.kind === "merge" ? "Personen zusammenführen"
     : confirmation?.kind === "remove" ? "Person entfernen" : "Person verwalten";
   const actionLabel = confirmation?.kind === "merge" ? "Personen zusammenführen"
     : confirmation?.kind === "remove" ? "Person entfernen"
       : mode === "merge" || match && mode === "rename" ? "Zusammenführung prüfen"
-        : mode === "remove" ? "Entfernen prüfen" : "Name speichern";
+        : mode === "remove" ? "Entfernen prüfen"
+          : needsReview && !partsChanged && !nameChanged ? "Übernehmen" : "Name speichern";
   const canSubmit = confirmation || (
-    mode === "rename" ? people && proposedName && proposedName !== person.name
+    mode === "rename" ? canSaveNames
       : mode === "merge" ? target : destination
   );
 
@@ -180,12 +259,57 @@ export default function PersonManagement({ person, reviewScope, onClose, onChang
           ) : mode === "rename" ? (
             <>
               {reviewScope && <p>Der neue Name gilt für die gesamte Person und alle zugeordneten Gesichter.</p>}
-              <label className="person-management__field">
-                Personenname
-                <input type="text" className="cluster-assignment-form__input" value={name}
-                  onChange={(event) => setName(event.target.value)} disabled={busy} data-initial-focus />
-              </label>
-              {match && proposedName !== person.name && <p role="status">„{match.name}“ ist schon vergeben. Du kannst die Zusammenführung prüfen.</p>}
+              {needsReview && <p role="note" className="person-management__review-hint">
+                Vor- und Nachname wurden automatisch aufgeteilt und sind nicht sicher erkannt. Zweitname oder Doppelname?
+                Prüfe die Felder und wähle „Übernehmen“.
+              </p>}
+              <div className="person-management__field">
+                <label htmlFor={firstId}>Vorname</label>
+                <input id={firstId} type="text" className="cluster-assignment-form__input" value={first} aria-describedby={firstHintId}
+                  onChange={(event) => setFirst(event.target.value)} disabled={busy} data-initial-focus />
+                <span id={firstHintId} className="person-management__hint">mit Zweitnamen, angezeigt wird der erste</span>
+              </div>
+              <div className="person-management__field">
+                <label htmlFor={lastId}>Nachname</label>
+                <input id={lastId} type="text" className="cluster-assignment-form__input" value={last}
+                  onChange={(event) => setLast(event.target.value)} disabled={busy} />
+              </div>
+              <div className="person-management__field">
+                <label htmlFor={nicknameId}>Spitzname</label>
+                <input id={nicknameId} type="text" className="cluster-assignment-form__input" value={nickname} aria-describedby={nicknameHintId}
+                  onChange={(event) => setNickname(event.target.value)} disabled={busy} />
+                <span id={nicknameHintId} className="person-management__hint">wird statt des Vornamens angezeigt</span>
+              </div>
+              {!hasAnyPart && <p role="status">Gib mindestens einen Vornamen, Nachnamen oder Spitznamen an.</p>}
+              <div className="person-management__full-name">
+                {editingFullName ? (
+                  <label className="person-management__field">
+                    Vollständiger Name
+                    <input type="text" className="cluster-assignment-form__input" value={fullNameInput ?? proposedName}
+                      onChange={(event) => setFullNameInput(event.target.value)} disabled={busy} />
+                  </label>
+                ) : (
+                  <p>
+                    Vollständiger Name: <strong>{proposedName || person.name}</strong>
+                    {nameChanged && <> (bisher: {person.name})</>}
+                    {" · "}
+                    <button type="button" className="link-button" disabled={busy} onClick={() => {
+                      setFullNameInput(proposedName);
+                      setEditingFullName(true);
+                    }}>Ändern</button>
+                  </p>
+                )}
+              </div>
+              <div className="person-management__preview" role="status" aria-live="polite">
+                <p>Angezeigt als <strong>{preview?.label || person.label || person.name}</strong></p>
+                {(preview?.affected ?? []).filter(({ id }) => id !== person.id).slice(0, 3).map((other) => (
+                  <p key={other.id}>{other.name} wird künftig als „{other.label_after}“ angezeigt.</p>
+                ))}
+              </div>
+              {match && nameChanged && <p role="status">
+                „{match.name}“ ist schon vergeben. Du kannst die Zusammenführung prüfen oder dem vollständigen Namen
+                einen Zusatz geben, etwa „{proposedName} (Oma)“.
+              </p>}
             </>
           ) : mode === "merge" ? (
             <>

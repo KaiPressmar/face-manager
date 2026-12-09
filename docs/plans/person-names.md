@@ -19,7 +19,7 @@ unabhängigen Reviews gegen den Code überarbeitet (Abschnitt „Review-Ergebnis
 
 | Begriff | Bedeutung | Gespeichert |
 | --- | --- | --- |
-| Vorname | Rufname einschließlich Zweitnamen („Anna Maria“) | `person.first_name` |
+| Vorname | Vorname einschließlich Zweitnamen („Anna Maria“). Angezeigt wird nur das erste Wort, der Rufname („Anna“) | `person.first_name` |
 | Nachname | Familienname einschließlich Namenszusatz und Doppelname („von Berg“, „Müller-Schmidt“, „Müller Schmidt“) | `person.last_name` |
 | Spitzname | Wird statt des Vornamens angezeigt („Hanni“, „Oma Gerda“) | `person.nickname` |
 | Vollständiger Name | Eindeutige Kennung der Person, bisher „Name“ | `person.name` (unverändert) |
@@ -254,8 +254,8 @@ Millisekunden.
 - `key(s)` = NFC + `casefold()` + Leerzeichen zusammengefasst.
   Akzente zählen: „Max“ und „Mäx“ sind verschieden, weil sie sichtbar
   verschieden sind. Akzente werden nur beim Suchen ignoriert.
-- **Basis** ist der Spitzname, sonst der Vorname, sonst der Nachname, sonst
-  `name`.
+- **Basis** ist der Spitzname, sonst der Rufname (erstes Wort des Vornamens,
+  „Hans-Peter“ bleibt ein Wort), sonst der Nachname, sonst `name`.
 - Personen mit gleichem `key(Basis)` bilden eine Gruppe. Wer allein ist, zeigt
   die Basis.
 - **Stufe 1, Nachnamensanfang:**
@@ -317,7 +317,7 @@ Liste, Zählung, Vorschau und Umbenennen:
 | Wert | Beschriftung | Beispiel für Anna Maria Müller „Anni“ | Rückfall ohne den Teil |
 | --- | --- | --- | --- |
 | `full` (Standard) | Vollständiger Name | Anna Maria Müller | – |
-| `first` | Vorname | Anna Maria | Spitzname, Nachname, vollständiger Name |
+| `first` | Vorname (Rufname) | Anna | Spitzname, Nachname, vollständiger Name |
 | `nickname` | Spitzname, sonst Vorname | Anni | Vorname, Nachname, vollständiger Name |
 
 - **Standard und bisheriges Verhalten:** `full` ist Standard und benennt exakt
@@ -759,3 +759,8 @@ Ohne das würde ein Wechsel der Namensform Namen doppelt anhängen.
 - **`name` wird nicht auf NFC umgestellt.** `_resolve_person_id` vergleicht
   mit `LOWER(TRIM(name))`, eine Umstellung würde Dubletten erzeugen.
 - **Testkorrektur in `test_shared_sync_outbox.py:150`.**
+
+**Befund bei der Umsetzung.** In einer Beispielbibliothek zeigte „Eileen Marie
+Collins“ den Anzeigenamen „Eileen Marie“. Weil das Feld Vorname auch Zweitnamen
+enthält, nutzen Anzeigename und die Dateinamen-Form „Vorname“ nur das erste Wort
+des Vornamens, den Rufname. Wer anders gerufen wird, vergibt einen Spitznamen.

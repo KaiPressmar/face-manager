@@ -119,7 +119,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Gesichter zuordnen",
-        text: "Öffne unter „Ohne Namen“ eine Gruppe. Markiere die passenden Gesichter, suche die Person oder lege sie neu an. Prüfe vor dem Bestätigen, wie viele Gesichter ausgewählt sind.",
+        text: "Öffne unter „Ohne Namen“ eine Gruppe. Markiere die passenden Gesichter, suche die Person oder lege sie neu an. Prüfe vor dem Bestätigen, wie viele Gesichter ausgewählt sind. Gib den Namen frei ein, zum Beispiel „Anna Müller“. Unter „Person verwalten“ pflegst du Vorname, Nachname und Spitzname getrennt. Überall erscheint ein kurzer Name: der Spitzname oder Vorname, bei gleichen Vornamen mit dem Anfang des Nachnamens, etwa „Anna M.“. Der vollständige Name steht im Tooltip und im Profil.",
         note: "Fehlt ein Gesicht? Öffne das Foto und wähle „Gesicht markieren“. Zeichne einen Rahmen oder tippe zwei Ecken an.",
         anchors: ["unnamed"],
       },
@@ -197,7 +197,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Namensvorschläge vergleichen",
-        text: "Vergleiche die aktuellen und vorgeschlagenen Dateinamen. Über „Benennungsschema ändern“ legst du fest, welche Angaben Face Manager in den Namen übernimmt.",
+        text: "Vergleiche die aktuellen und vorgeschlagenen Dateinamen. Über „Benennungsschema ändern“ legst du fest, welche Angaben Face Manager in den Namen übernimmt. Unter „Welcher Name?“ wählst du, ob der vollständige Name, nur der Vorname oder der Spitzname im Dateinamen steht.",
         anchors: ["rename-schema"],
       },
       {

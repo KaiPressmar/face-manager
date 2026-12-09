@@ -3,7 +3,7 @@ import type { ClusterNavigationTarget } from "../../App";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import {
   applyAssignmentReviewFaces, confirmAssignmentReviewReferences, dismissAssignmentReview, faceCropUrl,
-  fetchAssignmentReview, fetchAssignmentReviewReferences, fetchAssignmentReviewStatus, fetchImageDetail, listPersons,
+  fetchAssignmentReview, fetchAssignmentReviewReferences, fetchAssignmentReviewStatus, fetchImageDetail,
   repairAssignmentReviewArchive, resolveAssignmentReview, splitAssignmentReviewWeakPair, undoAssignmentReviewArchive,
   type AssignmentReviewCase, type AssignmentReviewFace, type FaceImage,
 } from "../../utils/api";
@@ -14,6 +14,7 @@ import type { NavigateToFaceGroup } from "../people/FaceOverlay";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
 import PhotoComparisonDialog, { type ComparisonPhoto } from "../people/PhotoComparisonDialog";
 import FaceActionHistory from "./FaceActionHistory";
+import { listPersons, usePersonLabeler } from "../../utils/personNames";
 import PersonAssignment, { type PersonOption } from "./PersonAssignment";
 import PersonManagement from "./PersonManagement";
 import "./review-workflow.css";
@@ -327,6 +328,7 @@ function References({ personId, revision, disabled, onOpen, onChange, onCorrect 
 
 export default function AssignmentReview({ personId, faceId, routeMode = "findings", routeCaseId, onRouteChange,
   onNavigateReview, onNavigateToCluster }: Props) {
+  const labelOf = usePersonLabeler();
   const titleRef = useRef<HTMLHeadingElement>(null);
   const detailRef = useRef<HTMLHeadingElement>(null);
   const coverageStatusRef = useRef<HTMLParagraphElement>(null);
@@ -653,7 +655,7 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
     const count = faceCount(selection.length);
     const text = action === "move_to_unnamed" ? `${count} zu „Ohne Namen“ verschoben.`
       : action === "mark_unknown_person" ? `${count} als unbekannt aussortiert.`
-      : `${count} „${name}“ zugeordnet.`;
+      : `${count} „${name ? labelOf(name) : name}“ zugeordnet.`;
     void run(async (libraryId) => {
       const saved = guardedCase
         ? await resolveAssignmentReview(guardedCase, action, selection, libraryId, scope, target)
@@ -670,7 +672,7 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
         ? await resolveAssignmentReview(guardedCase, "confirm_references", faces, libraryId, scope)
         : await confirmAssignmentReviewReferences(faces, libraryId, trusted);
       setReferenceRevision((value) => value + 1);
-      return { text: trusted ? `${faceCount(saved.updated_count)} als Referenz für „${faces[0].person_name}“ bestätigt.`
+      return { text: trusted ? `${faceCount(saved.updated_count)} als Referenz für „${labelOf(faces[0].person_name)}“ bestätigt.`
         : `${faceCount(saved.updated_count)} als Referenz entfernt. Die Zuordnung bleibt bestehen.`, undoActionId: saved.history_action?.id };
     });
   };
@@ -819,7 +821,7 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
       {!historyNearFeedback && history}
     </header>
 
-    {scopePerson && !opened && <p className="assignment-review__scope">Person: <strong>{scopePerson.name}</strong></p>}
+    {scopePerson && !opened && <p className="assignment-review__scope">Person: <strong title={labelOf(scopePerson.name) !== scopePerson.name ? scopePerson.name : undefined}>{labelOf(scopePerson.name)}</strong></p>}
     {faceId !== undefined && <p className="assignment-review__scope">Einzelnes Gesicht{single?.filename && ` · ${single.filename}`}</p>}
     {(feedback || (historyNearFeedback && history)) && <div className="assignment-review__feedback" ref={feedbackRef}
       tabIndex={-1} aria-describedby={feedback ? feedbackId : undefined}>
@@ -918,7 +920,7 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
                 if (!ready) toggleArchive(token, false);
               }} />}
               <span><strong>{caseTitle(item)}</strong>
-                <span>{item.person_name && `${item.person_name} · `}{item.target_person_name && `${item.target_person_name} · `}
+                <span>{item.person_name && `${labelOf(item.person_name)} · `}{item.target_person_name && `${labelOf(item.target_person_name)} · `}
                   {item.kind === "profile_comparison" ? faceCount(item.cohort_face_count + item.comparison_face_count)
                     : faceCount(item.faces.length)}</span>
                 {item.kind === "archive" && <span>{archiveLabel(item.restore_status)}</span>}</span>
@@ -997,8 +999,8 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
       {evidence ? <section className="assignment-review__detail" aria-labelledby="assignment-review-detail">
         <header>
           <h2 id="assignment-review-detail" ref={detailRef} tabIndex={-1}>
-            {evidence.kind === "single" ? `Zuordnung zu ${evidence.person_name}`
-              : evidence.person_name ? `${caseTitle(evidence)} · ${evidence.person_name}` : caseTitle(evidence)}
+            {evidence.kind === "single" ? `Zuordnung zu ${labelOf(evidence.person_name)}`
+              : evidence.person_name ? `${caseTitle(evidence)} · ${labelOf(evidence.person_name)}` : caseTitle(evidence)}
           </h2>
         </header>
 
@@ -1053,11 +1055,11 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
         </>}
         {!neutralComparison && !unnamedConflict && !!opened?.reference_face_ids.length && <div className="assignment-review__comparison">
           {!!opened.comparison_face_ids?.length && <div>
-            <h3>Vergleich aus dem Profil von {opened.person_name}</h3>
+            <h3>Vergleich aus dem Profil von {labelOf(opened.person_name)}</h3>
             <div className="assignment-review__reference-list">{opened.comparison_face_ids.map((id) => <Crop key={id} faceId={id} />)}</div>
           </div>}
           <div>
-            <h3>{opened.target_person_name ? `Vergleich aus dem Profil von ${opened.target_person_name}` : "Vergleichsgesichter zum Hinweis"}</h3>
+            <h3>{opened.target_person_name ? `Vergleich aus dem Profil von ${labelOf(opened.target_person_name)}` : "Vergleichsgesichter zum Hinweis"}</h3>
             <div className="assignment-review__reference-list">{opened.reference_face_ids.map((id) => <Crop key={id} faceId={id} />)}</div>
           </div>
         </div>}
@@ -1147,11 +1149,11 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
             {opened && <button type="button" className="secondary-button" disabled={disabled}
               onClick={() => dismissCase(opened)}>Hinweis ausblenden</button>}
             <button type="button" className="secondary-button" onClick={() => onNavigateReview({ reviewView: "directory", personId: namedEvidence.person_id })}>
-              Profil von {namedEvidence.person_name} öffnen
+              Profil von {labelOf(namedEvidence.person_name)} öffnen
             </button>
             {opened?.target_person_id !== undefined && <button type="button" className="secondary-button"
               onClick={() => onNavigateReview({ reviewView: "directory", personId: opened.target_person_id })}>
-              Profil von {opened.target_person_name} öffnen
+              Profil von {labelOf(opened.target_person_name!)} öffnen
             </button>}
             {scopedFace?.cluster_id != null && <button type="button" className="secondary-button"
               onClick={() => onNavigateReview({ reviewView: "people", personId: namedEvidence.person_id, clusterId: scopedFace.cluster_id!, personName: namedEvidence.person_name })}>

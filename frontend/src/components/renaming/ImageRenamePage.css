@@ -542,3 +542,17 @@
     outline-color: Highlight;
   }
 }
+
+.rename-name-form strong {
+  color: var(--text);
+}
+
+.rename-name-form__link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text, var(--accent));
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

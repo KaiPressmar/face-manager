@@ -87,6 +87,21 @@ class PersonLabelTest(unittest.TestCase):
             with self.subTest(people=[item["name"] for item in people]):
                 self.assertEqual(self.labels(*people), expected)
 
+    def test_labels_use_the_given_name_without_middle_names(self):
+        self.assertEqual(
+            self.labels(person(1, "Anna Maria", "Müller"), person(2, "Hans-Peter", "Schmidt")),
+            ["Anna", "Hans-Peter"],
+        )
+        self.assertEqual(
+            self.labels(person(1, "Anna Maria", "Müller", name="Anna Maria Müller"),
+                        person(2, "Anna", "Müller", name="Anna Müller")),
+            ["Anna Maria Müller", "Anna Müller"],
+        )
+        self.assertEqual(
+            self.labels(person(1, "Anna Maria", "Müller"), person(2, "Anna", "Schmidt")),
+            ["Anna M.", "Anna S."],
+        )
+
     def test_filename_variant_omits_the_abbreviation_dot_but_keeps_stored_text(self):
         people = [person(1, "Anna", "Müller"), person(2, "Anna", "Schmidt"), person(3, "Kai", "P.")]
         self.assertEqual(self.labels(*people, base="first", abbreviation_dot=False), ["Anna M", "Anna S", "Kai"])
