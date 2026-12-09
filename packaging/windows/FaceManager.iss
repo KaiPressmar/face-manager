@@ -51,6 +51,8 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 [Files]
 Source: "{#SourceDir}\build\FaceManagerLibraryBackup.exe"; Flags: dontcopy
 Source: "{#SourceDir}\dist\FaceManager\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\packaging\windows\assets\face-manager-icon.ico"; DestDir: "{app}"; DestName: "FaceManager-{#AppVersion}.ico"; Flags: ignoreversion
 
 [Icons]

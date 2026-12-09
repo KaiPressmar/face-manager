@@ -2,6 +2,7 @@
 <component type="desktop-application">
   <id>io.github.kaipressmar.facemanager</id>
   <metadata_license>FSFAP</metadata_license>
+  <project_license>MIT</project_license>
   <name>Face Manager</name>
   <summary>Organize your local photos by people and places</summary>
   <summary xml:lang="de">Lokale Fotos nach Personen und Orten ordnen</summary>

@@ -2,7 +2,7 @@
 
 Face Manager ordnet deine Fotos auf deinem PC oder Laptop mit Windows oder Ubuntu. Du kannst Gesichtern Namen geben, Aufnahmeorte auf der Offline-Karte finden und Reisen als Album oder Fotobuchbild festhalten.
 
-[Download](#download-und-installation) · [Erste Schritte](#erste-schritte) · [Bebilderte Tour](#bebilderte-tour) · [Datenschutz](#daten-und-datenschutz) · [Quellcode](#aus-dem-quellcode-starten)
+[Download](#download-und-installation) · [Erste Schritte](#erste-schritte) · [Bebilderte Tour](#bebilderte-tour) · [Datenschutz](#daten-und-datenschutz) · [Lizenz](#lizenz) · [Quellcode](#aus-dem-quellcode-starten)
 
 ![Face Manager mit Albumfotos auf der Karte und der Schaltfläche Zurück zum Album](docs/screenshots/photo-map.webp)
 
@@ -451,7 +451,7 @@ Auf dem zweiten Gerät kannst du Bilder, Personen und die Weltkarte ansehen und 
 
 [Geräteübersicht im schmalen Fenster](docs/screenshots/wlan-access-compact.webp) · [Weltkarte und Favoriten im Handy-Browser](docs/screenshots/wlan-mobile.webp)
 
-Die Startseite wird über das Internet geladen. Fotos, Personennamen, Kartenorte und Änderungen werden anschließend direkt und verschlüsselt zwischen den Geräten im Heimnetz übertragen. Eine eigene Domain und Änderungen an der FRITZ!Box sind für diesen Ablauf unnötig. Verwende auf Android einen aktuellen Chrome und auf iPhone oder iPad Safari ab iOS bzw. iPadOS 26.4. Eine isolierte Gastverbindung oder die Firewall am Rechner kann den Zugriff blockieren. Nach einem Neuladen des Browser-Tabs öffnest du einen neuen Link am Rechner. [Startseite für den WLAN-Zugriff](https://face-manager-wlan.bountifulborage5.chatgpt.site/) · [Technischer Plan und Abnahme](docs/plans/wlan-browser-access.md#automatisches-https-im-fritzbox-heimnetz)
+Die Startseite wird über das Internet geladen. Fotos, Personennamen, Kartenorte und Änderungen werden anschließend direkt und verschlüsselt zwischen den Geräten im Heimnetz übertragen. Eine eigene Domain und Änderungen an der FRITZ!Box sind für diesen Ablauf unnötig. Verwende auf Android einen aktuellen Chrome und auf iPhone oder iPad Safari ab iOS bzw. iPadOS 26.4. Eine isolierte Gastverbindung oder die Firewall am Rechner kann den Zugriff blockieren. Nach einem Neuladen des Browser-Tabs öffnest du einen neuen Link am Rechner. [Startseite für den WLAN-Zugriff](https://kaipressmar.github.io/face-manager/) · [Technischer Plan und Abnahme](docs/plans/wlan-browser-access.md#automatisches-https-im-fritzbox-heimnetz)
 
 </details>
 
@@ -477,6 +477,12 @@ Fehlt die interne Rückrollkopie nach einer unterbrochenen Wiederherstellung, f�
 Unter **Aussortierte Gesichter prüfen** kannst du frühere Sicherungen vergleichen und eine eigene Sicherung derselben Bibliothek hinzufügen. Die gefundenen Hinweise erscheinen auch unter **Auffällige Zuordnungen** bei der betroffenen Person. Die Sicherung zeigt den früheren Archivstatus. Wähle die Gesichter aus, für die er wieder gelten soll.
 
 Karte, Reiseverlauf und Fotobuch-Export verwenden lokal mitgelieferte Karten- und Satellitendaten. Wenn du **Kartendetails online** einschaltest, fragt Face Manager beim Zoomen die benötigten Kartenkacheln bei EOX und OpenFreeMap ab. In der Fotobuchgestaltung werden Straßen- und Satellitenkacheln nach separater Aktivierung für den Druckausschnitt geladen. Die Anbieter erhalten den gewählten Kartenbereich und die IP-Adresse der Verbindung. Fotos, Foto-IDs und Aufnahmezeiten bleiben auf dem Gerät. Die Einstellung gilt für die laufende Karten- bzw. Fotobuchsitzung. Die optionale Update-Suche fragt GitHub nach neuen Versionen. Die Bildähnlichkeit lädt ihr Modell bei Bedarf von PyTorch. Das Modellpaket für die Inhaltssuche kannst du ausdrücklich von GitHub laden oder lokal auswählen. Fotos, Beispielbilder und Suchindizes bleiben auf dem Gerät. [Kartendaten und Quellen](frontend/src/components/map/world-land.LICENSE.md) · [Datenaustausch in der Vorschau für gemeinsame Ordner](docs/shared-library-design.md)
+
+<a id="license"></a>
+
+## Lizenz
+
+Face Manager steht unter der [MIT-Lizenz](LICENSE). Software und Daten von Dritten sind in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) aufgeführt. Das Gesichtsmodell lädt Face Manager von InsightFace herunter. Es unterliegt den Nutzungsbedingungen von InsightFace, die vortrainierte Modelle nur für nicht-kommerzielle Forschungszwecke freigeben. [Hinweis von InsightFace](https://github.com/deepinsight/insightface#license)
 
 <a id="run-from-source"></a>
 

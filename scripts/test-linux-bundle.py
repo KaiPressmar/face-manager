@@ -27,6 +27,8 @@ class LinuxBundleTest(unittest.TestCase):
         self.artifact = Path(scratch.name) / "face-manager.deb"
         for path in bundle.REQUIRED_FILES:
             self.write(path, "")
+        for path, source in bundle.LICENSE_FILES.items():
+            self.write(path, (PROJECT_ROOT / source).read_text(encoding="utf-8"))
         self.write(f"{bundle.PREFIX}/vendor/onnxruntime_ep_openvino/provider.so", "")
         self.write(bundle.DESKTOP_FILE, "[Desktop Entry]\nName=Face Manager\nIcon=face-manager\nStartupWMClass=face-manager\n")
         shutil.copyfile(bundle.DESKTOP_ICON_SOURCE, self.package / bundle.DESKTOP_ICON)
