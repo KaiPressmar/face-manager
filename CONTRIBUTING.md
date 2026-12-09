@@ -246,6 +246,40 @@ change has one integration commit.
   Windows SmartScreen warnings. Free code signing for open-source projects (for
   example through the SignPath Foundation) requires an application by the
   maintainer; until then the builds stay unsigned.
+- In-app updates can additionally require an Ed25519 signature that binds each
+  installer's file name to its SHA-256 digest. Signing is active exactly when
+  `UPDATE_SIGNING_PUBLIC_KEYS` in `backend/services/update_signing.py` lists a
+  key. Then the app ignores releases without a valid `<installer>.sig`, and
+  **Publish Release** fails unless the repository secret `UPDATE_SIGNING_KEY`
+  exists and signs every installer verifiably. While the tuple is empty, the
+  updater relies on the SHA-256 files and nothing is signed. One-time setup by
+  the repository owner:
+
+  ```bash
+  python3 scripts/update-signing-key.py generate \
+    --private-key-out ~/face-manager-update-signing.key
+  gh secret set UPDATE_SIGNING_KEY --repo KaiPressmar/face-manager \
+    < ~/face-manager-update-signing.key
+  ```
+
+  The command prints only the public key and the exact
+  `UPDATE_SIGNING_PUBLIC_KEYS` line; commit that line through the normal pull
+  request flow. Store the private key offline (for example in a password
+  manager or on an encrypted medium) and delete the working copy; never commit
+  it or paste it into an issue. Set the secret before merging the public key
+  line: the release that adds the key is already signed, while older app
+  versions ignore signatures. Check a signature with
+  `python3 scripts/update-signing-key.py verify --asset NAME --sha256 HEX
+  --signature-file NAME.sig`.
+
+  Rotation: generate a new key and append its public key to the tuple while the
+  secret still holds the old key, then release. Only after most installations
+  run that release, replace the secret with the new key and remove the old
+  public key in a later release. Installations older than the release with both
+  keys reject releases signed only by the new key and must be updated manually
+  from the release page. If the private key leaks, remove its public key
+  immediately and rotate; already installed versions keep trusting the leaked
+  key until they update.
 - The WLAN start page is published from `main` by the **LAN start page**
   workflow to GitHub Pages. The repository setting **Settings → Pages →
   Source** must be **GitHub Actions** before the first release that uses it;
@@ -357,11 +391,14 @@ The publication then performs these steps:
    and then checked in parallel on Windows x64: a clean installation and the
    upgrade from the previous release.
 6. Upload the desktop installers, the byte-identical Windows GPU compatibility
-   copy, and their SHA-256 files to the draft. Public builds provide GitHub
+   copy, and their SHA-256 files to the draft. When update signing is
+   configured, sign each installer, verify the signature against the embedded
+   public keys, and upload it as `.sig`. Public builds provide GitHub
    provenance attestations for the installers.
-7. After all packaging jobs succeed, verify the draft's tag, all ten assets,
-   and the uploaded installer digests and checksum contents. Publish the draft
-   and mark it as the latest release.
+7. After all packaging jobs succeed, verify the draft's tag, all ten assets
+   (fifteen with signatures), the uploaded installer digests and checksum
+   contents, and each signature. Publish the draft and mark it as the latest
+   release.
 
 Users continue to see the previous latest release until these checks succeed.
 
@@ -384,11 +421,15 @@ and notes before continuing with the artifacts.
 | `face-manager_X.Y.Z_ubuntu-24.04_amd64.deb.sha256` | Ubuntu 24.04 package checksum |
 | `face-manager_X.Y.Z_amd64.deb` | Ubuntu 26.04 amd64 package for NVIDIA, Intel GPU and CPU |
 | `face-manager_X.Y.Z_amd64.deb.sha256` | Ubuntu 26.04 package checksum |
+| `<installer>.sig` | Ed25519 update signature for each installer above, only when update signing is configured |
 
-For public repositories, provenance can also be verified with GitHub CLI:
+For public repositories, users can verify without any key that an installer
+or package was built by this repository's release workflow with GitHub CLI:
 
 ```bash
 gh attestation verify FaceManager-Setup-X.Y.Z.exe \
+  --repo KaiPressmar/face-manager
+gh attestation verify face-manager_X.Y.Z_amd64.deb \
   --repo KaiPressmar/face-manager
 ```
 
@@ -410,7 +451,9 @@ The application also checks the public GitHub latest-release endpoint at startup
 and then no more than once per hour unless the user triggers a manual check.
 Release assets must retain the filenames above and their matching `.sha256`
 files. The updater chooses the asset for the installed platform and verifies
-its SHA-256 before allowing installation. Legacy Windows GPU updaters use the
+its SHA-256 before allowing installation. With configured update signing it
+also requires the matching `.sig` and checks it after the download and again
+before starting the installer. Legacy Windows GPU updaters use the
 compatibility filename. Keep that file and its own checksum on each latest stable
 release while those updaters are supported. The shared Windows installer is also
 available directly from GitHub Releases. Ubuntu package users can open the
