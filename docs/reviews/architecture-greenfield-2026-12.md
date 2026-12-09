@@ -261,3 +261,24 @@ Die Unterschiede liegen vor allem in **strukturellen Leitplanken**, die eine Neu
 - Reiseerkennung, Fotobuch-Renderer und der vollständige Sync-Protokollcode wurden nur oberflächlich verglichen.
 - Die Lizenzbewertung zu InsightFace beruht auf den öffentlich bekannten Bedingungen der Modellgewichte und ist keine Rechtsberatung.
 - Die Skalierungsaussagen in P3 sind Hypothesen, die erst eine Messung bestätigt.
+
+---
+
+## Nachtrag: Prüfung am Code
+
+Eine anschließende Prüfung am Code hat einige Aussagen dieses Reviews korrigiert:
+
+- **Undo:** Es gibt zwei Undo-Mechanismen, nicht drei.
+- **Menschliche Entscheidungen:** Sie sind ausdrücklich gespeichert, unter anderem Cannot-Link, „nicht diese Person“ und Referenzen.
+- **OpenAPI-Client:** Ein generierter Client bringt ohne Antwortmodelle wenig.
+- **Linux-Paketierung:** Ein einzelnes `.deb` ist wegen PyGObject nicht realistisch.
+
+Bestätigt und geschärft wurden fünf Punkte:
+
+- fehlende Schema-Versionierung, ohne Schutz vor Downgrades
+- nicht gespeicherter Modellfingerabdruck und fehlende Prüfsummen für die Gesichtsmodelle
+- kein Schutz vor Dateien, die immer wieder zum Absturz führen
+- Dateinamensuche, die ohne Index jede Zeile über eine Python-Funktion abgleicht
+- die extern gehostete LAN-Startseite
+
+Die Bewertung und der daraus abgeleitete Änderungsplan stehen in [Architektur-Härtung](../plans/architecture-hardening.md).
