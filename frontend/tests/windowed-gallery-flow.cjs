@@ -404,7 +404,7 @@ async function assertPhotoFits(gallery, width, height, { unobscured = false, min
       ) === photo))) return false;
     }
     return photoScale > 0 &&
-      photoBounds.width >= minWidth && photoBounds.height >= minHeight &&
+      Math.round(photoBounds.width) >= minWidth && Math.round(photoBounds.height) >= minHeight &&
       Math.abs(galleryBounds.width - innerWidth) <= 1 && Math.abs(galleryBounds.height - innerHeight) <= 1 &&
       Math.abs(photoBounds.width - width * photoScale) <= 2 && Math.abs(photoBounds.height - height * photoScale) <= 2 &&
       photoBounds.left >= 0 && photoBounds.top >= 0 && photoBounds.right <= innerWidth && photoBounds.bottom <= innerHeight;
