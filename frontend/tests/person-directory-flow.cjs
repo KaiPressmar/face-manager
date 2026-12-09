@@ -232,6 +232,13 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     await action(workspace, /^Vorschläge\b/).waitFor();
     assert.equal(await search.count(), 0, 'A bare legacy review link entered the directory');
     assert.equal(await profileNav.count(), 0, 'The global review showed a profile navigation');
+    const moreReview = workspace.getByText('Weitere Prüfbereiche', { exact: true });
+    const archive = action(workspace, /^Aussortiert\s/);
+    assert.equal(await archive.count(), 0, 'Secondary review destinations crowd the compact overview');
+    await moreReview.press('Enter');
+    await archive.waitFor();
+    await moreReview.press('Enter');
+    assert.equal(await archive.count(), 0, 'The compact review disclosure cannot be closed with the keyboard');
     const clusters = await page.request.get(`${webBase}/api/clusters`);
     assert.ok(clusters.ok());
     const cluster = (await clusters.json()).find((item) => item.person_name === personName);

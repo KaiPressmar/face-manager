@@ -224,7 +224,7 @@ from .services.storage import (
     get_skipped_update_version,
     list_face_review_groups,
     get_file_log_level,
-    get_ui_theme,
+    get_ui_appearance,
     get_filename_person_block_separator,
     get_filename_person_joiner,
     get_filename_person_suffix_format,
@@ -272,6 +272,7 @@ from .services.storage import (
     set_last_seen_changelog_version,
     set_skipped_update_version,
     set_file_log_level,
+    set_ui_accent,
     set_ui_theme,
     set_filename_person_block_separator,
     set_filename_person_joiner,
@@ -2008,6 +2009,7 @@ def api_get_settings():
         block_separator = get_filename_person_block_separator()
         joiner = get_filename_person_joiner()
         clustering_profile = get_clustering_profile()
+        ui_theme, ui_accent = get_ui_appearance()
         return {
             "cluster_distance_threshold": get_cluster_distance_threshold(),
             "cluster_distance_threshold_default": DEFAULT_CLUSTER_DISTANCE_THRESHOLD,
@@ -2028,7 +2030,8 @@ def api_get_settings():
             "filename_person_joiner_default": DEFAULT_FILENAME_PERSON_JOINER,
             "file_log_level": get_file_log_level(),
             "file_log_level_default": DEFAULT_FILE_LOG_LEVEL,
-            "ui_theme": get_ui_theme(),
+            "ui_theme": ui_theme,
+            "ui_accent_color": ui_accent,
             "ui_theme_default": DEFAULT_UI_THEME,
             "automatic_update_checks": get_automatic_update_checks(),
             "automatic_update_checks_default": DEFAULT_AUTOMATIC_UPDATE_CHECKS,
@@ -2093,7 +2096,7 @@ def _update_library_settings(data: dict, expected_library_id: str | None = None)
 
     rename_keys = {"filename_person_block_separator", "filename_person_joiner", "filename_person_suffix_format"}
     if not data.keys() & (rename_keys | {
-        "cluster_distance_threshold", "clustering_strictness", "file_log_level", "ui_theme", "automatic_update_checks",
+        "cluster_distance_threshold", "clustering_strictness", "file_log_level", "ui_theme", "ui_accent_color", "automatic_update_checks",
     }):
         raise HTTPException(
             status_code=400,
@@ -2114,11 +2117,11 @@ def _update_library_settings(data: dict, expected_library_id: str | None = None)
         block_separator = get_filename_person_block_separator()
         joiner = get_filename_person_joiner()
         file_log_level = get_file_log_level()
-        ui_theme = get_ui_theme()
         automatic_update_checks = get_automatic_update_checks()
 
         try:
             with library_settings_transaction(renames_changed=bool(data.keys() & rename_keys)) as conn:
+                ui_theme, ui_accent = get_ui_appearance(conn=conn)
                 if requested_strictness is not None:
                     clustering_profile = set_clustering_strictness(requested_strictness, conn=conn)
                     threshold = clustering_profile["neighbor_threshold"]
@@ -2135,6 +2138,8 @@ def _update_library_settings(data: dict, expected_library_id: str | None = None)
                     file_log_level = set_file_log_level(str(data["file_log_level"]), conn=conn)
                 if "ui_theme" in data:
                     ui_theme = set_ui_theme(str(data["ui_theme"]), conn=conn)
+                if "ui_accent_color" in data:
+                    ui_accent = set_ui_accent(data["ui_accent_color"], conn=conn)
                 if "automatic_update_checks" in data:
                     automatic_update_checks = set_automatic_update_checks(data["automatic_update_checks"], conn=conn)
         except ValueError as exc:
@@ -2165,6 +2170,7 @@ def _update_library_settings(data: dict, expected_library_id: str | None = None)
         "file_log_level": file_log_level,
         "file_log_level_default": DEFAULT_FILE_LOG_LEVEL,
         "ui_theme": ui_theme,
+        "ui_accent_color": ui_accent,
         "ui_theme_default": DEFAULT_UI_THEME,
         "automatic_update_checks": automatic_update_checks,
         "automatic_update_checks_default": DEFAULT_AUTOMATIC_UPDATE_CHECKS,

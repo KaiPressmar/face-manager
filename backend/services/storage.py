@@ -487,19 +487,31 @@ def normalize_ui_theme(value: str | None) -> str:
     return normalized
 
 
-def get_ui_theme() -> str:
-    """Return the persisted UI theme preference (system, light or dark)."""
-    with closing(get_conn()) as conn:
-        row = conn.execute(
-            "SELECT value FROM app_settings WHERE key = ?",
-            ("ui_theme",),
-        ).fetchone()
-    if not row:
-        return DEFAULT_UI_THEME
+def normalize_ui_accent(value: object) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str) and len(value) == 7 and value[0] == "#" and all(
+        char in "0123456789abcdefABCDEF" for char in value[1:]
+    ):
+        return value.lower()
+    raise ValueError("Die Akzentfarbe muss im Format #RRGGBB angegeben werden.")
+
+
+def get_ui_appearance(*, conn=None) -> tuple[str, str | None]:
+    """Read both appearance preferences from one library snapshot."""
+    with (nullcontext(conn) if conn is not None else closing(get_conn())) as connection:
+        values = dict(connection.execute(
+            "SELECT key, value FROM app_settings WHERE key IN ('ui_theme', 'ui_accent_color')"
+        ).fetchall())
     try:
-        return normalize_ui_theme(row["value"])
+        mode = normalize_ui_theme(values.get("ui_theme"))
     except ValueError:
-        return DEFAULT_UI_THEME
+        mode = DEFAULT_UI_THEME
+    try:
+        accent = normalize_ui_accent(values.get("ui_accent_color") or None)
+    except ValueError:
+        accent = None
+    return mode, accent
 
 
 def set_cluster_distance_threshold(value: float, *, conn=None) -> float:
@@ -770,6 +782,13 @@ def set_ui_theme(value: str, *, conn=None) -> str:
     normalized = normalize_ui_theme(value)
     _write_app_settings([("ui_theme", normalized)], conn=conn)
     return normalized
+
+
+def set_ui_accent(value: object, *, conn=None) -> str | None:
+    """Persist a validated sRGB accent or the uncustomized palette."""
+    accent = normalize_ui_accent(value)
+    _write_app_settings([("ui_accent_color", accent or "")], conn=conn)
+    return accent
 
 
 def _rename_filename_limit(directory: str) -> int:

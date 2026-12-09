@@ -1522,12 +1522,13 @@ button.folder-expand-button:hover:not(:disabled) { background: var(--wash-5); }
   inset: 0;
   z-index: 20000;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "header" "stage" "footer";
   overflow: hidden;
   overscroll-behavior: contain;
   background: #111318;
   color: var(--text-strong);
-  animation: gallery-fade-in 0.2s ease-out;
 }
 
 .gallery-header,
@@ -1649,11 +1650,13 @@ button.folder-expand-button:hover:not(:disabled) { background: var(--wash-5); }
 }
 
 .gallery-stage {
+  grid-area: stage;
   position: relative;
   z-index: 2;
   min-width: 0;
   min-height: 0;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   overflow: hidden;
   padding: 8px 88px;
@@ -1667,8 +1670,6 @@ button.folder-expand-button:hover:not(:disabled) { background: var(--wash-5); }
   max-height: 100%;
   overflow: visible;
   filter: drop-shadow(0 28px 45px rgba(0, 0, 0, 0.65));
-  transition: opacity 0.15s ease;
-  animation: gallery-image-in 0.24s ease-out;
 }
 
 .gallery-image {
@@ -1678,6 +1679,10 @@ button.folder-expand-button:hover:not(:disabled) { background: var(--wash-5); }
   object-fit: fill;
   border-radius: 5px;
   user-select: none;
+}
+
+.gallery-image[hidden] {
+  display: none;
 }
 
 .gallery-nav {
@@ -1703,20 +1708,6 @@ button.folder-expand-button:hover:not(:disabled) { background: var(--wash-5); }
   opacity: 0.42;
   cursor: wait;
   transform: translateY(-50%);
-}
-
-.gallery-sequence-loading {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  display: grid;
-  place-items: center;
-  background: rgba(4, 7, 12, 0.48);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 750;
-  letter-spacing: 0.04em;
-  backdrop-filter: blur(2px);
 }
 
 .gallery-nav--previous {
@@ -2075,16 +2066,6 @@ button.folder-expand-button:hover:not(:disabled) { background: var(--wash-5); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-@keyframes gallery-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes gallery-image-in {
-  from { opacity: 0; transform: scale(0.985); }
-  to { opacity: 1; transform: scale(1); }
-}
-
 @keyframes gallery-toast-in {
   from { opacity: 0; transform: translate(-50%, 6px); }
   to { opacity: 1; transform: translate(-50%, 0); }
@@ -2140,7 +2121,11 @@ button.folder-expand-button:hover:not(:disabled) { background: var(--wash-5); }
   }
 
   .gallery-stage {
-    padding: 6px 14px 76px;
+    padding: 6px 14px;
+  }
+
+  .gallery-stage[data-navigation] {
+    padding-block-end: 62px;
   }
 
   .gallery-nav {

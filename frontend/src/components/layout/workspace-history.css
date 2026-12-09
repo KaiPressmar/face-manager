@@ -1,13 +1,16 @@
 .workspace-header {
   display: flex;
   flex: 0 0 auto;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
+  min-width: 0;
   border-bottom: 1px solid var(--border);
   background: var(--surface-1);
 }
 
 .workspace-header > .topbar {
   flex: 1 1 auto;
+  min-width: 0;
   height: auto;
   min-height: 52px;
   border: 0;
@@ -122,44 +125,97 @@
 }
 .topbar-theme__check { grid-column: 3; }
 
-@media (min-width: 1000px), (min-width: 690px) and (max-width: 900px) {
-  .workspace-header { flex-direction: row; align-items: center; }
-  .workspace-location { padding-inline-end: 0; }
-  .workspace-header .topbar__actions { width: auto; }
+.topbar-help-icon,
+.activity-center__trigger-icon { display: none; }
+
+:is(.topbar-theme__menu, .topbar-import-notice, .workflow-sidebar__additional)[data-floating-placement],
+.topbar .activity-center__popover[data-floating-placement] {
+  position: fixed;
+  inset: auto;
+  left: var(--floating-left);
+  max-width: calc(var(--workspace-effective-width, 100vw) - 16px);
+  max-height: min(var(--floating-limit), var(--floating-preferred-height, 680px));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+:is(.topbar-theme__menu, .topbar-import-notice, .workflow-sidebar__additional)[data-floating-placement="below"],
+.topbar .activity-center__popover[data-floating-placement="below"] { top: var(--floating-edge); }
+
+:is(.topbar-theme__menu, .topbar-import-notice, .workflow-sidebar__additional)[data-floating-placement="above"],
+.topbar .activity-center__popover[data-floating-placement="above"] { bottom: var(--floating-edge); }
+
+.topbar .activity-center__popover[data-floating-placement] { width: min(430px, calc(var(--workspace-effective-width, 100vw) - 16px)); }
+
+:root[data-workspace-compact] .workspace-location {
+  gap: 6px;
+  padding-inline: 8px 0;
+}
+
+:root[data-workspace-compact] .workspace-header > .topbar {
+  min-height: 50px;
+  padding: 3px 8px 3px 4px;
+}
+
+:root[data-workspace-compact] .topbar__actions {
+  width: auto;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+:root[data-workspace-compact] :is(.topbar__workflow, .topbar__utilities) {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+:root[data-workspace-compact] .topbar__utilities { padding: 0; border: 0; }
+
+:root[data-workspace-compact] :is(.topbar-import-button, .activity-center__trigger, .theme-toggle, .topbar-theme__trigger) {
+  min-width: 44px;
+  min-height: 44px;
+  width: auto;
+  justify-content: center;
+  padding-inline: 7px;
+}
+
+:root[data-workspace-compact] .topbar-import-button__label,
+:root[data-workspace-compact] .topbar-import-button__short-label,
+:root[data-workspace-compact] .activity-center__trigger-copy .activity-center__compact-label { display: inline; }
+
+:root[data-workspace-compact] :is(.topbar-import-button__full-label,
+  .activity-center__trigger-copy .activity-center__status-label, .activity-center__trigger-copy small) { display: none; }
+
+:root[data-workspace-compact] .workspace-history button { min-width: 44px; min-height: 44px; }
+
+:root[data-workspace-tight] :is(.workspace-location__label, .activity-center__trigger-copy) { display: none; }
+:root[data-workspace-tight] .activity-center__trigger { position: relative; }
+:root[data-workspace-tight] .activity-center__trigger-icon { display: inline; font-size: 1.125rem; }
+:root[data-workspace-tight] .activity-center__indicator {
+  position: absolute;
+  inset-block-start: 7px;
+  inset-inline-end: 6px;
+}
+
+:root[data-workspace-tight] .activity-center__trigger > b { margin-inline-start: 0; }
+:root[data-workspace-icons] :is(.topbar-import-button__label, .topbar-help-label) { display: none; }
+:root[data-workspace-icons] .topbar-help-icon { display: inline; font-size: 1rem; }
+:root[data-workspace-icons] .topbar-import-button__icon { font-size: 1.125rem; }
+
+/* A native resize can reflow the document before the app zoom listener runs. */
+@media (max-width: 425px) {
+  :root:not([data-workspace-compact]) .app-shell { flex-direction: column; }
+  :root:not([data-workspace-compact]) .workflow-sidebar { width: 100%; flex: none; }
+  :root:not([data-workspace-tight]) .workspace-location { padding-inline: 8px 0; }
+  :root:not([data-workspace-tight]) :is(.workspace-location__label, .activity-center__trigger-copy) { display: none; }
+  :root:not([data-workspace-tight]) .activity-center__trigger-icon { display: inline; }
+  :root:not([data-workspace-compact]) .topbar-import-button__short-label { display: inline; }
+  :root:not([data-workspace-compact]) .topbar-import-button__full-label { display: none; }
 }
 
 @media (max-width: 360px) {
-  .topbar-import-button__full-label { display: none; }
-  .topbar-import-button__short-label { display: inline; }
-}
-
-@media (max-width: 699px) {
-  .workspace-header > .topbar { min-height: 46px; padding: 3px 8px; }
-  .workspace-header .topbar__actions {
-    width: 100%;
-    flex-wrap: nowrap;
-    justify-content: space-between;
-    gap: 5px;
-  }
-  .workspace-header .topbar__workflow,
-  .workspace-header .topbar__utilities { gap: 4px; }
-  .workspace-header .topbar__utilities { padding: 0; border: 0; }
-  .workspace-header .topbar-import-button { min-height: 44px; padding-inline: 9px; gap: 4px; }
-  .workspace-header .activity-center__trigger { min-height: 44px; padding-inline: 9px; gap: 4px; }
-  .workspace-header .activity-center__trigger-copy .activity-center__status-label { display: none; }
-  .workspace-header .activity-center__trigger-copy .activity-center__compact-label { display: block; }
-  .workspace-header .theme-toggle {
-    width: auto;
-    min-width: 40px;
-    min-height: 44px;
-    justify-content: center;
-    padding-inline: 6px;
-  }
-  .workspace-header .topbar-theme__trigger { width: 44px; min-height: 44px; }
-}
-
-@media (max-width: 689px), (min-width: 901px) and (max-width: 999px) {
-  .workspace-location { border-bottom: 1px solid var(--border); }
+  :root:not([data-workspace-icons]) :is(.topbar-import-button__label, .topbar-help-label) { display: none; }
+  :root:not([data-workspace-icons]) .topbar-help-icon { display: inline; }
 }
 
 .workspace-history__notice {

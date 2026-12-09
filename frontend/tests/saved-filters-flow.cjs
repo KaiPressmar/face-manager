@@ -4,6 +4,10 @@ module.exports = async function savedFiltersFlow(browser, errors, newPage, webBa
   const page = await newPage(browser, 1240, 780, errors);
   const trigger = page.getByRole('button', { name: 'Gespeicherte Filter', exact: true });
   const dialog = page.getByRole('dialog', { name: 'Gespeicherte Filter', exact: true });
+  const photoFilters = page.getByRole('button', { name: 'Filter und Sortierung', exact: true });
+  const openPhotoFilters = async () => {
+    if (await photoFilters.getAttribute('aria-expanded') === 'false') await photoFilters.click();
+  };
   const photoSearch = page.getByRole('searchbox', { name: 'Fotos suchen' });
   const reviewSearch = page.getByRole('searchbox', { name: 'Gesichtsgruppe suchen' });
   const savingFilter = (response) =>
@@ -21,14 +25,16 @@ module.exports = async function savedFiltersFlow(browser, errors, newPage, webBa
   try {
     await page.goto(`${webBase}/#/bilder`);
     await photoSearch.fill('Berlin');
+    await openPhotoFilters();
     await page.locator('.library-date-filter summary').click();
     await page.getByLabel('Aufgenommen ab').fill('2024-01-01');
     await page.getByRole('button', { name: 'Zeitraum anwenden', exact: true }).click();
     await save('Berlin-Testfilter');
     await page.getByRole('navigation', { name: 'Hauptnavigation' })
-      .getByRole('button', { name: 'Bilder', exact: true }).click();
+      .getByRole('link', { name: 'Bilder', exact: true }).click();
     assert.equal(await photoSearch.inputValue(), '');
     await page.reload();
+    await openPhotoFilters();
     await trigger.click();
     await dialog.getByRole('button', { name: 'Berlin-Testfilter', exact: true }).click();
     assert.equal(await photoSearch.inputValue(), 'Berlin');
@@ -46,22 +52,28 @@ module.exports = async function savedFiltersFlow(browser, errors, newPage, webBa
     await page.route('**/api/library-identity', (route) => route.fulfill({ json: { library_id: 'saved-filter-separate-library' } }));
     await page.goto(`${webBase}/#/bilder`);
     await page.reload();
+    await openPhotoFilters();
     await trigger.click();
     assert.equal(await dialog.getByRole('button', { name: 'Berlin-Testfilter', exact: true }).count(), 0);
     await page.unroute('**/api/library-identity');
     await page.reload();
+    await openPhotoFilters();
     await trigger.click();
     await dialog.getByRole('button', { name: 'Berlin-Testfilter', exact: true }).waitFor();
-    for (const [hash, name] of [['bilder', 'Berlin-Testfilter'], ['gesichter-pruefen/ohne-namen', 'Offene-Testgruppen']]) {
-      await page.goto(`${webBase}/#/${hash}`);
-      if (!await dialog.isVisible()) await trigger.click();
+    const removeSaved = async (name) => {
       const saved = page.waitForResponse(savingFilter);
       const remove = dialog.getByRole('button', { name: `„${name}“ löschen`, exact: true });
       await remove.click();
       assert.ok((await saved).ok());
       await remove.waitFor({ state: 'detached' });
       await page.keyboard.press('Escape');
-    }
+      await dialog.waitFor({ state: 'hidden' });
+    };
+    await removeSaved('Berlin-Testfilter');
+    await page.goto(`${webBase}/#/gesichter-pruefen/ohne-namen`);
+    await reviewSearch.waitFor();
+    await trigger.click();
+    await removeSaved('Offene-Testgruppen');
 
     console.log('PASS saved filters: dated photo and review predicates, reload, explicit application, and library isolation');
   } finally {

@@ -2,7 +2,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: "Inter", system-ui, sans-serif;
+  font-family: system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
@@ -19,6 +19,11 @@ body {
 
 button {
   font-family: inherit;
+}
+
+:is(input, textarea)::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
 }
 
 /* Consistent, reactive interaction feedback across every control. Component
@@ -3297,11 +3302,9 @@ button:disabled {
   font-size: 10px;
 }
 
-.rename-row__file-actions button:hover,
-.rename-row__file-actions button:focus-visible {
+.rename-row__file-actions button:hover {
   border-color: var(--accent-border);
   color: var(--accent-text);
-  outline: none;
 }
 
 .rename-row--skeleton {

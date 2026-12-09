@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { identityColor } from "../../utils/colors";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { pathBasename } from "../../utils/pathDisplay";
@@ -79,6 +79,7 @@ interface LibraryFilterBarProps {
   actions?: React.ReactNode;
   photoTools?: React.ReactNode;
   activeFilters?: React.ReactNode;
+  photoPanelContext?: number;
 
   /** Optional extra compact control, e.g. the face-overlay toggle. */
   children?: React.ReactNode;
@@ -106,14 +107,43 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
   actions,
   photoTools,
   activeFilters,
+  photoPanelContext,
   children,
 }) => {
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersId = useId();
+  const filtersPanel = useRef<HTMLDivElement>(null);
   const filtersToggle = useRef<HTMLButtonElement>(null);
   const sortControl = useRef<HTMLSelectElement>(null);
+  const photoPanel = photoPanelContext !== undefined;
+
+  useEffect(() => {
+    if (photoPanel) setFiltersOpen(false);
+  }, [photoPanel, photoPanelContext]);
+
+  useEffect(() => {
+    if (!photoPanel || !filtersOpen) return;
+    const dismissOutside = (event: Event) => {
+      if (!(event.target instanceof Node) ||
+          filtersPanel.current?.contains(event.target) ||
+          filtersToggle.current?.contains(event.target) ||
+          document.querySelector('[aria-modal="true"]')) return;
+      setFiltersOpen(false);
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("focusin", dismissOutside);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("focusin", dismissOutside);
+    };
+  }, [photoPanel, filtersOpen]);
+
+  const dismissFilters = () => {
+    filtersToggle.current?.focus({ preventScroll: true });
+    setFiltersOpen(false);
+  };
 
   const selectedSet = useMemo(() => new Set(selectedPersons), [selectedPersons]);
 
@@ -156,7 +186,14 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
 
   return (
     <section className={photoTools ? "filter-bar filter-bar--photos" : "filter-bar"}
-      aria-label="Filter und Sortierung">
+      aria-label="Filter und Sortierung"
+      onKeyDown={photoPanel && filtersOpen ? (event) => {
+        if (event.key !== "Escape" || (event.target as Element).closest('[aria-modal="true"]')) return;
+        if (!filtersPanel.current?.contains(event.target as Node) && event.target !== filtersToggle.current) return;
+        event.preventDefault();
+        event.stopPropagation();
+        dismissFilters();
+      } : undefined}>
       {photoSearch}
       <div className="filter-bar__controls">
         <div className="filter-bar__result" aria-live="polite">
@@ -169,6 +206,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
         <div className="filter-bar__actions">
           {actions}
           <button ref={filtersToggle} type="button" className="filter-bar__control filter-bar__toggle"
+            data-help-anchor={photoPanel ? "photo-filters" : undefined}
             aria-label="Filter und Sortierung" aria-expanded={filtersOpen} aria-controls={filtersId}
             aria-description={activeFilterCount > 0 ? countWithLabel(activeFilterCount, "aktiver Filter", "aktive Filter") : undefined}
             onClick={() => setFiltersOpen((open) => !open)}>
@@ -179,7 +217,13 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
         </div>
       </div>
 
-      <div id={filtersId} className="filter-bar__panel" data-open={filtersOpen}>
+      <div ref={filtersPanel} id={filtersId} className="filter-bar__panel" data-open={filtersOpen}
+        role={photoPanel ? "group" : undefined} aria-label={photoPanel ? "Filteroptionen" : undefined}
+        hidden={photoPanel && !filtersOpen}>
+        {photoPanel && <div className="filter-bar__panel-header">
+          <strong>Filter und Sortierung</strong>
+          <button type="button" className="filter-bar__control" onClick={dismissFilters}>Fertig</button>
+        </div>}
         <div className="filter-bar__tools">
           <div className="filter-bar__tool-group">
             <div className="filter-bar__tool-group-controls">

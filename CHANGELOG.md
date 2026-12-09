@@ -11,6 +11,7 @@ Requests, nicht in diese Versionshinweise.
 
 - Du kannst zwei Originalfotos nebeneinander öffnen und beim Vergleichen Zoom und Ausschnitt koppeln.
 - Speichere häufig verwendete Foto- und Prüffilter unter einem Namen, um sie später wieder zu öffnen.
+- Wähle unter „Darstellung“ deine Akzentfarbe. Face Manager passt sie für helle und dunkle Fenster an, damit Texte und Bedienelemente lesbar bleiben.
 
 ### Verbessert
 
@@ -20,6 +21,7 @@ Requests, nicht in diese Versionshinweise.
 
 - Die Hauptnavigation öffnet jeden Bereich in seiner Standardansicht. Mit den Pfeilen neben dem Bereichsnamen gelangst du zu früheren Ansichten samt Filtern und Auswahl zurück.
 - In jedem Personenprofil sind Fotos, Prüfhinweise und Gesichtskorrektur über dieselben Bereichslinks erreichbar. Über „Alle Personen“ gelangst du mit deiner Suche zurück zur Übersicht.
+- In schmalen und vergrößerten Fenstern passen sich die Kopfzeile und Menüs der verfügbaren Breite an. Fotoergebnisse, Karte und Prüfbelege erscheinen früher im Arbeitsbereich.
 
 - Du kannst Speicherwarnungen für absichtlich getrennte Datenträger unter „Aktivitäten“ ausblenden. Face Manager prüft die Verbindung weiter.
 - Nach dem Wiedereinhängen erkennt Face Manager wieder erreichbare Originale zuverlässiger und aktualisiert die Speicherwarnung unter „Aktivitäten“.
@@ -29,6 +31,7 @@ Requests, nicht in diese Versionshinweise.
 - Unter „Aktivitäten“ siehst du, was die Fotoindizes gerade vorbereiten und worauf sie warten.
 - Bei der Suche nach ähnlichen Fotos wird das ausgewählte Foto bevorzugt vorbereitet, und Suchen in Alben und Personenansichten starten schneller.
 - Bei vorhandener Vorschau zeigt die Galerie das Foto bereits an, während das Original lädt.
+- In der Galerie bleibt das gesamte Foto neben oder über den Bilddetails sichtbar. Eine Listenaktualisierung lässt das geöffnete Foto im Blick.
 - Auch große Sammlungen mit vielen Gesichtern lassen sich zuverlässig importieren und schneller neu gruppieren.
 - Kartenbewegungen werden flüssiger angezeigt und der Reiseverlauf lädt schneller.
 - Große Sicherungsexporte benötigen weniger Arbeitsspeicher.

@@ -17,6 +17,7 @@ import { ThemeMode } from "../../utils/theme";
 import type { SettingsSection } from "../../utils/navigation";
 import PreviewCacheSettings from "./PreviewCacheSettings";
 import OpenPathFolder from "./OpenPathFolder";
+import AccentSettings from "./AccentSettings";
 import SharedLibrarySettings from "./SharedLibrarySettings";
 import SemanticSearchSettings from "./SemanticSearchSettings";
 import VisualSearchSettings from "./VisualSearchSettings";
@@ -376,7 +377,8 @@ const SettingsPage: React.FC<{
   const canSaveFilenameFormat = filenameFormatChanged && !invalidBlockSeparator && !invalidPersonJoiner && !isSaving;
   const [settingsLoadError, setSettingsLoadError] = useState<{ text: string; recoveryRequired: boolean } | null>(null);
   const [settingsLoadAttempt, setSettingsLoadAttempt] = useState(0);
-  const selectedSection = activeSection ?? "erkennung";
+  const settingsPageRef = useRef<HTMLDivElement>(null);
+  const [selectedSection, setSelectedSection] = useState<SettingsSection>(activeSection ?? "erkennung");
   const sharedMaintenanceAvailable = sharedLibrary.resource?.available !== false
     && Boolean(sharedLibrary.resource || sharedLibrary.readError);
   const logLevelChanged = settings !== null && fileLogLevelInput !== settings.file_log_level;
@@ -514,6 +516,42 @@ const SettingsPage: React.FC<{
     });
     return () => window.cancelAnimationFrame(animationFrame);
   }, [activeSection, isLoading]);
+
+  useEffect(() => {
+    const page = settingsPageRef.current;
+    const scroller = page?.closest<HTMLElement>(".page-content");
+    if (!active || isLoading || !page || !scroller) return;
+    const sections = SETTINGS_NAV_ITEMS.flatMap(({ section }) => {
+      const element = page.querySelector<HTMLElement>(`#settings-${section}`);
+      return element ? [{ section, element }] : [];
+    });
+    let frame: number | undefined;
+    const update = () => {
+      frame = undefined;
+      const threshold = scroller.getBoundingClientRect().top + Math.min(96, scroller.clientHeight / 4);
+      let visible: SettingsSection = "erkennung";
+      for (const { section, element } of sections) {
+        if (element.getBoundingClientRect().top > threshold) break;
+        visible = section;
+      }
+      const scrollRange = scroller.scrollHeight - scroller.clientHeight;
+      if (scrollRange > 2 && scroller.scrollTop >= scrollRange - 2) {
+        visible = sections[sections.length - 1]?.section ?? visible;
+      }
+      setSelectedSection(visible);
+    };
+    const measure = () => { frame ??= window.requestAnimationFrame(update); };
+    const resize = new ResizeObserver(measure);
+    resize.observe(page);
+    resize.observe(scroller);
+    scroller.addEventListener("scroll", measure, { passive: true });
+    measure();
+    return () => {
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      resize.disconnect();
+      scroller.removeEventListener("scroll", measure);
+    };
+  }, [active, isLoading]);
 
   const persistStrictness = async (save: StrictnessSave) => {
     if (strictnessSaveInFlightRef.current) {
@@ -898,7 +936,7 @@ const SettingsPage: React.FC<{
   );
 
   return (
-    <div className="settings-page">
+    <div className="settings-page" ref={settingsPageRef}>
       <div className="settings-page__header" id="settings-start">
         <div>
           <h1 className="settings-page__title">Einstellungen</h1>
@@ -1296,6 +1334,7 @@ const SettingsPage: React.FC<{
                   </label>
                 ))}
               </div>
+              <AccentSettings />
               {themeSaveFailed ? (
                 <div className="settings-feedback settings-feedback--error">
                   <p role="alert">Die Darstellung wurde geändert. Die Auswahl konnte nicht gespeichert werden.</p>

@@ -1,0 +1,23 @@
+.shared-library--review .shared-library__case-header--compact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--toolbar-gap);
+}
+
+.shared-library__case-header--compact h3 {
+  flex: 1 1 10rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.shared-library__case-location {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.shared-library__case-location summary {
+  min-block-size: 32px;
+  align-content: center;
+  cursor: pointer;
+}

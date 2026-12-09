@@ -63,7 +63,7 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     await locations.and(page.locator('[aria-pressed=true]')).waitFor();
     assert.equal(await from.inputValue(), '01.01.2025');
     await page.getByRole('navigation', { name: 'Hauptnavigation' })
-      .getByRole('button', { name: 'Karte', exact: true }).click();
+      .getByRole('link', { name: 'Karte', exact: true }).click();
     await page.waitForFunction(() => location.hash === '#/weltkarte');
     await locations.and(page.locator('[aria-pressed=true]')).waitFor();
     assert.equal(await from.count(), 0);
@@ -151,6 +151,7 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     await picker.getByRole('button', { name: 'Bilder hinzufügen', exact: true }).click();
     const notice = page.locator('.topbar-import-notice');
     await notice.waitFor();
+    await page.getByRole('button', { name: 'Auswahl', exact: true }).click();
     await page.getByRole('button', { name: 'Fotobuchbild gestalten', exact: true }).click();
     const book = page.getByRole('dialog', { name: 'Fotobuchbild erstellen' });
     await book.waitFor();
@@ -160,48 +161,62 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     }), 'The import notice intercepts pointer input above the photobook dialog');
     const preview = book.locator('.gps-album-dialog__preview[aria-busy="false"] img');
     await preview.waitFor();
+    const design = book.getByRole('region', { name: 'Fotobuchgestaltung', exact: true });
+    const showDesign = book.getByRole('button', { name: 'Gestaltung', exact: true });
+    const showPreview = book.getByRole('button', { name: 'Vorschau', exact: true });
+    assert.ok(await design.isHidden());
     assert.ok(await book.evaluate((element) => {
       const preview = element.querySelector('img').getBoundingClientRect();
-      const editor = element.querySelector('.gps-album-dialog__editor').getBoundingClientRect();
-      return preview.top < editor.top && preview.bottom <= element.getBoundingClientRect().bottom && element.clientWidth === element.scrollWidth;
+      return preview.height >= 44 && preview.bottom <= element.getBoundingClientRect().bottom && element.clientWidth === element.scrollWidth;
     }), 'The print preview does not fit in the initial narrow dialog');
     const exportPng = book.getByRole('group', { name: 'Datei exportieren' })
       .getByRole('button', { name: 'PNG speichern', exact: true });
-    await book.getByRole('button', { name: 'Zur Gestaltung', exact: true }).click();
-    await book.getByLabel('Layout', { exact: true }).and(page.locator(':focus')).waitFor();
+    await showDesign.click();
+    await design.waitFor();
+    assert.equal(await showDesign.getAttribute('aria-pressed'), 'true');
+    assert.ok(await preview.isHidden());
+    await book.getByLabel('Layout', { exact: true }).waitFor();
     assert.ok(await exportPng.evaluate((button) => {
       const bounds = button.getBoundingClientRect();
       return document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2) === button;
     }), 'The compact export action should remain reachable while editing');
-    await book.getByRole('button', { name: 'Zur Vorschau', exact: true }).click();
-    await book.getByRole('region', { name: 'Druckvorschau' }).and(page.locator(':focus')).waitFor();
+    await showPreview.click();
+    await preview.waitFor();
     await screenshot(page, 'druckvorschau-schmal');
+    await showDesign.click();
     assert.equal(await book.getByLabel('Layout', { exact: true }).inputValue(), 'map');
     const printFormat = book.getByLabel('Format', { exact: true });
     const originalFormat = await printFormat.inputValue();
     await printFormat.selectOption('book-spread');
+    await showPreview.click();
     await book.getByText('560 × 210 mm · 300 dpi · 6614 × 2480 px').waitFor();
     await book.locator('.gps-album-dialog__fold-guide').waitFor();
     await page.waitForFunction(() => document.querySelector('.gps-album-dialog__preview img')?.naturalWidth === 6614);
     const spread = await preview.evaluate((image) => fetch(image.src).then((response) => response.text()));
     assert.doesNotMatch(spread, /fold-guide|Falzzone/);
+    await showDesign.click();
     await book.getByRole('checkbox', { name: 'Falzzone anzeigen' }).uncheck();
-    await book.locator('.gps-album-dialog__fold-guide').waitFor({ state: 'hidden' });
+    await showPreview.click();
+    await book.locator('.gps-album-dialog__fold-guide').waitFor({ state: 'detached' });
+    await showDesign.click();
     await printFormat.selectOption(originalFormat);
     await book.getByLabel('Layout', { exact: true }).selectOption('list');
+    await showPreview.click();
     await book.getByRole('button', { name: 'Nächste Seite', exact: true }).click();
     const pages = book.getByRole('group', { name: 'Fotobuchseiten' });
     await pages.getByText(/Seite 2 von /).waitFor();
     await verifyBrowserExports(page, book);
+    await showDesign.click();
     const title = book.getByLabel('Titel', { exact: true });
     await title.fill('Geändertes Fotobuch');
-    await book.getByText('Vorschau wird aktualisiert …', { exact: true }).waitFor();
+    await showPreview.click();
     assert.ok(await pages.getByText(/Seite 2 von /).isVisible(), 'Pagination disappeared while replacing the preview');
 
     const discard = page.getByRole('dialog', { name: 'Änderungen am Fotobuch verwerfen?' });
     await page.evaluate(() => history.back());
     await discard.waitFor();
     await discard.getByRole('button', { name: 'Weiter bearbeiten', exact: true }).click();
+    await showDesign.click();
     assert.equal(await title.inputValue(), 'Geändertes Fotobuch');
     await page.keyboard.press('Escape');
     await discard.getByRole('button', { name: 'Entwurf verwerfen', exact: true }).click();
@@ -209,8 +224,8 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     await page.getByRole('button', { name: 'Fotobuchbild gestalten', exact: true }).and(page.locator(':focus')).waitFor();
     assert.equal(new URL(page.url()).hash, '#/weltkarte');
     await journey.and(page.locator('[aria-pressed=true]')).waitFor();
-    await verifyDraftSaveAndClose(page, webBase, apiBase, route, albumId);
     await page.setViewportSize({ width: 1212, height: 799 });
+    await verifyDraftSaveAndClose(page, webBase, apiBase, route, albumId);
     await verifyTravelDraftShortcut(page, webBase, apiBase);
     await verifySavedMapScope(page, webBase, apiBase);
     console.log('PASS compact map, album history and reset, stable map refresh, visible provenance, narrow print preview and draft Back');
@@ -368,7 +383,7 @@ async function verifySavedMapScope(page, webBase, apiBase) {
     await book.getByRole('button', { name: 'Schließen', exact: true }).click();
     await page.getByRole('button', { name: 'Entwurf speichern und schließen', exact: true }).click();
     await book.waitFor({ state: 'hidden' });
-    await page.getByRole('button', { name: 'Bilder', exact: true }).click();
+    await page.getByRole('link', { name: 'Bilder', exact: true }).click();
     await page.getByRole('button', { name: 'Alben', exact: true }).click();
     await page.getByRole('button', { name: `Fotobuchentwurf öffnen · ${name}`, exact: true }).click();
     await book.getByText('1 Foto im Kartenausschnitt', { exact: true }).waitFor();
@@ -418,7 +433,7 @@ async function verifyDraftSaveAndClose(page, webBase, apiBase, albumRoute, album
   const album = await response.json();
   assert.equal(album.layout_draft.title, title);
 
-  await page.getByRole('button', { name: 'Bilder', exact: true }).click();
+  await page.getByRole('link', { name: 'Bilder', exact: true }).click();
   await page.getByRole('button', { name: 'Alben', exact: true }).click();
   const library = page.getByRole('dialog', { name: 'Fotoalben' });
   await library.getByText('Reisealbum · 12 Fotos · 01.01.2025 – 31.12.2025', { exact: true }).waitFor();
@@ -454,6 +469,7 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     const mapButton = panes.getByRole('button', { name: 'Karte', exact: true });
     const photoButton = panes.getByRole('button', { name: 'Fotos', exact: true });
     const filters = page.getByRole('button', { name: 'Kartenfilter', exact: true });
+    const selection = page.getByRole('button', { name: 'Auswahl', exact: true });
     const map = page.getByRole('group', { name: 'Weltkarte mit Fotostandorten' });
     const results = page.locator('#gps-map-results');
     await map.waitFor();
@@ -461,8 +477,9 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     assert.equal(await mapButton.getAttribute('aria-pressed'), 'true');
     assert.equal(await results.isHidden(), true);
     assert.equal(await filters.getAttribute('aria-expanded'), 'false');
+    assert.equal(await selection.getAttribute('aria-expanded'), 'false');
     const journeyAction = page.getByRole('button', { name: 'Verlauf dieser Auswahl', exact: true });
-    await journeyAction.waitFor();
+    assert.ok(await journeyAction.isHidden());
     const wideFont = await page.addStyleTag({ content: '.gps-page { font-family: "DejaVu Sans Mono", monospace; }' });
     const frame = await map.boundingBox();
     const viewport = page.viewportSize();
@@ -477,10 +494,24 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
       })));
       assert.fail(`The map does not fit in the initial compact workspace: ${JSON.stringify({ frame, viewport, layout })}`);
     }
-    const journeyActionFrame = await journeyAction.boundingBox();
-    assert.ok(journeyActionFrame && journeyActionFrame.y >= frame.y + frame.height, 'Journey action should follow the compact map');
     await wideFont.evaluate((element) => element.remove());
+    await page.setViewportSize({ width: 320, height: 568 });
+    const visiblePixels = (locator) => locator.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      return Math.min(innerHeight, bounds.bottom) - Math.max(0, bounds.top);
+    });
+    assert.ok(await visiblePixels(map) >= 44, 'The map should appear before scrolling');
+    await photoButton.click();
+    const photo = results.locator('.gps-page__photo').first();
+    await photo.waitFor();
+    assert.ok(await visiblePixels(photo) >= 44, 'The selected results should show a photo before scrolling');
+    await mapButton.click();
     await screenshot(page, 'fotokarte-schmal');
+    await selection.click();
+    await journeyAction.waitFor();
+    await journeyAction.press('Escape');
+    await selection.and(page.locator(':focus')).waitFor();
+    await page.setViewportSize({ width: 320, height: 760 });
     const positioning = page.locator('details').filter({ hasText: 'Karte positionieren' });
     const mapViewport = positioning.getByLabel('Kartenausschnitt', { exact: true });
     const country = positioning.getByLabel('Land auf Karte finden', { exact: true });
@@ -565,7 +596,8 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     assert.equal(await photoButton.getAttribute('aria-pressed'), 'true');
     assert.ok(await results.evaluate((element) => document.activeElement === element), 'A marker did not transfer focus to its photos');
     assert.equal(await results.evaluate((element) => element.scrollTop), 0);
-    await results.getByRole('button', { name: 'Fotoorte auf Karte zeigen', exact: true }).press('Enter');
+    await selection.click();
+    await page.getByRole('button', { name: 'Fotoorte auf Karte zeigen', exact: true }).press('Enter');
     await map.waitFor();
     await mapButton.and(page.locator(':focus')).waitFor();
     await photoButton.click();

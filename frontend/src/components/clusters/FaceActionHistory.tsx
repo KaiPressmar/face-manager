@@ -5,6 +5,7 @@ import {
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { subscribeToTopic } from "../../utils/events";
 import { countWithLabel } from "../../utils/germanFormatting";
+import "./face-action-history.css";
 
 const dateLabel = new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "short" });
 
@@ -128,8 +129,7 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
       {!compact && controls}
       {history && <button ref={historyButton} type="button" className="secondary-button face-action-history__open"
         aria-label="Änderungsverlauf" onClick={() => setOpen(true)}>
-        <span className="face-action-history__label">Änderungsverlauf</span>
-        <span className="face-action-history__label-compact">Verlauf</span>
+        {compact ? "Verlauf" : "Änderungsverlauf"}
       </button>}
     </div>
     {history && open && <div className="modal-backdrop" onMouseDown={(event) => {

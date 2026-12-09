@@ -101,9 +101,29 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     await showOnMap.waitFor({ state: 'hidden' });
     await assertPhotoFits(gallery, 3200, 1000);
     const details = gallery.getByRole('button', { name: 'Bilddetails', exact: true });
+    const detailsPanel = gallery.getByRole('region', { name: 'Bilddetails', exact: true });
     assert.equal(await gallery.getByRole('button', { name: /^Speicherort öffnen/ }).count(), 0);
     await details.click();
     const openLocation = gallery.getByRole('button', { name: 'Speicherort öffnen: /fixture/1.jpg', exact: true });
+    for (const [width, height] of [[440, 640], [320, 315], [1200, 420], [800, 650], [1680, 900]]) {
+      await page.setViewportSize({ width, height });
+      assert.equal(await details.getAttribute('aria-expanded'), 'true');
+      await detailsPanel.waitFor();
+      await assertPhotoFits(gallery, 3200, 1000, { unobscured: true, minWidth: 110, minHeight: 35 });
+      if (width === 800) await assertRenderedLabel(gallery, 'Ähnliche Fotos');
+    }
+    await page.keyboard.press('ArrowRight');
+    await showOnMap.waitFor();
+    for (const [width, height] of [[440, 640], [320, 315], [1200, 420], [800, 650], [1680, 900]]) {
+      await page.setViewportSize({ width, height });
+      await detailsPanel.waitFor();
+      await assertPhotoFits(gallery, 1000, 3200, {
+        unobscured: true, minWidth: width === 320 ? 22 : 40, minHeight: width === 320 ? 70 : 128,
+      });
+      if (width === 800) await assertRenderedLabel(gallery, 'Auf Karte zeigen');
+    }
+    await page.setViewportSize({ width: 1024, height: 650 });
+    await page.keyboard.press('ArrowLeft');
     await page.route('**/api/images/1001/open-location', (route) => {
       assert.deepEqual(route.request().postDataJSON(), { image_path: '/fixture/1.jpg' });
       return route.fulfill({ status: 204 });
@@ -264,17 +284,31 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     await page.keyboard.press('Control+0');
     await page.waitForFunction(() => Number(document.documentElement.style.zoom) === 1);
 
-    await page.setViewportSize({ width: 375, height: 650 });
+    await page.setViewportSize({ width: 320, height: 568 });
     await hasVisibleCard();
     await scroll(0);
-    // The first card must mount at the top even when browser fonts place it
-    // below the initial viewport behind the compact filter controls.
     const firstCompactCard = page.locator('.image-window__card [data-image-id="1001"]');
-    await firstCompactCard.waitFor({ state: 'attached' });
-    await firstCompactCard.scrollIntoViewIfNeeded();
-    await hasVisibleCard();
+    const visiblePhotoHeight = () => firstCompactCard.evaluate((card) => {
+      const photo = card.querySelector('img');
+      if (!photo?.complete || !photo.naturalWidth) return 0;
+      const rect = photo.getBoundingClientRect();
+      const pane = card.closest('.page-content').getBoundingClientRect();
+      return Math.max(0, Math.min(rect.bottom, pane.bottom, innerHeight) - Math.max(rect.top, pane.top));
+    });
+    await firstCompactCard.locator('img').evaluate((photo) => photo.decode());
+    assert.ok(await visiblePhotoHeight() >= 44, 'The first compact photo must show at least 44 px before scrolling');
     const filters = page.getByRole('button', { name: 'Filter und Sortierung', exact: true });
-    await filters.click();
+    await filters.press('Enter');
+    const filterPanel = page.getByRole('group', { name: 'Filteroptionen' });
+    await filterPanel.waitFor();
+    const compactPhoto = await firstCompactCard.boundingBox();
+    const filterBounds = await filterPanel.boundingBox();
+    assert.ok(filterBounds.y >= 0 && filterBounds.y + filterBounds.height <= compactPhoto.y,
+      'The open filter panel must fit above the results at 320 × 568');
+    await filterPanel.getByRole('combobox', { name: 'Sortierung', exact: true }).press('Escape');
+    await filterPanel.waitFor({ state: 'hidden' });
+    await filters.and(page.locator(':focus')).waitFor();
+    await filters.press('Enter');
     await page.getByText('Zeitraum', { exact: true }).click();
     await page.getByLabel('Aufgenommen ab').fill('2025-12-25');
     await page.getByLabel('Aufgenommen bis').fill('2025-12-01');
@@ -302,6 +336,31 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     await dateChip.waitFor({ state: 'hidden' });
     await filters.and(page.locator(':focus')).waitFor();
 
+    const refreshedId = 1005;
+    const refreshedPhoto = photos.find(photo => photo.id === refreshedId);
+    const refreshedDetail = `**/api/images/${refreshedId}/detail`;
+    await page.route(refreshedDetail, route => deleted.has(refreshedId)
+      ? route.fulfill({ status: 404, json: { detail: 'Foto nicht gefunden.' } })
+      : route.fulfill({ json: { ...refreshedPhoto, filename: 'Foto 5 aktualisiert' } }));
+    const publishRefresh = () => page.evaluate(() => window.galleryEvents.dispatchEvent(
+      new MessageEvent('clusters', { data: JSON.stringify({ reason: 'image_deleted' }) }),
+    ));
+    await page.getByRole('button', { name: 'Foto 5 in Galerie öffnen', exact: true }).click();
+    const refreshedOriginal = gallery.locator(`.gallery-image:not(.gallery-image--preview)[src*="/images/${refreshedId}/file"]`);
+    await refreshedOriginal.waitFor();
+    outOfWindow.add(refreshedId);
+    const retainedDetail = page.waitForResponse(refreshedDetail);
+    await publishRefresh();
+    assert.equal((await retainedDetail).status(), 200);
+    await page.locator(`[data-image-id="${refreshedId}"]`).waitFor({ state: 'detached' });
+    await gallery.getByText('Foto 5 aktualisiert', { exact: true }).waitFor();
+    await refreshedOriginal.waitFor();
+    deleted.add(refreshedId);
+    const removedDetail = page.waitForResponse(refreshedDetail);
+    await publishRefresh();
+    assert.equal((await removedDetail).status(), 404);
+    await gallery.waitFor({ state: 'hidden' });
+
     await page.getByRole('button', { name: 'Fotos auswählen', exact: true }).click();
     await page.getByRole('button', { name: 'Foto 1 auswählen', exact: true }).click();
     await page.getByRole('button', { name: 'Foto 2 auswählen', exact: true }).click();
@@ -317,14 +376,14 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     assert.deepEqual(checked, [[1001, 1002]], 'Lookup should confirm missing IDs outside the currently loaded window');
     await page.goto(`${webBase}/#/weltkarte/foto/1001`);
     await page.getByRole('alert').filter({ hasText: 'Für dieses Foto ist kein Standort mehr verfügbar.' }).waitFor();
-    console.log('PASS windowed gallery: photo fit at workspace zoom, map location, details Back, pagination, compact filter focus and authoritative deletion');
+    console.log('PASS windowed gallery: unobscured originals with details open, action labels, workspace zoom, live refresh, details Back, pagination, filter focus and authoritative deletion');
   } finally {
     await page.close();
   }
 };
 
-async function assertPhotoFits(gallery, width, height) {
-  await gallery.page().waitForFunction(({ width, height }) => {
+async function assertPhotoFits(gallery, width, height, { unobscured = false, minWidth = 0, minHeight = 0 } = {}) {
+  await gallery.page().waitForFunction(({ width, height, unobscured, minWidth, minHeight }) => {
     const photo = document.querySelector('.gallery-image:not(.gallery-image--preview)');
     if (photo?.naturalWidth !== width || photo.naturalHeight !== height || !photo.parentElement) return false;
     const photoBounds = photo.getBoundingClientRect();
@@ -336,9 +395,49 @@ async function assertPhotoFits(gallery, width, height) {
     const availableWidth = stageBounds.width - (parseFloat(padding.paddingLeft) + parseFloat(padding.paddingRight)) * scale;
     const availableHeight = stageBounds.height - (parseFloat(padding.paddingTop) + parseFloat(padding.paddingBottom)) * scale;
     const photoScale = Math.min(availableWidth / width, availableHeight / height);
+    if (unobscured) {
+      // Geometry alone passes if a drawer clips or covers an otherwise correctly sized image.
+      const sample = [0.05, 0.5, 0.95];
+      if (!sample.every(x => sample.every(y => document.elementFromPoint(
+        photoBounds.left + x * photoBounds.width,
+        photoBounds.top + y * photoBounds.height,
+      ) === photo))) return false;
+    }
     return photoScale > 0 &&
+      photoBounds.width >= minWidth && photoBounds.height >= minHeight &&
       Math.abs(galleryBounds.width - innerWidth) <= 1 && Math.abs(galleryBounds.height - innerHeight) <= 1 &&
       Math.abs(photoBounds.width - width * photoScale) <= 2 && Math.abs(photoBounds.height - height * photoScale) <= 2 &&
       photoBounds.left >= 0 && photoBounds.top >= 0 && photoBounds.right <= innerWidth && photoBounds.bottom <= innerHeight;
-  }, { width, height });
+  }, { width, height, unobscured, minWidth, minHeight }).catch(async (error) => {
+    const viewport = gallery.page().viewportSize();
+    const context = unobscured ? 'with details open and no photo overlap' : 'in the gallery';
+    const layout = await gallery.evaluate((element) => {
+      const photo = element.querySelector('.gallery-image:not(.gallery-image--preview)');
+      if (!photo) return null;
+      const image = photo.getBoundingClientRect();
+      const stage = photo.closest('.gallery-stage').getBoundingClientRect();
+      const hits = [0.05, 0.5, 0.95].map(x => [0.05, 0.5, 0.95].map(y =>
+        document.elementFromPoint(image.left + x * image.width, image.top + y * image.height)?.className));
+      return { image, stage, hits };
+    });
+    throw new Error(`The ${width}×${height} original did not fit at ${viewport.width}×${viewport.height} ${context}: ${JSON.stringify(layout)}`, { cause: error });
+  });
+}
+
+async function assertRenderedLabel(gallery, name) {
+  const button = gallery.getByRole('button', { name, exact: true });
+  await button.waitFor();
+  const textWidth = await button.evaluate((element, label) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let text;
+    while ((text = walker.nextNode()) && text.textContent.trim() !== label) {
+      // Ignore icons and layout whitespace.
+    }
+    if (!text || Number.parseFloat(getComputedStyle(text.parentElement).fontSize) === 0) return 0;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const bounds = range.getBoundingClientRect();
+    return bounds.left >= 0 && bounds.right <= innerWidth ? bounds.width : 0;
+  }, name);
+  assert.ok(textWidth > 10, `The ${name} button must render its text at 800 px`);
 }

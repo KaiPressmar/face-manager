@@ -87,7 +87,13 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     await page.getByRole('button', { name: 'Aufnahmezeitraum entfernen' }).waitFor();
     const opener = page.getByRole('button', { name: 'Fotos nach Inhalt suchen', exact: true });
     const dialog = page.getByRole('dialog', { name: 'Fotos nach Inhalt suchen', exact: true });
-    await opener.click();
+    const modes = page.getByRole('button', { name: 'Sucharten', exact: true });
+    await modes.press('Enter');
+    await opener.press('Escape');
+    await opener.waitFor({ state: 'hidden' });
+    await modes.and(page.locator(':focus')).waitFor();
+    await modes.press('Enter');
+    await opener.press('Enter');
     await dialog.getByRole('button', { name: 'Modell herunterladen und installieren' }).click();
     await dialog.getByText('Das Modellpaket ist gerade nicht erreichbar.', { exact: true }).waitFor();
     await dialog.locator('input[type="file"]').setInputFiles({ name: 'Modell.zip', mimeType: 'application/zip', buffer: zip });

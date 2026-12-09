@@ -19,6 +19,22 @@
   font-size: var(--font-body);
 }
 
+:is(.assignment-review, .assignment-review__dialog) .secondary-button {
+  border-color: transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+  font-size: var(--font-control);
+  font-weight: 650;
+}
+
+:is(.assignment-review, .assignment-review__dialog) .secondary-button:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
+  transform: none;
+}
+
 .assignment-review__heading,
 .assignment-review__filters {
   display: flex;
@@ -249,6 +265,26 @@
 .assignment-review__detail > header {
   display: grid;
   gap: 5px;
+}
+
+.assignment-review__case-context {
+  display: grid;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: var(--font-control);
+}
+
+.assignment-review[data-case-open] {
+  gap: 8px;
+}
+
+.assignment-review[data-case-open] .assignment-review__heading h1 {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .assignment-review__coverage,

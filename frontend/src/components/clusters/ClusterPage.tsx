@@ -182,6 +182,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const profileCorrection = profileId !== undefined;
   const proposalDetail = navigationTarget?.proposal;
   const [matchesCompact, setMatchesCompact] = useState(() => window.matchMedia(COMPACT_REVIEW_QUERY).matches);
+  const [narrowReviewNav, setNarrowReviewNav] = useState(() => window.innerWidth <= 600);
   const compact = matchesCompact && Boolean(onNavigateReview);
   const hasGroupDestination = navigationTarget?.clusterId !== undefined || Boolean(navigationTarget?.groupKey);
   const compactDetail = compact && !profileCorrection && hasGroupDestination;
@@ -2077,6 +2078,31 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const savedReviewFilters = active && !compactDetail && !sharedReviewActive && <SavedReviewFilters
     value={{ view: workspaceView, search: workspaceView === "suggestions" ? "" : clusterSearch.trim() }}
     canSave={!importJobId} onApply={applySavedReviewFilter} compact={hasCompactList} />;
+  useLayoutEffect(() => {
+    const page = reviewPageRef.current;
+    if (!page) return;
+    const update = () => {
+      if (page.clientWidth) setNarrowReviewNav(page.clientWidth <= 600);
+    };
+    const observer = new ResizeObserver(update);
+    update();
+    observer.observe(page);
+    return () => observer.disconnect();
+  }, []);
+
+  const secondaryReviewNavigation = <div className="person-review-navigation__secondary">
+    <button type="button" onClick={() => onNavigateReview?.({ reviewView: "assignments" })}>Auffällige Zuordnungen</button>
+    <button type="button" aria-current={!sharedReviewActive && workspaceView === "people" ? "page" : undefined}
+      onClick={() => selectWorkspaceView("people")}>Alle Zuordnungen</button>
+    <button type="button" aria-current={!sharedReviewActive && workspaceView === "archive" ? "page" : undefined}
+      onClick={() => selectWorkspaceView("archive")}>Aussortiert <b>{listReady ? archivedFaceCount.toLocaleString() : "–"}</b></button>
+    {sharedLibrary.configured && <a aria-current={sharedReviewActive ? "page" : undefined}
+      href={navigationHash({ page: "review", reviewView: "shared" })}>Abgleich prüfen</a>}
+    {!hasCompactList && savedReviewFilters}
+  </div>;
+  const additionalReviewSection = sharedReviewActive ? "Abgleich"
+    : workspaceView === "archive" ? "Aussortiert"
+    : workspaceView === "people" ? "Alle Zuordnungen" : undefined;
 
   return (
     <div
@@ -2126,7 +2152,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         </div>}
       </div>
 
-      {!profileCorrection && !proposalDetail && <nav className="person-review-navigation" aria-label="Prüfbereiche">
+      {!profileCorrection && !proposalDetail && <nav className="person-review-navigation"
+        data-narrow={narrowReviewNav || undefined} aria-label="Prüfbereiche">
         <div className="person-review-navigation__primary">
           <button type="button" onClick={() => onNavigateReview?.({ reviewView: "directory" })}>Personenverzeichnis</button>
           {([["suggestions", "Vorschläge", suggestionCount], ["open", "Ohne Namen", allOpenClusters.length]] as const).map(([view, label, count]) => (
@@ -2137,16 +2164,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
             </button>
           ))}
         </div>
-        <div className="person-review-navigation__secondary">
-          <button type="button" onClick={() => onNavigateReview?.({ reviewView: "assignments" })}>Auffällige Zuordnungen</button>
-          <button type="button" aria-current={!sharedReviewActive && workspaceView === "people" ? "page" : undefined}
-            onClick={() => selectWorkspaceView("people")}>Alle Zuordnungen</button>
-          <button type="button" aria-current={!sharedReviewActive && workspaceView === "archive" ? "page" : undefined}
-            onClick={() => selectWorkspaceView("archive")}>Aussortiert <b>{listReady ? archivedFaceCount.toLocaleString() : "–"}</b></button>
-          {sharedLibrary.configured && <a aria-current={sharedReviewActive ? "page" : undefined}
-            href={navigationHash({ page: "review", reviewView: "shared" })}>Abgleich prüfen</a>}
-          {!hasCompactList && savedReviewFilters}
-        </div>
+        {narrowReviewNav ? <details className="person-review-navigation__more">
+          <summary>{additionalReviewSection ?? "Weitere Prüfbereiche"}</summary>
+          {secondaryReviewNavigation}
+        </details> : secondaryReviewNavigation}
       </nav>}
 
       {sharedReviewActive && <SharedLibraryReview controller={sharedLibrary} />}
