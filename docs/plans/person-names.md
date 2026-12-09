@@ -7,8 +7,13 @@ sich Vorname, Nachname und Spitzname getrennt pflegen. Jede Ansicht zeigt einen
 kurzen, **immer eindeutigen** Anzeigenamen. Bestehende Bibliotheken werden beim
 Öffnen automatisch und verlustfrei aufgeteilt.
 
-Der Plan wurde nach einer Recherche zu anderen Anwendungen und einem
-unabhängigen Review gegen den Code überarbeitet (Abschnitt „Review-Ergebnis“).
+**Hauptgrund ist die Dateibenennung.** Unter „Dateinamen“ lässt sich wählen,
+welche Namensform in Dateinamen geschrieben wird. Auch wer vollständige Namen
+pflegt, kann zum Beispiel nur die Vornamen übernehmen:
+„IMG_1234 Anna, Tom.jpg“ statt „IMG_1234 Anna Müller, Tom Schmidt.jpg“.
+
+Der Plan wurde nach einer Recherche zu anderen Anwendungen und zwei
+unabhängigen Reviews gegen den Code überarbeitet (Abschnitt „Review-Ergebnis“).
 
 ## Begriffe
 
@@ -239,15 +244,18 @@ Bei allen Beispielen bleibt der vollständige Name die ursprüngliche Eingabe.
 
 ### Ort der Berechnung
 
-Die einzige Implementierung liegt im Frontend: `computePersonLabels(persons)`
-in `utils/personNames.ts`. Der Personenspeicher hält ohnehin alle Personen. Die
-Live-Vorschau im Formular rechnet daher ohne Serveranfrage, auch die Auswirkung
-auf andere Personen. Das Backend kennt Anzeigenamen nicht. Es sortiert nach
-einem Schlüssel, der dieselbe Reihenfolge ergibt (siehe Schnittstellen).
+Die einzige Implementierung liegt im Backend:
+`compute_person_labels(persons, base=...)` in `services/person_names.py`.
+Sie wird auch für Dateinamen gebraucht (Namensform „Anzeigename“ und
+Unterscheidung gleicher Vornamen in einem Foto, siehe unten). Das Ergebnis wird
+unter dem Cache-Tag `persons` zwischengespeichert. `GET /api/persons` liefert es
+mit. Die Live-Vorschau im Formular fragt `POST /api/persons/name-preview` mit
+200 ms Verzögerung. Der Server läuft lokal, eine Abfrage kostet wenige
+Millisekunden.
 
 ### Regeln
 
-- `key(s)` = NFC + `toLocaleLowerCase("de")` + Leerzeichen zusammengefasst.
+- `key(s)` = NFC + `casefold()` + Leerzeichen zusammengefasst.
   Akzente zählen: „Max“ und „Mäx“ sind verschieden, weil sie sichtbar
   verschieden sind. Akzente werden nur beim Suchen ignoriert.
 - **Basis** ist der Spitzname, sonst der Vorname, sonst der Nachname, sonst
@@ -256,8 +264,9 @@ einem Schlüssel, der dieselbe Reihenfolge ergibt (siehe Schnittstellen).
   die Basis.
 - **Stufe 1, Nachnamensanfang:**
   - Verglichen wird der Kern des Nachnamens ohne vorangestellte Zusätze („von
-    Berg“ wird „Berg“), Graphem für Graphem nach `key`. Graphemgrenzen liefert
-    `Intl.Segmenter`.
+    Berg“ wird „Berg“), Graphem für Graphem nach `key`. Ein Graphem ist ein
+    Grundzeichen mit folgenden Kombinationszeichen, Variantenselektoren und
+    ZWJ-Folgen, ohne zusätzliche Abhängigkeit.
   - Jede Person erhält die kleinste Länge k ≥ 1, die sie von jedem anderen
     Nachnamen der Gruppe unterscheidet. Das ist 1 plus der längste gemeinsame
     Anfang mit einem anderen Mitglied.
@@ -302,12 +311,97 @@ Anzeigename „Anna M.“. Eindeutigkeit hat Vorrang. Das Formular zeigt diese
 Auswirkung vor dem Speichern. Wer einen festen Anzeigenamen möchte, vergibt einen
 Spitznamen.
 
+## Personennamen in Dateinamen
+
+### Namensform
+
+Neue Einstellung `filename_person_name_form` in den App-Einstellungen, neben
+`filename_person_joiner` und `filename_person_block_separator`. Sie gilt für
+Liste, Zählung, Vorschau und Umbenennen. Zur Auswahl stehen:
+
+| Wert | Beschriftung | Beispiel für Anna Müller „Anni“ | Rückfall ohne den Teil |
+| --- | --- | --- | --- |
+| `full` (Standard) | Vollständiger Name | Anna Müller | – |
+| `first` | Vorname | Anna | Spitzname, Nachname, vollständiger Name |
+| `nickname` | Spitzname oder Vorname | Anni | Vorname, Nachname, vollständiger Name |
+| `display` | Wie in Face Manager angezeigt | Anni bzw. Anna M. | – |
+
+- Der Standard `full` entspricht dem bisherigen Verhalten. Bestehende
+  Bibliotheken benennen ohne Zutun weiter wie bisher.
+- Bei `first` wird der ganze Vorname mit Zweitnamen geschrieben („Anna Maria“).
+- Bei `first` und `nickname` können zwei verschiedene Personen **im selben
+  Foto** dieselbe Form haben, etwa zwei Annas. Dann unterscheidet der
+  Anzeigenamen-Algorithmus nur diese Personen des Fotos: „Anna M., Anna S.“.
+  Bisher hätte `_dedupe_names_in_order` beide zu einer „Anna“ zusammengefasst.
+  Fotos mit nur einer Anna bekommen nur „Anna“.
+- **In Dateinamen steht kein Abkürzungspunkt:** „Anna M“ statt „Anna M.“. So
+  entsteht kein „Anna M..jpg“, und unter Windows endet ein Name nie auf einen
+  Punkt.
+- Die Form `display` hängt von allen Personen der Bibliothek ab. Kommt eine
+  zweite Anna hinzu, schlägt „Dateinamen“ für bereits benannte Fotos „Anna M“
+  vor. Der Hinweis unter der Auswahl sagt das: „Kann sich ändern, wenn
+  Personen mit gleichem Vornamen hinzukommen.“
+- `dedupe` erfolgt künftig über die Personen-ID, nicht über den Text.
+- `persons`-Filter und Zählungen bleiben unverändert.
+
+### Vorhandenen Namensblock erkennen
+
+Heute erkennt `_extract_trailing_person_names` einen vorhandenen Namensblock nur
+über die **aktuellen** Namen der Personen im Foto. Ohne Anpassung würde ein
+Wechsel der Namensform den alten Block nicht ersetzen. Aus „IMG_1234 Anna
+Müller, Tom Schmidt.jpg“ würde dann „IMG_1234 Anna Müller, Tom Schmidt Anna,
+Tom.jpg“.
+
+- `build_person_filename_preview` erhält je Person im Foto die zu schreibende
+  Form und zusätzlich **alle bekannten Formen**:
+  - vollständiger Name
+  - Vorname
+  - Spitzname
+  - Vorname mit Nachname
+  - globaler Anzeigename mit und ohne Abkürzungspunkt
+  - die fotobezogenen Unterscheidungsformen
+- Der Block wird erkannt, wenn er vollständig aus Formen von Personen dieses
+  Fotos besteht. Längste Form zuerst, Groß- und Kleinschreibung egal, wie
+  bisher.
+- Erkannt wird ein Block nur, wenn jede Person höchstens einmal vorkommt. Kurze
+  Formen wie „Anna“ werden damit nicht mit beliebigem Dateitext verwechselt.
+  Wie bisher muss vor dem Block das Trennzeichen stehen und der ganze Rest des
+  Dateinamens bis zur Endung aus Namen bestehen.
+- Der Vergleich „nichts zu tun“ läuft über die Personen-IDs und die geschriebene
+  Form. Ein Foto mit „Anna Müller“ erscheint also nach dem Wechsel auf
+  „Vorname“ als Vorschlag „Anna“, nach dem Umbenennen nicht mehr.
+- Die Längenbegrenzung kürzt wie bisher nur ganze Namen. Kürzere Formen passen
+  häufiger vollständig.
+
+### Einstellungen und Dateinamen-Seite
+
+- **Einstellungen → Dateinamen:** neue Karte „Welcher Name?“ vor „Zwischen
+  Dateiname und Namen“.
+  - Optionsgruppe mit den vier Formen und je einer Beispielzeile.
+  - Die Live-Vorschau des Musters nutzt die Beispielpersonen „Anna Müller
+    (Spitzname Anni)“ und „Tom Schmidt“ statt „Kai“/„Regina“, damit die Formen
+    unterscheidbar sind.
+  - Speichern über denselben Knopf wie die Trennzeichen
+    (`PATCH /api/settings` mit `filename_person_name_form`,
+    `renames_changed=True`).
+  - Die Erklärung unterhalb der Liste gilt auch für `display` (siehe oben).
+- **Dateinamen-Seite (`ImageRenamePage`):**
+  - Neben dem Muster steht die aktive Namensform, mit Link „Ändern“ zu den
+    Einstellungen.
+  - Die Liste zeigt die Namen so, wie sie geschrieben werden.
+  - Im Detail stehen als Tooltip die vollständigen Namen.
+- Cache-Schlüssel für Liste und Zählung enthalten die Namensform. Der Tag
+  `persons` ist schon enthalten.
+
 ## Schnittstellen (Backend)
 
 | Route | Änderung |
 | --- | --- |
-| `GET /api/persons` | Bleibt eine Liste. Je Eintrag zusätzlich `first_name`, `last_name`, `nickname`, `name_needs_review`. |
-| `GET /api/person-directory`, `/{id}`, `/{id}/photos` | Einträge mit denselben Feldern. Neuer Parameter `needs_review`. |
+| `GET /api/persons` | Bleibt eine Liste. Je Eintrag zusätzlich `first_name`, `last_name`, `nickname`, `name_needs_review`, `label`, `qualified`. |
+| `POST /api/persons/name-preview` (neu) | Nimmt `person_id` (optional) mit `first_name`, `last_name`, `nickname` und optional `name` an. Liefert ohne Schreibzugriff: `label`, `full_name` (Vorschlag), `name_conflict` (`{id, name}` einer Person mit gleichem vollständigem Namen), `nickname_duplicates` und `affected` (`[{id, name, label_before, label_after}]`). |
+| `GET/PATCH /api/settings` | Neues Feld `filename_person_name_form` mit `_default` und den erlaubten Werten. Ungültige Werte ergeben 400. |
+| `GET /api/person-directory`, `/{id}` | Einträge mit denselben Feldern einschließlich `label`. Neuer Parameter `needs_review`. |
+| Dateinamen: `/api/image-renames`, `/count`, `/preview`, `/apply` | Nutzen die Namensform. `detected_person_names` enthält die geschriebenen Formen, neu `detected_person_full_names`. |
 | Suche im Verzeichnis | Jedes Wort der Suche muss als Teilzeichenfolge in Vorname, Nachname, Spitzname oder `name` vorkommen. Groß- und Kleinschreibung sowie Akzente zählen nicht, so wie bisher bei der Teilzeichenfolgensuche. „ller“ findet Müller weiterhin, „an mü“ findet Anna Müller. Neue SQLite-Funktion `person_search_text(first, last, nickname, name)`. |
 | Sortierung im Verzeichnis | Neue SQLite-Funktion `person_display_sort_key(nickname, first, last, name)` → (Basis gefaltet, Nachnamenskern gefaltet, `name`-Schlüssel). Das entspricht der Reihenfolge der Anzeigenamen. `LIMIT/OFFSET` bleibt in SQL. |
 | `PATCH /api/persons/{id}` | Neu: `first_name`, `last_name`, `nickname`, `name_needs_review`, `expected_name` (Pflicht mit Teilen). Ein `name` ist nur dabei, wenn der vollständige Name sich ändern soll. |
@@ -344,7 +438,7 @@ Spitznamen.
   - Er lädt `GET /api/persons` je verifizierter Bibliotheks-ID beim Start, bei
     den Ereignissen `persons` und `clusters` und beim Bibliothekswechsel.
   - Er ersetzt den 30-Sekunden-Cache von `listPersons`.
-  - Er berechnet die Anzeigenamen nach jedem Laden einmal.
+  - Er übernimmt `label` und `qualified` vom Server und rechnet selbst nichts.
   - Er sucht Personen zuerst über den exakten `name`, weil Antworten `p.name`
     unverändert zurückgeben. Danach sucht er über `key(name)`.
   - Der Platzhalter „Unbekannt“ bzw. `UNASSIGNED_FILTER_VALUE` umgeht den
@@ -390,8 +484,8 @@ Spitznamen.
     vollständigen Namen „Vorname Nachname“ vor. Er wird nur gespeichert, wenn
     er sich wirklich ändert.
   - Eine Spitznamenänderung lässt den vollständigen Namen immer unverändert.
-- **Live-Vorschau** ohne Serveranfrage: „Angezeigt als **Anna M.**“. Dazu
-  kommen diese Hinweise:
+- **Live-Vorschau** über `name-preview`, 200 ms nach der letzten Eingabe:
+  „Angezeigt als **Anna M.**“. Dazu kommen diese Hinweise:
   - Andere betroffene Personen: „Anna Schmidt wird künftig als ‚Anna S.‘
     angezeigt.“
   - Gleicher Spitzname: Hinweis ohne Sperre.
@@ -447,8 +541,8 @@ Spitznamen.
 | Abgleichsprüfung | Name der Gegenstelle unverändert. Bei verknüpfter lokaler Person deren Anzeigename | – | – |
 | Meldungen und Toasts | Anzeigename | – | – |
 | Karte, Inhalts- und Ähnlichkeitssuche | „Person ‚Anna M.‘“ als Bereich | – | – |
-| Dateinamen umbenennen | Filter mit Anzeigenamen. **Liste und Vorschau zeigen den vollständigen Namen, weil er in den Dateinamen geschrieben wird** | – | – |
-| Einstellungen → Dateinamen | Unverändert | – | – |
+| Dateinamen umbenennen | Filter mit Anzeigenamen. Liste und Vorschau zeigen die Namen in der gewählten Namensform, also so, wie sie geschrieben werden | Tooltip | – |
+| Einstellungen → Dateinamen | Neue Auswahl „Welcher Name?“ (siehe Dateinamen) | – | – |
 
 In schmalen Fenstern bleibt die bestehende Kürzung mit Auslassungspunkten als
 Sicherung. Durch die kürzeren Anzeigenamen greift sie seltener.
@@ -462,11 +556,16 @@ Sicherung. Durch die kürzeren Anzeigenamen greift sie seltener.
   (`README.md:130-142`) und Zeile 151 anpassen. Screenshot
   `people-management.webp` im breiten und schmalen Fenster erneuern. Den
   Filter-Screenshot prüfen.
-- `CHANGELOG.md` → `Unreleased` → `Neu`: „Personen haben jetzt Vorname,
-  Nachname und Spitzname. Überall erscheint ein kurzer Name, der den Nachnamen
-  nur bei gleichen Vornamen ergänzt. Vorhandene Namen werden automatisch
-  aufgeteilt.“ Das ist eine reine Ergebnisbeschreibung nach AGENTS.md. Technik
-  und Migration gehören in die Developer notes des PRs.
+- `CHANGELOG.md` → `Unreleased` → `Neu`, zwei Einträge:
+  - „Personen haben jetzt Vorname, Nachname und Spitzname. Überall erscheint ein
+    kurzer Name, der den Nachnamen nur bei gleichen Vornamen ergänzt. Vorhandene
+    Namen werden automatisch aufgeteilt.“
+  - „Unter Dateinamen wählst du, ob vollständige Namen, nur Vornamen,
+    Spitznamen oder die Kurznamen aus Face Manager in Dateinamen kommen.“
+- README „Dateinamen“: die Namensform beschreiben, Screenshot der Einstellungen
+  prüfen. Hilfe „Dateinamen“ (`helpTopics.ts:195-205`) ergänzen.
+- Die Changelog-Einträge beschreiben nach AGENTS.md nur das Ergebnis. Technik und
+  Migration gehören in die Developer notes des PRs.
 
 ## Tests
 
@@ -500,16 +599,29 @@ Backend: `test_person_names.py` und Ergänzungen.
   - Suche über Teile, darunter die Teilzeichenfolge „ller“ und mehrere Wörter.
   - Sortierschlüssel.
   - Filter `needs_review` mit Paginierung.
+- **Dateinamen:**
+  - Alle vier Namensformen, jeweils mit Rückfällen.
+  - Zwei Annas im selben Foto ergeben „Anna M“ und „Anna S“, ein Foto mit nur
+    einer Anna ergibt „Anna“.
+  - Kein Abkürzungspunkt.
+  - Wechsel von `full` auf `first` ersetzt „Anna Müller, Tom Schmidt“ durch
+    „Anna, Tom“, und zwar auch nach Verschieben des Blocks durch die
+    Längenbegrenzung.
+  - Rückwechsel funktioniert, nach dem Umbenennen gibt es keinen erneuten
+    Vorschlag.
+  - Text, der zufällig wie ein Vorname aussieht, aber keiner Person des Fotos
+    gehört, bleibt erhalten.
+  - Die Einstellung wird geprüft und gespeichert, Cache-Schlüssel
+    berücksichtigen sie.
+- **Anzeigename:** Alle Beispiele aus der Tabelle. Eigenschaftstest: Ergebnisse
+  sind über zufällige Personenmengen immer eindeutig. Dazu Graphemfälle und die
+  Vorschau mit betroffenen Personen.
 - **Rückgängig:** Ein Verlaufseintrag lässt sich nach einer reinen
   Spitznamenänderung weiter rückgängig machen.
 
 Frontend:
 
 - **Einheit:**
-  - Alle Beispiele des Anzeigenamens aus `frontend/tests/fixtures/person-labels.json`.
-  - Eigenschaftstest: Anzeigenamen sind über zufällige Personenmengen immer
-    eindeutig.
-  - Graphemfälle.
   - `matchesPerson`, `comparePersons`.
   - Speicher: Suche über den exakten Namen, „Unbekannt“, Ereignisse,
     Bibliothekswechsel.
@@ -521,6 +633,7 @@ Frontend:
   - Zwei Annas in Filterchips und Gesichtsmarken.
   - Tooltip und zugänglicher Name.
   - Kompaktes Fenster mit 320 CSS-Pixeln.
+  - Namensform in den Einstellungen wählen, Dateinamen-Liste zeigt Vornamen.
 - Bestehende Abläufe, die `/api/persons` nachbilden, erhalten die neuen Felder.
   Andernfalls fällt der Speicher auf `name` zurück.
 
@@ -533,11 +646,11 @@ Frontend:
   - Keine Änderung an Dateinamen-Vorschau, gespeicherten Filtern und Rückgängig.
   - Gemeinsame Bibliothek mit einer älteren Gegenstelle.
 - Desktop- und kompaktes Fenster, Tastatur, Textzoom.
+- Dateinamen mit allen vier Formen an einer Kopie echter Fotos umbenennen und
+  zurückwechseln.
 
 ## Nicht Teil dieses Umfangs
 
-- Anzeigename oder Spitzname in Dateinamen. Ein Anzeigename kann sich ändern,
-  Dateinamen sollen stabil bleiben.
 - Sortierung nach Nachnamen, Reihenfolge „Familienname zuerst“, Titel als
   eigenes Feld, Geburtsdatum als Unterscheidung.
 - Abgleich von Namensteilen und Spitznamen zwischen gemeinsamen Bibliotheken.
@@ -568,7 +681,7 @@ Formular vor dem Speichern.
 - keine neuen Felder im Abgleich
 - Migration ohne Trigger-Nebenwirkungen
 - globale Anzeigenamen
-- stabile Dateinamen
+- stabile Dateinamen im Standard
 
 Übernommene Korrekturen:
 
@@ -590,11 +703,19 @@ Formular vor dem Speichern.
 - Sortierung und Suche im Verzeichnis per SQLite-Funktion, damit die
   Paginierung in SQL bleibt. Die Teilzeichenfolgensuche bleibt erhalten.
 - Vereinfachungen:
-  - keine Vorschau-Schnittstelle, Anzeigename nur im Frontend
   - keine Teilparameter an Zuordnungsrouten
   - Prüffilter statt eigenem Dialog
 - Zusammenführen behält die Teile der Zielperson.
-- Dateinamen-Seite zeigt den vollständigen Namen.
 - Zugänglicher Name ohne doppelte Ansage. Gesichtsmarken warten auf den
   Speicher.
 - Hilfe, README und Changelog nach AGENTS.md.
+
+**Erweiterung um die Namensform in Dateinamen.** Die wählbare Namensform für
+Dateinamen ist der Hauptgrund der Änderung. Dadurch wird der Anzeigename im
+Backend berechnet: Die Form „Anzeigename“ und die fotobezogene Unterscheidung
+brauchen ihn dort. Die Vorschau im Formular fragt deshalb wieder den Server. Der
+erste Review-Vorschlag „nur im Frontend“ ist damit überholt. Der Grundsatz
+„eine Implementierung“ bleibt.
+
+Die Erkennung vorhandener Namensblöcke prüft alle Formen der Personen im Foto.
+Ohne das würde ein Wechsel der Namensform Namen doppelt anhängen.
