@@ -22,6 +22,7 @@ from .filename_format import build_person_filename_preview, filename_validation_
 from .filesystem_paths import filesystem_path, stored_path
 from .person_names import LABEL_BASES, compute_person_labels, given_name
 from .photo_identity import RegisteredPhotoChanged, database_file_identity, file_identity, open_registered_photo
+from .search_keys import location_search_keys
 from .storage import (
     MAX_IMAGE_PAGE_SIZE,
     QUERY_CACHE_TAG_IMAGES,
@@ -848,10 +849,12 @@ def _publish_registered_rename(
             """UPDATE image_location
                SET path = ?, filename = ?, file_size = ?, modified_at_ns = ?,
                    file_device = ?, file_inode = ?, file_changed_at_ns = ?,
-                   person_name_suffix = CASE WHEN ? THEN person_name_suffix ELSE ? END
+                   person_name_suffix = CASE WHEN ? THEN person_name_suffix ELSE ? END,
+                   search_filename_key = ?, search_path_key = ?
                WHERE id = ? AND image_id = ? AND path = ?""",
             (destination, os.path.basename(destination), size, modified, device, inode, changed,
              int(keep_suffix), None if keep_suffix else person_name_suffix,
+             *location_search_keys(destination, os.path.basename(destination)),
              intent["location_id"], intent["image_id"], intent["source_path"]),
         )
         if cur.rowcount == 0:

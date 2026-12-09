@@ -16,6 +16,7 @@ from ..db.errors import sqlite_is_busy
 from ..db.schema import get_conn, sqlite_busy_timeout
 from .filesystem_paths import filesystem_path
 from .photo_identity import database_file_identity, matches_file_identity
+from .search_keys import location_search_keys
 from .source_availability import load_photo_source_expectation, missing_source_mount, remember_source_mounts
 from .source_reconciliation import (
     Location, ObservedFile, ScanInterrupted, SourceUnavailable,
@@ -117,9 +118,11 @@ def _move_location(conn, old: Location, new: ObservedFile) -> bool:
     directory, filename = os.path.split(new.path)
     conn.execute(
         """UPDATE image_location SET path = ?, directory = ?, filename = ?,
-           file_size = ?, modified_at_ns = ?, file_device = ?, file_inode = ?, file_changed_at_ns = ?
+           file_size = ?, modified_at_ns = ?, file_device = ?, file_inode = ?, file_changed_at_ns = ?,
+           search_filename_key = ?, search_path_key = ?
            WHERE id = ?""",
-        (new.path, directory, filename, size, modified, device, inode, changed, old.id),
+        (new.path, directory, filename, size, modified, device, inode, changed,
+         *location_search_keys(new.path, filename), old.id),
     )
     if not same_path:
         conn.execute(

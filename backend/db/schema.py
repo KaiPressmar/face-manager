@@ -17,12 +17,14 @@ from ..config import DB_PATH
 from ..error_logging import configure_error_logging
 from ..services.face_geometry import face_boxes_overlap
 from ..services.photo_index_changes import initialize_photo_index_changes
+from ..services.search_keys import register_search_key_functions
 from .import_sources import create_import_source_tables
 from .migrations import (
     SCHEMA_VERSION,
     LibraryNewerThanAppError,
     PreMigrationBackupError,
     apply_migrations,
+    backfill_search_keys,
     has_library_tables,
     mark_baseline,
     read_schema_version,
@@ -669,14 +671,27 @@ def _migrate_image_locations(conn, *, scan_sources: bool):
     if "person_name_suffix" not in location_columns:
         # The exact person block Face Manager appended at the last rename.
         cur.execute("ALTER TABLE image_location ADD COLUMN person_name_suffix TEXT")
-    cur.execute(
-        """
-        INSERT OR IGNORE INTO image_location(
-            image_id, path, directory, filename, created_at
+    if {"search_filename_key", "search_path_key"} <= location_columns:
+        # Copied rows get their search keys too; a library below version 4 gets them from migration 4.
+        register_search_key_functions(conn)
+        cur.execute(
+            """
+            INSERT OR IGNORE INTO image_location(
+                image_id, path, directory, filename, created_at, search_filename_key, search_path_key
+            )
+            SELECT id, path, directory, filename, NULL, photo_search_key(filename), path_search_key(path)
+            FROM image
+            """
         )
-        SELECT id, path, directory, filename, NULL FROM image
-        """
-    )
+    else:
+        cur.execute(
+            """
+            INSERT OR IGNORE INTO image_location(
+                image_id, path, directory, filename, created_at
+            )
+            SELECT id, path, directory, filename, NULL FROM image
+            """
+        )
 
     # A current unique index already rules out duplicate hashes unless we add new ones.
     if not scan_sources:
@@ -1309,6 +1324,24 @@ def _initialize_versioned_schema(conn, *, scan_sources: bool):
     _initialize_schema(conn, scan_sources=scan_sources)
     mark_baseline(conn)
     apply_migrations(conn)
+    # Rows written by raw SQL that skipped the keys stay searchable through the
+    # query fallback; this restores their fast path at the next start.
+    repair_missing_search_keys(conn)
+
+
+def repair_missing_search_keys(conn) -> int:
+    """Fill photo search keys that a writer left NULL and return how many rows changed."""
+    if conn.execute(
+        "SELECT 1 FROM image_location WHERE search_filename_key IS NULL OR search_path_key IS NULL LIMIT 1"
+    ).fetchone() is None:
+        return 0
+    try:
+        changed = backfill_search_keys(conn)
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    return changed
 
 
 def count_embedding_space_mismatches(conn, space: str) -> int:

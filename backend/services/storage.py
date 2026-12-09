@@ -4,7 +4,6 @@ import math
 import os
 import sqlite3
 import struct
-import unicodedata
 from collections import defaultdict
 from collections.abc import Sized
 from contextlib import closing, contextmanager, nullcontext
@@ -52,6 +51,7 @@ from .filename_format import (
     normalize_filename_person_name_form,
 )
 from .geo_query import GeoPhotoSelection, photo_selection_sql
+from .search_keys import photo_search_key, register_search_key_functions
 from .person_names import (
     compute_person_labels,
     search_key,
@@ -1624,8 +1624,7 @@ def normalize_face_status_filters(face_statuses):
     return sorted({str(status) for status in face_statuses} & allowed)
 
 
-def _photo_search_key(value: str) -> str:
-    return unicodedata.normalize("NFC", value).casefold()
+_photo_search_key = photo_search_key
 
 
 def _photo_search_path_keys(query: str) -> tuple[str, ...]:
@@ -1652,10 +1651,17 @@ def _matching_images_cte(
         # Match the same location that passes the folder filter. This also makes
         # the displayed filename for a deduplicated image the one that matched.
         path_keys = _photo_search_path_keys(search)
+        # The stored keys are precomputed by every writer. The COALESCE fallback keeps
+        # a row searchable (slowly) if a writer ever left its keys NULL.
         path_matches = " OR ".join(
-            "instr(photo_search_key(replace(location.path, char(92), '/')), ?) > 0" for _ in path_keys
+            "instr(COALESCE(location.search_path_key, "
+            "photo_search_key(replace(location.path, char(92), '/'))), ?) > 0"
+            for _ in path_keys
         )
-        location_conditions.append(f"(instr(photo_search_key(location.filename), ?) > 0 OR {path_matches})")
+        location_conditions.append(
+            "(instr(COALESCE(location.search_filename_key, photo_search_key(location.filename)), ?) > 0 "
+            f"OR {path_matches})"
+        )
         params.extend((_photo_search_key(search), *path_keys))
     location_where = f"WHERE {' AND '.join(location_conditions)}" if location_conditions else ""
     selection_sql, selection_params = photo_selection_sql(selection) if selection is not None else ("1 = 1", [])
@@ -1943,14 +1949,14 @@ def list_images_page(
             FROM paged_images
             {image_join} image i ON i.id = paged_images.image_id
             LEFT JOIN face f ON f.image_id = paged_images.image_id
-                AND f.review_status IN ({visible_placeholders})
+                AND +f.review_status IN ({visible_placeholders})
             LEFT JOIN cluster c ON f.cluster_id = c.id
             LEFT JOIN person p ON c.person_id = p.id
             ORDER BY {paged_order}, f.id
         """
         with closing(get_conn()) as conn:
             if search:
-                conn.create_function("photo_search_key", 1, _photo_search_key, deterministic=True)
+                register_search_key_functions(conn)
             conn.execute("BEGIN")
             if not materialize_matches:
                 count_cte, count_params = _matching_images_cte(**filters)

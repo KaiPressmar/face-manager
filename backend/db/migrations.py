@@ -19,6 +19,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from ..services.search_keys import location_search_keys
+
 logger = logging.getLogger("face_manager.db.migrations")
 
 BASELINE_SCHEMA_VERSION = 1
@@ -96,9 +98,49 @@ def _add_import_crash_tracking(conn: sqlite3.Connection) -> None:
     )
 
 
+SEARCH_KEY_BACKFILL_BATCH = 5000
+
+
+def backfill_search_keys(conn: sqlite3.Connection, *, only_missing: bool = True) -> int:
+    """Fill the photo search keys of ``image_location`` in id-ordered batches.
+
+    The keys use the same normalization as the search query: the filename, and
+    the path with backslashes replaced by ``/``. Returns the number of rows
+    written. With ``only_missing`` false every row is recomputed.
+    """
+    condition = "AND (search_filename_key IS NULL OR search_path_key IS NULL)" if only_missing else ""
+    last_id = 0
+    written = 0
+    while True:
+        rows = conn.execute(
+            f"SELECT id, path, filename FROM image_location WHERE id > ? {condition} ORDER BY id LIMIT ?",
+            (last_id, SEARCH_KEY_BACKFILL_BATCH),
+        ).fetchall()
+        if not rows:
+            return written
+        conn.executemany(
+            "UPDATE image_location SET search_filename_key = ?, search_path_key = ? WHERE id = ?",
+            [(*location_search_keys(row[1], row[2]), row[0]) for row in rows],
+        )
+        last_id = rows[-1][0]
+        written += len(rows)
+
+
+def _add_photo_search_keys(conn: sqlite3.Connection) -> None:
+    """Precompute the normalized filename and path keys that photo search compares."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(image_location)").fetchall()}
+    if not columns:
+        return
+    for name in ("search_filename_key", "search_path_key"):
+        if name not in columns:
+            conn.execute(f"ALTER TABLE image_location ADD COLUMN {name} TEXT")
+    backfill_search_keys(conn)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(2, "Record the embedding space of stored faces", _add_face_embedding_space),
     Migration(3, "Track photos whose analysis ended the app", _add_import_crash_tracking),
+    Migration(4, "Precompute photo search keys for filenames and folders", _add_photo_search_keys),
 )
 SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else BASELINE_SCHEMA_VERSION
 
