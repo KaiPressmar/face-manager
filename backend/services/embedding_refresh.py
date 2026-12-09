@@ -39,7 +39,8 @@ _RETRY_SECONDS = 15 * 60
 _FAILURE_RETRY_SECONDS = 5 * 60
 _CROP_MARGIN = 0.6
 _EMBEDDING_BYTES = 512 * 4
-_PENDING = "embedding IS NOT NULL AND embedding_space IS NOT ?"
+# A vector without a space counts as comparable (see comparable_embeddings), not as pending.
+_PENDING = "embedding IS NOT NULL AND embedding_space IS NOT NULL AND embedding_space != ?"
 
 
 def count_pending_faces(conn, space: str) -> int:
@@ -217,13 +218,14 @@ class EmbeddingRefresh:
                         state = _Pass(self._activities, generation)
                         deferred.clear()
                         after_id = 0
+                    # Loading the model must not hold the shared work slot.
+                    if state.space is None and not self._prepare(state):
+                        # Nothing to do until a library or source changes.
+                        self._wait(None)
+                        continue
                     with self._work_slot() as admitted:
                         if not admitted:
                             self._wait(.25)
-                            continue
-                        if state.space is None and not self._prepare(state):
-                            # Nothing to do until a library or source changes.
-                            self._wait(None)
                             continue
                         with closing(get_conn()) as conn:
                             batch = pending_image_ids(conn, state.space, after_id, self._batch_size)

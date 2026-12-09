@@ -248,6 +248,21 @@ class EmbeddingRefreshTest(unittest.TestCase):
         self.assertEqual(loads, [])
         self.assertTrue(worker.running)
 
+    def test_vectors_without_a_space_do_not_load_the_model(self):
+        path, digest = self._photo()
+        self._seed(path, digest)
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE face SET embedding_space = NULL WHERE embedding IS NOT NULL")
+        loads = []
+        worker = EmbeddingRefresh(
+            get_model=lambda: loads.append(1), generation=lambda expected=None: 1, write_lock=threading.RLock(),
+        )
+        self.addCleanup(worker.stop)
+        with patch("backend.models.face_model.get_active_embedding_space", return_value=NEW_SPACE):
+            worker.start()
+            time.sleep(.3)
+        self.assertEqual(loads, [])
+
     def test_matching_is_one_to_one_and_greedy_by_overlap(self):
         stored = {1: (0, 0, 10, 10), 2: (2, 0, 10, 10), 3: (50, 50, 10, 10)}
         detected = [(1, 0, 10, 10), (60, 60, 5, 5)]
