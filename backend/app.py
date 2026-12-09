@@ -3346,6 +3346,8 @@ def _replay_face_action(selection: _FaceActionReplay, *, redo: bool):
         except FaceActionConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
     reset_import_resources()
+    if result["action"]["action"] in ("rename_person", "merge_persons"):
+        person_suggestion_worker.wake()
     reason = "redo_face_action" if redo else "undo_face_action"
     mark_cluster_assignments_dirty(reason)
     notify_clusters_changed(reason)
@@ -3925,7 +3927,9 @@ def api_rename_person(person_id: int, data: dict = Body(...)):
         raise HTTPException(status_code=400, detail="Gib einen Namen ein.")
     options = _rename_person_options(data)
     try:
-        next_person_id = rename_person(person_id, str(name), **options)
+        with shared_library_preview.local_face_history_allowed() as record_history:
+            result = rename_person(person_id, str(name), record_history=record_history, **options)
+        next_person_id, history_action = result if record_history else (result, None)
     except StalePersonRenameTargetError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
@@ -3935,7 +3939,14 @@ def api_rename_person(person_id: int, data: dict = Body(...)):
     reset_import_resources()
     person_suggestion_worker.wake()
     notify_clusters_changed("rename_person")
-    return {"status": "ok", "person_id": next_person_id}
+    return _person_change_response(next_person_id, history_action)
+
+
+def _person_change_response(person_id: int, history_action: dict | None) -> dict:
+    response = {"status": "ok", "person_id": person_id}
+    if history_action is not None:
+        response["history_action"] = history_action
+    return response
 
 
 def _update_person_names(person_id: int, data: dict):
@@ -3958,9 +3969,11 @@ def _update_person_names(person_id: int, data: dict):
     # New clients rename in place; a merge needs an explicit target.
     options.setdefault("expected_target_person_id", None)
     try:
-        next_person_id, renamed = update_person_names(
-            person_id, expected_name=expected_name, name_parts=parts, name=name, **options,
-        )
+        with shared_library_preview.local_face_history_allowed() as record_history:
+            next_person_id, renamed, *recorded = update_person_names(
+                person_id, expected_name=expected_name, name_parts=parts, name=name,
+                record_history=record_history, **options,
+            )
     except PersonChangedError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except StalePersonRenameTargetError as exc:
@@ -3979,7 +3992,7 @@ def _update_person_names(person_id: int, data: dict):
         notify_clusters_changed("rename_person")
     else:
         notify_clusters_changed("person_names")
-    return {"status": "ok", "person_id": next_person_id}
+    return _person_change_response(next_person_id, recorded[0] if recorded else None)
 
 
 @app.post("/api/persons/name-preview")

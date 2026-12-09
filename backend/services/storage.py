@@ -53,7 +53,9 @@ from .cache import app_cache
 from .capture_evidence import capture_evidence, distinct_capture_indexes, same_capture
 from .desktop import is_windows_path, translate_windows_path
 from .filesystem_paths import filesystem_path, stored_path
-from .face_action_history import face_action_watch_available, pause_face_action_watch, record_face_action
+from .face_action_history import (
+    face_action_watch_available, pause_face_action_watch, record_face_action, record_person_merge, record_person_rename,
+)
 from .face_geometry import face_boxes_overlap
 from .filename_format import (
     DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR,
@@ -3943,25 +3945,43 @@ def _write_person_name_parts(cur, person_id: int, name_parts: dict) -> None:
     )
 
 
+def _record_person_change(cur, person_id, merge_target_person_id, mutate, record_history):
+    """Journal a confirmed rename or merge; an unguarded legacy rename stays unrecorded."""
+    if (not record_history or merge_target_person_id is _UNGUARDED_PERSON_RENAME
+            or not face_action_watch_available(cur)):
+        return mutate(), None
+    if merge_target_person_id is None:
+        return record_person_rename(cur, person_id, mutate)
+    return record_person_merge(cur, person_id, merge_target_person_id, mutate)
+
+
 def rename_person(
     person_id: int,
     name: str,
     *,
     expected_target_person_id=_UNGUARDED_PERSON_RENAME,
     expected_source_name=None,
+    record_history: bool = False,
 ):
-    """Rename or explicitly merge a person while keeping assigned clusters attached."""
+    """Rename or explicitly merge a person while keeping assigned clusters attached.
+
+    With ``record_history`` it returns the person id and the journaled action.
+    """
     normalized_name = (name or "").strip()
     if not normalized_name:
         raise ValueError("Missing person_name")
     with closing(get_conn()) as conn, conn:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
-        canonical_person_id = _rename_person_in_transaction(
-            cur, person_id, normalized_name, expected_target_person_id, expected_source_name,
+        canonical_person_id, history_action = _record_person_change(
+            cur, person_id, expected_target_person_id,
+            lambda: _rename_person_in_transaction(
+                cur, person_id, normalized_name, expected_target_person_id, expected_source_name,
+            ),
+            record_history,
         )
     invalidate_image_query_cache()
-    return canonical_person_id
+    return (canonical_person_id, history_action) if record_history else canonical_person_id
 
 
 def update_person_names(
@@ -3972,11 +3992,13 @@ def update_person_names(
     name: str | None = None,
     expected_target_person_id=None,
     expected_source_name=None,
-) -> tuple[int, bool]:
+    record_history: bool = False,
+) -> tuple:
     """Write edited name parts and, if it changes, the full name in one transaction.
 
-    Returns the resulting person id and whether the full name changed. A
-    confirmed merge keeps the target's parts.
+    Returns the resulting person id and whether the full name changed, plus
+    the journaled action with ``record_history``. A confirmed merge keeps the
+    target's parts.
     """
     normalized_name = (name or "").strip() or None
     with closing(get_conn()) as conn, conn:
@@ -3988,19 +4010,26 @@ def update_person_names(
         if expected_name is not None and row["name"] != expected_name:
             raise PersonChangedError("Die Person wurde inzwischen geändert. Lade sie erneut.")
         renamed = normalized_name is not None and normalized_name != row["name"]
-        result_person_id = person_id
-        if renamed:
-            result_person_id = _rename_person_in_transaction(
-                cur, person_id, normalized_name, expected_target_person_id, expected_source_name,
-            )
-        # A rename without parts keeps the review mark its new split may set.
-        if result_person_id == person_id and (name_parts or not renamed):
-            _write_person_name_parts(cur, person_id, name_parts)
+
+        def mutate():
+            result_person_id = person_id
+            if renamed:
+                result_person_id = _rename_person_in_transaction(
+                    cur, person_id, normalized_name, expected_target_person_id, expected_source_name,
+                )
+            # A rename without parts keeps the review mark its new split may set.
+            if result_person_id == person_id and (name_parts or not renamed):
+                _write_person_name_parts(cur, person_id, name_parts)
+            return result_person_id
+
+        result_person_id, history_action = _record_person_change(
+            cur, person_id, expected_target_person_id if renamed else None, mutate, record_history,
+        )
     if renamed:
         invalidate_image_query_cache()
     else:
         invalidate_query_cache_tags(QUERY_CACHE_TAG_PERSONS)
-    return result_person_id, renamed
+    return (result_person_id, renamed, history_action) if record_history else (result_person_id, renamed)
 
 
 def delete_person(person_id: int, reassignment_group: str):

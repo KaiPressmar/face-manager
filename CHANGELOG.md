@@ -9,6 +9,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Umbenennen und Zusammenführen von Personen lässt sich im Änderungsverlauf rückgängig machen und wiederholen.
 ### Verbessert
 
 - Vor einer Aktualisierung legt Face Manager automatisch eine Kopie deiner Bibliothek an. Eine Bibliothek, die eine neuere Version gespeichert hat, öffnet eine ältere Version nicht mehr, sondern lässt sie unverändert und bittet um ein Update. Sicherungen aus einer neueren Version lassen sich aus demselben Grund erst nach einem Update wiederherstellen.
