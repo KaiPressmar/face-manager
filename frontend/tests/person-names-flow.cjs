@@ -138,8 +138,9 @@ async function settingsNameForm(browser, errors, newPage, webBase) {
     const preview = page.locator('.filename-format-result > code');
     assert.match(await preview.textContent(), /Anna Maria Müller.*Tom Schmidt/);
     await forms.getByRole('button', { name: /^Vorname/ }).click();
-    assert.match(await preview.textContent(), /Anna Maria.*Tom/);
-    assert.doesNotMatch(await preview.textContent(), /Müller|Schmidt/);
+    // The first-name form writes the given name without middle names.
+    assert.match(await preview.textContent(), /Anna, Tom/);
+    assert.doesNotMatch(await preview.textContent(), /Maria|Müller|Schmidt/);
     await forms.getByRole('button', { name: /^Spitzname, sonst Vorname/ }).click();
     assert.match(await preview.textContent(), /Anni.*Tom/);
     await page.getByRole('button', { name: 'Dateinamen-Regeln speichern' }).click();

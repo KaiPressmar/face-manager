@@ -206,7 +206,7 @@ with closing(sqlite3.connect(current)) as source, source:
         source.backup(target)
         target.execute('PRAGMA journal_mode = DELETE')
         target.execute("UPDATE restore_test SET value = 'external'")
-        target.execute('INSERT INTO image_rename_intent VALUES (1, 1, ?, ?, ?, ?, NULL, ?)',
+        target.execute('INSERT INTO image_rename_intent (location_id, image_id, source_path, target_path, staging_path, file_identity, source_hash, proof) VALUES (1, 1, ?, ?, ?, ?, NULL, ?)',
                        ('old.jpg', 'new.jpg', 'stage.jpg', '[]', b'foreign proof'))
         target.commit()
 arm_restore(current, backup, lambda _: None)
