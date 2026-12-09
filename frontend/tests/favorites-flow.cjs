@@ -103,9 +103,7 @@ module.exports = async function favoritesFlow(browser, errors, newPage, webBase)
     await gallery.waitFor();
     const galleryHeart = gallery.getByRole('button', { name: 'Favorit', exact: true });
     await galleryHeart.and(page.locator('[aria-pressed="true"]')).waitFor();
-    // Known app issue: the focused toolbar heart swallows keydown (FavoriteToggle onKeyDown stop), so F only
-    // works once focus is on the dialog itself.
-    await gallery.focus();
+    // The toolbar heart is focused first; F must still reach the dialog.
     written = favoritesWrite();
     await page.keyboard.press('f');
     assert.ok((await written).ok());

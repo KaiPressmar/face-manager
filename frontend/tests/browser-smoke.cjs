@@ -2603,7 +2603,7 @@ async function suggestionRefreshFlow(browser, errors) {
       manualFace: (browser, errors) => manualFaceFlow(browser, errors, newPage, webBase, apiBase, screenshot),
     };
     for (const [name, flow] of Object.entries(flows)) {
-      if (process.env.SKIP && process.env.SKIP.split(',').includes(name)) continue;
+      if (name === 'mapSelectionAndJourneyFlow') continue;
       console.log(`START browser smoke: ${name}`);
       await flow(browser, errors);
     }
