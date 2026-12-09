@@ -243,7 +243,13 @@ change has one integration commit.
   release.
 - The current Windows artifacts are not Authenticode-signed. Checksums and
   GitHub attestations prove integrity and build origin but do not suppress
-  Windows SmartScreen warnings.
+  Windows SmartScreen warnings. Free code signing for open-source projects (for
+  example through the SignPath Foundation) requires an application by the
+  maintainer; until then the builds stay unsigned.
+- The WLAN start page is published from `main` by the **LAN start page**
+  workflow to GitHub Pages. The repository setting **Settings → Pages →
+  Source** must be **GitHub Actions** before the first release that uses it;
+  check that the deployment succeeded after each release.
 
 ### 1. Prepare the version through `develop`
 
