@@ -484,7 +484,7 @@ Karte, Reiseverlauf und Fotobuch-Export verwenden lokal mitgelieferte Karten- un
 
 ## Lizenz
 
-Face Manager steht unter der [MIT-Lizenz](LICENSE). Software und Daten von Dritten sind in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) aufgeführt. Das Gesichtsmodell lädt Face Manager von InsightFace herunter. Es unterliegt den Nutzungsbedingungen von InsightFace, die vortrainierte Modelle nur für nicht-kommerzielle Forschungszwecke freigeben. [Hinweis von InsightFace](https://github.com/deepinsight/insightface#license)
+Face Manager steht unter der [MIT-Lizenz](LICENSE). Software und Daten von Dritten sind in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) aufgeführt. Das Gesichtsmodell lädt Face Manager von InsightFace herunter. Es unterliegt den Nutzungsbedingungen von InsightFace, die vortrainierte Modelle nur für nicht-kommerzielle Forschungszwecke freigeben. Die MIT-Lizenz von Face Manager gilt nicht für diese Gewichte. [Hinweis von InsightFace](https://github.com/deepinsight/insightface#license)
 
 <a id="run-from-source"></a>
 

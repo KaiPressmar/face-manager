@@ -69,6 +69,7 @@ doc_dir="$staging/usr/share/doc/face-manager"
 install -Dm 0644 "$project_root/LICENSE" "$doc_dir/LICENSE"
 install -Dm 0644 "$project_root/LICENSE" "$doc_dir/copyright"
 install -Dm 0644 "$project_root/THIRD_PARTY_NOTICES.md" "$doc_dir/THIRD_PARTY_NOTICES.md"
+"$system_python" "$packaging_dir/bundle.py" licenses "$vendor" "$doc_dir/third-party"
 install -Dm 0755 "$packaging_dir/face-manager" "$staging/usr/bin/face-manager"
 install -Dm 0644 "$packaging_dir/face-manager.desktop" "$staging/usr/share/applications/face-manager.desktop"
 install -Dm 0644 "$project_root/packaging/windows/assets/face-manager-icon.svg" \
