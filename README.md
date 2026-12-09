@@ -131,7 +131,9 @@ Unter **Personen** findest du die bereits benannten Personen. **Gesichter prüfe
 
 Suche eine Person nach Namen und öffne ihr Profil. Oben wechselst du zwischen **Fotos**, **Prüfhinweise** und **Gesichter korrigieren**. **Alle Personen** führt zur Übersicht mit deinem Suchfilter. Über **Personen** in der Hauptnavigation öffnest du die Übersicht direkt ohne Filter. Mit den Verlaufspfeilen kannst du zu vorherigen Ansichten zurück- und wieder vorwärtsgehen.
 
-Unter **Person verwalten** kannst du den Namen ändern, die Person mit einem anderen Eintrag zusammenführen oder sie aus dem Verzeichnis entfernen. Vor dem Zusammenführen oder Entfernen siehst du, wohin die zugeordneten Gesichter wechseln.
+Unter **Person verwalten** pflegst du **Vorname** (mit Zweitnamen), **Nachname** und **Spitzname**, führst die Person mit einem anderen Eintrag zusammen oder entfernst sie aus dem Verzeichnis. Vor dem Zusammenführen oder Entfernen siehst du, wohin die zugeordneten Gesichter wechseln.
+
+Face Manager zeigt überall einen kurzen Namen: den Spitznamen, sonst den Vornamen. Gibt es den Vornamen mehrfach, kommt nur so viel vom Nachnamen dazu, wie zur Unterscheidung nötig ist, zum Beispiel „Anna M.“ und „Anna S.“. Den vollständigen Namen siehst du im Profil, in Auswahllisten und als Hinweis beim Zeigen auf den Namen. Beim ersten Start teilt Face Manager vorhandene Namen automatisch in Vor- und Nachname auf. Konnte das nicht sicher erkannt werden, etwa bei Zweit- oder Doppelnamen ohne Bindestrich, markiert die Übersicht die Person mit **Namen prüfen**.
 
 ![Personenverzeichnis mit Suchfeld, zwei Beispielporträts und Verlaufspfeilen in der Kopfleiste](docs/screenshots/people-directory.webp)
 
@@ -251,6 +253,8 @@ Die Beispielporträts stammen von der NASA und der U.S. Navy. [NASA-Porträt in 
 
 <details>
 <summary>Dateinamen</summary>
+
+Unter **Einstellungen → Dateinamen** legst du fest, welcher Name in die Dateinamen kommt: **Vollständiger Name**, **Vorname** oder **Spitzname, sonst Vorname**. So kannst du vollständige Namen pflegen und trotzdem kurze Dateinamen wie „IMG_1234 Anna, Tom.jpg“ erhalten. Sind zwei Personen mit gleichem Vornamen auf einem Foto, ergänzt Face Manager den Anfang des Nachnamens. Wechselst du die Namensform, ersetzt die nächste Umbenennung den früher angehängten Namensblock, statt einen zweiten anzuhängen.
 
 Unter **Dateinamen** markierst du Dateien über das Kontrollkästchen oder den Dateinamen. **Diese Seite auswählen** ergänzt die Markierungen der aktuellen Seite. **Umbenennung prüfen** zeigt den aktuellen und den vorgesehenen Namen. Die letzte Schaltfläche nennt die Zahl der Dateien, die umbenannt werden. Deine Markierungen bleiben erhalten, wenn du die Treffer anders sortierst oder die Seitengröße änderst. Beim Wechsel zu anderen Filtern meldet Face Manager, wenn es die Auswahl zurücksetzt.
 Nach einem Abbruch prüft Face Manager offene Umbenennungen. Unter **Unterbrochene Umbenennungen** kannst du die betroffenen Pfade kopieren und die Prüfung erneut starten.
