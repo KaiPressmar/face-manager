@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch, fetchMapImages, readApiError, type MapImageCursor, type MapImagesResponse } from "../../utils/api";
+import { API_BASE, apiFetch, fetchMapImages, readApiError, requestJson, type MapImageCursor, type MapImagesResponse } from "../../utils/api";
 import type { GeoPhotoSelection } from "../../utils/geoPhotoSelection";
 import type { MapBounds } from "./WorldMap";
 
@@ -80,9 +80,7 @@ export async function fetchJourney(
   if (bounds) {
     for (const [edge, value] of Object.entries(bounds)) query.set(edge, String(value));
   }
-  const response = await apiFetch(`${API_BASE}/map/journey?${query}`, { signal });
-  if (!response.ok) throw new Error(await readApiError(response, "Der Standortverlauf konnte nicht geladen werden."));
-  return response.json();
+  return requestJson(`${API_BASE}/map/journey?${query}`, { signal }, "Der Standortverlauf konnte nicht geladen werden.");
 }
 
 export async function fetchMapSelection(
@@ -99,12 +97,10 @@ export async function fetchMapSelection(
     query.set("before_id", String(cursor.before_id));
     if (cursor.before_captured_at) query.set("before_captured_at", cursor.before_captured_at);
   }
-  const response = await apiFetch(`${API_BASE}/map/images/selection?${query}`, {
+  return requestJson(`${API_BASE}/map/images/selection?${query}`, {
     method: "POST",
     signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ selection }),
-  });
-  if (!response.ok) throw new Error(await readApiError(response, "Die Fotos der Auswahl konnten nicht geladen werden."));
-  return response.json();
+  }, "Die Fotos der Auswahl konnten nicht geladen werden.");
 }
