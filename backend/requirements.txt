@@ -1,3 +1,5 @@
+aioquic>=1.3,<2
+cryptography>=42,<52
 fastapi>=0.115,<1
 hnswlib>=0.8,<1
 insightface>=0.7,<2
@@ -5,5 +7,6 @@ numpy>=1.26,<3
 # FastAPI's native telemetry still passes positional logger arguments.
 opentelemetry-api<1.46
 pillow>=10,<13
+psutil>=5.9,<8
 tokenizers==0.22.2
 uvicorn[standard]>=0.49.0,<1

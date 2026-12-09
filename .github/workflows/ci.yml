@@ -167,6 +167,16 @@ jobs:
           UI_SMOKE_JOURNEY_ONLY: '1'
         run: ./scripts/check-ui.sh
 
+      - name: Verify WLAN browser entry
+        timeout-minutes: 3
+        env:
+          PYTHON_BIN: python
+          NODE_PATH: ${{ runner.temp }}/face-manager-ui-tools/node_modules
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/face-manager-browsers
+        run: |
+          npm --prefix frontend run build:lan
+          node frontend/tests/lan-browser-flow.cjs
+
   frontend:
     name: Frontend
     needs: release-proof

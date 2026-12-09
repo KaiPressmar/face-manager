@@ -440,6 +440,21 @@ Unter Ubuntu versucht Face Manager bei einem fehlgeschlagenen Terminalstart das 
 
 </details>
 
+<details>
+<summary>Face Manager auf einem anderen Gerät öffnen</summary>
+
+Öffne **Auf anderem Gerät öffnen** in der Desktop-Kopfleiste oder in den **Bilddetails**. Starte die Freigabe, scanne den QR-Code oder kopiere den Link. Vergleiche den Code auf dem zweiten Gerät mit dem Code am Computer und wähle **Zulassen**. Face Manager muss auf dem Computer geöffnet bleiben. Verwende auf beiden Geräten das normale Heimnetz. Falls der Browser nach Zugriff aufs lokale Netzwerk fragt, erlaube ihn für die Freigabe.
+
+Auf dem zweiten Gerät kannst du Bilder, Personen und die Weltkarte ansehen und Favoriten ändern. Auch ein Link, der mit einem einzelnen Foto startet, gewährt den mobilen Zugriff auf die aktive Bibliothek. Unter **Verbundene Geräte** siehst du die gekoppelten Browser, ihre Aktivität und **Gerät trennen**. Mit **Freigabe beenden** meldest du alle Geräte ab.
+
+![WLAN-Freigabe mit Einladungs-QR und einem verbundenen Browser](docs/screenshots/wlan-access.webp)
+
+[Geräteübersicht im schmalen Fenster](docs/screenshots/wlan-access-compact.webp) · [Weltkarte und Favoriten im Handy-Browser](docs/screenshots/wlan-mobile.webp)
+
+Die Startseite wird über das Internet geladen. Fotos, Personennamen, Kartenorte und Änderungen werden anschließend direkt und verschlüsselt zwischen den Geräten im Heimnetz übertragen. Eine eigene Domain und Änderungen an der FRITZ!Box sind für diesen Ablauf unnötig. Verwende auf Android einen aktuellen Chrome und auf iPhone oder iPad Safari ab iOS bzw. iPadOS 26.4. Eine isolierte Gastverbindung oder die Firewall am Rechner kann den Zugriff blockieren. Nach einem Neuladen des Browser-Tabs öffnest du einen neuen Link am Rechner. [Startseite für den WLAN-Zugriff](https://face-manager-wlan.bountifulborage5.chatgpt.site/) · [Technischer Plan und Abnahme](docs/plans/wlan-browser-access.md#automatisches-https-im-fritzbox-heimnetz)
+
+</details>
+
 <a id="data-and-privacy"></a>
 
 ## Daten und Datenschutz

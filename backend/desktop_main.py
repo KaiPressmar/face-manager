@@ -84,6 +84,10 @@ def _load_backend_app():
 def _start_server(host: str) -> tuple[uvicorn.Server, threading.Thread, int]:
     """Start the backend and retain the bound port through handoff to Uvicorn."""
     application = _load_backend_app()
+    from backend.api.lan_library import create_lan_library_router
+    from backend.lan_access import LanAccess
+
+    application.state.lan_access = LanAccess(create_lan_library_router())
     startup_error: list[str] = []
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 
@@ -457,6 +461,36 @@ def _desktop_actions(window, is_app_page: Callable[[], bool], origin: str) -> li
     ]
 
 
+def _lan_access_bridge(access, is_app_page: Callable[[], bool]):
+    def lan_access(command: str, payload: dict | None = None):
+        if access is None or not is_app_page():
+            return {"available": False, "active": False}
+        arguments = payload if isinstance(payload, dict) else {}
+        target = arguments.get("target")
+        device_id = arguments.get("id")
+        name = arguments.get("name")
+        if command == "status":
+            return access.status()
+        if command == "stop":
+            return access.stop()
+        if command == "start":
+            return access.start(target if isinstance(target, str) else None)
+        if command == "invite":
+            return access.invite(target if isinstance(target, str) else None)
+        if isinstance(device_id, str):
+            if command == "approve":
+                return access.approve(device_id)
+            if command == "reject":
+                return access.reject(device_id)
+            if command == "revoke":
+                return access.revoke(device_id)
+            if command == "rename" and isinstance(name, str):
+                return access.rename(device_id, name)
+        return {**access.status(), "error": "Diese Freigabeaktion ist nicht verfügbar."}
+
+    return lan_access
+
+
 def main() -> None:
     """Launch the packaged desktop application."""
     logger.info("Launching Face Manager desktop %s", APP_VERSION)
@@ -506,6 +540,8 @@ def main() -> None:
             logger.exception("Could not display the desktop recovery error window")
         raise RuntimeError(message)
 
+    server_app = getattr(getattr(server, "config", None), "app", None)
+    lan = getattr(getattr(server_app, "state", None), "lan_access", None)
     try:
         origin = f"http://{host}:{port}"
         state = load_window_preferences()
@@ -551,7 +587,7 @@ def main() -> None:
 
         window.expose(
             album_export.save_album_png, album_export.save_album_zip, save_library_backup, _folder_bridge(is_app_page),
-            get_workspace_zoom, set_workspace_zoom,
+            _lan_access_bridge(lan, is_app_page), get_workspace_zoom, set_workspace_zoom,
         )
         register_shutdown_callback(window.destroy)
         _start_desktop_window(window, _desktop_actions(window, is_app_page, origin))
@@ -560,10 +596,14 @@ def main() -> None:
         raise
     finally:
         try:
-            stop_native_folder_picker()
+            if lan is not None:
+                lan.stop()
         finally:
-            server.should_exit = True
-            server_thread.join(timeout=10)
+            try:
+                stop_native_folder_picker()
+            finally:
+                server.should_exit = True
+                server_thread.join(timeout=10)
 
 
 if __name__ == "__main__":
