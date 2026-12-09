@@ -17,6 +17,8 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
+- Bringt ein einzelnes Foto die Analyse wiederholt zum Absturz, hält es den Import nicht mehr auf. Face Manager überspringt es und zeigt es unter „Betroffene Pfade ansehen“, wo du es gezielt erneut prüfen kannst.
+
 ## [0.27.0] - 2026-12-09
 
 ### Neu
