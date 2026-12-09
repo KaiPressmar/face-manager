@@ -1705,7 +1705,7 @@ async function settingsFlow(browser, errors) {
     assert.equal(await preview.textContent(), 'Sommerurlaub_Anna Maria Müller und Tom Schmidt.jpg');
     const nameForms = page.getByRole('group', { name: 'Namensform im Dateinamen' });
     await nameForms.getByRole('button', { name: /^Vorname/ }).click();
-    assert.equal(await preview.textContent(), 'Sommerurlaub_Anna Maria und Tom.jpg');
+    assert.equal(await preview.textContent(), 'Sommerurlaub_Anna und Tom.jpg');
     await nameForms.getByRole('button', { name: /^Spitzname, sonst Vorname/ }).click();
     assert.equal(await preview.textContent(), 'Sommerurlaub_Anni und Tom.jpg');
     await page.getByRole('button', { name: 'Dateinamen-Regeln speichern' }).click();
