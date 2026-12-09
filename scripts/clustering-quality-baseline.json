@@ -1,0 +1,42 @@
+{
+  "seeds": [
+    11,
+    23,
+    47
+  ],
+  "mean": {
+    "bcubed_precision": 0.9798,
+    "bcubed_recall": 0.9551,
+    "bcubed_f1": 0.9673,
+    "false_assignment_rate": 0.0188
+  },
+  "runs": [
+    {
+      "bcubed_precision": 0.9691,
+      "bcubed_recall": 0.949,
+      "bcubed_f1": 0.959,
+      "false_assignment_rate": 0.0305,
+      "faces": 1247,
+      "identities": 147,
+      "clusters": 168
+    },
+    {
+      "bcubed_precision": 0.9904,
+      "bcubed_recall": 0.9556,
+      "bcubed_f1": 0.9727,
+      "false_assignment_rate": 0.0084,
+      "faces": 1316,
+      "identities": 147,
+      "clusters": 169
+    },
+    {
+      "bcubed_precision": 0.98,
+      "bcubed_recall": 0.9607,
+      "bcubed_f1": 0.9702,
+      "false_assignment_rate": 0.0174,
+      "faces": 1268,
+      "identities": 147,
+      "clusters": 160
+    }
+  ]
+}

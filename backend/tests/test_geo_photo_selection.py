@@ -13,8 +13,10 @@ from backend import app
 from backend.api import map as map_api
 from backend.api.photo_selection import _GeoSelectionBody
 from backend.db import schema
+from backend.services import image_listing
 from backend.services import storage
 from backend.services.storage import app_cache
+from backend.tests.router_endpoints import image_endpoints
 
 
 class GeoPhotoSelectionTest(unittest.TestCase):
@@ -60,7 +62,7 @@ class GeoPhotoSelectionTest(unittest.TestCase):
     def list_images(self, **kwargs):
         filters = dict(folders=[], persons=[], face_statuses=[], limit=40, offset=0, all_photos=True)
         filters.update(kwargs)
-        return app.get_images(self.request, **filters)
+        return image_endpoints()["get_images"](self.request, **filters)
 
     def test_date_line_bounds_and_inclusive_dates_intersect_existing_filters(self):
         geo = dict(west=178, east=-178, south=9, north=11, from_date=date(2026, 5, 4), to_date=date(2026, 5, 4))
@@ -113,7 +115,7 @@ class GeoPhotoSelectionTest(unittest.TestCase):
                       from_date=date(2026, 5, 4), to_date=date(2026, 5, 4))
         self.assertEqual([item["id"] for item in self.list_images(**scoped)["items"]], [1])
         explicit_selection = _GeoSelectionBody(image_ids=[1, 4])
-        page = app.search_selected_images(
+        page = image_endpoints()["search_selected_images"](
             self.request, explicit_selection, folders=[], persons=[], face_statuses=[], all_photos=True,
             search="(4).jpg",
         )
@@ -127,9 +129,9 @@ class GeoPhotoSelectionTest(unittest.TestCase):
             for offset in (0, 2, 4, 10):
                 with self.subTest(face_statuses=statuses, offset=offset):
                     page = dict(**opts, limit=2, offset=offset, face_statuses=statuses)
-                    rows, total = storage.list_images_page(**page)
+                    rows, total = image_listing.list_images_page(**page)
                     with patch("backend.services.storage.sqlite3.sqlite_version_info", (3, 34, 0)):
-                        legacy_rows, legacy_total = storage.list_images_page(**page)
+                        legacy_rows, legacy_total = image_listing.list_images_page(**page)
                     self.assertEqual(total, legacy_total)
                     self.assertEqual(total, expected)
                     self.assertEqual(rows, legacy_rows)
@@ -152,7 +154,7 @@ class GeoPhotoSelectionTest(unittest.TestCase):
 
     def test_exact_sets_use_one_id_bind_and_keep_map_cursor(self):
         selection = _GeoSelectionBody(image_ids=[*range(10, 2510), 1, 2, 4, 5, 4])
-        page = app.search_selected_images(self.request, selection, folders=[], persons=[], face_statuses=[], all_photos=True)
+        page = image_endpoints()["search_selected_images"](self.request, selection, folders=[], persons=[], face_statuses=[], all_photos=True)
         self.assertEqual({item["id"] for item in page["items"]}, {1, 2, 4, 5})
         first = map_api.get_selected_map_images(selection, limit=2)
         second = map_api.get_selected_map_images(selection, limit=2, **first["next_cursor"])
@@ -162,7 +164,7 @@ class GeoPhotoSelectionTest(unittest.TestCase):
         self.assertEqual(first["total"], second["total"])
 
         empty = _GeoSelectionBody(image_ids=[])
-        self.assertEqual(app.search_selected_images(
+        self.assertEqual(image_endpoints()["search_selected_images"](
             self.request, empty, folders=[], persons=[], face_statuses=[], all_photos=True,
         )["total"], 0)
 

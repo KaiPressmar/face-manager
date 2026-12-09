@@ -17,7 +17,7 @@ from ..services.filename_rename import (
     rename_image_locations_to_match_people,
 )
 from ..services.person_suggestions import get_person_suggestion_epoch
-from ..services.storage import list_available_image_persons
+from ..services.image_listing import list_available_image_persons
 
 
 def _image_rename_selection(data):

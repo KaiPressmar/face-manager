@@ -78,6 +78,7 @@ if (-not (Test-Path $appExe)) {
 }
 & $buildPython packaging/windows/cuda_runtime.py (Split-Path -Parent $appExe) --contents-directory "_internal-$version"
 & $buildPython packaging/windows/openvino_runtime.py (Split-Path -Parent $appExe) --contents-directory "_internal-$version"
+& $buildPython packaging/windows/license_files.py (Split-Path -Parent $appExe) --contents-directory "_internal-$version"
 
 $appVersionInfo = (Get-Item $appExe).VersionInfo
 if ($appVersionInfo.ProductVersion -ne $version) {

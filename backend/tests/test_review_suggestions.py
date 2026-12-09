@@ -36,7 +36,8 @@ class ReviewSuggestionTest(unittest.TestCase):
                     image_id INTEGER NOT NULL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL,
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 CREATE TABLE cluster_review_suggestion(
                     cluster_id INTEGER PRIMARY KEY,

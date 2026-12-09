@@ -7,7 +7,7 @@ from backend import app
 from backend.services.cache import app_cache
 from backend.services.idle_recluster import IdleReclusterScheduler
 from backend.services.person_suggestions import StalePersonSuggestionError
-from backend.tests.router_endpoints import suggestion_endpoints
+from backend.tests.router_endpoints import recluster_endpoints, suggestion_endpoints
 
 
 class ClusterApiTest(unittest.TestCase):
@@ -152,7 +152,7 @@ class ClusterApiTest(unittest.TestCase):
     ):
         schedule.return_value = {"id": "task-1", "status": "running"}
 
-        result = app.api_recluster_clusters()
+        result = recluster_endpoints()["api_recluster_clusters"]()
 
         schedule.assert_called_once_with("manual_recluster")
         self.assertTrue(result["scheduled"])
@@ -167,7 +167,7 @@ class ClusterApiTest(unittest.TestCase):
     ):
         schedule.return_value = {"id": "task-2", "status": "queued"}
 
-        result = app.api_recluster_clusters()
+        result = recluster_endpoints()["api_recluster_clusters"]()
 
         self.assertTrue(result["scheduled"])
         self.assertEqual(result["status"], "queued")

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from backend.db import schema
 from backend.services.image_path_cleanup import CleanupReviewChanged, ImagePathCleanup
-from backend.services.storage import _descendant_filter
+from backend.services.image_listing import _descendant_filter
 
 
 class FolderDescendantFilterTest(unittest.TestCase):

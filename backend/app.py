@@ -12,13 +12,13 @@ from collections import OrderedDict
 from concurrent.futures import Future
 from functools import partial, wraps
 from contextlib import asynccontextmanager, closing, contextmanager
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from queue import Full, Queue
 from time import monotonic, sleep
 from uuid import uuid4
-from typing import Annotated, List, Literal
+from typing import Annotated, Literal
 
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request
 from fastapi import Path as ApiPath
@@ -38,9 +38,11 @@ from .api import library
 from .api.albums import router as albums_router
 from .api.favorites import router as favorites_router
 from .api.image_renames import create_image_renames_router
+from .api.images import create_images_router
+from .api.persons import create_persons_router
+from .api.reclustering import create_reclustering_router
 from .api.import_sources import create_import_sources_router, normalized_source_path
 from .api.map import router as map_router
-from .api.photo_selection import _GeoSelectionBody, optional_map_bounds, validated_photo_selection
 from .api.semantic_search import create_semantic_search_router
 from .api.suggestions import (
     ASSIGNMENT_LIBRARY_ID_HEADER,
@@ -144,8 +146,8 @@ from .services.filename_format import (
     build_filename_person_format_summary,
 )
 from .services.filesystem_paths import filesystem_path
-from .services.person_names import clean_person_name_part
 from .services.photo_data_backfill import PhotoDataBackfill
+from .services.embedding_refresh import EmbeddingRefresh
 from .services.photo_identity import RegisteredPhotoChanged, file_identity
 from .services.photo_source_monitor import PhotoSourceMonitor
 from .services.source_availability import (VerifiedSourcePhoto, library_uses_photo_source,
@@ -180,7 +182,6 @@ from .services.library_backup_status import last_library_export, record_library_
 from .services.person_suggestion_worker import PersonSuggestionWorker
 from .services.background_activities import BackgroundActivity, background_activities
 from .services.geo import PHOTO_METADATA_ACTIVITY, geo_backfill
-from .services.geo_query import GeoPhotoSelection
 from .services.ui_preferences import (
     SavedFilterConflict, change_saved_filter, list_saved_filters, load_ui_preferences,
     update_ui_preferences, validate_ui_preferences,
@@ -205,89 +206,79 @@ from .services.person_suggestions import (
     refresh_pending_person_suggestions,
 )
 from .services.storage import (
+    CLUSTERING_RECIPE_VERSION,
     DEFAULT_AUTOMATIC_UPDATE_CHECKS,
     DEFAULT_CLUSTER_DISTANCE_THRESHOLD,
     DEFAULT_CLUSTER_STRICTNESS,
     DEFAULT_UI_THEME,
     ManualFaceConflictError,
+    PendingImageRenameError,
     StaleFaceAssignmentError,
     _safe_float,
     assign_cluster_to_person,
-    build_folder_tree,
-    delete_image,
-    create_cluster_from_faces,
-    create_manual_face,
     assign_faces_to_person,
     auto_tune_cluster_distance_threshold,
-    get_faces_for_review_group,
-    get_face_preview_source,
-    get_image_detail_rows,
-    get_image_preview_source,
-    get_recorded_face_boxes,
+    build_folder_tree,
+    complete_clustering_recipe,
+    create_cluster_from_faces,
+    create_manual_face,
+    delete_image,
+    get_automatic_update_checks,
     get_available_image_path,
-    open_available_image_file,
-    invalidate_image_query_cache,
+    get_cluster_distance_threshold,
     get_cluster_faces,
     get_cluster_overview,
     get_cluster_summary,
-    get_cluster_distance_threshold,
     get_clustering_profile,
-    CLUSTERING_RECIPE_VERSION,
-    complete_clustering_recipe,
     get_clustering_recipe_state,
-    prepare_clustering_recipe,
-    get_automatic_update_checks,
-    get_last_seen_changelog_version,
-    get_skipped_update_version,
-    list_face_review_groups,
+    get_face_preview_source,
+    get_faces_for_review_group,
     get_file_log_level,
-    get_ui_appearance,
     get_filename_person_block_separator,
-    get_filename_person_name_form,
     get_filename_person_joiner,
-    get_filename_person_suffix_format,
-    list_image_locations,
-    list_available_image_persons,
-    MAX_PERSON_DIRECTORY_PAGE_SIZE,
-    PendingImageRenameError,
-    StalePersonRenameTargetError,
-    PersonChangedError,
-    PERSON_NAME_PART_FIELDS,
-    get_person_directory_entry,
-    get_person_faces,
-    list_person_directory,
-    list_images_page,
+    get_filename_person_name_form,
+    get_image_detail_rows,
+    get_image_preview_source,
+    get_last_seen_changelog_version,
+    get_recorded_face_boxes,
+    get_skipped_update_version,
+    get_ui_appearance,
+    invalidate_image_query_cache,
     list_cluster_summaries,
-    list_persons,
+    list_face_review_groups,
+    list_image_locations,
     mark_faces_with_review_status,
     move_faces_to_unnamed,
     normalize_face_review_group,
-    normalize_face_status_filters,
+    open_available_image_file,
+    prepare_clustering_recipe,
+    remove_faces_from_cluster,
     rename_cluster,
-    rename_person,
-    update_person_names,
-    preview_person_names,
-    delete_person,
     restore_faces_to_manual_review,
     save_missing_image_geometry,
-    remove_faces_from_cluster,
+    set_automatic_update_checks,
+    set_cluster_distance_threshold,
+    set_clustering_strictness,
+    set_file_log_level,
+    set_filename_person_block_separator,
+    set_filename_person_joiner,
+    set_filename_person_name_form,
+    set_filename_person_suffix_format,
+    set_last_seen_changelog_version,
+    set_skipped_update_version,
+    set_trusted_assignment_examples,
+    set_ui_accent,
+    set_ui_theme,
+)
+from .services.person_directory import (
+    StalePersonRenameTargetError,
+    get_person_directory_entry,
+)
+from .services.reclustering import (
     count_reclusterable_faces,
     count_scoped_reclusterable_faces,
     recluster_all_active_faces,
     repair_active_inbox_faces,
-    set_cluster_distance_threshold,
-    set_trusted_assignment_examples,
-    set_clustering_strictness,
-    set_automatic_update_checks,
-    set_last_seen_changelog_version,
-    set_skipped_update_version,
-    set_file_log_level,
-    set_ui_accent,
-    set_ui_theme,
-    set_filename_person_block_separator,
-    set_filename_person_name_form,
-    set_filename_person_joiner,
-    set_filename_person_suffix_format,
 )
 
 configure_error_logging()
@@ -1196,6 +1187,7 @@ def _photo_source_returned(generation: int, root: str) -> None:
         import_queue.retry_waiting_sources(root)
         import_sources.retry_offline_sources(root)
         photo_data_backfill.wake()
+        embedding_refresh.wake()
         geo_backfill.retry_unavailable(root)
         face_thumbnail_warmup_queue.retry_gallery_source(root)
         for service in _photo_indexes():
@@ -1245,6 +1237,28 @@ photo_data_backfill = PhotoDataBackfill(
     on_unavailable=photo_source_monitor.observe_failure,
 )
 geo_backfill.on_unavailable = photo_source_monitor.observe_failure
+
+
+def _embedding_refresh_progress() -> None:
+    reset_import_resources()
+    _refresh_embedding_space_status()
+    _publish_background_cluster_progress("embedding_refresh")
+    person_suggestion_worker.wake()
+    assignment_review_worker.wake()
+
+
+_embedding_refresh_progress_throttled = TrailingThrottle(_embedding_refresh_progress, interval=10.0)
+embedding_refresh = EmbeddingRefresh(
+    get_model=lambda: _import_processor.resources.get_model(),
+    generation=library.get_generation, write_lock=library.write_lock,
+    work_slot=lambda: photo_work.slot(
+        "embedding-refresh", lambda: is_backend_idle_for_reclustering() and not photo_work.boosted(),
+        cost=WorkCost(memory_mib=384, gpu=int(get_compute_mode() == "gpu"), io=1),
+    ),
+    activities=background_activities, on_batch=lambda _image_ids: _embedding_refresh_progress_throttled(),
+    on_unavailable=photo_source_monitor.observe_failure,
+    source_available=lambda path: not photo_source_monitor.is_unavailable(path),
+)
 
 
 async def _watch_photo_work() -> None:
@@ -1304,7 +1318,7 @@ def _stop_background_workers(assist_thread: threading.Thread | None, timeout: fl
         import_queue, import_sources, auto_cluster_queue, *_photo_indexes(),
         person_suggestion_worker, assignment_review_worker, geo_backfill,
         image_path_cleanup, face_thumbnail_warmup_queue, shared_library_preview,
-        photo_data_backfill, photo_source_monitor,
+        photo_data_backfill, embedding_refresh, photo_source_monitor,
     )
     idle_recluster_scheduler.stop()
     for worker in workers:
@@ -1359,6 +1373,7 @@ async def lifespan(_app: FastAPI):
         import_sources.start()
         photo_source_monitor.start()
         photo_data_backfill.start()
+        embedding_refresh.start()
         if not schedule_version_clustering_upgrade():
             run_startup_repairs()
             idle_recluster_scheduler.resume_pending()
@@ -2562,7 +2577,8 @@ def api_import_database(
             raise HTTPException(409, "Die Pfadprüfung läuft noch. Bitte versuche es erneut.")
         geo_stopped = True
         photo_data_was_running = photo_data_backfill.indexing
-        if not geo_backfill.stop() or not photo_data_backfill.stop() or not photo_work.drain_background():
+        if (not geo_backfill.stop() or not photo_data_backfill.stop() or not embedding_refresh.stop()
+                or not photo_work.drain_background()):
             raise HTTPException(409, "Hintergrundarbeiten werden noch beendet. Bitte versuche es erneut.")
 
         if recovering:
@@ -2668,6 +2684,7 @@ def api_import_database(
                 photo_source_monitor.retry()
                 if photo_data_was_running or resume_application_workers:
                     photo_data_backfill.start()
+                    embedding_refresh.start()
         for path in (upload, None if library.recovery_required else backup):
             if path is not None:
                 try:
@@ -3057,18 +3074,7 @@ app.include_router(create_suggestions_router(
 ))
 
 
-@app.post("/api/clusters/recluster")
-@safe_cluster_mutation
-def api_recluster_clusters():
-    """Schedule a full rebuild including each person's internal subclusters.
-
-    The request is always accepted: if an import currently holds the writer the
-    task is queued and starts on its own once the import finishes.
-    """
-    idle_recluster_scheduler.clear()
-    task = schedule_full_recluster("manual_recluster")
-    status = task.get("status") if task else "noop"
-    return {"scheduled": task is not None, "status": status, "task": task}
+app.include_router(create_reclustering_router(safe_cluster_mutation, idle_recluster_scheduler, schedule_full_recluster))
 
 
 @app.get("/api/face-review-groups")
@@ -3685,252 +3691,6 @@ def api_undo_assignment_review_archive(selection: _AssignmentReviewArchiveUndo):
         if not history_available:
             raise HTTPException(status_code=409, detail=_SHARED_FACE_HISTORY_BLOCK)
         return _finish_archive_repair(undo_archive_repair, selection.batch_id)
-
-
-# -----------------------------
-# PERSONS
-# -----------------------------
-
-
-@app.get("/api/persons")
-def api_persons():
-    """List known people.
-
-    Returns:
-        Person identifier and name dictionaries.
-    """
-    return list_persons()
-
-
-@app.get("/api/person-directory")
-def api_person_directory(
-    search: Annotated[str, Query(max_length=200)] = "",
-    limit: Annotated[int, Query(ge=1, le=MAX_PERSON_DIRECTORY_PAGE_SIZE)] = 24,
-    offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
-    needs_review: bool = False,
-):
-    generation = library.get_generation()
-    result = list_person_directory(search, limit, offset, needs_review=needs_review)
-    library.get_generation(generation)
-    return result
-
-
-@app.get("/api/person-directory/{person_id}")
-def api_person_profile(person_id: Annotated[int, ApiPath(ge=1, le=2**63 - 1)]):
-    generation = library.get_generation()
-    library_id = get_person_suggestion_epoch()
-    profile = get_person_directory_entry(person_id)
-    library.get_generation(generation)
-    if profile is None:
-        raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.")
-    return {**profile, "assignment_library_id": library_id}
-
-
-@app.get("/api/person-directory/{person_id}/photos")
-def api_person_photos(
-    request: Request,
-    person_id: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
-    limit: Annotated[int, Query(ge=1, le=MAX_PERSON_DIRECTORY_PAGE_SIZE)] = 24,
-    offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
-    favorites_only: bool = False,
-):
-    generation = library.get_generation()
-    if get_person_directory_entry(person_id) is None:
-        library.get_generation(generation)
-        raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.")
-    rows, total = list_images_page(
-        limit=limit, offset=offset, person_id=person_id,
-        **({"selection": GeoPhotoSelection(favorites_only=True)} if favorites_only else {}),
-    )
-    items = _group_image_rows(rows, get_display_platform(request))
-    library.get_generation(generation)
-    return {
-        "items": items, "total": total, "offset": offset, "limit": limit,
-        "has_more": offset + len(items) < total, "available_persons": [],
-    }
-
-
-@app.get("/api/persons/{person_id}/faces")
-def api_person_faces(person_id: int):
-    """List faces assigned to a person.
-
-    Args:
-        person_id: Person identifier.
-
-    Returns:
-        Face dictionaries assigned through clusters.
-    """
-    return get_person_faces(person_id)
-
-
-_PERSON_NAME_CONFLICT_MESSAGE = (
-    "Eine andere Person hat bereits diesen vollständigen Namen. "
-    "Führe die Personen zusammen oder ergänze den vollständigen Namen."
-)
-MAX_PERSON_NAME_LENGTH = 255
-
-
-def _person_name_parts_from_body(data: dict) -> dict:
-    """Validate and clean optional first, last and nickname fields."""
-    parts = {}
-    for field in PERSON_NAME_PART_FIELDS:
-        if field not in data:
-            continue
-        value = data[field]
-        if value is not None and not isinstance(value, str):
-            raise HTTPException(status_code=400, detail="Gib die Namen als Text ein.")
-        cleaned = clean_person_name_part(value)
-        if cleaned is not None and len(cleaned) > MAX_PERSON_NAME_LENGTH:
-            raise HTTPException(
-                status_code=400, detail=f"Ein Name darf höchstens {MAX_PERSON_NAME_LENGTH} Zeichen lang sein.",
-            )
-        parts[field] = cleaned
-    return parts
-
-
-def _rename_person_options(data: dict) -> dict:
-    options = {}
-    if "expected_target_person_id" in data:
-        target_id = data["expected_target_person_id"]
-        if target_id is not None and (type(target_id) is not int or not 0 < target_id <= 2**63 - 1):
-            raise HTTPException(status_code=400, detail="Wähle eine gültige Zielperson aus.")
-        options["expected_target_person_id"] = target_id
-    if "expected_source_name" in data:
-        if not isinstance(data["expected_source_name"], str) or not data["expected_source_name"].strip():
-            raise HTTPException(status_code=400, detail="Lade die Person erneut.")
-        options["expected_source_name"] = data["expected_source_name"]
-    return options
-
-
-@app.patch("/api/persons/{person_id}")
-@safe_cluster_mutation
-def api_rename_person(person_id: int, data: dict = Body(...)):
-    """Rename one person or edit their first name, last name and nickname."""
-    if "expected_library_id" in data:
-        _require_person_management_library(data["expected_library_id"])
-    if data.keys() & {*PERSON_NAME_PART_FIELDS, "name_needs_review", "expected_name"}:
-        return _update_person_names(person_id, data)
-    name = data.get("name") or data.get("person_name") or data.get("personName")
-    if not name or not str(name).strip():
-        raise HTTPException(status_code=400, detail="Gib einen Namen ein.")
-    options = _rename_person_options(data)
-    try:
-        with shared_library_preview.local_face_history_allowed() as record_history:
-            result = rename_person(person_id, str(name), record_history=record_history, **options)
-        next_person_id, history_action = result if record_history else (result, None)
-    except StalePersonRenameTargetError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    reset_import_resources()
-    person_suggestion_worker.wake()
-    notify_clusters_changed("rename_person")
-    return _person_change_response(next_person_id, history_action)
-
-
-def _person_change_response(person_id: int, history_action: dict | None) -> dict:
-    response = {"status": "ok", "person_id": person_id}
-    if history_action is not None:
-        response["history_action"] = history_action
-    return response
-
-
-def _update_person_names(person_id: int, data: dict):
-    parts = _person_name_parts_from_body(data)
-    if "name_needs_review" in data and data["name_needs_review"] is not False:
-        raise HTTPException(status_code=400, detail="Die Prüfmarkierung kann nur entfernt werden.")
-    expected_name = data.get("expected_name")
-    if (parts or "expected_name" in data) and not isinstance(expected_name, str):
-        raise HTTPException(status_code=400, detail="Lade die Person erneut.")
-    name = data.get("name")
-    if name is not None:
-        if not isinstance(name, str) or not name.strip():
-            raise HTTPException(status_code=400, detail="Gib einen vollständigen Namen ein.")
-        if len(name.strip()) > MAX_PERSON_NAME_LENGTH:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Der vollständige Name darf höchstens {MAX_PERSON_NAME_LENGTH} Zeichen lang sein.",
-            )
-    options = _rename_person_options(data)
-    # New clients rename in place; a merge needs an explicit target.
-    options.setdefault("expected_target_person_id", None)
-    try:
-        with shared_library_preview.local_face_history_allowed() as record_history:
-            next_person_id, renamed, *recorded = update_person_names(
-                person_id, expected_name=expected_name, name_parts=parts, name=name,
-                record_history=record_history, **options,
-            )
-    except PersonChangedError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except StalePersonRenameTargetError as exc:
-        if exc.conflict is not None and options["expected_target_person_id"] is None:
-            raise HTTPException(
-                status_code=409, detail={"message": _PERSON_NAME_CONFLICT_MESSAGE, "conflict": exc.conflict},
-            ) from exc
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    if renamed:
-        reset_import_resources()
-        person_suggestion_worker.wake()
-        notify_clusters_changed("rename_person")
-    else:
-        notify_clusters_changed("person_names")
-    return _person_change_response(next_person_id, recorded[0] if recorded else None)
-
-
-@app.post("/api/persons/name-preview")
-def api_preview_person_name(data: dict = Body(...)):
-    """Preview the label of an edited or new person and who else changes. Read-only."""
-    person_id = data.get("person_id")
-    if person_id is not None and (type(person_id) is not int or not 0 < person_id <= 2**63 - 1):
-        raise HTTPException(status_code=400, detail="Wähle eine gültige Person aus.")
-    parts = _person_name_parts_from_body(data)
-    name = data.get("name")
-    if name is not None and not isinstance(name, str):
-        raise HTTPException(status_code=400, detail="Gib einen vollständigen Namen ein.")
-    generation = library.get_generation()
-    try:
-        result = preview_person_names(person_id, parts, name)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.") from exc
-    library.get_generation(generation)
-    return result
-
-
-@app.delete("/api/persons/{person_id}")
-@safe_cluster_mutation
-def api_delete_person(
-    person_id: int,
-    reassignment_group: str = Query(...),
-    expected_library_id: Annotated[str | None, Query(max_length=128)] = None,
-):
-    """Delete one person and reclassify all assigned faces."""
-    if expected_library_id is not None:
-        _require_person_management_library(expected_library_id)
-    try:
-        normalize_face_review_group(reassignment_group)
-        delete_person(person_id, reassignment_group)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    reset_import_resources()
-    mark_cluster_assignments_dirty("delete_person")
-    notify_clusters_changed("delete_person")
-    return {"status": "ok"}
-
-
-def _require_person_management_library(expected_library_id: str) -> None:
-    if expected_library_id != get_person_suggestion_epoch():
-        raise HTTPException(
-            status_code=409,
-            detail="Die Bibliothek hat sich geändert. Öffne das Personenprofil erneut.",
-        )
 
 
 # -----------------------------
@@ -4878,105 +4638,17 @@ app.include_router(map_router)
 app.include_router(create_import_sources_router(import_sources, get_display_platform))
 
 
-@app.get("/api/images")
-def get_images(
-    request: Request,
-    folders: List[str] = Query(default=[]),
-    persons: List[str] = Query(default=[]),
-    sort_by: str = Query(default="date"),
-    sort_direction: str = Query(default="desc"),
-    limit: int = Query(default=40, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-    face_statuses: List[str] = Query(default=[]),
-    all_photos: bool = False,
-    west: Annotated[float | None, Query(ge=-180, le=180)] = None,
-    east: Annotated[float | None, Query(ge=-180, le=180)] = None,
-    south: Annotated[float | None, Query(ge=-90, le=90)] = None,
-    north: Annotated[float | None, Query(ge=-90, le=90)] = None,
-    from_date: date | None = None,
-    to_date: date | None = None,
-    album_id: str | None = None,
-    favorites_only: bool = False,
-    import_job_id: str | None = None,
-    search: Annotated[str | None, Query(max_length=1024)] = None,
-):
-    """List images and oriented face boxes.
-
-    Args:
-        folders: Optional folder roots used to filter images.
-        persons: Optional person names used to require matching faces.
-        sort_by: Primary gallery sort key.
-        sort_direction: Primary gallery sort direction.
-        limit: Maximum number of images returned in one page.
-        offset: Starting image offset for pagination.
-        search: Optional literal substring of a stored filename or path.
-        favorites_only: Restrict the page to photos marked as favorites.
-
-    Returns:
-        Paginated image dictionaries containing nested face data.
-    """
-    bounds = optional_map_bounds(west, east, south, north)
-    selection = None
-    if bounds or from_date or to_date or album_id is not None or favorites_only:
-        selection = validated_photo_selection(GeoPhotoSelection(
-            bounds, from_date, to_date, album_id=album_id, favorites_only=favorites_only,
-        ))
-    return _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                            face_statuses, all_photos, selection, import_job_id, search)
-
-
-@app.post("/api/images/search")
-def search_selected_images(
-    request: Request,
-    selection: Annotated[_GeoSelectionBody, Body(embed=True)],
-    folders: List[str] = Query(default=[]),
-    persons: List[str] = Query(default=[]),
-    sort_by: str = Query(default="date"),
-    sort_direction: str = Query(default="desc"),
-    limit: Annotated[int, Query(ge=1, le=200)] = 40,
-    offset: Annotated[int, Query(ge=0)] = 0,
-    face_statuses: List[str] = Query(default=[]),
-    all_photos: bool = False,
-    import_job_id: str | None = None,
-    search: Annotated[str | None, Query(max_length=1024)] = None,
-):
-    """Apply regular library filters to an explicit photo selection."""
-    return _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                            face_statuses, all_photos, selection.to_selection(), import_job_id, search)
-
-
-def _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                     face_statuses, all_photos, selection, import_job_id=None, search=None):
-    generation = library.get_generation()
-    display_platform = get_display_platform(request)
-    normalized_folders = [normalize_import_folder_path(folder) for folder in folders]
-    import_filter = {"import_job_id": import_job_id} if import_job_id is not None else {}
-    rows, total = list_images_page(
-        folders=normalized_folders,
-        persons=persons,
-        face_statuses=normalize_face_status_filters(face_statuses),
-        sort_by=sort_by,
-        sort_direction=sort_direction,
-        limit=limit,
-        offset=offset,
-        all_photos=all_photos,
-        **import_filter,
-        **({"selection": selection} if selection is not None else {}),
-        **({"search": search} if search is not None else {}),
-    )
-    items = _group_image_rows(rows, display_platform)
-    available_persons = list_available_image_persons(normalized_folders, **import_filter)
-    library.get_generation(generation)
-    return {
-        "items": items,
-        "total": total,
-        "offset": offset,
-        "limit": limit,
-        "has_more": offset + len(items) < total,
-        "available_persons": available_persons,
-    }
-
-
+app.include_router(create_persons_router(
+    safe_cluster_mutation=safe_cluster_mutation,
+    shared_library_preview=shared_library_preview,
+    reset_import_resources=reset_import_resources,
+    notify_clusters_changed=notify_clusters_changed,
+    mark_cluster_assignments_dirty=mark_cluster_assignments_dirty,
+    person_suggestion_worker=person_suggestion_worker,
+    get_display_platform=get_display_platform,
+    group_image_rows=_group_image_rows,
+))
+app.include_router(create_images_router(get_display_platform, _group_image_rows))
 app.include_router(create_image_renames_router(get_display_platform, notify_clusters_changed, safe_cluster_mutation))
 
 

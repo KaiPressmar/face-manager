@@ -517,7 +517,7 @@ def _undo_merge(cur, before, after):
 
 
 def _redo_merge(cur, before, after):
-    from .storage import _rename_person_in_transaction
+    from .person_directory import _rename_person_in_transaction
 
     source, target = before["source"], before["target"]
     if _person_row(cur, source["id"]) != source or _person_row(cur, target["id"]) != target:

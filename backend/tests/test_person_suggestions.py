@@ -10,6 +10,7 @@ from PIL import Image
 
 from backend.db import schema
 from backend.services.capture_evidence import capture_evidence, same_capture
+from backend.services import reclustering
 from backend.services import face_action_history as history
 from backend.services import person_suggestions, storage
 from backend.services.pipeline import ImagePreparer, ImportProcessor, SourceChangedError
@@ -565,7 +566,7 @@ class PersonSuggestionTest(unittest.TestCase):
         with closing(schema.get_conn()) as conn, conn:
             conn.executemany("INSERT INTO face_pair_separation(first_face_id, second_face_id) VALUES (?, ?)",
                              ((first, second), (second, third)))
-        self.assertEqual(storage.recluster_all_active_faces(), 3)
+        self.assertEqual(reclustering.recluster_all_active_faces(), 3)
         groups = self._membership()
         self.assertNotEqual(groups[first], groups[second])
         self.assertNotEqual(groups[second], groups[third])
@@ -576,7 +577,7 @@ class PersonSuggestionTest(unittest.TestCase):
         with closing(schema.get_conn()) as conn:
             self.assertEqual([tuple(row) for row in conn.execute("SELECT first_face_id, second_face_id FROM face_pair_separation")],
                              [(second, third)])
-        storage.recluster_all_active_faces()
+        reclustering.recluster_all_active_faces()
         groups = self._membership()
         self.assertEqual(groups[first], groups[second])
         self.assertNotEqual(groups[second], groups[third])

@@ -21,14 +21,8 @@ from ..services.image_thumbnails import (
 from ..services.manual_face_preview import render_face_preview
 from ..services.preview_cache import FACE_PREVIEW_MAX_SOURCE_BYTES, bounded_upright_face_preview
 from ..services.preview_cache_budget import read_preview_bytes
-from ..services.storage import (
-    get_image_preview_source,
-    get_person_directory_entry,
-    list_image_locations,
-    list_person_directory,
-    open_available_image_file,
-    person_labels,
-)
+from ..services.storage import get_image_preview_source, list_image_locations, open_available_image_file
+from ..services.person_directory import get_person_directory_entry, list_person_directory, person_labels
 from . import library
 from .favorites import _favorite_call
 from .photo_selection import optional_map_bounds, validated_photo_selection

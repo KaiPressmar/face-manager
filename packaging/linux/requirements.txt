@@ -13,3 +13,6 @@ nvidia-cudnn-cu12==9.21.0.82
 pywebview==5.4
 # InsightFace 1.x requests a second, plain ONNX Runtime distribution.
 insightface==0.7.3
+# insightface 0.7.3 requires albumentations unpinned. Stay on the MIT releases;
+# the successor AlbumentationsX is AGPL-3.0.
+albumentations>=2,<2.1

@@ -22,6 +22,7 @@ from typing import Callable
 from urllib.parse import urlparse
 
 from ..config import get_build_variant, get_project_root
+from . import update_signing
 from .events import event_hub
 from .ubuntu_update import launch_ubuntu_installer, terminal_command
 
@@ -118,7 +119,14 @@ def parse_latest_release(
         if isinstance(asset, dict) and asset.get("name")
     }
     candidate = None
-    if installer_name is not None and installer_name in assets and f"{installer_name}.sha256" in assets:
+    signed = update_signing.signing_required()
+    signature_name = f"{installer_name}{update_signing.SIGNATURE_SUFFIX}"
+    if (
+        installer_name is not None
+        and installer_name in assets
+        and f"{installer_name}.sha256" in assets
+        and (not signed or signature_name in assets)
+    ):
         checksum_name = f"{installer_name}.sha256"
         installer = assets[installer_name]
         checksum = assets[checksum_name]
@@ -131,6 +139,9 @@ def parse_latest_release(
         }
         _validate_asset_url(candidate["installer_url"], tag, installer_name)
         _validate_asset_url(candidate["checksum_url"], tag, checksum_name)
+        if signed:
+            candidate["signature_url"] = str(assets[signature_name].get("browser_download_url") or "")
+            _validate_asset_url(candidate["signature_url"], tag, signature_name)
 
     result: dict[str, object] = {
         "current_version": current_version,
@@ -402,6 +413,7 @@ class UpdateManager:
             target_directory.mkdir(parents=True, exist_ok=True)
             _check_cache_directory(target_directory)
             expected_checksum = self._fetch_checksum(candidate)
+            signature = self._fetch_signature(candidate, expected_checksum)
             try:
                 cached_checksum, info = _inspect_cache_file(final_path)
             except FileNotFoundError:
@@ -409,12 +421,14 @@ class UpdateManager:
             else:
                 if cached_checksum == expected_checksum:
                     os.utime(final_path, None, follow_symlinks=False)
-                    self._set_download_ready(candidate, final_path, info.st_size, expected_checksum)
+                    self._set_download_ready(
+                        candidate, final_path, info.st_size, expected_checksum, signature
+                    )
                     self.cleanup_cache(target_directory, current_version)
                     return
 
             size = self._download_file(candidate, final_path, expected_checksum)
-            self._set_download_ready(candidate, final_path, size, expected_checksum)
+            self._set_download_ready(candidate, final_path, size, expected_checksum, signature)
             self.cleanup_cache(target_directory, current_version)
         except Exception as exc:
             logger.exception("Face Manager update download failed")
@@ -465,7 +479,7 @@ class UpdateManager:
                     logger.warning("Could not remove partial update download", exc_info=True)
 
     def _set_download_ready(
-        self, candidate: dict[str, str], path: Path, size: int, checksum: str
+        self, candidate: dict[str, str], path: Path, size: int, checksum: str, signature: str = ""
     ) -> None:
         with self._download_lock:
             self._download_state = {
@@ -476,6 +490,7 @@ class UpdateManager:
                 "total_bytes": size,
                 "path": str(path.absolute()),
                 "sha256": checksum,
+                "signature": signature,
             }
             self._notify_download_change()
 
@@ -493,12 +508,27 @@ class UpdateManager:
                 raise UpdateError("Die veröffentlichten Prüfsummen widersprechen sich.")
         return checksum
 
+    def _fetch_signature(self, candidate: dict[str, str], checksum: str) -> str:
+        if not update_signing.signing_required():
+            return ""
+        if not candidate.get("signature_url"):
+            raise UpdateError("Für diesen Installer fehlt die Signatur.")
+        with self._request(candidate["signature_url"]) as response:
+            _validate_final_download_url(response.geturl())
+            signature_text = response.read(4097).decode("ascii", errors="strict")
+        signature = signature_text.rstrip("\r\n")
+        if len(signature_text) > 4096 or not update_signing.verify_update_signature(
+            candidate["installer_name"], checksum, signature
+        ):
+            raise UpdateError("Die Signatur des Installers ist ungültig.")
+        return signature
+
     def _public_download_state(self) -> dict[str, object]:
         with self._download_lock:
             return {
                 key: value
                 for key, value in self._download_state.items()
-                if key != "path"
+                if key not in {"path", "signature"}
             }
 
     def download_state(self) -> dict[str, object]:
@@ -538,6 +568,10 @@ class UpdateManager:
                     digest and digest.lower() != f"sha256:{checksum}"
                 ):
                     raise UpdateError("Der Installer wurde nach dem Download verändert.")
+                if update_signing.signing_required() and not update_signing.verify_update_signature(
+                    candidate["installer_name"], checksum, str(state.get("signature") or "")
+                ):
+                    raise UpdateError("Die Signatur des Installers ist ungültig.")
                 if not _same_cache_file(installer_path.lstat(), observed):
                     raise UpdateError("Der Installer wurde nach dem Download verändert.")
                 # Other app instances respect this grace period while the

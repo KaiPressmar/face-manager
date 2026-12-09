@@ -13,6 +13,7 @@ import numpy as np
 
 from ..db.schema import get_conn
 from .capture_evidence import capture_evidence, distinct_capture_indexes, exact_capture_keys, same_capture
+from .comparable_embeddings import comparable_embedding
 from .face_action_history import record_face_action
 from .face_geometry import face_boxes_overlap
 from .face_image_quality import LIMITED_COMPARISON_QUALITY
@@ -39,7 +40,7 @@ _ORIGIN = {"manual": "manual", "accepted": "confirmed", "automatic": "automatic"
 
 _TABLES = ("face_assignment_metadata", "face_person_rejection", "assignment_review_dismissal")
 _FACES = """
-    SELECT f.id AS face_id, f.image_id, f.cluster_id, f.review_status, f.embedding,
+    SELECT f.id AS face_id, f.image_id, f.cluster_id, f.review_status, {embedding} AS embedding,
            f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h, f.comparison_quality, p.id AS person_id, p.name AS person_name,
            i.filename, i.directory, i.captured_at, i.captured_at_utc, i.capture_time_source, i.content_hash, i.visual_hash,
            {origin} AS provenance, {trusted} AS is_trusted
@@ -69,8 +70,9 @@ def _face_query(tables, *, unnamed=False):
     person_join = "LEFT JOIN" if unnamed else "JOIN"
     if _TABLES[0] in tables:
         return _FACES.format(person_join=person_join, origin="m.provenance", trusted="COALESCE(m.trusted_person_id = p.id, 0)",
-                             metadata="LEFT JOIN face_assignment_metadata m ON m.face_id = f.id")
-    return _FACES.format(person_join=person_join, origin="NULL", trusted="0", metadata="")
+                             metadata="LEFT JOIN face_assignment_metadata m ON m.face_id = f.id",
+                             embedding=comparable_embedding())
+    return _FACES.format(person_join=person_join, origin="NULL", trusted="0", metadata="", embedding=comparable_embedding())
 
 
 def _box(row):
@@ -456,7 +458,7 @@ def _embedding_items(conn, query, targets, exclusions, rejected, reject_refs):
     complete = names_complete
     no_rejected_refs = """ AND NOT EXISTS (SELECT 1 FROM face_person_rejection r
                                             WHERE r.face_id = f.id AND r.person_id = p.id)""" if reject_refs else ""
-    reference_query = query + " AND p.id = ? AND length(f.embedding) = ?" + no_rejected_refs
+    reference_query = query + f" AND p.id = ? AND length({comparable_embedding()}) = ?" + no_rejected_refs
     reference_query += " ORDER BY is_trusted DESC, f.id LIMIT ? OFFSET ?"
 
     @lru_cache(maxsize=64)
@@ -687,7 +689,7 @@ def profile_comparison_window(*, person_id=None, face_id=None, scan_after=None, 
               AND (SELECT COUNT(*) FROM (
                 SELECT 1 FROM face f JOIN cluster c ON c.id = f.cluster_id
                 WHERE c.person_id = p.id AND f.review_status = 'active'
-                AND length(f.embedding) = ? LIMIT 4
+                AND length({comparable_embedding()}) = ? LIMIT 4
               )) = 4
             ORDER BY p.id LIMIT ?
         """, (scan_after or 0, *args, _EMBEDDING_BYTES, _PROFILE_COMPARISON_SCAN + 1))]
@@ -698,8 +700,8 @@ def profile_comparison_window(*, person_id=None, face_id=None, scan_after=None, 
         items = []
         checked, limited = 0, False
         for person in people[:_PROFILE_COMPARISON_SCAN]:
-            rows = conn.execute(query + """
-                AND p.id = ? AND length(f.embedding) = ?
+            rows = conn.execute(query + f"""
+                AND p.id = ? AND length({comparable_embedding()}) = ?
                 ORDER BY is_trusted DESC, f.id LIMIT ?
             """, (person, _EMBEDDING_BYTES, _MAX_COMPARISON_REFS + 1)).fetchall()
             if len(rows) > _MAX_COMPARISON_REFS:

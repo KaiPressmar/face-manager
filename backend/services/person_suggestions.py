@@ -14,6 +14,7 @@ from ..db.schema import FACE_REVIEW_STATUS_ACTIVE, get_conn
 from ..models.clustering import FaceClustering
 from .assignment_review_metadata import assignment_metadata_available, record_assignment_provenance
 from .capture_evidence import capture_evidence, distinct_capture_indexes, same_capture
+from .comparable_embeddings import comparable_embedding
 from .face_action_history import record_face_action
 from .face_geometry import face_boxes_overlap
 from .storage import (
@@ -151,7 +152,8 @@ def _load_person_proposal_references(conn, can_continue):
     rejection_field = """EXISTS(SELECT 1 FROM face_person_rejection r
                                 WHERE r.face_id = f.id AND r.person_id = c.person_id)""" if with_metadata else "0"
     rows = conn.execute(
-        f"""SELECT f.id, f.image_id, f.embedding, f.cluster_id, c.person_id, {trust_field} AS trusted_person_id,
+        f"""SELECT f.id, f.image_id, {comparable_embedding()} AS embedding, f.cluster_id, c.person_id,
+                   {trust_field} AS trusted_person_id,
                    {rejection_field} AS rejects_label, {_CAPTURE_FIELDS}, {_FACE_BOX_FIELDS}
            FROM face f JOIN cluster c ON c.id = f.cluster_id
            JOIN image i ON i.id = f.image_id
@@ -304,7 +306,8 @@ def _collect_person_proposals(conn, can_continue):
     required_margin = profile["ambiguity_margin"]
     rejected, rejected_crops = _proposal_rejections(conn)
     rows = conn.execute(
-        f"""SELECT f.id, f.image_id, f.embedding, f.cluster_id, {_CAPTURE_FIELDS}, {_FACE_BOX_FIELDS}
+        f"""SELECT f.id, f.image_id, {comparable_embedding()} AS embedding, f.cluster_id, {_CAPTURE_FIELDS},
+                   {_FACE_BOX_FIELDS}
            FROM face f JOIN cluster c ON c.id = f.cluster_id
            JOIN image i ON i.id = f.image_id
            WHERE f.review_status = ? AND c.person_id IS NULL
@@ -557,7 +560,7 @@ def dismiss_person_suggestion(cluster_id: int, proposal_token: str | None = None
             competitors = _new_person_suggestion_competitors(conn, row["person_id"])
             if len(competitors):
                 faces = conn.execute(
-                    "SELECT embedding FROM face WHERE cluster_id = ? AND review_status = ?",
+                    f"SELECT {comparable_embedding(None)} AS embedding FROM face WHERE cluster_id = ? AND review_status = ?",
                     (cluster_id, FACE_REVIEW_STATUS_ACTIVE),
                 )
                 _validate_new_competing_evidence(conn, row, faces, competitors)
@@ -640,7 +643,7 @@ def _validate_person_proposal_proof(cur, row, active_faces, eligible_ids):
     exclusion = """AND NOT EXISTS (SELECT 1 FROM face_person_rejection r
                                     WHERE r.face_id = f.id AND r.person_id = c.person_id)""" if assignment_metadata_available(cur) else ""
     reference_rows = cur.execute(f"""
-        SELECT f.id, f.image_id, f.embedding, {_CAPTURE_FIELDS}
+        SELECT f.id, f.image_id, {comparable_embedding()} AS embedding, {_CAPTURE_FIELDS}
         FROM face f JOIN cluster c ON c.id = f.cluster_id JOIN image i ON i.id = f.image_id
         WHERE f.review_status = ? AND c.person_id = ? AND f.id IN (SELECT value FROM json_each(?))
         {exclusion}
@@ -663,7 +666,7 @@ def _validate_person_proposal_proof(cur, row, active_faces, eligible_ids):
 
 def _new_person_suggestion_competitors(cur, person_id):
     rows = cur.execute(
-        """SELECT f.embedding FROM person_suggestion_review_cluster added
+        f"""SELECT {comparable_embedding()} AS embedding FROM person_suggestion_review_cluster added
            JOIN cluster c ON c.id = added.cluster_id
            JOIN face f ON f.cluster_id = c.id
            WHERE c.person_id <> ? AND f.review_status = ?""",
@@ -760,7 +763,7 @@ def accept_person_suggestion_assignments(assignments: list[dict], *, record_hist
             ).fetchone() is not None:
                 raise StalePersonSuggestionError()
             active_faces = cur.execute(
-                f"""SELECT f.id, f.image_id, f.embedding, {_CAPTURE_FIELDS}, {_FACE_BOX_FIELDS}
+                f"""SELECT f.id, f.image_id, {comparable_embedding()} AS embedding, {_CAPTURE_FIELDS}, {_FACE_BOX_FIELDS}
                     FROM face f JOIN image i ON i.id = f.image_id
                     WHERE f.cluster_id = ? AND f.review_status = ? ORDER BY f.id""",
                 (cluster_id, FACE_REVIEW_STATUS_ACTIVE),

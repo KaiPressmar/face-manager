@@ -21,6 +21,7 @@ build_variant_path.write_text("windows\n", encoding="ascii")
 packaging_dir = project_root / "packaging" / "windows"
 cuda_runtime = run_path(str(packaging_dir / "cuda_runtime.py"))
 openvino_runtime = run_path(str(packaging_dir / "openvino_runtime.py"))
+license_files = run_path(str(packaging_dir / "license_files.py"))
 openvino_runtime["validate_onnxruntime_installation"]()
 openvino_binaries, openvino_data = openvino_runtime["collect_openvino_files"]()
 
@@ -42,6 +43,7 @@ datas += copy_metadata("onnxruntime-gpu")
 datas += copy_metadata("tokenizers")
 datas += copy_metadata(openvino_runtime["OPENVINO_DISTRIBUTION"])
 datas += openvino_data
+datas += license_files["collect_license_files"]()
 for distribution_name, _ in cuda_runtime["CUDA_COMPONENTS"].values():
     datas += copy_metadata(distribution_name)
 

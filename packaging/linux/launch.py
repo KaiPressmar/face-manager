@@ -55,6 +55,10 @@ if __name__ == "__main__":
         from backend.services.gpu_diagnostics import diagnostic_worker_main
 
         sys.exit(diagnostic_worker_main(sys.argv[2:]))
+    elif sys.argv[1:2] == ["--decode-worker"]:
+        from backend.services.decode_workers import worker_main as decode_worker_main
+
+        sys.exit(decode_worker_main(sys.argv[2:]))
     elif sys.argv[1:] == ["--version"]:
         print((ROOT / "VERSION").read_text(encoding="utf-8").strip())
     elif sys.argv[1:] == ["--check-runtime"]:

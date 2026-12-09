@@ -8,6 +8,8 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from backend.db import schema
+from backend.services import reclustering
+from backend.services import person_directory
 from backend.services import assignment_review_metadata as metadata
 from backend.services import face_action_history as history
 from backend.services import person_suggestions, review_suggestions, storage
@@ -177,7 +179,7 @@ class AssignmentReviewActionsTest(unittest.TestCase):
     def test_same_person_regroup_keeps_trust_and_manual_provenance(self):
         storage.assign_faces_to_person([1], "Anna", record_history=True)
         storage.set_trusted_assignment_examples([1], 1)
-        storage.recluster_all_active_faces()
+        reclustering.recluster_all_active_faces()
         self.assertEqual(self._state()[1][1:], (1, "active", "manual", 1))
         self._replay()
         self.assertEqual(self._state()[1][1:], (1, "active", "manual", None))
@@ -225,9 +227,9 @@ class AssignmentReviewActionsTest(unittest.TestCase):
         self.assertEqual(self._rejections(), {(5, 1)})
 
     def test_rename_scope_and_evidence_fingerprint_survive_schema_reopen(self):
-        storage.rename_person(1, "Ann", expected_source_name="Anna", expected_target_person_id=None)
-        with self.assertRaises(storage.StalePersonRenameTargetError):
-            storage.rename_person(1, "Ben", expected_source_name="Anna", expected_target_person_id=2)
+        person_directory.rename_person(1, "Ann", expected_source_name="Anna", expected_target_person_id=None)
+        with self.assertRaises(person_directory.StalePersonRenameTargetError):
+            person_directory.rename_person(1, "Ben", expected_source_name="Anna", expected_target_person_id=2)
         self.assertEqual(self._state()[1][1], 1)
         self.assertTrue(metadata.dismiss_evidence("same-photo:first-evidence"))
         schema.init_db(scan_sources=False)

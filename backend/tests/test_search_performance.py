@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from backend.db import schema
+from backend.services import image_listing
 from backend.services import storage
 from backend.services.search_keys import location_search_keys
 
@@ -99,7 +100,7 @@ def measure(scenario, iterations=ITERATIONS):
     for _ in range(iterations):
         storage.app_cache.clear()
         started = time.perf_counter()
-        _, total = storage.list_images_page(limit=40, **scenario)
+        _, total = image_listing.list_images_page(limit=40, **scenario)
         samples.append((time.perf_counter() - started) * 1000)
     return samples, total
 

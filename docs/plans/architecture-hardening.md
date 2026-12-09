@@ -166,6 +166,20 @@ Jeder Arbeitsschritt ist ein eigener PR in `develop` und folgt `CONTRIBUTING.md`
 | **C6 Serverzustand im Frontend:** kleiner Hook `useApiResource(key, loader, { topics })`, der SSE-Topics an das Neuladen bindet. Pilot: `PeoplePage`. | B3 abgeschlossen |
 | **C7 Vorschau-Speicher unter Windows messen:** Dateizahl, Defender-Last, Speicherplatz. | Bericht aus dem Feld oder Benchmark |
 
+### Umsetzungsstand (Dezember 2026)
+
+Phase 1 und 2 sind in `develop` (PR #258 und #259). Phase 3 wurde ohne laufende Kosten so umgesetzt:
+
+| Schritt | Umsetzung | Offen |
+| --- | --- | --- |
+| C1 | Ed25519-Signaturen (`.sig`) über Asset-Name und SHA-256, geprüft vor Download und Installation (`services/update_signing.py`, `scripts/update-signing-key.py`). Der Release-Workflow signiert, sobald ein öffentlicher Schlüssel eingetragen ist, und erzeugt zusätzlich schlüssellose GitHub-Attestierungen. | Der Maintainer erzeugt einmalig den Schlüssel, setzt das Secret `UPDATE_SIGNING_KEY` und trägt den öffentlichen Schlüssel ein (`CONTRIBUTING.md`). Authenticode nur über die kostenlose SignPath Foundation. |
+| C2 | Dekodierung in Hilfsprozessen mit Shared Memory ohne Kopie (`services/decode_workers.py`). Ein abstürzendes Foto wird einmal wiederholt und dann als `analysis_interrupted` übersprungen. Scheitern die Hilfsprozesse beim Start oder bei mehreren Fotos in Folge, dekodiert die App wie bisher selbst. Gemessen: Importdauer innerhalb der Messstreuung (etwa +3 %). | Die Inferenz bleibt im App-Prozess (ein GPU-Modell unter dem Slot-Budget); A3 schützt dort. Im gefrorenen Windows-Build noch nicht im Feld erprobt. |
+| C3 | Hintergrund-Neuberechnung für Gesichter mit fremdem `embedding_space` (`services/embedding_refresh.py`), Zuordnung über IoU, menschliche Entscheidungen bleiben über `face.id` erhalten. Vergleiche schließen fremde Räume bis dahin aus (`services/comparable_embeddings.py`). | Greift erst bei einem Modellwechsel. |
+| C4 | CI-Schranke mit synthetischem, lizenzfreiem Embedding-Korpus über das Produktions-Clustering (BCubed-F1, Fehlzuordnungsrate; `scripts/check-clustering-quality.py`). | Misst Regressionen des Verfahrens, nicht die Erkennungsqualität echter Gesichter. |
+| C5 | `services/image_listing.py`, `services/person_directory.py`, `services/reclustering.py` mit Routern unter `backend/api/`. `storage.py` 4385 → etwa 2840 Zeilen. | Dirty-Markierung und Inbox-Clustering bleiben wegen Importzyklen in `storage.py`. |
+| C6 | `useApiResource` mit SSE-Topics; Pilot ist die Albenliste der Personenseite (`usePhotoAlbums`). | Das Bildraster der Personenseite (Vorabladen, Scrollanker, Live-Aktualisierung) bleibt bewusst unverändert. |
+| C7 | `scripts/measure-preview-storage.py` misst Dateizahl, Platz auf dem Datenträger, Durchsatz und den Defender-Status im Windows-CI-Job. | Entscheidung über WebP oder Pack-Dateien nach den ersten Messwerten. |
+
 ### Reihenfolge und Abhängigkeiten
 
 ```text

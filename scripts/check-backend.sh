@@ -23,6 +23,9 @@ fi
 "${PYTHON}" -m py_compile \
   "${PROJECT_ROOT}/backend/app.py" \
   "${PROJECT_ROOT}/backend/api/image_renames.py" \
+  "${PROJECT_ROOT}/backend/api/images.py" \
+  "${PROJECT_ROOT}/backend/api/persons.py" \
+  "${PROJECT_ROOT}/backend/api/reclustering.py" \
   "${PROJECT_ROOT}/backend/api/suggestions.py" \
   "${PROJECT_ROOT}/backend/config.py" \
   "${PROJECT_ROOT}/backend/changelog.py" \
@@ -36,8 +39,11 @@ fi
   "${PROJECT_ROOT}/backend/services/face_thumbnail_warmup.py" \
   "${PROJECT_ROOT}/backend/services/import_queue.py" \
   "${PROJECT_ROOT}/backend/services/idle_recluster.py" \
+  "${PROJECT_ROOT}/backend/services/image_listing.py" \
   "${PROJECT_ROOT}/backend/services/pipeline.py" \
+  "${PROJECT_ROOT}/backend/services/person_directory.py" \
   "${PROJECT_ROOT}/backend/services/person_suggestions.py" \
+  "${PROJECT_ROOT}/backend/services/reclustering.py" \
   "${PROJECT_ROOT}/backend/services/review_suggestions.py" \
   "${PROJECT_ROOT}/backend/services/storage.py" \
   "${PROJECT_ROOT}/backend/services/update_manager.py"

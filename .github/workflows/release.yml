@@ -23,6 +23,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       publish: ${{ steps.version.outputs.publish }}
+      signing: ${{ steps.signing.outputs.required }}
     env:
       RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
     permissions:
@@ -70,6 +71,20 @@ jobs:
             echo "release_exists=false" >> "${GITHUB_OUTPUT}"
           fi
           echo "publish=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Resolve update signing
+        id: signing
+        if: steps.version.outputs.publish == 'true'
+        env:
+          SIGNING_KEY_SET: ${{ secrets.UPDATE_SIGNING_KEY != '' }}
+        run: |
+          required="$(python3 scripts/update-signing-key.py configured)"
+          [[ "${required}" == true || "${required}" == false ]]
+          if [[ "${required}" == true && "${SIGNING_KEY_SET}" != true ]]; then
+            echo "::error::backend/services/update_signing.py lists public keys, but the repository secret UPDATE_SIGNING_KEY is missing. Set it with 'gh secret set UPDATE_SIGNING_KEY' (see CONTRIBUTING.md)."
+            exit 1
+          fi
+          echo "required=${required}" >> "${GITHUB_OUTPUT}"
 
       - name: Resolve curated release notes
         if: steps.version.outputs.publish == 'true'
@@ -139,11 +154,24 @@ jobs:
       VERSION: ${{ needs.release.outputs.version }}
       INSTALLER_SHA256: ${{ needs.windows-installer.outputs.installer_sha256 }}
       BUILT_VERSION: ${{ needs.windows-installer.outputs.version }}
+      SIGNING: ${{ needs.release.outputs.signing }}
     permissions:
       contents: write
       id-token: write
       attestations: write
     steps:
+      - name: Check out the update signing tool
+        if: env.SIGNING == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/update-signing/
+            backend/requirements.txt
+            backend/services/update_signing.py
+            scripts/update-signing-key.py
+
       - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.windows-installer.outputs.artifact_id }}
@@ -158,23 +186,38 @@ jobs:
           [[ "$(sha256sum "${installer}" | cut -d' ' -f1)" == "${INSTALLER_SHA256}" ]]
           cp -- "${installer}" "dist/FaceManager-Setup-GPU-${VERSION}.exe"
 
+      - name: Sign Windows installers
+        if: env.SIGNING == 'true'
+        uses: ./.github/actions/update-signing
+        with:
+          signing-key: ${{ secrets.UPDATE_SIGNING_KEY }}
+          packages: |
+            dist/FaceManager-Setup-${{ env.VERSION }}.exe
+            dist/FaceManager-Setup-GPU-${{ env.VERSION }}.exe
+
       - name: Attest Windows installer provenance
         if: github.event.repository.visibility == 'public'
         uses: actions/attest@v4
         with:
-          subject-path: dist/FaceManager-Setup-${{ env.VERSION }}.exe
+          subject-path: |
+            dist/FaceManager-Setup-${{ env.VERSION }}.exe
+            dist/FaceManager-Setup-GPU-${{ env.VERSION }}.exe
 
       - name: Upload installer to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release upload "v${VERSION}" \
-            "dist/FaceManager-Setup-${VERSION}.exe" \
-            "dist/FaceManager-Setup-${VERSION}.exe.sha256" \
-            "dist/FaceManager-Setup-GPU-${VERSION}.exe#Compatibility installer for legacy GPU updaters" \
-            "dist/FaceManager-Setup-GPU-${VERSION}.exe.sha256" \
-            --clobber
+          assets=(
+            "dist/FaceManager-Setup-${VERSION}.exe"
+            "dist/FaceManager-Setup-${VERSION}.exe.sha256"
+            "dist/FaceManager-Setup-GPU-${VERSION}.exe#Compatibility installer for legacy GPU updaters"
+            "dist/FaceManager-Setup-GPU-${VERSION}.exe.sha256"
+          )
+          if [[ "${SIGNING}" == true ]]; then
+            assets+=("dist/FaceManager-Setup-${VERSION}.exe.sig" "dist/FaceManager-Setup-GPU-${VERSION}.exe.sig")
+          fi
+          gh release upload "v${VERSION}" "${assets[@]}" --clobber
 
   linux-installer:
     name: Build Ubuntu ${{ matrix.ubuntu }} installer
@@ -199,6 +242,12 @@ jobs:
           ref: ${{ env.RELEASE_SHA }}
       - id: package
         uses: ./.github/actions/build-ubuntu-package
+      - name: Sign Ubuntu package
+        if: needs.release.outputs.signing == 'true'
+        uses: ./.github/actions/update-signing
+        with:
+          signing-key: ${{ secrets.UPDATE_SIGNING_KEY }}
+          packages: ${{ steps.package.outputs.file }}
       - name: Attest Ubuntu package provenance
         if: github.event.repository.visibility == 'public'
         uses: actions/attest@v4
@@ -208,7 +257,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PACKAGE: ${{ steps.package.outputs.file }}
-        run: gh release upload "v${VERSION}" "${PACKAGE}" "${PACKAGE}.sha256" --clobber
+          SIGNING: ${{ needs.release.outputs.signing }}
+        run: |
+          assets=("${PACKAGE}" "${PACKAGE}.sha256")
+          if [[ "${SIGNING}" == true ]]; then
+            assets+=("${PACKAGE}.sig")
+          fi
+          gh release upload "v${VERSION}" "${assets[@]}" --clobber
 
   publish:
     name: Publish verified release
@@ -223,11 +278,29 @@ jobs:
       VERSION: ${{ needs.release.outputs.version }}
       RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
       WINDOWS_INSTALLER_SHA256: ${{ needs.windows-installer.outputs.installer_sha256 }}
+      SIGNING: ${{ needs.release.outputs.signing }}
     steps:
+      - name: Check out the update signing tool
+        if: env.SIGNING == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/update-signing/
+            backend/requirements.txt
+            backend/services/update_signing.py
+            scripts/update-signing-key.py
+
+      - name: Install the update signing tool
+        if: env.SIGNING == 'true'
+        uses: ./.github/actions/update-signing
+
       - name: Verify uploaded desktop installers and publish
         shell: bash
         run: |
           tag="v${VERSION}"
+          [[ "${SIGNING}" == true || "${SIGNING}" == false ]]
           [[ "${WINDOWS_INSTALLER_SHA256}" =~ ^[0-9a-f]{64}$ ]]
           [[ "$(gh api "repos/${GH_REPO}/commits/${tag}" --jq '.sha')" == "${RELEASE_SHA}" ]]
           release="$(gh release view "${tag}" --json apiUrl,isDraft,isPrerelease,tagName)"
@@ -247,7 +320,11 @@ jobs:
           checksum_dir="$(mktemp -d)"
           trap 'rm -rf "${checksum_dir}"' EXIT
           for package in "${packages[@]}"; do
-            for asset in "${package}" "${package}.sha256"; do
+            required_assets=("${package}" "${package}.sha256")
+            if [[ "${SIGNING}" == true ]]; then
+              required_assets+=("${package}.sig")
+            fi
+            for asset in "${required_assets[@]}"; do
               jq -e --arg name "${asset}" '[.[] | select(.name == $name and .size > 0 and .state == "uploaded")] | length == 1' <<< "${assets}" >/dev/null
             done
 
@@ -266,6 +343,12 @@ jobs:
             read -r sidecar_digest _ < <(sha256sum "${sidecar}")
             uploaded_digest="$(jq -er --arg name "${package}.sha256" '.[] | select(.name == $name) | .digest' <<< "${assets}")"
             [[ "${uploaded_digest}" == "sha256:${sidecar_digest}" ]]
+
+            if [[ "${SIGNING}" == true ]]; then
+              gh release download "${tag}" --pattern "${package}.sig" --dir "${checksum_dir}"
+              "${UPDATE_SIGNING_PYTHON}" scripts/update-signing-key.py verify \
+                --asset "${package}" --sha256 "${checksum}" --signature-file "${checksum_dir}/${package}.sig"
+            fi
           done
 
           gh release edit "${tag}" --draft=false --latest
