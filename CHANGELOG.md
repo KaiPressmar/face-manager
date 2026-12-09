@@ -11,6 +11,10 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
+- Vor einer Aktualisierung legt Face Manager automatisch eine Kopie deiner Bibliothek an. Eine Bibliothek, die eine neuere Version gespeichert hat, öffnet eine ältere Version nicht mehr, sondern lässt sie unverändert und bittet um ein Update. Sicherungen aus einer neueren Version lassen sich aus demselben Grund erst nach einem Update wiederherstellen.
+- Face Manager prüft das heruntergeladene Gesichtsmodell und lädt beschädigte oder veränderte Dateien selbstständig neu herunter.
+- Die Startseite für den Zugriff vom Handy im Heimnetz kommt jetzt direkt aus dem Face-Manager-Projekt.
+
 ### Behoben
 
 ## [0.27.0] - 2026-12-09
