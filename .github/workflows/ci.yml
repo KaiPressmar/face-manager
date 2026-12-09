@@ -130,6 +130,11 @@ jobs:
           PYTHONFAULTHANDLER: '1'
         run: ./scripts/check-backend.sh
 
+      - name: Check face clustering quality
+        env:
+          PYTHONFAULTHANDLER: '1'
+        run: python scripts/check-clustering-quality.py
+
       - name: Set up Node.js for browser smoke tests
         uses: actions/setup-node@v7
         with:
@@ -220,6 +225,9 @@ jobs:
           python -m unittest
           backend.tests.test_preview_cache_budget
           backend.tests.test_library_recovery.LibraryRecoveryTests
+      - name: Measure preview storage on Windows
+        timeout-minutes: 5
+        run: python scripts/measure-preview-storage.py --photos 500
 
   ubuntu-installer:
     name: Ubuntu ${{ matrix.ubuntu }} package
