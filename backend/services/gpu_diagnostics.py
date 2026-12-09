@@ -90,7 +90,8 @@ def _check_installed_models():
     if not all((cache / name).is_file() for name in _BUFFALO_WEIGHTS.values()):
         return _error("diagnostic_models_missing")
     try:
-        model = FaceModel()
+        # A rejected model is replaced by the next import, not by a diagnostic.
+        model = FaceModel(repair_weights=False)
     except Exception:
         return get_runtime_provider_details()
     if model.execution_provider == CPU_PROVIDER:

@@ -65,6 +65,10 @@ find "$vendor" -name '*.onnx' -type f -delete
 install -m 0644 "$project_root/"{VERSION,CHANGELOG.md} "$app_dir/"
 install -m 0644 "$packaging_dir/launch.py" "$app_dir/launch.py"
 printf 'linux\n' > "$app_dir/BUILD_VARIANT"
+doc_dir="$staging/usr/share/doc/face-manager"
+install -Dm 0644 "$project_root/LICENSE" "$doc_dir/LICENSE"
+install -Dm 0644 "$project_root/LICENSE" "$doc_dir/copyright"
+install -Dm 0644 "$project_root/THIRD_PARTY_NOTICES.md" "$doc_dir/THIRD_PARTY_NOTICES.md"
 install -Dm 0755 "$packaging_dir/face-manager" "$staging/usr/bin/face-manager"
 install -Dm 0644 "$packaging_dir/face-manager.desktop" "$staging/usr/share/applications/face-manager.desktop"
 install -Dm 0644 "$project_root/packaging/windows/assets/face-manager-icon.svg" \

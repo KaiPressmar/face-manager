@@ -18,13 +18,29 @@ _restore_requested = False
 restoring = False
 generation = 0
 recovery_required = False
+recovery_reason: str | None = None
 _background_revisions = count(1)
+RECOVERY_REASON_INTERRUPTED_RESTORE = "interrupted_restore"
+RECOVERY_REASON_LIBRARY_NEWER_THAN_APP = "library_newer_than_app"
+_RECOVERY_MESSAGES = {
+    RECOVERY_REASON_INTERRUPTED_RESTORE: "Die Bibliothek muss nach einer unterbrochenen Wiederherstellung repariert werden.",
+    RECOVERY_REASON_LIBRARY_NEWER_THAN_APP: (
+        "Diese Bibliothek wurde mit einer neueren Version von Face Manager gespeichert. "
+        "Installiere die aktuelle Version von Face Manager, um sie wieder zu öffnen. "
+        "Die Bibliothek bleibt unverändert."
+    ),
+}
+
+
+def recovery_message() -> str:
+    """Explain why the library cannot be opened right now."""
+    return _RECOVERY_MESSAGES.get(recovery_reason or "", _RECOVERY_MESSAGES[RECOVERY_REASON_INTERRUPTED_RESTORE])
 
 
 def get_generation(expected: int | None = None) -> int:
     with state_lock:
         if recovery_required:
-            raise HTTPException(503, "Die Bibliothek muss nach einer unterbrochenen Wiederherstellung repariert werden.")
+            raise HTTPException(503, recovery_message())
         if restoring or (
             expected is not None and expected != generation
         ):
@@ -39,7 +55,7 @@ def start_read() -> None:
     global _active_reads
     with _readers:
         if recovery_required:
-            raise HTTPException(503, "Die Bibliothek muss nach einer unterbrochenen Wiederherstellung repariert werden.")
+            raise HTTPException(503, recovery_message())
         if restoring or _restore_requested:
             raise HTTPException(409, "Die Bibliothek wird gewechselt. Bitte versuche es erneut.")
         _active_reads += 1
@@ -75,9 +91,11 @@ def reserve_restore():
             _restore_requested = False
 
 
-def set_recovery_required(required: bool) -> None:
-    global recovery_required, generation
+def set_recovery_required(required: bool, reason: str | None = None) -> None:
+    """Close or reopen the library; a closed library reports why it is closed."""
+    global recovery_required, recovery_reason, generation
     with state_lock:
+        recovery_reason = (reason or RECOVERY_REASON_INTERRUPTED_RESTORE) if required else None
         if recovery_required != required:
             recovery_required = required
             generation += 1

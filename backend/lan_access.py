@@ -35,7 +35,7 @@ _TARGET = re.compile(
     r"#/(?:bilder(?:/foto/[1-9][0-9]{0,17})?|"
     r"gesichter-pruefen/(?:verzeichnis|person/[1-9][0-9]{0,17})|weltkarte(?:/foto/[1-9][0-9]{0,17})?)"
 )
-_BOOTSTRAP = "https://face-manager-wlan.bountifulborage5.chatgpt.site/"
+_BOOTSTRAP = "https://kaipressmar.github.io/face-manager/"
 _SHARE_SECONDS = 3600
 _INVITE_SECONDS = 300
 _PRESENCE_SECONDS = 40

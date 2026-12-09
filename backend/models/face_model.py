@@ -2,9 +2,12 @@ import hashlib
 import json
 import logging
 import os
+import re
+import shutil
 import sys
 from contextlib import contextmanager
 from copy import copy
+from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
 from threading import Lock
@@ -20,8 +23,11 @@ from insightface.model_zoo.scrfd import SCRFD
 from insightface.utils import ensure_available
 from onnxruntime.capi.onnxruntime_pybind11_state import EPFail, Fail, InvalidArgument, RuntimeException
 
-from ..config import get_build_variant
+from ..config import get_build_variant, get_data_root
 from ..error_logging import configure_error_logging
+from .embedding_space import (
+    CANONICAL_EMBEDDING_SPACE, PINNED_WEIGHT_SHA256, PREPROCESSING_VERSION, embedding_space_for,
+)
 
 configure_error_logging()
 logger = logging.getLogger("face_manager.face_model")
@@ -39,17 +45,129 @@ SUGGESTION_SCORE_THRESHOLD = .36
 _openvino_lock = Lock()
 _openvino_registered = False
 _openvino_dll_directory = None
-_SHARED_PREPROCESSING_VERSION = "exif-upright-pillow-rgb-insightface-l2-f32le-512-v3"
+_SHARED_PREPROCESSING_VERSION = PREPROCESSING_VERSION
 _BUFFALO_WEIGHTS = {"detection": "det_10g.onnx", "recognition": "w600k_r50.onnx"}
 _BUFFALO_UNUSED = {"1k3d68.onnx", "2d106det.onnx", "genderage.onnx"}
+_WEIGHT_HASH_CACHE_FILE = "model-weight-hashes.json"
+_weight_hash_lock = Lock()
 
 
 class FaceDetectionBusy(RuntimeError):
     """The active detection model is serving another operation."""
 
 
+class ModelWeightsInvalid(RuntimeError):
+    """The standard model files do not match their published checksums."""
+
+
 def _weight_identity(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _hash_weight_file(path: Path) -> tuple[str, tuple]:
+    """Hash one weight file and return the identity it had while being read."""
+    with path.open("rb") as source:
+        identity = _weight_identity(os.fstat(source.fileno()))
+        digest = hashlib.sha256()
+        while block := source.read(1024 * 1024):
+            digest.update(block)
+        if _weight_identity(os.fstat(source.fileno())) != identity or _weight_identity(path.stat()) != identity:
+            raise RuntimeError("Model weights changed while fingerprinting")
+    return digest.hexdigest(), identity
+
+
+def _read_weight_hash_cache(cache_file: Path) -> dict:
+    try:
+        cache = json.loads(cache_file.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        logger.warning("Ignoring unreadable model checksum cache %s", cache_file, exc_info=True)
+        return {}
+    return cache if isinstance(cache, dict) else {}
+
+
+def _write_weight_hash_cache(cache_file: Path, cache: dict) -> None:
+    temporary = cache_file.with_name(cache_file.name + ".tmp")
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_text(json.dumps(cache, sort_keys=True), encoding="utf-8")
+        os.replace(temporary, cache_file)
+    except OSError:
+        # Only the next start pays for hashing again.
+        logger.warning("Could not save the model checksum cache", exc_info=True)
+        temporary.unlink(missing_ok=True)
+
+
+def _weight_sha256(path: Path) -> str:
+    """Return a weight file's SHA-256, reusing it while the file is unchanged."""
+    key = str(path.resolve())
+    cache_file = get_data_root() / _WEIGHT_HASH_CACHE_FILE
+    with _weight_hash_lock:
+        cache = _read_weight_hash_cache(cache_file)
+        entry = cache.get(key)
+        identity = list(_weight_identity(path.stat()))
+        if (isinstance(entry, dict) and entry.get("identity") == identity
+                and isinstance(entry.get("sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", entry["sha256"])):
+            return entry["sha256"]
+        digest, hashed_identity = _hash_weight_file(path)
+        cache = {name: value for name, value in cache.items() if Path(name).exists()}
+        cache[key] = {"identity": list(hashed_identity), "sha256": digest}
+        _write_weight_hash_cache(cache_file, cache)
+        return digest
+
+
+def _pinned_weights_match(weights: dict[str, Path]) -> bool:
+    """Check the standard detection and recognition files against their pins."""
+    for task in FACE_MODELS:
+        try:
+            digest = _weight_sha256(weights[task])
+        except (OSError, RuntimeError):
+            logger.warning("Could not verify model file %s", weights[task].name, exc_info=True)
+            return False
+        if digest != PINNED_WEIGHT_SHA256[task]:
+            logger.error("Model file %s does not match its published checksum", weights[task].name)
+            return False
+    return True
+
+
+def _set_aside_model_pack(directory: Path) -> Path:
+    """Move a rejected pack aside, keeping only the newest rejected copy."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    target = directory.with_name(f"{directory.name}.invalid-{stamp}")
+    counter = 1
+    while target.exists():
+        counter += 1
+        target = directory.with_name(f"{directory.name}.invalid-{stamp}-{counter}")
+    directory.rename(target)
+    # A source that keeps serving other files must not fill the disk with copies.
+    earlier = re.compile(rf"{re.escape(directory.name)}\.invalid-\d{{8}}-\d{{6}}(-\d+)?")
+    for path in directory.parent.iterdir():
+        if path != target and earlier.fullmatch(path.name) and path.is_dir() and not path.is_symlink():
+            try:
+                shutil.rmtree(path)
+            except OSError:
+                logger.warning("Could not remove an earlier rejected model copy %s", path, exc_info=True)
+    return target
+
+
+def _verified_model_weights(directory: Path, *, repair: bool) -> dict[str, Path] | None:
+    """Return the standard weights after checking them, or ``None`` for a custom pack.
+
+    A rejected standard pack is set aside and downloaded once more.
+    """
+    weights = _canonical_buffalo_weights(directory)
+    if weights is None or _pinned_weights_match(weights):
+        return weights
+    if not repair:
+        raise ModelWeightsInvalid("The standard face model files do not match their checksums")
+    rejected = _set_aside_model_pack(directory)
+    logger.warning("Moved rejected face model files to %s and downloading them again", rejected)
+    directory = Path(ensure_available("models", "buffalo_l"))
+    weights = _canonical_buffalo_weights(directory)
+    if weights is None or not _pinned_weights_match(weights):
+        raise ModelWeightsInvalid("The downloaded face model files do not match their checksums")
+    return weights
 
 
 def _configure_bundled_cuda_search_path() -> None:
@@ -111,6 +229,19 @@ def provider_details(state, reason, provider=None, attempts=(), timings=None):
         "provider_attempts": list(attempts),
         "provider_timings_ms": dict(timings or {}),
     }
+
+
+def get_active_embedding_space() -> str | None:
+    """Return the loaded model's embedding space without loading a model."""
+    active_model_ref = _active_model
+    active_model = active_model_ref() if active_model_ref is not None else None
+    if active_model is None or getattr(active_model, "_active", None) is None:
+        return None
+    try:
+        return active_model.embedding_space
+    except (OSError, RuntimeError):
+        logger.warning("Could not identify the active embedding space", exc_info=True)
+        return None
 
 
 def get_runtime_provider_details():
@@ -306,8 +437,12 @@ class FaceModel:
             app._face_manager_weight_assets = None
         return app
 
-    def __init__(self):
-        """Load only the detection and recognition InsightFace modules."""
+    def __init__(self, *, repair_weights: bool = True):
+        """Load only the detection and recognition InsightFace modules.
+
+        Args:
+            repair_weights: Download a rejected standard pack once more.
+        """
         global _active_model, _last_provider_error
         self._lock = Lock()
         self._provider_lock = Lock()
@@ -317,16 +452,21 @@ class FaceModel:
         self._timings = {}
         self._cpu_only = os.environ.get("FACE_MANAGER_CPU_ONLY") == "1"
         self._shared_signature_cache = None
+        self._custom_embedding_space = None
         _active_model = ref(self)
         _last_provider_error = None
 
         try:
             with self._measure("model_assets"):
                 directory = Path(ensure_available("models", "buffalo_l"))
-                self._weights = _canonical_buffalo_weights(directory)
+                self._weights = _verified_model_weights(directory, repair=repair_weights)
             with self._measure("provider_probe"):
                 self._remaining_providers = iter(self._accelerated_providers())
             self._activate(self._load_next_provider())
+        except ModelWeightsInvalid:
+            self._publish("error", "model_weights_invalid")
+            _last_provider_error = self._provider_snapshot()
+            raise
         except Exception:
             if self._status[1] != "cpu_startup_failed":
                 self._publish("error", "model_assets_failed")
@@ -450,6 +590,20 @@ class FaceModel:
     @property
     def compute_mode(self):
         return get_compute_mode(self.execution_provider)
+
+    @property
+    def embedding_space(self) -> str:
+        """Name the space of the embeddings this model writes."""
+        if self._weights is not None:
+            # The standard pack was checked against its pins at startup.
+            return CANONICAL_EMBEDDING_SPACE
+        if self._custom_embedding_space is None:
+            assets = getattr(self._active[0], "_face_manager_weight_assets", None)
+            if assets is None:
+                raise RuntimeError("The embedding space requires identifiable model weights")
+            digests = {task: _weight_sha256(path) for task, path, _ in assets}
+            self._custom_embedding_space = embedding_space_for(digests["detection"], digests["recognition"])
+        return self._custom_embedding_space
 
     def shared_pipeline_signature(self) -> str:
         """Fingerprint the model assets and preprocessing used for shared results."""

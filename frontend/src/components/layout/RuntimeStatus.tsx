@@ -11,7 +11,8 @@ type ProviderDetails = {
   compute_mode: "gpu" | "cpu";
   provider_initialized?: boolean;
 };
-export type RuntimeStatusInfo = RuntimeInfo & ProviderDetails;
+type EmbeddingSpaceDetails = { embedding_space_mismatch_count?: number | null };
+export type RuntimeStatusInfo = RuntimeInfo & ProviderDetails & EmbeddingSpaceDetails;
 
 const REASONS: Record<string, string> = {
   not_checked: "Die Hardware wird beim ersten Import automatisch geprüft. Du kannst die Prüfung auch hier starten.",
@@ -29,6 +30,8 @@ const REASONS: Record<string, string> = {
   cuda_inference_failed: "Bei der NVIDIA-Grafik trat während der Erkennung ein Fehler auf. Der Prozessor ist verwendbar.",
   intel_inference_failed: "Bei der Intel-Grafik trat während der Erkennung ein Fehler auf. Der Prozessor ist verwendbar.",
   model_assets_failed: "Die Modelldateien konnten nicht vorbereitet werden.",
+  model_weights_invalid: "Die Modelldateien sind beschädigt oder verändert und konnten nicht ersetzt werden. "
+    + "Prüfe die Internetverbindung und starte Face Manager neu.",
   cpu_startup_failed: "Die Modelle konnten auf dem Prozessor nicht gestartet werden.",
   cpu_inference_failed: "Bei der Erkennung auf dem Prozessor ist ein Fehler aufgetreten.",
   diagnostic_busy: "Ein Hardwaretest läuft bereits.",
@@ -170,6 +173,10 @@ export default function RuntimeStatus({ runtime, unavailable, route }: {
       </dl>}
       <strong>Gesichtserkennung</strong>
       <p>{reason}</p>
+      {!unavailable && (runtime?.embedding_space_mismatch_count ?? 0) > 0 && <p>
+        {(runtime?.embedding_space_mismatch_count ?? 0).toLocaleString("de-DE")} gespeicherte Gesichter wurden mit
+        einem anderen Gesichtsmodell erkannt. Vergleiche mit ihnen können ungenauer sein.
+      </p>}
       <Timings details={runtime} />
       <button type="button" className="secondary-button"
         disabled={checking || unavailable || state === "checking"} onClick={() => void startDiagnostic()}>

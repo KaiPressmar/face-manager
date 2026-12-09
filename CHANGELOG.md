@@ -9,9 +9,16 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Umbenennen und Zusammenführen von Personen lässt sich im Änderungsverlauf rückgängig machen und wiederholen.
 ### Verbessert
 
+- Vor einer Aktualisierung legt Face Manager automatisch eine Kopie deiner Bibliothek an. Eine Bibliothek, die eine neuere Version gespeichert hat, öffnet eine ältere Version nicht mehr, sondern lässt sie unverändert und bittet um ein Update. Sicherungen aus einer neueren Version lassen sich aus demselben Grund erst nach einem Update wiederherstellen.
+- Face Manager prüft das heruntergeladene Gesichtsmodell und lädt beschädigte oder veränderte Dateien selbstständig neu herunter.
+- Die Startseite für den Zugriff vom Handy im Heimnetz kommt jetzt direkt aus dem Face-Manager-Projekt.
+
 ### Behoben
+
+- Bringt ein einzelnes Foto die Analyse wiederholt zum Absturz, hält es den Import nicht mehr auf. Face Manager überspringt es und zeigt es unter „Betroffene Pfade ansehen“, wo du es gezielt erneut prüfen kannst.
 
 ## [0.27.0] - 2026-12-09
 

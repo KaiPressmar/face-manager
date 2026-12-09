@@ -27,6 +27,9 @@ DESKTOP_ICON = f"usr/share/icons/hicolor/scalable/apps/{PACKAGE}.svg"
 APPSTREAM_ID = "io.github.kaipressmar.facemanager"
 APPSTREAM_FILE = f"usr/share/metainfo/{APPSTREAM_ID}.metainfo.xml"
 MAX_RELEASE_BYTES = 2 * 1024**3
+DOC_DIR = f"usr/share/doc/{PACKAGE}"
+LICENSE_FILES = {f"{DOC_DIR}/{name}": name for name in ("LICENSE", "THIRD_PARTY_NOTICES.md")}
+LICENSE_FILES[f"{DOC_DIR}/copyright"] = "LICENSE"
 DESKTOP_ICON_SOURCE = PROJECT_ROOT / "packaging/windows/assets/face-manager-icon.svg"
 VISUAL_ASSET_DIR = "backend/models/visual-assets"
 VISUAL_ASSETS = {
@@ -71,7 +74,7 @@ NVIDIA_LIBRARIES = {
     "curand/lib/libcurand.so.10",
     "cudnn/lib/libcudnn.so.9",
 }
-REQUIRED_FILES |= VISUAL_ASSETS | {f"{PREFIX}/vendor/nvidia/{name}" for name in NVIDIA_LIBRARIES}
+REQUIRED_FILES |= VISUAL_ASSETS | set(LICENSE_FILES) | {f"{PREFIX}/vendor/nvidia/{name}" for name in NVIDIA_LIBRARIES}
 COMMON_RUNTIME_DEPENDENCIES = (
     "python3-gi",
     "python3-gi-cairo",
@@ -217,6 +220,10 @@ def check(artifact, version):
                     if (not member.isfile() or member.size != len(icon)
                             or archive.extractfile(member).read() != icon):
                         raise SystemExit("The desktop icon differs from the official Face Manager icon")
+                if name in LICENSE_FILES:
+                    source = (PROJECT_ROOT / LICENSE_FILES[name]).read_bytes()
+                    if (not member.isfile() or archive.extractfile(member).read() != source):
+                        raise SystemExit(f"A packaged license file differs from the release source: {name}")
                 if name in VISUAL_ASSETS:
                     source = (PROJECT_ROOT / name.removeprefix(f"{PREFIX}/")).read_bytes()
                     if (not member.isfile() or member.size != len(source)
@@ -246,6 +253,7 @@ def check(artifact, version):
         or component.get("type") != "desktop-application"
         or component.findtext("id") != APPSTREAM_ID
         or component.findtext("metadata_license") != "FSFAP"
+        or component.findtext("project_license") != "MIT"
         or component.findtext("name") != APPLICATION_NAME
         or component.findtext("name") != desktop.get("Desktop Entry", "Name", fallback=None)
         or component.findtext("launchable[@type='desktop-id']") != Path(DESKTOP_FILE).name

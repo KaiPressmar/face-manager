@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch, readApiError } from "./api";
+import { API_BASE, apiFetch, readApiError, requestJson } from "./api";
 
 export interface ImportSourceConflict {
   original_path: string;
@@ -34,19 +34,15 @@ const base = `${API_BASE}/import-sources`;
 const sourcePath = (id: string) => `${base}/${encodeURIComponent(id)}`;
 
 export async function fetchImportSources(signal: AbortSignal): Promise<ImportSourcesSnapshot> {
-  const response = await apiFetch(base, { signal });
-  if (!response.ok) throw new Error(await readApiError(response, "Die Bilderordner konnten nicht geladen werden."));
-  return response.json();
+  return requestJson(base, { signal }, "Die Bilderordner konnten nicht geladen werden.");
 }
 
 async function updateSource(url: string, method: "POST" | "PATCH", libraryId: string, data: object): Promise<ImportSource> {
-  const response = await apiFetch(url, {
+  return requestJson(url, {
     method,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...data, library_id: libraryId }),
-  });
-  if (!response.ok) throw new Error(await readApiError(response, "Der Bilderordner konnte nicht geändert werden."));
-  return response.json();
+  }, "Der Bilderordner konnte nicht geändert werden.");
 }
 
 export const registerImportSource = (path: string, libraryId: string) =>

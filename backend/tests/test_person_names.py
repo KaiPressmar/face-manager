@@ -235,8 +235,11 @@ class PersonNameDatabaseTest(unittest.TestCase):
                 "first_name": "  Anna  ", "last_name": "Maria Müller", "nickname": "", "expected_name": "Anna Maria Müller",
             })
         notify.assert_called_once_with("person_names")
+        history_action = result.pop("history_action")
         self.assertEqual(result, {"status": "ok", "person_id": person_id})
-        self.assertEqual(self.side_effects(), before)
+        self.assertEqual((history_action["action"], history_action["previous_name"]), ("rename_person", "Anna Maria Müller"))
+        # Only the undoable journal entry is new; name triggers stay silent.
+        self.assertEqual(self.side_effects(), (*before[:2], before[2] + 1))
         person = self.person(person_id)
         self.assertEqual(
             (person["name"], person["first_name"], person["last_name"], person["nickname"], person["name_needs_review"]),

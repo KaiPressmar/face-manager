@@ -1,0 +1,210 @@
+"""Versioned library migrations above the version 1 schema baseline.
+
+``PRAGMA user_version`` records the newest step a library has completed.
+Version 1 means that ``schema._initialize_schema`` has run. That baseline stays
+idempotent and runs at every start, together with its integrity repairs. Each
+step listed here runs once, in its own transaction, and raises the version in
+the same commit.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
+
+logger = logging.getLogger("face_manager.db.migrations")
+
+BASELINE_SCHEMA_VERSION = 1
+LIBRARY_NEWER_THAN_APP = "library_newer_than_app"
+PRE_MIGRATION_BACKUP_DIR = "pre-migration-backups"
+PRE_MIGRATION_BACKUPS_KEPT = 3
+_BACKUP_NAME = re.compile(r"database-v\d+-to-v\d+-(\d{8}-\d{6}-\d{6})\.sqlite")
+
+# The space of every embedding written before the column existed. Face
+# Manager only ever shipped the standard buffalo_l pack with this
+# preprocessing, so legacy vectors belong to it. Keep this literal frozen:
+# a later model or preprocessing change must not relabel old vectors.
+LEGACY_EMBEDDING_SPACE = (
+    "det-5838f7fe0536+rec-4c06341c33c2+exif-upright-pillow-rgb-insightface-l2-f32le-512-v3"
+)
+
+
+class LibraryNewerThanAppError(RuntimeError):
+    """The library was written by a newer Face Manager and must stay untouched."""
+
+    reason = LIBRARY_NEWER_THAN_APP
+
+    def __init__(self, library_version: int, supported_version: int):
+        super().__init__(
+            f"Library schema version {library_version} is newer than the supported version {supported_version}."
+        )
+        self.library_version = library_version
+        self.supported_version = supported_version
+
+
+class PreMigrationBackupError(RuntimeError):
+    """The library could not be copied before an update, so it stays unchanged."""
+
+
+@dataclass(frozen=True)
+class Migration:
+    """One numbered schema step above the baseline."""
+
+    version: int
+    description: str
+    apply: Callable[[sqlite3.Connection], None]
+
+
+def _add_face_embedding_space(conn: sqlite3.Connection) -> None:
+    """Record the vector space of each stored face embedding."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(face)").fetchall()}
+    if "embedding_space" not in columns:
+        conn.execute("ALTER TABLE face ADD COLUMN embedding_space TEXT")
+    conn.execute(
+        "UPDATE face SET embedding_space = ? WHERE embedding IS NOT NULL AND embedding_space IS NULL",
+        (LEGACY_EMBEDDING_SPACE,),
+    )
+
+
+def _add_import_crash_tracking(conn: sqlite3.Connection) -> None:
+    """Remember photos under analysis and how often analyzing them ended the app."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS import_inflight (
+            id INTEGER PRIMARY KEY,
+            path TEXT NOT NULL,
+            job_id TEXT,
+            started_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS import_crash (
+            path TEXT PRIMARY KEY,
+            crash_count INTEGER NOT NULL CHECK (crash_count > 0),
+            last_crash_at TEXT NOT NULL
+        )
+        """
+    )
+
+
+MIGRATIONS: tuple[Migration, ...] = (
+    Migration(2, "Record the embedding space of stored faces", _add_face_embedding_space),
+    Migration(3, "Track photos whose analysis ended the app", _add_import_crash_tracking),
+)
+SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else BASELINE_SCHEMA_VERSION
+
+
+def read_schema_version(conn: sqlite3.Connection) -> int:
+    """Return the library's recorded schema version."""
+    return int(conn.execute("PRAGMA user_version").fetchone()[0])
+
+
+def has_library_tables(conn: sqlite3.Connection) -> bool:
+    """Return whether the database already holds any application table."""
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1"
+    ).fetchone() is not None
+
+
+def _set_schema_version(conn: sqlite3.Connection, version: int) -> None:
+    conn.execute(f"PRAGMA user_version = {int(version)}")
+
+
+def mark_baseline(conn: sqlite3.Connection) -> None:
+    """Record that the idempotent baseline schema has been initialized."""
+    if read_schema_version(conn) < BASELINE_SCHEMA_VERSION:
+        _set_schema_version(conn, BASELINE_SCHEMA_VERSION)
+
+
+def apply_migrations(conn: sqlite3.Connection, migrations=None) -> int:
+    """Apply pending steps in order and return the resulting version.
+
+    A failing step rolls back its own changes and leaves the version at the
+    last completed step.
+    """
+    steps = MIGRATIONS if migrations is None else migrations
+    version = read_schema_version(conn)
+    for migration in steps:
+        if migration.version <= version:
+            continue
+        if conn.in_transaction:
+            conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            migration.apply(conn)
+            _set_schema_version(conn, migration.version)
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            logger.exception("Library migration %s failed: %s", migration.version, migration.description)
+            raise
+        logger.info("Library migrated to version %s: %s", migration.version, migration.description)
+        version = migration.version
+    return version
+
+
+def _sync_file(path: Path) -> None:
+    with path.open("rb+") as stream:
+        os.fsync(stream.fileno())
+
+
+def _sync_directory(path: Path) -> None:
+    if os.name == "nt":
+        return
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _prune_pre_migration_backups(folder: Path, keep: int) -> None:
+    dated = []
+    for path in folder.iterdir():
+        match = _BACKUP_NAME.fullmatch(path.name)
+        if match is not None and path.is_file() and not path.is_symlink():
+            dated.append((match.group(1), path.name, path))
+    for _, _, path in sorted(dated, reverse=True)[keep:]:
+        try:
+            path.unlink()
+        except OSError:
+            logger.warning("Could not remove old pre-migration backup %s", path, exc_info=True)
+
+
+def snapshot_before_migration(
+    conn: sqlite3.Connection, data_root: Path, from_version: int, to_version: int,
+) -> Path:
+    """Write a consistent, durable copy of the library before it is migrated.
+
+    The newest ``PRE_MIGRATION_BACKUPS_KEPT`` copies are kept.
+    """
+    folder = data_root / PRE_MIGRATION_BACKUP_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    if folder.is_symlink():
+        raise OSError("The pre-migration backup directory must be local")
+    for stale in folder.glob("*.partial"):
+        stale.unlink(missing_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+    target = folder / f"database-v{from_version}-to-v{to_version}-{stamp}.sqlite"
+    partial = target.with_name(target.name + ".partial")
+    try:
+        with closing(sqlite3.connect(partial)) as backup:
+            conn.backup(backup)
+            backup.execute("PRAGMA journal_mode = DELETE")
+            backup.commit()
+        _sync_file(partial)
+        os.replace(partial, target)
+        _sync_directory(folder)
+    finally:
+        partial.unlink(missing_ok=True)
+    _prune_pre_migration_backups(folder, PRE_MIGRATION_BACKUPS_KEPT)
+    return target

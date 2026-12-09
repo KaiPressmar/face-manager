@@ -109,6 +109,11 @@ def main() -> None:
         )
     if 'DestName: "FaceManager-{#AppVersion}.ico"' not in installer:
         raise RuntimeError("Windows installer does not install the versioned shortcut icon")
+    for license_file in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        if f'Source: "{{#SourceDir}}\\{license_file}"; DestDir: "{{app}}"' not in installer:
+            raise RuntimeError(f"Windows installer does not install {license_file}")
+        if not (PROJECT_ROOT / license_file).is_file():
+            raise RuntimeError(f"{license_file} is missing from the repository")
     if "ChangesAssociations=yes" not in installer:
         raise RuntimeError("Windows installer does not notify the Shell about icon updates")
 
