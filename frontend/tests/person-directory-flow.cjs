@@ -67,8 +67,14 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     assert.notEqual(directoryHash, reviewRoute, 'The main Personen entry bypassed the directory');
 
     const search = workspace.getByRole('searchbox', { name: 'Person suchen' });
-    const portrait = action(workspace, /^Anna Beispiel\b/);
+    const profileNav = workspace.getByRole('navigation', { name: 'Bereiche der Person' });
+    const photos = profileNav.getByRole('link', { name: 'Fotos', exact: true });
+    const hints = profileNav.getByRole('link', { name: 'Prüfhinweise', exact: true });
+    const correct = profileNav.getByRole('link', { name: 'Gesichter korrigieren', exact: true });
+    // The real server shortens unique first names, mocked pages keep the full name.
+    const portrait = action(workspace, /^Anna\b/);
     await portrait.waitFor();
+    assert.equal(await profileNav.count(), 0, 'The directory showed a profile navigation');
     await action(workspace, 'Weitere Personen laden').click();
     await pageRequested;
     const refresh = page.waitForRequest((request) => {
@@ -93,14 +99,41 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     await portrait.waitFor();
     await search.fill('Anna');
     await portrait.waitFor();
-    await action(workspace, /^Ben Beispiel\b/).waitFor({ state: 'hidden' });
+    await action(workspace, /^Ben\b/).waitFor({ state: 'hidden' });
     await assertFits(page, workspace);
+
+    await action(nav, 'Personen').click();
+    assert.equal(await search.inputValue(), '', 'The active navigation item retained the directory search');
+    await action(workspace, /^Ben\b/).waitFor();
+    await back.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.person-directory input[type=search]')?.value === 'Anna');
+    await forward.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.person-directory input[type=search]')?.value === '');
+    await back.press('Enter');
+    await action(workspace, /^Ben\b/).waitFor({ state: 'hidden' });
 
     await portrait.press('Enter');
     await page.waitForURL(`**/${reviewRoute}/person/1`);
     const profileHash = new URL(page.url()).hash;
-    const profileName = workspace.getByRole('heading', { name: personName, exact: true });
+    const profileName = workspace.getByRole('heading', { name: /^Anna(?: Beispiel)?$/ });
     await profileName.waitFor();
+    assert.equal(await photos.getAttribute('href'), profileHash);
+    assert.equal(await hints.getAttribute('href'), `${profileHash}/zuordnungen`);
+    assert.equal(await correct.getAttribute('href'), `${profileHash}/korrigieren`);
+    assert.equal(await photos.getAttribute('aria-current'), 'page');
+    assert.equal(await profileNav.locator('[aria-current="page"]').count(), 1);
+    assert.equal(await hints.evaluate((link) => {
+      // Observe default prevention after React's handler, then suppress the
+      // browser's new tab so the fixture stays in one window.
+      let intercepted;
+      document.addEventListener('click', (event) => {
+        intercepted = event.defaultPrevented;
+        event.preventDefault();
+      }, { once: true });
+      link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+      return intercepted;
+    }), false, 'A Ctrl-click was handled as in-app navigation');
+    assert.equal(new URL(page.url()).hash, profileHash);
     const original = workspace.getByRole('button', { name: /^Foto öffnen:/ }).first();
     await original.press('Enter');
     const gallery = page.getByRole('dialog', { name: 'Bildansicht', exact: true });
@@ -112,10 +145,11 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     await gallery.waitFor({ state: 'hidden' });
     await original.and(page.locator(':focus')).waitFor();
 
-    const correct = action(workspace, 'Alle Gesichter korrigieren');
     await correct.press('Enter');
     await page.waitForURL(`**/${profileHash}/korrigieren`);
     await workspace.getByRole('heading', { name: `Zuordnungen von ${personName}` }).waitFor();
+    assert.equal(await correct.getAttribute('aria-current'), 'page');
+    assert.equal(await profileNav.locator('[aria-current="page"]').count(), 1);
     const face = workspace.getByRole('checkbox', { name: /^Gesicht .* auswählen$/ }).first();
     await face.waitFor();
     const assignment = workspace.getByRole('combobox');
@@ -138,6 +172,14 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
 
     await forward.press('Enter');
     await page.waitForURL(`**/${profileHash}`);
+    const directoryLink = workspace.getByRole('link', { name: 'Alle Personen', exact: true });
+    assert.equal(await directoryLink.getAttribute('href'), directoryHash);
+    await directoryLink.click();
+    await page.waitForURL(`**/${directoryHash}`);
+    await search.waitFor();
+    assert.equal(await search.inputValue(), 'Anna', 'Alle Personen discarded the directory search');
+    await page.goBack();
+    await page.waitForURL(`**/${profileHash}`);
     await action(workspace, 'Person verwalten').click();
     const management = page.getByRole('dialog', { name: 'Person verwalten' });
     await action(management, 'Zusammenführen').click();
@@ -157,6 +199,31 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     await page.reload();
     await profileName.waitFor();
     await assertFits(page, workspace);
+    await original.waitFor();
+    assert.ok(await original.evaluate((tile) => {
+      const bounds = tile.getBoundingClientRect();
+      const viewport = tile.closest('.page-content').getBoundingClientRect();
+      const visibleTop = Math.max(bounds.top, viewport.top, 0);
+      const visibleBottom = Math.min(bounds.bottom, viewport.bottom, innerHeight);
+      return visibleBottom - visibleTop >= 20 &&
+        tile.contains(document.elementFromPoint(bounds.left + bounds.width / 2, visibleTop + 10));
+    }), 'The first compact profile photo is not clickable without scrolling');
+
+    await hints.focus();
+    const photoScroll = await workspace.evaluate((element) => {
+      element.scrollTop = 96;
+      return element.scrollTop;
+    });
+    assert.ok(photoScroll > 0, 'The compact fixture did not scroll');
+    await page.keyboard.press('Enter');
+    await page.waitForURL(`**/${profileHash}/zuordnungen`);
+    await workspace.getByRole('heading', { name: 'Zuordnungen prüfen', exact: true }).waitFor();
+    assert.equal(await hints.getAttribute('aria-current'), 'page');
+    await page.waitForFunction(() => document.querySelector('[data-workspace-page="review"] > .page-content').scrollTop === 0);
+    await page.goBack();
+    await page.waitForURL(`**/${profileHash}`);
+    await hints.and(page.locator(':focus')).waitFor();
+    await page.waitForFunction((top) => Math.abs(document.querySelector('[data-workspace-page="review"] > .page-content').scrollTop - top) <= 2, photoScroll);
     await back.press('Enter');
     await page.waitForURL(`**/${directoryHash}`);
     await search.waitFor();
@@ -165,7 +232,32 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     await page.goto(`${webBase}/${reviewRoute}`);
     await action(workspace, /^Vorschläge\b/).waitFor();
     assert.equal(await search.count(), 0, 'A bare legacy review link entered the directory');
-    console.log('PASS person directory: search, profile photo, correction scope, focus, history, reload and compact layout');
+    assert.equal(await profileNav.count(), 0, 'The global review showed a profile navigation');
+    const moreReview = workspace.getByText('Weitere Prüfbereiche', { exact: true });
+    const archive = action(workspace, /^Aussortiert\s/);
+    assert.equal(await archive.count(), 0, 'Secondary review destinations crowd the compact overview');
+    await moreReview.press('Enter');
+    await archive.waitFor();
+    await moreReview.press('Enter');
+    assert.equal(await archive.count(), 0, 'The compact review disclosure cannot be closed with the keyboard');
+    const clusters = await page.request.get(`${webBase}/api/clusters`);
+    assert.ok(clusters.ok());
+    const cluster = (await clusters.json()).find((item) => item.person_name === personName);
+    assert.ok(cluster, 'The fixture has no correction group for Anna');
+    const correctionGroup = `${profileHash}/korrigieren/gruppe/${cluster.cluster_id}`;
+    await page.goto(`${webBase}/${correctionGroup}`);
+    await workspace.getByRole('heading', { name: `Zuordnungen von ${personName}` }).waitFor();
+    assert.equal(new URL(page.url()).hash, correctionGroup);
+    assert.equal(await correct.getAttribute('aria-current'), 'page');
+
+    await page.goto(`${webBase}/${reviewRoute}/person/999999`);
+    await workspace.getByText('Diese Person ist in der Bibliothek nicht mehr vorhanden.').waitFor();
+    await directoryLink.click();
+    await page.waitForURL(`**/${directoryHash}`);
+    await search.fill('Anna');
+    await portrait.waitFor();
+    await action(workspace, /^Ben\b/).waitFor({ state: 'hidden' });
+    console.log('PASS person directory: search, profile links, direct correction, photos, focus, history and compact layout');
   } finally {
     await page.close();
   }

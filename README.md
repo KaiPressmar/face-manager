@@ -38,13 +38,17 @@ Beim manuellen Update unter Windows wähle **Keep current data and update the ap
 
 ## Erste Schritte
 
-1. Öffne **Bilder hinzufügen** (in sehr schmalen Fenstern **+ Import**) und wähle einen oder mehrere Bilderordner. Unter **Aktivitäten** siehst du den Fortschritt.
+1. Öffne **Bilder hinzufügen** über das Plus in der Kopfleiste und wähle einen oder mehrere Bilderordner. Unter **Aktivitäten** siehst du den Fortschritt.
 2. Öffne **Personen → Gesichter prüfen → Ohne Namen**, öffne eine Gruppe und markiere die passenden Gesichter. Unter **Vorschläge** kannst du mögliche Zuordnungen prüfen.
-3. In **Bilder** findest du Fotos über das Suchfeld **Dateiname oder Ordner**. Die Suche aktualisiert sich beim Tippen. Mit **Suchen** oder Enter kannst du sie sofort anwenden. Kombiniere die Suche mit Personen, Ordnern oder Alben. Unter **Karte** findest du Fotos mit gespeicherten Aufnahmeorten.
+3. In **Bilder** findest du Fotos über das Suchfeld **Dateiname oder Ordner**. Die Suche aktualisiert sich beim Tippen. Mit **Suchen** oder Enter kannst du sie sofort anwenden. Kombiniere die Suche mit Personen, Ordnern, Alben oder deinen **Favoriten**. Unter **Karte** findest du Fotos mit gespeicherten Aufnahmeorten.
 
 Unter **Hilfe → Rundtour starten** zeigt dir Face Manager die wichtigsten Bereiche in vier Schritten und markiert die passenden Schaltflächen. Über **Tipps anzeigen** bekommst du Hinweise zur aktuellen Ansicht oder zu einem Thema deiner Wahl.
 
-Mit **Zurück** und **Vorwärts** kehrst du zu früheren Ansichten zurück. Beim Wechsel zwischen den Bereichen bleiben deine zuletzt verwendeten Ansichten erhalten. **Zur Ausgangsansicht** bringt dich zu den Standardfiltern der aktuellen Seite. In schmalen Fenstern findest du **Dateinamen** und **Einstellungen** unter **Mehr**.
+Die Hauptnavigation öffnet die Standardansicht des gewählten Bereichs. Wähle den aktuellen Bereich erneut, um Details und Filter der Ansicht zurückzusetzen. Die Pfeile **Zurück** und **Vorwärts** in der Kopfleiste führen zu früheren Ansichten mit ihren jeweiligen Filtern und Auswahlen. In schmalen Fenstern findest du **Dateinamen** und **Einstellungen** unter **Mehr**.
+
+[Hauptnavigation mit geöffnetem Mehr-Menü im schmalen Fenster](docs/screenshots/navigation-compact.webp)
+
+**Strg+O** öffnet die Importauswahl. **Strg+F** springt zum sichtbaren Suchfeld des aktuellen Bereichs. In der Desktop-App kannst du Bilderordner auch aus dem Dateimanager in die Importauswahl ziehen. Prüfe die Liste und starte den Import, wenn die richtigen Ordner ausgewählt sind.
 
 <a id="app-tour"></a>
 
@@ -57,17 +61,31 @@ Die Porträts und Reisefotos im älteren Bedienvideo wurden mit OpenAI erzeugt. 
 <details>
 <summary>Bilder, Galerie und Import</summary>
 
-Wähle unter **Bilder hinzufügen** mehrere Ordner auf einmal aus. In **Bilder** kannst du nach Dateinamen und Ordnerpfaden suchen und die Auswahl nach Personen, Ordnern und Aufnahmezeitraum eingrenzen. In kleinen Fenstern findest du diese Optionen unter **Filter und Sortierung**, in sehr schmalen Fenstern unter **Filter**. Wenn du aus einem anderen Bereich zurückkehrst, bleiben deine Fotoauswahl und die Scrollposition erhalten. Öffne ein Foto für die Vollbildgalerie. Unter **Bilddetails** findest du die Speicherorte und Dateiaktionen.
+Wähle unter **Bilder hinzufügen** mehrere Ordner auf einmal aus. Während des Imports kannst du bereits hinzugefügte Fotos öffnen und vorhandene Gesichter prüfen. In **Bilder** kannst du nach Dateinamen und Ordnerpfaden suchen. Unter **Filter und Sortierung** grenzt du die Auswahl nach Personen, Ordnern und Aufnahmezeitraum ein. In sehr schmalen Fenstern heißt die Schaltfläche **Filter**. Über die Verlaufspfeile kehrst du zu deiner Fotoauswahl und Scrollposition zurück. In der Ubuntu-Desktop-App kannst du dafür auch die seitlichen Maustasten nutzen. Öffne ein Foto für die Vollbildgalerie. Ist eine Vorschau verfügbar, siehst du sie schon während das Original lädt. Unter **Bilddetails** findest du die Speicherorte und Dateiaktionen neben dem Foto oder bei wenig Platz darunter. In einem breiten Fenster kannst du die Breite der Bilddetails einstellen und festlegen, ob sie beim Öffnen eines Fotos angezeigt werden.
+
+Markiere zwei Fotos und wähle **Fotos vergleichen**. Bei einem Profilvergleich führt **Originalfotos vergleichen** direkt zu den beiden Bildern. Im Vergleich kannst du beide Originale einzeln zoomen oder **Zoom und Ausschnitt koppeln**. Das Rechtsklickmenü am Foto enthält die Aktionen für die aktuelle Auswahl. Unter **Gespeicherte Filter** kannst du wiederkehrende Foto- und Prüfsuchen benennen und erneut aufrufen.
+
+![Zwei Originalfotos von Grace Hopper im Vergleich mit getrenntem Zoom und optionaler Kopplung](docs/screenshots/photo-comparison.webp)
+
+[Fotovergleich im schmalen Fenster](docs/screenshots/photo-comparison-compact.webp)
 
 Mit **Fotos auswählen** markierst du Fotos für ein Album. Ein Umschalt-Klick markiert den Bereich seit dem letzten Klick. Über den Pfeil am einzelnen Foto kannst du es ansehen und danach mit deiner Auswahl weiterarbeiten. **Auswahl aufheben** leert die Markierungen. **Geladene wählen** markiert alle geladenen Fotos und zeigt ihre Anzahl.
+
+Markiere Lieblingsfotos mit dem **Herz** unten rechts am Foto oder in der Galerie mit **Favorit**. In der Galerie setzt oder entfernst du das Herz auch mit der Taste **F**. Für mehrere Fotos wählst du in der Fotoauswahl **Zu Favoriten** oder **Aus Favoriten**, alternativ im Rechtsklickmenü. Die Schaltfläche **Favoriten** neben **Alben** zeigt nur deine Favoriten. Du kannst sie mit Suche, Personen, Ordnern, Zeitraum und Alben kombinieren und unter **Gespeicherte Filter** sichern. Auch im Personenprofil, auf der Karte und bei der Suche mit Bild oder nach Inhalt kannst du dich auf Favoriten beschränken. Favoriten gelten nur für deine eigene Bibliothek und werden nicht mit einer gemeinsamen Bibliothek abgeglichen.
+
+![Bilder mit aktivem Filter Favoriten und Herzen an den markierten Fotos](docs/screenshots/photo-favorites.webp)
+
+[Favoritenfilter im schmalen Fenster](docs/screenshots/photo-favorites-compact.webp)
 
 Beim Entfernen zeigt dir Face Manager den Umfang der Änderung. **Aus Album entfernen** löst die Verknüpfung zum geöffneten Album. **Aus Bibliothek entfernen** entfernt das Foto und seine Zuordnungen aus Face Manager. Die Originaldatei bleibt am Speicherort.
 
 ![Bestätigung für das Entfernen eines ausgewählten Fotos aus einem Album](docs/screenshots/album-remove-confirmation.webp)
 
-Mit **Mit Bild suchen** kannst du zum Beispiel einen Ausschnitt aus einem Chat auswählen und ihn mit ähnlichen Fotos aus deiner Bibliothek vergleichen. In sehr schmalen Fenstern heißt die Aktion **Mit Bild**. In der Galerie startest du mit **Ähnliche Fotos** direkt vom geöffneten Bild aus. Die optionale Bildanalyse speichert ihre Ergebnisse auf deinem Gerät und arbeitet im Hintergrund. Du kannst bereits erfasste Fotos durchsuchen und den Index unter **Daten und Wartung** verwalten.
+Unter **Sucharten → Mit Bild suchen** kannst du zum Beispiel einen Ausschnitt aus einem Chat auswählen und ihn mit ähnlichen Fotos aus deiner Bibliothek vergleichen. In der Galerie startest du mit **Ähnliche Fotos** direkt vom geöffneten Bild aus. Die optionale Bildanalyse speichert ihre Ergebnisse auf deinem Gerät und arbeitet im Hintergrund. Du kannst bereits erfasste Fotos durchsuchen und den Index unter **Daten und Wartung** verwalten.
 
-Mit **Fotos nach Inhalt suchen** findest du Fotos anhand von Begriffen. In sehr schmalen Fenstern heißt die Aktion **Nach Inhalt**. Wähle **Modell herunterladen und installieren** oder eine vorhandene ZIP-Datei und aktiviere die Inhaltssuche. Face Manager wertet deine Fotos lokal aus. Unter **Modell reparieren** kannst du das geprüfte Paket erneut installieren. Während der Vorbereitung siehst du, wie viele Fotos im Suchbereich bereits erfasst sind. Unter **Aktivitäten → Fotoindizes** kannst du beide Suchen bis zum Abschluss beschleunigen oder die Beschleunigung jederzeit beenden.
+Unter **Sucharten → Fotos nach Inhalt suchen** findest du Fotos anhand von Begriffen. Wähle **Modell herunterladen und installieren** oder eine vorhandene ZIP-Datei und aktiviere die Inhaltssuche. Face Manager wertet deine Fotos lokal aus. Unter **Modell reparieren** kannst du das geprüfte Paket erneut installieren. Während der Vorbereitung siehst du, wie viele Fotos im Suchbereich bereits erfasst sind.
+
+Unter **Aktivitäten → Fotoindizes** siehst du den Fortschritt beider Suchen, die aktuelle Phase und den Grund, falls eine Suche wartet. Du kannst den Aufbau der Indizes vorübergehend beschleunigen. Suchst du von einem noch nicht vorbereiteten Foto aus nach ähnlichen Bildern, bereitet Face Manager dieses Ausgangsfoto mit Vorrang vor.
 
 Mit **Bei Inaktivität automatisch beschleunigen** gibst du Hintergrundaufgaben nach 90 Sekunden ohne Eingabe in Face Manager mehr Rechenleistung. Bei der nächsten Eingabe plant die App neue Arbeit wieder mit dem normalen Umfang. Sie berücksichtigt dabei die verfügbaren Prozessorkerne und den freien Arbeitsspeicher.
 
@@ -87,9 +105,11 @@ Mit **Bei Inaktivität automatisch beschleunigen** gibst du Hintergrundaufgaben 
 
 ![Blick durch North Window auf Turret Arch in der Vollbildgalerie mit geöffneten Bilddetails und der Aktion Ähnliche Fotos](docs/screenshots/photo-gallery.webp)
 
-Unter **Bilder → Ordner verwalten** findest du deine Bilderordner auch nach dem Löschen der Importhistorie. Mit **Jetzt prüfen** suchst du nach neuen Fotos und Unterordnern. Anschließend kannst du **Neue Fotos importieren** wählen oder den automatischen Import für diesen Ordner aktivieren. Für Ordner, die aus einer älteren Importhistorie übernommen wurden, kannst du **Automatisch prüfen** einschalten.
+Unter **Bilder → Ordner verwalten** findest du deine Bilderordner auch nach dem Löschen der Importhistorie. In der Desktop-Anwendung zeigt **Ordner öffnen** den Speicherort im Dateimanager. Mit **Jetzt prüfen** suchst du nach neuen Fotos und Unterordnern. Anschließend kannst du **Neue Fotos importieren** wählen oder den automatischen Import für diesen Ordner aktivieren. Für Ordner, die aus einer älteren Importhistorie übernommen wurden, kannst du **Automatisch prüfen** einschalten.
 
-Wenn eine zweite oder externe Festplatte beim Start fehlt, erscheint der Speicherort unter **Aktivitäten**. Binde den Datenträger über den Dateimanager wieder ein. Face Manager prüft die Verbindung automatisch. Mit **Jetzt erneut prüfen** kannst du die Prüfung sofort anstoßen. Wenn die Quelle wieder erreichbar ist, lädt die offene Galerie fehlgeschlagene Vorschauen von dort erneut. Falls du den Ordner verschoben hast, verwende **Speicherort ändern** unter **Bilder → Ordner verwalten**.
+Wenn eine zweite oder externe Festplatte beim Start fehlt, erscheint der Speicherort unter **Aktivitäten**. Binde den Datenträger über den Dateimanager wieder ein. Face Manager prüft die Verbindung automatisch. Mit **Jetzt erneut prüfen** kannst du die Prüfung sofort anstoßen. Sobald die Quelle bestätigt ist, verschwindet ihre Warnung. Die offene Galerie lädt fehlgeschlagene Vorschauen von dort erneut. Falls du den Ordner verschoben hast, verwende **Speicherort ändern** unter **Bilder → Ordner verwalten**.
+
+Bleibt ein Datenträger absichtlich getrennt, wähle unter **Aktivitäten** die Aktion **Warnung ausblenden**. Face Manager prüft den Speicherort weiter. Mit **Speicherwarnungen wieder anzeigen** holst du die Warnung zurück.
 
 Unter Linux merkt sich Face Manager auch erkannte Datenträger, die innerhalb eines Fotoordners eingebunden sind. Fehlt einer davon, warten die betroffenen Importe, und die Pfadbereinigung erhält die zugehörigen Bildpfade.
 
@@ -109,13 +129,19 @@ Unter **Personen** findest du die bereits benannten Personen. **Gesichter prüfe
 <details>
 <summary>Personenverzeichnis, Profil und Verwaltung</summary>
 
-Suche eine Person nach Namen und öffne ihr Profil. Dort siehst du ihre Fotos. **Alle Gesichter korrigieren** öffnet die Gesichter dieser Person. Unter **Person verwalten** kannst du ihren Namen ändern, sie mit einem anderen Eintrag zusammenführen oder sie aus dem Verzeichnis entfernen. Vor dem Zusammenführen oder Entfernen siehst du, wohin die zugeordneten Gesichter wechseln.
+Suche eine Person nach Namen und öffne ihr Profil. Oben wechselst du zwischen **Fotos**, **Prüfhinweise** und **Gesichter korrigieren**. **Alle Personen** führt zur Übersicht mit deinem Suchfilter. Über **Personen** in der Hauptnavigation öffnest du die Übersicht direkt ohne Filter. Mit den Verlaufspfeilen kannst du zu vorherigen Ansichten zurück- und wieder vorwärtsgehen.
 
-![Personenverzeichnis mit Suchfeld und Porträts bestätigter Personen](docs/screenshots/people-directory.webp)
+Unter **Person verwalten** pflegst du **Vorname** (mit Zweitnamen), **Nachname** und **Spitzname**, führst die Person mit einem anderen Eintrag zusammen oder entfernst sie aus dem Verzeichnis. Vor dem Zusammenführen oder Entfernen siehst du, wohin die zugeordneten Gesichter wechseln.
 
-![Profil von Eileen Collins mit zugeordneten Fotos und Aktionen](docs/screenshots/people-profile.webp)
+Face Manager zeigt überall einen kurzen Namen: den Spitznamen, sonst den ersten Vornamen ohne Zweitnamen. Gibt es den Vornamen mehrfach, kommt nur so viel vom Nachnamen dazu, wie zur Unterscheidung nötig ist, zum Beispiel „Anna M.“ und „Anna S.“. Den vollständigen Namen siehst du im Profil, in Auswahllisten und als Hinweis beim Zeigen auf den Namen. Beim ersten Start teilt Face Manager vorhandene Namen automatisch in Vor- und Nachname auf. Konnte das nicht sicher erkannt werden, etwa bei Zweit- oder Doppelnamen ohne Bindestrich, markiert die Übersicht die Person mit **Namen prüfen**.
 
-![Personenverwaltung mit ausgewählter Zielperson für eine Zusammenführung](docs/screenshots/people-management.webp)
+![Personenverzeichnis mit den Kurznamen Eileen und Grace, den vollständigen Namen darunter und dem Hinweis Namen prüfen](docs/screenshots/people-directory.webp)
+
+![Profil von Eileen Collins mit Bereichsnavigation und zugeordneten Fotos](docs/screenshots/people-profile.webp)
+
+[Personenprofil im schmalen Fenster](docs/screenshots/people-profile-compact.webp)
+
+![Person verwalten mit Vorname, Nachname, Spitzname, vollständigem Namen und der Vorschau Angezeigt als Ellie](docs/screenshots/people-management.webp)
 
 </details>
 
@@ -158,9 +184,9 @@ Ein laufender Import lässt gültige Vorschläge bedienbar. Nach einer Bestätig
 <details>
 <summary>Bestehende Zuordnungen korrigieren</summary>
 
-Öffne im Profil **Alle Gesichter korrigieren** oder im Prüfbereich **Alle Zuordnungen**, um zwischen Personen und Gruppen zu wechseln. Markiere falsch zugeordnete Gesichter und weise sie einer anderen Person zu. Über die weiteren Aktionen kannst du die markierten Gesichter auch wieder zur Prüfung vorlegen.
+Öffne im Profil **Gesichter korrigieren**, um die Gesichter dieser Person auszuwählen. Im allgemeinen Prüfbereich öffnet **Alle Zuordnungen** die Übersicht nach Personen und Gruppen. In schmalen Fenstern stehen **Alle Zuordnungen**, **Auffällige Zuordnungen**, **Aussortiert** und **Abgleich** unter **Weitere Prüfbereiche**. Markiere falsch zugeordnete Gesichter und weise sie einer anderen Person zu. Über die weiteren Aktionen kannst du die markierten Gesichter auch wieder zur Prüfung vorlegen.
 
-Unter **Auffällige Zuordnungen** siehst du mögliche Widersprüche, die Face Manager in ruhigen Momenten lokal prüft. Dazu gehören zwei getrennte Gesichtsausschnitte derselben Person auf einem Foto, auffällige Ähnlichkeiten oder Abweichungen und frühere Aussortierungen aus Sicherungen. Im Profil findest du denselben Bereich über **Auffällige Zuordnungen prüfen**. Unter **Gesichter im Profil** kannst du eindeutige Aufnahmen als Referenz bestätigen oder Gesichter aus mehreren Gruppen gemeinsam korrigieren. Öffne das jeweilige Foto für den Zusammenhang, markiere die betroffenen Gesichter und entscheide über das Ziel. **Zu „Ohne Namen“ verschieben** hält sie für die spätere Benennung sichtbar. **Als unbekannt aussortieren** verschiebt sie ins Archiv.
+Unter **Auffällige Zuordnungen** siehst du mögliche Widersprüche, die Face Manager in ruhigen Momenten lokal prüft. Dazu gehören zwei getrennte Gesichtsausschnitte derselben Person auf einem Foto, auffällige Ähnlichkeiten oder Abweichungen und frühere Aussortierungen aus Sicherungen. Im Profil öffnest du **Prüfhinweise** für die ausgewählte Person. Unter **Gesichter im Profil** kannst du eindeutige Aufnahmen als Referenz bestätigen oder Gesichter aus mehreren Gruppen gemeinsam korrigieren. Öffne das jeweilige Foto für den Zusammenhang, markiere die betroffenen Gesichter und entscheide über das Ziel. **Zu „Ohne Namen“ verschieben** hält sie für die spätere Benennung sichtbar. **Als unbekannt aussortieren** verschiebt sie ins Archiv.
 
 Referenzen mit Brille, aus verschiedenen Blickwinkeln oder aus unterschiedlichen Jahren helfen, das Profil bei späteren Prüfungen einzuordnen.
 
@@ -228,11 +254,19 @@ Die Beispielporträts stammen von der NASA und der U.S. Navy. [NASA-Porträt in 
 <details>
 <summary>Dateinamen</summary>
 
+Unter **Einstellungen → Dateinamen** legst du fest, welcher Name in die Dateinamen kommt: **Vollständiger Name**, **Vorname** oder **Spitzname, sonst Vorname**. So kannst du vollständige Namen pflegen und trotzdem kurze Dateinamen wie „IMG_1234 Anna, Tom.jpg“ erhalten. Sind zwei Personen mit gleichem Vornamen auf einem Foto, ergänzt Face Manager den Anfang des Nachnamens. Wechselst du die Namensform, ersetzt die nächste Umbenennung den früher angehängten Namensblock, statt einen zweiten anzuhängen. Das gilt auch für Dateien, die eine ältere Version benannt hat, etwa mit „und“ zwischen den Namen, einem Unterstrich als Trennzeichen oder einer Person, die nicht mehr im Foto ist. Nur Namen, die du inzwischen geändert hast, erkennt Face Manager in älteren Dateinamen nicht mehr; die Vorschau zeigt das vor dem Umbenennen.
+
+![Einstellungen für Dateinamen mit der Auswahl Welcher Name und der Vorschau Sommerurlaub Anna, Tom](docs/screenshots/settings-filenames.webp)
+
+[Namensform für Dateinamen im schmalen Fenster](docs/screenshots/settings-filenames-compact.webp)
+
 Unter **Dateinamen** markierst du Dateien über das Kontrollkästchen oder den Dateinamen. **Diese Seite auswählen** ergänzt die Markierungen der aktuellen Seite. **Umbenennung prüfen** zeigt den aktuellen und den vorgesehenen Namen. Die letzte Schaltfläche nennt die Zahl der Dateien, die umbenannt werden. Deine Markierungen bleiben erhalten, wenn du die Treffer anders sortierst oder die Seitengröße änderst. Beim Wechsel zu anderen Filtern meldet Face Manager, wenn es die Auswahl zurücksetzt.
 Nach einem Abbruch prüft Face Manager offene Umbenennungen. Unter **Unterbrochene Umbenennungen** kannst du die betroffenen Pfade kopieren und die Prüfung erneut starten.
 Unter **Umbenennungen aus einer Sicherung** findest du Pfade aus fremden Bibliothekssicherungen zur manuellen Prüfung. Du kannst die Bibliothek währenddessen weiterverwenden.
 
-![Dateiliste mit aktuellen und vorgeschlagenen Namen und zwei markierten Dateien](docs/screenshots/filenames.webp)
+Falls Face Manager den Status unterbrochener Umbenennungen nicht laden kann, versuche es mit **Status erneut laden**.
+
+![Dateiliste mit der Namensform Vorname, vorgeschlagenen Namen wie IMG_2401 Eileen.jpg und zwei markierten Dateien](docs/screenshots/filenames.webp)
 
 </details>
 
@@ -249,7 +283,7 @@ Unter **Umbenennungen aus einer Sicherung** findest du Pfade aus fremden Bibliot
 
 ![Fotoort bei Moab in der Ortssuche mit Aufnahmejahren 2025, 2024 und 2023](docs/screenshots/photo-map-place-years.webp)
 
-Die Auswahlzeile oberhalb der Karte zeigt Trefferzahl und Filter. Unter **Standorte** folgen die Fotos dem sichtbaren Kartenausschnitt, bis du einen festen Bereich auswählst. Mit **Sichtbaren Bereich wählen** übernimmst du den aktuellen Ausschnitt. Über **Bereich wählen** kannst du ein eigenes Rechteck zeichnen. Mit **Fotoorte auf Karte zeigen** zentrierst du die Karte auf die Fotoauswahl. In kleinen Fenstern wechselt die Ansicht dabei zur Karte, wo du mit der Tastatur weiterarbeiten kannst. **Verlauf dieser Auswahl** öffnet den Verlauf für denselben Bereich und Zeitraum.
+Die Auswahlzeile oberhalb der Karte zeigt Trefferzahl und Filter. Unter **Standorte** folgen die Fotos dem sichtbaren Kartenausschnitt, bis du einen festen Bereich auswählst. Mit **Sichtbaren Bereich wählen** übernimmst du den aktuellen Ausschnitt. Über **Bereich wählen** kannst du ein eigenes Rechteck zeichnen. Mit **Fotoorte auf Karte zeigen** zentrierst du die Karte auf die Fotoauswahl. In kleinen Fenstern wechselt die Ansicht dabei zur Karte, wo du mit der Tastatur weiterarbeiten kannst. **Verlauf dieser Auswahl** öffnet den Verlauf für denselben Bereich und Zeitraum. Mit **Favoriten** zeigt die Karte nur deine Favoriten an. Das gilt auch für Fotoorte, den Verlauf und Fotobücher aus dieser Auswahl.
 
 ![Drei Fotos aus Moab im Jahr 2025 mit Ortsfilter, Jahresfilter und der Schaltfläche Verlauf dieser Auswahl](docs/screenshots/photo-map-place-selection.webp)
 
@@ -279,7 +313,7 @@ Für ein leeres Album wählst du **Bilder → Alben → Neues Album**. Gib einen
 
 ### Karte in einem kleinen Fenster oder mit mehr Details nutzen
 
-In kleinen Fenstern wechselst du zwischen **Karte** und **Fotos** oder **Stopps**. Den Zeitraum stellst du unter **Kartenfilter** ein. In der Kartenansicht findest du **Verlauf dieser Auswahl** und **Fotobuchbild gestalten** unter der Karte. In der Fotoansicht stehen diese Aktionen über den Treffern.
+In kleinen Fenstern wechselst du zwischen **Karte** und **Fotos** oder **Stopps**. **Kartenfilter** bündelt die Orts- und Zeitraumfilter. Unter **Auswahl** findest du Aktionen wie **Verlauf dieser Auswahl**, **Reisealbum erstellen** und **Fotobuchbild gestalten**.
 
 ![Fotokarte im schmalen Fenster mit Kartenansicht, Fotoansicht und Kartenfilter](docs/screenshots/photo-map-compact.webp)
 
@@ -298,7 +332,7 @@ Die Offline-Übersicht gibt es unter **Kartendarstellung** in den Stilen **Stand
 
 ### Format und Layout wählen
 
-Wähle in **Karte** die gewünschten Fotos oder eine Reise und klicke auf **Fotobuchbild gestalten**. Stelle unter **Format** die Maße deiner Fotobuchseite ein. Es gibt Fotobuchformate mit 28 × 21 cm und 21 × 28 cm, A4, zwei Quadratformate und **Eigene Größe** für Maße in Millimetern oder Pixeln. Wähle die Größe der Fläche, auf der das Bild im Buch stehen soll. Die Vorschau zeigt die Druckgröße, Auflösung und Pixelmaße.
+Wähle in **Karte** die gewünschten Fotos oder eine Reise und klicke auf **Fotobuchbild gestalten**. In schmalen Fenstern wechselst du zwischen **Vorschau** und **Gestaltung**. Stelle unter **Format** die Maße deiner Fotobuchseite ein. Es gibt Fotobuchformate mit 28 × 21 cm und 21 × 28 cm, A4, zwei Quadratformate und **Eigene Größe** für Maße in Millimetern oder Pixeln. Wähle die Größe der Fläche, auf der das Bild im Buch stehen soll. Die Vorschau zeigt die Druckgröße, Auflösung und Pixelmaße.
 
 Neue Entwürfe starten als einseitige Landschaftskarte mit **Sand & Salbei** in **28 × 21 cm bei 300 dpi**. Route und Stopps heben sich vom dezenten Relief ab. [Layouts und Farbwelten](docs/screenshots/photobook-layout-comparison.webp) · [Kartengrundlagen](docs/screenshots/photobook-basemap-comparison.webp) · [Druckformate](docs/screenshots/photobook-format-comparison.webp)
 
@@ -328,7 +362,7 @@ Unter **Route gestalten** lassen sich Verkehrsmittel für einzelne Etappen eintr
 
 ### Als PNG oder ZIP speichern
 
-Unter **Datei exportieren** speicherst du das fertige Bild mit **PNG speichern** und fügst es in deinem Fotobuchprogramm ein, etwa bei CEWE oder Müller. Prüfe in dessen Vorschau Größe, Beschnitt und Falz. Wenn die Stoppliste mehrere Seiten umfasst, blättere in der Vorschau und speichere die aktuelle Seite über **Diese Seite als PNG speichern**. **Alle Seiten als ZIP speichern** bündelt die einzelnen PNG-Dateien. Unter **Entwurf im Album** sicherst du die bearbeitbare Gestaltung mit **Entwurf im Album speichern**. Beim Schließen kannst du **Entwurf speichern und schließen** wählen. Über **Fotobuchentwurf öffnen** in den Alben kannst du später mit dem gespeicherten Kartenausschnitt weiterarbeiten.
+Am unteren Rand speicherst du das fertige Bild mit **PNG speichern** und fügst es in deinem Fotobuchprogramm ein, etwa bei CEWE oder Müller. Prüfe in dessen Vorschau Größe, Beschnitt und Falz. Wenn die Stoppliste mehrere Seiten umfasst, blättere in der Vorschau und speichere die aktuelle Seite über **Diese Seite als PNG speichern**. **Alle Seiten als ZIP speichern** bündelt die einzelnen PNG-Dateien. Unter **Entwurf im Album** sicherst du die bearbeitbare Gestaltung mit **Entwurf im Album speichern**. Beim Schließen kannst du **Entwurf speichern und schließen** wählen. Über **Fotobuchentwurf öffnen** in den Alben kannst du später mit dem gespeicherten Kartenausschnitt weiterarbeiten.
 
 ![Druckvorschau im schmalen Fenster mit dauerhaft erreichbarem PNG-Export](docs/screenshots/photobook-compact.webp)
 
@@ -359,11 +393,13 @@ Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit 
 
 ![Abgeschlossener Import in den Aktivitäten mit Fotozugriff und Hinweis auf ein übersprungenes Bildformat](docs/screenshots/activities.webp)
 
-![Aktivitäten mit dem Fortschritt beider Fotosuchen und der Einstellung für automatische Beschleunigung](docs/screenshots/photo-index-activities.webp)
+![Aktivitäten mit der aktuellen Phase, dem letzten Fortschritt und der Wartezeit der Fotoindizes](docs/screenshots/photo-index-activities.webp)
+
+[Fotoindizes im schmalen Fenster](docs/screenshots/photo-index-activities-compact.webp)
 
 ![Aktivitäten mit dem Grund für einen nicht erreichbaren Fotospeicher und einem wartenden Import](docs/screenshots/photo-source-unavailable.webp)
 
-![Dieselbe Speicherwarnung im kompakten Aktivitätenmenü mit der Schaltfläche für die erneute Prüfung](docs/screenshots/photo-source-unavailable-compact.webp)
+![Speicherwarnung im kompakten Aktivitätenmenü mit den Aktionen „Jetzt erneut prüfen“ und „Warnung ausblenden“](docs/screenshots/photo-source-unavailable-compact.webp)
 
 ![Hardwarestatus der Gesichtserkennung unter Aktivitäten](docs/screenshots/hardware.webp)
 
@@ -372,15 +408,19 @@ Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit 
 <details>
 <summary>Einstellungen und gemeinsame Ordner</summary>
 
-Wähle **Hell**, **Dunkel** oder **System** direkt in der Kopfleiste oder unter **Einstellungen → Darstellung**. **System** übernimmt die Einstellung deines Betriebssystems. In schmalen Fenstern wechselst du über **Einstellungsbereich** zu den gewünschten Optionen.
+Wähle **Hell**, **Dunkel** oder **System** über das Farbschema-Symbol in der Kopfleiste oder unter **Einstellungen → Darstellung**. **System** übernimmt die Einstellung deines Betriebssystems. In schmalen Fenstern wechselst du über **Einstellungsbereich** zu den gewünschten Optionen.
 
-Unter **Daten und Wartung → Sicherung** erstellst du eine Sicherung. In der Desktop-Anwendung wählst du den Speicherort im Dateidialog. Face Manager zeigt ihn nach dem Speichern an. Im Bibliotheksstatus steht der Zeitpunkt des letzten Sicherungsexports. Unter **Speicherorte und Vorschauen** stellst du die Größe des lokalen Vorschau-Speichers ein. **Speicherorte prüfen** zählt vorübergehend nicht erreichbare Originale. Mit **Bereinigung prüfen** siehst du vor der Bestätigung, wie viele Fotos, Gesichtszuordnungen und Albumzugehörigkeiten betroffen wären.
+Unter **Einstellungen → Darstellung** kannst du außerdem eine **Akzentfarbe** wählen. Nutze eine Vorgabe oder stelle eine eigene Wunschfarbe zusammen. In der Vorschau siehst du, wie die Anwendung sie für Schaltflächen, Auswahl und Tastaturfokus einsetzt. Face Manager passt dieselbe Wunschfarbe an das helle oder dunkle Design an.
 
-**Gemeinsame Ordner** lassen sich in einer Entwicklervorschau für den Abgleich von Zuordnungen über eine eingerichtete Freigabe nutzen. [Stand und Einrichtung der Vorschau](docs/shared-library-design.md)
+Unter **Daten und Wartung → Sicherung** erstellst du eine Sicherung. In der Desktop-Anwendung wählst du den Speicherort im Dateidialog. Nach dem Speichern führt dich **Sicherungsordner öffnen** direkt dorthin. **Bibliotheksordner öffnen** zeigt den Speicherort der aktiven Bibliothek. Unter **Diagnose** findest du **Protokollordner öffnen**. Im Bibliotheksstatus steht der Zeitpunkt des letzten Sicherungsexports. Unter **Speicherorte und Vorschauen** stellst du die Größe des lokalen Vorschau-Speichers ein. **Speicherorte prüfen** zählt vorübergehend nicht erreichbare Originale. Mit **Bereinigung prüfen** siehst du vor der Bestätigung, wie viele Fotos, Gesichtszuordnungen und Albumzugehörigkeiten betroffen wären.
+
+**Gemeinsame Ordner** lassen sich in einer Entwicklervorschau für den Abgleich von Zuordnungen über eine eingerichtete Freigabe nutzen. In der Desktop-Anwendung kannst du den Fotoordner und den Abgleichordner direkt im Dateimanager öffnen. [Stand und Einrichtung der Vorschau](docs/shared-library-design.md)
 
 ![Geöffnetes Farbschema-Menü mit ausgewähltem Modus Dunkel](docs/screenshots/appearance.webp)
 
 [Farbschema-Menü im schmalen Fenster](docs/screenshots/appearance-compact.webp)
+
+![Eigene goldene Akzentfarbe mit Vorschau für helle und dunkle Flächen](docs/screenshots/appearance-accent.webp)
 
 ![Kompakter Bibliotheksstatus mit Zeitpunkt des letzten Sicherungsexports](docs/screenshots/settings-compact.webp)
 
@@ -397,6 +437,21 @@ Unter **Daten und Wartung → Sicherung** erstellst du eine Sicherung. In der De
 Ist das Speichern der Bestätigung für die Versionshinweise gerade blockiert, bleibt der Hinweis verfügbar. Wähle **Erneut versuchen**, um die Bestätigung zu speichern.
 
 Unter Ubuntu versucht Face Manager bei einem fehlgeschlagenen Terminalstart das nächste unterstützte Terminal. Unter **Einstellungen → Updates** findest du das Ergebnis der letzten Installation, auch wenn das Terminal inzwischen geschlossen ist.
+
+</details>
+
+<details>
+<summary>Face Manager auf einem anderen Gerät öffnen</summary>
+
+Öffne **Auf anderem Gerät öffnen** in der Desktop-Kopfleiste oder in den **Bilddetails**. Starte die Freigabe, scanne den QR-Code oder kopiere den Link. Vergleiche den Code auf dem zweiten Gerät mit dem Code am Computer und wähle **Zulassen**. Face Manager muss auf dem Computer geöffnet bleiben. Verwende auf beiden Geräten das normale Heimnetz. Falls der Browser nach Zugriff aufs lokale Netzwerk fragt, erlaube ihn für die Freigabe.
+
+Auf dem zweiten Gerät kannst du Bilder, Personen und die Weltkarte ansehen und Favoriten ändern. Auch ein Link, der mit einem einzelnen Foto startet, gewährt den mobilen Zugriff auf die aktive Bibliothek. Unter **Verbundene Geräte** siehst du die gekoppelten Browser, ihre Aktivität und **Gerät trennen**. Mit **Freigabe beenden** meldest du alle Geräte ab.
+
+![WLAN-Freigabe mit Einladungs-QR und einem verbundenen Browser](docs/screenshots/wlan-access.webp)
+
+[Geräteübersicht im schmalen Fenster](docs/screenshots/wlan-access-compact.webp) · [Weltkarte und Favoriten im Handy-Browser](docs/screenshots/wlan-mobile.webp)
+
+Die Startseite wird über das Internet geladen. Fotos, Personennamen, Kartenorte und Änderungen werden anschließend direkt und verschlüsselt zwischen den Geräten im Heimnetz übertragen. Eine eigene Domain und Änderungen an der FRITZ!Box sind für diesen Ablauf unnötig. Verwende auf Android einen aktuellen Chrome und auf iPhone oder iPad Safari ab iOS bzw. iPadOS 26.4. Eine isolierte Gastverbindung oder die Firewall am Rechner kann den Zugriff blockieren. Nach einem Neuladen des Browser-Tabs öffnest du einen neuen Link am Rechner. [Startseite für den WLAN-Zugriff](https://face-manager-wlan.bountifulborage5.chatgpt.site/) · [Technischer Plan und Abnahme](docs/plans/wlan-browser-access.md#automatisches-https-im-fritzbox-heimnetz)
 
 </details>
 

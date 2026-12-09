@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import PersonCombobox, { personKey, type PersonOption } from "./PersonCombobox";
+import PersonCombobox, { isExactMatch, personKey, type PersonOption } from "./PersonCombobox";
 
 export type { PersonOption } from "./PersonCombobox";
 
@@ -22,9 +22,12 @@ export default function PersonAssignment({
   const [query, setQuery] = useState("");
   const name = query.trim();
   const search = personKey(name);
-  const exact = people.find((person) => personKey(person.name) === search);
+  // A full name wins; a short name or nickname counts only when it names one person.
+  const shortMatches = search ? people.filter((person) => isExactMatch(person, search)) : [];
+  const exact = people.find((person) => personKey(person.name) === search) ??
+    (shortMatches.length === 1 ? shortMatches[0] : undefined);
   const disabled = busy || faceCount === 0;
-  const alreadyAssigned = Boolean(currentPersonName && search === personKey(currentPersonName));
+  const alreadyAssigned = Boolean(currentPersonName && personKey(exact?.name ?? name) === personKey(currentPersonName));
   const canAssign = !alreadyAssigned && !disabled && peopleStatus === "ready" && !!name;
   const targetDescription = !name || peopleStatus !== "ready" || alreadyAssigned ? undefined : exact
     ? `Vorhandenes Profil „${exact.name}“ verwenden.` : "Kein vorhandenes Profil mit diesem Namen gefunden.";

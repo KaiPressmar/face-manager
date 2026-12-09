@@ -54,35 +54,37 @@
   .gps-map__marker:focus-visible .gps-map__marker-core{stroke:Highlight}
 }
 .gps-page__map-actions button{min-height:34px}
-@media(min-width:961px) and (max-width:1120px){
-  .gps-page__layout{grid-template-columns:minmax(0,1fr) minmax(240px,30%)}
-}
-@media(max-width:960px){
-  .gps-page__layout{grid-template-columns:1fr}
-  .gps-page__results{height:auto;min-height:0;max-height:none;overflow:visible}
-  .gps-page__grid,.gps-page__skeletons{grid-template-columns:repeat(auto-fill,minmax(132px,1fr))}
-  .gps-page__privacy{margin-left:0;max-width:none}
-}
-@media(max-width:960px){.gps-page__stat{display:none}}
-@media(max-width:620px){
-  .gps-page{padding:17px 12px 35px}
-  .gps-page__toolbar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:12px}
-  .gps-page__field,.gps-page__field--region{min-width:0}
-  .gps-page__field select,.gps-page__field input{min-height:42px;min-width:0}
-  .gps-page__reset{margin:0;grid-column:1/-1;min-height:40px}
-  .gps-page__map-head{align-items:start;flex-direction:column;gap:10px;padding:13px}
-  .gps-page__map-actions{width:100%;flex-wrap:wrap}
-  .gps-page__map-actions button{min-height:40px;flex:1;font-size:11px}
-  .gps-page__map-foot{padding:11px 13px;line-height:1.5}
-  .gps-page__map-foot span:last-child{display:none}
-  .gps-map__viewport{height:auto}
-  .gps-map__controls{position:static;display:flex;flex-wrap:wrap;justify-content:center;gap:2px;padding:4px;border-width:0 0 1px;border-radius:0}
-  .gps-map__controls button{height:44px;min-width:44px;flex:0 0 44px}
-  .gps-page__grid,.gps-page__skeletons{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .gps-page__results{padding:14px}
-  .gps-page__collection{gap:8px 17px}
-  .gps-page__privacy{flex-basis:100%}
-}
+:where(.gps-page[data-laptop]) .gps-page__layout {grid-template-columns:minmax(0,1fr) minmax(240px,30%)}
+
+:where(.gps-page[data-compact]) .gps-page__layout {grid-template-columns:1fr}
+:where(.gps-page[data-compact]) .gps-page__results {height:auto;min-height:0;max-height:none;overflow:visible}
+:where(.gps-page[data-compact]) .gps-page__grid,
+:where(.gps-page[data-compact]) .gps-page__skeletons {grid-template-columns:repeat(auto-fill,minmax(132px,1fr))}
+:where(.gps-page[data-compact]) .gps-page__privacy {margin-left:0;max-width:none}
+
+:where(.gps-page[data-compact]) .gps-page__stat {display:none}
+
+.gps-page:where([data-small]) {padding:17px 12px 35px}
+:where(.gps-page[data-small]) .gps-page__toolbar {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:12px}
+:where(.gps-page[data-small]) .gps-page__field,
+:where(.gps-page[data-small]) .gps-page__field--region {min-width:0}
+:where(.gps-page[data-small]) .gps-page__field select,
+:where(.gps-page[data-small]) .gps-page__field input {min-height:42px;min-width:0}
+:where(.gps-page[data-small]) .gps-page__reset {margin:0;grid-column:1/-1;min-height:40px}
+:where(.gps-page[data-small]) .gps-page__map-head {align-items:start;flex-direction:column;gap:10px;padding:13px}
+:where(.gps-page[data-small]) .gps-page__map-actions {width:100%;flex-wrap:wrap}
+:where(.gps-page[data-small]) .gps-page__map-actions button {min-height:40px;flex:1;font-size:11px}
+:where(.gps-page[data-small]) .gps-page__map-foot {padding:11px 13px;line-height:1.5}
+:where(.gps-page[data-small]) .gps-page__map-foot span:last-child {display:none}
+:where(.gps-page[data-small]) .gps-map__viewport {height:auto}
+:where(.gps-page[data-small]) .gps-map__controls {position:static;display:flex;flex-wrap:wrap;justify-content:center;gap:2px;padding:4px;border-width:0 0 1px;border-radius:0}
+:where(.gps-page[data-small]) .gps-map__controls button {height:44px;min-width:44px;flex:0 0 44px}
+:where(.gps-page[data-small]) .gps-page__grid,
+:where(.gps-page[data-small]) .gps-page__skeletons {grid-template-columns:repeat(2,minmax(0,1fr))}
+:where(.gps-page[data-small]) .gps-page__results {padding:14px}
+:where(.gps-page[data-small]) .gps-page__collection {gap:8px 17px}
+:where(.gps-page[data-small]) .gps-page__privacy {flex-basis:100%}
+
 @media(prefers-reduced-motion:reduce){.gps-page__skeletons>div{animation:none}.gps-page__photo img{transition:none}}
 .gps-map-discovery {
   margin: 0 0 12px;

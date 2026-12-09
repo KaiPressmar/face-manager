@@ -160,6 +160,7 @@ module.exports = async function albumDraftAnnotationsFlow(browser, errors, newPa
     assert.equal(await latitude.inputValue(), '45.25');
     await checkRoutePreview({ hiddenStop: String(olderTo) });
     await page.setViewportSize({ width: 320, height: 680 });
+    await book.getByRole('button', { name: 'Gestaltung', exact: true }).click();
     await originalPosition.click();
     await latitude.and(book.locator('input[value="42"]')).waitFor();
     await longitude.and(book.locator('input[value="-109"]')).waitFor();

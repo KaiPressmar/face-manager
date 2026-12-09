@@ -1,8 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from backend.services import photo_work
 from backend.services.photo_work import PhotoWork, WorkCost
@@ -24,49 +25,133 @@ class PhotoWorkTest(unittest.TestCase):
         with self.work.background_slot(lambda: True) as semantic:
             self.assertTrue(semantic)
 
-    def test_boost_yields_on_foreground_and_expires(self):
+    def test_boost_has_one_bounded_lane_during_visible_reads_and_expires(self):
         self.work.boost()
-        self.assertEqual(self.work.status(), {"boosted": True, "automatic_boost": False, "workers": 2, "expires_at": 110,
-                                              "effective_workers": 2, "active_workers": 0, "admission_paused": False})
+        status = self.work.status()
+        self.assertTrue(status["boosted"])
+        self.assertFalse(status["automatic_boost"])
+        self.assertEqual(status["expires_at"], 110)
+        self.assertEqual(status["index_lane_limit"], 2)
         with self.work.background_slot(lambda: True) as first:
             with self.work.background_slot(lambda: True) as second:
                 self.assertTrue(first and second)
                 self.assertTrue(self.work.begin_request(foreground=True, mutation=False))
                 self.assertEqual(self.work.status()["active_workers"], 2)
-                self.assertTrue(self.work.status()["admission_paused"])
-        with self.work.background_slot(lambda: True) as blocked:
-            self.assertFalse(blocked)
+        status = self.work.status()
+        self.assertTrue(status["admission_paused"])
+        self.assertEqual(status["index_mode"], "foreground")
+        self.assertEqual(status["index_lane_limit"], 1)
+        self.assertIsNone(status["index_blocked_reason"])
+        with self.work.background_slot(lambda: True) as admitted:
+            self.assertTrue(admitted)
+            with self.work.background_slot(lambda: True) as blocked:
+                self.assertFalse(blocked)
         self.work.end_request(foreground=True, mutation=False)
         self.assertFalse(self.work.may_start())
+        self.assertTrue(self.work.may_start_index())
         self.now = 1.0
         self.assertTrue(self.work.may_start())
         self.now = 10.0
-        self.assertEqual(self.work.status(), {"boosted": False, "automatic_boost": False, "workers": 1, "expires_at": None,
-                                              "effective_workers": 1, "active_workers": 0, "admission_paused": False})
+        self.assertFalse(self.work.status()["boosted"])
+        self.assertIsNone(self.work.status()["expires_at"])
+        self.assertEqual(self.work.status()["index_lane_limit"], 1)
 
-    def test_long_recluster_can_share_a_single_index_slot_and_both_indexes_get_turns(self):
-        with self.work.slot("recluster", cost=WorkCost(memory_mib=256)) as grouping:
+    def test_live_waiting_index_gets_next_compatible_turn_during_recluster(self):
+        from threading import Event
+
+        done = Event()
+        got_turn = Event()
+
+        def run_semantic():
+            with self.work.background_slot(lambda: True, "semantic-index") as admitted:
+                if admitted:
+                    got_turn.set()
+                    done.wait(2)
+                return admitted
+
+        with (ThreadPoolExecutor(max_workers=1) as pool,
+              patch.object(photo_work, "_ADMISSION_WAIT_SECONDS", .5),
+              self.work.slot("recluster", cost=WorkCost(memory_mib=256)) as grouping):
             self.assertTrue(grouping)
-            with self.work.background_slot(lambda: True, "similarity-index") as first:
-                self.assertTrue(first)
-                with self.work.background_slot(lambda: True, "semantic-index") as second:
-                    self.assertFalse(second)
-            with self.work.background_slot(lambda: True, "similarity-index") as first:
-                self.assertFalse(first)
-            with self.work.background_slot(lambda: True, "semantic-index") as second:
-                self.assertTrue(second)
+            try:
+                with self.work.background_slot(lambda: True, "similarity-index") as first:
+                    self.assertTrue(first)
+                    next_index = pool.submit(run_semantic)
+                    with self.work._lock:
+                        self.assertTrue(self.work._lock.wait_for(lambda: self.work._waiting_turns, timeout=1))
+                with self.work.background_slot(lambda: True, "similarity-index") as first:
+                    self.assertFalse(first)
+                    self.assertTrue(got_turn.is_set())
+            finally:
+                done.set()
+            self.assertTrue(next_index.result(timeout=2))
 
-    def test_recluster_gets_a_turn_on_a_single_worker_and_abandoned_turns_expire(self):
+    def test_abandoned_worker_never_leaves_a_turn_reservation(self):
         work = PhotoWork(clock=lambda: self.now, boost_workers=1, memory_headroom=lambda: 2048)
         with work.background_slot(lambda: True, "similarity-index") as reading:
             self.assertTrue(reading)
             with work.slot("recluster") as grouping:
                 self.assertFalse(grouping)
-        with work.background_slot(lambda: True, "similarity-index") as reading:
-            self.assertFalse(reading)
-        self.now += 3
+                self.assertEqual(work.status()["workers_status"]["recluster"]["blocked_reason"], "cpu_capacity")
         with work.background_slot(lambda: True, "similarity-index") as reading:
             self.assertTrue(reading)
+        with work.slot("recluster") as grouping:
+            self.assertTrue(grouping)
+
+    def test_incompatible_waiter_does_not_hold_a_free_cpu_lane(self):
+        source_only = WorkCost(cpu=0, memory_mib=32, io=1)
+
+        def wait_for_source():
+            with self.work.slot("source-inventory", cost=source_only) as admitted:
+                return admitted
+
+        with (ThreadPoolExecutor(max_workers=1) as pool, patch.object(photo_work, "_ADMISSION_WAIT_SECONDS", .5),
+              self.work.slot("import-source", cost=source_only, foreground_job=True) as first,
+              self.work.slot("preview-source", cost=source_only, foreground_job=True) as second):
+            self.assertTrue(first and second)
+            waiting = pool.submit(wait_for_source)
+            with self.work._lock:
+                self.assertTrue(self.work._lock.wait_for(lambda: self.work._waiting_turns, timeout=1))
+            with self.work.slot("person-suggestions") as work:
+                self.assertTrue(work)
+            self.assertFalse(waiting.done())
+        self.assertTrue(waiting.result(timeout=2))
+
+    def test_index_uses_spare_capacity_during_import_without_starving_read_or_write_slots(self):
+        self.work.boost()
+        self.assertEqual(self.work.status(sharing_import=True)["index_lane_limit"], 1)
+        with self.work.background_slot(lambda: True, "similarity-index", sharing_import=lambda: True) as index:
+            self.assertTrue(index)
+            with self.work.background_slot(lambda: True, "semantic-index", sharing_import=lambda: True) as next_index:
+                self.assertFalse(next_index)
+            # Both independent import stages and the writer can still use their permits.
+            with self.work.slot("import-inference", cost=WorkCost(memory_mib=192), foreground_job=True,
+                                yield_to_foreground=True) as compute:
+                self.assertTrue(compute)
+                with self.work.slot("import-source", cost=WorkCost(cpu=0, memory_mib=96, io=1), foreground_job=True,
+                                    yield_to_foreground=True) as source:
+                    self.assertTrue(source)
+                    with self.work.import_writer_slot(lambda: True) as write:
+                        self.assertTrue(write)
+            self.assertTrue(self.work.begin_request(foreground=True, mutation=True))
+            self.assertEqual(self.work.status()["index_blocked_reason"], "foreground_write")
+            self.assertFalse(self.work.may_start_index(sharing_import=True))
+            self.work.end_request(foreground=True, mutation=True)
+        small = PhotoWork(clock=lambda: self.now, boost_workers=1, memory_headroom=lambda: 2048)
+        self.assertFalse(small.may_start_index(sharing_import=True))
+        self.assertEqual(small.status(sharing_import=True)["index_blocked_reason"], "concurrent_import")
+
+    def test_interactive_search_blocks_new_index_work_without_becoming_a_write(self):
+        self.work.begin_request(foreground=True, mutation=False, interactive_read=True)
+        try:
+            status = self.work.status()
+            self.assertEqual(status["interactive_reads"], 1)
+            self.assertEqual(status["foreground_writes"], 0)
+            self.assertEqual(status["index_blocked_reason"], "interactive_read")
+            self.assertFalse(self.work.may_start_index())
+        finally:
+            self.work.end_request(foreground=True, mutation=False, interactive_read=True)
+        self.assertTrue(self.work.may_start_index())
 
     def test_idle_acceleration_yields_after_interaction_without_preempting_work(self):
         self.work.set_idle_acceleration(True)
@@ -205,6 +290,49 @@ class PhotoWorkTest(unittest.TestCase):
                     self.assertTrue(first)
                     self.assertFalse(second)
 
+    def test_import_retries_a_denied_slot_when_release_precedes_wait(self):
+        from contextlib import contextmanager
+        from threading import Event
+
+        from backend.services.pipeline import ImportProcessor
+
+        attempts = 0
+
+        @contextmanager
+        def slot():
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                self.work.wake_waiters()
+            yield attempts > 1
+
+        processor = ImportProcessor(slot_waiter=self.work)
+        with patch.object(self.work._lock, "wait", side_effect=AssertionError("Lost slot wake-up")):
+            with processor._wait_for_slot(slot, Event()):
+                self.assertEqual(attempts, 2)
+
+    def test_slot_release_and_request_end_publish_resource_changes(self):
+        token = self.work.change_token()
+        with self.work.slot("preview", foreground_job=True) as admitted:
+            self.assertTrue(admitted)
+        self.assertNotEqual(self.work.change_token(), token)
+        self.assertTrue(self.work.begin_request(foreground=True, mutation=True))
+        token = self.work.change_token()
+        self.work.end_request(foreground=True, mutation=True)
+        self.assertNotEqual(self.work.change_token(), token)
+
+    def test_metrics_keep_peak_and_aggregate_after_recent_samples_expire(self):
+        for _ in range(32):
+            self.work.observe("probe", "wait", 0.2)
+        for _ in range(256):
+            self.work.observe("probe", "wait", 0.001)
+        summary = self.work.measurements()["durations"]["probe"]["wait"]
+        self.assertEqual(summary["samples"], 128)
+        self.assertEqual(summary["total_samples"], 288)
+        self.assertEqual(summary["p95_ms"], 1.0)
+        self.assertEqual(summary["aggregate_p95_ms"], 200.0)
+        self.assertEqual(summary["max_ms"], 200.0)
+
     def test_device_budgets_are_shared_with_explicit_import_work(self):
         gpu = WorkCost(cpu=0, memory_mib=96, gpu=1)
         io = WorkCost(cpu=0, memory_mib=32, io=1)
@@ -239,6 +367,32 @@ class PhotoWorkTest(unittest.TestCase):
             self.work.boost()
             with self.work.slot("import", foreground_job=True, yield_to_foreground=True) as next_import:
                 self.assertTrue(next_import)
+
+    def test_import_admits_a_waiting_quantum_during_reads_but_yields_to_writes(self):
+        self.assertTrue(self.work.begin_request(foreground=True, mutation=False))
+        try:
+            with self.work.import_writer_slot(lambda: True) as first:
+                self.assertFalse(first)
+            with self.work.slot("import-source", foreground_job=True, yield_to_foreground=True) as first:
+                self.assertFalse(first)
+
+            self.now += 2
+            with self.work.import_writer_slot(lambda: True) as admitted:
+                self.assertTrue(admitted)
+            with self.work.slot("import-source", foreground_job=True, yield_to_foreground=True) as admitted:
+                self.assertTrue(admitted)
+
+            self.assertTrue(self.work.begin_request(foreground=True, mutation=True))
+            try:
+                self.now += 10
+                with self.work.import_writer_slot(lambda: True) as denied:
+                    self.assertFalse(denied)
+                with self.work.slot("import-source", foreground_job=True, yield_to_foreground=True) as denied:
+                    self.assertFalse(denied)
+            finally:
+                self.work.end_request(foreground=True, mutation=True)
+        finally:
+            self.work.end_request(foreground=True, mutation=False)
 
     def test_import_writer_gives_waiting_interactive_changes_priority_in_boost(self):
         self.work.boost()
@@ -338,3 +492,87 @@ class PhotoWorkTest(unittest.TestCase):
         self.work.reopen()
         with self.work.slot("later-job", foreground_job=True) as admitted:
             self.assertTrue(admitted)
+
+
+class PhotoWorkRequestTest(unittest.IsolatedAsyncioTestCase):
+    async def test_middleware_distinguishes_visible_reads_prefetch_search_and_mutation(self):
+        from starlette.requests import Request
+        from starlette.responses import Response
+
+        from backend import app
+
+        work = PhotoWork(boost_workers=2, memory_headroom=lambda: 2048)
+        library = Mock(restoring=False, recovery_required=False)
+        cases = (
+            ("GET", "/api/images", [], (1, 0, 0), True),
+            ("GET", "/api/images", [(b"sec-purpose", b"prefetch;anonymous-client-ip")], (0, 0, 0), True),
+            ("GET", "/api/assignment-review/status", [], (0, 0, 0), True),
+            ("GET", "/api/images/5/file", [], (1, 1, 0), True),
+            ("POST", "/api/images/search", [], (1, 0, 0), True),
+            ("POST", "/api/semantic-search/query", [], (1, 1, 0), True),
+            ("POST", "/api/visual-search/query", [], (1, 1, 0), True),
+            ("POST", "/api/visual-search/example", [], (1, 1, 0), False),
+            ("DELETE", "/api/images/5", [(b"purpose", b"prefetch")], (0, 0, 1), False),
+        )
+        with patch.object(app, "photo_work", work), patch.object(app, "library", library):
+            for method, path, headers, counters, reader in cases:
+                with self.subTest(method=method, path=path, headers=headers):
+                    library.reset_mock()
+
+                    async def handler(_request):
+                        status = work.status()
+                        self.assertEqual(tuple(status[field] for field in (
+                            "foreground_reads", "interactive_reads", "foreground_writes",
+                        )), counters)
+                        self.assertEqual(library.start_read.called, reader)
+                        self.assertFalse(library.finish_read.called)
+                        return Response(status_code=204)
+
+                    request = Request({"type": "http", "method": method, "path": path, "headers": headers})
+                    response = await app.log_unhandled_request_errors(request, handler)
+                    self.assertEqual(response.status_code, 204)
+                    self.assertEqual(library.finish_read.called, reader)
+                    status = work.status()
+                    self.assertEqual(status["foreground_reads"] + status["interactive_reads"] +
+                                     status["foreground_writes"], 0)
+
+    async def test_status_reports_restore_without_taking_a_library_read_lease(self):
+        from starlette.requests import Request
+        from starlette.responses import JSONResponse
+
+        from backend import app
+
+        work = PhotoWork(boost_workers=2, memory_headroom=lambda: 2048)
+        library = Mock(restoring=True, recovery_required=False)
+
+        async def handler(_request):
+            status = app.photo_work_status()
+            self.assertEqual(status["index_blocked_reason"], "library_restore")
+            self.assertFalse(app._visual_analysis_may_run())
+            return JSONResponse(status)
+
+        with (patch.object(app, "photo_work", work), patch.object(app, "library", library),
+              patch.object(app.import_queue, "has_work", return_value=False)):
+            request = Request({"type": "http", "method": "GET", "path": "/api/photo-work/status", "headers": []})
+            response = await app.log_unhandled_request_errors(request, handler)
+            self.assertEqual(response.status_code, 200)
+        library.start_read.assert_not_called()
+        library.finish_read.assert_not_called()
+
+    async def test_committed_index_work_can_share_import_but_audit_and_model_setup_wait(self):
+        from backend import app
+
+        work = PhotoWork(boost_workers=2, memory_headroom=lambda: 2048)
+        library = Mock(restoring=False, recovery_required=False)
+        with (patch.object(app, "photo_work", work), patch.object(app, "library", library),
+              patch.object(app.import_queue, "has_work", return_value=True)):
+            self.assertTrue(app._visual_analysis_may_run())
+            self.assertFalse(app._visual_scan_may_run())
+            self.assertEqual(app._visual_index_parallelism(), 1)
+            with app._visual_index_slot("similarity-index") as admitted:
+                self.assertTrue(admitted)
+            with work.index_preparation_slot(app._visual_scan_may_run, "similarity-index") as admitted:
+                self.assertFalse(admitted)
+            with patch.object(app, "_imports_finalizing", 1):
+                self.assertFalse(app._visual_analysis_may_run())
+                self.assertEqual(app.photo_work_status()["index_blocked_reason"], "import_finalizing")

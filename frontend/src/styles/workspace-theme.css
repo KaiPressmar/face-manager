@@ -44,6 +44,7 @@
 .app-shell .sidebar__nav .neon-card {
   border-radius: var(--radius-md);
   color: var(--theme-text);
+  text-decoration: none;
 }
 
 .app-shell .sidebar__nav .neon-card > span:first-child {
@@ -226,8 +227,13 @@
 }
 
 .app-shell :is(.filter-bar__search, .filter-bar__select, .library-date-filter__form input) {
-  border-color: var(--theme-border);
+  border-color: var(--theme-control-border);
   background: var(--theme-panel);
+}
+
+.app-shell .filter-bar__search::placeholder {
+  color: var(--theme-text-secondary);
+  opacity: 1;
 }
 
 .app-shell .filter-bar .person-filter__chip,
@@ -340,25 +346,12 @@
   color: var(--theme-danger);
 }
 
-@media (max-width: 699px) {
-  .app-shell :is(.topbar-import-button, .activity-center__trigger, .theme-toggle, .topbar-theme__trigger) {
-    min-height: max(44px, 2.5rem);
-  }
+:root:not([data-workspace-compact]) .app-shell .workspace-header > .topbar {
+  min-height: 3.5rem;
+  padding-inline-end: var(--workspace-inline);
 }
 
-@media (min-width: 900px) {
-  .app-shell .workspace-header > .topbar { min-height: 3.5rem; }
-  .app-shell .workspace-history { padding-inline-start: var(--workspace-inline); }
-  .app-shell .workspace-header > .topbar { padding-inline-end: var(--workspace-inline); }
-}
-
-@media (max-width: 540px), (min-width: 620px) and (max-width: 699px) {
-  .app-shell .workspace-header > .topbar { min-width: 0; }
-  .app-shell .topbar__actions,
-  .app-shell .topbar__workflow { flex-wrap: wrap; }
-  .app-shell .topbar__workflow { max-width: 100%; }
-  .app-shell .activity-center__trigger { padding-inline: .5rem; }
-}
+:root:not([data-workspace-compact]) .app-shell .workspace-location { padding-inline-start: var(--workspace-inline); }
 
 @media (max-width: 540px) {
   [aria-labelledby="library-maintenance-overview"] dl { grid-template-columns: minmax(0, 1fr); }
@@ -373,11 +366,6 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
-}
-
-@media (max-width: 400px), (min-width: 620px) and (max-width: 699px) {
-  .app-shell .topbar-import-button__full-label { display: none; }
-  .app-shell .topbar-import-button__short-label { display: inline; }
 }
 
 @media (max-width: 400px) {
@@ -419,6 +407,11 @@
   border-radius: var(--radius-lg);
   background: var(--theme-panel);
   box-shadow: var(--shadow-dialog);
+}
+
+.app-shell .folder-picker-modal.import-sources-modal {
+  max-height: min(720px, calc(100vh / var(--app-view-scale, 1) - 24px));
+  max-height: min(720px, calc(100dvh / var(--app-view-scale, 1) - 24px));
 }
 
 .app-shell .gps-results-actions .primary-button {

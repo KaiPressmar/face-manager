@@ -39,7 +39,8 @@ async function guardedLegacyManagement(browser, errors, newPage, webBase) {
     await page.goto(webBase + '/#/gesichter-pruefen/gruppe/31');
     await page.getByRole('button', { name: 'Person bearbeiten', exact: true }).click();
     const management = page.getByRole('dialog', { name: 'Person verwalten', exact: true });
-    await management.getByRole('textbox', { name: 'Personenname', exact: true }).fill(ben.name);
+    await management.getByRole('button', { name: 'Ändern', exact: true }).click();
+    await management.getByRole('textbox', { name: 'Vollständiger Name', exact: true }).fill(ben.name);
     await management.getByRole('button', { name: 'Zusammenführung prüfen', exact: true }).click();
     assert.deepEqual(writes, [], 'Entering an existing name sent an unconfirmed whole-profile write');
     const confirmation = page.getByRole('dialog', { name: 'Personen zusammenführen', exact: true });

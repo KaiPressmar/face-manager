@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, NamedTuple
 from uuid import uuid4
 
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 from ..db.schema import HASH_CHUNK_SIZE, get_conn
 from .background_activities import ActivityStatus, BackgroundActivities, BackgroundActivity, background_activities
@@ -142,6 +142,9 @@ def extract_image_metadata(path_or_file, *, include_timing=False):
                 latitude = longitude = None
             exif_ifd = exif.get_ifd(34665) if 34665 in exif else {}
             metadata = CaptureMetadata(latitude, longitude, *_capture_time(exif, exif_ifd, gps))
+    except UnidentifiedImageError:
+        # A non-image has no EXIF. The importer records it during pixel decoding.
+        metadata = CaptureMetadata(None, None, None, None, "missing")
     except OSError as exc:
         if exc.errno is not None or getattr(exc, "winerror", None) is not None:
             metadata = CaptureMetadata(None, None, None, None, "unavailable")
@@ -452,12 +455,14 @@ class GeoBackfill:
 geo_backfill = GeoBackfill(background_activities)
 
 
-def _filter_sql(west, east, south, north, from_date, to_date, album_id=None):
-    return photo_selection_sql(GeoPhotoSelection(GeoBounds(west, east, south, north), from_date, to_date, album_id=album_id))
+def _filter_sql(west, east, south, north, from_date, to_date, album_id=None, favorites_only=False):
+    return photo_selection_sql(GeoPhotoSelection(
+        GeoBounds(west, east, south, north), from_date, to_date, album_id=album_id, favorites_only=favorites_only,
+    ))
 
 
-def _status(conn, album_id=None):
-    where, parameters = photo_selection_sql(GeoPhotoSelection(album_id=album_id))
+def _status(conn, album_id=None, favorites_only=False):
+    where, parameters = photo_selection_sql(GeoPhotoSelection(album_id=album_id, favorites_only=favorites_only))
     totals = conn.execute(
         f"""SELECT COUNT(*) AS library_total,
                    COUNT(CASE WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN 1 END) AS located_total,
@@ -468,9 +473,11 @@ def _status(conn, album_id=None):
     return {**dict(totals), "indexing": geo_backfill.indexing}
 
 
-def list_map_years(album_id=None):
+def list_map_years(album_id=None, *, favorites_only=False):
     """Return capture years with geotagged photos, independent of the viewport."""
-    where, params = photo_selection_sql(GeoPhotoSelection(album_id=album_id), require_coordinates=True)
+    where, params = photo_selection_sql(
+        GeoPhotoSelection(album_id=album_id, favorites_only=favorites_only), require_coordinates=True,
+    )
     conn = get_conn()
     try:
         rows = conn.execute(
@@ -486,16 +493,17 @@ def list_map_years(album_id=None):
 
 def list_map_points(
     west, east, south, north, from_date=None, to_date=None, zoom=2,
-    grid_columns=MAP_GRID_SIZE, grid_rows=MAP_GRID_SIZE, *, album_id=None,
+    grid_columns=MAP_GRID_SIZE, grid_rows=MAP_GRID_SIZE, *, album_id=None, favorites_only=False,
     selection: GeoPhotoSelection | None = None,
 ):
     """Aggregate a viewport into cells indexed from its southwest corner."""
-    where, params = _filter_sql(west, east, south, north, from_date, to_date, album_id)
+    where, params = _filter_sql(west, east, south, north, from_date, to_date, album_id, favorites_only)
     if selection is not None:
         selection_where, selection_params = photo_selection_sql(selection)
         where += f" AND ({selection_where})"
         params.extend(selection_params)
         album_id = album_id or selection.album_id
+        favorites_only = favorites_only or selection.favorites_only
     span_lon = east - west if east >= west else (180 - west) + (east + 180)
     span_lat = north - south
     cell_lon = span_lon / grid_columns or 1
@@ -538,7 +546,7 @@ def list_map_points(
             ))
         return dict(
             points=points, total=sum(point["count"] for point in points),
-            grid_columns=grid_columns, grid_rows=grid_rows, **_status(conn, album_id),
+            grid_columns=grid_columns, grid_rows=grid_rows, **_status(conn, album_id, favorites_only),
         )
     finally:
         conn.close()
@@ -546,11 +554,13 @@ def list_map_points(
 
 def list_map_images(
     west, east, south, north, from_date=None, to_date=None, limit=40, offset=0,
-    before_id=None, before_captured_at=None, *, album_id=None,
+    before_id=None, before_captured_at=None, *, album_id=None, favorites_only=False,
 ):
     """Return canonical geotagged images and a cursor for the next page."""
     return list_selected_map_images(
-        GeoPhotoSelection(GeoBounds(west, east, south, north), from_date, to_date, album_id=album_id),
+        GeoPhotoSelection(
+            GeoBounds(west, east, south, north), from_date, to_date, album_id=album_id, favorites_only=favorites_only,
+        ),
         limit, offset, before_id, before_captured_at,
     )
 
@@ -576,12 +586,13 @@ def list_selected_map_images(selection, limit=40, offset=0, before_id=None, befo
             f"""SELECT i.id, i.path AS image_path, i.latitude, i.longitude,
                        i.captured_at, i.filename,
                        (SELECT l.created_at FROM image_location l
-                        WHERE l.image_id = i.id ORDER BY l.id LIMIT 1) AS created_at
+                        WHERE l.image_id = i.id ORDER BY l.id LIMIT 1) AS created_at,
+                       EXISTS (SELECT 1 FROM image_favorite fav WHERE fav.image_id = i.id) AS is_favorite
                 FROM image i WHERE {page_where}
                 ORDER BY i.captured_at DESC, i.id DESC LIMIT ? OFFSET ?""",
             (*page_params, limit + 1, offset),
         ).fetchall()
-        items = [dict(row) for row in rows[:limit]]
+        items = [{**row, "is_favorite": bool(row["is_favorite"])} for row in map(dict, rows[:limit])]
         next_cursor = None
         if len(rows) > limit:
             last = items[-1]

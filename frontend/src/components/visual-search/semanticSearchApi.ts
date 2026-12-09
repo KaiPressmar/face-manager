@@ -15,6 +15,9 @@ export interface SemanticSearchScope {
   album_id?: string;
   from_date?: string;
   to_date?: string;
+  /** Search only favorites. `favoritesOnly` is accepted as an alias. */
+  favorites_only?: true;
+  favoritesOnly?: true;
 }
 
 export interface PhotoWorkStatus {
@@ -24,6 +27,9 @@ export interface PhotoWorkStatus {
   effective_workers?: number;
   active_workers?: number;
   admission_paused?: boolean;
+  index_lane_limit?: number;
+  index_mode?: "idle" | "foreground" | "import";
+  index_blocked_reason?: string | null;
   expires_at: number | null;
 }
 
@@ -54,10 +60,12 @@ export const downloadSemanticSearchModel = () =>
     method: "POST",
   });
 
-export const searchPhotoContent = (text: string, scope: SemanticSearchScope, signal: AbortSignal) =>
-  request<SemanticSearchResult>(`${base}/query`, "Fotos konnten nicht nach Inhalt durchsucht werden.", {
-    method: "POST", ...json({ text, ...scope }), signal,
+export const searchPhotoContent = (text: string, scope: SemanticSearchScope, signal: AbortSignal) => {
+  const { favoritesOnly, favorites_only, ...rest } = scope;
+  return request<SemanticSearchResult>(`${base}/query`, "Fotos konnten nicht nach Inhalt durchsucht werden.", {
+    method: "POST", ...json({ text, ...rest, favorites_only: favorites_only || favoritesOnly ? true : undefined }), signal,
   });
+};
 
 export const fetchPhotoWorkStatus = (signal?: AbortSignal) =>
   request<PhotoWorkStatus>("/photo-work/status", "Der Arbeitsstatus konnte nicht geladen werden.", { signal });

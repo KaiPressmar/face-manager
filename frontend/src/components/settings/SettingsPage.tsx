@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AppSettings,
+  type FilenamePersonNameForm,
   autoTuneClusterThreshold,
   checkForUpdates,
   exportDatabase,
@@ -16,6 +17,8 @@ import { useTheme } from "../../theme/ThemeContext";
 import { ThemeMode } from "../../utils/theme";
 import type { SettingsSection } from "../../utils/navigation";
 import PreviewCacheSettings from "./PreviewCacheSettings";
+import OpenPathFolder from "./OpenPathFolder";
+import AccentSettings from "./AccentSettings";
 import SharedLibrarySettings from "./SharedLibrarySettings";
 import SemanticSearchSettings from "./SemanticSearchSettings";
 import VisualSearchSettings from "./VisualSearchSettings";
@@ -72,7 +75,21 @@ const FILENAME_TO_NAMES_SEPARATOR_PRESETS = [
 ];
 
 const SAMPLE_BASENAME = "Sommerurlaub.jpg";
-const SAMPLE_PERSON_NAMES = ["Kai", "Regina"];
+/** Sample persons for the live preview of the file name pattern. */
+const SAMPLE_PEOPLE = [
+  { name: "Anna Maria Müller", first: "Anna", nickname: "Anni" },
+  { name: "Tom Schmidt", first: "Tom", nickname: null },
+];
+const NAME_FORM_OPTIONS: { value: FilenamePersonNameForm; label: string; description: string }[] = [
+  { value: "full", label: "Vollständiger Name", description: "Der vollständige Name, wie er unter „Person verwalten“ steht. So benennt Face Manager bisher." },
+  { value: "first", label: "Vorname", description: "Nur der Rufname, also der erste Vorname ohne Zweitnamen." },
+  { value: "nickname", label: "Spitzname, sonst Vorname", description: "Der Spitzname, wenn die Person einen hat." },
+];
+
+function sampleNames(form: FilenamePersonNameForm): string[] {
+  return SAMPLE_PEOPLE.map((person) => form === "first" ? person.first
+    : form === "nickname" ? person.nickname ?? person.first : person.name);
+}
 const LOG_LEVEL_OPTIONS = [
   {
     label: "Nur Fehler",
@@ -117,6 +134,7 @@ function nativeBackup() {
 function buildSuffixFormatPreview(
   blockSeparator: string,
   joiner: string,
+  form: FilenamePersonNameForm,
 ) {
   const extensionIndex = SAMPLE_BASENAME.lastIndexOf(".");
   const stem =
@@ -124,7 +142,7 @@ function buildSuffixFormatPreview(
       ? SAMPLE_BASENAME.slice(0, extensionIndex)
       : SAMPLE_BASENAME;
   const extension = extensionIndex >= 0 ? SAMPLE_BASENAME.slice(extensionIndex) : "";
-  const joinedNames = SAMPLE_PERSON_NAMES.join(joiner);
+  const joinedNames = sampleNames(form).join(joiner);
   const nextStem = `${stem}${blockSeparator}${joinedNames}`.trim();
   return `${nextStem}${extension}`;
 }
@@ -279,7 +297,7 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({
         <section ref={confirmation} className="settings-card library-maintenance-dialog"
           role="dialog" aria-modal="true" aria-labelledby="remove-missing-photos-title">
           <h2 id="remove-missing-photos-title">Auswirkungen der Bereinigung</h2>
-          <p>Die Bereinigung entfernt Einträge aus der Bibliothek. Fehlt der letzte Speicherort eines Fotos, werden dessen Gesichter, Zuordnungen und Albumzugehörigkeiten entfernt.</p>
+          <p>Die Bereinigung entfernt Einträge aus der Bibliothek. Fehlt der letzte Speicherort eines Fotos, werden dessen Gesichter, Zuordnungen, Albumzugehörigkeiten und Favoriten-Markierung entfernt.</p>
           {error ? <p role="alert">{error}</p> : running ? <p role="status">Die Auswirkungen werden geprüft…</p>
             : review && review.paths > 0 ? <>
               <ul>
@@ -288,7 +306,8 @@ const ImagePathCleanupCard = React.memo(function ImagePathCleanupCard({
                 <li>{countWithLabel(review.faces, "Gesicht", "Gesichter")}, davon {countWithLabel(review.assignments,
                   "bestätigte Personenzuordnung", "bestätigte Personenzuordnungen")}</li>
                 <li>{countWithLabel(review.album_memberships, "Albumzugehörigkeit", "Albumzugehörigkeiten")}
-                  {review.album_covers > 0 && `, ${countWithLabel(review.album_covers, "Albumtitelbild", "Albumtitelbilder")}`}</li>
+                  {review.album_covers > 0 && `, ${countWithLabel(review.album_covers, "Albumtitelbild", "Albumtitelbilder")}`}
+                  {(review.favorites ?? 0) > 0 && `, ${countWithLabel(review.favorites ?? 0, "Favorit", "Favoriten")}`}</li>
               </ul>
               <p>Face Manager prüft diese Auswahl vor dem Entfernen erneut. Bei Änderungen ist eine neue Vorschau erforderlich.</p>
             </> : pathCleanup?.status === "failed" ? <p role="alert">Die Vorschau konnte nicht erstellt werden.</p>
@@ -328,6 +347,7 @@ const SettingsPage: React.FC<{
   const [filenameBlockSeparatorInput, setFilenameBlockSeparatorInput] =
     useState(" ");
   const [personJoinerInput, setPersonJoinerInput] = useState(", ");
+  const [nameFormInput, setNameFormInput] = useState<FilenamePersonNameForm>("full");
   const [fileLogLevelInput, setFileLogLevelInput] =
     useState<AppSettings["file_log_level"]>("ERROR");
   const [isLoading, setIsLoading] = useState(true);
@@ -344,7 +364,7 @@ const SettingsPage: React.FC<{
   const [restoreBackupAvailable, setRestoreBackupAvailable] = useState(false);
   const [backupStatus, setBackupStatus] = useState<BackupStatus>({ status: "loading" });
   const [backupStatusRevision, setBackupStatusRevision] = useState(0);
-  const [backupFeedback, setBackupFeedback] = useState<{ text: string; error?: boolean } | null>(null);
+  const [backupFeedback, setBackupFeedback] = useState<{ text: string; error?: boolean; path?: string } | null>(null);
   const [pathCleanup, setPathCleanup] = useState<ReviewedImagePathCleanupStatus | null>(null);
   const backupInFlight = useRef(false);
   const backupActionDisabled = isExporting || isImporting || isInspectingBackup
@@ -364,18 +384,22 @@ const SettingsPage: React.FC<{
   const suffixPreview = buildSuffixFormatPreview(
     filenameBlockSeparatorInput,
     personJoinerInput,
+    nameFormInput,
   );
+  const [sampleFirst, sampleSecond] = sampleNames(nameFormInput);
   const missingBlockSeparator = filenameBlockSeparatorInput.length === 0;
   const invalidBlockSeparator = missingBlockSeparator || hasInvalidFilenameCharacters(filenameBlockSeparatorInput);
   const invalidPersonJoiner = hasInvalidFilenameCharacters(personJoinerInput);
   const filenameFormatChanged = settings !== null && (
     filenameBlockSeparatorInput !== settings.filename_person_block_separator ||
-    personJoinerInput !== settings.filename_person_joiner
+    personJoinerInput !== settings.filename_person_joiner ||
+    nameFormInput !== (settings.filename_person_name_form ?? "full")
   );
   const canSaveFilenameFormat = filenameFormatChanged && !invalidBlockSeparator && !invalidPersonJoiner && !isSaving;
   const [settingsLoadError, setSettingsLoadError] = useState<{ text: string; recoveryRequired: boolean } | null>(null);
   const [settingsLoadAttempt, setSettingsLoadAttempt] = useState(0);
-  const selectedSection = activeSection ?? "erkennung";
+  const settingsPageRef = useRef<HTMLDivElement>(null);
+  const [selectedSection, setSelectedSection] = useState<SettingsSection>(activeSection ?? "erkennung");
   const sharedMaintenanceAvailable = sharedLibrary.resource?.available !== false
     && Boolean(sharedLibrary.resource || sharedLibrary.readError);
   const logLevelChanged = settings !== null && fileLogLevelInput !== settings.file_log_level;
@@ -391,6 +415,7 @@ const SettingsPage: React.FC<{
     setStrictnessInput(data.clustering_strictness.toFixed(2));
     setFilenameBlockSeparatorInput(data.filename_person_block_separator);
     setPersonJoinerInput(data.filename_person_joiner);
+    setNameFormInput(data.filename_person_name_form ?? "full");
     setFileLogLevelInput(data.file_log_level);
   }, [retryPreferences]);
 
@@ -513,6 +538,42 @@ const SettingsPage: React.FC<{
     });
     return () => window.cancelAnimationFrame(animationFrame);
   }, [activeSection, isLoading]);
+
+  useEffect(() => {
+    const page = settingsPageRef.current;
+    const scroller = page?.closest<HTMLElement>(".page-content");
+    if (!active || isLoading || !page || !scroller) return;
+    const sections = SETTINGS_NAV_ITEMS.flatMap(({ section }) => {
+      const element = page.querySelector<HTMLElement>(`#settings-${section}`);
+      return element ? [{ section, element }] : [];
+    });
+    let frame: number | undefined;
+    const update = () => {
+      frame = undefined;
+      const threshold = scroller.getBoundingClientRect().top + Math.min(96, scroller.clientHeight / 4);
+      let visible: SettingsSection = "erkennung";
+      for (const { section, element } of sections) {
+        if (element.getBoundingClientRect().top > threshold) break;
+        visible = section;
+      }
+      const scrollRange = scroller.scrollHeight - scroller.clientHeight;
+      if (scrollRange > 2 && scroller.scrollTop >= scrollRange - 2) {
+        visible = sections[sections.length - 1]?.section ?? visible;
+      }
+      setSelectedSection(visible);
+    };
+    const measure = () => { frame ??= window.requestAnimationFrame(update); };
+    const resize = new ResizeObserver(measure);
+    resize.observe(page);
+    resize.observe(scroller);
+    scroller.addEventListener("scroll", measure, { passive: true });
+    measure();
+    return () => {
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      resize.disconnect();
+      scroller.removeEventListener("scroll", measure);
+    };
+  }, [active, isLoading]);
 
   const persistStrictness = async (save: StrictnessSave) => {
     if (strictnessSaveInFlightRef.current) {
@@ -674,11 +735,13 @@ const SettingsPage: React.FC<{
       const next = await updateSettings({
         filename_person_block_separator: filenameBlockSeparatorInput,
         filename_person_joiner: personJoinerInput,
+        filename_person_name_form: nameFormInput,
       }, settingsLibraryId.current);
       if (epoch !== settingsEpoch.current) return;
       setSettings(next);
       setFilenameBlockSeparatorInput(next.filename_person_block_separator);
       setPersonJoinerInput(next.filename_person_joiner);
+      setNameFormInput(next.filename_person_name_form ?? "full");
       setFilenameFeedback({ text: "Einstellungen für Personennamen im Dateinamen gespeichert.", error: false });
     } catch (saveError) {
       if (epoch !== settingsEpoch.current) return;
@@ -781,7 +844,7 @@ const SettingsPage: React.FC<{
           return;
         }
         const subject = previous ? "Die vorherige Bibliothek" : "Die Sicherung";
-        setBackupFeedback({ text: `${subject} wurde gespeichert unter „${result.path}“.` });
+        setBackupFeedback({ text: `${subject} wurde gespeichert unter „${result.path}“.`, path: result.path });
       } else if (previous) {
         saveDatabaseBlob(await downloadRestoreBackup(), "face-manager-vorherige-bibliothek.sqlite");
         setBackupFeedback({ text: "Der Download der vorherigen Bibliothek wurde gestartet." });
@@ -887,14 +950,17 @@ const SettingsPage: React.FC<{
   const restoreInput = <input ref={fileInputRef} type="file" accept=".sqlite,.db,application/octet-stream"
     hidden onChange={handleImportChange} />;
   const restoreFeedback = backupFeedback && (
-    <p className={backupFeedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"}
-      role={backupFeedback.error ? "alert" : "status"}>
-      {backupFeedback.text}
-    </p>
+    <>
+      <p className={backupFeedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"}
+        role={backupFeedback.error ? "alert" : "status"}>
+        {backupFeedback.text}
+      </p>
+      <OpenPathFolder path={backupFeedback.path} isFile label="Sicherungsordner öffnen" />
+    </>
   );
 
   return (
-    <div className="settings-page">
+    <div className="settings-page" ref={settingsPageRef}>
       <div className="settings-page__header" id="settings-start">
         <div>
           <h1 className="settings-page__title">Einstellungen</h1>
@@ -1079,6 +1145,42 @@ const SettingsPage: React.FC<{
                 entscheidest du anschließend in der Dateinamen-Ansicht.
               </p>
 
+              <section className="filename-rule-card filename-rule-card--name" aria-labelledby="filename-rule-name">
+                <header className="filename-rule-card__header">
+                  <div>
+                    <h3 id="filename-rule-name">Welcher Name?</h3>
+                    <p>Wähle, welche Namensform in den Dateinamen steht. Jede Person behält dabei ihren vollständigen Namen.</p>
+                  </div>
+                </header>
+                <div className="settings-format-presets" role="group" aria-label="Namensform im Dateinamen">
+                  {NAME_FORM_OPTIONS.map((option) => (
+                    <button
+                      key={option.value}
+                      className={
+                        nameFormInput === option.value
+                          ? "settings-format-preset settings-format-preset--active"
+                          : "settings-format-preset"
+                      }
+                      type="button"
+                      disabled={isSaving}
+                      aria-pressed={nameFormInput === option.value}
+                      aria-describedby={`filename-name-form-${option.value}`}
+                      onClick={() => {
+                        setNameFormInput(option.value);
+                        setFilenameFeedback(null);
+                      }}
+                    >
+                      <strong>{option.label}</strong>
+                      <code id={`filename-name-form-${option.value}`}>{sampleNames(option.value)[0]}</code>
+                    </button>
+                  ))}
+                </div>
+                <small>
+                  {NAME_FORM_OPTIONS.find((option) => option.value === nameFormInput)?.description}
+                  {nameFormInput !== "full" && " Gleiche Namen im selben Foto werden mit dem Nachnamen unterschieden."}
+                </small>
+              </section>
+
               <div className="filename-rule-grid">
                 <section className="filename-rule-card" aria-labelledby="filename-rule-start">
                   <header className="filename-rule-card__header">
@@ -1092,7 +1194,7 @@ const SettingsPage: React.FC<{
                     <strong title="Verwendete Trennung">
                       {visibleSeparator(filenameBlockSeparatorInput)}
                     </strong>
-                    <span>Kai</span>
+                    <span>{sampleFirst}</span>
                   </div>
                   <div className="settings-format-presets" aria-label="Beginn des Personen-Anhangs">
                     {FILENAME_TO_NAMES_SEPARATOR_PRESETS.map((preset) => (
@@ -1112,7 +1214,7 @@ const SettingsPage: React.FC<{
                         }}
                       >
                         <strong>{preset.label}</strong>
-                        <code>{`Datei${preset.value}Kai.jpg`}</code>
+                        <code>{`Datei${preset.value}${sampleFirst}.jpg`}</code>
                       </button>
                     ))}
                   </div>
@@ -1155,11 +1257,11 @@ const SettingsPage: React.FC<{
                     </div>
                   </header>
                   <div className="filename-rule-card__formula" aria-label="Position der Einstellung">
-                    <span>Kai</span>
+                    <span>{sampleFirst}</span>
                     <strong title="Verwendete Verbindung">
                       {visibleSeparator(personJoinerInput)}
                     </strong>
-                    <span>Regina</span>
+                    <span>{sampleSecond}</span>
                   </div>
                   <div className="settings-format-presets" aria-label="Verbindung zwischen Personennamen">
                     {PERSON_NAME_JOINER_PRESETS.map((preset) => (
@@ -1179,7 +1281,7 @@ const SettingsPage: React.FC<{
                         }}
                       >
                         <strong>{preset.label}</strong>
-                        <code>{SAMPLE_PERSON_NAMES.join(preset.value)}</code>
+                        <code>{sampleNames(nameFormInput).join(preset.value)}</code>
                       </button>
                     ))}
                   </div>
@@ -1236,6 +1338,7 @@ const SettingsPage: React.FC<{
                       settings.filename_person_block_separator_default,
                     );
                     setPersonJoinerInput(settings.filename_person_joiner_default);
+                    setNameFormInput(settings.filename_person_name_form_default ?? "full");
                     setFilenameFeedback(null);
                   }}
                 >
@@ -1292,6 +1395,7 @@ const SettingsPage: React.FC<{
                   </label>
                 ))}
               </div>
+              <AccentSettings />
               {themeSaveFailed ? (
                 <div className="settings-feedback settings-feedback--error">
                   <p role="alert">Die Darstellung wurde geändert. Die Auswahl konnte nicht gespeichert werden.</p>
@@ -1380,6 +1484,7 @@ const SettingsPage: React.FC<{
                 <summary>Speicherort der Bibliothek</summary>
                 <code>{settings?.database_path}</code>
               </details>
+              <OpenPathFolder path={settings?.database_path} isFile label="Bibliotheksordner öffnen" />
 
               <div className="settings-actions">
                 <button
@@ -1459,6 +1564,7 @@ const SettingsPage: React.FC<{
                 <summary>Speicherort des Fehlerprotokolls</summary>
                 <code>{settings?.error_log_path}</code>
               </details>
+              <OpenPathFolder path={settings?.error_log_path} isFile label="Protokollordner öffnen" />
 
               <div className="settings-actions">
                 <button

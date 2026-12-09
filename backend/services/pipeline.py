@@ -26,6 +26,7 @@ from .face_geometry import detect_upright_faces, face_boxes_overlap
 from .face_image_quality import face_comparison_quality
 from .face_thumbnails import delete_face_thumbnail, write_face_thumbnails
 from .image_thumbnails import write_image_thumbnail
+from .photo_work import PhotoWork
 from .photo_identity import (
     database_file_identity,
     file_identity as _file_identity,
@@ -533,6 +534,7 @@ class ImportProcessor:
                  work_slot: Callable[[], AbstractContextManager[bool]] | None = None,
                  input_slot: Callable[[], AbstractContextManager[bool]] | None = None,
                  write_slot: Callable[[], AbstractContextManager[bool]] | None = None,
+                 slot_waiter: PhotoWork | None = None,
                  observe: Callable[[str, float], None] = lambda _phase, _seconds: None):
         """Initialize an import processor.
 
@@ -545,7 +547,18 @@ class ImportProcessor:
         self._work_slot = work_slot
         self._input_slot = input_slot
         self._write_slot = write_slot
+        self._slot_waiter = slot_waiter
         self._observe = observe
+
+    def _slot_change_token(self) -> int | None:
+        return self._slot_waiter.change_token() if self._slot_waiter is not None else None
+
+    def _wait_for_slot_change(self, token: int | None) -> None:
+        # External gates and time-based limits still need a bounded retry.
+        if self._slot_waiter is not None and token is not None:
+            self._slot_waiter.wait_for_change(token, timeout=0.05)
+        else:
+            time.sleep(0.05)
 
     @contextmanager
     def _wait_for_slot(self, slot, cancel_event: threading.Event) -> Iterator[None]:
@@ -553,19 +566,21 @@ class ImportProcessor:
             yield
             return
         while True:
+            token = self._slot_change_token()
             self._raise_if_cancelled(cancel_event)
             with slot() as granted:
                 if granted:
                     self._raise_if_cancelled(cancel_event)
                     yield
                     return
-            time.sleep(.05)
+            self._wait_for_slot_change(token)
 
     @contextmanager
     def _index_write_slot(self, cancel_event: threading.Event | None, *, prepare=None) -> Iterator[None]:
         """Prepare the index under its lock, then try the short SQLite write permit."""
         coordinated = cancel_event is not None and self._write_slot is not None
         while True:
+            token = self._slot_change_token()
             if coordinated:
                 self._raise_if_cancelled(cancel_event)
             with _IMPORT_INDEX_LOCK:
@@ -582,7 +597,7 @@ class ImportProcessor:
                         self._raise_if_cancelled(cancel_event)
                         yield
                         return
-            time.sleep(.05)
+            self._wait_for_slot_change(token)
 
     def _compute_slot(self, cancel_event: threading.Event):
         return self._wait_for_slot(self._work_slot, cancel_event)
@@ -878,7 +893,7 @@ class ImportProcessor:
                 except ImageDecodeError as exc:
                     conn.rollback()
                     unreadable_images += 1
-                    logger.warning("Skipping undecodable image %s: %s", image_path, exc)
+                    logger.debug("Skipping undecodable image %s: %s", image_path, exc)
                     last_error = _report_import_issue(
                         progress_callback, image_path, "image_unreadable", unreadable_images=unreadable_images,
                     )
@@ -913,6 +928,8 @@ class ImportProcessor:
                         }
                     )
 
+            if unreadable_images:
+                logger.warning("Skipped %d files that could not be decoded as images", unreadable_images)
             self._raise_if_cancelled(cancel_event)
             verify_source_root()
             if image_paths and successful_images == 0:
@@ -1187,7 +1204,7 @@ class ImportProcessor:
             faces = shared_faces
         if image_np is not None:
             faces = [{**face, "comparison_quality": face_comparison_quality(image_np, face["bbox"])} for face in faces]
-        distance_threshold = get_cluster_distance_threshold()
+        distance_threshold = get_cluster_distance_threshold(conn=connection)
         prepared_clusterer = clusterer
 
         def prepare_index():
@@ -1216,6 +1233,7 @@ class ImportProcessor:
         for face_id in existing_face_ids:
             delete_face_thumbnail(face_id)
         if image_np is not None and pending_source is not None and pending_source.geometry is not None:
+            preview_started = time.monotonic()
             try:
                 with Image.fromarray(image_np) as raw:
                     orientation = pending_source.geometry[0]
@@ -1228,6 +1246,8 @@ class ImportProcessor:
                         )
             except Exception:
                 logger.warning("Could not prepare previews for image %s", committed_image_id, exc_info=True)
+            finally:
+                self._observe("preview", time.monotonic() - preview_started)
         progress_callback(
             {
                 "total_faces_increment": len(thumbnail_faces),
@@ -1306,7 +1326,7 @@ class ImportProcessor:
                            COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'cluster'), 0))
             """).fetchone()[0]
             clusterer.reserve_cluster_ids_through(highest)
-            fallback_cluster_ids: dict[int, int] = {}
+            resolved_cluster_ids: dict[int, int] = {}
             thumbnail_faces = []
             for face in faces:
                 if any(face_boxes_overlap(box, face["bbox"], minimum_iou=0.55) for box in manual_boxes):
@@ -1321,7 +1341,7 @@ class ImportProcessor:
                     capture_ids=(capture,), photo_ids=(image_id,), boxes=(face["bbox"],),
                 )
                 cluster_id = self._resolve_import_cluster_id(
-                    cursor, int(cluster_ids[0]), fallback_cluster_ids
+                    cursor, int(cluster_ids[0]), resolved_cluster_ids
                 )
                 if cluster_id != int(cluster_ids[0]):
                     clusterer.reserve_cluster_ids_through(cluster_id)
@@ -1406,7 +1426,7 @@ class ImportProcessor:
     def _resolve_import_cluster_id(
         cursor,
         proposed_cluster_id: int,
-        fallback_cluster_ids: dict[int, int],
+        resolved_cluster_ids: dict[int, int],
     ) -> int:
         """Keep stale import proposals out of user-confirmed person groups.
 
@@ -1416,6 +1436,9 @@ class ImportProcessor:
         atomic with the following face insert. Similar faces from the same
         image share one fresh fallback cluster.
         """
+        resolved = resolved_cluster_ids.get(proposed_cluster_id)
+        if resolved is not None:
+            return resolved
         cursor.execute(
             "INSERT OR IGNORE INTO cluster(id, label) VALUES (?, ?)",
             (proposed_cluster_id, f"Cluster {proposed_cluster_id}"),
@@ -1425,17 +1448,14 @@ class ImportProcessor:
             (proposed_cluster_id,),
         ).fetchone()
         if row is not None and row["person_id"] is None:
+            resolved_cluster_ids[proposed_cluster_id] = proposed_cluster_id
             return proposed_cluster_id
-
-        fallback = fallback_cluster_ids.get(proposed_cluster_id)
-        if fallback is not None:
-            return fallback
         cursor.execute(
             "INSERT INTO cluster(label, person_id) VALUES (?, NULL)",
             ("Neue Gesichtsgruppe",),
         )
         fallback = int(cursor.lastrowid)
-        fallback_cluster_ids[proposed_cluster_id] = fallback
+        resolved_cluster_ids[proposed_cluster_id] = fallback
         return fallback
 
     @classmethod

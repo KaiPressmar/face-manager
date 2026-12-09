@@ -13,6 +13,49 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
+## [0.27.0] - 2026-12-09
+
+### Neu
+
+- Für jede Person kannst du Vor- und Nachnamen sowie einen Spitznamen hinterlegen. Filter, Gesichter und Listen zeigen einen kurzen Namen, der den Nachnamen nur bei gleichen Vornamen so weit ergänzt, wie es zur Unterscheidung nötig ist. Face Manager teilt vorhandene Namen automatisch auf und markiert unsichere Fälle unter „Personen“ zur Prüfung.
+- Unter „Einstellungen → Dateinamen“ wählst du, ob vollständige Namen, nur Vornamen oder Spitznamen in die Dateinamen kommen. Beim nächsten Umbenennen ersetzt Face Manager den bisherigen Namenszusatz, wenn er ihn erkennt.
+- Öffne Bilder, Personen und die Weltkarte per QR-Code auf einem Gerät im Heimnetz, setze Favoriten und verwalte verbundene Geräte am Computer.
+- Markiere Lieblingsfotos mit einem Herz unter „Bilder“, in der Galerie, im Personenprofil und auf der Karte. Mit dem Filter „Favoriten“ siehst du nur diese Fotos, auch auf der Karte, im Reiseverlauf, im Fotobuch und bei der Bildsuche.
+- Du kannst zwei Originalfotos nebeneinander öffnen und beim Vergleichen Zoom und Ausschnitt koppeln.
+- Speichere häufig verwendete Foto- und Prüffilter unter einem Namen, um sie später wieder zu öffnen.
+- Wähle unter „Darstellung“ deine Akzentfarbe. Face Manager passt sie für helle und dunkle Fenster an, damit Texte und Bedienelemente lesbar bleiben.
+
+### Verbessert
+
+- Beim Umbenennen erkennt Face Manager früher angehängte Namen zuverlässiger, auch mit „und“, anderen Trennzeichen oder Personen, die nicht mehr im Foto sind. Der ursprüngliche Dateiname bleibt dabei erhalten, statt einen zweiten Namensblock zu bekommen.
+- Die Desktop-App merkt sich Fenstergröße, Maximierung und Ansichtszoom. Die Bilddetails in der Galerie lassen sich in der gewünschten Breite anzeigen.
+- Das Kontextmenü am Foto bündelt Aktionen für das Foto und die aktuelle Auswahl.
+- Mit Strg+O öffnest du die Importauswahl, mit Strg+F springst du zur Suche im aktuellen Bereich. In der Desktop-App kannst du Bilderordner vor dem Import per Ziehen zur Auswahl hinzufügen.
+- Die Hauptnavigation öffnet jeden Bereich in seiner Standardansicht. Mit den Pfeilen neben dem Bereichsnamen gelangst du zu früheren Ansichten samt Filtern und Auswahl zurück.
+- In jedem Personenprofil sind Fotos, Prüfhinweise und Gesichtskorrektur über dieselben Bereichslinks erreichbar. Über „Alle Personen“ gelangst du mit deiner Suche zurück zur Übersicht.
+- In schmalen und vergrößerten Fenstern passen sich die Kopfzeile und Menüs der verfügbaren Breite an. Fotoergebnisse, Karte und Prüfbelege erscheinen früher im Arbeitsbereich.
+- Du kannst Speicherwarnungen für absichtlich getrennte Datenträger unter „Aktivitäten“ ausblenden. Face Manager prüft die Verbindung weiter.
+- Nach dem Wiedereinhängen erkennt Face Manager wieder erreichbare Originale zuverlässiger und aktualisiert die Speicherwarnung unter „Aktivitäten“.
+- Die Bilderansicht lädt beim Start weniger Daten.
+- Große Fotoimporte laufen zügiger weiter, während du Bilder ansiehst oder Gesichter prüfst.
+- Bildähnlichkeit und Inhaltssuche bereiten Fotos schneller vor und arbeiten beim Durchsehen der Bibliothek weiter.
+- Unter „Aktivitäten“ siehst du, was die Fotoindizes gerade vorbereiten und worauf sie warten.
+- Bei der Suche nach ähnlichen Fotos wird das ausgewählte Foto bevorzugt vorbereitet, und Suchen in Alben und Personenansichten starten schneller.
+- Bei vorhandener Vorschau zeigt die Galerie das Foto bereits an, während das Original lädt.
+- In der Galerie bleibt das gesamte Foto neben oder über den Bilddetails sichtbar. Eine Listenaktualisierung lässt das geöffnete Foto im Blick.
+- Auch große Sammlungen mit vielen Gesichtern lassen sich zuverlässig importieren und schneller neu gruppieren.
+- Kartenbewegungen werden flüssiger angezeigt und der Reiseverlauf lädt schneller.
+- Große Sicherungsexporte benötigen weniger Arbeitsspeicher.
+- In der Desktop-App lassen sich die Speicherorte der Bibliothek, von Sicherungen und des Fehlerprotokolls sowie Foto- und Abgleichordner direkt im Dateimanager öffnen.
+
+### Behoben
+
+- Unter Ubuntu führen die seitlichen Maustasten im Desktop-Fenster wieder zuverlässig vor und zurück.
+- Unter „Aktivitäten“ verschwinden Speicherwarnungen für Ordner, die Face Manager nach einem Speicherortwechsel nicht mehr verwendet.
+- Nach einem kurzen Verbindungsfehler aktualisiert die Inhaltssuche den Fortschritt wieder automatisch.
+- Die Einstellungen zur Bildähnlichkeit melden, wenn die Vorbereitung auf freien Speicherplatz wartet.
+- Wenn der Status unterbrochener Umbenennungen nicht geladen werden kann, zeigt Face Manager den Fehler an und bietet einen erneuten Versuch an.
+
 ## [0.26.1] - 2026-12-04
 
 ### Neu

@@ -110,7 +110,7 @@ def _insert_photos(
             raise AlbumPhotosMissingError("Einige Fotos sind nicht mehr in der Bibliothek. Lade die Auswahl erneut.")
     else:
         if not (selection.bounds or selection.from_date or selection.to_date or
-                selection.image_ids is not None or selection.album_id):
+                selection.image_ids is not None or selection.album_id or selection.favorites_only):
             raise ValueError("Die Fotoauswahl benötigt mindestens einen Filter.")
         if selection.album_id is not None:
             _get_album(conn, selection.album_id)

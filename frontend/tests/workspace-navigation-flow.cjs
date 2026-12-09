@@ -20,9 +20,33 @@ module.exports = async function workspaceNavigationFlow(browser, errors, newPage
     const sidebar = page.getByRole('navigation', { name: 'Hauptnavigation' });
     const back = controls.getByRole('button', { name: 'Zurück', exact: true });
     const forward = controls.getByRole('button', { name: 'Vorwärts', exact: true });
-    const reset = controls.getByRole('button', { name: 'Zur Ausgangsansicht' });
+    const picturesNav = sidebar.getByRole('link', { name: 'Bilder', exact: true });
+    assert.equal(await picturesNav.getAttribute('href'), '#/bilder');
+    assert.equal(await sidebar.getByRole('link', { name: 'Personen', exact: true }).getAttribute('href'), '#/gesichter-pruefen/verzeichnis');
     await page.getByRole('button', { name: 'Einführung starten' }).waitFor();
     assert.equal(await page.getByRole('dialog').count(), 0, 'Fresh installation displayed automatic upgrade notes');
+    await page.keyboard.press('Control+f');
+    await page.getByRole('searchbox', { name: 'Fotos suchen' }).and(page.locator(':focus')).waitFor();
+    await page.keyboard.press('Control+o');
+    const importDialog = page.getByRole('dialog', { name: 'Bilderordner hinzufügen' });
+    await importDialog.waitFor();
+    let queuedDrop = false;
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/imports') queuedDrop = true;
+    });
+    await page.evaluate(() => {
+      for (const detail of [
+        { paths: ['/Albums/Example', '/Albums/Example'], ignored: 1 },
+        { paths: ['/Albums/Other'], ignored: 0 },
+      ]) {
+        window.dispatchEvent(new CustomEvent('face-manager:folder-drop', { detail }));
+      }
+    });
+    await importDialog.getByText('2 ausgewählte Ordner', { exact: true }).waitFor();
+    await importDialog.getByText('Einige abgelegte Elemente konnten nicht als Ordner übernommen werden.').waitFor();
+    await page.keyboard.press('Escape');
+    await importDialog.waitFor({ state: 'hidden' });
+    assert.equal(queuedDrop, false, 'Dropping or cancelling a folder unexpectedly started an import');
     const first = await marker(page);
     assert.equal(await back.isDisabled(), true);
     const pictures = page.locator('[data-workspace-page="people"] > .page-content');
@@ -34,7 +58,7 @@ module.exports = async function workspaceNavigationFlow(browser, errors, newPage
     assert.equal((await marker(page)).id, first.id, 'Skipping navigation added a history entry');
     const savedScroll = await pictures.evaluate((pane) => { pane.scrollTop = 400; return pane.scrollTop; });
     assert.ok(savedScroll > 150, 'Fixture does not have enough photos to test scroll restoration');
-    await reset.click();
+    await picturesNav.press('Enter');
     const second = await marker(page);
     assert.notEqual(first.id, second.id);
     assert.equal(new URL(page.url()).hash, '#/bilder');
@@ -45,10 +69,30 @@ module.exports = async function workspaceNavigationFlow(browser, errors, newPage
     await page.keyboard.press('Alt+ArrowRight');
     await waitForEntry(page, second.id);
 
-    await sidebar.getByRole('button', { name: 'Personen', exact: true }).click();
+    await sidebar.getByRole('link', { name: 'Personen', exact: true }).click();
     const review = await marker(page);
-    await sidebar.getByRole('button', { name: 'Karte', exact: true }).click();
+    await sidebar.getByRole('link', { name: 'Karte', exact: true }).click();
     const map = await marker(page);
+    const cdp = await page.context().newCDPSession(page);
+    await page.evaluate(() => { window.pywebview = {}; });
+    const mouseButton = async (button, buttons) => {
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', button, buttons, x: 250, y: 145, clickCount: 1 });
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button, buttons: 0, x: 250, y: 145, clickCount: 1 });
+    };
+    await mouseButton('back', 8);
+    await waitForEntry(page, review.id);
+    await mouseButton('forward', 16);
+    await waitForEntry(page, map.id);
+    // A native host may deliver an auxiliary click without moving its browser cursor.
+    const hostButton = (button) => page.evaluate((value) => document.body.dispatchEvent(
+      new MouseEvent('auxclick', { button: value, bubbles: true, cancelable: true }),
+    ), button);
+    await hostButton(3);
+    await waitForEntry(page, review.id);
+    await hostButton(4);
+    await waitForEntry(page, map.id);
+    await page.evaluate(() => { delete window.pywebview; });
+    await cdp.detach();
     await back.click();
     await waitForEntry(page, review.id);
     await page.reload();
@@ -87,7 +131,8 @@ module.exports = async function workspaceNavigationFlow(browser, errors, newPage
     await waitForEntry(page, review.id);
 
     await page.setViewportSize({ width: 320, height: 740 });
-    assert.equal(await controls.evaluate((nav) => nav.scrollWidth <= nav.clientWidth), true);
+    const locationBar = page.locator('.workspace-location');
+    assert.equal(await locationBar.evaluate((bar) => bar.scrollWidth <= bar.clientWidth), true);
     console.log('PASS workspace history: same-route reset, keyboard, browser overlay Back and Forward, native bridge, fresh install and 320px');
 
     await page.setViewportSize({ width: 1212, height: 799 });
@@ -105,6 +150,62 @@ module.exports = async function workspaceNavigationFlow(browser, errors, newPage
       await forward.click();
       await page.waitForFunction(() => location.hash === '#/einstellungen/dateinamen');
     }
+    await page.setViewportSize({ width: 320, height: 740 });
+    const fromCompactSettings = await marker(page);
+    const more = sidebar.getByRole('button', { name: /^Mehr/ });
+    await more.press('Enter');
+    const settings = sidebar.getByRole('link', { name: 'Einstellungen', exact: true });
+    await settings.waitFor();
+    await settings.press('Escape');
+    await more.and(page.locator(':focus')).waitFor();
+    await settings.waitFor({ state: 'hidden' });
+    await more.press('Enter');
+    await settings.click();
+    await page.getByRole('heading', { name: 'Einstellungen', exact: true }).waitFor();
+    assert.equal(await more.getAttribute('aria-expanded'), 'false');
+    await back.click();
+    await waitForEntry(page, fromCompactSettings.id);
+
+    const theme = page.getByRole('button', { name: /^Farbschema der Anwendung/ });
+    const activities = page.getByRole('button', { name: /^Aktivitäten(?: \(.+\))?$/ });
+    for (const viewport of [{ width: 320, height: 568 }, { width: 1680, height: 900 }]) {
+      await page.setViewportSize(viewport);
+      if (viewport.width === 1680) {
+        for (let step = 0; step < 5; step++) await page.keyboard.press('Control+Equal');
+        await page.waitForFunction(() => document.documentElement.style.zoom === '2');
+      } else {
+        const compactChrome = await page.locator('.workspace-header').evaluate((element) => element.getBoundingClientRect().bottom);
+        assert.ok(compactChrome <= 128, `Compact chrome covers ${compactChrome}px`);
+      }
+      for (const [trigger, panel] of [
+        [more, page.locator('#additional-navigation')],
+        [theme, page.getByRole('menu', { name: 'Farbschema der Anwendung' })],
+        [activities, page.getByRole('region', { name: 'Aktivitäten', exact: true })],
+      ]) {
+        await trigger.press('Enter');
+        await panel.waitFor();
+        const bounds = await panel.boundingBox();
+        assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= viewport.width + 1 &&
+          bounds.y + bounds.height <= viewport.height + 1, `Floating panel overflows at ${viewport.width}px: ${JSON.stringify(bounds)}`);
+        if (trigger === theme) {
+          await page.keyboard.press('Home');
+          await panel.getByRole('menuitemradio', { name: 'System' }).and(page.locator(':focus')).waitFor();
+          await page.keyboard.press('End');
+          await panel.getByRole('menuitemradio', { name: 'Dunkel' }).and(page.locator(':focus')).waitFor();
+        } else if (trigger === activities) {
+          const hardware = panel.getByRole('button', { name: /^Hardwarestatus:/ });
+          await hardware.focus();
+          const hardwareBounds = await hardware.boundingBox();
+          assert.ok(hardwareBounds && hardwareBounds.y >= 0 && hardwareBounds.y + hardwareBounds.height <= viewport.height + 1,
+            'The final activity control remains outside the viewport with keyboard focus');
+        }
+        await page.keyboard.press('Escape');
+        await panel.waitFor({ state: 'hidden' });
+        await trigger.and(page.locator(':focus')).waitFor();
+      }
+    }
+    await page.keyboard.press('Control+0');
+
   } finally {
     await page.close();
   }
@@ -176,7 +277,7 @@ async function libraryIdentityFlow(browser, errors, newPage, webBase, storageBlo
     const sidebar = page.getByRole('navigation', { name: 'Hauptnavigation' });
     const history = page.getByRole('navigation', { name: 'Ansichtsverlauf' });
     const oldSettings = await marker(page);
-    await sidebar.getByRole('button', { name: 'Karte', exact: true }).click();
+    await sidebar.getByRole('link', { name: 'Karte', exact: true }).click();
     library = 'workspace-library-d';
     await page.evaluate(() => {
       const source = window.workspaceTestEvents;
@@ -217,6 +318,16 @@ async function libraryIdentityFlow(browser, errors, newPage, webBase, storageBlo
     await history.getByRole('button', { name: 'Vorwärts', exact: true }).click();
     await page.getByText('Dieser Verlaufseintrag gehört zur vorherigen Bibliothek. Die Übersicht ist geöffnet.', { exact: true }).waitFor();
     assert.equal(new URL(page.url()).hash, '#/bilder');
+
+    await sidebar.getByRole('link', { name: 'Personen', exact: true }).click();
+    const directory = page.getByRole('searchbox', { name: 'Person suchen' });
+    await directory.fill('Vorherige Bibliothek');
+    library = 'workspace-library-f';
+    await publish(library, 'database_import');
+    await waitForLibrary(library);
+    assert.equal(new URL(page.url()).hash, '#/gesichter-pruefen/verzeichnis');
+    await directory.waitFor();
+    assert.equal(await directory.inputValue(), '');
     console.log('PASS library identity: startup guard, valid deep link, duplicate/missed and out-of-order SSE, reconnect');
   } finally {
     releaseVerification?.();

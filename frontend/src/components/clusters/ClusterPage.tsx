@@ -24,14 +24,15 @@ import {
   fetchPersonSuggestions,
   fetchReviewSuggestions,
   invalidatePersonsCache,
-  listPersons,
   PersonSuggestion,
   PersonSuggestionDecision,
   PersonSuggestionPhotoConflict,
   ReviewSuggestion,
   renameCluster,
 } from "../../utils/api";
-import { subscribeToTopic } from "../../utils/events";
+import { subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
+import { comparePersons } from "../../utils/personNameCore";
+import { findPerson, listPersons, personLabel, usePersonLabeler } from "../../utils/personNames";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import ClusterFacesGrid from "./ClusterFacesGrid";
@@ -48,6 +49,8 @@ import FaceActionHistory, { describeFaceAction } from "./FaceActionHistory";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { fetchPersonProfile, type PersonDirectoryEntry } from "../../utils/personDirectoryApi";
 import { importReviewLabel, useImportReview } from "./useImportReview";
+import { SavedReviewFilters } from "../shared/SavedFilters";
+import type { ReviewFilter } from "../../utils/savedFilters";
 import "./cluster-workspace.css";
 
 const UNKNOWN_PERSON_LABEL = "Noch zu prüfen";
@@ -162,11 +165,11 @@ function firstAssignedClusterInSidebarOrder(
   if (assignedClusters.length === 0) {
     return null;
   }
-  return [...assignedClusters].sort((a, b) =>
-    (a.person_name || "")
-      .trim()
-      .localeCompare((b.person_name || "").trim(), "de", { sensitivity: "base" }),
-  )[0];
+  const sortable = (cluster: ClusterSummary) => {
+    const name = (cluster.person_name || "").trim();
+    return findPerson(name) ?? { name, label: name };
+  };
+  return [...assignedClusters].sort((a, b) => comparePersons(sortable(a), sortable(b)))[0];
 }
 
 function mergeReviewGroups(reviewGroups: FaceReviewGroupSummary[]): FaceReviewGroupSummary[] {
@@ -175,13 +178,16 @@ function mergeReviewGroups(reviewGroups: FaceReviewGroupSummary[]): FaceReviewGr
 }
 
 const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibrary, onLeaveSharedReview, onNavigateReview, active = true }) => {
+  const labelOf = usePersonLabeler();
   const sharedReviewActive = navigationTarget?.reviewView === "shared";
   const profileId = navigationTarget?.reviewView === "people" ? navigationTarget.personId : undefined;
   const profileCorrection = profileId !== undefined;
   const proposalDetail = navigationTarget?.proposal;
   const [matchesCompact, setMatchesCompact] = useState(() => window.matchMedia(COMPACT_REVIEW_QUERY).matches);
+  const [narrowReviewNav, setNarrowReviewNav] = useState(() => window.innerWidth <= 600);
   const compact = matchesCompact && Boolean(onNavigateReview);
-  const compactDetail = compact && (navigationTarget?.clusterId !== undefined || Boolean(navigationTarget?.groupKey));
+  const hasGroupDestination = navigationTarget?.clusterId !== undefined || Boolean(navigationTarget?.groupKey);
+  const compactDetail = compact && !profileCorrection && hasGroupDestination;
   const showDetail = !compact || compactDetail || profileCorrection;
   useEffect(() => {
     const media = window.matchMedia(COMPACT_REVIEW_QUERY);
@@ -201,6 +207,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const profileName = profileId === undefined ? undefined
     : persons.find((person) => person.id === profileId)?.name;
   const [peopleStatus, setPeopleStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const correctionName = peopleStatus === "ready" ? profileName?.trim() : undefined;
   const [personSuggestions, setPersonSuggestions] = useState<PersonSuggestion[]>([]);
   const [reviewSuggestions, setReviewSuggestions] = useState<ReviewSuggestion[]>([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(true);
@@ -231,6 +238,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const [assignmentRevision, setAssignmentRevision] = useState(0);
   const [archiveSelection, setArchiveSelection] = useState<ArchiveSelection | null>(null);
   const [clusterSearch, setClusterSearch] = useState("");
+  const savedFilterNavigation = useRef<ReviewFilter>();
   const [visibleSectionCount, setVisibleSectionCount] = useState(SECTION_BATCH_SIZE);
   // Groups to continue with when the current one disappears after a mutation.
   const workflowFallbackRef = useRef<number[]>([]);
@@ -268,7 +276,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const suggestionAnchor = useRef<{ scroller: HTMLElement; cards: { key: string; top: number }[] }>();
   const detailsRequestIdRef = useRef(0);
   const appliedNavigationTokenRef = useRef<number | null>(null);
-  const compactRoutePending = compactDetail && appliedNavigationTokenRef.current !== navigationTarget?.token;
+  const compactRoutePending = compact && hasGroupDestination && appliedNavigationTokenRef.current !== navigationTarget?.token;
   const pendingNavigationClusterIdRef = useRef<number | null>(null);
   const pendingMainScrollClusterIdRef = useRef<number | null>(null);
   const selectionSourceRef = useRef<"explicit" | "navigation" | "scroll" | "system">("system");
@@ -295,6 +303,12 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const appendedSectionFocus = useRef<{ key: string; scope: string }>();
   const liveRefreshTimerRef = useRef<number | null>(null);
   const needsCatchUpRefreshRef = useRef(false);
+  const reviewLiveRevision = useRef(0);
+  const reviewConnection = useRef<"connecting" | "open" | "closed">();
+  const reviewConnectionOpened = useRef(false);
+  const suggestionsBootstrapped = useRef(false);
+  const suggestionsNeedRefresh = useRef(false);
+  const followupSuggestions = useRef(false);
   const getDetailScroller = React.useCallback(
     () => {
       const inner = detailContentRef.current;
@@ -311,6 +325,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       sidebarTop: sidebarRef.current?.querySelector(".cluster-nav-section__body--scroll, .cluster-person-tree__list")?.scrollTop ?? 0,
     }),
     restore: (snapshot) => {
+      savedFilterNavigation.current = undefined;
       restoredReview.current = snapshot;
       pendingWorkspaceScroll.current = { scrollTop: snapshot?.scrollTop ?? 0, sidebarTop: snapshot?.sidebarTop ?? 0 };
       compactFocus.current = undefined;
@@ -390,6 +405,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       return {
         kind: "person" as const,
         label: personName,
+        displayLabel: labelOf(personName),
         description: "Alle Gesichtsgruppen dieser Person",
         clusters: clusters.filter(
           (cluster) => (cluster.person_name || "").trim() === personName,
@@ -403,7 +419,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       description: "Alle neuen Gesichtsgruppen",
       clusters: openClusters,
     };
-  }, [clusters, importJobId, openClusters, profileCorrection, profileName, selectedSummary, selectedTarget]);
+  }, [clusters, importJobId, labelOf, openClusters, profileCorrection, profileName, selectedSummary, selectedTarget]);
 
   const scopedClusterIds = useMemo(
     () => currentScope?.clusters.map((cluster) => cluster.cluster_id) ?? [],
@@ -497,10 +513,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const actionSectionFaceIds = actionSection?.faces.map((face) => face.id) ?? [];
   const actionSectionNewFaceIds = importJobId ? actionSectionFaceIds.filter((id) => newFaceIds.has(id)) : [];
   const scopedSections = useMemo(
-    () => compactDetail && !profileCorrection && activeSectionKey
+    () => compactDetail && activeSectionKey
       ? detailSections.filter((section) => section.key === activeSectionKey)
       : detailSections,
-    [activeSectionKey, compactDetail, detailSections, profileCorrection],
+    [activeSectionKey, compactDetail, detailSections],
   );
   const scopeFacesById = useMemo(
     () => new Map(scopedSections.flatMap((section) => section.faces.map((face) => [face.id, face] as const))),
@@ -531,7 +547,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   }, [active, detailSections, isDetailsLoading, isListLoading, workspaceView]);
 
   useLayoutEffect(() => {
-    if (!active || !compact || sharedReviewActive || workspaceView === "suggestions" || pendingWorkspaceScroll.current) return;
+    if (!active || !compact || profileCorrection || sharedReviewActive || workspaceView === "suggestions" || pendingWorkspaceScroll.current) return;
     const focus = compactFocus.current;
     const scroller = getDetailScroller();
     if (!scroller) return;
@@ -548,12 +564,12 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         ?.focus({ preventScroll: true });
       compactFocus.current = undefined;
     }
-  }, [active, compact, compactDetail, getDetailScroller, navigationTarget?.token, sharedReviewActive, workspaceView]);
+  }, [active, compact, compactDetail, getDetailScroller, navigationTarget?.token, profileCorrection, sharedReviewActive, workspaceView]);
   const faceGalleryContextLabel =
     selectedTarget?.type === "group"
       ? `Kategorie: ${selectedReviewGroupSummary?.label || "Gesichter prüfen"}`
       : currentScope?.kind === "person"
-        ? `Person: ${currentScope.label}`
+        ? `Person: ${currentScope.displayLabel}`
         : `Kategorie: ${currentScope?.label || UNKNOWN_PERSON_LABEL}`;
 
   const scopeResetKey = `${workspaceView}:${currentScope?.label ?? ""}:${selectedReviewGroupKey ?? ""}`;
@@ -774,9 +790,12 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     }
   });
 
-  const loadSuggestions = React.useCallback(async () => {
+  const loadSuggestions = React.useCallback(async function load() {
     if (suggestionMutation.current) return;
-    suggestionRequest.current?.abort();
+    if (suggestionRequest.current && !suggestionRequest.current.signal.aborted) {
+      followupSuggestions.current = true;
+      return;
+    }
     const request = new AbortController();
     suggestionRequest.current = request;
     try {
@@ -792,13 +811,23 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       setReviewSuggestions(people.libraryId ? reviews.filter((item) => item.library_id === people.libraryId) : reviews);
       setSuggestionsPending(people.pending);
       setSuggestionsError(null);
+      suggestionsBootstrapped.current = true;
     } catch {
       if (!request.signal.aborted) {
         captureSuggestionAnchor();
         setSuggestionsError("Die Vorschläge konnten nicht geladen werden.");
       }
     } finally {
-      if (!request.signal.aborted) setSuggestionsLoading(false);
+      if (suggestionRequest.current === request) {
+        suggestionRequest.current = undefined;
+        if (!request.signal.aborted) {
+          setSuggestionsLoading(false);
+          if (followupSuggestions.current) {
+            followupSuggestions.current = false;
+            void load();
+          }
+        }
+      }
     }
   }, [captureSuggestionAnchor]);
 
@@ -911,6 +940,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     groupPhotoRequest.current?.abort();
     suggestionPhotoRequest.current?.abort();
     suggestionRequest.current?.abort();
+    followupSuggestions.current = false;
+    suggestionsBootstrapped.current = false;
     suggestionMutation.current = undefined;
     personManagementRequest.current?.abort();
     invalidatePersonsCache();
@@ -954,12 +985,31 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   }), [active, loadSidebarData]);
 
   useEffect(() => {
-    // Pause background polling while the cluster page is not the visible one so
-    // we do not hit the backend from a kept-alive page in the background.
-    if (!active) {
+    const markDirty = () => {
       needsCatchUpRefreshRef.current = true;
-      return;
-    }
+      reviewLiveRevision.current += 1;
+    };
+    const subscribeRefresh = (refresh: (delay: number, replace: boolean) => void) => {
+      const unsubscribe = subscribeToTopic<{ reason?: string }>("clusters", (update) => {
+        if (update?.reason === "database_import" || update?.reason === "library_identity") return;
+        markDirty();
+        const checkpoint = update?.reason === "background_progress";
+        refresh(checkpoint ? LIVE_REFRESH_BATCH_MS : FINAL_REFRESH_DELAY_MS, !checkpoint);
+      });
+      const unsubscribeConnection = subscribeToConnectionStatus((status) => {
+        const previous = reviewConnection.current;
+        reviewConnection.current = status;
+        if (status !== "open") return;
+        if (reviewConnectionOpened.current && previous !== "open") {
+          markDirty();
+          refresh(FINAL_REFRESH_DELAY_MS, true);
+        }
+        reviewConnectionOpened.current = true;
+      });
+      return () => { unsubscribe(); unsubscribeConnection(); };
+    };
+    // Hidden workspaces keep their revision but do not load a new view.
+    if (!active) return subscribeRefresh(() => {});
     let isMounted = true;
     let refreshInFlight = false;
     let refreshPending = false;
@@ -985,6 +1035,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       }
       refreshInFlight = true;
       const { signal } = libraryRequests.current;
+      const revision = reviewLiveRevision.current;
       // Reclustering is scoped now, so a change usually touches only some
       // groups. Dropping every cached group here would collapse all sections to
       // their reserved height and throw the user's scroll position and marking
@@ -997,7 +1048,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         await loadTargetDetails(selectedTarget, true);
         if (!isMounted || signal.aborted) return;
         restoreDetailAnchor(anchor);
-        needsCatchUpRefreshRef.current = false;
+        if (revision === reviewLiveRevision.current) needsCatchUpRefreshRef.current = false;
       } finally {
         refreshInFlight = false;
         if (isMounted && refreshPending) {
@@ -1021,41 +1072,17 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       }, delay);
     };
 
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "visible") {
-        needsCatchUpRefreshRef.current = true;
-        maybeRefreshVisibleData(FINAL_REFRESH_DELAY_MS, true);
-      } else {
-        needsCatchUpRefreshRef.current = true;
-      }
-    };
-    const handleWindowFocus = () => {
-      needsCatchUpRefreshRef.current = true;
-      maybeRefreshVisibleData(FINAL_REFRESH_DELAY_MS, true);
+    const refreshIfChanged = () => {
+      if (!document.hidden && needsCatchUpRefreshRef.current) maybeRefreshVisibleData(FINAL_REFRESH_DELAY_MS, true);
     };
     const noteUserActivity = () => {
       userBusyUntil = performance.now() + USER_IDLE_DELAY_MS;
     };
-
-    // Import checkpoints are applied in bounded batches. Final and explicit
-    // changes arrive quickly, but even those wait until scrolling/pointer work
-    // has been idle briefly so the page never moves underneath the user.
-    const unsubscribeClusters = subscribeToTopic<{ reason?: string }>(
-      "clusters",
-      (update) => {
-        if (update?.reason === "database_import") return;
-        needsCatchUpRefreshRef.current = true;
-        const isBackgroundCheckpoint = update?.reason === "background_progress";
-        maybeRefreshVisibleData(
-          isBackgroundCheckpoint ? LIVE_REFRESH_BATCH_MS : FINAL_REFRESH_DELAY_MS,
-          !isBackgroundCheckpoint,
-        );
-      },
-    );
-    document.addEventListener("visibilitychange", handleVisibilityChange);
+    const unsubscribeRefresh = subscribeRefresh(maybeRefreshVisibleData);
+    document.addEventListener("visibilitychange", refreshIfChanged);
     document.addEventListener("scroll", noteUserActivity, true);
     document.addEventListener("pointerdown", noteUserActivity, true);
-    window.addEventListener("focus", handleWindowFocus);
+    window.addEventListener("focus", refreshIfChanged);
 
     if (needsCatchUpRefreshRef.current && !isMutating) {
       maybeRefreshVisibleData(FINAL_REFRESH_DELAY_MS, true);
@@ -1067,11 +1094,11 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         window.clearTimeout(liveRefreshTimerRef.current);
         liveRefreshTimerRef.current = null;
       }
-      unsubscribeClusters();
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      unsubscribeRefresh();
+      document.removeEventListener("visibilitychange", refreshIfChanged);
       document.removeEventListener("scroll", noteUserActivity, true);
       document.removeEventListener("pointerdown", noteUserActivity, true);
-      window.removeEventListener("focus", handleWindowFocus);
+      window.removeEventListener("focus", refreshIfChanged);
     };
   }, [
     active,
@@ -1083,40 +1110,65 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     selectedTarget,
   ]);
 
+  const followSuggestions = !sharedReviewActive && (workspaceView === "suggestions" || Boolean(proposalDetail) ||
+    Boolean(navigationTarget?.autoReview && (suggestionsLoading || suggestionsPending)));
   useEffect(() => {
-    if (!active) return;
+    const canLoad = active && !sharedReviewActive;
     let timer: number | undefined;
-    const schedule = () => {
-      if (document.hidden || timer !== undefined) return;
+    const run = () => {
+      suggestionsNeedRefresh.current = false;
+      void loadSuggestions();
+    };
+    const schedule = (terminal = false) => {
+      suggestionsNeedRefresh.current = true;
+      if (!canLoad || (!followSuggestions && !terminal) || document.hidden || timer !== undefined) return;
       timer = window.setTimeout(() => {
         timer = undefined;
-        if (!document.hidden) void loadSuggestions();
+        if (!document.hidden) run();
       }, FINAL_REFRESH_DELAY_MS);
     };
-    const unsubscribe = subscribeToTopic("person-suggestions", schedule);
+    const refreshIfNeeded = () => {
+      if (followSuggestions || suggestionsNeedRefresh.current) schedule(true);
+    };
+    const unsubscribe = subscribeToTopic("person-suggestions", () => schedule(true));
     const unsubscribeClusters = subscribeToTopic<{ reason?: string }>("clusters", (event) => {
-      if (event?.reason !== "background_progress") schedule();
+      if (event?.reason === "background_progress" || event?.reason === "library_identity") return;
+      schedule(event?.reason === "autocluster" || event?.reason === "import_completed" || event?.reason === "database_import");
     });
-    document.addEventListener("visibilitychange", schedule);
-    window.addEventListener("focus", schedule);
-    if (!document.hidden) void loadSuggestions();
+    let wasOpen = false;
+    let disconnected = false;
+    const unsubscribeConnection = subscribeToConnectionStatus((status) => {
+      if (status === "open") {
+        if (disconnected) schedule(true);
+        wasOpen = true;
+        disconnected = false;
+      } else if (wasOpen) disconnected = true;
+    });
+    document.addEventListener("visibilitychange", refreshIfNeeded);
+    window.addEventListener("focus", refreshIfNeeded);
+    if (canLoad && !document.hidden && (!suggestionsBootstrapped.current || suggestionsNeedRefresh.current)) run();
     return () => {
       window.clearTimeout(timer);
       unsubscribe();
       unsubscribeClusters();
-      document.removeEventListener("visibilitychange", schedule);
-      window.removeEventListener("focus", schedule);
-      suggestionRequest.current?.abort();
+      unsubscribeConnection();
+      document.removeEventListener("visibilitychange", refreshIfNeeded);
+      window.removeEventListener("focus", refreshIfNeeded);
+      if (suggestionRequest.current) {
+        suggestionsNeedRefresh.current = true;
+        suggestionRequest.current.abort();
+      }
+      followupSuggestions.current = false;
     };
-  }, [active, loadSuggestions]);
+  }, [active, followSuggestions, loadSuggestions, sharedReviewActive]);
 
   useEffect(() => {
-    if (!active || !suggestionsPending) return;
+    if (!active || !followSuggestions || !suggestionsPending) return;
     const timer = window.setInterval(() => {
       if (!document.hidden) void loadSuggestions();
     }, SUGGESTION_RETRY_DELAY_MS);
     return () => window.clearInterval(timer);
-  }, [active, loadSuggestions, suggestionsPending]);
+  }, [active, followSuggestions, loadSuggestions, suggestionsPending]);
 
   useEffect(() => {
     return () => suggestionPhotoRequest.current?.abort();
@@ -1262,6 +1314,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     if (appliedNavigationTokenRef.current === navigationTarget.token) {
       return;
     }
+    const savedFilter = savedFilterNavigation.current;
+    savedFilterNavigation.current = undefined;
     appliedNavigationTokenRef.current = navigationTarget.token;
     autoReviewToken.current = navigationTarget.autoReview && !restored ? navigationTarget.token : undefined;
     if (restored) return;
@@ -1280,7 +1334,13 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     }
     if (!navigationTarget.groupKey && navigationTarget.clusterId === undefined && navigationTarget.reviewView) {
       cancelPendingNavigation();
-      if (resolvedWorkspaceViewRef.current !== navigationTarget.reviewView) setClusterSearch("");
+      if (savedFilter?.view === navigationTarget.reviewView) {
+        setClusterSearch(savedFilter.search);
+        setSelectedTarget(null);
+        setArchiveSelection(null);
+        setSelectedFaceIds([]);
+        setVisibleSectionCount(SECTION_BATCH_SIZE);
+      } else if (resolvedWorkspaceViewRef.current !== navigationTarget.reviewView) setClusterSearch("");
       setWorkspaceView(navigationTarget.reviewView);
       return;
     }
@@ -1754,8 +1814,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           undoActionId: result.history_action.id, openSuggestions: action === "assign_person" && workspaceView === "open" });
       } else if (action === "assign_person") {
         setWorkflowFeedback({ kind: "success", openSuggestions: workspaceView === "open", message: faceIds.length === 1
-          ? "Ein Gesicht wurde „" + payload.person_name + "“ zugewiesen."
-          : `${countWithLabel(faceIds.length, "Gesicht", "Gesichter")} wurden „${payload.person_name}“ zugewiesen.` });
+          ? "Ein Gesicht wurde „" + personLabel(payload.person_name) + "“ zugewiesen."
+          : `${countWithLabel(faceIds.length, "Gesicht", "Gesichter")} wurden „${personLabel(payload.person_name)}“ zugewiesen.` });
       } else if (action === "mark_unknown_person" || action === "mark_not_face") {
         setWorkflowFeedback({ kind: "success", message: `${countWithLabel(result.updated_count ?? faceIds.length, "Gesicht", "Gesichter")} aussortiert.` });
       } else if (action === "restore_to_manual_review") {
@@ -1967,6 +2027,19 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     setWorkspaceView(view);
   };
 
+  const applySavedReviewFilter = (filter: ReviewFilter) => {
+    if (onNavigateReview) {
+      savedFilterNavigation.current = filter;
+      onNavigateReview({ reviewView: filter.view });
+      return;
+    }
+    selectWorkspaceView(filter.view);
+    setClusterSearch(filter.search);
+    setSelectedTarget(null);
+    setArchiveSelection(null);
+    setSelectedFaceIds([]);
+  };
+
   const renderSecondaryAction = (item: (typeof secondaryActions)[number]) => {
     const requiresSelection = item.action === "remove_from_cluster";
     const actionCount = requiresSelection ? removableFaceIds.length : checkedFaceIds.length;
@@ -1988,6 +2061,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
 
   const hasCompactDetail = compactDetail && workspaceView !== "suggestions" && !sharedReviewActive;
   const hasCompactList = compact && !compactDetail && !profileCorrection && workspaceView !== "suggestions" && !sharedReviewActive;
+  const correctionHeading = correctionName ? `Zuordnungen von ${labelOf(correctionName)}` : "Zuordnungen korrigieren";
+  const correctionLoading = profileCorrection && (
+    workspaceView !== "people" || peopleStatus === "loading" || peopleStatus === "idle" || (isListLoading && !currentScope)
+  );
   useLayoutEffect(() => {
     const navigation = compactNavigationRef.current;
     const scroller = getDetailScroller();
@@ -2000,6 +2077,35 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     observer.observe(scroller);
     return () => observer.disconnect();
   }, [getDetailScroller, hasCompactDetail]);
+
+  const savedReviewFilters = active && !compactDetail && !sharedReviewActive && <SavedReviewFilters
+    value={{ view: workspaceView, search: workspaceView === "suggestions" ? "" : clusterSearch.trim() }}
+    canSave={!importJobId} onApply={applySavedReviewFilter} compact={hasCompactList} />;
+  useLayoutEffect(() => {
+    const page = reviewPageRef.current;
+    if (!page) return;
+    const update = () => {
+      if (page.clientWidth) setNarrowReviewNav(page.clientWidth <= 600);
+    };
+    const observer = new ResizeObserver(update);
+    update();
+    observer.observe(page);
+    return () => observer.disconnect();
+  }, []);
+
+  const secondaryReviewNavigation = <div className="person-review-navigation__secondary">
+    <button type="button" onClick={() => onNavigateReview?.({ reviewView: "assignments" })}>Auffällige Zuordnungen</button>
+    <button type="button" aria-current={!sharedReviewActive && workspaceView === "people" ? "page" : undefined}
+      onClick={() => selectWorkspaceView("people")}>Alle Zuordnungen</button>
+    <button type="button" aria-current={!sharedReviewActive && workspaceView === "archive" ? "page" : undefined}
+      onClick={() => selectWorkspaceView("archive")}>Aussortiert <b>{listReady ? archivedFaceCount.toLocaleString() : "–"}</b></button>
+    {sharedLibrary.configured && <a aria-current={sharedReviewActive ? "page" : undefined}
+      href={navigationHash({ page: "review", reviewView: "shared" })}>Abgleich prüfen</a>}
+    {!hasCompactList && savedReviewFilters}
+  </div>;
+  const additionalReviewSection = sharedReviewActive ? "Abgleich"
+    : workspaceView === "archive" ? "Aussortiert"
+    : workspaceView === "people" ? "Alle Zuordnungen" : undefined;
 
   return (
     <div
@@ -2017,7 +2123,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     >
       <div className="review-page__heading" hidden={!!proposalDetail}>
         <header className="review-page__header">
-          <h1>{profileCorrection && profileName ? `Zuordnungen von ${profileName}` : "Gesichter prüfen"}</h1>
+          <h1>{profileCorrection ? correctionHeading : "Gesichter prüfen"}</h1>
           {navigationTarget?.autoReview && autoReviewToken.current === navigationTarget.token &&
             (suggestionsLoading || suggestionsPending || isListLoading || (!listReady && !listError)) &&
             <p role="status">Prüfbereiche werden geladen …</p>}
@@ -2049,11 +2155,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         </div>}
       </div>
 
-      {profileCorrection ? <div className="person-review-return">
-        <button className="secondary-button" type="button" onClick={() => onNavigateReview?.({ reviewView: "directory", personId: profileId })}>
-          Zur Person
-        </button>
-      </div> : !proposalDetail && <nav className="person-review-navigation" aria-label="Prüfbereiche">
+      {!profileCorrection && !proposalDetail && <nav className="person-review-navigation"
+        data-narrow={narrowReviewNav || undefined} aria-label="Prüfbereiche">
         <div className="person-review-navigation__primary">
           <button type="button" onClick={() => onNavigateReview?.({ reviewView: "directory" })}>Personenverzeichnis</button>
           {([["suggestions", "Vorschläge", suggestionCount], ["open", "Ohne Namen", allOpenClusters.length]] as const).map(([view, label, count]) => (
@@ -2064,15 +2167,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
             </button>
           ))}
         </div>
-        <div className="person-review-navigation__secondary">
-          <button type="button" onClick={() => onNavigateReview?.({ reviewView: "assignments" })}>Auffällige Zuordnungen</button>
-          <button type="button" aria-current={!sharedReviewActive && workspaceView === "people" ? "page" : undefined}
-            onClick={() => selectWorkspaceView("people")}>Alle Zuordnungen</button>
-          <button type="button" aria-current={!sharedReviewActive && workspaceView === "archive" ? "page" : undefined}
-            onClick={() => selectWorkspaceView("archive")}>Aussortiert <b>{listReady ? archivedFaceCount.toLocaleString() : "–"}</b></button>
-          {sharedLibrary.configured && <a aria-current={sharedReviewActive ? "page" : undefined}
-            href={navigationHash({ page: "review", reviewView: "shared" })}>Abgleich prüfen</a>}
-        </div>
+        {narrowReviewNav ? <details className="person-review-navigation__more">
+          <summary>{additionalReviewSection ?? "Weitere Prüfbereiche"}</summary>
+          {secondaryReviewNavigation}
+        </details> : secondaryReviewNavigation}
       </nav>}
 
       {sharedReviewActive && <SharedLibraryReview controller={sharedLibrary} />}
@@ -2095,7 +2193,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         </div>
       )}
 
-      <div ref={suggestionPane} hidden={workspaceView !== "suggestions" || sharedReviewActive}>
+      <div ref={suggestionPane} hidden={workspaceView !== "suggestions" || sharedReviewActive || profileCorrection}>
         <ReviewInbox
           openProposal={proposalDetail}
           onNavigateProposal={(proposal) => onNavigateReview?.({ reviewView: "suggestions", proposal })}
@@ -2120,7 +2218,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           onOpenNewFaces={() => selectWorkspaceView("open")}
         />
       </div>
-      {workspaceView === "open" && !sharedReviewActive && (importJobs.length > 0 || importJobId) && (
+      {workspaceView === "open" && !sharedReviewActive && !profileCorrection && (importJobs.length > 0 || importJobId) && (
         <div className="review-import-scope">
           <label>
             <span>Gesichtsgruppen filtern</span>
@@ -2175,6 +2273,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           onSelectArchiveSection={selectArchiveSection}
           searchTerm={clusterSearch}
           onSearch={setClusterSearch}
+          searchAction={hasCompactList ? savedReviewFilters : undefined}
           isLoading={isListLoading}
           ready={listReady}
           archiveLoading={loadingArchive !== null}
@@ -2185,9 +2284,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       </aside>
 
       {showDetail && <div className="cluster-workspace__main">
-        {compactRoutePending || (isListLoading && !listReady) ? (
+        {compactRoutePending || correctionLoading || (isListLoading && !listReady) ? (
           <div role="status" style={{ opacity: 0.7, paddingTop: 24, textAlign: "center" }}>Ansicht wird geladen…</div>
-        ) : selectedTarget && (!importJobId || currentScope) ? (
+        ) : selectedTarget && (!importJobId || currentScope) && (!profileCorrection || (correctionName && currentScope)) ? (
           <div className="cluster-detail-layout">
             <header
               ref={headerRef}
@@ -2201,7 +2300,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
                 <div className="cluster-detail-topbar__identity">
                   <div className="cluster-detail-topbar__headline">
                     <div className="cluster-detail-topbar__entity">
-                      <strong>{selectedSummary?.person_name?.trim() || selectedClusterLabel}</strong>
+                      <strong title={selectedSummary?.person_name?.trim() && labelOf(selectedSummary.person_name.trim()) !== selectedSummary.person_name.trim()
+                        ? selectedSummary.person_name.trim() : undefined}>
+                        {selectedSummary?.person_name?.trim() ? labelOf(selectedSummary.person_name.trim()) : selectedClusterLabel}
+                      </strong>
                     </div>
                     {selectedSummary?.person_name?.trim() && (
                       <div className="cluster-detail-topbar__entity cluster-detail-topbar__entity--secondary">
@@ -2403,9 +2505,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           </div>
         ) : !listError && (
           <div style={{ opacity: 0.5, paddingTop: 40, textAlign: "center" }}>
-            {profileCorrection ? (isListLoading || peopleStatus === "loading" || peopleStatus === "idle"
-              ? "Zuordnungen werden geladen …"
-              : peopleStatus === "error"
+            {profileCorrection ? (peopleStatus === "error"
                 ? <button type="button" className="secondary-button" onClick={() => ensurePersonsLoaded(true)}>Personenliste erneut laden</button>
                 : "Für diese Person sind keine Zuordnungen verfügbar.") : "Kein Eintrag ausgewählt."}
           </div>

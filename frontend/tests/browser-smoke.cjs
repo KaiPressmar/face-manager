@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const albumLibraryFlow = require('./album-library-flow.cjs');
+const appearanceSettingsFlow = require('./appearance-settings-flow.cjs');
 const archiveAssignmentFlow = require('./archive-assignment-flow.cjs');
 const assignmentReviewFlow = require('./assignment-review-flow.cjs');
 const clusterSafetyFlow = require('./cluster-safety-flow.cjs');
@@ -20,8 +21,11 @@ const windowedGalleryFlow = require('./windowed-gallery-flow.cjs');
 const mapFaceliftFlow = require('./map-facelift-flow.cjs');
 const { streetTileFixture } = require('./street-tile-fixture.cjs');
 const personDirectoryFlow = require('./person-directory-flow.cjs');
+const personNamesFlow = require('./person-names-flow.cjs');
 const personSuggestionBatchFlow = require('./person-suggestion-batch-flow.cjs');
 const photoSearchFlow = require('./photo-search-flow.cjs');
+const savedFiltersFlow = require('./saved-filters-flow.cjs');
+const favoritesFlow = require('./favorites-flow.cjs');
 const visualSearchFlow = require('./visual-search-flow.cjs');
 const semanticSearchFlow = require('./semantic-search-flow.cjs');
 const ubuntuStatusFlow = require('./ubuntu-status-flow.cjs');
@@ -46,10 +50,26 @@ const screenshot = async (page, name) => {
   if (screenshotDir) await page.screenshot({ path: path.join(screenshotDir, `${name}.png`), fullPage: true });
 };
 
-async function newPage(browser, width, height, errors, { persistentPreferences = false, ...options } = {}) {
+async function newPage(browser, width, height, errors, { persistentPreferences = false, legacyPersonNames = true, ...options } = {}) {
   const page = await browser.newPage({ viewport: { width, height }, ...options });
   page.setDefaultTimeout(12000);
   page.on('pageerror', (error) => errors.push(error.message));
+  if (legacyPersonNames) {
+    // Most flows predate name parts and read full names in the UI. Serve the real list without display
+    // names, as an older server would; the person store then falls back to full names. Flows that
+    // exercise short names register their own routes.
+    await page.route('**/api/persons', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      try {
+        const response = await route.fetch();
+        const persons = await response.json();
+        await route.fulfill({ response, json: Array.isArray(persons)
+          ? persons.map(({ id, name }) => ({ id, name })) : persons });
+      } catch {
+        // The page closed while the request was in flight.
+      }
+    });
+  }
   if (!persistentPreferences) {
     // Each flow starts with fresh presentation preferences unless it exercises
     // installation-wide persistence against the actual test backend.
@@ -85,6 +105,7 @@ async function assertTabTrap(page, dialog) {
 async function previewFlow(browser, errors) {
   const page = await newPage(browser, 1280, 800, errors);
   const originals = [];
+  const delayedOriginal = gate();
   page.on('request', (request) => {
     if (/\/api\/images\/\d+\/file$/.test(new URL(request.url()).pathname)) {
       originals.push(request.url());
@@ -92,16 +113,22 @@ async function previewFlow(browser, errors) {
   });
   try {
     let firstPreview = true;
-    let firstOriginalUnavailable = true;
+    let originalAttempts = 0;
     await page.route('**/api/images/*/thumbnail', (route) => {
       if (!firstPreview) return route.continue();
       firstPreview = false;
       return route.fulfill({ status: 422, body: 'Invalid preview fixture' });
     });
-    await page.route(/\/api\/images\/\d+\/file(?:\?.*)?$/, (route) => {
-      if (!firstOriginalUnavailable) return route.continue();
-      firstOriginalUnavailable = false;
-      return route.fulfill({ status: 404, body: 'Original is offline' });
+    await page.route(/\/api\/images\/\d+\/file(?:\?.*)?$/, async (route) => {
+      originalAttempts += 1;
+      if (originalAttempts === 1) {
+        await delayedOriginal.ready;
+        return route.fulfill({ status: 404, body: 'Original is offline' });
+      }
+      if (originalAttempts === 2) {
+        return route.fulfill({ status: 200, contentType: 'image/jpeg', body: 'Corrupt original fixture' });
+      }
+      return route.continue();
     });
     await page.goto(`${webBase}/#/bilder`);
     const tile = page.locator('[data-image-id]').first();
@@ -115,25 +142,66 @@ async function previewFlow(browser, errors) {
     await page.getByText('Vorschau nicht verfügbar', { exact: true }).waitFor({ state: 'hidden' });
     assert.deepEqual(originals, [], 'The library fetched full-size photos before opening a viewer');
     const opener = tile.locator('.image-gallery-card__open');
+    const photoId = await tile.getAttribute('data-image-id');
     await opener.click();
     const dialog = page.getByRole('dialog', { name: 'Bildansicht' });
-    await dialog.getByRole('alert').filter({ hasText: 'Die lokale Vorschau wird angezeigt.' }).waitFor();
-    await dialog.locator('img.gallery-image--preview').waitFor();
-    await dialog.getByRole('button', { name: 'Original erneut laden' }).click();
-    await page.waitForFunction(() => {
-      const image = document.querySelector('img.gallery-image[src*="/file?retry="]');
-      return image?.naturalWidth > 0 && image.getClientRects().length > 0;
+    const previewSelector = `img.gallery-image--preview[src*="/api/images/${photoId}/thumbnail"]`;
+    const preview = dialog.locator(previewSelector);
+    const previewAlert = dialog.getByRole('alert').filter({ hasText: 'Die lokale Vorschau wird angezeigt.' });
+    const retry = dialog.getByRole('button', { name: 'Original erneut laden' });
+    const originalPath = `/api/images/${photoId}/file`;
+    const displayedPreview = (selector) => {
+      const image = document.querySelector(`.fullscreen-gallery ${selector}`);
+      return image?.naturalWidth > 0 && image.getBoundingClientRect().width > 1 &&
+        image.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    };
+    await page.waitForFunction(displayedPreview, previewSelector);
+    assert.equal(originals.length, 1);
+    assert.equal(await previewAlert.count(), 0, 'A pending original was treated as failed');
+    const previewSource = await preview.getAttribute('src');
+    delayedOriginal.release();
+    await previewAlert.waitFor();
+
+    const corruptOriginal = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === originalPath && response.status() === 200);
+    await retry.click();
+    await (await corruptOriginal).finished();
+    await previewAlert.waitFor();
+    await page.waitForFunction(displayedPreview, previewSelector);
+    assert.equal(await preview.getAttribute('src'), previewSource, 'An undecodable original replaced the matching preview');
+    await retry.click();
+
+    const displayedOriginal = (excluded = []) => [...document.querySelectorAll('.fullscreen-gallery img.gallery-image:not(.gallery-image--preview)')]
+      .find((photo) => !excluded.includes(photo.src) && photo.naturalWidth > 0 && photo.getBoundingClientRect().width > 1 &&
+        photo.checkVisibility({ opacityProperty: true, visibilityProperty: true }))?.src;
+    await page.waitForFunction(displayedOriginal);
+    assert.equal(originals.length, 3, 'Opening and retrying should request only the active original');
+    assert.ok(originals.every((url) => new URL(url).pathname === originalPath), 'Retry changed the active photo');
+    const firstOriginal = await page.evaluate(displayedOriginal);
+
+    // Hold the second image after the browser has decoded its bytes. A late
+    // decode callback can then run even if navigation removed its DOM node.
+    await page.evaluate(() => {
+      const decode = HTMLImageElement.prototype.decode;
+      let holdNext = true;
+      HTMLImageElement.prototype.decode = function () {
+        const decoded = decode.call(this);
+        if (!holdNext || !this.matches('.fullscreen-gallery img.gallery-image:not(.gallery-image--preview)')) return decoded;
+        holdNext = false;
+        HTMLImageElement.prototype.decode = decode;
+        return decoded.then(() => new Promise((release) => { window.heldGalleryDecode = { src: this.src, release }; }));
+      };
     });
-    await page.locator('img.gallery-image').waitFor();
-    await page.waitForFunction(() => document.querySelector('img.gallery-image').naturalWidth > 0);
-    assert.equal(originals.length, 2, 'Opening and retrying should request only the active original');
-    assert.equal(new URL(originals[0]).pathname, new URL(originals[1]).pathname, 'Retry changed the active photo');
-    const firstOriginal = await page.locator('img.gallery-image').getAttribute('src');
     await page.keyboard.press('ArrowRight');
-    await page.waitForFunction((src) => {
-      const current = document.querySelector('img.gallery-image')?.getAttribute('src');
-      return Boolean(current) && current !== src;
-    }, firstOriginal);
+    const heldOriginal = await (await page.waitForFunction(() => window.heldGalleryDecode?.src)).jsonValue();
+    assert.notEqual(new URL(heldOriginal).pathname, originalPath);
+    await page.keyboard.press('ArrowRight');
+    const currentOriginal = await (await page.waitForFunction(displayedOriginal, [firstOriginal, heldOriginal])).jsonValue();
+    await page.evaluate(async () => {
+      window.heldGalleryDecode.release();
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    assert.equal(await page.evaluate(displayedOriginal), currentOriginal, 'A late decode replaced the current photo');
     await page.keyboard.press('Escape');
     await page.getByRole('dialog', { name: 'Bildansicht' }).waitFor({ state: 'hidden' });
     await opener.and(page.locator(':focus')).waitFor();
@@ -147,8 +215,9 @@ async function previewFlow(browser, errors) {
     } finally {
       await touchPage.close();
     }
-    console.log('PASS photos: pointer/touch/keyboard opening, preview retry, offline preview, original retry and focus return');
+    console.log('PASS photos: opening and focus return, preview and original retries, corrupt media and out-of-order decode');
   } finally {
+    delayedOriginal.release();
     await page.close();
   }
 }
@@ -198,6 +267,9 @@ async function returningPhotoSourceFlow(browser, errors) {
 
   try {
     await page.addInitScript(() => {
+      const setTimeout = window.setTimeout.bind(window);
+      // The manual action must read availability without waiting for the background poll.
+      window.setTimeout = (callback, delay, ...args) => setTimeout(callback, delay === 3000 ? 60000 : delay, ...args);
       const RealEventSource = window.EventSource;
       window.EventSource = class TestEventSource extends RealEventSource {
         addEventListener(type, listener, options) {
@@ -238,13 +310,28 @@ async function returningPhotoSourceFlow(browser, errors) {
 
     await page.evaluate(() => { window.ignorePhotoSourceEvents = true; });
     fs.renameSync(detached, root);
+    await page.route('**/api/photo-sources/recheck', async (route) => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 202);
+      let unavailable;
+      // Hold the acknowledgement until the real probe finishes so its immediate read can observe recovery.
+      for (let attempt = 0; attempt < 100; attempt++) {
+        ({ unavailable } = await (await page.request.get(`${apiBase}/photo-sources/availability`)).json());
+        if (unavailable.length === 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.deepEqual(unavailable, []);
+      await route.fulfill({ response });
+    }, { times: 1 });
+    const refreshed = page.waitForResponse((response) => response.url().endsWith('/api/photo-sources/availability'));
     await warning.getByRole('button', { name: 'Jetzt erneut prüfen' }).click();
+    assert.deepEqual((await (await refreshed).json()).unavailable, []);
     await warning.waitFor({ state: 'hidden' });
     await page.waitForFunction(async (id) => {
       const imports = await (await fetch('/api/imports')).json();
       return imports.jobs.some((entry) => entry.id === id && entry.status === 'completed');
     }, job.id);
-    console.log('PASS photo source recovery: offline reason, compact recheck without a live update, and same import resumes');
+    console.log('PASS photo source recovery: offline reason, immediate compact recheck without SSE or polling, and same import resumes');
   } finally {
     if (job?.id) await page.request.delete(`${apiBase}/imports/${job.id}`).catch(() => {});
     if (source?.id) await page.request.delete(`${apiBase}/import-sources/${source.id}?library_id=${libraryId}`).catch(() => {});
@@ -334,6 +421,9 @@ async function localRecoveryFlow(browser, errors) {
     assert.deepEqual(fs.readFileSync(await previous.path()), backupBytes);
     assert.equal(restores, 1);
 
+    const libraryFolder = backupCard.getByRole('button', { name: 'Bibliotheksordner öffnen' });
+    const backupFolder = backupCard.getByRole('button', { name: 'Sicherungsordner öffnen' });
+    assert.equal(await libraryFolder.count(), 0);
     await page.evaluate(() => {
       const outcomes = [
         { status: 'cancelled' },
@@ -342,21 +432,44 @@ async function localRecoveryFlow(browser, errors) {
         { status: 'saved', path: '/fixture/Vorherige Bibliothek.sqlite' },
       ];
       window.nativeBackupCalls = [];
-      window.pywebview = { api: { save_library_backup: async (previous) => {
-        window.nativeBackupCalls.push(previous);
-        return outcomes.shift();
-      } } };
+      window.openFolderCalls = [];
+      window.pywebview = { api: {
+        save_library_backup: async (previous) => {
+          window.nativeBackupCalls.push(previous);
+          return outcomes.shift();
+        },
+        open_folder: async (path, isFile) => {
+          window.openFolderCalls.push([path, isFile]);
+          return window.openFolderCalls.length === 2
+            ? { status: 'error', message: 'Der Ordner ist nicht erreichbar.' }
+            : { status: 'opened' };
+        },
+      } };
+      window.dispatchEvent(new Event('pywebviewready'));
     });
+    const logFolder = page.getByRole('button', { name: 'Protokollordner öffnen' });
+    const libraryPath = await storage.locator('code').textContent();
+    const logPath = await page.locator('details').filter({ hasText: 'Speicherort des Fehlerprotokolls' }).locator('code').textContent();
+    await libraryFolder.click();
+    await logFolder.press('Enter');
+    await page.getByRole('alert').getByText('Der Ordner ist nicht erreichbar.').waitFor();
     const createBackup = backupCard.getByRole('button', { name: 'Sicherung erstellen', exact: true });
     await createBackup.click();
     await backupCard.getByRole('status').getByText('Speichern abgebrochen.').waitFor();
+    assert.equal(await backupFolder.count(), 0);
     await createBackup.click();
     await backupCard.getByRole('alert').getByText('Der Zielordner ist schreibgeschützt.').waitFor();
     await createBackup.click();
     await backupCard.getByRole('status').getByText('Die Sicherung wurde gespeichert unter „/fixture/Meine Sicherung.sqlite“.').waitFor();
+    await backupFolder.click();
     await backupCard.getByRole('button', { name: 'Vorherige Bibliothek speichern' }).click();
     await backupCard.getByRole('status').getByText('Die vorherige Bibliothek wurde gespeichert unter „/fixture/Vorherige Bibliothek.sqlite“.').waitFor();
+    await backupFolder.click();
     assert.deepEqual(await page.evaluate(() => window.nativeBackupCalls), [false, false, false, true]);
+    assert.deepEqual(await page.evaluate(() => window.openFolderCalls), [
+      [libraryPath, true], [logPath, true], ['/fixture/Meine Sicherung.sqlite', true],
+      ['/fixture/Vorherige Bibliothek.sqlite', true],
+    ]);
 
     await page.evaluate(() => {
       window.recoveryTestEvents.dispatchEvent(new MessageEvent('imports', { data: JSON.stringify({
@@ -458,6 +571,9 @@ async function collectSourcesFlow(browser, errors) {
 
 async function mapFlow(browser, errors) {
   const page = await newPage(browser, 1440, 1000, errors);
+  const stalePageFetched = gate();
+  const releaseStalePage = gate();
+  const stalePageFinished = gate();
   const waitForCount = (count) => page.waitForFunction(
     (expected) => document.querySelector('.gps-page__results-head > span')?.textContent === `${expected} Fotos`, count,
   );
@@ -618,20 +734,38 @@ async function mapFlow(browser, errors) {
     assert.equal(await page.locator('.gps-page__photo').count(), 36);
     await page.unroute('**/api/map/images?**');
     await page.route('**/api/map/images?**', async (route) => {
-      if (new URL(route.request().url()).searchParams.has('before_id')) {
-        await new Promise((resolve) => setTimeout(resolve, 800));
+      if (!new URL(route.request().url()).searchParams.has('before_id')) {
+        return route.continue();
       }
-      await route.continue().catch(() => {});
+      try {
+        const response = await route.fetch();
+        stalePageFetched.release(response.ok());
+        await releaseStalePage.ready;
+        await route.fulfill({ response }).catch(() => {});
+      } finally {
+        stalePageFetched.release(false);
+        stalePageFinished.release();
+      }
+    });
+    const paginationRetry = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return url.pathname === '/api/map/images' && url.searchParams.has('before_id');
     });
     await page.getByRole('button', { name: 'Weitere Fotos erneut laden', exact: true }).click();
+    await paginationRetry;
+    assert.ok(await stalePageFetched.ready, 'The previous viewport had a successful pending pagination response');
     await page.getByLabel('Kartenausschnitt', { exact: true }).selectOption('Europa');
     await waitForCount(29);
-    await page.waitForTimeout(900);
-    assert.equal(await page.locator('.gps-page__photo').count(), 29);
+    releaseStalePage.release();
+    await stalePageFinished.ready;
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await viewportRegion.inputValue(), 'Europa');
+    assert.equal(await page.locator('.gps-page__results .gps-page__photo').count(), 29);
     await page.unroute('**/api/map/images?**');
     await screenshot(page, 'map');
     console.log('PASS map flow: pagination, dates, region, marker, gallery, retry, stale requests');
   } finally {
+    releaseStalePage.release();
     await page.close();
   }
 }
@@ -646,7 +780,8 @@ async function existingFlow(browser, errors) {
     // Live library refresh can recover as soon as the route is removed.
     await page.getByRole('alert').getByRole('button').dispatchEvent('click').catch(() => {});
     await page.locator('[data-image-id]').first().waitFor();
-    await page.getByRole('button', { name: 'Anna Beispiel', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Filter und Sortierung', exact: true }).click();
+    await page.getByRole('group', { name: 'Nach Personen filtern' }).getByRole('button', { name: 'Anna Beispiel', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('[data-image-id]').length === 4);
 
     await page.route('**/api/folders', (route) => route.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"Testfehler Ordner"}' }));
@@ -693,13 +828,31 @@ async function existingFlow(browser, errors) {
     await changelog.waitFor({ state: 'hidden' });
     assert.ok(await changelogTrigger.evaluate((element) => element === document.activeElement), 'Changelog did not restore its trigger');
 
-    await page.getByRole('button', { name: /Dateinamen/ }).click();
+    const recoveryRequests = [];
+    let failRecoveryRead = true;
+    await page.route('**/api/image-renames/recovery', (route) => {
+      recoveryRequests.push(route.request().method());
+      if (failRecoveryRead) {
+        return route.fulfill({ status: 503, json: { detail: 'Testfehler beim Laden der Umbenennungen.' } });
+      }
+      return route.fulfill({ json: { pending_count: 0, pending: [], quarantined_count: 0 } });
+    });
+    await page.getByRole('navigation', { name: 'Hauptnavigation' }).getByRole('link', { name: 'Dateinamen', exact: true }).click();
+    const recoveryAlert = page.getByRole('alert').filter({ hasText: 'Testfehler beim Laden der Umbenennungen.' });
+    await recoveryAlert.waitFor();
+    const failedRequests = recoveryRequests.length;
+    failRecoveryRead = false;
+    await recoveryAlert.getByRole('button', { name: 'Status erneut laden' }).click();
+    await recoveryAlert.waitFor({ state: 'hidden' });
+    assert.ok(recoveryRequests.length > failedRequests);
+    assert.ok(recoveryRequests.every((method) => method === 'GET'));
+    await page.unroute('**/api/image-renames/recovery');
     await page.getByRole('button', { name: 'Diese Seite auswählen (8)', exact: true }).click();
     assert.ok(await page.getByRole('button', { name: 'Umbenennung prüfen', exact: true }).isEnabled());
     await page.getByRole('button', { name: 'Auswahl aufheben', exact: true }).click();
     await page.getByRole('button', { name: /Benennungsschema ändern/ }).click();
     await page.waitForURL('**/einstellungen/dateinamen');
-    await page.getByRole('navigation', { name: 'Hauptnavigation' }).getByRole('button', { name: 'Personen' }).click();
+    await page.getByRole('navigation', { name: 'Hauptnavigation' }).getByRole('link', { name: 'Personen' }).click();
     await page.getByRole('button', { name: 'Gesichter prüfen', exact: true }).click();
     await page.getByRole('button', { name: /^Ohne Namen / }).click();
     await page.getByRole('button', { name: /^Alle Zuordnungen/ }).click();
@@ -713,14 +866,15 @@ async function existingFlow(browser, errors) {
     await page.getByRole('button', { name: 'Person bearbeiten' }).click();
     const personDialog = page.getByRole('dialog', { name: 'Person verwalten' });
     await personDialog.waitFor();
-    const personInput = personDialog.getByRole('textbox', { name: 'Personenname' });
-    await personInput.fill('Neu Beispiel');
+    const personInput = personDialog.getByRole('textbox', { name: 'Vorname' });
+    // The first name field suggests "Neu Beispiel" as the new full name.
+    await personInput.fill('Neu');
     await page.route('**/api/persons/*', (route) => route.request().method() === 'PATCH'
       ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Testfehler Umbenennen"}' })
       : route.continue());
     await personDialog.getByRole('button', { name: 'Name speichern' }).click();
     await personDialog.getByRole('alert').filter({ hasText: 'Testfehler Umbenennen' }).waitFor();
-    assert.equal(await personInput.inputValue(), 'Neu Beispiel');
+    assert.equal(await personInput.inputValue(), 'Neu');
     assert.ok(await personDialog.isVisible(), 'Failed rename closed the dialog');
     await page.unroute('**/api/persons/*');
     await page.waitForFunction(() => {
@@ -741,7 +895,7 @@ async function existingFlow(browser, errors) {
 
     await page.getByRole('button', { name: 'Person bearbeiten' }).click();
     await personDialog.waitFor();
-    await personInput.fill('Neu Beispiel');
+    await personInput.fill('Neu');
     await personInput.press('Enter');
     await personDialog.waitFor({ state: 'hidden' });
     await page.getByText('Neu Beispiel', { exact: true }).first().waitFor();
@@ -917,7 +1071,8 @@ async function durablePreferencesFlow(browser, errors) {
     await reopened.locator('.gps-map__svg--landscape').waitFor();
     await reopened.getByText('Kartendarstellung', { exact: true }).click();
     assert.equal(await reopened.getByLabel('Ländernamen anzeigen').isChecked(), true);
-    await reopened.getByRole('navigation', { name: 'Hauptnavigation' }).getByRole('button', { name: 'Bilder', exact: true }).click();
+    await reopened.getByRole('navigation', { name: 'Hauptnavigation' }).getByRole('link', { name: 'Bilder', exact: true }).click();
+    await reopened.getByRole('button', { name: 'Filter und Sortierung', exact: true }).click();
     await reopened.getByText('Ansicht', { exact: true }).click();
     assert.equal(await reopened.getByRole('slider', { name: 'Bildgröße im Raster' }).getAttribute('aria-valuetext'), 'Groß');
     assert.equal(await reopened.getByText('Möchtest du Face Manager kennenlernen?', { exact: true }).count(), 0);
@@ -1064,7 +1219,7 @@ async function mapSelectionAndJourneyFlow(browser, errors) {
     const arrows = await page.locator('.gps-map__journey-direction').evaluateAll((paths) =>
       paths.map((path) => path.getAttribute('transform')?.split(' scale')[0]));
     assert.equal(new Set(arrows).size, 2, 'Return route direction arrows overlap');
-    await results.getByRole('button', { name: /Berlin-000/ }).waitFor();
+    await results.getByRole('button', { name: /^Berlin-000.* öffnen$/ }).waitFor();
     await exportButton.click();
     await book.getByLabel('Layout', { exact: true }).selectOption('list');
     await bookPreview.waitFor();
@@ -1087,7 +1242,7 @@ async function mapSelectionAndJourneyFlow(browser, errors) {
     await page.getByRole('button', { name: 'Entwurf verwerfen', exact: true }).click();
     await book.waitFor({ state: 'hidden' });
     await screenshot(page, 'map-journey');
-    await results.getByRole('button', { name: /Tokio-002/ }).waitFor();
+    await results.getByRole('button', { name: /^Tokio-002.* öffnen$/ }).waitFor();
     const exactSelection = page.waitForResponse((response) => response.url().includes('/api/images/search?') && response.ok());
     await results.getByRole('button', { name: 'In Bilder öffnen', exact: true }).click();
     const exact = await exactSelection;
@@ -1224,11 +1379,13 @@ async function pagedLibraryFacesFlow(browser, errors) {
 async function liveWorkflowFlow(browser, errors) {
   // Keep the initial gallery test separate from speculative grid pagination.
   const page = await newPage(browser, 1100, 650, errors);
-  const publishLibraryChange = (reason) => page.evaluate((reason) => {
-    window.workflowTestEvents.dispatchEvent(new MessageEvent('clusters', {
-      data: JSON.stringify({ reason }),
-    }));
-  }, reason);
+  const publishLibraryChange = (reason, source) => page.evaluate(({ reason, source }) => {
+    for (let index = 0; index < (source ? 6 : 1); index += 1) {
+      window.workflowTestEvents.dispatchEvent(new MessageEvent('clusters', {
+        data: JSON.stringify({ reason, source }),
+      }));
+    }
+  }, { reason, source });
   try {
     await page.addInitScript(() => {
       window.EventSource = class TestEventSource extends EventTarget {
@@ -1254,7 +1411,9 @@ async function liveWorkflowFlow(browser, errors) {
       return request.pathname === '/api/images' && request.searchParams.get('offset') === '0'
         && request.searchParams.get('limit') !== '1';
     };
+    const livePhotoReads = [];
     await page.route('**/api/images?**', async (route) => {
+      livePhotoReads.push(new URL(route.request().url()));
       const response = await route.fetch();
       const data = await response.json();
       data.total += 1;
@@ -1265,9 +1424,14 @@ async function liveWorkflowFlow(browser, errors) {
       ];
       await route.fulfill({ json: data });
     });
-    await publishLibraryChange('import_completed');
+    await publishLibraryChange('background_progress', 'import');
     const syntheticPhoto = page.locator('[data-image-id="987654321"]');
     await page.waitForFunction(() => document.body.textContent.includes('1 neues Foto verfügbar'));
+    assert.equal(livePhotoReads.filter((url) => url.searchParams.get('limit') === '1').length, 1,
+      'Import checkpoints did not coalesce to a single count probe');
+    assert.equal(livePhotoReads.filter((url) => isVisiblePageRefresh(url.href)).length, 0,
+      'An import checkpoint replaced the active photo view');
+    await publishLibraryChange('import_completed');
     assert.equal(await syntheticPhoto.count(), 0, 'Import changed the gallery before it was requested');
     assert.equal(await galleryTitle.textContent(), originalTitle, 'Import changed the active gallery photo');
     await gallery.getByRole('button', { name: 'Galerie schließen' }).click();
@@ -1538,7 +1702,12 @@ async function settingsFlow(browser, errors) {
     await start.getByRole('button', { name: /Unterstrich/ }).click();
     await join.getByRole('button', { name: /Und/ }).click();
     const preview = page.locator('.filename-format-result > code');
-    assert.equal(await preview.textContent(), 'Sommerurlaub_Kai und Regina.jpg');
+    assert.equal(await preview.textContent(), 'Sommerurlaub_Anna Maria Müller und Tom Schmidt.jpg');
+    const nameForms = page.getByRole('group', { name: 'Namensform im Dateinamen' });
+    await nameForms.getByRole('button', { name: /^Vorname/ }).click();
+    assert.equal(await preview.textContent(), 'Sommerurlaub_Anna und Tom.jpg');
+    await nameForms.getByRole('button', { name: /^Spitzname, sonst Vorname/ }).click();
+    assert.equal(await preview.textContent(), 'Sommerurlaub_Anni und Tom.jpg');
     await page.getByRole('button', { name: 'Dateinamen-Regeln speichern' }).click();
     await page.getByText('Einstellungen für Personennamen im Dateinamen gespeichert.', { exact: true }).waitFor();
     const response = await page.request.get(`${apiBase}/settings`);
@@ -1546,6 +1715,8 @@ async function settingsFlow(browser, errors) {
     const saved = await response.json();
     assert.equal(saved.filename_person_block_separator, '_');
     assert.equal(saved.filename_person_joiner, ' und ');
+    assert.equal(saved.filename_person_name_form, 'nickname');
+    assert.equal(saved.filename_person_name_form_default, 'full');
     const ruleHeading = await page.locator('#filename-rule-start').boundingBox();
     assert.ok(ruleHeading && ruleHeading.width > 180, 'Filename rule heading is squeezed into the former number column');
     await screenshot(page, 'settings');
@@ -1684,7 +1855,7 @@ async function responsiveFlow(browser, errors) {
     await page.getByText('85 Bilder', { exact: true }).first().waitFor();
     const nav = page.getByRole('navigation', { name: 'Hauptnavigation' });
     assert.ok(await nav.evaluate((element) => element.scrollWidth <= element.clientWidth));
-    await page.locator('.topbar-import-button__label').waitFor();
+    await page.getByRole('button', { name: 'Bilder hinzufügen', exact: true }).waitFor();
     for (const width of [320, 390, 768, 901]) {
       await page.setViewportSize({ width, height: 568 });
       await assertReviewFits(page, [page.locator('.workspace-header')], `Compact app header at ${width}px`);
@@ -1698,7 +1869,7 @@ async function responsiveFlow(browser, errors) {
     await filters.press('Enter');
     await page.getByRole('combobox', { name: 'Sortierung' }).waitFor({ state: 'hidden' });
     const more = nav.getByRole('button', { name: /^Mehr/ });
-    await nav.getByRole('button', { name: 'Personen' }).evaluate((button) => {
+    await nav.getByRole('link', { name: 'Personen' }).evaluate((button) => {
       button.focus();
       button.click();
       // Simulate moving to the next navigation control before route restoration.
@@ -1708,11 +1879,11 @@ async function responsiveFlow(browser, errors) {
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     assert.ok(await more.evaluate((button) => document.activeElement === button), 'Navigation restored focus after the user moved it');
     await page.keyboard.press('Enter');
-    await nav.getByRole('button', { name: 'Dateinamen' }).waitFor();
+    await nav.getByRole('link', { name: 'Dateinamen' }).waitFor();
     await page.keyboard.press('Escape');
     assert.equal(await more.getAttribute('aria-expanded'), 'false');
     await more.press('Enter');
-    await nav.getByRole('button', { name: 'Dateinamen' }).click();
+    await nav.getByRole('link', { name: 'Dateinamen' }).click();
     await page.getByRole('heading', { name: 'Dateinamen', exact: true }).waitFor();
     const fileSelection = page.getByRole('region', { name: 'Dateiauswahl' });
     const bulk = fileSelection.getByRole('button', { name: 'Auswahl', exact: true });
@@ -1974,6 +2145,7 @@ async function denseJourneyReview(browser, errors) {
         && url.searchParams.has('south') && response.ok();
     });
     await page.getByLabel('Bis', { exact: true }).fill('2024-07-13');
+    await page.getByLabel('Bis', { exact: true }).press('Enter');
     const journey = await (await delivery).json();
     assert.deepEqual(journey.stops.map(({ image_ids, section }) => [image_ids.length, section]), [[5, 1], [5, 1], [5, 2]]);
     assert.equal(journey.connections.length, 1, 'Area filter bridged the omitted Marrakech visit');
@@ -1990,8 +2162,11 @@ async function denseJourneyReview(browser, errors) {
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('group', { name: 'Kartenansicht' }).getByRole('button', { name: 'Stopps', exact: true }).click();
+    const selection = page.getByRole('button', { name: 'Auswahl', exact: true });
+    await selection.click();
     await page.getByRole('button', { name: 'Fotobuchbild gestalten' }).click();
     const album = page.getByRole('dialog', { name: 'Fotobuchbild erstellen' });
+    await album.getByRole('button', { name: 'Gestaltung', exact: true }).click();
     assert.equal(await album.getByLabel('Layout', { exact: true }).inputValue(), 'map');
     assert.equal(await album.getByLabel('Format', { exact: true }).inputValue(), 'book-landscape');
     assert.equal(await album.getByLabel('Farbwelt', { exact: true }).inputValue(), 'sand');
@@ -2006,6 +2181,7 @@ async function denseJourneyReview(browser, errors) {
     await album.getByLabel('Druckauflösung', { exact: true }).selectOption('240');
     await album.getByText('Eigene Farben', { exact: true }).click();
     await album.getByLabel('Akzentfarbe auswählen', { exact: true }).fill('#6b2540');
+    await album.getByRole('button', { name: 'Vorschau', exact: true }).click();
     const preview = album.locator('.gps-album-dialog__preview[aria-busy="false"] img');
     await preview.waitFor();
     const artwork = await preview.evaluate((image) => fetch(image.src).then((response) => response.text()));
@@ -2014,18 +2190,23 @@ async function denseJourneyReview(browser, errors) {
     assert.match(artwork, /Bei Marseille/);
     assert.doesNotMatch(artwork, /Marrakech/);
     assert.equal(await album.evaluate((element) => element.scrollWidth - element.clientWidth), 0);
+    const multiPage = await album.getByRole('group', { name: 'Fotobuchseiten' }).isVisible();
     const download = page.waitForEvent('download');
-    await album.getByRole('button', { name: 'PNG speichern', exact: true }).click();
+    await album.getByRole('button', { name: /^(PNG speichern|Diese Seite als PNG speichern)$/ }).click();
     const png = fs.readFileSync(await (await download).path());
     assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [2400, 1600]);
     assert.equal(png.readUInt32BE(png.indexOf(Buffer.from('pHYs')) + 4), 9449);
+    await album.getByText('PNG erstellt.', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
+    if (multiPage) await page.getByRole('button', { name: 'Entwurf verwerfen', exact: true }).click();
     await album.waitFor({ state: 'hidden' });
-    await page.getByRole('button', { name: 'Kartenfilter', exact: true }).click();
+    const filters = page.getByRole('button', { name: 'Kartenfilter', exact: true });
+    await filters.click();
     await scope.selectOption('Asien');
-    await page.getByRole('group', { name: 'Kartenansicht' }).getByRole('button', { name: 'Stopps', exact: true }).click();
+    await filters.click();
     await results.getByText('Keine Stopps in diesem Bereich und Zeitraum.', { exact: true }).waitFor();
     await results.getByRole('button', { name: 'Bereich entfernen' }).click();
+    await selection.click();
     await page.getByText('4 Stopps · 20 Fotos', { exact: true }).waitFor();
     await page.setViewportSize({ width: 1420, height: 1000 });
     await scope.selectOption('Europa');
@@ -2085,6 +2266,7 @@ async function denseJourneyReview(browser, errors) {
     await page.getByRole('region', { name: 'Ausgewählte Reise' }).getByText(/5 Stopps/).waitFor();
     await results.getByText(/Luftlinie/).first().waitFor();
     await screenshot(page, 'ausgewaehlte-reiseroute');
+    await discovery.locator('summary').click();
     await discovery.getByLabel('Anreise einbeziehen').check();
     await page.getByText('6 Stopps · 30 Fotos', { exact: true }).waitFor();
     await discovery.getByLabel('Rückreise einbeziehen').check();
@@ -2407,6 +2589,8 @@ async function suggestionRefreshFlow(browser, errors) {
       onlineMapDetailsFlow,
       previewFlow,
       photoSearch: (browser, errors) => photoSearchFlow(browser, errors, newPage, webBase),
+      savedFilters: (browser, errors) => savedFiltersFlow(browser, errors, newPage, webBase),
+      favorites: (browser, errors) => favoritesFlow(browser, errors, newPage, webBase),
       visualSearch: (browser, errors) => visualSearchFlow(browser, errors, newPage, webBase),
       semanticSearch: (browser, errors) => semanticSearchFlow(browser, errors, newPage, webBase),
       firstAssignmentFlow,
@@ -2422,10 +2606,12 @@ async function suggestionRefreshFlow(browser, errors) {
       windowedGallery: (browser, errors) => windowedGalleryFlow(browser, errors, newPage, webBase),
       liveWorkflowFlow,
       personDirectory: (browser, errors) => personDirectoryFlow(browser, errors, newPage, webBase),
+      personNames: (browser, errors) => personNamesFlow(browser, errors, newPage, webBase),
       assignmentReview: (browser, errors) => assignmentReviewFlow(browser, errors, newPage, webBase, screenshot),
       clusterSafety: (browser, errors) => clusterSafetyFlow(browser, errors, newPage, webBase),
       existingFlow,
       settingsFlow,
+      appearanceSettings: (browser, errors) => appearanceSettingsFlow(browser, errors, newPage, webBase),
       ubuntuStatus: (browser, errors) => ubuntuStatusFlow(browser, errors, newPage, webBase),
       settingsRestore: (browser, errors) => settingsRestoreFlow(browser, errors, newPage, webBase),
       previewCacheSettingsFlow,

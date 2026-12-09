@@ -1,8 +1,9 @@
 import { loadStreetTiles, visiblePrintStreetTiles, type StreetTileData } from "./streetTiles";
 import { loadPrintRaster, loadPrintRelief } from "./MapPrintRaster";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useModalFocus } from "../../hooks/useModalFocus";
+import { mapViewportWidth, subscribeToMapViewport } from "./mapViewport";
 import { API_BASE, fetchMapPoints, fetchSelectedMapPoints, type MapPoint } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
 import type { Journey, JourneyDetail } from "./mapData";
@@ -26,6 +27,8 @@ export interface MapAlbumOpening {
   bounds: MapBounds;
   viewport: MapBounds;
   hasSelection: boolean;
+  /** Only favorites, carried over from the map filter. */
+  favoritesOnly?: true;
   style: MapStyle;
   showCountryNames: boolean;
   fromDate: string;
@@ -209,7 +212,15 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
 }) {
   const dialog = useRef<HTMLElement>(null);
   const previewArea = useRef<HTMLElement>(null);
-  const layoutSelect = useRef<HTMLSelectElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const viewportWidth = useSyncExternalStore(subscribeToMapViewport, mapViewportWidth);
+  const compactLayout = viewportWidth <= 960;
+  const paneScroll = useRef({ preview: 0, design: 0 });
+  const [pane, setPane] = useState<"preview" | "design">("preview");
+  const paneId = useId();
+  useLayoutEffect(() => {
+    if (body.current && compactLayout) body.current.scrollTop = paneScroll.current[pane];
+  }, [compactLayout, pane]);
   const routeHeading = useRef<HTMLHeadingElement>(null);
   const recoverySummary = useRef<HTMLElement>(null);
   const draft = useMemo(() => readAlbumDraft(initialOpening.draft), [initialOpening.draft]);
@@ -232,6 +243,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const opening = useMemo(() => restoredSource ? {
     ...initialOpening,
     bounds: restoredSource.bounds, viewport: restoredSource.viewport, hasSelection: restoredSource.hasSelection,
+    favoritesOnly: restoredSource.favoritesOnly,
     fromDate: restoredSource.fromDate || "", toDate: restoredSource.toDate || "", journeyDetail: restoredSource.journey?.detail,
     journey: sourceResult?.result?.journey, locationPhotoIds: sourceResult?.result?.imageIds,
   } : initialOpening, [initialOpening, restoredSource, sourceResult]);
@@ -455,7 +467,8 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     setData(null);
     const timer = window.setTimeout(() => {
       const places = loadJourneyPlaces().catch(() => undefined);
-      const dates = { from_date: opening.fromDate || undefined, to_date: opening.toDate || undefined, album_id: opening.albumId };
+      const dates = { from_date: opening.fromDate || undefined, to_date: opening.toDate || undefined, album_id: opening.albumId,
+        favorites_only: opening.favoritesOnly };
       const viewport = { ...queryBounds, grid_columns: 18, grid_rows: 12 };
       const mapPoints = opening.journey ? Promise.resolve(undefined) : opening.locationPhotoIds || opening.hasSelection || queryingCrop
         ? fetchSelectedMapPoints(viewport, { ...dates, image_ids: opening.locationPhotoIds,
@@ -702,6 +715,11 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     previewArea.current?.focus({ preventScroll: true });
     previewArea.current?.scrollIntoView({ block: "start" });
   };
+  const switchPane = (next: typeof pane) => {
+    if (next === pane) return;
+    paneScroll.current[pane] = body.current?.scrollTop ?? 0;
+    setPane(next);
+  };
   const fitAllStops = () => {
     focusPreview();
     setUseViewport(false);
@@ -748,13 +766,20 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   };
 
   return createPortal(<div className="gps-album-overlay">
-    <section ref={dialog} className="gps-album-dialog" role="dialog" aria-modal="true" aria-labelledby="gps-album-title" aria-hidden={leaveDesign ? true : undefined}>
+    <section ref={dialog} className="gps-album-dialog" data-pane={pane} data-compact={compactLayout || undefined}
+      data-narrow={viewportWidth <= 540 || undefined} role="dialog" aria-modal="true" aria-labelledby="gps-album-title" aria-hidden={leaveDesign ? true : undefined}>
       <header className="gps-album-dialog__header">
         <h2 id="gps-album-title">Fotobuchbild erstellen</h2>
         <button type="button" data-initial-focus onClick={requestClose} disabled={busy}>Schließen</button>
       </header>
-      <div className="gps-album-dialog__body">
-      <section ref={previewArea} className="gps-album-dialog__preview-area" aria-label="Druckvorschau" tabIndex={-1}>
+      <div className="gps-album-dialog__pane-switch" role="group" aria-label="Fotobuchansicht">
+        <button type="button" aria-controls={`${paneId}-preview`} aria-pressed={pane === "preview"}
+          onClick={() => switchPane("preview")}>Vorschau</button>
+        <button type="button" aria-controls={`${paneId}-design`} aria-pressed={pane === "design"}
+          onClick={() => switchPane("design")}>Gestaltung</button>
+      </div>
+      <div className="gps-album-dialog__body" ref={body}>
+      <section ref={previewArea} className="gps-album-dialog__preview-area" id={`${paneId}-preview`} aria-label="Druckvorschau" tabIndex={-1}>
         {opening.scopeTitle && <p className="gps-album-dialog__feedback gps-album-dialog__scope">{opening.scopeTitle}</p>}
         <div className="gps-album-dialog__preview" data-print-online-detail={page?.onlineDetail} data-print-online-satellite={page?.onlineSatellite}
           data-print-relief={page?.printRelief} aria-busy={updatingPreview && !allStopsHidden}>
@@ -842,14 +867,14 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         <p className="gps-album-dialog__usage">Füge das PNG als Foto in dein Fotobuch ein. Prüfe Größe, Beschnitt und Falz in der Vorschau des Fotobuchprogramms.</p>
         {previewCount > MAX_ALBUM_ARCHIVE_PAGES && <p className="gps-album-dialog__feedback">Das ZIP-Archiv umfasst bis zu {MAX_ALBUM_ARCHIVE_PAGES} Seiten. Hier kannst du jede Seite einzeln als PNG speichern.</p>}
       </section>
-      <div className="gps-album-dialog__editor">
+      <section className="gps-album-dialog__editor" id={`${paneId}-design`} aria-label="Fotobuchgestaltung">
         <section className="gps-album-dialog__option-group" aria-labelledby="gps-album-page-group">
         <h3 id="gps-album-page-group">Seite und Druckformat</h3>
         <fieldset className="gps-album-dialog__options" disabled={busy}>
           {!fullBleed && <label className="gps-album-dialog__title-field">Titel<input value={title} placeholder="Ohne Titel" maxLength={72} onChange={(event) => {
             setTitle(event.target.value);
           }} /></label>}
-          <label><span id="gps-album-layout">Layout</span><select ref={layoutSelect} aria-labelledby="gps-album-layout" value={layout} onChange={(event) => {
+          <label><span id="gps-album-layout">Layout</span><select aria-labelledby="gps-album-layout" value={layout} onChange={(event) => {
             setLayout(event.target.value as AlbumLayout); setPageIndex(0);
           }}><option value="map">Karte auf einer Seite</option><option value="bleed">Randlose Karte</option>
             {opening.journey && <option value="list">Karte mit Stoppliste</option>}</select></label>
@@ -1192,15 +1217,10 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
           <button type="button" disabled={!dirty || busy} onClick={() => setLeaveDesign("reset")}>Gestaltung zurücksetzen</button>
           {resetKey === designKey && <p className="gps-album-dialog__feedback" role="status">Gestaltung zurückgesetzt.</p>}
         </div>
-      </div>
+      </section>
       </div>
       <footer className="gps-album-dialog__footer">
-        <div className="gps-album-dialog__jump" role="group" aria-label="Zwischen Vorschau und Gestaltung wechseln">
-          <button type="button" onClick={focusPreview}>Zur Vorschau</button>
-          <button type="button" disabled={busy} onClick={() => layoutSelect.current?.focus()}>Zur Gestaltung</button>
-        </div>
-        <div className="gps-album-dialog__exports" role="group" aria-labelledby="gps-album-export-label">
-          <span id="gps-album-export-label">Datei exportieren</span>
+        <div className="gps-album-dialog__exports" role="group" aria-label="Datei exportieren">
           <button type="button" className={canExportArchive ? undefined : "gps-album-dialog__export-primary"} disabled={!canExport || busy} onClick={() => void save()}>
             {saving === "page" ? "PNG wird erstellt …" : previewCount > 1 ? "Diese Seite als PNG speichern" : "PNG speichern"}
           </button>

@@ -12,9 +12,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..services.library_recovery import has_pending_restore
+from ..services.person_names import person_search_text, sync_person_name_parts
 from ..config import DB_PATH
 from ..error_logging import configure_error_logging
 from ..services.face_geometry import face_boxes_overlap
+from ..services.photo_index_changes import initialize_photo_index_changes
 from .import_sources import create_import_source_tables
 
 configure_error_logging()
@@ -114,6 +116,20 @@ def _ensure_person_name_indexes(cur):
         ON person(TRIM(name) COLLATE NOCASE)
         """
     )
+
+
+def _ensure_person_name_part_columns(cur):
+    """Add optional name parts; the full name stays the person's identity."""
+    columns = {row["name"] for row in cur.execute("PRAGMA table_info(person)")}
+    for name, definition in (
+        ("first_name", "TEXT"),
+        ("last_name", "TEXT"),
+        ("nickname", "TEXT"),
+        ("name_parts_basis", "TEXT"),
+        ("name_needs_review", "INTEGER NOT NULL DEFAULT 0"),
+    ):
+        if name not in columns:
+            cur.execute(f"ALTER TABLE person ADD COLUMN {name} {definition}")
 
 
 def _reassign_zero_cluster_id(cur):
@@ -224,6 +240,7 @@ def _open_connection():
         conn.row_factory = sqlite3.Row
         conn.create_function("person_name_key", 1, normalize_person_name_key, deterministic=True)
         conn.create_function("person_name_sort_key", 1, person_name_sort_key, deterministic=True)
+        conn.create_function("person_search_text", 4, person_search_text, deterministic=True)
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute(f"PRAGMA busy_timeout = {5000 if budget is None else budget}")
         conn.execute("PRAGMA foreign_keys = ON")
@@ -408,6 +425,15 @@ def _create_album_tables(cur):
     cur.execute("CREATE INDEX IF NOT EXISTS idx_album_photo_position ON album_photo(album_id, position, image_id)")
 
 
+def _create_favorite_table(cur):
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS image_favorite (
+            image_id INTEGER PRIMARY KEY REFERENCES image(id) ON DELETE CASCADE,
+            favorited_at TEXT NOT NULL
+        )"""
+    )
+
+
 def calculate_file_hash(path: str):
     """Calculate a streaming SHA-256 digest.
 
@@ -583,6 +609,16 @@ def _merge_duplicate_album_photos(cur, canonical_id, duplicate_id):
     )
 
 
+def _merge_duplicate_favorites(cur, canonical_id, duplicate_id):
+    cur.execute(
+        """INSERT INTO image_favorite (image_id, favorited_at)
+           SELECT ?, favorited_at FROM image_favorite WHERE image_id = ?
+           ON CONFLICT (image_id) DO UPDATE
+           SET favorited_at = MIN(image_favorite.favorited_at, excluded.favorited_at)""",
+        (canonical_id, duplicate_id),
+    )
+
+
 def _migrate_image_locations(conn, *, scan_sources: bool):
     """Migrate legacy image paths and merge duplicate content.
 
@@ -607,6 +643,9 @@ def _migrate_image_locations(conn, *, scan_sources: bool):
             cur.execute(f"ALTER TABLE image_location ADD COLUMN {name} INTEGER")
     if "content_hash" not in location_columns:
         cur.execute("ALTER TABLE image_location ADD COLUMN content_hash TEXT")
+    if "person_name_suffix" not in location_columns:
+        # The exact person block Face Manager appended at the last rename.
+        cur.execute("ALTER TABLE image_location ADD COLUMN person_name_suffix TEXT")
     cur.execute(
         """
         INSERT OR IGNORE INTO image_location(
@@ -670,6 +709,7 @@ def _migrate_image_locations(conn, *, scan_sources: bool):
             _merge_duplicate_image_faces(cur, canonical_id, duplicate_id)
             _merge_duplicate_image_metadata(cur, canonical_id, duplicate_id)
             _merge_duplicate_album_photos(cur, canonical_id, duplicate_id)
+            _merge_duplicate_favorites(cur, canonical_id, duplicate_id)
             cur.execute(
                 "UPDATE image_location SET image_id = ? WHERE image_id = ?",
                 (canonical_id, duplicate_id),
@@ -1080,6 +1120,7 @@ def _initialize_schema(conn, *, scan_sources: bool):
     _ensure_face_review_columns(cur)
 
     _create_album_tables(cur)
+    _create_favorite_table(cur)
     _migrate_image_locations(conn, scan_sources=scan_sources)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS photo_data_backfill_retry (
@@ -1103,8 +1144,12 @@ def _initialize_schema(conn, *, scan_sources: bool):
         )
         """
     )
-    if "source_hash" not in {row["name"] for row in cur.execute("PRAGMA table_info(image_rename_intent)")}:
+    intent_columns = {row["name"] for row in cur.execute("PRAGMA table_info(image_rename_intent)")}
+    if "source_hash" not in intent_columns:
         cur.execute("ALTER TABLE image_rename_intent ADD COLUMN source_hash TEXT")
+    if "person_name_suffix" not in intent_columns:
+        # Lets recovery of an interrupted rename keep the appended person block.
+        cur.execute("ALTER TABLE image_rename_intent ADD COLUMN person_name_suffix TEXT")
     cur.execute(
         """
         CREATE TABLE IF NOT EXISTS image_rename_quarantine (
@@ -1189,6 +1234,8 @@ def _initialize_schema(conn, *, scan_sources: bool):
     )
     _repair_cluster_integrity(cur)
     _ensure_person_name_indexes(cur)
+    _ensure_person_name_part_columns(cur)
+    sync_person_name_parts(cur)
 
     from ..services.assignment_review_metadata import initialize_assignment_review_metadata
     from ..services.assignment_review_worker import initialize_assignment_review_worker
@@ -1199,6 +1246,7 @@ def _initialize_schema(conn, *, scan_sources: bool):
     initialize_face_calibration(cur)
     initialize_assignment_review_worker(cur)
     initialize_face_action_history(cur)
+    initialize_photo_index_changes(conn)
     conn.commit()
     # This repair snapshots the last committed library from a separate
     # connection before writing. It must run outside the schema transaction.

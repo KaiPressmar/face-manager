@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from time import monotonic
 
-from .source_availability import PhotoSourceProbe
+from .source_availability import PhotoSourceProbe, VerifiedSourcePhoto
 
 logger = logging.getLogger("face_manager.photo_source_monitor")
 _HEALTHY_INTERVAL = 30.0
@@ -30,6 +30,7 @@ class _SourceState:
     rechecking: bool = False
     resume_pending: bool = False
     last_resume: float = float("-inf")
+    verified_photo: VerifiedSourcePhoto | None = None
 
 
 def _contains(root: str, path: str) -> bool:
@@ -52,7 +53,7 @@ def _blocks_path(root: str, state: _SourceState, path: str) -> bool:
 class PhotoSourceMonitor:
     def __init__(
         self, *, roots: Callable[[], tuple[int, list[str]]],
-        probe: Callable[[int, str, threading.Event], PhotoSourceProbe],
+        probe: Callable[[int, str, threading.Event], PhotoSourceProbe | None],
         publish: Callable[[dict], None], recovered: Callable[[int, str], None],
         media_recovered: Callable[[int, str], None] | None = None,
     ) -> None:
@@ -163,6 +164,30 @@ class PhotoSourceMonitor:
             self._publish_locked()
         self._signal.set()
 
+    def observe_verified_photo(self, generation: int, photo: VerifiedSourcePhoto) -> None:
+        """Use a verified original as fresh evidence for unavailable sources."""
+        wake = False
+        with self._lock:
+            if self._generation != generation or self._stop.is_set():
+                return
+            for root, source in self._sources.items():
+                if not source.unavailable or not _contains(root, photo.path):
+                    continue
+                # The first proof accelerates the probe. Subsequent reads may
+                # improve the evidence without continuously rescheduling it.
+                if source.verified_photo is None:
+                    source.retry_requested = True
+                    source.due = 0.0
+                    wake = True
+                source.verified_photo = photo
+        if wake:
+            self._signal.set()
+
+    def verified_photo(self, generation: int, root: str) -> VerifiedSourcePhoto | None:
+        with self._lock:
+            source = self._sources.get(root)
+            return source.verified_photo if self._generation == generation and source else None
+
     def _snapshot_locked(self) -> dict:
         groups: dict[str, tuple[list[str], set[str]]] = {}
         for path, state in sorted(self._sources.items()):
@@ -228,23 +253,32 @@ class PhotoSourceMonitor:
                         state.started = now
                         state.retry_requested = False
                         threading.Thread(
-                            target=self._check, args=(self._generation, self._revision, path, self._stop),
+                            target=self._check, args=(self._generation, self._revision, path, state, self._stop),
                             name="photo-source-probe", daemon=True,
                         ).start()
                 self._publish_locked()
             self._signal.wait(1)
 
-    def _check(self, generation: int, revision: int, path: str, stop: threading.Event) -> None:
+    def _check(self, generation: int, revision: int, path: str, state: _SourceState,
+               stop: threading.Event) -> None:
         result = None
+        completed = False
         try:
             result = self._probe(generation, path, stop)
+            completed = True
         except Exception:
             logger.debug("Photo source probe interrupted", exc_info=True)
         resume = False
         media_scope = path
         with self._lock:
-            state = self._sources.get(path)
-            if state is not None and revision == self._revision and self._generation == generation and not stop.is_set():
+            current = (self._sources.get(path) is state and revision == self._revision
+                       and self._generation == generation and not stop.is_set())
+            if current and completed and result is None:
+                # The folder was removed or its last photo was relinked.
+                self._observed.pop(path, None)
+                del self._sources[path]
+                self._publish_locked()
+            elif current:
                 state.started = None
                 now = monotonic()
                 if result is None:

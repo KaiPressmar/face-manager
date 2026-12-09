@@ -12,7 +12,8 @@ from pathlib import Path
 from threading import Event
 
 from .filesystem_paths import filesystem_path
-from .photo_identity import open_registered_photo
+from .photo_identity import matches_file_identity, open_registered_photo
+from .source_retry_scope import photo_location_scope
 
 SOURCE_WITNESS_LIMIT = 48
 _WITNESS_HASH_LIMIT = 12
@@ -28,11 +29,18 @@ class SourceWitness:
 
 
 @dataclass(frozen=True)
+class VerifiedSourcePhoto:
+    path: str
+    identity: tuple[int, int, int, int, int]
+
+
+@dataclass(frozen=True)
 class SourceExpectation:
     root_identity: tuple[int, int] | None = None
     mountpoint: str | None = None
     witnesses: tuple[SourceWitness, ...] = ()
     known_mounts: tuple[str, ...] = ()
+    verified_photo: VerifiedSourcePhoto | None = None
 
 
 @dataclass(frozen=True)
@@ -43,6 +51,7 @@ class PhotoSourceProbe:
     reason: str | None = None
     error: OSError | None = field(default=None, compare=False, repr=False)
     observed_mounts: tuple[str, ...] = ()
+    verified_original: bool = False
 
 
 def _key(path: str) -> str:
@@ -56,7 +65,31 @@ def _contains(root: str, path: str) -> bool:
         return False
 
 
-def load_photo_source_expectation(conn: sqlite3.Connection, root: str | Path) -> SourceExpectation:
+def library_uses_photo_source(conn: sqlite3.Connection, root: str) -> bool:
+    scope, bounds = photo_location_scope(root)
+    registered, has_photos = conn.execute(
+        f"""SELECT EXISTS (SELECT 1 FROM import_source WHERE folder_path = ?),
+                   EXISTS (SELECT 1 FROM image_location location WHERE {scope})""",
+        (root, *bounds),
+    ).fetchone()
+    return bool(registered or has_photos)
+
+
+def _mount_has_registered_paths(conn: sqlite3.Connection, mount: str) -> bool:
+    scope, bounds = photo_location_scope(mount)
+    collation = "NOCASE" if os.name == "nt" else "BINARY"
+    return bool(conn.execute(
+        f"""SELECT EXISTS (SELECT 1 FROM image_location location WHERE {scope})
+                OR EXISTS (SELECT 1 FROM import_source WHERE folder_path = ?
+                           OR (folder_path COLLATE {collation} >= ? AND folder_path COLLATE {collation} < ?))""",
+        (*bounds, mount, *bounds),
+    ).fetchone()[0])
+
+
+def load_photo_source_expectation(
+    conn: sqlite3.Connection, root: str | Path, *, for_monitor: bool = False,
+    verified_photo: VerifiedSourcePhoto | None = None,
+) -> SourceExpectation:
     """Read managed mount evidence and a bounded sample of registered files."""
     root_path = Path(root)
     identity = None
@@ -76,11 +109,21 @@ def load_photo_source_expectation(conn: sqlite3.Connection, root: str | Path) ->
                 break
     known_mounts = ()
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'photo_source_mount'").fetchone():
-        known_mounts = tuple(row[0] for row in conn.execute("SELECT path FROM photo_source_mount")
-                             if _contains(row[0], root) or _contains(root, row[0]))
+        known_mounts = tuple(
+            mount for (mount,) in conn.execute("SELECT path FROM photo_source_mount")
+            if _contains(mount, root) or (
+                _contains(root, mount) and (not for_monitor or _mount_has_registered_paths(conn, mount))
+            )
+        )
+    if not (
+        for_monitor and verified_photo is not None
+        and _contains(root, verified_photo.path)
+        and conn.execute("SELECT 1 FROM image_location WHERE path = ?", (verified_photo.path,)).fetchone()
+    ):
+        verified_photo = None
     locations = {row[1] for row in conn.execute("PRAGMA table_info(image_location)")}
     if not {"file_device", "content_hash"} <= locations:
-        return SourceExpectation(identity, mountpoint, known_mounts=known_mounts)
+        return SourceExpectation(identity, mountpoint, known_mounts=known_mounts, verified_photo=verified_photo)
     prefix = str(root_path).rstrip(os.sep) + os.sep
     end = prefix[:-1] + chr(ord(os.sep) + 1)
     witnesses = tuple(SourceWitness(*row) for row in conn.execute(
@@ -89,7 +132,7 @@ def load_photo_source_expectation(conn: sqlite3.Connection, root: str | Path) ->
            WHERE l.path >= ? AND l.path < ? AND i.processed_at IS NOT NULL
            ORDER BY l.path LIMIT ?""", (prefix, end, SOURCE_WITNESS_LIMIT),
     ))
-    return SourceExpectation(identity, mountpoint, witnesses, known_mounts)
+    return SourceExpectation(identity, mountpoint, witnesses, known_mounts, verified_photo)
 
 
 def _linux_mountpoints() -> set[str] | None:
@@ -118,17 +161,30 @@ def missing_source_mount(known_mounts: tuple[str, ...], current: set[str] | None
     return next((mount for mount in known_mounts if current is None or mount not in current), None)
 
 
-def _verified_witness(root: str, witnesses: tuple[SourceWitness, ...], stop: Event | None) -> bool:
+def _same_source_path(resolved_root: str, resolved_photo: str, mounts: set[str] | None) -> bool:
+    # An independently mounted child cannot prove its containing source returned.
+    return _contains(resolved_root, resolved_photo) and not any(
+        mount != resolved_root and _contains(resolved_root, mount) and _contains(mount, resolved_photo)
+        for mount in mounts or ()
+    )
+
+
+def _verified_witness(
+    resolved_root: str, witnesses: tuple[SourceWitness, ...], stop: Event | None, mounts: set[str] | None,
+) -> bool:
     remaining = _WITNESS_BYTES
     hashes = 0
-    resolved_root = os.path.realpath(filesystem_path(root))
     for witness in witnesses[:SOURCE_WITNESS_LIMIT]:
         if stop is not None and stop.is_set():
             return False
-        if not witness.digest or not _contains(resolved_root, os.path.realpath(filesystem_path(witness.path))):
+        if not witness.digest:
+            continue
+        path = filesystem_path(witness.path)
+        resolved_photo = os.path.realpath(path)
+        if not _same_source_path(resolved_root, resolved_photo, mounts):
             continue
         try:
-            info = os.stat(filesystem_path(witness.path))
+            info = os.stat(path)
             if not stat.S_ISREG(info.st_mode) or info.st_size > remaining:
                 continue
             if hashes == _WITNESS_HASH_LIMIT:
@@ -139,8 +195,24 @@ def _verified_witness(root: str, witnesses: tuple[SourceWitness, ...], stop: Eve
             stream.close()
         except OSError:
             continue
-        return True
+        if os.path.realpath(path) == resolved_photo:
+            return True
     return False
+
+
+def _matches_verified_photo(
+    root: str, resolved_root: str, photo: VerifiedSourcePhoto | None, mounts: set[str] | None,
+) -> bool:
+    if photo is None or not _contains(root, photo.path):
+        return False
+    path = filesystem_path(photo.path)
+    resolved_photo = os.path.realpath(path)
+    if not _same_source_path(resolved_root, resolved_photo, mounts):
+        return False
+    try:
+        return matches_file_identity(path, photo.identity) and os.path.realpath(path) == resolved_photo
+    except OSError:
+        return False
 
 
 def probe_photo_source(root: str | Path, *, expected: SourceExpectation | None = None,
@@ -181,16 +253,21 @@ def probe_photo_source(root: str | Path, *, expected: SourceExpectation | None =
     legacy_removable = (mounts is not None and mountpoint is None and expected.witnesses
                         and expected.root_identity is None and not devices
                         and resolved.startswith(_REMOVABLE_PREFIXES))
+    verified_original = False
     if changed or legacy_removable:
-        if not _verified_witness(root, expected.witnesses, stop):
+        resolved_root = resolved if mounts is not None else os.path.realpath(filesystem_root)
+        verified_original = (stop is None or not stop.is_set()) and _matches_verified_photo(
+            root, resolved_root, expected.verified_photo, mounts,
+        )
+        if not verified_original and not _verified_witness(resolved_root, expected.witnesses, stop, mounts):
             return PhotoSourceProbe(False, identity, expected.mountpoint or mountpoint,
                                     "Der Datenträger oder Bilderordner hat sich geändert.")
         try:
             current = os.stat(filesystem_root)
-            if (current.st_dev, current.st_ino) != identity:
+            if (current.st_dev, current.st_ino) != identity or os.path.realpath(filesystem_root) != resolved_root:
                 raise OSError("Source changed during verification")
         except OSError:
             return PhotoSourceProbe(False, mountpoint=expected.mountpoint or mountpoint,
                                     reason="Der Datenträger wurde während der Prüfung getrennt oder ersetzt.")
     observed = tuple(sorted(mount for mount in mounts or () if _contains(resolved, mount) or mount == mountpoint))
-    return PhotoSourceProbe(True, identity, mountpoint, observed_mounts=observed)
+    return PhotoSourceProbe(True, identity, mountpoint, observed_mounts=observed, verified_original=verified_original)

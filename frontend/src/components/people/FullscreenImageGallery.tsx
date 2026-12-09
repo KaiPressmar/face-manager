@@ -5,19 +5,24 @@ import React, {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type RefObject,
 } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
+import { useUiPreferences } from "../../hooks/useUiPreferences";
 import { fetchImageDetail, imageFileUrl, imageThumbnailUrl, openImageLocation, type FaceImage } from "../../utils/api";
 import { photoMediaRequestEpoch, subscribeToPhotoSourceRecovery } from "../../utils/events";
 import { pathBasename } from "../../utils/pathDisplay";
 import FaceOverlay, { type NavigateToFaceGroup } from "./FaceOverlay";
 import { imageAspectRatiosMatch } from "../../utils/imageGeometry";
 import { assignLabelLanes } from "../../utils/faceLabels";
+import { personAccessibleName } from "../../utils/personNameCore";
+import { usePersonLabeler, usePersonStoreReady } from "../../utils/personNames";
 import { copyTextToClipboard } from "../../utils/clipboard";
+import { lanApi } from "../layout/LanAccessButton";
 import type { NormalizedFaceRectangle, SavedManualFace } from "../../utils/manualFaces";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import AlbumPickerDialog from "../shared/AlbumPickerDialog";
@@ -25,6 +30,8 @@ import ManualFaceEditor, { type ManualFaceEditorSource } from "./ManualFaceEdito
 import { fetchMapSelection, hasMapCoordinates } from "../map/mapData";
 import type { VisualSearchScope } from "../visual-search/VisualSearchDialog";
 import { VisualSearchNavigationContext } from "../visual-search/VisualSearchNavigation";
+import FavoriteToggle from "../shared/FavoriteToggle";
+import { toggleFavorite } from "../../utils/favorites";
 import "./FullscreenImageGallery.css";
 
 const VisualSearchDialog = lazy(() => import("../visual-search/VisualSearchDialog"));
@@ -46,14 +53,19 @@ interface GalleryLocation {
   directory: string;
 }
 
+interface GalleryMediaSize {
+  width: number;
+  height: number;
+}
+
 interface GalleryMediaState {
   url: string;
-  originalLoaded?: boolean;
+  originalSize?: GalleryMediaSize;
   originalUnavailable?: boolean;
   retryingOriginal?: boolean;
   originalRetry?: number;
   originalFailureEpoch?: number;
-  previewStatus?: "loaded" | "error";
+  preview?: GalleryMediaSize | "error";
   previewRetry?: number;
 }
 
@@ -76,6 +88,8 @@ export interface GalleryImage {
   location_count: number;
   locations: GalleryLocation[];
   faces: GalleryFace[];
+  /** Loaded favorite state; live changes come from the favorites store. */
+  is_favorite?: boolean;
 }
 
 interface FullscreenImageGalleryProps {
@@ -149,7 +163,6 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const [message, setMessage] = useState("");
   const [showFaces, setShowFaces] = useState(true);
   const [media, setMedia] = useState<GalleryMediaState | null>(null);
-  const [measuredImage, setMeasuredImage] = useState<{ url: string; width: number; height: number } | null>(null);
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const [isDeleting, setIsDeleting] = useState(false);
   const [photoToDelete, setPhotoToDelete] = useState<GalleryImage>();
@@ -159,10 +172,14 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const [faceEditor, setFaceEditor] = useState<(ManualFaceEditorSource & { mediaUrl: string })>();
   const [manualFaces, setManualFaces] = useState<GalleryManualFace[]>([]);
   const stageRef = useRef<HTMLDivElement>(null);
+  const originalRef = useRef<HTMLImageElement>(null);
+  const previewRef = useRef<HTMLImageElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const detailsToggle = useRef<HTMLButtonElement>(null);
   const detailsId = useId();
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const { values: { photo_gallery_details_open: rememberDetails, photo_gallery_details_width: detailsWidth },
+    setPreference } = useUiPreferences();
+  const [detailsOpen, setDetailsOpen] = useState(rememberDetails);
   useModalFocus(dialogRef, onClose, !isDeleting, true, undefined, () => {
     if (!detailsOpen) return false;
     setDetailsOpen(false);
@@ -186,18 +203,22 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     ? image.locations.map((location) => location.path) : [image.image_path].filter(Boolean);
   const { image_width: imageWidth, image_height: imageHeight } = image;
   const originalUrl = imageFileUrl(image.id);
+  // A return to a photo starts a new visit even if the intervening photo
+  // had not finished loading before the user navigated back.
+  if (media && media.url !== originalUrl) setMedia(null);
   const activeMedia = media?.url === originalUrl ? media : null;
   const originalUnavailable = activeMedia?.originalUnavailable ?? false;
   const originalSrc = imageFileUrl(image.id, activeMedia?.originalRetry);
   const previewSrc = imageThumbnailUrl(image.id, activeMedia?.previewRetry);
   const originalRequestEpoch = useMemo(() => photoMediaRequestEpoch(), [originalSrc]);
-  const naturalSize = measuredImage?.url === originalUrl ? measuredImage : { width: 0, height: 0 };
-  const matchingGeometry = Boolean(imageWidth && imageHeight &&
-    imageAspectRatiosMatch(imageWidth, imageHeight, naturalSize.width, naturalSize.height));
-  const canUsePreview = Boolean(originalUnavailable && activeMedia?.previewStatus === "loaded" &&
-    image.content_hash && matchingGeometry);
+  const originalSize = originalUnavailable ? undefined : activeMedia?.originalSize;
+  const previewSize = activeMedia?.preview === "error" ? undefined : activeMedia?.preview;
+  const activeSize = originalSize ?? (originalUnavailable ? previewSize : undefined);
+  const matchingGeometry = Boolean(imageWidth && imageHeight && activeSize &&
+    imageAspectRatiosMatch(imageWidth, imageHeight, activeSize.width, activeSize.height));
+  const canUsePreview = originalUnavailable && Boolean(previewSize && image.content_hash && matchingGeometry);
   const canMarkFace = !isDeleting && !sequence?.loading && !activeMedia?.retryingOriginal &&
-    (Boolean(activeMedia?.originalLoaded && !originalUnavailable) || canUsePreview);
+    (Boolean(originalSize) || canUsePreview);
   const nestedDialogOpen = photoToDelete !== undefined || albumPhotoId !== undefined || faceEditor !== undefined || showVisualSearch;
   const updateMedia = useCallback((change: Omit<GalleryMediaState, "url">) => {
     setMedia((current) => ({
@@ -213,16 +234,17 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
         updateMedia({
           originalRetry: Math.max(Date.now(), (activeMedia.originalRetry ?? 0) + 1),
           retryingOriginal: true,
-          ...(activeMedia.previewStatus === "error" ? {
+          ...(activeMedia.preview === "error" ? {
             previewRetry: Math.max(Date.now(), (activeMedia.previewRetry ?? 0) + 1),
-            previewStatus: undefined,
+            preview: undefined,
           } : {}),
         });
       },
     );
   }, [activeMedia, image, updateMedia]);
-  const measureImage = (element: HTMLImageElement) => {
-    setMeasuredImage({ url: originalUrl, width: element.naturalWidth, height: element.naturalHeight });
+  const originalFailed = (element: HTMLImageElement) => {
+    if (element === originalRef.current) updateMedia({ originalSize: undefined, originalUnavailable: true,
+      retryingOriginal: false, originalFailureEpoch: originalRequestEpoch });
   };
   const faceContext = Boolean(sequence?.groupLabel);
   const navigationIndex = sequence?.activeIndex ?? activeIndex;
@@ -244,39 +266,34 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     [isDeleting, navigationIndex, navigationLength, nestedDialogOpen, onChange, sequence]
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
 
-    const updateStageSize = () => {
-      const styles = window.getComputedStyle(stage);
-      const horizontalPadding =
-        parseFloat(styles.paddingLeft) + parseFloat(styles.paddingRight);
-      const verticalPadding =
-        parseFloat(styles.paddingTop) + parseFloat(styles.paddingBottom);
-      setStageSize({
-        width: Math.max(0, stage.clientWidth - horizontalPadding),
-        height: Math.max(0, stage.clientHeight - verticalPadding),
-      });
+    const updateStageSize = (width: number, height: number) => {
+      setStageSize((current) => current.width === width && current.height === height ? current : { width, height });
     };
-
-    updateStageSize();
-    const observer = new ResizeObserver(updateStageSize);
+    const styles = window.getComputedStyle(stage);
+    updateStageSize(
+      Math.max(0, stage.clientWidth - parseFloat(styles.paddingLeft) - parseFloat(styles.paddingRight)),
+      Math.max(0, stage.clientHeight - parseFloat(styles.paddingTop) - parseFloat(styles.paddingBottom)),
+    );
+    const observer = new ResizeObserver(([entry]) => updateStageSize(entry.contentRect.width, entry.contentRect.height));
     observer.observe(stage);
     return () => observer.disconnect();
   }, []);
 
-  const scale =
-    naturalSize.width && naturalSize.height
-      ? Math.min(
-          stageSize.width / naturalSize.width,
-          stageSize.height / naturalSize.height
-        )
-      : 0;
+  // The pending preview is visual feedback only. Its dimensions do not
+  // authorize interaction with face coordinates while the original is loading.
+  const displaySize = originalSize ?? previewSize ?? { width: 0, height: 0 };
+  const scale = displaySize.width && displaySize.height
+    ? Math.min(stageSize.width / displaySize.width, stageSize.height / displaySize.height)
+    : 0;
   const renderedSize = {
-    width: naturalSize.width * scale,
-    height: naturalSize.height * scale,
+    width: displaySize.width * scale,
+    height: displaySize.height * scale,
   };
+  const photoLabel = image.filename || pathBasename(image.image_path) || "Foto";
 
   const copyImage = async () => {
     try {
@@ -358,9 +375,10 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     }
   };
 
-  const hasOverlayGeometry = Boolean(imageWidth && imageHeight && (image.content_hash || matchingGeometry));
+  const labelOf = usePersonLabeler();
+  const personLabelsReady = usePersonStoreReady();
   const renderedFaces: GalleryFace[] = [];
-  if (hasOverlayGeometry && imageWidth && imageHeight) {
+  if (matchingGeometry && imageWidth && imageHeight) {
     for (const face of image.faces) {
       if (sequence?.highlightedFaceId && face.id !== sequence.highlightedFaceId) continue;
       renderedFaces.push({ ...face, bbox_x: face.bbox_x / imageWidth, bbox_y: face.bbox_y / imageHeight,
@@ -372,21 +390,34 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     renderedFaces.push({ id: face.id, cluster_id: face.clusterId, person_name: face.name, review_status: "active",
       bbox_x: face.rectangle.x, bbox_y: face.rectangle.y, bbox_w: face.rectangle.width, bbox_h: face.rectangle.height });
   }
-  const faceLanes = assignLabelLanes(renderedFaces, 1);
+  const faceLanes = assignLabelLanes(renderedFaces, 1, 3, labelOf);
 
   return (
     <><div
       ref={dialogRef}
       tabIndex={-1}
-      className="fullscreen-gallery"
+      className={`fullscreen-gallery${detailsOpen ? " fullscreen-gallery--with-details" : ""}`}
+      data-details-width={detailsWidth}
       role="dialog"
       aria-modal="true"
       aria-label="Bildansicht"
       aria-hidden={nestedDialogOpen || undefined}
       aria-busy={isDeleting}
       onKeyDown={(event) => {
-        if (event.defaultPrevented || (event.key !== "ArrowLeft" && event.key !== "ArrowRight") ||
-            (event.target as HTMLElement).closest(".gallery-details")) return;
+        if (event.defaultPrevented) return;
+        const target = event.target as HTMLElement;
+        if (event.key.toLowerCase() === "f") {
+          // Plain F toggles the favorite, but never while typing, in the
+          // details panel, or inside another dialog above the gallery.
+          if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing ||
+              event.repeat || isDeleting || nestedDialogOpen || sequence?.loading ||
+              target.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"]), .gallery-details") ||
+              target.closest('[aria-modal="true"]') !== event.currentTarget) return;
+          event.preventDefault();
+          toggleFavorite(image.id, image.is_favorite);
+          return;
+        }
+        if ((event.key !== "ArrowLeft" && event.key !== "ArrowRight") || target.closest(".gallery-details")) return;
         event.preventDefault();
         move(event.key === "ArrowLeft" ? -1 : 1);
       }}
@@ -419,6 +450,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             <span aria-hidden="true">⊞</span>
             Gesicht markieren
           </button>
+          <FavoriteToggle imageId={image.id} loaded={image.is_favorite} variant="toolbar"
+            disabled={isDeleting || nestedDialogOpen || sequence?.loading} />
           <button className={faceContext ? undefined : "gallery-action--primary"} type="button"
             disabled={isDeleting || sequence?.loading} onClick={() => setAlbumPhotoId(image.id)}>
             <span aria-hidden="true">＋</span>
@@ -433,49 +466,6 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             <span aria-hidden="true">⋯</span>
             Bilddetails
           </button>
-          <section id={detailsId} className="gallery-details" aria-label="Bilddetails" hidden={!detailsOpen}>
-            <div className="gallery-actions">
-              <button type="button" className={showFaces ? "gallery-action--active" : ""}
-                aria-pressed={showFaces} onClick={() => setShowFaces((current) => !current)}>
-                Gesichtsrahmen
-              </button>
-              <button type="button" onClick={copyImage} disabled={originalUnavailable}>Bild kopieren</button>
-              {onDelete && !sequence && (
-                <button type="button" className="gallery-delete-action" onClick={() => setPhotoToDelete(image)}
-                  disabled={isDeleting}>
-                  {isDeleting ? "Wird entfernt …" : "Aus Bibliothek entfernen"}
-                </button>
-              )}
-            </div>
-            {image.faces.some((face) => face.review_status === "active" && face.person_name && face.cluster_id !== null) && (
-              <div className="gallery-locations">
-                <strong>Gesichtszuordnungen</strong>
-                <div className="gallery-actions">
-                  {image.faces.filter((face) => face.review_status === "active" && face.person_name && face.cluster_id !== null)
-                    .map((face, index, assigned) => {
-                      const duplicate = assigned.some((other) => other.id !== face.id && other.person_name === face.person_name);
-                      const label = `${face.person_name}${duplicate ? ` (Gesicht ${index + 1})` : ""}`;
-                      return <button type="button" key={face.id} disabled={isDeleting || nestedDialogOpen || sequence?.loading}
-                        onClick={() => onNavigateToCluster(face.cluster_id!, face.person_name, undefined, face.id)}>
-                        {label}: Zuordnung prüfen
-                      </button>;
-                    })}
-                </div>
-              </div>
-            )}
-            {locationPaths.length > 0 && <div className="gallery-locations">
-              <strong>Speicherorte</strong>
-              {locationPaths.map((path) => (
-                <div className="gallery-location-row" key={path}>
-                  <code>{path}</code>
-                  <div>
-                    <button type="button" aria-label={`Pfad kopieren: ${path}`} onClick={() => void copyImagePath(path)}>Pfad kopieren</button>
-                    <button type="button" aria-label={`Speicherort öffnen: ${path}`} onClick={() => void revealImage(path)}>Speicherort öffnen</button>
-                  </div>
-                </div>
-              ))}
-            </div>}
-          </section>
           <button
             type="button"
             className="gallery-close"
@@ -489,9 +479,79 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
         </div>
       </header>
 
+      <section id={detailsId} className="gallery-details" aria-label="Bilddetails" hidden={!detailsOpen}>
+        <label className="gallery-details__preference"><input type="checkbox" checked={rememberDetails}
+          onChange={(event) => setPreference("photo_gallery_details_open", event.target.checked)} />
+          Details beim Öffnen anzeigen
+        </label>
+        <label className="gallery-details__preference gallery-details__width">Breite der Bilddetails
+          <select value={detailsWidth} onChange={(event) => {
+            const width = event.currentTarget.value;
+            if (width === "narrow" || width === "medium" || width === "wide") {
+              setPreference("photo_gallery_details_width", width);
+            }
+          }}>
+            <option value="narrow">Schmal</option>
+            <option value="medium">Mittel</option>
+            <option value="wide">Breit</option>
+          </select>
+        </label>
+        <div className="gallery-actions">
+          <button type="button" className={showFaces ? "gallery-action--active" : ""}
+            aria-pressed={showFaces} onClick={() => setShowFaces((current) => !current)}>
+            Gesichtsrahmen
+          </button>
+          <button type="button" onClick={copyImage} disabled={!originalSize}>Bild kopieren</button>
+          {lanApi() && <button type="button" disabled={isDeleting || nestedDialogOpen} onClick={() => {
+            const area = window.location.hash.startsWith("#/weltkarte") ? "weltkarte" : "bilder";
+            window.dispatchEvent(new CustomEvent("face-manager:open-lan-access", { detail: `#/${area}/foto/${image.id}` }));
+          }}>Auf anderem Gerät öffnen</button>}
+          {onDelete && !sequence && (
+            <button type="button" className="gallery-delete-action" onClick={() => setPhotoToDelete(image)}
+              disabled={isDeleting}>
+              {isDeleting ? "Wird entfernt …" : "Aus Bibliothek entfernen"}
+            </button>
+          )}
+        </div>
+        {image.faces.some((face) => face.review_status === "active" && face.person_name && face.cluster_id !== null) && (
+          <div className="gallery-locations">
+            <strong>Gesichtszuordnungen</strong>
+            <div className="gallery-actions">
+              {image.faces.filter((face) => face.review_status === "active" && face.person_name && face.cluster_id !== null)
+                .map((face, index, assigned) => {
+                  const duplicate = assigned.some((other) => other.id !== face.id && other.person_name === face.person_name);
+                  const shortName = labelOf(face.person_name!);
+                  const suffix = duplicate ? ` (Gesicht ${index + 1})` : "";
+                  const label = `${shortName}${suffix}`;
+                  return <button type="button" key={face.id} disabled={isDeleting || nestedDialogOpen || sequence?.loading}
+                    title={shortName !== face.person_name ? face.person_name! : undefined}
+                    aria-label={shortName !== face.person_name
+                      ? `${personAccessibleName(shortName, face.person_name!)}${suffix}: Zuordnung prüfen` : undefined}
+                    onClick={() => onNavigateToCluster(face.cluster_id!, face.person_name, undefined, face.id)}>
+                    {label}: Zuordnung prüfen
+                  </button>;
+                })}
+            </div>
+          </div>
+        )}
+        {locationPaths.length > 0 && <div className="gallery-locations">
+          <strong>Speicherorte</strong>
+          {locationPaths.map((path) => (
+            <div className="gallery-location-row" key={path}>
+              <code>{path}</code>
+              <div>
+                <button type="button" aria-label={`Pfad kopieren: ${path}`} onClick={() => void copyImagePath(path)}>Pfad kopieren</button>
+                <button type="button" aria-label={`Speicherort öffnen: ${path}`} onClick={() => void revealImage(path)}>Speicherort öffnen</button>
+              </div>
+            </div>
+          ))}
+        </div>}
+      </section>
+
       <div
         ref={stageRef}
         className="gallery-stage"
+        data-navigation={navigationLength > 1 || undefined}
         onMouseDown={(event) => {
           if (!isDeleting && !nestedDialogOpen && event.target === event.currentTarget) onClose();
         }}
@@ -511,49 +571,72 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
           key={image.id}
           className="gallery-image-frame"
           style={{
-            width: renderedSize.width || 1,
-            height: renderedSize.height || 1,
-            opacity: scale ? 1 : 0,
+            width: renderedSize.width,
+            height: renderedSize.height,
           }}
         >
           <img
             key={originalSrc}
+            ref={originalRef}
             className="gallery-image"
             src={originalSrc}
-            style={originalUnavailable ? { display: "none" } : undefined}
-            alt={image.filename || ""}
+            hidden={!originalSize}
+            alt={photoLabel}
             draggable={false}
             onLoad={(event) => {
-              updateMedia({ originalLoaded: true, originalUnavailable: false, retryingOriginal: false });
-              measureImage(event.currentTarget);
+              const element = event.currentTarget;
+              const showOriginal = () => {
+                if (element !== originalRef.current) return;
+                if (!element.naturalWidth || !element.naturalHeight) {
+                  originalFailed(element);
+                  return;
+                }
+                updateMedia({
+                  originalSize: { width: element.naturalWidth, height: element.naturalHeight },
+                  originalUnavailable: false,
+                  retryingOriginal: false,
+                });
+              };
+              if (typeof element.decode === "function") {
+                void element.decode().then(showOriginal, () => originalFailed(element));
+              } else showOriginal();
             }}
-            onError={() => updateMedia({ originalLoaded: false, originalUnavailable: true, retryingOriginal: false,
-              originalFailureEpoch: originalRequestEpoch })}
+            onError={(event) => originalFailed(event.currentTarget)}
           />
-          {originalUnavailable && activeMedia?.previewStatus !== "error" && (
+          {!originalSize && activeMedia?.preview !== "error" && (
             <img
               key={previewSrc}
+              ref={previewRef}
               className="gallery-image gallery-image--preview"
               src={previewSrc}
-              alt={`Vorschau von ${image.filename || "Foto"}`}
+              hidden={!previewSize}
+              alt={`Vorschau von ${photoLabel}`}
               draggable={false}
+              fetchPriority="high"
               onLoad={(event) => {
-                updateMedia({ previewStatus: "loaded" });
-                measureImage(event.currentTarget);
+                const element = event.currentTarget;
+                if (element !== previewRef.current) return;
+                const { naturalWidth, naturalHeight } = element;
+                updateMedia({ preview: naturalWidth && naturalHeight ? { width: naturalWidth, height: naturalHeight } : "error" });
               }}
-              onError={() => updateMedia({ previewStatus: "error" })}
+              onError={(event) => {
+                if (event.currentTarget === previewRef.current) updateMedia({ preview: "error" });
+              }}
             />
           )}
-          {showFaces && !isDeleting && naturalSize.width > 0 && renderedFaces.map((face) => (
+          {showFaces && personLabelsReady && !isDeleting && (originalSize || canUsePreview) && renderedFaces.map((face) => (
             <FaceOverlay key={face.id} face={face} naturalWidth={1} naturalHeight={1}
               stackIndex={faceLanes.get(face.id) ?? 0} highlighted={face.id === sequence?.highlightedFaceId}
               onNavigateToCluster={onNavigateToCluster} />
           ))}
         </div>
+        {!originalSize && !originalUnavailable && !sequence?.loading && (
+          <p className={`gallery-original-loading${previewSize ? "" : " gallery-original-loading--center"}`}
+            role="status">Original wird geladen …</p>
+        )}
         {sequence?.loading && (
-          <div className="gallery-sequence-loading" role="status">
-            Nächstes Bild wird geladen…
-          </div>
+          <p className={`gallery-original-loading${scale ? "" : " gallery-original-loading--center"}`}
+            role="status">Nächstes Bild wird geladen …</p>
         )}
         {navigationLength > 1 && (
           <button
@@ -574,10 +657,10 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             <p role={activeMedia?.retryingOriginal ? "status" : "alert"}>
               {activeMedia?.retryingOriginal ? "Original wird erneut geladen …" : "Die Bilddatei konnte nicht geöffnet werden."}
               {" "}
-              {activeMedia?.previewStatus === "loaded"
+              {previewSize
                 ? "Die lokale Vorschau wird angezeigt. Verbinde den Bilderordner, um das Original zu öffnen."
-                : activeMedia?.previewStatus === "error" ? "Auch die Vorschau ist nicht verfügbar." : "Vorschau wird geladen …"}
-              {activeMedia?.previewStatus === "loaded" && !canUsePreview &&
+                : activeMedia?.preview === "error" ? "Auch die Vorschau ist nicht verfügbar." : "Vorschau wird geladen …"}
+              {previewSize && !canUsePreview &&
                 " Zum Markieren wird das Original benötigt, weil sich die Bildmaße der Vorschau nicht bestätigen lassen."}
             </p>
             <button
@@ -592,15 +675,15 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
                 });
               }}
             >Original erneut laden</button>
-            {activeMedia?.previewStatus === "error" && (
+            {activeMedia?.preview === "error" && (
               <button type="button" className="secondary-button" onClick={() => {
-                updateMedia({ previewRetry: Math.max(Date.now(), (activeMedia?.previewRetry ?? 0) + 1), previewStatus: undefined });
+                updateMedia({ previewRetry: Math.max(Date.now(), (activeMedia?.previewRetry ?? 0) + 1), preview: undefined });
               }}>Vorschau erneut laden</button>
             )}
           </div>
         )}
         <small>
-          ← → {sequence && sequence.itemLabel !== "Foto" ? "durch die Gruppe navigieren" : "navigieren"} · Esc schließen
+          ← → {sequence && sequence.itemLabel !== "Foto" ? "durch die Gruppe navigieren" : "navigieren"} · F Favorit · Esc schließen
         </small>
       </footer>
 
@@ -627,9 +710,9 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
       onSaved={(face, name, rectangle) => manualFaceSaved(faceEditor, face, name, rectangle)} />}
     {showVisualSearch && <Suspense fallback={null}>
       <VisualSearchDialog initialPhoto={{ id: image.id, filename: image.filename || pathBasename(image.image_path) }}
-      scope={visualSearchScope} onClose={() => setShowVisualSearch(false)} onOpenPhotos={openVisualPhotos ? (ids) => {
+      scope={visualSearchScope} onClose={() => setShowVisualSearch(false)} onOpenPhotos={openVisualPhotos ? (ids, options) => {
         onClose();
-        openVisualPhotos(ids);
+        openVisualPhotos(ids, undefined, options);
       } : undefined} />
     </Suspense>}
     </>

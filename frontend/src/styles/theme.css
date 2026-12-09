@@ -9,13 +9,13 @@
   --theme-text-secondary: #c1bfca;
   --theme-border: #3b3c48;
   --theme-control-border: #777786;
-  --theme-action: #b8afff;
-  --theme-action-hover: #cec7ff;
-  --theme-on-action: #221749;
-  --theme-selected: #363052;
-  --theme-selected-text: #dfd9ff;
-  --theme-focus: #b5bfff;
-  --theme-focus-on-action: #191a20;
+  --theme-action: var(--user-accent-dark-action, #b8afff);
+  --theme-action-hover: var(--user-accent-dark-action-hover, #cec7ff);
+  --theme-on-action: var(--user-accent-dark-on-action, #221749);
+  --theme-selected: var(--user-accent-dark-selected, #363052);
+  --theme-selected-text: var(--user-accent-dark-selected-text, #dfd9ff);
+  --theme-focus: var(--user-accent-dark-focus, #b5bfff);
+  --theme-focus-on-action: var(--user-accent-dark-focus-on-action, #191a20);
   --theme-info: #aacbff;
   --theme-info-surface: #29354a;
   --theme-success: #8bddab;
@@ -25,6 +25,7 @@
   --theme-danger: #ff9cad;
   --theme-danger-surface: #3a2930;
   --theme-on-danger: #30191e;
+  --theme-favorite: #ff8fb4;
   --theme-scrim: rgb(11 10 17 / .72);
   --theme-shadow-rgb: 0, 0, 0;
   --theme-wash-rgb: 255, 255, 255;
@@ -33,6 +34,7 @@
   /* Categories keep their own colors on photos and maps. */
   --media-marker: #00e5ff;
   --media-focus-light: #fff;
+  --media-favorite: #ff6f9e;
   --media-focus-dark: #121719;
   --series-1: #3987e5;
   --series-2: #008300;
@@ -122,13 +124,13 @@
   --theme-text-secondary: #57545f;
   --theme-border: #dbd8d1;
   --theme-control-border: #827d89;
-  --theme-action: #4d3bb6;
-  --theme-action-hover: #392991;
-  --theme-on-action: #fff;
-  --theme-selected: #ebe6ff;
-  --theme-selected-text: #372486;
-  --theme-focus: #4f3bc4;
-  --theme-focus-on-action: #fff;
+  --theme-action: var(--user-accent-light-action, #4d3bb6);
+  --theme-action-hover: var(--user-accent-light-action-hover, #392991);
+  --theme-on-action: var(--user-accent-light-on-action, #fff);
+  --theme-selected: var(--user-accent-light-selected, #ebe6ff);
+  --theme-selected-text: var(--user-accent-light-selected-text, #372486);
+  --theme-focus: var(--user-accent-light-focus, #4f3bc4);
+  --theme-focus-on-action: var(--user-accent-light-focus-on-action, #fff);
   --theme-info: #245f82;
   --theme-info-surface: #e5f0f7;
   --theme-success: #236447;
@@ -138,6 +140,7 @@
   --theme-danger: #97364a;
   --theme-danger-surface: #f8e7eb;
   --theme-on-danger: #fff;
+  --theme-favorite: #b0245a;
   --theme-scrim: rgb(28 24 42 / .46);
   --theme-shadow-rgb: 34, 26, 54;
   --theme-wash-rgb: 34, 26, 54;
@@ -154,4 +157,35 @@
   --neon-magenta: #c026a6;
   --neon-violet: #7c5cff;
   --neon-grey: #6b7280;
+}
+
+
+/* The gallery holds its own dark surfaces even when the application is light. */
+:root[data-custom-accent] .fullscreen-gallery {
+  --theme-action: var(--user-accent-dark-action);
+  --theme-action-hover: var(--user-accent-dark-action-hover);
+  --theme-on-action: var(--user-accent-dark-on-action);
+  --theme-selected: var(--user-accent-dark-selected);
+  --theme-selected-text: var(--user-accent-dark-selected-text);
+  --theme-focus: var(--user-accent-dark-focus);
+  --theme-focus-on-action: var(--user-accent-dark-focus-on-action);
+  --accent: var(--theme-action);
+  --accent-border: var(--theme-action);
+  --accent-text: var(--theme-selected-text);
+  --on-accent: var(--theme-on-action);
+  --focus-color: var(--theme-focus);
+}
+
+@media (forced-colors: active) {
+  :root[data-color-scheme],
+  :root[data-custom-accent] .fullscreen-gallery,
+  .settings-accent-preview {
+    --theme-action: Highlight;
+    --theme-action-hover: Highlight;
+    --theme-on-action: HighlightText;
+    --theme-selected: Highlight;
+    --theme-selected-text: HighlightText;
+    --theme-focus: CanvasText;
+    --theme-focus-on-action: HighlightText;
+  }
 }

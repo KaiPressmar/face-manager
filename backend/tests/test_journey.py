@@ -8,6 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
+from fastapi.testclient import TestClient
 from PIL import Image, TiffImagePlugin
 
 from backend.db import schema
@@ -202,6 +205,16 @@ class JourneyTest(unittest.TestCase):
             city = get_map_journey(from_date=day, to_date=day, detail="city", **area)
             self.assertEqual([stop["image_ids"] for stop in trip["stops"]], [[1, 2]])
             self.assertEqual([stop["image_ids"] for stop in city["stops"]], [[1], [2]])
+            params = {"from_date": day.isoformat(), "to_date": day.isoformat(), **area}
+            with closing(TestClient(app)) as client:
+                for detail_query, payload in (({}, trip), ({"detail": "city"}, city)):
+                    with self.subTest(detail=detail_query):
+                        response = client.get("/api/map/journey", params={**params, **detail_query})
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual(response.headers["content-type"], "application/json")
+                        self.assertEqual(response.content, JSONResponse(jsonable_encoder(payload)).body)
+                for invalid in ({"west": 0}, {"detail": "invalid"}):
+                    self.assertEqual(client.get("/api/map/journey", params=invalid).status_code, 422)
 
     def _insert_photos(self, photos):
         with closing(schema.get_conn()) as connection:

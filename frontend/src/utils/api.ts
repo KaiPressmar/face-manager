@@ -1,5 +1,6 @@
 import type { ThemeMode } from "./theme";
 import type { GeoPhotoSelection } from "./geoPhotoSelection";
+import type { ApiPerson } from "./personNameCore";
 
 declare global {
   interface Window {
@@ -45,7 +46,8 @@ export async function apiFetch(input: string, init: RequestInit = {}) {
   });
   if (response.status === 409) {
     const payload = await response.clone().json().catch(() => null);
-    if (payload?.code !== PERSON_SUGGESTION_PHOTO_CONFLICT) {
+    const nameConflict = typeof payload?.detail === "object" && payload.detail !== null && "conflict" in payload.detail;
+    if (payload?.code !== PERSON_SUGGESTION_PHOTO_CONFLICT && !nameConflict) {
       const detail = typeof payload?.detail === "string" ? payload.detail
         : "Diese Aktion ist während der laufenden Hintergrundarbeit vorübergehend gesperrt.";
       window.dispatchEvent(new CustomEvent(OPERATION_BLOCKED_EVENT, { detail }));
@@ -64,6 +66,12 @@ export async function readApiError(res: Response, fallback: string) {
       typeof payload.detail === "string"
     ) {
       return payload.detail;
+    }
+    if (
+      payload && typeof payload === "object" && payload.detail && typeof payload.detail === "object" &&
+      typeof payload.detail.message === "string"
+    ) {
+      return payload.detail.message;
     }
   } catch {
     // Ignore non-JSON error bodies.
@@ -188,6 +196,8 @@ export interface UbuntuInstallResult {
   exit_code: number;
 }
 
+export type FilenamePersonNameForm = "full" | "first" | "nickname";
+
 export interface AppSettings {
   library_id?: string;
   cluster_distance_threshold: number;
@@ -201,9 +211,12 @@ export interface AppSettings {
   filename_person_block_separator_default: string;
   filename_person_joiner: string;
   filename_person_joiner_default: string;
+  filename_person_name_form: FilenamePersonNameForm;
+  filename_person_name_form_default: FilenamePersonNameForm;
   file_log_level: "DEBUG" | "INFO" | "WARNING" | "ERROR";
   file_log_level_default: "DEBUG" | "INFO" | "WARNING" | "ERROR";
   ui_theme: ThemeMode;
+  ui_accent_color?: string | null;
   ui_theme_default: ThemeMode;
   automatic_update_checks: boolean;
   automatic_update_checks_default: boolean;
@@ -232,8 +245,10 @@ export interface UpdateSettingsPayload {
   filename_person_suffix_format?: string;
   filename_person_block_separator?: string;
   filename_person_joiner?: string;
+  filename_person_name_form?: FilenamePersonNameForm;
   file_log_level?: "DEBUG" | "INFO" | "WARNING" | "ERROR";
   ui_theme?: ThemeMode;
+  ui_accent_color?: string | null;
   automatic_update_checks?: boolean;
   preview_cache_limit_mib?: number | null;
 }
@@ -270,6 +285,8 @@ export interface FaceImage {
   content_hash: string | null;
   image_width?: number | null;
   image_height?: number | null;
+  /** Personal favorite marker; read through utils/favorites for the live state. */
+  is_favorite?: boolean;
   location_count: number;
   locations: {
     path: string;
@@ -395,6 +412,7 @@ export interface FetchImagesParams {
   limit?: number;
   offset?: number;
   signal?: AbortSignal;
+  prefetch?: boolean;
 }
 
 export type ImportJobStatus =
@@ -542,8 +560,8 @@ export async function fetchPhotoSourceAvailability(signal: AbortSignal): Promise
   return await response.json();
 }
 
-export async function recheckPhotoSources(): Promise<void> {
-  const response = await apiFetch(`${API_BASE}/photo-sources/recheck`, { method: "POST" });
+export async function recheckPhotoSources(signal?: AbortSignal): Promise<void> {
+  const response = await apiFetch(`${API_BASE}/photo-sources/recheck`, { method: "POST", signal });
   if (!response.ok) throw new Error(await readApiError(response, "Die Prüfung konnte nicht gestartet werden."));
 }
 
@@ -915,6 +933,7 @@ export async function fetchImages({
   limit = 40,
   offset = 0,
   signal,
+  prefetch = false,
 }: FetchImagesParams = {}): Promise<ImagePage> {
   const params = new URLSearchParams();
   folders.forEach((folder) => params.append("folders", folder));
@@ -942,7 +961,11 @@ export async function fetchImages({
     if (selection?.from_date) params.set("from_date", selection.from_date);
     if (selection?.to_date) params.set("to_date", selection.to_date);
     if (selection?.album_id) params.set("album_id", selection.album_id);
-    res = await apiFetch(`${API_BASE}/images?${params}`, { signal });
+    if (selection?.favorites_only) params.set("favorites_only", "true");
+    res = await apiFetch(`${API_BASE}/images?${params}`, {
+      signal,
+      headers: prefetch ? { Purpose: "prefetch" } : undefined,
+    });
   }
   if (!res.ok) {
     throw new Error(await readApiError(res, "Die Bilder konnten nicht geladen werden."));
@@ -958,18 +981,26 @@ export async function fetchFolders(): Promise<FolderTree> {
   return await res.json();
 }
 
-let personsCache:
-  | {
-      expiresAt: number;
-      data: Array<{ id: number; name: string }>;
-    }
-  | null = null;
-let personsRequest: Promise<Array<{ id: number; name: string }>> | null = null;
-const PERSONS_CACHE_TTL_MS = 30_000;
+const personsInvalidationListeners = new Set<() => void>();
+
+/** Lets the person store reload after a mutation; it lives in `personNames.ts`. */
+export function onPersonsInvalidated(listener: () => void): () => void {
+  personsInvalidationListeners.add(listener);
+  return () => { personsInvalidationListeners.delete(listener); };
+}
 
 export function invalidatePersonsCache() {
-  personsCache = null;
-  personsRequest = null;
+  for (const listener of personsInvalidationListeners) listener();
+}
+
+/** Raw `GET /api/persons`; use `listPersons` from `personNames.ts` instead. */
+export async function fetchPersonsRaw(): Promise<ApiPerson[]> {
+  const res = await apiFetch(`${API_BASE}/persons`);
+  if (!res.ok) {
+    throw new Error(await readApiError(res, "Die Personenliste konnte nicht geladen werden."));
+  }
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
 }
 
 export async function fetchClusters(signal?: AbortSignal): Promise<ClusterSummary[]> {
@@ -1569,6 +1600,85 @@ export async function renamePerson(
   return await res.json();
 }
 
+export interface PersonNamePartsInput {
+  first_name: string | null;
+  last_name: string | null;
+  nickname: string | null;
+}
+
+export interface PersonNameConflict {
+  id: number;
+  name: string;
+}
+
+/** Saves name parts. `name` is only sent when the full name really changes. */
+export async function updatePersonNames(
+  personId: number,
+  parts: PersonNamePartsInput & {
+    expectedName: string;
+    name?: string;
+    confirmReview?: boolean;
+    expectedTargetPersonId?: number | null;
+    expectedLibraryId?: string;
+    expectedSourceName?: string;
+  },
+): Promise<{ status: string; person_id: number }> {
+  const body: Record<string, unknown> = {
+    first_name: parts.first_name, last_name: parts.last_name, nickname: parts.nickname,
+    expected_name: parts.expectedName,
+  };
+  if (parts.name !== undefined) {
+    body.name = parts.name;
+    body.expected_target_person_id = parts.expectedTargetPersonId ?? null;
+    body.expected_source_name = parts.expectedSourceName ?? parts.expectedName;
+  }
+  if (parts.confirmReview) body.name_needs_review = false;
+  if (parts.expectedLibraryId !== undefined) body.expected_library_id = parts.expectedLibraryId;
+  const res = await apiFetch(`${API_BASE}/persons/${personId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const payload = await res.clone().json().catch(() => null);
+    const conflict = payload?.detail?.conflict as PersonNameConflict | undefined;
+    const message = res.status === 409 && !conflict
+      ? await readApiError(res, "Die Person wurde inzwischen geändert. Lade die Person neu und versuche es noch einmal.")
+      : await readApiError(res, "Der Name konnte nicht gespeichert werden.");
+    throw Object.assign(new Error(message), { status: res.status, conflict });
+  }
+  invalidatePersonsCache();
+  return await res.json();
+}
+
+export interface PersonNamePreview {
+  label: string;
+  name_conflict: PersonNameConflict | null;
+  affected: Array<{ id: number; name: string; label_before: string; label_after: string }>;
+}
+
+export async function previewPersonName(
+  input: { personId?: number | null; first_name?: string | null; last_name?: string | null; nickname?: string | null; name?: string },
+  signal?: AbortSignal,
+): Promise<PersonNamePreview> {
+  const { personId, ...rest } = input;
+  const res = await apiFetch(`${API_BASE}/persons/name-preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ person_id: personId ?? undefined, ...rest }),
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error(await readApiError(res, "Die Vorschau des Namens konnte nicht geladen werden."));
+  }
+  const data = await res.json();
+  return {
+    label: typeof data?.label === "string" ? data.label : "",
+    name_conflict: data?.name_conflict ?? null,
+    affected: Array.isArray(data?.affected) ? data.affected : [],
+  };
+}
+
 export async function deletePerson(
   personId: number,
   reassignmentGroup: "unassigned" | "unknown_person" | "not_face",
@@ -1583,31 +1693,6 @@ export async function deletePerson(
     throw new Error(await readApiError(res, "Die Person konnte nicht gelöscht werden."));
   }
   invalidatePersonsCache();
-}
-
-export async function listPersons() {
-  const now = Date.now();
-  if (personsCache && personsCache.expiresAt > now) {
-    return personsCache.data;
-  }
-  if (personsRequest) {
-    return personsRequest;
-  }
-  const request = apiFetch(`${API_BASE}/persons`).then(async (res) => {
-    if (!res.ok) {
-      throw new Error(await readApiError(res, "Die Personenliste konnte nicht geladen werden."));
-    }
-    const data = await res.json();
-    const normalized = Array.isArray(data) ? data : [];
-    if (personsRequest === request) {
-      personsCache = { data: normalized, expiresAt: Date.now() + PERSONS_CACHE_TTL_MS };
-    }
-    return normalized;
-  }).finally(() => {
-    if (personsRequest === request) personsRequest = null;
-  });
-  personsRequest = request;
-  return request;
 }
 
 export async function processFolder(folderPath: string): Promise<ImportJob> {
@@ -1705,6 +1790,42 @@ export async function openImageLocation(imageId: number, imagePath: string) {
   }
 }
 
+/** Mark or unmark one photo as a favorite. */
+export async function setImageFavorite(imageId: number, favorite: boolean): Promise<ImageFavoriteUpdate> {
+  const res = await apiFetch(`${API_BASE}/images/${imageId}/favorite`, { method: favorite ? "PUT" : "DELETE" });
+  if (!res.ok) {
+    throw new Error(await readApiError(res, "Der Favorit konnte nicht gespeichert werden."));
+  }
+  return await res.json();
+}
+
+export interface ImageFavoriteUpdate {
+  image_id: number;
+  favorite: boolean;
+  /** Revision of the matching live `favorites` event. */
+  revision: number;
+}
+
+export interface FavoritesUpdate {
+  favorite: boolean;
+  image_ids: number[];
+  changed: number;
+  revision: number;
+}
+
+/** Mark or unmark several selected photos as favorites. */
+export async function setFavorites(imageIds: number[], favorite: boolean): Promise<FavoritesUpdate> {
+  const res = await apiFetch(`${API_BASE}/favorites`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ favorite, image_ids: imageIds }),
+  });
+  if (!res.ok) {
+    throw new Error(await readApiError(res, "Die Favoriten konnten nicht gespeichert werden."));
+  }
+  return await res.json();
+}
+
 export async function deleteImage(imageId: number) {
   const res = await apiFetch(`${API_BASE}/images/${imageId}`, {
     method: "DELETE",
@@ -1724,7 +1845,10 @@ export interface ImageRenameCandidate {
   validation_error?: "filename_too_long" | "invalid_filename" | null;
   omitted_person_count?: number;
   proposed_path: string;
+  /** Names as written into the file name, in the chosen name form. */
   detected_person_names: string[];
+  /** Full names aligned with `detected_person_names`. */
+  detected_person_full_names?: string[];
   current_suffix_person_names: string[];
 }
 
@@ -1874,6 +1998,7 @@ export interface MapFilters {
   from_date?: string;
   to_date?: string;
   album_id?: string;
+  favorites_only?: boolean;
 }
 
 export interface MapPoint {
@@ -1896,6 +2021,7 @@ export interface MapImage {
   longitude: number;
   captured_at: string | null;
   created_at: string | null;
+  is_favorite?: boolean;
 }
 
 export interface MapPointsResponse {

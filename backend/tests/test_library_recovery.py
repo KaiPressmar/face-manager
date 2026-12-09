@@ -197,6 +197,7 @@ external = current.with_name('external.sqlite')
 with closing(sqlite3.connect(current)) as source, source:
     source.execute("CREATE TABLE restore_test (value TEXT)")
     source.execute("INSERT INTO restore_test VALUES ('before rescue')")
+    source.execute("INSERT INTO photo_index_change (image_id) VALUES (10)")
     source.commit()
     with closing(sqlite3.connect(backup)) as target:
         source.backup(target)
@@ -205,7 +206,7 @@ with closing(sqlite3.connect(current)) as source, source:
         source.backup(target)
         target.execute('PRAGMA journal_mode = DELETE')
         target.execute("UPDATE restore_test SET value = 'external'")
-        target.execute('INSERT INTO image_rename_intent VALUES (1, 1, ?, ?, ?, ?, NULL, ?)',
+        target.execute('INSERT INTO image_rename_intent (location_id, image_id, source_path, target_path, staging_path, file_identity, source_hash, proof) VALUES (1, 1, ?, ?, ?, ?, NULL, ?)',
                        ('old.jpg', 'new.jpg', 'stage.jpg', '[]', b'foreign proof'))
         target.commit()
 arm_restore(current, backup, lambda _: None)
@@ -234,13 +235,17 @@ from time import monotonic, sleep
 
 from fastapi.testclient import TestClient
 from backend import app
+from backend.services.photo_index_changes import read_state
 
+external = Path(app.DB_PATH).with_name('external.sqlite')
+with closing(sqlite3.connect(external)) as conn:
+    backed_up_journal = read_state(conn)
 with TestClient(app.app) as client:
     if sys.argv[1] == 'False':
         blocked = client.get('/api/settings')
         assert blocked.status_code == 503 and blocked.json()['code'] == 'library_recovery_required', blocked.text
         assert not app.photo_source_monitor.running
-        payload = Path(app.DB_PATH).with_name('external.sqlite').read_bytes()
+        payload = external.read_bytes()
         headers = {'Content-Type': 'application/octet-stream'}
         preview = client.post('/api/database/restore-preview', content=payload, headers=headers)
         assert preview.status_code == 200, preview.text
@@ -256,6 +261,9 @@ with TestClient(app.app) as client:
         sleep(0.05)
     assert app.photo_source_monitor.running
     with closing(app.get_conn()) as conn:
+        restored_journal = read_state(conn)
+        assert restored_journal[0] != backed_up_journal[0]
+        assert restored_journal[1:] == backed_up_journal[1:]
         assert conn.execute('SELECT value FROM restore_test').fetchone()[0] == 'external'
         assert conn.execute('SELECT COUNT(*) FROM image_rename_intent').fetchone()[0] == 0
         assert conn.execute('SELECT COUNT(*) FROM image_rename_quarantine').fetchone()[0] == 1

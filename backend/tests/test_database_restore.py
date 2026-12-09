@@ -1,6 +1,7 @@
 """Database restore retains a consistent copy of the previous library."""
 
 from contextlib import ExitStack, closing
+import asyncio
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -26,6 +27,8 @@ def make_database(path: Path, marker: str) -> None:
                 bbox_x INTEGER, bbox_y INTEGER, bbox_w INTEGER, bbox_h INTEGER);
             CREATE TABLE cluster (id INTEGER PRIMARY KEY, label TEXT, person_id INTEGER);
             CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT);
+            CREATE TABLE photo_index_change_state (id INTEGER PRIMARY KEY CHECK (id = 1), epoch TEXT NOT NULL);
+            INSERT INTO photo_index_change_state VALUES (1, 'fixture-journal-epoch');
         """)
         connection.execute("CREATE TABLE marker (value TEXT)")
         connection.execute("INSERT INTO marker VALUES (?)", (marker,))
@@ -37,7 +40,64 @@ def marker_at(path: Path) -> str:
         return connection.execute("SELECT value FROM marker").fetchone()[0]
 
 
+def index_epoch_at(path: Path) -> str:
+    with closing(sqlite3.connect(path)) as connection:
+        return connection.execute("SELECT epoch FROM photo_index_change_state WHERE id = 1").fetchone()[0]
+
+
 class DatabaseRestoreTest(unittest.TestCase):
+    def test_database_export_downloads_snapshot_and_removes_temporary_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "library.sqlite"
+            make_database(source, "exported")
+            with (
+                patch.object(app, "DB_PATH", str(source)),
+                patch.object(app, "get_conn", side_effect=lambda: sqlite3.connect(source)),
+                patch.object(tempfile, "tempdir", folder),
+            ):
+                response = TestClient(app.app).get("/api/database/export", headers={"Range": "invalid"})
+                status = TestClient(app.app).get("/api/database/export-status")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["Content-Type"], "application/octet-stream")
+            self.assertEqual(response.headers["Content-Length"], str(len(response.content)))
+            self.assertEqual(response.headers["Content-Disposition"], 'attachment; filename="face-manager-database.sqlite"')
+            self.assertEqual(list(root.glob("face-manager-export-*.sqlite")), [])
+            self.assertTrue(status.json()["generated_at"])
+            downloaded = root / "downloaded.sqlite"
+            downloaded.write_bytes(response.content)
+            self.assertEqual(marker_at(downloaded), "exported")
+
+    def test_database_export_removes_temporary_file_if_snapshot_fails(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(tempfile, "tempdir", folder),
+            patch.object(app, "snapshot_database_backup", side_effect=sqlite3.OperationalError("backup failed")),
+            patch.object(app, "record_library_export") as record,
+            self.assertLogs("face_manager", level="ERROR"),
+        ):
+            with self.assertRaises(sqlite3.OperationalError):
+                app.api_export_database()
+            self.assertEqual(list(Path(folder).iterdir()), [])
+            record.assert_not_called()
+
+    def test_database_export_removes_temporary_file_after_interrupted_send(self):
+        async def receive():
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            if message["type"] == "http.response.body":
+                raise asyncio.CancelledError
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "snapshot.sqlite"
+            make_database(path, "interrupted")
+            response = app._DatabaseExportResponse(path)
+            scope = {"type": "http", "asgi": {"spec_version": "2.4"}}
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(response(scope, receive, send))
+            self.assertFalse(path.exists())
+
     def test_waiting_actions_cannot_change_the_restored_library(self):
         class LibraryChangesBeforeLock:
             def acquire(self, *, timeout=None):
@@ -88,6 +148,29 @@ class DatabaseRestoreTest(unittest.TestCase):
             result = app.api_update_settings({"ui_theme": "dark"}, expected_library_id="new-library")
             self.assertEqual((result["ui_theme"], result["library_id"]), ("dark", "new-library"))
             set_ui_theme.assert_called_once_with("dark", conn=ANY)
+
+    def test_database_restore_rotates_index_epoch_before_admitting_reads(self):
+        with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:
+            current = Path(folder) / "database.sqlite"
+            incoming = Path(folder) / "incoming.sqlite"
+            make_database(current, "old")
+            make_database(incoming, "new")
+            before = index_epoch_at(current)
+            self.assertEqual(index_epoch_at(incoming), before)
+            self._isolate_restore(patches, current)
+            patches.enter_context(patch.object(app, "init_db"))
+            commit_restore = app.commit_restore
+
+            def commit_with_rotated_epoch(path):
+                self.assertTrue(library.restoring)
+                self.assertNotEqual(index_epoch_at(path), before)
+                return commit_restore(path)
+
+            commit = patches.enter_context(patch.object(app, "commit_restore", side_effect=commit_with_rotated_epoch))
+            self.assertEqual(app.api_import_database(incoming.read_bytes()), {"status": "imported"})
+            commit.assert_called_once_with(current)
+            self.assertNotEqual(index_epoch_at(current), before)
+            self.assertEqual(index_epoch_at(app._latest_restore_backup()), before)
 
     def test_database_restore_keeps_device_preview_policy(self):
         with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:

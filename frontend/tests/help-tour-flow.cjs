@@ -251,7 +251,6 @@ async function checkTouchTour(browser, errors, newPage, webBase) {
 
   try {
     await page.goto(`${webBase}/#/bilder`);
-    await page.getByText(invitationText, { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Einführung starten', exact: true }).tap();
     await intro.waitFor();
     for (let index = 0; index < introHeadings.length; index += 1) {

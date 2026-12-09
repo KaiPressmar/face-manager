@@ -1,0 +1,87 @@
+name: Cache APT package downloads
+description: >-
+  Keep the .deb files that APT downloads in the GitHub cache. The Ubuntu
+  archive mirror of hosted runners is intermittently slow (the same 46 MB took
+  1 second or 4 minutes), while the cache restores them in seconds. APT still
+  verifies every cached file against the signed package index and downloads
+  any that do not match. Run mode "restore" before the job's first apt-get
+  call, including tools that call apt-get themselves, and mode "save" after
+  the last one.
+
+inputs:
+  mode:
+    description: restore or save
+    required: true
+  name:
+    description: Cache name; use a different one for each set of packages
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Point APT downloads at a cacheable folder
+      if: inputs.mode == 'restore'
+      shell: bash
+      env:
+        CACHE_NAME: ${{ inputs.name }}
+      run: |
+        # Outside the runner's home, so APT's sandbox user can reach it.
+        archives=/var/cache/face-manager-apt
+        sudo install -d -o "$(id -un)" -m 0755 "${archives}"
+        sudo install -d -o _apt -g root -m 0700 "${archives}/partial"
+        sudo tee /etc/apt/apt.conf.d/90face-manager-archives >/dev/null <<EOF
+        Dir::Cache::Archives "${archives}/";
+        APT::Keep-Downloaded-Packages "true";
+        Binary::apt::APT::Keep-Downloaded-Packages "true";
+        EOF
+        version_id="$(. /etc/os-release && printf '%s' "${VERSION_ID}")"
+        {
+          printf 'APT_ARCHIVES=%s\n' "${archives}"
+          printf 'APT_CACHE_PREFIX=apt-%s-ubuntu-%s-\n' "${CACHE_NAME}" "${version_id}"
+        } >> "${GITHUB_ENV}"
+
+    - name: Restore APT downloads
+      id: restore
+      if: inputs.mode == 'restore'
+      uses: actions/cache/restore@v6
+      with:
+        path: /var/cache/face-manager-apt/*.deb
+        # Never an exact match: the newest cache with this prefix is restored,
+        # and the save step stores a new one only when the package set changed.
+        key: ${{ env.APT_CACHE_PREFIX }}${{ github.run_id }}
+        restore-keys: ${{ env.APT_CACHE_PREFIX }}
+
+    - name: Remember the restored APT cache
+      if: inputs.mode == 'restore'
+      shell: bash
+      env:
+        MATCHED_KEY: ${{ steps.restore.outputs.cache-matched-key }}
+      run: printf 'APT_CACHE_RESTORED=%s\n' "${MATCHED_KEY}" >> "${GITHUB_ENV}"
+
+    - name: Prune and fingerprint APT downloads
+      id: fingerprint
+      if: inputs.mode == 'save'
+      shell: bash
+      run: |
+        # Drop downloads the current package index no longer offers, so the
+        # cache holds one current set instead of growing with every update.
+        sudo apt-get autoclean -qq
+        sudo rm -f -- "${APT_ARCHIVES}"/face-manager_*.deb
+        files="$(find "${APT_ARCHIVES}" -maxdepth 1 -name '*.deb' -printf '%f\n' | sort)"
+        if [[ -z "${files}" ]]; then
+          echo "APT downloaded no packages."
+          exit 0
+        fi
+        key="${APT_CACHE_PREFIX}$(sha256sum <<< "${files}" | cut -c1-16)"
+        if [[ "${key}" == "${APT_CACHE_RESTORED:-}" ]]; then
+          echo "The restored APT downloads are current."
+          exit 0
+        fi
+        printf 'key=%s\n' "${key}" >> "${GITHUB_OUTPUT}"
+
+    - name: Save APT downloads
+      if: inputs.mode == 'save' && steps.fingerprint.outputs.key != ''
+      uses: actions/cache/save@v6
+      with:
+        path: /var/cache/face-manager-apt/*.deb
+        key: ${{ steps.fingerprint.outputs.key }}

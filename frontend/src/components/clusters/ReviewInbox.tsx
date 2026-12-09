@@ -4,6 +4,7 @@ import {
   faceCropUrl, type PersonSuggestion, type PersonSuggestionDecision, type PersonSuggestionPhotoConflict, type ReviewSuggestion,
 } from "../../utils/api";
 import type { ReviewProposal } from "../../utils/navigation";
+import { usePersonLabeler } from "../../utils/personNames";
 import "./review-workflow.css";
 
 interface Props {
@@ -198,6 +199,7 @@ const ProposalDetail: React.FC<DetailProps> = ({
   onClose, onRetry, onRefresh, onOpenCluster, onOpenFace,
   onAccept, onAcceptReview, onDismiss,
 }) => {
+  const labelOf = usePersonLabeler();
   const person = proposal.kind === "person" ? proposal.item : undefined;
   const archive = proposal.kind === "archive" ? proposal.item : undefined;
   const allIds = person?.face_ids ?? archive?.preview_face_ids ?? [];
@@ -306,7 +308,7 @@ const ProposalDetail: React.FC<DetailProps> = ({
       </button>
       <header>
         <h2 ref={titleRef} tabIndex={-1}>
-          {person ? `Zuordnung zu ${person.person_name}` : `Als „${archiveLabel(archive!)}“ ablegen`}
+          {person ? `Zuordnung zu ${labelOf(person.person_name)}` : `Als „${archiveLabel(archive!)}“ ablegen`}
         </h2>
         <p>{person ? `${person.face_count} in der Gruppe · ${allIds.length} im Vorschlag` : facesLabel(archive!.face_count)}</p>
       </header>
@@ -441,6 +443,7 @@ const ReviewInbox: React.FC<Props> = ({
   personSuggestions, reviewSuggestions, busy, personSuggestionsBlocked, loading, error, onRetry, onOpenCluster, onOpenFace,
   onAcceptPerson, onAcceptSelectedPeople, onDismissPerson, onAcceptReview, onDismissReview, onOpenNewFaces,
 }) => {
+  const labelOf = usePersonLabeler();
   const [visiblePersonCount, setVisiblePersonCount] = useState(CARD_BATCH_SIZE);
   const [visibleReviewCount, setVisibleReviewCount] = useState(CARD_BATCH_SIZE);
   const [previewsByKey, setPreviewsByKey] = useState<Record<string, QueuePreviews>>({});
@@ -667,7 +670,7 @@ const ReviewInbox: React.FC<Props> = ({
     const pending = inBatch && ids.some((id) => !loads[id]);
     const previewIds = inBatch ? ids : person
       ? [...person.reference_face_ids.slice(0, 1), ...ids.slice(0, 2)] : ids.slice(0, 3);
-    const label = person?.person_name ?? archiveLabel(archive!);
+    const label = person ? labelOf(person.person_name) : archiveLabel(archive!);
     const position = groupPosition === undefined ? "" : ` ${groupPosition}`;
     const anchor = person ? `person:${item.cluster_id}:${person.person_id}` : `archive:${item.cluster_id}`;
     const previewStatusId = `review-preview-${anchor}`;
@@ -751,7 +754,7 @@ const ReviewInbox: React.FC<Props> = ({
         {batch && (
           <section ref={batchRef} tabIndex={-1} className="review-inbox-bulk" aria-label="Sammelbestätigung">
             <p role="status">
-              {batchPerson && <>{batchPerson.person_name} · </>}
+              {batchPerson && <>{labelOf(batchPerson.person_name)} · </>}
               {chosenCount === 1 ? "1 Vorschlag" : `${chosenCount} Vorschläge`} · {facesLabel(chosenFaces)}
               {batchBlockReason && <span id={batchReasonId} className="review-action-reason">{batchBlockReason}</span>}
               {batchPerson && readyBatchKeys.length < peopleInBatch.length && <span className="review-action-reason">
@@ -815,7 +818,7 @@ const ReviewInbox: React.FC<Props> = ({
               {[...shownPersonGroups].map(([personId, items]) => {
                 const total = personGroups.get(personId)?.length ?? items.length;
                 if (total === 1) return row({ kind: "person", item: items[0] });
-                const name = items[0].person_name;
+                const name = labelOf(items[0].person_name);
                 return (
                   <section key={personId} className="review-queue__person" aria-label={`Vorschläge für ${name}`}>
                     <header className="review-queue__person-heading">

@@ -3,18 +3,17 @@ import Layout from "./components/layout/Layout";
 import type { TopbarAction } from "./components/layout/Topbar";
 import type { HelpAdvance, HelpDestination, HelpMapAction, HelpTopic } from "./components/shared/helpTopics";
 import PeopleWorkspace from "./components/people/PeoplePage";
-import ReviewWorkspace from "./components/clusters/ClusterPage";
-import PersonDirectory from "./components/clusters/PersonDirectory";
-import RenameWorkspace from "./components/renaming/ImageRenamePage";
-import SettingsWorkspace from "./components/settings/SettingsPage";
-import { VisualSearchNavigationContext } from "./components/visual-search/VisualSearchNavigation";
+import PersonWorkspaceNavigation from "./components/clusters/PersonWorkspaceNavigation";
+import { VisualSearchNavigationContext, type VisualSearchOpenOptions } from "./components/visual-search/VisualSearchNavigation";
 import type { FaceReviewGroupKey } from "./utils/api";
 import { useSharedLibrary } from "./hooks/useSharedLibrary";
+import { useDesktopCommands } from "./hooks/useDesktopCommands";
 import { useAppNavigation } from "./hooks/useAppNavigation";
 import { useUiPreferences } from "./hooks/useUiPreferences";
 import { usePhotoWorkInteraction } from "./hooks/usePhotoWorkInteraction";
 import { useTheme } from "./theme/ThemeContext";
 import { WorkspaceNavigationContext } from "./hooks/useWorkspaceNavigation";
+import { startPersonStore } from "./utils/personNames";
 import ErrorBoundary from "./components/shared/ErrorBoundary";
 import { hasGeoPhotoSelection, type GeoPhotoSelection } from "./utils/geoPhotoSelection";
 import WhatsNewModal from "./components/shared/WhatsNewModal";
@@ -59,9 +58,10 @@ export interface ClusterNavigationTarget {
 }
 
 const PeoplePage = memo(PeopleWorkspace);
-const ClusterPage = memo(ReviewWorkspace);
-const ImageRenamePage = memo(RenameWorkspace);
-const SettingsPage = memo(SettingsWorkspace);
+const ClusterPage = memo(lazy(() => import("./components/clusters/ClusterPage")));
+const PersonDirectory = lazy(() => import("./components/clusters/PersonDirectory"));
+const ImageRenamePage = memo(lazy(() => import("./components/renaming/ImageRenamePage")));
+const SettingsPage = memo(lazy(() => import("./components/settings/SettingsPage")));
 const MapPage = memo(lazy(() => import("./components/map/MapPage")));
 const AssignmentReview = lazy(() => import("./components/clusters/AssignmentReview"));
 const HelpTour = lazy(() => import("./components/shared/HelpTour"));
@@ -139,6 +139,8 @@ const PagePane: React.FC<{ active: boolean; page: AppPage; children: React.React
 };
 
 const App: React.FC = () => {
+  // Loads the person names (short display names) once; later changes arrive via `clusters` events.
+  useEffect(() => { startPersonStore(); }, []);
   const sharedLibrary = useSharedLibrary();
   const { saveFailed: themeSaveFailed, retrySave: retryThemeSave } = useTheme();
   const [initialEntry] = useState(readNavigationEntry);
@@ -149,7 +151,7 @@ const App: React.FC = () => {
   type PhotoOrigin = { selection?: GeoPhotoSelection; historyId: string; generation?: number };
   const [photoMapOrigin, setPhotoMapOrigin] = useState<PhotoOrigin & { id: number }>();
   const [albumMapOrigin, setAlbumMapOrigin] = useState<PhotoOrigin & { id: string }>();
-  const [reviewPhotoOrigin, setReviewPhotoOrigin] = useState<PhotoOrigin & { photoId?: number }>();
+  const reviewPhotoOrigins = useRef(new Map<string, PhotoOrigin & { photoId?: number }>());
   const [openAlbumDraft, setOpenAlbumDraft] = useState<{ id: string; sequence: number }>();
   const albumDraftSequence = useRef(0);
   const [clusterNavigationTarget, setClusterNavigationTarget] =
@@ -219,11 +221,11 @@ const App: React.FC = () => {
     }
   }, [cancelHelpTripChoice, choosingHelpTrip, page]);
 
-  // Pages are mounted lazily on first visit and then kept alive, so returning
-  // to a page is instant and preserves its scroll position and state instead
-  // of refetching and remounting.
+  // Keep visited pages mounted so navigation can capture and restore their
+  // view state without remounting background work or pending settings saves.
   const visitedRef = useRef<Set<AppPage>>(new Set([page]));
   const reviewWorkspaceVisited = useRef(false);
+  const personDirectoryVisited = useRef(false);
   visitedRef.current.add(page);
 
   const reviewToken = useRef(0);
@@ -243,20 +245,23 @@ const App: React.FC = () => {
     setMapPhotoId(undefined);
     setPhotoMapOrigin(undefined);
     setAlbumMapOrigin(undefined);
-    setReviewPhotoOrigin(undefined);
+    reviewPhotoOrigins.current.clear();
+    setOpenAlbumDraft(undefined);
     setClusterNavigationTarget(null);
   }, []);
   const navigation = useAppNavigation(initialEntry, applyEntry, clearLibraryTargets);
   const { navigate } = navigation;
+  const openImportFromCommand = useCallback(() => {
+    setTopbarAction({ destination: "import", sequence: ++helpSequence.current });
+  }, []);
+  useDesktopCommands(openImportFromCommand, navigation.step);
+
+  const reviewPhotoOrigin = reviewPhotoOrigins.current.get(navigation.id);
   const originContext = () => ({ selection: geoSelection, historyId: navigation.id,
     generation: workspaceHistoryMarker(window.history.state)?.generation });
   const canReturnToOrigin = (origin: PhotoOrigin) => navigation.backPage === "people"
     && navigation.backId === origin.historyId
     && workspaceHistoryMarker(window.history.state)?.generation === origin.generation;
-
-  useEffect(() => {
-    if (page !== "review") setReviewPhotoOrigin(undefined);
-  }, [page]);
 
   useEffect(() => {
     const check = (force = false) => {
@@ -367,8 +372,8 @@ const App: React.FC = () => {
   const handleOpenImages = useCallback((selection: GeoPhotoSelection) => {
     navigate(photoEntry(selection));
   }, [navigate]);
-  const openVisualMatches = useCallback((imageIds: number[], kind?: "semantic") => {
-    handleOpenImages({ image_ids: imageIds, visual_search: kind ?? true });
+  const openVisualMatches = useCallback((imageIds: number[], kind?: "semantic", options?: VisualSearchOpenOptions) => {
+    handleOpenImages({ image_ids: imageIds, visual_search: kind ?? true, ...(options?.favoritesOnly && { favorites_only: true as const }) });
   }, [handleOpenImages]);
 
   const handleChangeGeoSelection = useCallback((selection?: GeoPhotoSelection) => {
@@ -378,11 +383,12 @@ const App: React.FC = () => {
   const handleNavigateToCluster = useCallback(
     (clusterId: number, personName?: string | null, groupKey?: FaceReviewGroupKey, assignmentFaceId?: number,
       originPhotoId?: number) => {
-      if (page === "people") setReviewPhotoOrigin({ ...originContext(), photoId: originPhotoId });
-      navigate(assignmentFaceId !== undefined ? { page: "review", reviewView: "assignments", assignmentFaceId }
+      const destinationId = navigate(assignmentFaceId !== undefined ? { page: "review", reviewView: "assignments", assignmentFaceId }
         : groupKey ? { page: "review", groupKey, archiveClusterId: clusterId } : { page: "review", clusterId, personName });
+      const origin = page === "people" ? { ...originContext(), photoId: originPhotoId } : reviewPhotoOrigin;
+      if (destinationId && origin) reviewPhotoOrigins.current.set(destinationId, origin);
     },
-    [geoSelection, navigation.id, navigate, page],
+    [geoSelection, navigation.id, navigate, page, reviewPhotoOrigin],
   );
 
   const handleOpenFilenameSettings = useCallback(() => {
@@ -395,8 +401,9 @@ const App: React.FC = () => {
   );
 
   const handleNavigateReview = useCallback((target: Omit<ClusterNavigationTarget, "token">) => {
-    navigate({ page: "review", ...target }, { preserveWorkspace: true });
-  }, [navigate]);
+    const destinationId = navigate({ page: "review", ...target }, { preserveWorkspace: true });
+    if (destinationId && reviewPhotoOrigin) reviewPhotoOrigins.current.set(destinationId, reviewPhotoOrigin);
+  }, [navigate, reviewPhotoOrigin]);
   const openGeneralReview = () => {
     handleNavigateReview({});
     window.requestAnimationFrame(() => {
@@ -434,7 +441,7 @@ const App: React.FC = () => {
   const returnFromReviewPhoto = () => {
     const origin = reviewPhotoOrigin;
     if (!origin) return;
-    if (canReturnToOrigin(origin) && navigation.step(-1)) return;
+    if (navigation.returnToEntry(origin.historyId)) return;
     navigate(photoEntry(origin.selection));
   };
   const handleAssignmentRoute = useCallback((mode: AssignmentMode, caseId?: string) => {
@@ -452,7 +459,7 @@ const App: React.FC = () => {
       setTopbarAction({ destination, sequence: ++helpSequence.current });
       return;
     }
-    if (destination === "map") navigation.resume("map");
+    if (destination === "map") navigation.openOverview("map");
     else navigate({ page: "review", reviewView: "open" });
     if (queuedDialog) return;
     window.requestAnimationFrame(() => {
@@ -504,28 +511,36 @@ const App: React.FC = () => {
           </Suspense>
         );
       case "review": {
-        const directory = clusterNavigationTarget?.reviewView === "directory";
-        const assignments = clusterNavigationTarget?.reviewView === "assignments";
+        const view = clusterNavigationTarget?.reviewView;
+        const personId = clusterNavigationTarget?.personId;
+        const directory = view === "directory";
+        const assignments = view === "assignments";
+        const personSection = view === "directory" || view === "assignments" || view === "people" ? view : undefined;
+        const personWorkspaceClass = personId !== undefined && view === "people"
+          ? "person-review-workspace--correction" : "person-review-workspace";
+        if (active && directory) personDirectoryVisited.current = true;
         if (active && !directory && !assignments) reviewWorkspaceVisited.current = true;
         return (
-          <>
+          <div className={personWorkspaceClass}>
             {active && reviewPhotoOrigin && <div className="person-review-return">
               <button type="button" className="secondary-button" onClick={returnFromReviewPhoto}>
                 {reviewPhotoOrigin.photoId ? "Zurück zum Foto" : "Zurück zu den Bildern"}
               </button>
             </div>}
-            <div hidden={!directory}>
-              <PersonDirectory
-                active={active && directory}
-                personId={directory ? clusterNavigationTarget?.personId : undefined}
-                onOpenPerson={(personId) => handleNavigateReview({ reviewView: "directory", personId })}
-                onBack={() => handleNavigateReview({ reviewView: "directory" })}
-                onReview={openGeneralReview}
-                onReviewAssignments={(personId) => handleNavigateReview({ reviewView: "assignments", personId })}
-                onCorrect={(person) => handleNavigateReview({ reviewView: "people", personId: person.id, personName: person.name })}
-                onNavigateToCluster={handleNavigateToCluster}
-              />
-            </div>
+            {active && personId !== undefined && personSection && <PersonWorkspaceNavigation
+              personId={personId} section={personSection} onNavigate={handleNavigateReview} />}
+            {personDirectoryVisited.current && <div hidden={!directory}>
+              <Suspense fallback={<p role="status">Personen werden geladen …</p>}>
+                <PersonDirectory
+                  active={active && directory}
+                  personId={directory ? clusterNavigationTarget?.personId : undefined}
+                  onOpenPerson={(personId) => handleNavigateReview({ reviewView: "directory", personId })}
+                  onBack={() => handleNavigateReview({ reviewView: "directory" })}
+                  onReview={openGeneralReview}
+                  onNavigateToCluster={handleNavigateToCluster}
+                />
+              </Suspense>
+            </div>}
             {active && assignments && <Suspense fallback={<p role="status">Zuordnungen werden geladen …</p>}>
               <AssignmentReview key={`${clusterNavigationTarget?.personId ?? "all"}/${clusterNavigationTarget?.assignmentFaceId ?? "all"}`}
                 personId={clusterNavigationTarget?.personId} faceId={clusterNavigationTarget?.assignmentFaceId}
@@ -534,32 +549,38 @@ const App: React.FC = () => {
                 onNavigateReview={handleNavigateReview} onNavigateToCluster={handleNavigateToCluster} />
             </Suspense>}
             {reviewWorkspaceVisited.current && <div hidden={directory || assignments} className="review-workspace-slot">
-              <ClusterPage
-                navigationTarget={clusterNavigationTarget}
-                active={active && !directory && !assignments}
-                sharedLibrary={sharedLibrary}
-                onNavigateReview={handleNavigateReview}
-                onLeaveSharedReview={handleLeaveSharedReview}
-              />
+              <Suspense fallback={<p role="status">Gesichter werden geladen …</p>}>
+                <ClusterPage
+                  navigationTarget={clusterNavigationTarget}
+                  active={active && !directory && !assignments}
+                  sharedLibrary={sharedLibrary}
+                  onNavigateReview={handleNavigateReview}
+                  onLeaveSharedReview={handleLeaveSharedReview}
+                />
+              </Suspense>
             </div>}
-          </>
+          </div>
         );
       }
       case "renaming":
         return (
-          <ImageRenamePage
-            active={active}
-            onOpenFilenameSettings={handleOpenFilenameSettings}
-          />
+          <Suspense fallback={<p role="status">Dateinamen werden geladen …</p>}>
+            <ImageRenamePage
+              active={active}
+              onOpenFilenameSettings={handleOpenFilenameSettings}
+            />
+          </Suspense>
         );
       case "settings":
         return (
-          <SettingsPage
-            active={active}
-            activeSection={settingsSection}
-            onNavigateSection={handleNavigateSettingsSection}
-            sharedLibrary={sharedLibrary}
-          />
+          <Suspense fallback={<p role="status">Einstellungen werden geladen …</p>}>
+            <SettingsPage
+              active={active}
+              activeSection={settingsSection}
+              onNavigateSection={handleNavigateSettingsSection}
+              sharedLibrary={sharedLibrary}
+            />
+          </Suspense>
         );
     }
   };
@@ -572,7 +593,7 @@ const App: React.FC = () => {
         navigation={navigation}
         sharedLibrary={sharedLibrary.resource}
         sharedLibraryReadError={sharedLibrary.readError}
-        onChangePage={navigation.resume}
+        onChangePage={navigation.openOverview}
         onShowReleaseNotes={openFullChangelog}
         onShowHelp={choosingHelpTrip ? cancelHelpTripChoice : () => showHelp("menu")}
         onImportStateChange={setImportDialogOpen}
@@ -651,7 +672,8 @@ const App: React.FC = () => {
         <HelpTour currentTopic={helpTopicForPage[page]} startIntroduction={helpView === "introduction"}
           choosingTrip={choosingHelpTrip} emptyPhotoLibrary={page === "people" && emptyPhotoLibrary}
           onClose={closeHelp} onOpenPage={openHelpDestination} onAdvance={advanceHelp}
-          onReturnToTopics={cancelHelpTripChoice} onShowWorkspace={navigation.resume}
+          onReturnToTopics={cancelHelpTripChoice}
+          onShowWorkspace={(target) => { if (target !== page) navigation.openOverview(target); }}
           introductionStep={introIndex} introductionResumable={introResumable}
           onIntroductionStep={setIntroStep}
           onIntroductionCompleted={() => setPreference("help_introduction_v2", "completed")}

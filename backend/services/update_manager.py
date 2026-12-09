@@ -208,6 +208,7 @@ class UpdateManager:
 
     def __init__(self, on_download_change: Callable[[dict[str, object]], None] | None = None) -> None:
         self._check_lock = threading.Lock()
+        self._release_fetch_lock = threading.Lock()
         self._last_checked = 0.0
         self._cached_result: dict[str, object] | None = None
         self._candidate: dict[str, str] | None = None
@@ -232,16 +233,28 @@ class UpdateManager:
     def check(
         self, current_version: str, variant: str, *, force: bool = False
     ) -> dict[str, object]:
+        def matches(result: dict[str, object] | None) -> bool:
+            return (result is not None and result.get("current_version") == current_version
+                    and result.get("build_variant") == variant)
+
         with self._check_lock:
-            now = time.monotonic()
+            observed = self._cached_result
             if (
                 not force
-                and self._cached_result is not None
-                and self._cached_result.get("current_version") == current_version
-                and self._cached_result.get("build_variant") == variant
-                and now - self._last_checked < UPDATE_CHECK_INTERVAL_SECONDS
+                and matches(observed)
+                and time.monotonic() - self._last_checked < UPDATE_CHECK_INTERVAL_SECONDS
             ):
-                return dict(self._cached_result)
+                return dict(observed)
+
+        # Serialize HTTP requests separately from the verified release state.
+        # Download and release-link actions can use the previous snapshot
+        # until a complete replacement is ready to publish.
+        with self._release_fetch_lock:
+            with self._check_lock:
+                cached = self._cached_result
+                if cached is not observed and matches(cached):
+                    return dict(cached)
+
             try:
                 with self._request(GITHUB_LATEST_RELEASE_URL) as response:
                     payload = json.loads(response.read().decode("utf-8"))
@@ -254,10 +267,11 @@ class UpdateManager:
                 raise UpdateError(
                     "Die aktuelle Version konnte nicht von GitHub abgerufen werden."
                 ) from exc
-            self._cached_result = result
-            self._candidate = candidate
-            self._last_checked = now
-            return dict(result)
+            with self._check_lock:
+                self._cached_result = result
+                self._candidate = candidate
+                self._last_checked = time.monotonic()
+                return dict(result)
 
     def get_cached_release(self, version: str) -> dict[str, object]:
         with self._check_lock:

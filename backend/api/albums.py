@@ -117,6 +117,8 @@ class _AlbumDraftSource(_AlbumDraftDates):
     bounds: _AlbumDraftBounds
     viewport: _AlbumDraftBounds
     hasSelection: bool
+    # Same camelCase spelling as the other draft fields the map stores.
+    favoritesOnly: bool | None = None
     journey: _AlbumDraftJourney | None = None
     trip: _AlbumDraftTrip | None = None
 

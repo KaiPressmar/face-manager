@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
+import { personLabel, usePersonStore } from "../../utils/personNames";
 import type { SharedLibraryController } from "../../hooks/useSharedLibrary";
 import { fetchSharedConflictEvidence, resolveSharedLibrary, sharedLibraryConflictFolder, type SharedLibraryConflict, type SharedLibraryDecision } from "../../utils/api";
 import { navigationHash } from "../../utils/navigation";
 import { pathBasename } from "../../utils/pathDisplay";
 import "../settings/shared-library.css";
+import "./shared-library-review.css";
 
 const CONFLICT_REASON: Record<string, string> = {
   different_decision: "Für dieses Gesicht gibt es unterschiedliche Entscheidungen.",
@@ -16,9 +18,10 @@ const CONFLICT_REASON: Record<string, string> = {
 };
 const DECISION_SIDES = ["local", "shared"] as const;
 
-function decisionLabel(decision: SharedLibraryDecision) {
+/** The shared side keeps the remote name; a local decision shows the local display name. */
+function decisionLabel(decision: SharedLibraryDecision, local = false) {
   switch (decision.kind) {
-    case "person": return decision.person_name || "Einer Person zugeordnet";
+    case "person": return decision.person_name ? (local ? personLabel(decision.person_name) : decision.person_name) : "Einer Person zugeordnet";
     case "unknown_person": return "Als unbekannte Person aussortiert";
     case "not_face": return "Als kein Gesicht aussortiert";
     case "unassigned": return "Ohne Namen";
@@ -27,14 +30,16 @@ function decisionLabel(decision: SharedLibraryDecision) {
   }
 }
 
-function DecisionPreview({ label, decision, image, loading, onDecoded, children }: {
+function DecisionPreview({ label, local, decision, image, loading, onDecoded, children }: {
   label: string;
+  local?: boolean;
   decision: SharedLibraryDecision;
   image?: string;
   loading: boolean;
   onDecoded: (valid: boolean) => void;
   children?: React.ReactNode;
 }) {
+  usePersonStore();
   const [imageError, setImageError] = useState(false);
   const canShow = image?.startsWith("data:image/jpeg;base64,") && !imageError;
   return (
@@ -55,13 +60,14 @@ function DecisionPreview({ label, decision, image, loading, onDecoded, children 
             onError={() => { setImageError(true); onDecoded(false); }} />
         ) : <p>{loading ? "Ausschnitt wird geladen …" : "Ausschnitt nicht verfügbar"}</p>}
       </div>
-      <strong>{decisionLabel(decision)}</strong>
+      <strong>{decisionLabel(decision, local)}</strong>
       {children}
     </article>
   );
 }
 
 export default function SharedLibraryReview({ controller }: { controller: SharedLibraryController }) {
+  usePersonStore();
   const { resource, readError, working, configured, refresh, mutate } = controller;
   const [selectedCase, setSelectedCase] = useState<SharedLibraryConflict | null>(null);
   const [needsReload, setNeedsReload] = useState(false);
@@ -219,15 +225,11 @@ export default function SharedLibraryReview({ controller }: { controller: Shared
         {!conflicts.length && count > 0 && <button className="secondary-button" type="button" onClick={() => void refresh(true)}>Stand neu laden</button>}
         <div className="shared-library__conflicts">
         {selectedCase && <section aria-labelledby="shared-library-case" className="shared-library__case">
-          <header className="shared-library__case-header" ref={caseHeader}>
+          <header className="shared-library__case-header shared-library__case-header--compact" ref={caseHeader}>
             <button type="button" className="secondary-button" disabled={working} onClick={closeCase}>
               <span aria-hidden="true">← </span>Zur Fallliste
             </button>
-            <div>
-              <h3 id="shared-library-case" tabIndex={-1} ref={caseHeading}>{pathBasename(selectedCase.relative_path)}</h3>
-              {selectedCase.relative_path !== pathBasename(selectedCase.relative_path) && <p>{selectedCase.relative_path}</p>}
-              {selectedCase.source_path && <p>Gemeinsamer Ordner: {selectedCase.source_path}</p>}
-            </div>
+            <h3 id="shared-library-case" tabIndex={-1} ref={caseHeading}>{pathBasename(selectedCase.relative_path)}</h3>
           </header>
           {stale ? <div className="settings-feedback settings-feedback--error">
             <p role="alert">Der Fall hat sich geändert.</p>
@@ -235,7 +237,6 @@ export default function SharedLibraryReview({ controller }: { controller: Shared
               onClick={() => void reloadCase()}>Aktuellen Fall laden</button>
           </div> : <>
             <p>{CONFLICT_REASON[selectedCase.reason] ?? "Dieser Fall braucht eine Prüfung."}</p>
-            {reviewMessage && <p className="shared-library__review-status" role="status">{reviewMessage}</p>}
             <div className="shared-library__decisions">
               {DECISION_SIDES.map((side) => {
                 const decision = selectedCase[side];
@@ -245,17 +246,18 @@ export default function SharedLibraryReview({ controller }: { controller: Shared
                 const actionLabel = concurrent ? `${label} übernehmen`
                   : side === "local" ? "Entscheidung dieses Geräts übernehmen" : "Entscheidung der Freigabe übernehmen";
                 return (
-                  <DecisionPreview key={`${side}-${previewKey}`} label={label} decision={decision} image={images?.[side]}
+                  <DecisionPreview key={`${side}-${previewKey}`} label={label} local={side === "local"} decision={decision} image={images?.[side]}
                     loading={previewLoading} onDecoded={(valid) => markCrop(side, valid)}>
                     {editable && choices.includes(side) && (
                       <button type="button" className="secondary-button" disabled={working || !cropsDecoded}
-                        aria-label={`${actionLabel} · ${decisionLabel(decision)}`}
+                        aria-label={`${actionLabel} · ${decisionLabel(decision, side === "local")}`}
                         onClick={() => void resolve(side)}>{actionLabel}</button>
                     )}
                   </DecisionPreview>
                 );
               })}
             </div>
+            {reviewMessage && <p className="shared-library__review-status" role="status">{reviewMessage}</p>}
             {previewFailed && <div className="settings-feedback settings-feedback--error">
               <p role="alert">Die geprüfte Vorschau konnte nicht geladen werden.</p>
               <button className="secondary-button" type="button" disabled={working}
@@ -271,12 +273,18 @@ export default function SharedLibraryReview({ controller }: { controller: Shared
               </div>
             </div>}
           </>}
+          {(selectedCase.relative_path !== pathBasename(selectedCase.relative_path) || selectedCase.source_path) &&
+            <details className="shared-library__case-location">
+              <summary>Speicherort des Fotos</summary>
+              {selectedCase.relative_path !== pathBasename(selectedCase.relative_path) && <p>{selectedCase.relative_path}</p>}
+              {selectedCase.source_path && <p>Gemeinsamer Ordner: {selectedCase.source_path}</p>}
+            </details>}
         </section>}
         <ul className="shared-library__case-list" hidden={Boolean(selectedCase)} ref={caseList}>
           {conflicts.map((item, index) => <li key={item.id}>
             <div>
               <strong>{item.relative_path}</strong>
-              <p>{decisionLabel(item.local)} · {decisionLabel(item.shared)}</p>
+              <p>{decisionLabel(item.local, true)} · {decisionLabel(item.shared)}</p>
               {item.source_path && <p>{item.source_path}</p>}
             </div>
             <button type="button" className="secondary-button" aria-label={`Fall prüfen: ${item.relative_path}${item.source_path ? ` · ${item.source_path}` : ""} · ${index + 1} von ${conflicts.length}`}

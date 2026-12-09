@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FaceImage, fetchImageDetail, fetchImages, fetchImportQueue, ImagePage, type ImportQueueState } from "../../utils/api";
+import { FaceImage, fetchImageDetail, fetchImages, fetchImportQueue, ImagePage, type AutoClusterTaskState, type ImportQueueState } from "../../utils/api";
 import type { GeoPhotoSelection } from "../../utils/geoPhotoSelection";
 import LibraryFilterBar from "../shared/LibraryFilterBar";
 import ImageGrid, {
@@ -7,18 +7,23 @@ import ImageGrid, {
   type ImageGridSize,
 } from "./ImageGrid";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
+import PhotoComparisonDialog from "./PhotoComparisonDialog";
+import { SavedPhotoFilters } from "../shared/SavedFilters";
 import { countWithLabel } from "../../utils/germanFormatting";
 import FolderFilterModal from "../shared/FolderFilterModal";
 import FolderPickerModal from "../shared/FolderPickerModal";
 import ImportSourcesDialog from "../import/ImportSourcesDialog";
 import AlbumPickerDialog, { AlbumLibraryDialog } from "../shared/AlbumPickerDialog";
 import { removePhotoAlbumImages, updatePhotoAlbum, usePhotoAlbums, type PhotoAlbum } from "../../utils/photoAlbums";
-import { subscribeToTopic } from "../../utils/events";
+import { subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
 import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import type { NavigateToFaceGroup } from "./FaceOverlay";
+import type { VisualSearchScope } from "../visual-search/VisualSearchDialog";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { useUiPreferences } from "../../hooks/useUiPreferences";
-import "../visual-search/visual-search-entry.css";
+import { useFavoritesRefresh } from "../../utils/favorites";
+import { updateFavoritesChunked } from "../shared/favoriteChunks";
+import { FavoriteHeartIcon } from "../shared/FavoriteToggle";
 
 const SemanticSearchDialog = lazy(() => import("../visual-search/SemanticSearchDialog"));
 const VisualSearchDialog = lazy(() => import("../visual-search/VisualSearchDialog"));
@@ -63,6 +68,12 @@ interface PhotoWorkspace {
 }
 
 type PhotoWorkspacePosition = Pick<PhotoWorkspace, "queryKey" | "loadedCount" | "scrollTop" | "selection">;
+type PhotoRefresh = "import-progress" | "import-completed" | "full";
+type PhotoLibraryUpdate = { reason?: string; source?: "import" | "recluster" };
+const REFRESH_PRIORITY: Record<PhotoRefresh, number> = { "import-progress": 1, "import-completed": 2, full: 3 };
+type ReclusterStatus = NonNullable<AutoClusterTaskState["task"]>["status"];
+const reclusterStopped = (status?: ReclusterStatus) =>
+  status === "paused" || status === "completed" || status === "cancelled" || status === "failed";
 
 function applyImageGeometry(image: FaceImage, geometry?: ResolvedImageGeometry): FaceImage {
   if (!geometry || (image.image_width && image.image_height)) return image;
@@ -162,6 +173,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const [photoSearch, setPhotoSearch] = useState("");
   const [displayedPhotoSearch, setDisplayedPhotoSearch] = useState("");
   const photoSearchInput = useRef<HTMLInputElement>(null);
+  const searchModesId = useId();
+  const searchModesButton = useRef<HTMLButtonElement>(null);
+  const [searchModesOpen, setSearchModesOpen] = useState(false);
   const [showFolderFilter, setShowFolderFilter] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showImportSources, setShowImportSources] = useState(false);
@@ -179,6 +193,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const [selectedAlbumImages, setSelectedAlbumImages] = useState<ReadonlySet<number> | null>(null);
   const selectedAlbumImagesRef = useRef(selectedAlbumImages);
   const selectionAnchor = useRef<number | null>(null);
+  const [comparison, setComparison] = useState<readonly [FaceImage, FaceImage]>();
   const photoSelectionActive = selectedAlbumImages !== null;
   const [albumStatus, setAlbumStatus] = useState<{ text: string; error?: boolean }>();
   const [albumPending, setAlbumPending] = useState(false);
@@ -186,6 +201,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const { albums, loading: albumsLoading, error: albumsError, reload: reloadAlbums } = usePhotoAlbums(active);
   const albumId = geoSelection?.album_id;
   const activeAlbum = albums.find((album) => album.id === albumId);
+  const favoritesOnly = Boolean(geoSelection?.favorites_only);
   // Archived faces are hidden unless explicitly filtered for.
   const [faceStatuses, setFaceStatuses] = useState<string[]>([]);
   const [faceOverlayMode, setFaceOverlayMode] = useState<FaceOverlayMode>("all");
@@ -243,7 +259,15 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const hasActivatedLiveRefreshRef = useRef(false);
   const liveRevision = useRef(0);
   const appliedLiveRevision = useRef(0);
+  const pendingPhotoRefresh = useRef<PhotoRefresh>();
+  const reclusterChangedPhotos = useRef(false);
+  const reclusterStatus = useRef<ReclusterStatus>();
+  const photoConnection = useRef<"connecting" | "open" | "closed">();
+  const photoConnectionOpened = useRef(false);
   const handledRetry = useRef(0);
+  // Only a favorites-filtered list changes with a heart; other lists keep their
+  // loaded pages and show the live state through the favorites store.
+  useFavoritesRefresh(favoritesOnly, () => setRetryRefresh((value) => value + 1));
 
   useLayoutEffect(() => {
     selectedAlbumImagesRef.current = selectedAlbumImages;
@@ -307,10 +331,12 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       setGroupingMode(snapshot?.sortBy ?? "date");
       setSortDirection(snapshot?.sortDirection ?? "desc");
       setSelectedAlbumImages(null);
+      setComparison(undefined);
       setAlbumPickerIds(null);
       setShowAlbumLibrary(false);
       setShowVisualSearch(false);
       setShowSemanticSearch(false);
+      setSearchModesOpen(false);
       setShowFolderFilter(false);
       setShowImport(false);
       setShowImportSources(false);
@@ -430,6 +456,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         limit: PAGE_SIZE,
         offset,
         signal,
+        prefetch: true,
       });
       if (
         signal?.aborted || !isMountedRef.current ||
@@ -590,21 +617,74 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
     };
     const keepPhotoView = () => galleryOpen.current || selectedAlbumImagesRef.current !== null ||
       (pageHeaderRef.current?.closest(".page-content")?.scrollTop ?? 0) >= 80;
-    const storeLiveChange = (update: { reason?: string }) => {
+    const queueRefreshKind = (kind: PhotoRefresh) => {
+      const current = pendingPhotoRefresh.current;
+      if (!current || REFRESH_PRIORITY[kind] >= REFRESH_PRIORITY[current]) pendingPhotoRefresh.current = kind;
+    };
+    const markDirty = (kind: PhotoRefresh) => {
+      queueRefreshKind(kind);
+      liveRevision.current += 1;
+    };
+    const storeLiveChange = (update: PhotoLibraryUpdate) => {
       closeGalleryAfterRestore(update);
       if (update?.reason === "library_identity") return false;
-      // Large, deep views reconcile at import completion. Re-reading every
-      // previously loaded page for each checkpoint competes with the import.
-      if (update?.reason === "background_progress" && loadedCountRef.current > REFRESH_PAGE_SIZE && !keepPhotoView()) return false;
-      liveRevision.current += 1;
+      if (update?.reason === "database_import") {
+        reclusterChangedPhotos.current = false;
+        reclusterStatus.current = undefined;
+        pendingPhotoRefresh.current = undefined;
+      }
+      if (update?.reason === "background_progress" && update.source === "recluster") {
+        // Individual group commits may change many photo memberships. Let the
+        // review view follow checkpoints; refresh the photo grid after the pass.
+        if (reclusterStopped(reclusterStatus.current)) {
+          markDirty("full");
+          return true;
+        }
+        reclusterChangedPhotos.current = true;
+        return false;
+      }
+      if (update?.reason === "background_progress" && !update.source &&
+          loadedCountRef.current > REFRESH_PAGE_SIZE && !keepPhotoView()) return false;
+      if (update?.reason === "autocluster") reclusterChangedPhotos.current = false;
+      if (update?.reason === "background_progress" && update.source === "import") {
+        markDirty("import-progress");
+      } else if (update?.reason === "import_completed" || update?.reason === "background_progress") {
+        markDirty("import-completed");
+      } else {
+        markDirty("full");
+      }
       return true;
     };
-    if (!active) return subscribeToTopic<{ reason?: string }>("clusters", storeLiveChange);
+    const subscribeRefresh = (refresh: (delay: number, replace: boolean) => void) => {
+      const unsubscribeClusters = subscribeToTopic<PhotoLibraryUpdate>("clusters", (update) => {
+        if (!storeLiveChange(update)) return;
+        const checkpoint = update?.reason === "background_progress";
+        refresh(checkpoint ? LIVE_REFRESH_BATCH_MS : FINAL_REFRESH_DELAY_MS, !checkpoint);
+      });
+      const unsubscribeTasks = subscribeToTopic<AutoClusterTaskState>("autocluster", ({ task }) => {
+        reclusterStatus.current = task?.status;
+        if (!reclusterChangedPhotos.current || !reclusterStopped(task?.status)) return;
+        reclusterChangedPhotos.current = false;
+        markDirty("full");
+        refresh(FINAL_REFRESH_DELAY_MS, true);
+      });
+      const unsubscribeConnection = subscribeToConnectionStatus((status) => {
+        const previous = photoConnection.current;
+        photoConnection.current = status;
+        if (status !== "open") return;
+        if (photoConnectionOpened.current && previous !== "open") {
+          markDirty("full");
+          refresh(FINAL_REFRESH_DELAY_MS, true);
+        }
+        photoConnectionOpened.current = true;
+      });
+      return () => { unsubscribeClusters(); unsubscribeTasks(); unsubscribeConnection(); };
+    };
+    if (!active) return subscribeRefresh(() => {});
     let isMounted = true;
     const libraryTotalRequest = new AbortController();
     let refreshInFlight = false;
     let refreshPending = false;
-    let importChanged = false;
     let userBusyUntil = 0;
     const captureViewportAnchor = (fresh: ReadonlyMap<number, FaceImage>, requestId: number) => {
       const scroller = pageHeaderRef.current?.closest(".page-content");
@@ -624,22 +704,23 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       return null;
     };
 
-    const refreshVisibleImages = async (preserveViewport: boolean, checkImport: boolean) => {
+    const refreshVisibleImages = async (preserveViewport: boolean, kind: PhotoRefresh) => {
       const requestId = latestQueryRef.current;
       const request = new AbortController();
       refreshImagesRequestRef.current = request;
       const count = loadedCountRef.current;
       try {
-        if (checkImport && !showNewPhotos.current && (keepPhotoView() || newPhotosRef.current > 0)) {
+        const deepImport = kind === "import-progress" && count > REFRESH_PAGE_SIZE;
+        if (kind !== "full" && !showNewPhotos.current && (deepImport || keepPhotoView() || newPhotosRef.current > 0)) {
           const preview = await fetchImages({
             folders: selectedFolders, persons: selectedPersons, search: photoSearch, faceStatuses, selection: geoSelection,
-            limit: 1, signal: request.signal,
+            sortBy: groupingMode, sortDirection, limit: 1, signal: request.signal,
           });
           if (request.signal.aborted || !isMounted || latestQueryRef.current !== requestId) return false;
           const added = Math.max(0, preview.total - totalImagesRef.current);
           newPhotosRef.current = added;
           setNewPhotos(added);
-          if (added > 0) return true;
+          if (added > 0 || kind === "import-progress") return true;
         }
 
         const freshById = new Map<number, FaceImage>();
@@ -753,16 +834,21 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       refreshInFlight = true;
       const requestId = latestQueryRef.current;
       const revision = liveRevision.current;
-      const checkImport = importChanged;
-      importChanged = false;
+      const kind = pendingPhotoRefresh.current ?? "full";
+      pendingPhotoRefresh.current = undefined;
+      const preserveDuringImport = kind === "import-progress" && !showNewPhotos.current &&
+        (loadedCountRef.current > REFRESH_PAGE_SIZE || keepPhotoView() || newPhotosRef.current > 0);
       try {
         const [imagesUpdated, totalUpdated] = await Promise.all([
-          refreshVisibleImages(preserveViewport, checkImport),
-          refreshLibraryTotal(),
+          refreshVisibleImages(preserveViewport, kind),
+          preserveDuringImport ? Promise.resolve(true) : refreshLibraryTotal(),
         ]);
         if (isMounted && latestQueryRef.current === requestId) {
-          if (imagesUpdated && totalUpdated) appliedLiveRevision.current = revision;
-          if (!imagesUpdated) importChanged ||= checkImport;
+          if (imagesUpdated && totalUpdated) {
+            appliedLiveRevision.current = revision;
+          } else {
+            queueRefreshKind(kind);
+          }
           setRefreshError(!imagesUpdated || !totalUpdated);
         }
       } finally {
@@ -804,19 +890,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
     document.addEventListener("scroll", noteUserActivity, true);
     document.addEventListener("pointerdown", noteUserActivity, true);
     window.addEventListener("focus", refreshIfChanged);
-    const unsubscribeClusters = subscribeToTopic<{ reason?: string }>(
-      "clusters",
-      (update) => {
-        if (!storeLiveChange(update)) return;
-        const isBackgroundCheckpoint = update?.reason === "background_progress";
-        importChanged ||= isBackgroundCheckpoint || update?.reason === "import_completed";
-        scheduleRefresh(
-          true,
-          isBackgroundCheckpoint ? LIVE_REFRESH_BATCH_MS : FINAL_REFRESH_DELAY_MS,
-          !isBackgroundCheckpoint,
-        );
-      },
-    );
+    const unsubscribeRefresh = subscribeRefresh((delay, replace) => scheduleRefresh(true, delay, replace));
 
     if (retryRefresh !== handledRetry.current) {
       handledRetry.current = retryRefresh;
@@ -839,7 +913,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         window.clearTimeout(liveRefreshTimerRef.current);
         liveRefreshTimerRef.current = null;
       }
-      unsubscribeClusters();
+      unsubscribeRefresh();
       document.removeEventListener("visibilitychange", refreshIfChanged);
       document.removeEventListener("scroll", noteUserActivity, true);
       document.removeEventListener("pointerdown", noteUserActivity, true);
@@ -924,6 +998,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
     Boolean(geoSelection || photoSearchDraft.trim()) || selectedPersons.length > 0 ||
     selectedFolders.length > 0 ||
     faceStatuses.length > 0;
+  const otherFiltersActive = Boolean(photoSearchDraft.trim()) || selectedPersons.length > 0 ||
+    selectedFolders.length > 0 || faceStatuses.length > 0 ||
+    Boolean(geoSelection && Object.entries(geoSelection).some(([key, value]) => key !== "favorites_only" && value !== undefined));
   // Only the unfiltered total can decide whether setup is still required.
   // The current result may legitimately be empty for a status/person/folder.
   const knownLibraryTotal =
@@ -968,6 +1045,13 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
     IMAGE_GRID_SIZE_OPTIONS.findIndex((option) => option.value === imageGridSize),
   );
 
+  const openPhotoSearchMode = (mode: "visual" | "semantic") => {
+    searchModesButton.current?.focus({ preventScroll: true });
+    setSearchModesOpen(false);
+    if (mode === "visual") setShowVisualSearch(true);
+    else setShowSemanticSearch(true);
+  };
+
   const pageHeader = (
     <header ref={pageHeaderRef} className="people-page-heading people-page-heading--with-actions">
       <h1>Bilder</h1>
@@ -975,7 +1059,10 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         onClick={() => setShowImportSources(true)}>Ordner verwalten</button>
     </header>
   );
-  const visualSearchScope = activeAlbum ? { albumId: activeAlbum.id, label: `Album „${activeAlbum.name}“` } : undefined;
+  const visualSearchScope: VisualSearchScope | undefined = activeAlbum
+    ? { albumId: activeAlbum.id, label: favoritesOnly ? `Album „${activeAlbum.name}“, nur Favoriten` : `Album „${activeAlbum.name}“`,
+      ...(favoritesOnly && { favoritesOnly: true as const }) }
+    : favoritesOnly ? { favoritesOnly: true, label: "Favoriten" } : undefined;
 
   const importDialog = showImport && (
     <FolderPickerModal onClose={(started) => {
@@ -1013,13 +1100,18 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   } else if (endDate) {
     dateRange = `Bis ${displayDate(endDate)}`;
   }
+  const setFavoritesFilter = (enabled: boolean) => {
+    if (enabled === favoritesOnly) return;
+    checkpoint();
+    onChangeGeoSelection({ ...geoSelection, favorites_only: enabled ? true : undefined });
+  };
   const setDateRange = (from?: string, to?: string) => {
     if (startDate === from && endDate === to) return;
     checkpoint();
     onChangeGeoSelection({ ...geoSelection, from_date: from, to_date: to });
   };
   const activeFilterChips = (geoSelection?.import_job_id || albumId || geoSelection?.bounds || startDate || endDate ||
-    geoSelection?.image_ids) ? <>
+    geoSelection?.image_ids || favoritesOnly) ? <>
       {geoSelection?.import_job_id && <button type="button" data-remove-filter aria-label="Importfilter entfernen"
         onClick={() => onChangeGeoSelection({ ...geoSelection, import_job_id: undefined })}>
         Ausgewählter Import <b aria-hidden="true">×</b>
@@ -1033,6 +1125,10 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         onClick={() => onChangeGeoSelection({ ...geoSelection, bounds: undefined })}>
         Kartenausschnitt <b aria-hidden="true">×</b>
       </button>}
+      {favoritesOnly && <button type="button" data-remove-filter aria-label="Favoritenfilter entfernen"
+        onClick={() => setFavoritesFilter(false)}>
+        Favoriten <b aria-hidden="true">×</b>
+      </button>}
       {(startDate || endDate) && <button type="button" data-remove-filter aria-label="Aufnahmezeitraum entfernen"
         onClick={() => setDateRange()}>
         {dateRange} <b aria-hidden="true">×</b>
@@ -1045,7 +1141,10 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       </button>}
     </> : undefined;
   const selectedCount = selectedAlbumImages?.size ?? 0;
+  const selectionBlocked = albumPending || staleResults || isLoading || loadError;
+  const comparisonPhotos = selectedCount === 2 ? images.filter((image) => selectedAlbumImages?.has(image.id)) : [];
   const toggleAlbumPhoto = useCallback((id: number, extend: boolean) => {
+    if (selectionBlocked) return;
     if (extend && selectionAnchor.current !== null) {
       const start = images.findIndex((image) => image.id === selectionAnchor.current);
       const end = images.findIndex((image) => image.id === id);
@@ -1058,13 +1157,26 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
 
     selectionAnchor.current = id;
     setSelectedAlbumImages((current) => {
-      if (!current) return null;
-      const next = new Set(current);
+      const next = new Set(current ?? []);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  }, [images]);
+  }, [images, selectionBlocked]);
+  const selectLoaded = () => {
+    if (selectionBlocked) return;
+    selectionAnchor.current = null;
+    setSelectedAlbumImages((current) => new Set([...(current ?? []), ...images.map((image) => image.id)]));
+  };
+  const endSelection = () => {
+    if (albumPending) return;
+    const target = images.length > 0 && !staleResults && !isLoading && !loadError
+      ? albumSelectionButton.current : albumLibraryButton.current;
+    target?.focus({ preventScroll: true });
+    selectionAnchor.current = null;
+    setAlbumStatus(undefined);
+    setSelectedAlbumImages(null);
+  };
   const updateActiveAlbum = async (removal?: NonNullable<typeof albumRemoval>) => {
     if (!albumId || albumMutation.current || staleResults || isLoading || loadError ||
         (removal && removal.albumId !== albumId)) {
@@ -1089,6 +1201,26 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
     } catch (error) {
       if (removal) throw error;
       setAlbumStatus({ text: error instanceof Error ? error.message : "Das Album konnte nicht bearbeitet werden.", error: true });
+    } finally {
+      albumMutation.current = false;
+      setAlbumPending(false);
+    }
+  };
+  // Marks every selected photo, including ones that are not loaded in the grid.
+  const updateSelectedFavorites = async (favorite: boolean) => {
+    if (albumMutation.current || staleResults || isLoading || loadError || !selectedAlbumImages?.size) return;
+    const ids = [...selectedAlbumImages];
+    albumMutation.current = true;
+    setAlbumPending(true);
+    setAlbumStatus(undefined);
+    try {
+      await updateFavoritesChunked(ids, favorite);
+      selectionAnchor.current = null;
+      setSelectedAlbumImages(null);
+      setAlbumStatus({ text: `${countWithLabel(ids.length, "Foto", "Fotos")} ${favorite ? "zu Favoriten hinzugefügt" : "aus Favoriten entfernt"}.` });
+      window.requestAnimationFrame(() => albumSelectionButton.current?.focus({ preventScroll: true }));
+    } catch (error) {
+      setAlbumStatus({ text: error instanceof Error ? error.message : "Die Favoriten konnten nicht gespeichert werden.", error: true });
     } finally {
       albumMutation.current = false;
       setAlbumPending(false);
@@ -1185,6 +1317,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         resultNoun="Bilder"
         resultSingular="Bild"
         resultsUnavailable={loadError}
+        photoPanelContext={active ? queryRevision : -1}
         photoSearch={<div className="photo-library-search">
           <form className="filter-bar__photo-search" role="search" aria-label="Fotobibliothek" data-help-anchor="photo-search"
             onSubmit={(event) => {
@@ -1202,29 +1335,68 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
                   photoSearchInput.current?.focus({ preventScroll: true });
                 }}>×</button>}
             </div>
-            <button type="submit" className="filter-bar__control">Suchen</button>
+            <button type="submit" className="filter-bar__control photo-library-search__submit" aria-label="Suchen" title="Suchen">
+              <span className="photo-library-search__submit-icon" aria-hidden="true" />
+              <span className="photo-library-search__submit-label">Suchen</span>
+            </button>
           </form>
-          <div className="visual-search-entry-actions" role="group" aria-label="Weitere Fotosuchen">
-            <button type="button" className="filter-bar__control" data-help-anchor="visual-photo-search" aria-haspopup="dialog"
-              aria-label="Mit Bild suchen" onClick={() => setShowVisualSearch(true)}>
-              <span className="visual-search-entry-actions__full">Mit Bild suchen</span>
-              <span className="visual-search-entry-actions__compact">Mit Bild</span>
+          <div className="photo-library-search__modes" onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setSearchModesOpen(false);
+          }} onKeyDown={(event) => {
+            if (!searchModesOpen || event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            searchModesButton.current?.focus({ preventScroll: true });
+            setSearchModesOpen(false);
+          }}>
+            <button ref={searchModesButton} type="button" className="filter-bar__control"
+              data-help-anchor="visual-photo-search" aria-expanded={searchModesOpen} aria-controls={searchModesId}
+              onClick={() => setSearchModesOpen((open) => !open)}>
+              Sucharten
             </button>
-            <button type="button" className="filter-bar__control" aria-haspopup="dialog"
-              aria-label="Fotos nach Inhalt suchen" onClick={() => setShowSemanticSearch(true)}>
-              <span className="visual-search-entry-actions__full">Fotos nach Inhalt suchen</span>
-              <span className="visual-search-entry-actions__compact">Nach Inhalt</span>
-            </button>
+            <div id={searchModesId} hidden={!searchModesOpen} className="photo-library-search__modes-panel"
+              role="group" aria-label="Weitere Fotosuchen">
+              <button type="button" className="filter-bar__control" aria-haspopup="dialog"
+                onClick={() => openPhotoSearchMode("visual")}>Mit Bild suchen</button>
+              <button type="button" className="filter-bar__control" aria-haspopup="dialog"
+                onClick={() => openPhotoSearchMode("semantic")}>Fotos nach Inhalt suchen</button>
+            </div>
           </div>
         </div>}
         faceStatuses={faceStatuses}
         onFaceStatusesChange={setFaceStatuses}
         onResetFilters={hasActiveFilters ? resetFilters : undefined}
-        photoTools={<PhotoDateFilter from={startDate} to={endDate} onApply={setDateRange} />}
+        photoTools={<>
+          <PhotoDateFilter from={startDate} to={endDate} onApply={setDateRange} />
+          <SavedPhotoFilters
+            value={{ search: photoSearchDraft.trim(), folders: selectedFolders, persons: selectedPersons, statuses: faceStatuses,
+              fromDate: startDate, toDate: endDate, ...(favoritesOnly && { favoritesOnly: true }) }}
+            canSave={!geoSelection?.bounds && !geoSelection?.image_ids && !geoSelection?.import_job_id && !geoSelection?.visual_search && !albumId}
+            onApply={({ search, folders, persons, statuses, fromDate, toDate, favoritesOnly: onlyFavorites }) => {
+              checkpoint();
+              pendingResume.current = undefined;
+              // A saved filter without the favorites field clears the favorites filter.
+              if (geoSelection || fromDate || toDate || onlyFavorites) {
+                onChangeGeoSelection({ from_date: fromDate, to_date: toDate, favorites_only: onlyFavorites === true ? true : undefined });
+              }
+              setPhotoSearchDraft(search);
+              setPhotoSearch(search);
+              setSelectedFolders(folders);
+              setSelectedPersons(persons);
+              setFaceStatuses(statuses);
+            }} />
+        </>}
         activeFilters={activeFilterChips}
         actions={<>
           <button type="button" className={`filter-bar__control${albumId ? " filter-bar__control--active" : ""}`}
             ref={albumLibraryButton} onClick={openAlbumLibrary}>Alben</button>
+          <button type="button" className={`filter-bar__control filter-bar__control--favorites${favoritesOnly ? " filter-bar__control--active" : ""}`}
+            data-help-anchor="photo-favorites" aria-pressed={favoritesOnly}
+            title={favoritesOnly ? "Nur Favoriten werden angezeigt" : "Nur Favoriten anzeigen"}
+            onClick={() => setFavoritesFilter(!favoritesOnly)}>
+            <FavoriteHeartIcon filled={favoritesOnly} />
+            Favoriten
+          </button>
           {(images.length > 0 || selectedAlbumImages !== null) && <button type="button" className="filter-bar__control"
             ref={albumSelectionButton} aria-pressed={selectedAlbumImages !== null} disabled={albumPending || staleResults || isLoading || loadError}
             onClick={() => {
@@ -1289,7 +1461,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         </select>
       </LibraryFilterBar>
 
-      {selectedAlbumImages && <div ref={albumSelectionToolbar} className="photo-selection-toolbar" role="group" aria-label="Fotoauswahl für Alben">
+      {selectedAlbumImages && <div ref={albumSelectionToolbar} className="photo-selection-toolbar" role="group" aria-label="Fotoauswahl">
         <span className="photo-selection-toolbar__count" role="status">{selectedCount.toLocaleString("de-DE")} ausgewählt</span>
         <button type="button" className="neon-button" aria-label="Zum Album hinzufügen"
           disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
@@ -1297,13 +1469,19 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
           <span>Zum Album<span className="photo-selection-toolbar__album-label-suffix"> hinzufügen</span></span>
         </button>
         <div className="photo-selection-toolbar__actions">
+          <button type="button" className="secondary-button" title="Alle ausgewählten Fotos als Favoriten markieren"
+            disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
+            onClick={() => void updateSelectedFavorites(true)}>Zu Favoriten</button>
+          <button type="button" className="secondary-button" title="Alle ausgewählten Fotos aus den Favoriten entfernen"
+            disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
+            onClick={() => void updateSelectedFavorites(false)}>Aus Favoriten</button>
+          {selectedCount === 2 && <button type="button" className="secondary-button"
+            disabled={selectionBlocked || comparisonPhotos.length !== 2}
+            onClick={() => setComparison([comparisonPhotos[0], comparisonPhotos[1]])}>Fotos vergleichen</button>}
           <button ref={selectLoadedPhotosButton} type="button" className="secondary-button"
             disabled={albumPending || staleResults || isLoading || loadError}
             aria-label={`Geladene Fotos auswählen (${images.length.toLocaleString("de-DE")})`}
-            onClick={() => {
-              selectionAnchor.current = null;
-              setSelectedAlbumImages((current) => current && new Set([...current, ...images.map((image) => image.id)]));
-            }}>Geladene wählen ({images.length.toLocaleString("de-DE")})</button>
+            onClick={selectLoaded}>Geladene wählen ({images.length.toLocaleString("de-DE")})</button>
           <button type="button" className="secondary-button"
             disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
             onClick={() => {
@@ -1322,13 +1500,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
           </>}
         </div>
         <button type="button" className="secondary-button photo-selection-toolbar__close" aria-label="Auswahl beenden"
-          title="Auswahl beenden" disabled={albumPending} onClick={() => {
-          const focusTarget = images.length > 0 && !staleResults && !isLoading && !loadError
-            ? albumSelectionButton.current : albumLibraryButton.current;
-          focusTarget?.focus();
-          setAlbumStatus(undefined);
-          setSelectedAlbumImages(null);
-        }}>×</button>
+          title="Auswahl beenden" disabled={albumPending} onClick={endSelection}>×</button>
       </div>}
       {albumStatus && <p className="image-grid-status" role={albumStatus.error ? "alert" : "status"}>{albumStatus.text}</p>}
 
@@ -1365,6 +1537,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         images={searchResultsPending ? [] : images}
         isLoading={searchResultsPending || ((isLoading || staleResults) && images.length === 0)}
         interactionsDisabled={staleResults || isLoading || loadError}
+        gallerySelectionStale={staleResults}
         isUpdating={isLoading}
         hasMore={hasMore && !staleResults && !loadMoreError && !loadError}
         hasUnloadedPhotos={totalImages > images.length}
@@ -1378,7 +1551,14 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         galleryReturnFocusRef={albumLibraryButton}
         onLoadMore={loadMoreImages}
         onImageGeometryNeeded={requestImageGeometry}
-        photoSelection={selectedAlbumImages ? { ids: selectedAlbumImages, onToggle: toggleAlbumPhoto } : undefined}
+        emptyState={favoritesOnly ? (otherFiltersActive
+          ? { title: "Keine Favoriten für diese Filter.", text: "Ändere die aktiven Filter, um andere Bilder zu sehen." }
+          : { title: "Noch keine Favoriten. Markiere Fotos mit dem Herz, um sie hier zu sammeln." }) : undefined}
+        photoSelection={selectedAlbumImages ?? undefined}
+        onToggleSelection={toggleAlbumPhoto}
+        onSelectLoaded={selectLoaded}
+        onEndSelection={endSelection}
+        onAddToAlbum={(ids) => { if (!selectionBlocked) setAlbumPickerIds(ids); }}
         onManualFaceSaved={(detail, faceId) => {
           if (faceStatuses.length && !faceStatuses.includes("active")) return;
           const face = detail.faces.find((item) => item.id === faceId);
@@ -1403,6 +1583,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         />
       )}
 
+      {active && comparison && <PhotoComparisonDialog photos={comparison} favorites onClose={() => setComparison(undefined)} />}
+
       {showFolderFilter && (
         <FolderFilterModal
           selected={selectedFolders}
@@ -1417,8 +1599,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       {importSourcesDialog}
       {albumDialogs}
       {active && showSemanticSearch && <Suspense fallback={null}>
-        <SemanticSearchDialog scope={albumId || startDate || endDate
-          ? { album_id: albumId, from_date: startDate, to_date: endDate } : undefined}
+        <SemanticSearchDialog scope={albumId || startDate || endDate || favoritesOnly
+          ? { album_id: albumId, from_date: startDate, to_date: endDate, ...(favoritesOnly && { favoritesOnly: true as const }) } : undefined}
           onClose={() => setShowSemanticSearch(false)} />
       </Suspense>}
       {active && showVisualSearch && <Suspense fallback={null}>

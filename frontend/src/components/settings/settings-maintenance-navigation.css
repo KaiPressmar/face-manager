@@ -265,3 +265,13 @@
     min-block-size: 44px;
   }
 }
+
+/* The name form applies to every person, so it sits above both rule columns. */
+.settings-page .filename-rule-card--name {
+  display: flex;
+  margin-block-end: 20px;
+}
+
+.settings-page .filename-rule-card--name .settings-format-presets {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+}

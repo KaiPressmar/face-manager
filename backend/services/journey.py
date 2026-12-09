@@ -241,13 +241,15 @@ def _capture_clock(row) -> tuple[datetime | None, bool]:
 
 def list_journey(
     from_date: date | None, to_date: date | None, bounds: GeoBounds | None = None, detail: JourneyDetail = "trip",
-    *, album_id: str | None = None,
+    *, album_id: str | None = None, favorites_only: bool = False,
 ) -> dict:
     scope_filter, parameters = photo_selection_sql(GeoPhotoSelection(
-        from_date=from_date, to_date=to_date, album_id=album_id,
+        from_date=from_date, to_date=to_date, album_id=album_id, favorites_only=favorites_only,
     ))
     area_filter, area_parameters = photo_selection_sql(GeoPhotoSelection(bounds=bounds))
-    undated_filter, undated_parameters = photo_selection_sql(GeoPhotoSelection(bounds=bounds, album_id=album_id))
+    undated_filter, undated_parameters = photo_selection_sql(GeoPhotoSelection(
+        bounds=bounds, album_id=album_id, favorites_only=favorites_only,
+    ))
 
     with closing(get_conn()) as connection:
         connection.execute("BEGIN")
@@ -303,7 +305,7 @@ def list_journey(
                     eligible = wall is not None and verified and row["latitude"] is None and row["longitude"] is None
                     unlocated.append(_UnlocatedCapture(row["id"], display_time.replace(tzinfo=None), utc, eligible))
         def has_hidden_observation(start, end):
-            # Album and date filters can hide a genuine intervening observation.
+            # Album, date and favorite filters can hide a genuine intervening observation.
             start_text, end_text = start.isoformat(), end.isoformat()
             return connection.execute(
                 f"""SELECT 1 FROM image i
@@ -318,7 +320,7 @@ def list_journey(
         journey = build_journey(observations, detail)
         _infer_stop_membership(
             journey, observations, unlocated,
-            has_hidden_observation=has_hidden_observation if from_date or to_date or album_id else None,
+            has_hidden_observation=has_hidden_observation if from_date or to_date or album_id or favorites_only else None,
         )
     return {
         **journey,
@@ -330,10 +332,13 @@ def list_journey(
 
 def get_journey(
     from_date: date | None = None, to_date: date | None = None,
-    bounds: GeoBounds | None = None, detail: JourneyDetail = "trip", *, album_id: str | None = None,
+    bounds: GeoBounds | None = None, detail: JourneyDetail = "trip", *,
+    album_id: str | None = None, favorites_only: bool = False,
 ):
     try:
-        validate_photo_selection(GeoPhotoSelection(bounds=bounds, from_date=from_date, to_date=to_date, album_id=album_id))
+        validate_photo_selection(GeoPhotoSelection(
+            bounds=bounds, from_date=from_date, to_date=to_date, album_id=album_id, favorites_only=favorites_only,
+        ))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return list_journey(from_date, to_date, bounds, detail, album_id=album_id)
+    return list_journey(from_date, to_date, bounds, detail, album_id=album_id, favorites_only=favorites_only)

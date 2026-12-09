@@ -7,6 +7,9 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
   let enabled = false;
   let boosted = false;
   let paused = false;
+  let indexed = 2;
+  let showDiagnostics = false;
+  let failNextStatus = false;
   let albumId;
   let query;
   let releaseBoost;
@@ -14,8 +17,10 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
   const zip = Buffer.from('mock pack for the upload contract');
   const status = () => ({
     enabled, paused, state: enabled ? paused ? 'paused' : 'indexing' : 'disabled',
-    indexed: enabled ? 2 : 0, total: 85, unavailable: 0, limit: 50000, encoder_version: 'fixture',
+    indexed: enabled ? indexed : 0, total: 85, unavailable: 0, limit: 50000, encoder_version: 'fixture',
     model_installed: installed, model_bytes: 377366538, model_health: installed ? 'ready' : 'missing',
+    ...(showDiagnostics && { phase: 'waiting', blocked_reason: 'model_memory', waiting_seconds: 154,
+      last_commit_at: 1700000000, unavailable: 2 }),
   });
 
   try {
@@ -32,6 +37,11 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     await page.route('**/api/semantic-search/**', (route) => {
       const request = route.request();
       const endpoint = new URL(request.url()).pathname.split('/').at(-1);
+      if (endpoint === 'status' && request.method() === 'GET' && failNextStatus) {
+        failNextStatus = false;
+        indexed = 3;
+        return route.fulfill({ status: 503, json: { detail: 'Status vorübergehend nicht erreichbar.' } });
+      }
       if (endpoint === 'model') {
         assert.equal(request.method(), 'POST');
         assert.equal(request.headers()['content-type'], 'application/zip');
@@ -59,7 +69,9 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
         boosted = true;
       }
       if (route.request().method() === 'DELETE') boosted = false;
-      return route.fulfill({ json: { boosted, workers: boosted ? 4 : 1, expires_at: null } });
+      return route.fulfill({ json: { boosted, workers: boosted ? 4 : 1, expires_at: null,
+        ...(showDiagnostics && { index_mode: 'import', index_lane_limit: 2, active_workers: 1 }),
+      } });
     });
     await page.route('**/api/runtime', (route) => route.fulfill({
       json: { provider_state: 'idle', provider_reason: 'not_checked', provider_initialized: false },
@@ -75,7 +87,13 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     await page.getByRole('button', { name: 'Aufnahmezeitraum entfernen' }).waitFor();
     const opener = page.getByRole('button', { name: 'Fotos nach Inhalt suchen', exact: true });
     const dialog = page.getByRole('dialog', { name: 'Fotos nach Inhalt suchen', exact: true });
-    await opener.click();
+    const modes = page.getByRole('button', { name: 'Sucharten', exact: true });
+    await modes.press('Enter');
+    await opener.press('Escape');
+    await opener.waitFor({ state: 'hidden' });
+    await modes.and(page.locator(':focus')).waitFor();
+    await modes.press('Enter');
+    await opener.press('Enter');
     await dialog.getByRole('button', { name: 'Modell herunterladen und installieren' }).click();
     await dialog.getByText('Das Modellpaket ist gerade nicht erreichbar.', { exact: true }).waitFor();
     await dialog.locator('input[type="file"]').setInputFiles({ name: 'Modell.zip', mimeType: 'application/zip', buffer: zip });
@@ -84,6 +102,13 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     await dialog.getByRole('button', { name: 'Modell herunterladen und installieren' }).click();
     await dialog.getByRole('button', { name: 'Inhaltssuche aktivieren' }).click();
     assert.equal(downloadAttempts, 2);
+    await dialog.getByText('Inhaltssuche verwalten', { exact: true }).click();
+    await dialog.getByText('2 von 85 Fotos erfasst', { exact: false }).waitFor();
+    failNextStatus = true;
+    await dialog.getByRole('alert').filter({ hasText: 'Status vorübergehend nicht erreichbar.' }).waitFor();
+    await dialog.getByText('3 von 85 Fotos erfasst', { exact: false }).waitFor();
+    assert.equal(await dialog.getByRole('button', { name: 'Status erneut laden' }).count(), 0);
+    await dialog.getByText('Inhaltssuche verwalten', { exact: true }).click();
     await dialog.getByRole('searchbox', { name: 'Fotoinhalt beschreiben' }).fill('Hund am Strand');
     await dialog.getByRole('button', { name: 'Nach Inhalt suchen', exact: true }).click();
     await dialog.getByRole('button', { name: first.filename, exact: true }).waitFor();
@@ -101,10 +126,28 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     await picker.getByRole('button', { name: 'Zur Liste hinzufügen' }).click();
     await picker.getByRole('button', { name: 'Bilder hinzufügen', exact: true }).click();
     await page.getByText('1 Ordner eingereiht', { exact: true }).waitFor();
+    showDiagnostics = true;
+    await page.route('**/api/visual-search/status', (route) => route.fulfill({ json: {
+      enabled: true, paused: false, state: 'indexing', phase: 'reconciling',
+      indexed: 12, total: 85, unavailable: 0, limit: 50000, encoder_version: 'fixture',
+      last_commit_at: 1700000042, blocked_reason: 'some_future_reason',
+    } }));
     const activities = page.getByRole('button', { name: /^Aktivitäten(?: \(.+\))?$/ });
     await activities.click();
     await page.getByText('1 Ordner eingereiht', { exact: true }).waitFor({ state: 'hidden' });
     const indexActivity = page.getByRole('region', { name: 'Fotoindizes', exact: true });
+    await indexActivity.getByText('Inhaltssuche · 3 von 85 · Wartet', { exact: true }).waitFor();
+    await indexActivity.getByText('Bildähnlichkeit · 12 von 85 · Gleicht Bibliothek ab', { exact: true }).waitFor();
+    await indexActivity.getByText('Wartet auf Arbeitsspeicher für das Suchmodell.', { exact: true }).waitFor();
+    await indexActivity.getByText('2 Min.', { exact: true }).waitFor();
+    await indexActivity.getByText('Nicht verfügbar', { exact: true }).waitFor();
+    await indexActivity.getByText('Indexaufgaben · 1 aktiv · 2 gleichzeitig möglich', { exact: true }).waitFor();
+    assert.equal(await indexActivity.locator('time[datetime]').count(), 2);
+    assert.equal(await indexActivity.getByText('some_future_reason', { exact: false }).count(), 0);
+    assert.ok(await indexActivity.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+    await page.setViewportSize({ width: 1240, height: 780 });
+    assert.ok(await indexActivity.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+    await page.setViewportSize({ width: 320, height: 690 });
     const boostButton = indexActivity.getByRole('button', { name: 'Fotoindizes vorübergehend beschleunigen' });
     await boostButton.press('Enter');
     await boostButton.and(page.locator('[aria-busy="true"]:focus')).waitFor();
@@ -121,7 +164,7 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await page.getByText('1 Ordner eingereiht', { exact: true }).waitFor();
-    console.log('PASS content search: optional setup, exact album scope, compact photo results, shared boost');
+    console.log('PASS content search: optional setup, exact album scope, compact photo results, index diagnostics, shared boost');
   } finally {
     releaseBoost();
     if (albumId) await page.request.delete(`${webBase}/api/albums/${albumId}`);

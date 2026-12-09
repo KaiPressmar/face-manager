@@ -1,0 +1,153 @@
+name: Windows installer
+
+# Shared by installer-upgrade-validation.yml (pull requests) and release.yml.
+# The installer is built once; the clean installation and the upgrade from the
+# previous published release are then verified in parallel jobs against that
+# exact build. Face Manager targets x64 desktop PCs only, so all checks run on
+# x64 runners.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to build
+        type: string
+        required: true
+      fast-compression:
+        description: Build the faster-compressing validation installer
+        type: boolean
+        default: false
+    outputs:
+      version:
+        description: Version of the built installer
+        value: ${{ jobs.build.outputs.version }}
+      installer_sha256:
+        description: SHA-256 digest of the built installer
+        value: ${{ jobs.build.outputs.installer_sha256 }}
+      artifact_id:
+        description: ID of an artifact with the installer and its checksum files
+        value: ${{ jobs.build.outputs.artifact_1 }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build installer
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      installer_sha256: ${{ steps.build.outputs.installer_sha256 }}
+      artifact_1: ${{ steps.copy-1.outputs.artifact-id }}
+      artifact_2: ${{ steps.copy-2.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@v7
+        with:
+          # ONNX Runtime GPU 1.26 has no Windows wheel for Python 3.10.
+          python-version: '3.12'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-desktop.txt
+            backend/requirements-desktop-gpu.txt
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Build installer
+        id: build
+        env:
+          FAST_COMPRESSION: ${{ inputs.fast-compression }}
+        run: |
+          $arguments = @{ SkipInstallSmoke = $true }
+          if ($env:FAST_COMPRESSION -eq "true") {
+              $arguments.FastValidationInstaller = $true
+          }
+          ./packaging/windows/build-release.ps1 @arguments
+          "version=$((Get-Content VERSION -Raw).Trim())" >> $env:GITHUB_OUTPUT
+      # Each verification job downloads its own copy: concurrent downloads of one
+      # ~2 GB artifact share its storage throughput and took up to 15 minutes or
+      # failed after retries. Jobs download by artifact ID, so a re-run of failed
+      # jobs still gets the exact build its outputs describe.
+      - name: Keep installer copy 1 for the verification jobs
+        id: copy-1
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer-1-${{ github.run_attempt }}
+          path: |
+            dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe
+            dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe.sha256
+            dist/FaceManager-Setup-GPU-${{ steps.build.outputs.version }}.exe.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - name: Keep installer copy 2 for the verification jobs
+        id: copy-2
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer-2-${{ github.run_attempt }}
+          path: |
+            dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe
+            dist/FaceManager-Setup-${{ steps.build.outputs.version }}.exe.sha256
+            dist/FaceManager-Setup-GPU-${{ steps.build.outputs.version }}.exe.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  verify:
+    name: ${{ matrix.name }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Clean installation
+            copy: 1
+            check: clean
+          - name: Upgrade from the previous release
+            copy: 2
+            check: upgrade
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      EXPECTED_INSTALLER_SHA256: ${{ needs.build.outputs.installer_sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-python@v7
+        if: matrix.check == 'upgrade'
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ matrix.copy == 1 && needs.build.outputs.artifact_1 || needs.build.outputs.artifact_2 }}
+          path: dist
+          merge-multiple: true
+      - name: Verify the installer checksum
+        run: |
+          $name = "FaceManager-Setup-$env:VERSION.exe"
+          $installer = Join-Path dist $name
+          $digest = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -cne $env:EXPECTED_INSTALLER_SHA256 -or
+              (Get-Content -LiteralPath "$installer.sha256" -Raw).TrimEnd() -cne "$digest  $name") {
+              throw "The downloaded installer checksum does not match the built installer."
+          }
+      - name: Install and check the installed runtime
+        if: matrix.check == 'clean'
+        run: ./packaging/windows/test-installed-runtime.ps1 -Installer "dist/FaceManager-Setup-$env:VERSION.exe" -Version $env:VERSION
+      - name: Upgrade the previous release
+        if: matrix.check == 'upgrade'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./packaging/windows/test-installer-upgrade.ps1 -Version $env:VERSION

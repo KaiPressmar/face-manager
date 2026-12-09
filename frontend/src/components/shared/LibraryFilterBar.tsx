@@ -1,7 +1,9 @@
-import React, { useId, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { identityColor } from "../../utils/colors";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { pathBasename } from "../../utils/pathDisplay";
+import { comparePersons, matchesPerson, personAccessibleName, type PersonLike } from "../../utils/personNameCore";
+import { usePersonStore } from "../../utils/personNames";
 
 export type LibrarySortBy = "date" | "folder";
 export type LibrarySortDirection = "desc" | "asc";
@@ -79,6 +81,7 @@ interface LibraryFilterBarProps {
   actions?: React.ReactNode;
   photoTools?: React.ReactNode;
   activeFilters?: React.ReactNode;
+  photoPanelContext?: number;
 
   /** Optional extra compact control, e.g. the face-overlay toggle. */
   children?: React.ReactNode;
@@ -106,33 +109,75 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
   actions,
   photoTools,
   activeFilters,
+  photoPanelContext,
   children,
 }) => {
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersId = useId();
+  const filtersPanel = useRef<HTMLDivElement>(null);
   const filtersToggle = useRef<HTMLButtonElement>(null);
   const sortControl = useRef<HTMLSelectElement>(null);
+  const photoPanel = photoPanelContext !== undefined;
+
+  useEffect(() => {
+    if (photoPanel) setFiltersOpen(false);
+  }, [photoPanel, photoPanelContext]);
+
+  useEffect(() => {
+    if (!photoPanel || !filtersOpen) return;
+    const dismissOutside = (event: Event) => {
+      if (!(event.target instanceof Node) ||
+          filtersPanel.current?.contains(event.target) ||
+          filtersToggle.current?.contains(event.target) ||
+          document.querySelector('[aria-modal="true"]')) return;
+      setFiltersOpen(false);
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("focusin", dismissOutside);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("focusin", dismissOutside);
+    };
+  }, [photoPanel, filtersOpen]);
+
+  const dismissFilters = () => {
+    filtersToggle.current?.focus({ preventScroll: true });
+    setFiltersOpen(false);
+  };
 
   const selectedSet = useMemo(() => new Set(selectedPersons), [selectedPersons]);
+
+  const { index: personIndex } = usePersonStore();
+  /** Filter values stay the full `name`; only the display uses the short label. */
+  const infoOf = (name: string): PersonLike & { label: string } => {
+    const record = personIndex.find(name);
+    return record ?? { name, label: name };
+  };
+  const labelOf = (name: string) => infoOf(name).label;
+  const chipNames = (name: string) => {
+    const label = labelOf(name);
+    return { label, title: label !== name ? name : undefined, accessible: personAccessibleName(label, name) };
+  };
 
   const orderedPersons = useMemo(() => {
     const all = Array.from(new Set([...persons, ...selectedPersons])).filter(
       (person) => person !== UNASSIGNED_FILTER_VALUE,
     );
-    return all.sort((a, b) => a.localeCompare(b, "de", { sensitivity: "base" }));
-  }, [persons, selectedPersons]);
+    const lookup = (name: string): PersonLike => personIndex.find(name) ?? { name, label: name };
+    return all.sort((a, b) => comparePersons(lookup(a), lookup(b)));
+  }, [persons, selectedPersons, personIndex]);
 
-  const query = search.trim().toLocaleLowerCase("de");
+  const query = search.trim();
   const filteredPersons = useMemo(
     () =>
       query
         ? orderedPersons.filter((person) =>
-            selectedSet.has(person) || person.toLocaleLowerCase("de").includes(query),
+            selectedSet.has(person) || matchesPerson(personIndex.find(person) ?? { name: person }, query),
           )
         : orderedPersons,
-    [orderedPersons, query, selectedSet],
+    [orderedPersons, query, selectedSet, personIndex],
   );
 
   const showAll = expanded || query !== "";
@@ -156,7 +201,14 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
 
   return (
     <section className={photoTools ? "filter-bar filter-bar--photos" : "filter-bar"}
-      aria-label="Filter und Sortierung">
+      aria-label="Filter und Sortierung"
+      onKeyDown={photoPanel && filtersOpen ? (event) => {
+        if (event.key !== "Escape" || (event.target as Element).closest('[aria-modal="true"]')) return;
+        if (!filtersPanel.current?.contains(event.target as Node) && event.target !== filtersToggle.current) return;
+        event.preventDefault();
+        event.stopPropagation();
+        dismissFilters();
+      } : undefined}>
       {photoSearch}
       <div className="filter-bar__controls">
         <div className="filter-bar__result" aria-live="polite">
@@ -169,6 +221,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
         <div className="filter-bar__actions">
           {actions}
           <button ref={filtersToggle} type="button" className="filter-bar__control filter-bar__toggle"
+            data-help-anchor={photoPanel ? "photo-filters" : undefined}
             aria-label="Filter und Sortierung" aria-expanded={filtersOpen} aria-controls={filtersId}
             aria-description={activeFilterCount > 0 ? countWithLabel(activeFilterCount, "aktiver Filter", "aktive Filter") : undefined}
             onClick={() => setFiltersOpen((open) => !open)}>
@@ -179,7 +232,13 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
         </div>
       </div>
 
-      <div id={filtersId} className="filter-bar__panel" data-open={filtersOpen}>
+      <div ref={filtersPanel} id={filtersId} className="filter-bar__panel" data-open={filtersOpen}
+        role={photoPanel ? "group" : undefined} aria-label={photoPanel ? "Filteroptionen" : undefined}
+        hidden={photoPanel && !filtersOpen}>
+        {photoPanel && <div className="filter-bar__panel-header">
+          <strong>Filter und Sortierung</strong>
+          <button type="button" className="filter-bar__control" onClick={dismissFilters}>Fertig</button>
+        </div>}
         <div className="filter-bar__tools">
           <div className="filter-bar__tool-group">
             <div className="filter-bar__tool-group-controls">
@@ -255,7 +314,9 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
               Alle
             </button>
 
-            {visiblePersons.map((person) => (
+            {visiblePersons.map((person) => {
+              const names = chipNames(person);
+              return (
               <button
                 key={person}
                 onClick={() => togglePerson(person)}
@@ -264,12 +325,14 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
                   selectedSet.has(person) ? " person-filter__chip--active" : ""
                 }`}
                 style={{ "--person-color": identityColor(person) } as React.CSSProperties}
-                title={person}
+                title={names.title}
+                aria-label={names.title ? names.accessible : undefined}
                 type="button"
               >
-                {person}
+                {names.label}
               </button>
-            ))}
+              );
+            })}
 
             {!query && additionalCount > 0 && (
               <button
@@ -347,9 +410,12 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
             {pathBasename(folder)} <span aria-hidden="true">×</span>
           </button>)}
           {selectedPersons.map((person) => {
-            const label = person === UNASSIGNED_FILTER_VALUE ? UNASSIGNED_FILTER_LABEL : person;
+            const names = chipNames(person);
+            const label = person === UNASSIGNED_FILTER_VALUE ? UNASSIGNED_FILTER_LABEL : names.label;
+            const spoken = person === UNASSIGNED_FILTER_VALUE ? label : names.accessible;
             return <button key={person} type="button" data-remove-filter
-              onClick={() => togglePerson(person)} aria-label={`Personenfilter entfernen: ${label}`}>
+              title={person !== UNASSIGNED_FILTER_VALUE ? names.title : undefined}
+              onClick={() => togglePerson(person)} aria-label={`Personenfilter entfernen: ${spoken}`}>
               {label} <span aria-hidden="true">×</span>
             </button>;
           })}

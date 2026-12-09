@@ -147,7 +147,7 @@ class SharedSyncOutboxTest(unittest.TestCase):
         with self.conn:
             self.photo(1)
             self.photo(2)
-            self.conn.execute("INSERT INTO person VALUES (1, 'Anna'), (2, 'Ben')")
+            self.conn.execute("INSERT INTO person (id, name) VALUES (1, 'Anna'), (2, 'Ben')")
             self.conn.execute("INSERT INTO cluster (id, person_id) VALUES (1, 1)")
             self.conn.execute("INSERT INTO face (id, image_id, cluster_id) VALUES (1, 1, 1)")
         self.acknowledge(self.pending())

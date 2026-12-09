@@ -1,11 +1,15 @@
 import React, { useEffect, useId, useRef, useState } from "react";
+import type { AppPage } from "../../App";
 import { fetchRuntimeInfo, type ImportQueueState, type SharedLibraryState } from "../../utils/api";
 import { useTheme } from "../../theme/ThemeContext";
 import { THEME_MODES, type ThemeMode } from "../../utils/theme";
 import { subscribeToTopic } from "../../utils/events";
 import BackgroundTasksStatus from "../import/BackgroundTasksStatus";
+import { topNavigationDialog } from "../../utils/navigationOverlays";
 import FolderPickerModal from "../shared/FolderPickerModal";
+import LanAccessButton from "./LanAccessButton";
 import RuntimeStatus, { type RuntimeStatusInfo } from "./RuntimeStatus";
+import { useBoundedPanel } from "./useBoundedPanel";
 
 const THEME_META: Record<ThemeMode, { icon: string; label: string }> = {
   system: { icon: "◐", label: "System" },
@@ -19,9 +23,11 @@ function ThemeMenu() {
   const menuId = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
   const choices = useRef<Array<HTMLButtonElement | null>>([]);
   const initialChoice = useRef(0);
   const meta = THEME_META[mode];
+  useBoundedPanel(open, trigger, popup);
 
   useEffect(() => {
     if (!open) return;
@@ -55,10 +61,8 @@ function ThemeMenu() {
         openMenu(event.altKey ? THEME_MODES.indexOf(mode) : event.key === "ArrowDown" ? 0 : THEME_MODES.length - 1);
       }}>
       <span className="topbar-theme__icon" aria-hidden="true">{meta.icon}</span>
-      <span className="topbar-theme__label" aria-hidden="true">{meta.label}</span>
-      <span className="topbar-theme__label" aria-hidden="true">▾</span>
     </button>
-    {open && <div id={menuId} className="topbar-theme__menu" role="menu" aria-label="Farbschema der Anwendung"
+    {open && <div ref={popup} id={menuId} className="topbar-theme__menu" role="menu" aria-label="Farbschema der Anwendung"
       onKeyDown={(event) => {
         const index = choices.current.findIndex((choice) => choice === document.activeElement);
         const last = THEME_MODES.length - 1;
@@ -89,33 +93,59 @@ function ThemeMenu() {
 export type TopbarAction = { destination: "import" | "activities"; sequence: number };
 
 const Topbar: React.FC<{
+  page: AppPage;
   route: string;
   sharedLibrary?: SharedLibraryState | null;
   sharedLibraryReadError?: string | null;
   onShowHelp: () => void;
   onImportStateChange: (open: boolean) => void;
   action?: TopbarAction;
-}> = ({ route, sharedLibrary, sharedLibraryReadError, onShowHelp, onImportStateChange, action }) => {
+}> = ({ page, route, sharedLibrary, sharedLibraryReadError, onShowHelp, onImportStateChange, action }) => {
   const [runtime, setRuntime] = useState<RuntimeStatusInfo | null>(null);
   const [runtimeUnavailable, setRuntimeUnavailable] = useState(false);
   // Adding pictures is the one setup action that stays relevant forever, so it
   // lives here and is reachable from every view instead of behind a page.
   const [showImport, setShowImport] = useState(false);
+  const [droppedFolders, setDroppedFolders] = useState<{ paths: string[]; ignored: number }>();
   const [importNotice, setImportNotice] = useState<string[]>([]);
   const [activitiesFocusRequest, setActivitiesFocusRequest] = useState(0);
   const [activitiesOpen, setActivitiesOpen] = useState(false);
   const importButton = useRef<HTMLButtonElement | null>(null);
+  const importNoticeRef = useRef<HTMLDivElement>(null);
   const finishedImports = useRef(new Set<string>());
+  const showImportNotice = importNotice.length > 0 && !activitiesOpen && !showImport;
+  useBoundedPanel(showImportNotice, importButton, importNoticeRef);
+
+  useEffect(() => { setImportNotice([]); }, [page]);
 
   useEffect(() => {
     if (action?.destination === "import") {
       importButton.current?.focus();
       setShowImport(true);
+      onImportStateChange(true);
     } else if (action?.destination === "activities") {
       setActivitiesOpen(true);
       setActivitiesFocusRequest((value) => value + 1);
     }
-  }, [action]);
+  }, [action, onImportStateChange]);
+
+  useEffect(() => {
+    const receiveFolders = (event: Event) => {
+      const dropped = (event as CustomEvent<{ paths: string[]; ignored: number }>).detail;
+      if (!dropped || !Array.isArray(dropped.paths)) return;
+      const modal = topNavigationDialog();
+      if (modal && (!showImport || !modal.classList.contains("folder-picker-modal"))) return;
+      if (!modal) importButton.current?.focus();
+      setDroppedFolders((previous) => ({
+        paths: [...new Set([...(previous?.paths ?? []), ...dropped.paths])],
+        ignored: (previous?.ignored ?? 0) + dropped.ignored,
+      }));
+      setShowImport(true);
+      onImportStateChange(true);
+    };
+    window.addEventListener("face-manager:folder-drop", receiveFolders);
+    return () => window.removeEventListener("face-manager:folder-drop", receiveFolders);
+  }, [onImportStateChange, showImport]);
 
   useEffect(() => {
     let cancelled = false;
@@ -205,8 +235,9 @@ const Topbar: React.FC<{
             type="button"
             className="topbar-import-button"
             aria-label="Bilder hinzufügen"
+            aria-keyshortcuts="Control+O"
             onClick={() => { setShowImport(true); onImportStateChange(true); }}
-            title="Bilder aus einem oder mehreren Ordnern hinzufügen"
+            title="Bilder aus einem oder mehreren Ordnern hinzufügen (Strg+O)"
           >
             <span className="topbar-import-button__icon" aria-hidden="true">＋</span>
             <span className="topbar-import-button__label" aria-hidden="true">
@@ -217,8 +248,8 @@ const Topbar: React.FC<{
           <BackgroundTasksStatus sharedLibrary={sharedLibrary} sharedLibraryReadError={sharedLibraryReadError}
             open={activitiesOpen} focusRequest={activitiesFocusRequest} onOpenChange={setActivitiesOpen}
             diagnostics={<RuntimeStatus runtime={runtime} unavailable={runtimeUnavailable} route={route} />} />
-          {importNotice.length > 0 && !activitiesOpen && !showImport && (
-            <div className="topbar-import-notice">
+          {showImportNotice && (
+            <div className="topbar-import-notice" ref={importNoticeRef}>
               <span role="status">{importNotice.length === 1 ? "1 Ordner eingereiht" : `${importNotice.length} Ordner eingereiht`}</span>
               <button type="button" className="secondary-button" onClick={() => {
                 setImportNotice([]);
@@ -234,15 +265,24 @@ const Topbar: React.FC<{
         </div>
 
         <div className="topbar__utilities" role="group" aria-label="Anwendung">
-          <button id="app-help-trigger" data-help-anchor="help" className="theme-toggle" type="button" aria-haspopup="dialog" onClick={onShowHelp}>Hilfe</button>
+          <LanAccessButton />
+          <button id="app-help-trigger" data-help-anchor="help" className="theme-toggle" type="button" aria-haspopup="dialog"
+            aria-label="Hilfe" title="Hilfe öffnen" onClick={onShowHelp}>
+            <span className="topbar-help-icon" aria-hidden="true">?</span><span className="topbar-help-label">Hilfe</span>
+          </button>
           <ThemeMenu />
         </div>
       </div>
 
       {showImport && (
         <FolderPickerModal
+          droppedFolders={droppedFolders}
+          onFoldersStaged={(batch) => {
+            setDroppedFolders((current) => current === batch ? undefined : current);
+          }}
           onClose={(queuedJobIds) => {
             setShowImport(false);
+            setDroppedFolders(undefined);
             onImportStateChange(false);
             if (queuedJobIds.some((id) => !finishedImports.current.has(id))) setImportNotice(queuedJobIds);
           }}

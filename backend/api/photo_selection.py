@@ -34,6 +34,7 @@ class _GeoSelectionBody(BaseModel):
     to_date: date | None = None
     image_ids: list[Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]] | None = None
     album_id: str | None = None
+    favorites_only: bool = False
 
     def to_selection(self) -> GeoPhotoSelection:
         return validated_photo_selection(GeoPhotoSelection(
@@ -42,6 +43,7 @@ class _GeoSelectionBody(BaseModel):
             to_date=self.to_date,
             image_ids=tuple(dict.fromkeys(self.image_ids)) if self.image_ids is not None else None,
             album_id=self.album_id,
+            favorites_only=self.favorites_only,
         ))
 
 

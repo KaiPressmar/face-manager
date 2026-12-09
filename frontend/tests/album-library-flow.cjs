@@ -27,6 +27,27 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await cards.nth(1).waitFor();
     const chosen = (await photoIds()).slice(0, 2).sort((left, right) => left - right);
 
+    const first = cards.first().getByRole('button', { name: /in Galerie öffnen$/ });
+    await first.press('Shift+F10');
+    const context = page.getByRole('menu', { name: 'Fotoaktionen' });
+    await context.getByRole('menuitem', { name: 'In Galerie öffnen' }).and(page.locator(':focus')).waitFor();
+    await page.keyboard.press('ArrowDown');
+    await context.getByRole('menuitem', { name: 'Zum Album hinzufügen' }).and(page.locator(':focus')).waitFor();
+    await page.keyboard.press('Escape');
+    await context.waitFor({ state: 'hidden' });
+    await first.and(page.locator(':focus')).waitFor();
+    await first.click({ button: 'right' });
+    await context.getByRole('menuitem', { name: 'Im Ordner anzeigen' }).waitFor();
+    await page.keyboard.press('Escape');
+    await first.and(page.locator(':focus')).waitFor();
+    await first.press('Space');
+    await page.getByRole('status').filter({ hasText: '1 ausgewählt' }).waitFor();
+    await cards.first().getByRole('button', { name: / auswählen$/ }).press('Escape');
+    await selectButton.and(page.locator(':focus')).waitFor();
+    await first.press('Control+a');
+    await page.getByRole('status').filter({ hasText: /[1-9]\d+ ausgewählt/ }).waitFor();
+    await cards.first().getByRole('button', { name: / auswählen$/ }).press('Escape');
+
     await selectButton.click();
     const rangeStart = page.locator(`[data-image-id="${firstPhotos[0].id}"]`);
     const rangeEnd = page.locator(`[data-image-id="${firstPhotos[2].id}"]`);
@@ -42,6 +63,27 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await page.getByRole('status').filter({ hasText: '0 ausgewählt' }).waitFor();
     await selectCard(0);
     await selectCard(1);
+    await page.getByRole('status').filter({ hasText: '2 ausgewählt' }).waitFor();
+    const compareButton = page.getByRole('button', { name: 'Fotos vergleichen', exact: true });
+    await compareButton.click();
+    const comparison = page.getByRole('dialog', { name: 'Fotos vergleichen' });
+    const zoom = comparison.getByRole('combobox', { name: /^Zoom für/ });
+    await comparison.waitFor();
+    await page.waitForFunction(() => {
+      const images = [...document.querySelectorAll('.photo-comparison img')];
+      return images.length === 2 && images.every((image) => image.complete && image.naturalWidth > 0);
+    });
+    await zoom.first().selectOption('1.5');
+    assert.equal(await zoom.last().inputValue(), '1');
+    await comparison.getByRole('checkbox', { name: 'Zoom und Ausschnitt koppeln' }).check();
+    await zoom.first().selectOption('2');
+    assert.equal(await zoom.last().inputValue(), '2');
+    await page.setViewportSize({ width: 320, height: 640 });
+    assert.equal(await comparison.evaluate(node => node.scrollWidth - node.clientWidth), 0);
+    await page.keyboard.press('Escape');
+    await comparison.waitFor({ state: 'hidden' });
+    await compareButton.and(page.locator(':focus')).waitFor();
+    await page.setViewportSize({ width: 1280, height: 900 });
     await page.getByRole('status').filter({ hasText: '2 ausgewählt' }).waitFor();
     await page.getByRole('button', { name: 'Zum Album hinzufügen', exact: true }).click();
     await create('Sommerwege');
@@ -68,6 +110,20 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await page.keyboard.press('Escape');
     await libraryRemoval.waitFor({ state: 'hidden' });
     await removeOriginal.and(page.locator(':focus')).waitFor();
+    const details = gallery.getByRole('region', { name: 'Bilddetails' });
+    const detailsWidth = details.getByRole('combobox', { name: 'Breite der Bilddetails' });
+    await detailsWidth.selectOption('narrow');
+    const narrow = await details.evaluate((panel) => panel.getBoundingClientRect().width);
+    await detailsWidth.selectOption('wide');
+    assert.ok(await details.evaluate((panel) => panel.getBoundingClientRect().width) > narrow);
+    const rememberDetails = details.getByRole('checkbox', { name: 'Details beim Öffnen anzeigen' });
+    await rememberDetails.check();
+    await gallery.getByRole('button', { name: 'Galerie schließen' }).click();
+    await cards.first().getByRole('button', { name: /in Galerie öffnen/ }).click();
+    await details.waitFor();
+    assert.equal(await detailsWidth.inputValue(), 'wide');
+    await rememberDetails.uncheck();
+    await detailsWidth.selectOption('medium');
     await gallery.getByRole('button', { name: 'Galerie schließen' }).click();
 
     await selectButton.click();

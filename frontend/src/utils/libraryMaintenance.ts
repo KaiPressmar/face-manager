@@ -15,6 +15,7 @@ export type ReviewedImagePathCleanupStatus = ImagePathCleanupStatus & {
     assignments: number;
     album_memberships: number;
     album_covers: number;
+    favorites?: number;
   } | null;
   last_check?: {
     completed_at: string;

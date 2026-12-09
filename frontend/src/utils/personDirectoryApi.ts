@@ -3,6 +3,12 @@ import { API_BASE, apiFetch, readApiError, type ImagePage } from "./api";
 export interface PersonDirectoryEntry {
   id: number;
   name: string;
+  first_name?: string | null;
+  last_name?: string | null;
+  nickname?: string | null;
+  name_needs_review?: boolean;
+  /** Short unique display name; falls back to `name` on older servers. */
+  label?: string;
   representative_face_id: number | null;
   photo_count: number;
   assignment_library_id?: string;
@@ -23,9 +29,10 @@ interface PageOptions {
 }
 
 export async function fetchPersonDirectory({
-  search = "", offset = 0, limit = 24, signal,
-}: PageOptions & { search?: string } = {}): Promise<PersonDirectoryPage> {
+  search = "", offset = 0, limit = 24, signal, needsReview = false,
+}: PageOptions & { search?: string; needsReview?: boolean } = {}): Promise<PersonDirectoryPage> {
   const query = new URLSearchParams({ search, offset: String(offset), limit: String(limit) });
+  if (needsReview) query.set("needs_review", "true");
   const response = await apiFetch(`${API_BASE}/person-directory?${query}`, { signal });
   if (!response.ok) {
     throw new Error(await readApiError(response, "Das Personenverzeichnis konnte nicht geladen werden."));
@@ -43,9 +50,10 @@ export async function fetchPersonProfile(id: number, signal?: AbortSignal): Prom
 }
 
 export async function fetchPersonPhotos(id: number, {
-  offset = 0, limit = 24, signal,
-}: PageOptions = {}): Promise<ImagePage> {
+  offset = 0, limit = 24, signal, favoritesOnly = false,
+}: PageOptions & { favoritesOnly?: boolean } = {}): Promise<ImagePage> {
   const query = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  if (favoritesOnly) query.set("favorites_only", "true");
   const response = await apiFetch(`${API_BASE}/person-directory/${id}/photos?${query}`, { signal });
   if (!response.ok) {
     throw new Error(await readApiError(response, "Die Fotos konnten nicht geladen werden."));

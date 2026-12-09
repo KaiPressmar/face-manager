@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 
 import { ClusterSummary, FaceReviewGroupSummary, faceCropUrl } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
+import { comparePersons, matchesPerson, personAccessibleName } from "../../utils/personNameCore";
+import { usePersonStore } from "../../utils/personNames";
 import "./cluster-list.css";
 
 const UNKNOWN_PERSON_LABEL = "Noch zu prüfen";
@@ -33,6 +35,7 @@ interface ClusterListProps {
   onSelectArchiveSection?: (sectionKey: string) => void;
   searchTerm: string;
   onSearch: (value: string) => void;
+  searchAction?: React.ReactNode;
   isLoading: boolean;
   ready: boolean;
   archiveLoading: boolean;
@@ -56,6 +59,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
   onSelectArchiveSection,
   searchTerm,
   onSearch,
+  searchAction,
   isLoading,
   ready,
   archiveLoading,
@@ -106,6 +110,10 @@ const ClusterList: React.FC<ClusterListProps> = ({
     return normalizedValue.includes(normalizedSearch);
   };
 
+  const { index: personIndex } = usePersonStore();
+  const personInfo = (name: string) => personIndex.find(name) ?? { name, label: name };
+  const matchesPersonSearch = (name: string) => !normalizedSearch || matchesPerson(personInfo(name), searchTerm);
+
   const personClusterMap = safeClusters.reduce((groups, cluster) => {
     const personName = (cluster.person_name || "").trim();
     if (!personName) {
@@ -119,7 +127,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
   }, {} as Record<string, ClusterSummary[]>);
 
   const personEntries = Object.keys(personClusterMap)
-    .sort((a, b) => a.localeCompare(b, "de", { sensitivity: "base" }))
+    .sort((a, b) => comparePersons(personInfo(a), personInfo(b)))
     .map((personName) => ({
       personName,
       faceCount: personClusterMap[personName].reduce(
@@ -130,7 +138,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
         const clusterLabel = `Gruppe ${cluster.cluster_id}`;
         const customClusterLabel = cluster.cluster_label?.trim() || "";
         return (
-          matchesSearch(personName) ||
+          matchesPersonSearch(personName) ||
           matchesSearch(clusterLabel) ||
           matchesSearch(String(cluster.cluster_id)) ||
           (customClusterLabel ? matchesSearch(customClusterLabel) : false)
@@ -303,7 +311,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
   return (
     <div className="cluster-nav-shell">
       <section className="cluster-nav-search">
-        <div className="cluster-nav-search__row">
+        <div className={`cluster-nav-search__row${searchAction ? " cluster-nav-search__row--with-action" : ""}`}>
           <label className="cluster-nav-search__field">
             <input
               aria-label={mode === "people" ? "Person suchen" : "Gesichtsgruppe suchen"}
@@ -314,7 +322,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
               type="search"
             />
           </label>
-
+          {searchAction}
         </div>
 
         <div className="cluster-nav-search__meta">
@@ -355,11 +363,17 @@ const ClusterList: React.FC<ClusterListProps> = ({
                     const isExpanded = expandedPersonNames[personName] ?? false;
                     const isActivePerson =
                       selectedGroupName === personName && selectedReviewGroupKey === null;
+                    const shortName = personInfo(personName).label ?? personName;
+                    const abbreviated = shortName !== personName;
                     return (
                       <div key={personName} className="cluster-person-tree__item">
                         <button
                           type="button"
                           aria-expanded={isExpanded}
+                          title={abbreviated ? personName : undefined}
+                          aria-label={abbreviated
+                            ? `${personAccessibleName(shortName, personName)}, ${countWithLabel(clusters.length, "Gesichtsgruppe", "Gesichtsgruppen")} · ${countWithLabel(faceCount, "Gesicht", "Gesichter")}`
+                            : undefined}
                           className={`cluster-person-browser__person${isActivePerson ? " cluster-person-browser__person--active" : ""}`}
                           onClick={() => {
                             const shouldExpand = !isExpanded;
@@ -377,7 +391,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
                               ›
                             </span>
                             <span>
-                              <span className="cluster-person-browser__person-name">{personName}</span>
+                              <span className="cluster-person-browser__person-name">{shortName}</span>
                               <span className="cluster-person-browser__person-meta">
                                 {countWithLabel(clusters.length, "Gesichtsgruppe", "Gesichtsgruppen")} · {countWithLabel(faceCount, "Gesicht", "Gesichter")}
                               </span>

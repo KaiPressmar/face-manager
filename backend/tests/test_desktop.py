@@ -1,7 +1,10 @@
 import base64
+import os
 import signal
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, call, mock_open, patch
 
 from backend.services import desktop
@@ -95,6 +98,41 @@ class OpenFileLocationTest(unittest.TestCase):
 
         with self.assertRaises(OSError):
             desktop.open_file_location("/mnt/d/missing.jpg")
+
+
+@patch("backend.services.desktop.sys.platform", "linux")
+@patch("backend.services.desktop.is_windows_host", return_value=os.name == "nt")
+@patch("backend.services.desktop._is_wsl", return_value=False)
+@patch("backend.services.desktop.subprocess.Popen")
+class OpenPathFolderTest(unittest.TestCase):
+    def test_file_can_be_absent_and_directory_opens_itself(self, popen, _is_wsl, _windows_host):
+        popen.return_value.wait.return_value = 0
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary) / "Meine Fotos & Sicherungen"
+            folder.mkdir()
+            desktop.open_path_folder(str(folder))
+            desktop.open_path_folder(str(folder / "error.log"), is_file=True)
+            self.assertEqual(popen.call_args_list, [call(["xdg-open", str(folder)])] * 2)
+
+    def test_missing_and_relative_folders_do_not_launch_file_manager(self, popen, _is_wsl, _windows_host):
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaisesRegex(ValueError, "nicht erreichbar"):
+                desktop.open_path_folder(str(Path(temporary) / "missing"))
+        with self.assertRaisesRegex(ValueError, "vollständigen Pfad"):
+            desktop.open_path_folder("relative/path")
+        popen.assert_not_called()
+
+    def test_file_manager_error_is_reported(self, popen, _is_wsl, _windows_host):
+        popen.return_value.wait.return_value = 3
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaises(subprocess.CalledProcessError):
+                desktop.open_path_folder(temporary)
+
+    @patch("backend.services.desktop.os.startfile", create=True)
+    def test_windows_opens_the_directory_in_explorer(self, startfile, _popen, _is_wsl, _windows_host):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(desktop.sys, "platform", "win32"):
+            desktop.open_path_folder(str(Path(temporary) / "backup.sqlite"), is_file=True)
+        startfile.assert_called_once_with(temporary, "explore")
 
 
 class ImportFolderPathTest(unittest.TestCase):

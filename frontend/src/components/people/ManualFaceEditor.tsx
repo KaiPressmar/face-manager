@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
-import { listPersons } from "../../utils/api";
+import { listPersons } from "../../utils/personNames";
 import {
   fetchManualFacePreview, fetchManualFaceSuggestions, saveManualFace, type NormalizedFaceRectangle, type SavedManualFace,
 } from "../../utils/manualFaces";

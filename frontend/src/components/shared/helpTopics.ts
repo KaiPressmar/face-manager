@@ -62,31 +62,45 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Ordner importieren",
-        text: "Öffne „Bilder hinzufügen“ (im schmalen Fenster „Import“) und nutze „Ordner auswählen“. Prüfe die Liste und starte den Import. In den Aktivitäten kannst du den Fortschritt verfolgen.",
-        note: "Wenn du einen Pfad eingibst, übernimm ihn mit „Zur Liste hinzufügen“.",
+        text: "Öffne „Bilder hinzufügen“ über das Plus in der Kopfleiste und nutze „Ordner auswählen“. Prüfe die Liste und starte den Import. In den Aktivitäten kannst du den Fortschritt verfolgen.",
+        note: "Mit Strg+O öffnest du die Importauswahl. In der Desktop-App kannst du Ordner aus dem Dateimanager ablegen. Einen eingegebenen Pfad übernimmst du mit „Zur Liste hinzufügen“.",
         action: openImport,
         anchors: ["import"],
       },
       {
         title: "Ordner im Blick behalten",
-        text: "Unter „Ordner verwalten“ kannst du nach neuen Fotos suchen, den automatischen Import einschalten und einen verschobenen Ordner wieder verbinden. Wenn ein Datenträger wieder angeschlossen ist, kannst du ihn unter „Aktivitäten“ erneut prüfen.",
+        text: "Unter „Ordner verwalten“ kannst du in der Desktop-Anwendung mit „Ordner öffnen“ zum Speicherort springen. Hier kannst du auch nach neuen Fotos suchen, den automatischen Import einschalten und einen verschobenen Ordner wieder verbinden. Wenn ein Datenträger wieder angeschlossen ist, kannst du ihn unter „Aktivitäten“ erneut prüfen.",
+        note: "Bleibt der Datenträger getrennt, kannst du unter „Aktivitäten“ die Warnung ausblenden und später wieder anzeigen.",
         anchors: ["folders"],
       },
       {
         title: "Aufnahmezeitraum eingrenzen",
-        text: "Wähle unter „Zeitraum“ ein Start- und Enddatum. Du kannst auch nur eine Grenze setzen, um Fotos ab oder bis zu einem bestimmten Datum zu sehen.",
+        text: "Öffne „Filter und Sortierung“ und wähle unter „Zeitraum“ ein Start- und Enddatum. Du kannst auch nur eine Grenze setzen, um Fotos ab oder bis zu einem bestimmten Datum zu sehen.",
         emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du den Zeitraum bei den Filtern.",
-        anchors: ["photo-dates"],
+        anchors: ["photo-dates", "photo-filters"],
       },
       {
         title: "Fotos suchen",
-        text: "Gib einen Teil des Dateinamens oder des Ordnerpfads in das Suchfeld „Dateiname oder Ordner“ ein. Über „Suchen“ wendest du die Eingabe sofort an. Die Suche lässt sich mit Filtern für Personen, Alben und Aufnahmezeiträume kombinieren.",
+        text: "Gib einen Teil des Dateinamens oder des Ordnerpfads in das Suchfeld „Dateiname oder Ordner“ ein. Über „Suchen“ wendest du die Eingabe sofort an. Die Suche lässt sich mit Filtern für Personen, Alben und Aufnahmezeiträume kombinieren. Unter „Gespeicherte Filter“ kannst du häufige Suchen benennen und wieder öffnen.",
         emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du das Suchfeld über dem Fotoraster.",
         anchors: ["photo-search"],
       },
       {
+        title: "Favoriten markieren",
+        text: "Markiere Lieblingsfotos mit dem Herz am Foto oder in der Galerie mit „Favorit“. Mit „Favoriten“ neben „Alben“ zeigst du nur deine Favoriten an und kannst sie mit Suche und Filtern kombinieren.",
+        note: "In der Galerie setzt oder entfernst du das Herz mit der Taste F. Auch auf der Karte und im Personenprofil kannst du dich auf Favoriten beschränken.",
+        emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du den Favoritenfilter neben den Alben.",
+        anchors: ["photo-favorites", "photo-search"],
+      },
+      {
+        title: "Fotos auf einem anderen Gerät öffnen",
+        text: "Öffne in der Desktop-Kopfleiste „Auf anderem Gerät öffnen“. Scanne den QR-Code mit dem Handy im gleichen Heimnetz und bestätige den Vergleichscode am Rechner.",
+        note: "Unter „Verbundene Geräte“ siehst du, welche Browser gekoppelt sind, und kannst ihren Zugriff einzeln beenden.",
+        anchors: ["lan-access"],
+      },
+      {
         title: "Mit einem Beispielbild suchen",
-        text: "Wähle „Mit Bild suchen“, um zum Beispiel für einen Ausschnitt ähnliche Fotos zu finden. In der Galerie kannst du mit „Ähnliche Fotos“ vom geöffneten Bild ausgehen.",
+        text: "Wähle unter „Sucharten“ die Option „Mit Bild suchen“, um zum Beispiel für einen Ausschnitt ähnliche Fotos zu finden. In der Galerie kannst du mit „Ähnliche Fotos“ vom geöffneten Bild ausgehen.",
         note: "Nach dem Einschalten erfasst Face Manager deine Fotos im Hintergrund. Bereits erfasste Fotos sind sofort durchsuchbar.",
         anchors: ["visual-photo-search", "photo-search"],
       },
@@ -98,7 +112,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Gesichter prüfen",
-        text: "Unter „Gesichter prüfen“ findest du Namensvorschläge, Gesichter ohne Namen und auffällige Zuordnungen. Du erreichst die Prüfung auch über „Personen“.",
+        text: "Öffne „Personen“, um nach Namen zu suchen. Im Profil wechselst du zwischen „Fotos“, „Prüfhinweise“ und „Gesichter korrigieren“. Für die Prüfung der ganzen Bibliothek wählst du in der Personenübersicht „Gesichter prüfen“.",
         anchors: ["review-entry", "suggestions", "nav-people"],
         advance: { destination: "suggestions", label: "Vorschläge öffnen und weiter" },
       },
@@ -111,7 +125,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Gesichter zuordnen",
-        text: "Öffne unter „Ohne Namen“ eine Gruppe. Markiere die passenden Gesichter, suche die Person oder lege sie neu an. Prüfe vor dem Bestätigen, wie viele Gesichter ausgewählt sind.",
+        text: "Öffne unter „Ohne Namen“ eine Gruppe. Markiere die passenden Gesichter, suche die Person oder lege sie neu an. Prüfe vor dem Bestätigen, wie viele Gesichter ausgewählt sind. Gib den Namen frei ein, zum Beispiel „Anna Müller“. Unter „Person verwalten“ pflegst du Vorname, Nachname und Spitzname getrennt. Überall erscheint ein kurzer Name: der Spitzname oder Vorname, bei gleichen Vornamen mit dem Anfang des Nachnamens, etwa „Anna M.“. Der vollständige Name steht im Tooltip und im Profil.",
         note: "Fehlt ein Gesicht? Öffne das Foto und wähle „Gesicht markieren“. Zeichne einen Rahmen oder tippe zwei Ecken an.",
         anchors: ["unnamed"],
       },
@@ -133,13 +147,13 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Aufnahmeorte suchen",
-        text: "Unter „Ort suchen“ findest du Orte aus deinen Fotos. Wähle einen Treffer, um den Ort auf der Karte zu sehen, oder grenze die Suche auf ein Aufnahmejahr ein.",
-        anchors: ["map-search"],
+        text: "Unter „Ort suchen“ findest du Orte aus deinen Fotos. In einem schmalen Fenster öffnest du die Suche über „Kartenfilter“. Wähle einen Treffer, um den Ort auf der Karte zu sehen, oder grenze die Suche auf ein Aufnahmejahr ein.",
+        anchors: ["map-search", "map-filters"],
       },
       {
         title: "Kartenausschnitt auswählen",
         text: "Mit „Sichtbaren Bereich wählen“ übernimmst du den ganzen sichtbaren Ausschnitt. Wähle „Bereich wählen“ und ziehe ein Rechteck für einen eigenen Ausschnitt.",
-        anchors: ["map-area"],
+        anchors: ["map-area", "map-position"],
       },
     ],
   },
@@ -149,7 +163,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Fotos in zeitlicher Reihenfolge sehen",
-        text: "Wechsle zu „Verlauf“ und grenze den Zeitraum ein. Wenn du bereits Fotos auf der Karte ausgewählt hast, nutze „Verlauf dieser Auswahl“.",
+        text: "Wechsle zu „Verlauf“ und grenze den Zeitraum ein. Wenn du bereits Fotos auf der Karte ausgewählt hast, nutze „Verlauf dieser Auswahl“. In schmalen Fenstern findest du diese Aktion unter „Auswahl“.",
         anchors: ["map-journey"],
         advance: { destination: "journey", label: "Verlauf öffnen und weiter" },
       },
@@ -161,8 +175,8 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Die Reise als Album speichern",
-        text: "Wähle nach „Fertig“ die markierte Schaltfläche „Reisealbum erstellen“ und gib dem Album einen Namen. Du findest es später über „Alben“ in „Bilder“ oder über den Albumfilter der Karte.",
-        anchors: ["map-save-trip"],
+        text: "Wähle nach „Fertig“ die Schaltfläche „Reisealbum erstellen“ und gib dem Album einen Namen. In schmalen Fenstern findest du die Aktion unter „Auswahl“. Du findest dein Album später über „Alben“ in „Bilder“ oder über den Albumfilter der Karte.",
+        anchors: ["map-save-trip", "map-selection"],
       },
     ],
   },
@@ -172,12 +186,12 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Fotobuchgestaltung öffnen",
-        text: "Wähle auf der Karte einen Bereich, eine Reise oder ein Album. Über „Fotobuchbild gestalten“ öffnest du die Vorschau.",
-        anchors: ["photobook", "map-area", "map-journey"],
+        text: "Wähle auf der Karte einen Bereich, eine Reise oder ein Album. Über „Fotobuchbild gestalten“ öffnest du die Vorschau. In schmalen Fenstern findest du die Aktion unter „Auswahl“.",
+        anchors: ["photobook", "map-selection", "map-area", "map-journey"],
       },
       {
         title: "Gestaltung weiterverwenden",
-        text: "Wähle Format und Layout. Mit „Ausschnitt anpassen“ kannst du die Karte in der Vorschau verschieben und vergrößern. Unter „Stopps beschriften“ kannst du Namen und Position von Stopps ändern oder sie ausblenden. Unter „Datei exportieren“ speicherst du einzelne Seiten als PNG oder mehrere als ZIP.",
+        text: "Wähle Format und Layout. In einem schmalen Fenster findest du beides unter „Gestaltung“. Mit „Ausschnitt anpassen“ kannst du die Karte in der Vorschau verschieben und vergrößern. Unter „Stopps beschriften“ kannst du Namen und Position von Stopps ändern oder sie ausblenden. Am unteren Rand speicherst du einzelne Seiten als PNG oder mehrere als ZIP.",
         note: "Bei „Doppelseite“ ist die Falzzone als Vorschauhilfe einstellbar. Die Landschaftskarte nutzt feinere lokale Geländedetails. Unter „Darstellung“ kannst du Straßen, Gebäude und beim Satellitenstil höher aufgelöste Satellitenbilder einbetten. Mit „Entwurf im Album speichern“ kannst du später unter „Bilder → Alben“ mit denselben Einstellungen weiterarbeiten.",
         anchors: ["photobook"],
       },
@@ -189,12 +203,13 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Namensvorschläge vergleichen",
-        text: "Vergleiche die aktuellen und vorgeschlagenen Dateinamen. Über „Benennungsschema ändern“ legst du fest, welche Angaben Face Manager in den Namen übernimmt.",
+        text: "Vergleiche die aktuellen und vorgeschlagenen Dateinamen. Über „Benennungsschema ändern“ legst du fest, welche Angaben Face Manager in den Namen übernimmt. Unter „Welcher Name?“ wählst du, ob der vollständige Name, nur der Vorname oder der Spitzname im Dateinamen steht.",
         anchors: ["rename-schema"],
       },
       {
         title: "Endgültige Namen kontrollieren",
         text: "Markiere die gewünschten Dateien und wähle „Umbenennung prüfen“. Dort siehst du die endgültigen Namen. Erst deine Bestätigung ändert die Dateien.",
+        note: "Wenn der Status unterbrochener Umbenennungen nicht geladen werden konnte, wähle „Status erneut laden“.",
         anchors: ["rename-review"],
       },
     ],
@@ -211,7 +226,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Sicherung erstellen",
-        text: "Wähle in der Desktop-Anwendung im Dateidialog aus, wo du die Sicherung speichern möchtest. Face Manager zeigt den Speicherort nach dem Speichern an. Prüfe beim Wiederherstellen anhand der Vorschau, ob du die richtige Bibliothek gewählt hast.",
+        text: "Wähle in der Desktop-Anwendung im Dateidialog aus, wo du die Sicherung speichern möchtest. Anschließend springst du mit „Sicherungsordner öffnen“ direkt dorthin. Prüfe beim Wiederherstellen anhand der Vorschau, ob du die richtige Bibliothek gewählt hast.",
         note: "Die Sicherung enthält unter anderem Namen, Zuordnungen und Einstellungen. Sichere deine Fotodateien separat.",
         anchors: ["backup"],
       },

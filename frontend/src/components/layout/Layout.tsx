@@ -16,7 +16,6 @@ interface NavigationControls {
   backPage?: AppPage;
   forwardPage?: AppPage;
   step: (direction: -1 | 1) => boolean;
-  reset: () => void;
   notice?: string;
 }
 
@@ -50,18 +49,20 @@ const Layout: React.FC<{
 
       <div className="app-main">
         <div className="workspace-header">
-          <nav className="workspace-history" aria-label="Ansichtsverlauf">
-            <button type="button" aria-label="Zurück" disabled={!navigation.canBack} onClick={() => navigation.step(-1)}
-              title={navigation.backPage ? `Zurück zu „${labels[navigation.backPage]}“` : "Zurück"} aria-keyshortcuts="Alt+ArrowLeft">
-              <span aria-hidden="true">←</span><span className="workspace-history__direction">Zurück</span>
-            </button>
-            <button type="button" aria-label="Vorwärts" disabled={!navigation.canForward} onClick={() => navigation.step(1)}
-              title={navigation.forwardPage ? `Vorwärts zu „${labels[navigation.forwardPage]}“` : "Vorwärts"} aria-keyshortcuts="Alt+ArrowRight">
-              <span aria-hidden="true">→</span><span className="workspace-history__direction">Vorwärts</span>
-            </button>
-            <button type="button" className="workspace-history__reset" onClick={navigation.reset}>Zur Ausgangsansicht</button>
-          </nav>
-          <Topbar route={`${navigation.id}:${window.location.hash}`}
+          <div className="workspace-location">
+            <nav className="workspace-history" aria-label="Ansichtsverlauf">
+              <button type="button" aria-label="Zurück" disabled={!navigation.canBack} onClick={() => navigation.step(-1)}
+                title={navigation.backPage ? `Zurück zu „${labels[navigation.backPage]}“` : "Zurück"} aria-keyshortcuts="Alt+ArrowLeft">
+                <span aria-hidden="true">←</span>
+              </button>
+              <button type="button" aria-label="Vorwärts" disabled={!navigation.canForward} onClick={() => navigation.step(1)}
+                title={navigation.forwardPage ? `Vorwärts zu „${labels[navigation.forwardPage]}“` : "Vorwärts"} aria-keyshortcuts="Alt+ArrowRight">
+                <span aria-hidden="true">→</span>
+              </button>
+            </nav>
+            <span className="workspace-location__label">{labels[page]}</span>
+          </div>
+          <Topbar page={page} route={`${navigation.id}:${window.location.hash}`}
             sharedLibrary={sharedLibrary} sharedLibraryReadError={sharedLibraryReadError} onShowHelp={onShowHelp}
             onImportStateChange={onImportStateChange} action={topbarAction} />
         </div>

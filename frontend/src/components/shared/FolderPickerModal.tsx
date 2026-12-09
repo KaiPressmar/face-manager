@@ -4,8 +4,12 @@ import { fetchRuntimeInfo, processFolder, selectImportFolder } from "../../utils
 import { pathBasename } from "../../utils/pathDisplay";
 import "../import/import-sources.css";
 
+interface DroppedFolders { paths: string[]; ignored: number }
+
 interface FolderPickerModalProps {
   onClose: (queuedJobIds: string[]) => void;
+  droppedFolders?: DroppedFolders;
+  onFoldersStaged?: (batch: DroppedFolders) => void;
 }
 
 interface ImportSource {
@@ -15,7 +19,7 @@ interface ImportSource {
 
 const IS_DEVELOPMENT = import.meta.env.DEV;
 
-const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose }) => {
+const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose, droppedFolders, onFoldersStaged }) => {
   const [sources, setSources] = useState<ImportSource[]>([]);
   const [draftPath, setDraftPath] = useState("");
   const [isBrowsing, setIsBrowsing] = useState(false);
@@ -28,9 +32,28 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose }) => {
   const queuedPaths = useRef(new Map<string, string>());
   const busyRef = useRef(false);
   const busy = isBrowsing || isStarting;
+  const pendingDrop = useRef(droppedFolders);
+  pendingDrop.current = droppedFolders;
   const dialogRef = useRef<HTMLElement>(null);
   const close = () => onClose([...queuedPaths.current.values()]);
   useModalFocus(dialogRef, close, !busy);
+  useEffect(() => {
+    if (!droppedFolders || busy) return;
+    setSources((current) => {
+      const included = new Set([...queuedPaths.current.keys(), ...current.map(({ path }) => path)]);
+      const added: ImportSource[] = [];
+      for (const path of droppedFolders.paths) {
+        if (typeof path !== "string" || !path.trim() || included.has(path)) continue;
+        included.add(path);
+        added.push({ path });
+      }
+      return [...current, ...added];
+    });
+    setBrowseCancelled(false);
+    setError(droppedFolders.ignored > 0 ? "Einige abgelegte Elemente konnten nicht als Ordner übernommen werden." : null);
+    onFoldersStaged?.(droppedFolders);
+  }, [busy, droppedFolders, onFoldersStaged]);
+
   useEffect(() => {
     if (IS_DEVELOPMENT) return;
     let current = true;
@@ -104,7 +127,7 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose }) => {
     setIsStarting(false);
     setStartingPath("");
     setSources(failed);
-    if (failed.length === 0) close();
+    if (failed.length === 0 && !pendingDrop.current) close();
   };
 
   return (
@@ -192,6 +215,7 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose }) => {
               </section>
             )}
 
+            {busy && droppedFolders && <p className="folder-picker-modal__status" role="status">Die abgelegten Ordner werden anschließend zur Auswahl hinzugefügt.</p>}
             {error && <p className="folder-picker-modal__error" role="alert">{error}</p>}
             {browseCancelled && <p className="folder-picker-modal__status" role="status">Kein neuer Ordner ausgewählt.</p>}
             {(isStarting || queuedCount > 0) && (

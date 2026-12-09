@@ -199,11 +199,11 @@ class SettingsApiTest(unittest.TestCase):
         self.assertEqual(result["filename_person_joiner"], " / ")
         self.assertEqual(result["filename_person_block_separator"], " - ")
 
-    @patch("backend.app.get_ui_theme", return_value="dark")
-    def test_get_settings_includes_ui_theme(self, get_ui_theme):
+    @patch("backend.app.get_ui_appearance", return_value=("dark", None))
+    def test_get_settings_includes_ui_theme(self, get_ui_appearance):
         result = app.api_get_settings()
 
-        get_ui_theme.assert_called_once_with()
+        get_ui_appearance.assert_called_once_with()
         self.assertEqual(result["ui_theme"], "dark")
         self.assertEqual(result["ui_theme_default"], app.DEFAULT_UI_THEME)
 
@@ -221,6 +221,25 @@ class SettingsApiTest(unittest.TestCase):
             app.api_update_settings({"ui_theme": "rainbow"})
 
         self.assertEqual(raised.exception.status_code, 400)
+
+    def test_appearance_accent_is_normalized_and_can_be_reset(self):
+        library_id = app.api_get_settings()["library_id"]
+        saved = app.api_update_settings({"ui_theme": "dark", "ui_accent_color": "#00AAFF"},
+                                        expected_library_id=library_id)
+        self.assertEqual((saved["ui_theme"], saved["ui_accent_color"]), ("dark", "#00aaff"))
+        self.assertEqual(app.api_get_settings()["ui_accent_color"], "#00aaff")
+        self.assertIsNone(app.api_update_settings({"ui_accent_color": None},
+                                                  expected_library_id=library_id)["ui_accent_color"])
+
+    def test_appearance_rejects_invalid_accent_and_rolls_back_theme(self):
+        initial = app.api_get_settings()
+        for value in ("#eee", "#12345678", "red;", [], 42):
+            with self.subTest(value=value), self.assertRaises(HTTPException) as raised:
+                app.api_update_settings({"ui_theme": "dark", "ui_accent_color": value})
+            self.assertEqual(raised.exception.status_code, 400)
+        after = app.api_get_settings()
+        self.assertEqual((after["ui_theme"], after["ui_accent_color"]),
+                         (initial["ui_theme"], initial["ui_accent_color"]))
 
     def test_update_settings_rejects_invalid_threshold(self):
         with self.assertRaises(HTTPException) as raised:

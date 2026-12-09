@@ -12,6 +12,7 @@ import struct
 import sys
 import unicodedata
 from collections import defaultdict
+from collections.abc import Sized
 from contextlib import closing, contextmanager, nullcontext
 from functools import lru_cache
 from itertools import groupby, islice
@@ -30,7 +31,6 @@ from ..db.schema import (
     calculate_file_hash,
     get_conn,
     normalize_person_name_key,
-    person_name_sort_key,
 )
 from ..error_logging import (
     DEFAULT_FILE_LOG_LEVEL,
@@ -58,10 +58,19 @@ from .face_geometry import face_boxes_overlap
 from .filename_format import (
     DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR,
     DEFAULT_FILENAME_PERSON_JOINER,
+    FILENAME_PERSON_NAME_FORMS,
+    normalize_filename_person_name_form,
     build_person_filename_preview,
     filename_validation_error,
 )
 from .geo_query import GeoPhotoSelection, photo_selection_sql
+from .person_names import (
+    LABEL_BASES,
+    compute_person_labels,
+    given_name,
+    search_key,
+    sync_person_name_parts,
+)
 from .photo_identity import RegisteredPhotoChanged, database_file_identity, file_identity, open_registered_photo
 
 _CAPTURE_FIELD_NAMES = ("content_hash", "visual_hash", "directory", "captured_at", "captured_at_utc", "capture_time_source")
@@ -154,8 +163,10 @@ def _safe_float(v):
     raise TypeError(f"Unexpected bbox type: {type(v)}")
 
 
-def get_cluster_distance_threshold() -> float:
+def get_cluster_distance_threshold(*, conn=None) -> float:
     """Return the persisted clustering distance threshold."""
+    if conn is not None:
+        return _read_cluster_distance_threshold(conn)
     with closing(get_conn()) as conn:
         return _read_cluster_distance_threshold(conn)
 
@@ -457,6 +468,16 @@ def get_filename_person_block_separator() -> str:
     )
 
 
+def get_filename_person_name_form() -> str:
+    """Return which name form is written into filenames (full, first, nickname)."""
+    with closing(get_conn()) as conn:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?",
+            ("filename_person_name_form",),
+        ).fetchone()
+    return normalize_filename_person_name_form(row["value"] if row else None)
+
+
 def get_file_log_level() -> str:
     """Return the persisted log level used for the local error file."""
     with closing(get_conn()) as conn:
@@ -484,19 +505,31 @@ def normalize_ui_theme(value: str | None) -> str:
     return normalized
 
 
-def get_ui_theme() -> str:
-    """Return the persisted UI theme preference (system, light or dark)."""
-    with closing(get_conn()) as conn:
-        row = conn.execute(
-            "SELECT value FROM app_settings WHERE key = ?",
-            ("ui_theme",),
-        ).fetchone()
-    if not row:
-        return DEFAULT_UI_THEME
+def normalize_ui_accent(value: object) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str) and len(value) == 7 and value[0] == "#" and all(
+        char in "0123456789abcdefABCDEF" for char in value[1:]
+    ):
+        return value.lower()
+    raise ValueError("Die Akzentfarbe muss im Format #RRGGBB angegeben werden.")
+
+
+def get_ui_appearance(*, conn=None) -> tuple[str, str | None]:
+    """Read both appearance preferences from one library snapshot."""
+    with (nullcontext(conn) if conn is not None else closing(get_conn())) as connection:
+        values = dict(connection.execute(
+            "SELECT key, value FROM app_settings WHERE key IN ('ui_theme', 'ui_accent_color')"
+        ).fetchall())
     try:
-        return normalize_ui_theme(row["value"])
+        mode = normalize_ui_theme(values.get("ui_theme"))
     except ValueError:
-        return DEFAULT_UI_THEME
+        mode = DEFAULT_UI_THEME
+    try:
+        accent = normalize_ui_accent(values.get("ui_accent_color") or None)
+    except ValueError:
+        accent = None
+    return mode, accent
 
 
 def set_cluster_distance_threshold(value: float, *, conn=None) -> float:
@@ -755,6 +788,14 @@ def set_filename_person_block_separator(value: str, *, conn=None) -> str:
     return separator
 
 
+def set_filename_person_name_form(value: object, *, conn=None) -> str:
+    """Persist which name form is written into filenames."""
+    if value not in FILENAME_PERSON_NAME_FORMS:
+        raise ValueError("Wähle eine gültige Namensform für Dateinamen.")
+    _write_app_settings([("filename_person_name_form", value)], conn=conn, renames_changed=True)
+    return value
+
+
 def set_file_log_level(value: str, *, conn=None) -> str:
     """Persist the log level used for the local rotating error log."""
     normalized = normalize_file_log_level(value)
@@ -767,6 +808,13 @@ def set_ui_theme(value: str, *, conn=None) -> str:
     normalized = normalize_ui_theme(value)
     _write_app_settings([("ui_theme", normalized)], conn=conn)
     return normalized
+
+
+def set_ui_accent(value: object, *, conn=None) -> str | None:
+    """Persist a validated sRGB accent or the uncustomized palette."""
+    accent = normalize_ui_accent(value)
+    _write_app_settings([("ui_accent_color", accent or "")], conn=conn)
+    return accent
 
 
 def _rename_filename_limit(directory: str) -> int:
@@ -889,7 +937,9 @@ def _resolve_person_id(cur, person_name: str) -> int:
             "INSERT INTO person(name) VALUES (?)",
             (normalized_person_name,),
         )
-        return cur.lastrowid
+        person_id = cur.lastrowid
+        sync_person_name_parts(cur, person_id)
+        return person_id
 
     placeholders = ",".join("?" for _ in duplicate_person_ids)
     if duplicate_person_ids:
@@ -916,6 +966,7 @@ def _resolve_person_id(cur, person_name: str) -> int:
             "UPDATE person SET name = ? WHERE id = ?",
             (canonical_name, person_id),
         )
+    sync_person_name_parts(cur, person_id)
     return person_id
 
 
@@ -1249,7 +1300,12 @@ def _plan_fresh_inbox_clusters(target_rows, profile, progress_callback=None, sta
 
     if stage_callback is not None:
         stage_callback("processing")
-    target_with_embeddings, matrix = _valid_face_vectors(target_rows)
+    def continue_loading() -> bool:
+        if check_cancelled is not None:
+            check_cancelled()
+        return True
+
+    target_with_embeddings, matrix = _valid_face_vectors(target_rows, continue_loading)
     face_ids = [row["id"] for row in target_with_embeddings]
     usable = set(face_ids)
     without_embeddings = [row["id"] for row in target_rows if row["id"] not in usable]
@@ -1561,7 +1617,8 @@ def get_image_detail_rows(image_id: int, *, include_archived: bool = False):
                 f.cluster_id,
                 p.name AS person_name,
                 f.review_status,
-                f.is_manual
+                f.is_manual,
+                EXISTS (SELECT 1 FROM image_favorite fav WHERE fav.image_id = i.id) AS is_favorite
             FROM image i
             LEFT JOIN ranked_locations location
               ON location.image_id = i.id AND location.location_rank = 1
@@ -1902,7 +1959,10 @@ def list_images_page(
                 f.bbox_h,
                 f.cluster_id,
                 p.name AS person_name,
-                f.review_status
+                f.review_status,
+                EXISTS (
+                    SELECT 1 FROM image_favorite fav WHERE fav.image_id = paged_images.image_id
+                ) AS is_favorite
             FROM paged_images
             {image_join} image i ON i.id = paged_images.image_id
             LEFT JOIN face f ON f.image_id = paged_images.image_id
@@ -2694,7 +2754,9 @@ def is_person_suggestion_epoch_current(proposal_token: str) -> bool:
 
 
 def _valid_face_vectors(rows, can_continue=None):
-    usable_rows, vectors = [], []
+    usable_rows = []
+    capacity = len(rows) if isinstance(rows, Sized) else 0
+    matrix = np.empty((capacity, 512), dtype=np.float32)
     for index, row in enumerate(rows):
         if can_continue is not None and index % 512 == 0 and not can_continue():
             return None
@@ -2705,10 +2767,15 @@ def _valid_face_vectors(rows, can_continue=None):
         norm = np.linalg.norm(embedding)
         if not np.isfinite(norm) or norm <= 1e-12:
             continue
+        size = len(usable_rows)
+        if size == capacity:
+            capacity = max(512, 2 * capacity)
+            expanded = np.empty((capacity, 512), dtype=np.float32)
+            expanded[:size] = matrix
+            matrix = expanded
+        np.divide(embedding, norm, out=matrix[size])
         usable_rows.append(row)
-        vectors.append(embedding / norm)
-    matrix = np.vstack(vectors) if vectors else np.empty((0, 512), dtype=np.float32)
-    return usable_rows, matrix
+    return usable_rows, matrix[:len(usable_rows)]
 
 
 def _proposal_box(row):
@@ -3795,11 +3862,94 @@ def rename_cluster(cluster_id: int, label: str):
 class StalePersonRenameTargetError(ValueError):
     """The name has a different owner from the one the user confirmed."""
 
+    def __init__(self, message: str, conflict: dict | None = None):
+        super().__init__(message)
+        self.conflict = conflict
+
+
+class PersonChangedError(StalePersonRenameTargetError):
+    """The person's full name differs from the one the form was based on."""
+
 
 _UNGUARDED_PERSON_RENAME = object()
+PERSON_NAME_PART_FIELDS = ("first_name", "last_name", "nickname")
+MISSING_PERSON_NAME_PART_MESSAGE = "Gib mindestens einen Vor-, Nach- oder Spitznamen ein."
 
 
-def rename_person(person_id: int, name: str, *, expected_target_person_id=_UNGUARDED_PERSON_RENAME, expected_source_name=None):
+def _rename_person_in_transaction(cur, person_id, normalized_name, expected_target_person_id, expected_source_name):
+    source = cur.execute("SELECT name FROM person WHERE id = ?", (person_id,)).fetchone()
+    if source is None:
+        raise LookupError(f"Person {person_id} not found")
+    if expected_source_name is not None and source["name"] != expected_source_name:
+        raise StalePersonRenameTargetError("Die Person wurde inzwischen umbenannt. Lade das Profil neu.")
+
+    if expected_target_person_id is _UNGUARDED_PERSON_RENAME:
+        canonical_person_id = _resolve_person_id(cur, normalized_name)
+    else:
+        # Resolve the confirmed target while holding the writer transaction.
+        targets = cur.execute(
+            "SELECT id, name FROM person WHERE id != ? AND person_name_key(name) = ? ORDER BY id",
+            (person_id, normalize_person_name_key(normalized_name)),
+        ).fetchall()
+        target_ids = [row["id"] for row in targets]
+        expected_ids = [] if expected_target_person_id is None else [expected_target_person_id]
+        if target_ids != expected_ids:
+            conflict = {"id": targets[0]["id"], "name": targets[0]["name"]} if targets else None
+            raise StalePersonRenameTargetError(
+                "Das Namensziel hat sich geändert. Prüfe den Namen und die Personen erneut.", conflict,
+            )
+        canonical_person_id = person_id if expected_target_person_id is None else expected_target_person_id
+        if canonical_person_id == person_id:
+            cur.execute("UPDATE person SET name = ? WHERE id = ? AND name != ?",
+                        (normalized_name, person_id, normalized_name))
+
+    if canonical_person_id != person_id:
+        moved_faces = [row["id"] for row in cur.execute(
+            """SELECT f.id FROM face f JOIN cluster c ON c.id = f.cluster_id
+               WHERE c.person_id = ? AND f.review_status = ?""",
+            (person_id, FACE_REVIEW_STATUS_ACTIVE),
+        )]
+        cur.execute(
+            "UPDATE cluster SET person_id = ? WHERE person_id = ?",
+            (canonical_person_id, person_id),
+        )
+        record_assignment_provenance(cur, moved_faces, "manual")
+        clear_person_rejection(cur, moved_faces, canonical_person_id)
+        cur.execute("DELETE FROM person WHERE id = ?", (person_id,))
+    # A merge target keeps its parts; a renamed person is split again.
+    sync_person_name_parts(cur, canonical_person_id)
+    return canonical_person_id
+
+
+def _write_person_name_parts(cur, person_id: int, name_parts: dict) -> None:
+    """Store edited parts without touching ``name`` (its triggers stay silent)."""
+    if not name_parts:
+        cur.execute("UPDATE person SET name_needs_review = 0 WHERE id = ? AND name_needs_review != 0", (person_id,))
+        return
+    current = cur.execute(
+        "SELECT first_name, last_name, nickname FROM person WHERE id = ?", (person_id,),
+    ).fetchone()
+    if current is None:
+        raise LookupError(f"Person {person_id} not found")
+    values = [name_parts[field] if field in name_parts else current[field] for field in PERSON_NAME_PART_FIELDS]
+    if not any(values):
+        raise ValueError(MISSING_PERSON_NAME_PART_MESSAGE)
+    cur.execute(
+        """UPDATE person
+           SET first_name = ?, last_name = ?, nickname = ?,
+               name_parts_basis = name, name_needs_review = 0
+           WHERE id = ?""",
+        (*values, person_id),
+    )
+
+
+def rename_person(
+    person_id: int,
+    name: str,
+    *,
+    expected_target_person_id=_UNGUARDED_PERSON_RENAME,
+    expected_source_name=None,
+):
     """Rename or explicitly merge a person while keeping assigned clusters attached."""
     normalized_name = (name or "").strip()
     if not normalized_name:
@@ -3807,45 +3957,50 @@ def rename_person(person_id: int, name: str, *, expected_target_person_id=_UNGUA
     with closing(get_conn()) as conn, conn:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
-        source = cur.execute("SELECT name FROM person WHERE id = ?", (person_id,)).fetchone()
-        if source is None:
-            raise LookupError(f"Person {person_id} not found")
-        if expected_source_name is not None and source["name"] != expected_source_name:
-            raise StalePersonRenameTargetError("Die Person wurde inzwischen umbenannt. Lade das Profil neu.")
-
-        if expected_target_person_id is _UNGUARDED_PERSON_RENAME:
-            canonical_person_id = _resolve_person_id(cur, normalized_name)
-        else:
-            # Resolve the confirmed target while holding the writer transaction.
-            target_ids = [row["id"] for row in cur.execute(
-                "SELECT id FROM person WHERE id != ? AND person_name_key(name) = ?",
-                (person_id, normalize_person_name_key(normalized_name)),
-            )]
-            expected_ids = [] if expected_target_person_id is None else [expected_target_person_id]
-            if target_ids != expected_ids:
-                raise StalePersonRenameTargetError(
-                    "Das Namensziel hat sich geändert. Prüfe den Namen und die Personen erneut."
-                )
-            canonical_person_id = person_id if expected_target_person_id is None else expected_target_person_id
-            if canonical_person_id == person_id:
-                cur.execute("UPDATE person SET name = ? WHERE id = ? AND name != ?",
-                            (normalized_name, person_id, normalized_name))
-
-        if canonical_person_id != person_id:
-            moved_faces = [row["id"] for row in cur.execute(
-                """SELECT f.id FROM face f JOIN cluster c ON c.id = f.cluster_id
-                   WHERE c.person_id = ? AND f.review_status = ?""",
-                (person_id, FACE_REVIEW_STATUS_ACTIVE),
-            )]
-            cur.execute(
-                "UPDATE cluster SET person_id = ? WHERE person_id = ?",
-                (canonical_person_id, person_id),
-            )
-            record_assignment_provenance(cur, moved_faces, "manual")
-            clear_person_rejection(cur, moved_faces, canonical_person_id)
-            cur.execute("DELETE FROM person WHERE id = ?", (person_id,))
+        canonical_person_id = _rename_person_in_transaction(
+            cur, person_id, normalized_name, expected_target_person_id, expected_source_name,
+        )
     invalidate_image_query_cache()
     return canonical_person_id
+
+
+def update_person_names(
+    person_id: int,
+    *,
+    expected_name: str | None,
+    name_parts: dict,
+    name: str | None = None,
+    expected_target_person_id=None,
+    expected_source_name=None,
+) -> tuple[int, bool]:
+    """Write edited name parts and, if it changes, the full name in one transaction.
+
+    Returns the resulting person id and whether the full name changed. A
+    confirmed merge keeps the target's parts.
+    """
+    normalized_name = (name or "").strip() or None
+    with closing(get_conn()) as conn, conn:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        row = cur.execute("SELECT name FROM person WHERE id = ?", (person_id,)).fetchone()
+        if row is None:
+            raise LookupError(f"Person {person_id} not found")
+        if expected_name is not None and row["name"] != expected_name:
+            raise PersonChangedError("Die Person wurde inzwischen geändert. Lade sie erneut.")
+        renamed = normalized_name is not None and normalized_name != row["name"]
+        result_person_id = person_id
+        if renamed:
+            result_person_id = _rename_person_in_transaction(
+                cur, person_id, normalized_name, expected_target_person_id, expected_source_name,
+            )
+        # A rename without parts keeps the review mark its new split may set.
+        if result_person_id == person_id and (name_parts or not renamed):
+            _write_person_name_parts(cur, person_id, name_parts)
+    if renamed:
+        invalidate_image_query_cache()
+    else:
+        invalidate_query_cache_tags(QUERY_CACHE_TAG_PERSONS)
+    return result_person_id, renamed
 
 
 def delete_person(person_id: int, reassignment_group: str):
@@ -4724,8 +4879,10 @@ def recluster_all_active_faces(
             if _recluster_database_identity(filename) != identity:
                 raise RuntimeError("Die Bibliothek wurde während der Gruppierung gewechselt.")
 
+        previous_group_plan = None
+
         def plan_group(person_id):
-            nonlocal total_faces, reported_faces
+            nonlocal total_faces, reported_faces, previous_group_plan
             stage("processing")
             check_database_identity()
             version, face_ids, rows, profile = _read_recluster_group(
@@ -4746,13 +4903,24 @@ def recluster_all_active_faces(
                     reported_faces = progress
                     progress_callback(progress, total_faces)
 
-            partition = _plan_fresh_inbox_clusters(
-                rows, profile, group_progress, stage,
-                lambda: _check_recluster_computation(cancel_token),
-            ) if rows else None
+            _check_recluster_computation(cancel_token)
+            if previous_group_plan is not None and (face_ids, rows, profile) == previous_group_plan[:3]:
+                # A database-wide version change can be unrelated to this
+                # group. The newly read version still gates publication.
+                partition = previous_group_plan[3]
+            else:
+                previous_group_plan = None
+                started = monotonic()
+                partition = _plan_fresh_inbox_clusters(
+                    rows, profile, group_progress, stage,
+                    lambda: _check_recluster_computation(cancel_token),
+                ) if rows else None
+                observe("plan", monotonic() - started)
+            previous_group_plan = face_ids, rows, profile, partition
             return version, face_ids, partition
 
         for person_id in groups:
+            previous_group_plan = None
             # Retry a transient conflict with a fresh snapshot. A sustained
             # conflict must not be reported as a successful full rebuild.
             for attempt in range(3):
@@ -4774,7 +4942,8 @@ def recluster_all_active_faces(
                     stage("saving")
                 waiting_since = monotonic()
                 cur.execute("BEGIN IMMEDIATE")
-                observe("writer_wait", monotonic() - waiting_since)
+                writing_since = monotonic()
+                observe("writer_wait", writing_since - waiting_since)
                 try:
                     check_database_identity()
                     if cancel_token is not None and cancel_token.is_set():
@@ -4799,7 +4968,7 @@ def recluster_all_active_faces(
                     committing_since = monotonic()
                     cur.execute("COMMIT")
                     observe("commit", monotonic() - committing_since)
-                    observe("write_transaction", monotonic() - waiting_since)
+                    observe("write_transaction", monotonic() - writing_since)
                 except Exception:
                     cur.execute("ROLLBACK")
                     raise
@@ -4919,18 +5088,87 @@ def list_persons():
     )
 
 
+_PERSON_NAME_COLUMNS = "id, name, first_name, last_name, nickname, name_needs_review"
+
+
+def _person_name_item(row, labels) -> dict:
+    item = dict(row)
+    item["name_needs_review"] = bool(item.get("name_needs_review"))
+    item["label"] = labels.get(item["id"], item["name"])
+    return item
+
+
+def _load_person_name_rows() -> list[dict]:
+    with closing(get_conn()) as conn:
+        rows = conn.execute(
+            f"SELECT {_PERSON_NAME_COLUMNS} FROM person ORDER BY name COLLATE NOCASE, id"
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def _load_persons():
-    """Load known people from the database."""
-    conn = get_conn()
-    rows = conn.execute(
-        "SELECT id, name FROM person ORDER BY name COLLATE NOCASE, id"
-    ).fetchall()
-    conn.close()
-    return [{"id": r["id"], "name": r["name"]} for r in rows]
+    """Load known people with their parts and library-wide unique labels."""
+    people = _load_person_name_rows()
+    labels = compute_person_labels(people)
+    return [_person_name_item(person, labels) for person in people]
+
+
+def person_labels() -> dict[int, str]:
+    """Return the library-wide display label of every person by id."""
+    return app_cache.get_or_set(
+        ("person_labels",),
+        lambda: compute_person_labels(_load_person_name_rows()),
+        ttl_seconds=QUERY_CACHE_TTL_SECONDS,
+        tags={QUERY_CACHE_TAG_PERSONS},
+    )
+
+
+def preview_person_names(
+    person_id: int | None,
+    name_parts: dict,
+    name: str | None = None,
+) -> dict:
+    """Show the label and the labels of other people after a hypothetical edit."""
+    people = [dict(person) for person in list_persons()]
+    current = next((person for person in people if person["id"] == person_id), None)
+    if person_id is not None and current is None:
+        raise LookupError(f"Person {person_id} not found")
+    if current is None:
+        person_id = max((person["id"] for person in people), default=0) + 1
+        current = {"id": person_id, "name": "", **{field: None for field in PERSON_NAME_PART_FIELDS}}
+        people.append(current)
+    edited = {**current, **{field: name_parts[field] for field in PERSON_NAME_PART_FIELDS if field in name_parts}}
+    normalized_name = (name or "").strip()
+    if normalized_name:
+        edited["name"] = normalized_name
+    elif not edited["name"]:
+        edited["name"] = (
+            " ".join(edited[field] for field in ("first_name", "last_name") if edited[field])
+            or edited["nickname"] or ""
+        )
+    before = {person["id"]: person.get("label", person["name"]) for person in people}
+    after = compute_person_labels([edited if person["id"] == person_id else person for person in people])
+    edited_key = normalize_person_name_key(edited["name"])
+    conflict = next(
+        (
+            {"id": person["id"], "name": person["name"]}
+            for person in people
+            if person["id"] != person_id and edited_key and normalize_person_name_key(person["name"]) == edited_key
+        ),
+        None,
+    )
+    affected = [
+        {"id": person["id"], "name": person["name"], "label_before": before[person["id"]],
+         "label_after": after[person["id"]]}
+        for person in people
+        if person["id"] != person_id and before[person["id"]] != after[person["id"]]
+    ]
+    return {"label": after[person_id], "name_conflict": conflict, "affected": affected}
 
 
 _PERSON_DIRECTORY_STATS = """
-    SELECT p.id, p.name, MIN(f.id) AS representative_face_id,
+    SELECT p.id, p.name, p.first_name, p.last_name, p.nickname, p.name_needs_review,
+           MIN(f.id) AS representative_face_id,
            COUNT(DISTINCT f.image_id) AS photo_count
     FROM directory_people p
     LEFT JOIN cluster c ON c.person_id = p.id
@@ -4941,35 +5179,41 @@ _PERSON_DIRECTORY_STATS = """
 """
 
 
-def list_person_directory(search: str = "", limit: int = 24, offset: int = 0) -> dict:
+def list_person_directory(
+    search: str = "", limit: int = 24, offset: int = 0, *, needs_review: bool = False,
+) -> dict:
     """Return one page of profiles, aggregating faces only for the requested people."""
-    search_key = person_name_sort_key(search)
+    tokens = tuple(dict.fromkeys(token for token in (search_key(word) for word in (search or "").split()) if token))
     limit = max(1, min(limit, MAX_PERSON_DIRECTORY_PAGE_SIZE))
     offset = max(0, offset)
-    where = "WHERE instr(person_name_sort_key(name), ?) > 0" if search_key else ""
-    filter_params = [search_key] if search_key else []
+    conditions = ["instr(person_search_text(first_name, last_name, nickname, name), ?) > 0" for _ in tokens]
+    if needs_review:
+        conditions.append("name_needs_review != 0")
+    where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    filter_params = list(tokens)
 
     def load_page():
+        labels = person_labels()
         with closing(get_conn()) as conn:
             conn.execute("BEGIN")
             total = conn.execute(f"SELECT COUNT(*) FROM person {where}", filter_params).fetchone()[0]
             rows = conn.execute(
                 f"""WITH directory_people AS (
-                        SELECT id, name FROM person {where}
+                        SELECT {_PERSON_NAME_COLUMNS} FROM person {where}
                         ORDER BY person_name_sort_key(name), person_name_key(name), id
                         LIMIT ? OFFSET ?
                     )
                     {_PERSON_DIRECTORY_STATS}""",
                 (*filter_params, limit, offset, FACE_REVIEW_STATUS_ACTIVE),
             ).fetchall()
-        items = [dict(row) for row in rows]
+        items = [_person_name_item(row, labels) for row in rows]
         return {
             "items": items, "total": total, "offset": offset, "limit": limit,
             "has_more": offset + len(items) < total,
         }
 
     return app_cache.get_or_set(
-        ("person_directory", search_key, limit, offset),
+        ("person_directory", tokens, needs_review, limit, offset),
         load_page,
         ttl_seconds=QUERY_CACHE_TTL_SECONDS,
         tags={QUERY_CACHE_TAG_IMAGES, QUERY_CACHE_TAG_PERSONS},
@@ -4979,15 +5223,16 @@ def list_person_directory(search: str = "", limit: int = 24, offset: int = 0) ->
 def get_person_directory_entry(person_id: int) -> dict | None:
     """Read one profile using the same portrait and photo scope as the directory."""
     def load_entry():
+        labels = person_labels()
         with closing(get_conn()) as conn:
             row = conn.execute(
                 f"""WITH directory_people AS (
-                        SELECT id, name FROM person WHERE id = ?
+                        SELECT {_PERSON_NAME_COLUMNS} FROM person WHERE id = ?
                     )
                     {_PERSON_DIRECTORY_STATS}""",
                 (person_id, FACE_REVIEW_STATUS_ACTIVE),
             ).fetchone()
-        return dict(row) if row is not None else None
+        return _person_name_item(row, labels) if row is not None else None
 
     return app_cache.get_or_set(
         ("person_directory_entry", person_id),
@@ -5010,6 +5255,7 @@ def list_filename_rename_candidates(
     suffix_format = suffix_format or get_filename_person_suffix_format()
     block_separator = get_filename_person_block_separator()
     joiner = get_filename_person_joiner()
+    name_form = get_filename_person_name_form()
     folders = folders or []
     persons = _normalize_person_filters(persons)
     sort_by = "folder" if sort_by == "folder" else "date"
@@ -5023,6 +5269,7 @@ def list_filename_rename_candidates(
         suffix_format,
         block_separator,
         joiner,
+        name_form,
         tuple(folders),
         tuple(persons),
         sort_by,
@@ -5048,6 +5295,7 @@ def list_filename_rename_candidates(
                     rows,
                     block_separator=block_separator,
                     joiner=joiner,
+                    name_form=name_form,
                 )
                 return candidates, len(candidates)
 
@@ -5073,6 +5321,7 @@ def list_filename_rename_candidates(
                         rows,
                         block_separator=block_separator,
                         joiner=joiner,
+                        name_form=name_form,
                     )
                 )
                 raw_offset += scan_size
@@ -5157,7 +5406,8 @@ def _fetch_filename_rename_candidate_rows(
                 location.path,
                 location.directory,
                 location.filename,
-                location.created_at
+                location.created_at,
+                location.person_name_suffix
             FROM image_location location
             JOIN matching_images
                 ON matching_images.image_id = location.image_id
@@ -5178,9 +5428,14 @@ def _fetch_filename_rename_candidate_rows(
             {from_table}.directory,
             {from_table}.filename,
             {from_table}.created_at,
+            {from_table}.person_name_suffix,
             f.id AS face_id,
             f.bbox_x,
-            p.name AS person_name
+            p.id AS person_id,
+            p.name AS person_name,
+            p.first_name AS person_first_name,
+            p.last_name AS person_last_name,
+            p.nickname AS person_nickname
         FROM {from_table}
         JOIN face f ON f.image_id = {from_table}.image_id
         JOIN cluster c ON f.cluster_id = c.id
@@ -5191,13 +5446,61 @@ def _fetch_filename_rename_candidate_rows(
     ).fetchall()
 
 
+def _filename_person_names(location_rows, name_form: str) -> tuple[list[str], list[str]]:
+    """Return the written names and the aligned full names for one photo.
+
+    People are deduplicated by id. In the first-name and nickname forms, equal
+    forms of different people in the same photo are told apart with the label
+    algorithm, limited to this photo and without an abbreviation dot.
+    """
+    people = {}
+    for row in location_rows:
+        people.setdefault(row["person_id"], {
+            "id": row["person_id"],
+            "name": row["person_name"],
+            "first_name": row["person_first_name"],
+            "last_name": row["person_last_name"],
+            "nickname": row["person_nickname"],
+        })
+    if name_form == "full":
+        forms = {person_id: person["name"] for person_id, person in people.items()}
+    else:
+        forms = compute_person_labels(people.values(), base=LABEL_BASES[name_form], abbreviation_dot=False)
+    written, full_names, seen = [], [], set()
+    for person_id, person in people.items():
+        form = (forms[person_id] or "").strip()
+        if not form or form.casefold() in seen:
+            continue
+        seen.add(form.casefold())
+        written.append(form)
+        full_names.append((person["name"] or "").strip())
+    return written, full_names
+
+
+def _filename_person_short_names(location_rows) -> list[str]:
+    """Return every short form of the photo's people, for older appendices."""
+    names = []
+    for row in location_rows:
+        first_name = row["person_first_name"]
+        names.extend((row["person_nickname"], first_name, given_name(first_name)))
+    return [name for name in names if name]
+
+
 def _build_filename_rename_candidates_from_rows(
     rows,
     *,
     block_separator: str,
     joiner: str,
+    name_form: str = "full",
+    library_names: list[str] | None = None,
 ):
-    """Build rename candidates from ordered face rows."""
+    """Build rename candidates from ordered face rows.
+
+    ``library_names`` (default: every person's full name) lets the preview
+    recognize an older appendix that still names someone no longer tagged.
+    """
+    if library_names is None:
+        library_names = [person["name"] for person in _load_person_name_rows()]
     candidates = []
     grouped_rows = []
     current_location_rows = []
@@ -5222,12 +5525,18 @@ def _build_filename_rename_candidates_from_rows(
         directory = first_row["directory"]
         if directory not in filename_limits:
             filename_limits[directory] = _rename_filename_limit(directory)
+        written_names, full_names = _filename_person_names(location_rows, name_form)
+        short_names = _filename_person_short_names(location_rows)
         preview = build_person_filename_preview(
             first_row["filename"],
-            [row["person_name"] for row in location_rows],
+            written_names,
             block_separator=block_separator,
             joiner=joiner,
             filename_limit=filename_limits[directory],
+            known_names=None if name_form == "full" else full_names,
+            stored_suffix=first_row["person_name_suffix"],
+            short_names=short_names,
+            library_names=library_names,
         )
         if not preview:
             continue
@@ -5244,7 +5553,9 @@ def _build_filename_rename_candidates_from_rows(
                     first_row["directory"], preview["proposed_filename"]
                 ),
                 "detected_person_names": preview["detected_person_names"],
+                "detected_person_full_names": full_names,
                 "current_suffix_person_names": preview["current_suffix_person_names"],
+                "person_name_suffix": preview["person_name_suffix"],
                 "validation_error": preview["validation_error"],
                 "omitted_person_count": preview["omitted_person_count"],
             }
@@ -5263,6 +5574,7 @@ def count_filename_rename_candidates(
     suffix_format = suffix_format or get_filename_person_suffix_format()
     block_separator = get_filename_person_block_separator()
     joiner = get_filename_person_joiner()
+    name_form = get_filename_person_name_form()
     folders = folders or []
     persons = _normalize_person_filters(persons)
     sort_by = "folder" if sort_by == "folder" else "date"
@@ -5272,6 +5584,7 @@ def count_filename_rename_candidates(
         suffix_format,
         block_separator,
         joiner,
+        name_form,
         tuple(folders),
         tuple(persons),
         sort_by,
@@ -5312,6 +5625,7 @@ def list_filename_rename_candidates_for_paths(
 
     block_separator = get_filename_person_block_separator()
     joiner = get_filename_person_joiner()
+    name_form = get_filename_person_name_form()
     folders = folders or []
     persons = _normalize_person_filters(persons)
     placeholders = ",".join("?" for _ in requested_paths)
@@ -5331,9 +5645,14 @@ def list_filename_rename_candidates_for_paths(
                 location.directory,
                 location.filename,
                 location.created_at,
+                location.person_name_suffix,
                 f.id AS face_id,
                 f.bbox_x,
-                p.name AS person_name
+                p.id AS person_id,
+                p.name AS person_name,
+                p.first_name AS person_first_name,
+                p.last_name AS person_last_name,
+                p.nickname AS person_nickname
             FROM image_location location
             JOIN matching_images
                 ON matching_images.image_id = location.image_id
@@ -5353,6 +5672,7 @@ def list_filename_rename_candidates_for_paths(
         rows,
         block_separator=block_separator,
         joiner=joiner,
+        name_form=name_form,
     )
     candidate_by_path = {candidate["path"]: candidate for candidate in candidates}
     return [
@@ -5703,15 +6023,24 @@ def _move_rename_location(source: str, target: str, source_stat, staging: str):
             logger.debug("Rename staging directory retained at %s", staging_dir)
 
 
-def _publish_registered_rename(intent, destination: str, file_info) -> None:
+_KEEP_PERSON_NAME_SUFFIX = object()
+
+
+def _publish_registered_rename(
+    intent, destination: str, file_info, person_name_suffix=_KEEP_PERSON_NAME_SUFFIX,
+) -> None:
+    """Publish a moved file; a new name also records the appended person block."""
     device, inode, size, modified, changed = database_file_identity(file_identity(file_info))
+    keep_suffix = person_name_suffix is _KEEP_PERSON_NAME_SUFFIX
     with closing(get_conn()) as conn, conn:
         cur = conn.execute(
             """UPDATE image_location
                SET path = ?, filename = ?, file_size = ?, modified_at_ns = ?,
-                   file_device = ?, file_inode = ?, file_changed_at_ns = ?
+                   file_device = ?, file_inode = ?, file_changed_at_ns = ?,
+                   person_name_suffix = CASE WHEN ? THEN person_name_suffix ELSE ? END
                WHERE id = ? AND image_id = ? AND path = ?""",
             (destination, os.path.basename(destination), size, modified, device, inode, changed,
+             int(keep_suffix), None if keep_suffix else person_name_suffix,
              intent["location_id"], intent["image_id"], intent["source_path"]),
         )
         if cur.rowcount == 0:
@@ -5778,11 +6107,13 @@ def _rename_registered_file(candidate, source: str, target: str, source_stat) ->
             intent["source_hash"] = content_hash
             cursor = conn.execute(
                 """INSERT INTO image_rename_intent
-                   (location_id, image_id, source_path, target_path, staging_path, file_identity, source_hash, proof)
-                   SELECT id, image_id, ?, ?, ?, ?, ?, ? FROM image_location
+                   (location_id, image_id, source_path, target_path, staging_path, file_identity, source_hash, proof,
+                    person_name_suffix)
+                   SELECT id, image_id, ?, ?, ?, ?, ?, ?, ? FROM image_location
                    WHERE id = ? AND image_id = ? AND path = ?""",
                 (source, target, intent["staging_path"], intent["file_identity"],
-                 content_hash, _rename_intent_proof(intent, key), intent["location_id"], intent["image_id"], source),
+                 content_hash, _rename_intent_proof(intent, key), candidate.get("person_name_suffix"),
+                 intent["location_id"], intent["image_id"], source),
             )
             if cursor.rowcount == 0:
                 raise _RenameSourceChanged()
@@ -5799,7 +6130,7 @@ def _rename_registered_file(candidate, source: str, target: str, source_stat) ->
             file_info = _verified_rename_info(target, source_identity, content_hash)
             if file_info is None:
                 raise OSError("Die Datei wurde beim Umbenennen ausgetauscht.")
-            _publish_registered_rename(intent, target, file_info)
+            _publish_registered_rename(intent, target, file_info, candidate.get("person_name_suffix"))
         except (sqlite3.DatabaseError, OSError) as exc:
             raise _RenameRecoveryRequired(target) from exc
 
@@ -5880,7 +6211,9 @@ def _recover_registered_rename(intent, key: bytes) -> bool:
     if original_info is not None and not (new_info is not None and _case_only_existing_target(target, source)):
         _publish_registered_rename(intent, intent["source_path"], original_info)
     elif new_info is not None:
-        _publish_registered_rename(intent, intent["target_path"], new_info)
+        # Intents from older versions carry no block; the filename parser takes over.
+        suffix = intent["person_name_suffix"] if "person_name_suffix" in intent.keys() else None
+        _publish_registered_rename(intent, intent["target_path"], new_info, suffix)
     else:
         return False
     try:

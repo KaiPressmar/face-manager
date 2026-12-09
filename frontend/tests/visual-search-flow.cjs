@@ -10,13 +10,24 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
   let prepare = false;
   let indexCleared = false;
   let failExample = true;
+  let storageLimited = false;
+  let priorityMode = false;
+  let priorityRequests = 0;
   const status = () => ({
     enabled, paused, state: !enabled ? 'disabled' : paused ? 'paused' : prepare ? 'indexing' : 'pending',
-    indexed: prepare && !indexCleared ? 12 : 0, total: 85, unavailable: 0, limit: 50000, encoder_version: 'fixture',
+    indexed: prepare && !indexCleared && (!priorityMode || priorityRequests > 1) ? 12 : 0,
+    total: 85, unavailable: 0, limit: 50000, encoder_version: 'fixture',
+    phase: priorityMode ? 'indexing' : undefined,
+    storage_limited: storageLimited,
   });
   const gallery = page.getByRole('dialog', { name: 'Bildansicht', exact: true });
   const dialog = page.getByRole('dialog', { name: 'Ähnliche Fotos suchen', exact: true });
   const openSimilarity = gallery.getByRole('button', { name: 'Ähnliche Fotos', exact: true });
+  const searchModes = page.getByRole('button', { name: 'Sucharten', exact: true });
+  const openExampleSearch = async () => {
+    await searchModes.click();
+    await page.getByRole('button', { name: 'Mit Bild suchen', exact: true }).click();
+  };
   const visualRoutes = '**/api/visual-search/**';
   let albumId;
   try {
@@ -48,6 +59,11 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
         indexCleared = true;
         paused = true;
         return route.fulfill({ json: status() });
+      }
+      if (endpoint === 'query' && priorityMode && ++priorityRequests === 1) {
+        assert.equal(request.postDataJSON().image_id, source.id);
+        return route.fulfill({ status: 409, headers: { 'X-Face-Manager-Reference-Pending': '1' },
+          json: { detail: 'Das Referenzfoto wird vorbereitet.' } });
       }
       if (endpoint === 'example') {
         assert.deepEqual(request.postDataBuffer(), exampleBytes);
@@ -103,6 +119,27 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
     await page.getByRole('button', { name: 'Filter für ähnliche Fotos entfernen' }).waitFor();
 
     await page.setViewportSize({ width: 1240, height: 780 });
+    priorityMode = true;
+    paused = false;
+    await page.goto(`${webBase}/#/bilder`);
+    await openExampleSearch();
+    const examplesBefore = requests.filter((request) => request === 'POST example').length;
+    await dialog.locator('input[type="file"]').setInputFiles({ name: 'Beispiel.png', mimeType: 'image/png', buffer: exampleBytes });
+    await dialog.getByText('Die Suche startet, sobald erste Fotos vorbereitet sind.').waitFor();
+    assert.equal(requests.filter((request) => request === 'POST example').length, examplesBefore);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await searchModes.and(page.locator(':focus')).waitFor();
+    await page.getByRole('button', { name: `${source.filename} in Galerie öffnen`, exact: true }).click();
+    await openSimilarity.click();
+    await dialog.getByText('Das Ausgangsfoto wird mit Vorrang vorbereitet.', { exact: false }).waitFor();
+    await dialog.getByRole('heading', { name: 'Bildvergleich' }).waitFor();
+    assert.equal(priorityRequests, 2, 'The registered reference should queue and retry once despite an empty index');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await page.keyboard.press('Escape');
+    await gallery.waitFor({ state: 'hidden' });
+    priorityMode = false;
     const albumName = 'Vorlage für die Bildsuche';
     const created = await page.request.post(`${webBase}/api/albums`, {
       data: { name: albumName, image_ids: [source.id, first.id] },
@@ -111,7 +148,7 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
     albumId = (await created.json()).id;
     await page.getByRole('button', { name: 'Alben', exact: true }).click();
     await page.getByRole('button', { name: `Album ${albumName} anzeigen`, exact: true }).click();
-    await page.getByRole('button', { name: 'Mit Bild suchen', exact: true }).click();
+    await openExampleSearch();
     await dialog.getByRole('combobox', { name: 'Suchbereich', exact: true }).selectOption('scope');
     const scopedExample = page.waitForRequest((request) => new URL(request.url()).searchParams.get('album_id') === albumId);
     await dialog.locator('input[type="file"]').setInputFiles({ name: 'Albumbeispiel.png', mimeType: 'image/png', buffer: exampleBytes });
@@ -121,7 +158,7 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
     await page.getByRole('navigation', { name: 'Hauptnavigation' })
-      .getByRole('button', { name: 'Personen', exact: true }).click();
+      .getByRole('link', { name: 'Personen', exact: true }).click();
     const profile = page.locator('[data-directory-person]').first();
     await profile.waitFor();
     const personId = Number(await profile.getAttribute('data-directory-person'));
@@ -139,6 +176,10 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
     await dialog.getByRole('button', { name: 'Suchindex jetzt löschen', exact: true }).click();
     await dialog.getByRole('heading', { name: 'Bildvergleich' }).waitFor({ state: 'hidden' });
     assert.ok(requests.includes('DELETE index'));
+    storageLimited = true;
+    await page.goto(`${webBase}/#/einstellungen/daten`);
+    const visualSettings = page.getByRole('region', { name: 'Bildähnlichkeit', exact: true });
+    await visualSettings.getByText('Die Vorbereitung wartet auf freien Speicherplatz.', { exact: false }).waitFor();
     console.log('PASS visual search: opt-in, partial pause, nested Back, comparison, raw local example, album and person scope, compact results and clear');
   } finally {
     if (albumId) await page.request.delete(`${webBase}/api/albums/${albumId}`);

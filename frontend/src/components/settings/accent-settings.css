@@ -1,0 +1,124 @@
+.settings-accent {
+  min-inline-size: 0;
+  display: grid;
+  gap: 12px;
+  margin: 20px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.settings-accent legend {
+  margin-block-end: 8px;
+  padding: 0;
+  font-weight: 650;
+}
+
+.settings-accent__choices,
+.settings-accent__custom,
+.settings-accent-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-accent__choice,
+.settings-accent__custom label {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-block-size: 44px;
+}
+
+.settings-accent__choice {
+  padding: 4px 8px;
+  border: 1px solid var(--theme-control-border);
+  border-radius: var(--radius-md);
+}
+
+.settings-accent__choice:has(:checked) {
+  border-color: var(--theme-action);
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+}
+
+.settings-accent :is(input, button):focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 2px;
+}
+
+.settings-accent__swatch {
+  inline-size: 18px;
+  block-size: 18px;
+  border-radius: 50%;
+  border: 1px solid var(--theme-control-border);
+}
+
+.settings-accent__custom input {
+  min-block-size: 32px;
+  max-inline-size: 100%;
+}
+
+.settings-accent__custom input[type="text"] {
+  inline-size: 8ch;
+}
+
+.settings-accent > button {
+  justify-self: start;
+}
+
+.settings-accent-preview {
+  --preview-action: var(--user-accent-dark-action, var(--theme-action));
+  --preview-on-action: var(--user-accent-dark-on-action, var(--theme-on-action));
+  --preview-selected: var(--user-accent-dark-selected, var(--theme-selected));
+  --preview-selected-text: var(--user-accent-dark-selected-text, var(--theme-selected-text));
+  --preview-focus: var(--user-accent-dark-focus, var(--theme-focus));
+  padding: 8px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-md);
+  background: var(--theme-panel);
+}
+
+:root[data-color-scheme="light"] .settings-accent-preview {
+  --preview-action: var(--user-accent-light-action, var(--theme-action));
+  --preview-on-action: var(--user-accent-light-on-action, var(--theme-on-action));
+  --preview-selected: var(--user-accent-light-selected, var(--theme-selected));
+  --preview-selected-text: var(--user-accent-light-selected-text, var(--theme-selected-text));
+  --preview-focus: var(--user-accent-light-focus, var(--theme-focus));
+}
+
+.settings-accent-preview > span {
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+}
+
+.settings-accent-preview__action {
+  background: var(--preview-action);
+  color: var(--preview-on-action);
+}
+
+.settings-accent-preview__selected {
+  border-inline-start: 2px solid var(--preview-action);
+  background: var(--preview-selected);
+  color: var(--preview-selected-text);
+}
+
+.settings-accent-preview__focus {
+  outline: 2px solid var(--preview-focus);
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  :root[data-color-scheme] .settings-accent-preview {
+    --preview-action: Highlight;
+    --preview-on-action: HighlightText;
+    --preview-selected: Highlight;
+    --preview-selected-text: HighlightText;
+    --preview-focus: CanvasText;
+    forced-color-adjust: none;
+    color: CanvasText;
+    background: Canvas;
+    border-color: CanvasText;
+  }
+}

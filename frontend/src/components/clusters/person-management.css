@@ -91,3 +91,35 @@
   border-color: var(--theme-danger);
   color: var(--theme-danger);
 }
+
+.person-management__hint {
+  color: var(--text-muted);
+  font-size: .8rem;
+}
+
+.person-management__full-name p,
+.person-management__preview p {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.person-management__preview {
+  display: grid;
+  gap: .25rem;
+  min-block-size: 1.5em;
+}
+
+.person-management__preview strong,
+.person-management__full-name strong {
+  color: var(--text);
+}
+
+.person-management .link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text, var(--accent));
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

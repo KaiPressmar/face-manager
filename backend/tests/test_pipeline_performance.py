@@ -842,6 +842,7 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 photo_dir / "valid.jpg"
             )
             (photo_dir / "cache.jpg").write_text("not an image", encoding="utf-8")
+            (photo_dir / "other.png").write_bytes(b"not a PNG")
             (photo_dir / "disconnected.jpg").touch()
             Image.new("RGB", (16, 16), color=(200, 3, 4)).save(photo_dir / "inference.png")
             hash_image = ImagePreparer.hash_image
@@ -873,11 +874,12 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                 ),
             ):
                 schema.init_db()
-                ImportProcessor(resources).process(
-                    str(photo_dir),
-                    progress.update,
-                    threading.Event(),
-                )
+                with self.assertLogs("face_manager.pipeline", level="WARNING") as logs:
+                    ImportProcessor(resources).process(
+                        str(photo_dir),
+                        progress.update,
+                        threading.Event(),
+                    )
                 conn = schema.get_conn()
                 stored_paths = [
                     row["path"]
@@ -888,7 +890,40 @@ class ParallelImportIntegrationTest(unittest.TestCase):
             self.assertEqual(model.detect_and_embed.call_count, 2)
             self.assertEqual(stored_paths, [str(photo_dir / "valid.jpg")])
             self.assertEqual(progress["unavailable_images"], 1)
-            self.assertEqual(progress["unreadable_images"], 1)
+            self.assertEqual(progress["unreadable_images"], 2)
+            self.assertEqual(
+                [record.getMessage() for record in logs.records if record.getMessage().endswith("as images")],
+                ["Skipped 2 files that could not be decoded as images"],
+            )
+            self.assertFalse(any("Skipping undecodable image" in output for output in logs.output))
+            self.assertTrue(any("inference failed" in output for output in logs.output))
+
+    def test_all_undecodable_files_are_reported_with_one_warning(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            photo_dir = root / "photos"
+            photo_dir.mkdir()
+            invalid_files = [photo_dir / ".hidden.jpg", photo_dir / "broken.png"]
+            for path in invalid_files:
+                path.write_bytes(b"not an image")
+            resources = Mock()
+            updates = []
+
+            with patch.object(schema, "DB_PATH", str(root / "database.sqlite")):
+                schema.init_db()
+                with self.assertLogs("face_manager.pipeline", level="WARNING") as logs:
+                    with self.assertRaisesRegex(ImportFailed, "Kein Bild konnte hinzugefügt werden"):
+                        ImportProcessor(resources).process(str(photo_dir), updates.append, threading.Event())
+            self.assertEqual(
+                [record.getMessage() for record in logs.records],
+                ["Skipped 2 files that could not be decoded as images"],
+            )
+            self.assertCountEqual(
+                [update["issue"] for update in updates if "issue" in update],
+                [{"path": str(path), "kind": "image_unreadable"} for path in invalid_files],
+            )
+            self.assertEqual(max(update.get("unreadable_images", 0) for update in updates), 2)
+            resources.get_model.assert_not_called()
 
     def test_file_replaced_after_hash_is_not_committed(self):
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -14,6 +14,8 @@ export interface MapDraftSource {
   bounds: MapBounds;
   viewport: MapBounds;
   hasSelection: boolean;
+  /** Only favorites; absent in drafts saved before the favorites filter. */
+  favoritesOnly?: true;
   fromDate?: string;
   toDate?: string;
   journey?: JourneyQuery & { includeInferred: boolean };
@@ -57,6 +59,7 @@ export function readMapDraftSource(value: unknown): MapDraftSource | undefined {
   if (source.trip && (!trip || !stopId(source.trip.firstStopId) || !stopId(source.trip.lastStopId))) return undefined;
   return {
     ...dates, bounds, viewport, hasSelection: source.hasSelection,
+    ...(source.favoritesOnly === true ? { favoritesOnly: true as const } : {}),
     journey: journey && source.journey ? { ...journey, includeInferred: source.journey.includeInferred } : undefined,
     trip: trip && source.trip ? { ...trip, firstStopId: source.trip.firstStopId, lastStopId: source.trip.lastStopId } : undefined,
   };
@@ -64,7 +67,7 @@ export function readMapDraftSource(value: unknown): MapDraftSource | undefined {
 
 export async function fetchMapDraftSource(source: MapDraftSource, albumId: string, signal: AbortSignal) {
   const load = ({ fromDate, toDate, bounds, detail }: JourneyQuery) =>
-    fetchJourney(fromDate || "", toDate || "", bounds ?? null, detail, signal, albumId);
+    fetchJourney(fromDate || "", toDate || "", bounds ?? null, detail, signal, albumId, source.favoritesOnly === true);
   const key = ({ fromDate, toDate, bounds, detail }: JourneyQuery) => JSON.stringify([fromDate, toDate, bounds, detail]);
   const routeRequest = source.journey && load(source.journey);
   const tripRequest = source.trip && (source.journey && key(source.journey) === key(source.trip) ? routeRequest : load(source.trip));

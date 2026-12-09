@@ -99,6 +99,11 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
+      - uses: ./.github/actions/apt-archive-cache
+        with:
+          mode: restore
+          name: backend
+
       - name: Install runtime libraries
         run: |
           sudo apt-get update
@@ -140,6 +145,11 @@ jobs:
           npm install --prefix "${RUNNER_TEMP}/face-manager-ui-tools" --no-audit --no-fund playwright@1.65.1
           "${RUNNER_TEMP}/face-manager-ui-tools/node_modules/.bin/playwright" install --with-deps --only-shell chromium
 
+      - uses: ./.github/actions/apt-archive-cache
+        with:
+          mode: save
+          name: backend
+
       - name: Verify browser workflows
         timeout-minutes: 5
         env:
@@ -156,6 +166,16 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/face-manager-browsers
           UI_SMOKE_JOURNEY_ONLY: '1'
         run: ./scripts/check-ui.sh
+
+      - name: Verify WLAN browser entry
+        timeout-minutes: 3
+        env:
+          PYTHON_BIN: python
+          NODE_PATH: ${{ runner.temp }}/face-manager-ui-tools/node_modules
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/face-manager-browsers
+        run: |
+          npm --prefix frontend run build:lan
+          node frontend/tests/lan-browser-flow.cjs
 
   frontend:
     name: Frontend

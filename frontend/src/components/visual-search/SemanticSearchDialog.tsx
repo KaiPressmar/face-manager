@@ -3,10 +3,12 @@ import { useModalFocus } from "../../hooks/useModalFocus";
 import { imageThumbnailUrl } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { subscribeToTopic } from "../../utils/events";
+import FavoriteToggle from "../shared/FavoriteToggle";
 import { VisualSearchNavigationContext } from "./VisualSearchNavigation";
 import SemanticSearchControls from "./SemanticSearchControls";
 import { searchPhotoContent, type SemanticSearchResult, type SemanticSearchScope } from "./semanticSearchApi";
 import { useSemanticSearchStatus } from "./useSemanticSearchStatus";
+import { photoIndexBlockedReasonLabel } from "./visualSearchApi";
 import "./visual-search.css";
 
 export default function SemanticSearchDialog({ scope, onClose }: {
@@ -28,7 +30,15 @@ export default function SemanticSearchDialog({ scope, onClose }: {
   const [result, setResult] = useState<SemanticSearchResult>();
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState("");
+  const favoritesOnly = Boolean(scope?.favorites_only || scope?.favoritesOnly);
+  const openOptions = scoped && favoritesOnly ? { favoritesOnly: true as const } : undefined;
+  const scopeLabel = (() => {
+    const base = scope?.album_id && (scope.from_date || scope.to_date) ? "Aktuelles Album und Zeitraum"
+      : scope?.album_id ? "Aktuelles Album" : scope?.from_date || scope?.to_date ? "Aktueller Zeitraum" : "";
+    return favoritesOnly ? base ? `${base} (nur Favoriten)` : "Nur Favoriten" : base;
+  })();
   const canSearch = Boolean(control.status?.enabled && control.status.indexed > 0);
+  const preparationHint = photoIndexBlockedReasonLabel(control.status?.blocked_reason);
   const partialResult = result && (result.coverage?.indexed !== undefined
     ? result.coverage.indexed < result.coverage.total : result.status.indexed < result.status.total);
   useModalFocus(dialog, onClose, !control.busy);
@@ -89,12 +99,11 @@ export default function SemanticSearchDialog({ scope, onClose }: {
           setResult(undefined);
           setError("");
         }}>
-          <option value="current">{scope.album_id && (scope.from_date || scope.to_date) ? "Aktuelles Album und Zeitraum"
-            : scope.album_id ? "Aktuelles Album" : "Aktueller Zeitraum"}</option>
+          <option value="current">{scopeLabel || "Aktueller Zeitraum"}</option>
           <option value="all">Ganze Bibliothek</option>
         </select></label>}
         <button type="submit" className="primary-button" disabled={!canSearch || searching || !text.trim()}>Nach Inhalt suchen</button>
-        {!canSearch && <p role="status">Sobald erste Fotos vorbereitet sind, kannst du sie durchsuchen.</p>}
+        {!canSearch && <p role="status">{preparationHint ?? "Sobald erste Fotos vorbereitet sind, kannst du sie durchsuchen."}</p>}
       </form>}
       {searching && <p role="status">Fotos werden gesucht …</p>}
       {error && <p role="alert">{error}</p>}
@@ -104,19 +113,22 @@ export default function SemanticSearchDialog({ scope, onClose }: {
           {partialResult && " Durchsucht wurden die bereits vorbereiteten Fotos."}
         </p>
         <ol className="visual-search-dialog__matches-grid">
-          {result.items.map((item) => <li key={item.id}>
+          {result.items.map((item) => <li key={item.id} className="visual-search-dialog__match-item">
             <button type="button" className="visual-search-dialog__match" disabled={!navigation} onClick={() => {
               onClose();
-              navigation?.([item.id], "semantic");
+              navigation?.([item.id], "semantic", openOptions);
             }}>
               <img src={imageThumbnailUrl(item.id)} alt="" loading="lazy" decoding="async" />
               <span>{item.filename || `Foto ${item.id}`}</span>
             </button>
+            <span className="visual-search-dialog__match-favorite">
+              <FavoriteToggle imageId={item.id} loaded={item.is_favorite} filename={item.filename || `Foto ${item.id}`} variant="badge" />
+            </span>
           </li>)}
         </ol>
         {navigation && result.items.length > 0 && <button type="button" className="secondary-button" onClick={() => {
           onClose();
-          navigation(result.items.map((item) => item.id), "semantic");
+          navigation(result.items.map((item) => item.id), "semantic", openOptions);
         }}>Treffer in Bilder öffnen</button>}
       </section>}
       {control.status?.enabled && <details className="visual-search-dialog__settings">

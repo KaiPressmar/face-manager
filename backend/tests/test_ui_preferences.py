@@ -91,6 +91,61 @@ class UiPreferencesTest(unittest.TestCase):
             "map_style": "satellite", "map_country_names": True, "image_grid_size": "large",
         })
 
+    def test_saved_filters_round_trip_without_transient_selections(self):
+        photo = {
+            "id": "photo-test",
+            "libraryId": "library-one",
+            "name": "Funde",
+            "filter": {"search": "Sommer", "persons": ["Anna"], "folders": ["/fotos"], "statuses": [],
+                       "fromDate": "2024-06-01", "toDate": "2024-08-31"},
+        }
+        review = {
+            "id": "review-test",
+            "libraryId": "library-two",
+            "name": "Offene Gruppen",
+            "filter": {"view": "open", "search": "Anna"},
+        }
+        def create(kind, entry):
+            payload = {field: entry[field] for field in ("id", "name", "filter")}
+            return app.api_change_saved_filter(kind, entry["libraryId"], {"action": "create", **payload})
+
+        self.assertEqual(create("photos", photo), [photo])
+        self.assertEqual(create("review", review), [review])
+        self.assertEqual(app.api_list_saved_filters("photos", "library-one", Response()), [photo])
+        self.assertEqual(app.api_list_saved_filters("photos", "library-two", Response()), [])
+        with self.assertRaises(HTTPException) as raised:
+            transient = {**photo, "filter": {**photo["filter"], "image_ids": [22]}}
+            create("photos", transient)
+        self.assertEqual(raised.exception.status_code, 422)
+        with self.assertRaises(HTTPException) as raised:
+            invalid_date = {**photo, "filter": {**photo["filter"], "fromDate": "2024-06-31"}}
+            create("photos", invalid_date)
+        self.assertEqual(raised.exception.status_code, 422)
+        self.assertEqual(app.api_list_saved_filters("photos", "library-one", Response()), [photo])
+        self.assertEqual(self.read(), {})
+
+    def test_simultaneous_saved_filter_mutations_preserve_disjoint_edits_and_library_scope(self):
+        start = Barrier(2)
+
+        def create(filter_id):
+            start.wait(timeout=5)
+            return app.api_change_saved_filter("photos", "library-one", {
+                "action": "create", "id": filter_id, "name": filter_id,
+                "filter": {"search": filter_id, "persons": [], "folders": [], "statuses": []},
+            })
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            futures = [workers.submit(create, filter_id) for filter_id in ("first", "second")]
+            for future in futures:
+                future.result(timeout=5)
+        app.api_change_saved_filter("photos", "library-two", {"action": "delete", "id": "first"})
+        with self.assertRaises(HTTPException) as raised:
+            app.api_change_saved_filter("photos", "library-two", {"action": "rename", "id": "second", "name": "wrong"})
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertEqual({entry["name"] for entry in app.api_list_saved_filters("photos", "library-one", Response())},
+                         {"first", "second"})
+        self.assertEqual(app.api_list_saved_filters("photos", "library-two", Response()), [])
+
     def test_locked_database_reports_a_retryable_error(self):
         self.update({"map_style": "satellite"})
         with closing(sqlite3.connect(self.root / "ui-preferences.sqlite")) as locked, locked:

@@ -20,6 +20,7 @@ export type EventTopic =
   | "image-path-cleanup"
   | "update-download"
   | "person-suggestions"
+  | "favorites"
   | "clusters";
 
 export type ConnectionStatus = "connecting" | "open" | "closed";
@@ -47,6 +48,7 @@ const ALL_TOPICS: EventTopic[] = [
   "image-path-cleanup",
   "update-download",
   "person-suggestions",
+  "favorites",
   "clusters",
 ];
 
@@ -192,6 +194,8 @@ export function subscribeToVerifiedLibraryIdentity(handler: (id: string) => void
   verifiedLibraryHandlers.add(handler);
   return () => { verifiedLibraryHandlers.delete(handler); };
 }
+
+export function getVerifiedWorkspaceLibraryId() { return verifiedLibraryId; }
 
 function ensureConnection() {
   if (source) return;

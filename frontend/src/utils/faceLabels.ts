@@ -6,11 +6,17 @@ interface LabelledFace {
   review_status?: "active" | "unknown_person" | "not_face";
 }
 
+/** Maps a person's full name to its short display name. */
+export type PersonLabeler = (name: string) => string;
+
 /** Text shown on a face badge. Kept here so width estimation matches it. */
-export function faceLabelText(face: Pick<LabelledFace, "person_name" | "review_status">): string {
+export function faceLabelText(
+  face: Pick<LabelledFace, "person_name" | "review_status">,
+  labelOf?: PersonLabeler,
+): string {
   if (face.review_status === "unknown_person") return "Als unbekannt aussortiert";
   if (face.review_status === "not_face") return "Kein Gesicht";
-  return face.person_name || "Nicht zugewiesen";
+  return face.person_name ? labelOf?.(face.person_name) ?? face.person_name : "Nicht zugewiesen";
 }
 
 /**
@@ -25,8 +31,8 @@ const ASSUMED_RENDER_WIDTH = 420;
 const CHAR_WIDTH = 6.2;
 const BADGE_CHROME = 34; // padding, dot and gap
 
-function estimatedWidthPercent(face: LabelledFace): number {
-  const px = faceLabelText(face).length * CHAR_WIDTH + BADGE_CHROME;
+function estimatedWidthPercent(face: LabelledFace, labelOf?: PersonLabeler): number {
+  const px = faceLabelText(face, labelOf).length * CHAR_WIDTH + BADGE_CHROME;
   return Math.min(62, (px / ASSUMED_RENDER_WIDTH) * 100);
 }
 
@@ -41,6 +47,7 @@ export function assignLabelLanes(
   faces: LabelledFace[],
   naturalWidth: number,
   maxLanes = 3,
+  labelOf?: PersonLabeler,
 ): Map<number, number> {
   const lanes = new Map<number, number>();
   if (!naturalWidth) {
@@ -54,7 +61,7 @@ export function assignLabelLanes(
 
   ordered.forEach((face) => {
     const startPercent = (face.bbox_x / naturalWidth) * 100;
-    const widthPercent = estimatedWidthPercent(face);
+    const widthPercent = estimatedWidthPercent(face, labelOf);
     const endPercent = startPercent + widthPercent;
 
     let lane = laneEnds.findIndex((end) => end <= startPercent);
