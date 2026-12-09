@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from backend.db import schema
-from backend.services import storage
+from backend.services import filename_rename, storage
 from backend.services.filename_format import build_person_filename_preview
 
 
@@ -62,7 +62,7 @@ class FilenamePersonNameFormTest(unittest.TestCase):
 
     def proposals(self):
         storage.app_cache.clear()
-        candidates, _ = storage.list_filename_rename_candidates(limit=None)
+        candidates, _ = filename_rename.list_filename_rename_candidates(limit=None)
         return {candidate["current_filename"]: candidate for candidate in candidates}
 
     def proposed(self):
@@ -70,7 +70,7 @@ class FilenamePersonNameFormTest(unittest.TestCase):
 
     def rename_all(self):
         storage.app_cache.clear()
-        result = storage.rename_image_locations_to_match_people(rename_all=True)
+        result = filename_rename.rename_image_locations_to_match_people(rename_all=True)
         self.assertEqual(result["error_count"], 0, result)
         return result
 
@@ -99,7 +99,7 @@ class FilenamePersonNameFormTest(unittest.TestCase):
                 self.assertEqual(candidate["proposed_filename"], filename)
                 self.assertEqual(candidate["detected_person_full_names"],
                                  ["Anna Maria Müller", "Tom Schmidt", "Oma", "Frau Müller"])
-        self.assertEqual(storage.count_filename_rename_candidates(), 1)
+        self.assertEqual(filename_rename.count_filename_rename_candidates(), 1)
 
     def test_equal_forms_in_one_photo_are_told_apart_without_a_dot(self):
         anna_m = self.add_person("Anna Müller", "Anna", "Müller")
@@ -151,7 +151,7 @@ class FilenamePersonNameFormTest(unittest.TestCase):
         anna = self.add_person("Anna Müller", "Anna", "Müller")
         tom = self.add_person("Tom Schmidtbauer-Langenfeld", "Tom", "Schmidtbauer-Langenfeld")
         image_id = self.add_photo(f"{stem}.jpg", anna, tom)
-        with patch.object(storage, "_rename_filename_limit", return_value=255):
+        with patch.object(filename_rename, "_rename_filename_limit", return_value=255):
             candidate = self.proposals()[f"{stem}.jpg"]
             self.assertEqual(candidate["omitted_person_count"], 1)
             self.rename_all()

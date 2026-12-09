@@ -22,6 +22,8 @@ fi
 "${PYTHON}" "${PROJECT_ROOT}/scripts/check-python-dependencies.py"
 "${PYTHON}" -m py_compile \
   "${PROJECT_ROOT}/backend/app.py" \
+  "${PROJECT_ROOT}/backend/api/image_renames.py" \
+  "${PROJECT_ROOT}/backend/api/suggestions.py" \
   "${PROJECT_ROOT}/backend/config.py" \
   "${PROJECT_ROOT}/backend/changelog.py" \
   "${PROJECT_ROOT}/backend/desktop_main.py" \
@@ -29,11 +31,14 @@ fi
   "${PROJECT_ROOT}/backend/models/clustering.py" \
   "${PROJECT_ROOT}/backend/models/face_model.py" \
   "${PROJECT_ROOT}/backend/services/desktop.py" \
+  "${PROJECT_ROOT}/backend/services/filename_rename.py" \
   "${PROJECT_ROOT}/backend/services/face_thumbnails.py" \
   "${PROJECT_ROOT}/backend/services/face_thumbnail_warmup.py" \
   "${PROJECT_ROOT}/backend/services/import_queue.py" \
   "${PROJECT_ROOT}/backend/services/idle_recluster.py" \
   "${PROJECT_ROOT}/backend/services/pipeline.py" \
+  "${PROJECT_ROOT}/backend/services/person_suggestions.py" \
+  "${PROJECT_ROOT}/backend/services/review_suggestions.py" \
   "${PROJECT_ROOT}/backend/services/storage.py" \
   "${PROJECT_ROOT}/backend/services/update_manager.py"
 

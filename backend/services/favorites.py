@@ -12,7 +12,8 @@ from datetime import datetime, timezone
 from ..db.errors import sqlite_is_busy
 from ..db.schema import get_conn
 from .events import event_hub
-from .storage import QUERY_CACHE_TAG_IMAGES, get_person_suggestion_epoch, invalidate_query_cache_tags
+from .person_suggestions import get_person_suggestion_epoch
+from .storage import QUERY_CACHE_TAG_IMAGES, invalidate_query_cache_tags
 
 FAVORITES_TOPIC = "favorites"
 MAX_FAVORITE_IMAGES = 10_000

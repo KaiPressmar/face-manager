@@ -15,7 +15,8 @@ from backend.services.assignment_review_metadata import dismiss_evidence, record
 from backend.services.assignment_review_worker import refresh_assignment_review
 from backend.services.cache import app_cache
 from backend.services.face_action_history import face_action_history, replay_face_action
-from backend.services.storage import recluster_all_active_faces, refresh_pending_person_suggestions
+from backend.services.person_suggestions import refresh_pending_person_suggestions
+from backend.services.storage import recluster_all_active_faces
 
 
 class AssignmentReviewApiTest(unittest.TestCase):

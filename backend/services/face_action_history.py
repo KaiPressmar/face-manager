@@ -544,7 +544,8 @@ def _redo_merge(cur, before, after):
 
 def replay_face_action(action_id, revision, library_id, *, redo=False):
     """Apply one matching head once, returning the new history snapshot."""
-    from .storage import invalidate_image_query_cache, mark_persons_dirty_for_recluster, person_suggestion_epoch_guard
+    from .person_suggestions import person_suggestion_epoch_guard
+    from .storage import invalidate_image_query_cache, mark_persons_dirty_for_recluster
 
     with person_suggestion_epoch_guard() as current_library, closing(get_conn()) as conn, conn:
         cur = conn.cursor()

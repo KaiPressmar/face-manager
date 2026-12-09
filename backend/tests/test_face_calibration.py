@@ -11,7 +11,8 @@ import numpy as np
 from backend.db import schema
 from backend.services import face_calibration as calibration
 from backend.services.assignment_review_metadata import record_person_rejection, set_trusted_person
-from backend.services.storage import get_clustering_profile, invalidate_person_suggestion_epoch
+from backend.services.person_suggestions import invalidate_person_suggestion_epoch
+from backend.services.storage import get_clustering_profile
 
 
 class FaceCalibrationTest(unittest.TestCase):

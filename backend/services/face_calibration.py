@@ -241,7 +241,7 @@ def _measure(conn):
 
 def refresh_face_calibration(can_continue, *, now=None):
     """Complete one due shadow evaluation without persisting face evidence."""
-    from .storage import get_person_suggestion_epoch, person_suggestion_epoch_guard
+    from .person_suggestions import get_person_suggestion_epoch, person_suggestion_epoch_guard
 
     if not can_continue():
         return False

@@ -28,6 +28,7 @@ from .face_image_quality import face_comparison_quality
 from .face_thumbnails import delete_face_thumbnail, write_face_thumbnails
 from .image_thumbnails import write_image_thumbnail
 from .photo_work import PhotoWork
+from .search_keys import location_search_keys
 from .photo_identity import (
     database_file_identity,
     file_identity as _file_identity,
@@ -1791,22 +1792,25 @@ class ImportProcessor:
                 raise SourceChangedError("Der Inhalt des älteren Bibliothekseintrags ist nicht sicher überprüfbar.")
             cls._detach_path(cursor, hashed.normalized_path)
 
+        filename = os.path.basename(hashed.normalized_path)
         cursor.execute(
             """
             INSERT INTO image_location(
                 image_id, path, directory, filename, created_at,
-                file_size, modified_at_ns, file_device, file_inode, file_changed_at_ns, content_hash
+                file_size, modified_at_ns, file_device, file_inode, file_changed_at_ns, content_hash,
+                search_filename_key, search_path_key
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 image_id,
                 hashed.normalized_path,
                 os.path.dirname(hashed.normalized_path),
-                os.path.basename(hashed.normalized_path),
+                filename,
                 hashed.created_at,
                 *identity_values,
                 source_hash,
+                *location_search_keys(hashed.normalized_path, filename),
             ),
         )
 
