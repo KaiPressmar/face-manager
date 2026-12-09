@@ -83,6 +83,21 @@ class PinnedWeightsTest(unittest.TestCase):
         self.assertEqual((rejected[0] / "w600k_r50.onnx").read_bytes(), b"tampered")
         self.assertTrue((rejected[0] / "genderage.onnx").exists())
 
+    def test_only_the_newest_rejected_copy_is_kept(self):
+        older = [self.pack.parent / f"buffalo_l.invalid-2020010{day}-000000" for day in (1, 2)]
+        for path in older:
+            write_pack(path, GOOD)
+        unrelated = self.pack.parent / "buffalo_l.invalid-notes"
+        unrelated.mkdir()
+        write_pack(self.pack, {**GOOD, "detection": b"tampered"})
+
+        newest = face_model._set_aside_model_pack(self.pack)
+
+        self.assertEqual(sorted(self.pack.parent.glob("buffalo_l.invalid-2*")), [newest])
+        self.assertEqual((newest / "det_10g.onnx").read_bytes(), b"tampered")
+        self.assertTrue(unrelated.exists())
+        self.assertFalse(self.pack.exists())
+
     def test_repeated_mismatch_fails_model_start_with_reason(self):
         write_pack(self.pack, {**GOOD, "detection": b"tampered"})
         ensure = self.download({**GOOD, "detection": b"still tampered"})

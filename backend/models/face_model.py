@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sys
 from contextlib import contextmanager
 from copy import copy
@@ -131,7 +132,7 @@ def _pinned_weights_match(weights: dict[str, Path]) -> bool:
 
 
 def _set_aside_model_pack(directory: Path) -> Path:
-    """Move a rejected pack out of the download location without deleting it."""
+    """Move a rejected pack aside, keeping only the newest rejected copy."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     target = directory.with_name(f"{directory.name}.invalid-{stamp}")
     counter = 1
@@ -139,6 +140,14 @@ def _set_aside_model_pack(directory: Path) -> Path:
         counter += 1
         target = directory.with_name(f"{directory.name}.invalid-{stamp}-{counter}")
     directory.rename(target)
+    # A source that keeps serving other files must not fill the disk with copies.
+    earlier = re.compile(rf"{re.escape(directory.name)}\.invalid-\d{{8}}-\d{{6}}(-\d+)?")
+    for path in directory.parent.iterdir():
+        if path != target and earlier.fullmatch(path.name) and path.is_dir() and not path.is_symlink():
+            try:
+                shutil.rmtree(path)
+            except OSError:
+                logger.warning("Could not remove an earlier rejected model copy %s", path, exc_info=True)
     return target
 
 

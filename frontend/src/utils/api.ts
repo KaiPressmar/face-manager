@@ -451,6 +451,7 @@ export type ImportIssueKind =
   | "directory_unavailable"
   | "image_unavailable"
   | "image_unreadable"
+  | "analysis_interrupted"
   | "image_changed"
   | "image_failed";
 

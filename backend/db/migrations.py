@@ -73,8 +73,32 @@ def _add_face_embedding_space(conn: sqlite3.Connection) -> None:
     )
 
 
+def _add_import_crash_tracking(conn: sqlite3.Connection) -> None:
+    """Remember photos under analysis and how often analyzing them ended the app."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS import_inflight (
+            id INTEGER PRIMARY KEY,
+            path TEXT NOT NULL,
+            job_id TEXT,
+            started_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS import_crash (
+            path TEXT PRIMARY KEY,
+            crash_count INTEGER NOT NULL CHECK (crash_count > 0),
+            last_crash_at TEXT NOT NULL
+        )
+        """
+    )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(2, "Record the embedding space of stored faces", _add_face_embedding_space),
+    Migration(3, "Track photos whose analysis ended the app", _add_import_crash_tracking),
 )
 SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else BASELINE_SCHEMA_VERSION
 

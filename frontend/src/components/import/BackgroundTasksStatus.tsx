@@ -94,6 +94,7 @@ const issueLabels: Record<ImportIssueKind, string> = {
   directory_unavailable: "Ordner nicht erreichbar",
   image_unavailable: "Datei nicht erreichbar",
   image_unreadable: "Datei kann nicht als Bild gelesen werden",
+  analysis_interrupted: "Analyse wurde wiederholt abgebrochen",
   image_changed: "Datei wurde geändert",
   image_failed: "Datei konnte nicht verarbeitet werden",
 };

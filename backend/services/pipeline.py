@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import sqlite3
 import stat
 import threading
 import time
@@ -48,6 +49,8 @@ from .filesystem_paths import (
     stored_path as _stored_filesystem_path,
 )
 from .assignment_review_metadata import record_assignment_provenance
+from . import import_inflight
+from .import_inflight import ANALYSIS_INTERRUPTED, AnalysisInterrupted, InflightMarker
 from .capture_evidence import capture_evidence
 from .storage import (
     FACE_REVIEW_STATUS_ACTIVE,
@@ -80,6 +83,7 @@ IMPORT_ISSUE_MESSAGES = {
     "image_unreadable": "Die Datei konnte nicht als Bild gelesen werden.",
     "image_changed": "Der Inhalt der Datei hat sich geändert.",
     "image_failed": "Die Verarbeitung der Datei konnte nicht abgeschlossen werden.",
+    ANALYSIS_INTERRUPTED: "Die Analyse der Datei hat Face Manager wiederholt beendet.",
 }
 
 # Recognize common image filenames without opening them. Keep this independent
@@ -718,6 +722,35 @@ class ImportProcessor:
         conn = get_conn()
         processing_slot_acquired = False
         candidates = None
+        marker_conn = None
+        uncleared_markers: list[InflightMarker] = []
+
+        def begin_analysis(hashed: HashedImage, *, check_crashes: bool = True) -> InflightMarker | None:
+            """Mark the photo before decoding, unless earlier attempts ended the app."""
+            nonlocal marker_conn
+            if check_crashes and import_inflight.crash_count(
+                conn, hashed.normalized_path
+            ) >= import_inflight.CRASH_SKIP_THRESHOLD:
+                raise AnalysisInterrupted(hashed.normalized_path)
+            # A stopping import must not leave a marker after shutdown cleared them.
+            self._raise_if_cancelled(cancel_event)
+            if marker_conn is None:
+                try:
+                    marker_conn = import_inflight.open_marker_connection(get_conn)
+                except sqlite3.Error:
+                    logger.warning("Could not open the connection for analysis markers", exc_info=True)
+                    return None
+            return import_inflight.mark(marker_conn, hashed.normalized_path, import_job_id)
+
+        def end_analysis(marker: InflightMarker | None) -> None:
+            if marker is None or marker.cleared:
+                return
+            if conn.in_transaction:
+                # An unfinished photo write must not hold the lock the marker needs.
+                conn.rollback()
+            if marker_conn is None or not import_inflight.clear(marker_conn, marker):
+                uncleared_markers.append(marker)
+
         try:
             cursor = conn.cursor()
             worker_count = get_import_worker_count(get_compute_mode())
@@ -780,6 +813,7 @@ class ImportProcessor:
             for image_path, future, hashed, expiry in candidates:
                 self._raise_if_cancelled(cancel_event)
                 postponed = False
+                marker = None
                 try:
                     if future is not None:
                         with _source_access():
@@ -787,6 +821,9 @@ class ImportProcessor:
                     verify_source_root(image_path)
                     added = False
                     if not self._attach_processed_content(cursor, conn, hashed, cancel_event=cancel_event):
+                        # From here until the result commits, a process crash is
+                        # attributed to this photo at the next start.
+                        marker = begin_analysis(hashed)
                         shared = expiry is not None or (
                             self.shared_analysis is not None and self.shared_analysis.available_for(hashed.normalized_path)
                         )
@@ -808,11 +845,15 @@ class ImportProcessor:
 
                         if model is None:
                             progress_callback({"stage": "loading_model", "current_file": None})
+                            # A failing model or GPU runtime start is not this photo's fault.
+                            end_analysis(marker)
+                            marker = None
                             with self._compute_slot(cancel_event):
                                 try:
                                     model = self.resources.get_model()
                                 except Exception as exc:
                                     raise ImportFailed(f"Die Gesichtserkennung konnte nicht vorbereitet werden. {exc}") from exc
+                            marker = begin_analysis(hashed, check_crashes=False)
                             if self._work_slot is not None:
                                 model = _BudgetedFaceModel(model, lambda: self._compute_slot(cancel_event))
 
@@ -886,6 +927,7 @@ class ImportProcessor:
                             shared_faces=shared_faces,
                             import_job_id=import_job_id,
                             cancel_event=cancel_event,
+                            inflight=marker,
                         )
                     content_groups.setdefault(hashed.content_hash, set()).add(hashed.normalized_path)
                     successful_images += 1
@@ -908,6 +950,12 @@ class ImportProcessor:
                     last_error = _report_import_issue(
                         progress_callback, image_path, "image_unreadable", unreadable_images=unreadable_images,
                     )
+                except AnalysisInterrupted:
+                    unreadable_images += 1
+                    logger.warning("Skipping %s because analyzing it repeatedly ended Face Manager", image_path)
+                    last_error = _report_import_issue(
+                        progress_callback, image_path, ANALYSIS_INTERRUPTED, unreadable_images=unreadable_images,
+                    )
                 except SourceUnavailableError as exc:
                     conn.rollback()
                     unavailable_images += 1
@@ -926,6 +974,8 @@ class ImportProcessor:
                     _report_import_issue(progress_callback, image_path, "image_failed")
                     last_error = f"{image_path}: {exc}"
                 finally:
+                    # Pause, cancellation and ordinary failures are not crashes.
+                    end_analysis(marker)
                     completed_images += not postponed
                     hashed_images += future is not None
                     progress_callback(
@@ -970,6 +1020,10 @@ class ImportProcessor:
                 if processing_slot_acquired:
                     self._release_processing_slot()
                 conn.close()
+                if marker_conn is not None:
+                    for marker in uncleared_markers:
+                        import_inflight.clear(marker_conn, marker)
+                    marker_conn.close()
 
     @staticmethod
     def _computed_hash(future):
@@ -1206,6 +1260,7 @@ class ImportProcessor:
         shared_faces: list[dict] | None = None,
         import_job_id: str | None = None,
         cancel_event: threading.Event | None = None,
+        inflight: InflightMarker | None = None,
     ) -> bool:
         """Persist inference results. Return false when a parallel import already processed the photo."""
         if shared_faces is None:
@@ -1237,7 +1292,7 @@ class ImportProcessor:
             assert prepared_clusterer is not None
             committed = self._commit_faces(
                 cursor, connection, image_id, faces, prepared_clusterer, distance_threshold, pending_source,
-                import_job_id=import_job_id, embedding_space=embedding_space,
+                import_job_id=import_job_id, embedding_space=embedding_space, inflight=inflight,
             )
 
         invalidate_image_query_cache()
@@ -1292,6 +1347,7 @@ class ImportProcessor:
         *,
         import_job_id: str | None = None,
         embedding_space: str | None = None,
+        inflight: InflightMarker | None = None,
     ) -> tuple[int, list[int], list[tuple[int, tuple[int, int, int, int]]]] | None:
         """Persist prepared faces, or only attach the path for a raced duplicate."""
         index_dirty = False
@@ -1310,7 +1366,10 @@ class ImportProcessor:
                 self._attach_location(cursor, image_id, pending_source)
                 if matching and matching["processed_at"]:
                     pending_source.verify_current()
+                    import_inflight.clear_in_transaction(cursor, inflight)
                     self._commit_image_write(connection)
+                    if inflight is not None:
+                        inflight.cleared = True
                     return None
             assert image_id is not None
             if not connection.in_transaction:
@@ -1426,7 +1485,11 @@ class ImportProcessor:
                        )""",
                     (append_from_generation,),
                 )
+            # The finished photo no longer counts as a crash suspect.
+            import_inflight.clear_in_transaction(cursor, inflight)
             self._commit_image_write(connection)
+            if inflight is not None:
+                inflight.cleared = True
         except Exception:
             try:
                 connection.rollback()

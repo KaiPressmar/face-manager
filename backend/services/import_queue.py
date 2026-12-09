@@ -18,7 +18,7 @@ from statistics import median
 from typing import Callable, ContextManager, Optional, Protocol
 
 from ..db.errors import sqlite_is_busy
-from ..db.schema import create_import_job_table, create_import_review_tables, get_conn
+from ..db.schema import create_import_job_table, create_import_review_tables, get_conn, sqlite_busy_timeout
 from ..error_logging import configure_error_logging
 from ..models.face_model import get_compute_mode
 from .pipeline import (
@@ -32,6 +32,7 @@ from .pipeline import (
     check_waiting_import_source as check_import_source,
     configure_processing_slots,
 )
+from . import import_inflight
 from .task_control import ImportPaused, ImportTaskControl
 
 configure_error_logging()
@@ -472,12 +473,19 @@ class ImportJobRepository:
 
         Interrupted work resumes by rescanning committed images. An explicit
         cancellation survives a restart. Restored work requires a local resume.
+        At startup, a photo still marked as under analysis ended the previous
+        process and gains one crash. A restored library's markers describe
+        another moment and are dropped.
 
         Returns:
             Ordered jobs and the ordered IDs that should resume processing.
         """
         connection = self._connection_factory()
         try:
+            if pause_pending:
+                import_inflight.discard_markers(connection)
+            else:
+                import_inflight.recover_interrupted_analysis(connection)
             rows = connection.execute(
                 """
                 SELECT *
@@ -589,6 +597,24 @@ class ImportJobRepository:
                 ),
             )
             self._finish_review(connection, job)
+            connection.commit()
+        finally:
+            connection.close()
+
+    def reset_crash_counts(self, paths: list[str]) -> None:
+        """Let photos that ended earlier analyses be analyzed again."""
+        connection = self._connection_factory()
+        try:
+            import_inflight.reset_crash_counts(connection, paths)
+            connection.commit()
+        finally:
+            connection.close()
+
+    def discard_inflight_markers(self) -> None:
+        """Drop markers of photos still under analysis during a cooperative shutdown."""
+        connection = self._connection_factory()
+        try:
+            import_inflight.discard_markers(connection)
             connection.commit()
         finally:
             connection.close()
@@ -1003,6 +1029,12 @@ class ImportQueue:
 
     def stop(self, timeout: float = 2.0) -> bool:
         """Drain callbacks within one deadline. Unfinished work remains durable."""
+        stopped = self._drain(timeout)
+        if not stopped:
+            self._discard_inflight_markers()
+        return stopped
+
+    def _drain(self, timeout: float) -> bool:
         deadline = time.monotonic() + max(0.0, timeout)
         self.request_stop()
         worker = self._worker
@@ -1021,6 +1053,17 @@ class ImportQueue:
             )
         finally:
             self._condition.release()
+
+    def _discard_inflight_markers(self) -> None:
+        """A photo still being analyzed when the app closes normally did not crash it."""
+        discard = getattr(self._repository, "discard_inflight_markers", None)
+        if discard is None:
+            return
+        try:
+            with sqlite_busy_timeout(500):
+                discard()
+        except Exception:
+            logger.warning("Could not clear analysis markers during shutdown", exc_info=True)
 
     def _notify_change(self) -> None:
         """Notify the change subscriber, isolating it from worker failures."""
@@ -1069,6 +1112,10 @@ class ImportQueue:
             ):
                 raise ValueError("Für diesen Bilderordner ist bereits eine Aufgabe offen.")
             retry_paths = list(job.issues)
+        interrupted = [issue["path"] for issue in retry_paths if issue["kind"] == import_inflight.ANALYSIS_INTERRUPTED]
+        if interrupted:
+            # Only this explicit request lets such photos be analyzed again.
+            self._repository.reset_crash_counts(interrupted)
         return self.enqueue(folder_path, retry_paths=retry_paths)
 
     def relocate_source(
