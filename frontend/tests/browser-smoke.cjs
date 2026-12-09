@@ -21,6 +21,7 @@ const windowedGalleryFlow = require('./windowed-gallery-flow.cjs');
 const mapFaceliftFlow = require('./map-facelift-flow.cjs');
 const { streetTileFixture } = require('./street-tile-fixture.cjs');
 const personDirectoryFlow = require('./person-directory-flow.cjs');
+const personNamesFlow = require('./person-names-flow.cjs');
 const personSuggestionBatchFlow = require('./person-suggestion-batch-flow.cjs');
 const photoSearchFlow = require('./photo-search-flow.cjs');
 const savedFiltersFlow = require('./saved-filters-flow.cjs');
@@ -49,10 +50,26 @@ const screenshot = async (page, name) => {
   if (screenshotDir) await page.screenshot({ path: path.join(screenshotDir, `${name}.png`), fullPage: true });
 };
 
-async function newPage(browser, width, height, errors, { persistentPreferences = false, ...options } = {}) {
+async function newPage(browser, width, height, errors, { persistentPreferences = false, legacyPersonNames = true, ...options } = {}) {
   const page = await browser.newPage({ viewport: { width, height }, ...options });
   page.setDefaultTimeout(12000);
   page.on('pageerror', (error) => errors.push(error.message));
+  if (legacyPersonNames) {
+    // Most flows predate name parts and read full names in the UI. Serve the real list without display
+    // names, as an older server would; the person store then falls back to full names. Flows that
+    // exercise short names register their own routes.
+    await page.route('**/api/persons', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      try {
+        const response = await route.fetch();
+        const persons = await response.json();
+        await route.fulfill({ response, json: Array.isArray(persons)
+          ? persons.map(({ id, name }) => ({ id, name })) : persons });
+      } catch {
+        // The page closed while the request was in flight.
+      }
+    });
+  }
   if (!persistentPreferences) {
     // Each flow starts with fresh presentation preferences unless it exercises
     // installation-wide persistence against the actual test backend.
@@ -849,14 +866,15 @@ async function existingFlow(browser, errors) {
     await page.getByRole('button', { name: 'Person bearbeiten' }).click();
     const personDialog = page.getByRole('dialog', { name: 'Person verwalten' });
     await personDialog.waitFor();
-    const personInput = personDialog.getByRole('textbox', { name: 'Personenname' });
-    await personInput.fill('Neu Beispiel');
+    const personInput = personDialog.getByRole('textbox', { name: 'Vorname' });
+    // The first name field suggests "Neu Beispiel" as the new full name.
+    await personInput.fill('Neu');
     await page.route('**/api/persons/*', (route) => route.request().method() === 'PATCH'
       ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Testfehler Umbenennen"}' })
       : route.continue());
     await personDialog.getByRole('button', { name: 'Name speichern' }).click();
     await personDialog.getByRole('alert').filter({ hasText: 'Testfehler Umbenennen' }).waitFor();
-    assert.equal(await personInput.inputValue(), 'Neu Beispiel');
+    assert.equal(await personInput.inputValue(), 'Neu');
     assert.ok(await personDialog.isVisible(), 'Failed rename closed the dialog');
     await page.unroute('**/api/persons/*');
     await page.waitForFunction(() => {
@@ -877,7 +895,7 @@ async function existingFlow(browser, errors) {
 
     await page.getByRole('button', { name: 'Person bearbeiten' }).click();
     await personDialog.waitFor();
-    await personInput.fill('Neu Beispiel');
+    await personInput.fill('Neu');
     await personInput.press('Enter');
     await personDialog.waitFor({ state: 'hidden' });
     await page.getByText('Neu Beispiel', { exact: true }).first().waitFor();
@@ -1684,7 +1702,12 @@ async function settingsFlow(browser, errors) {
     await start.getByRole('button', { name: /Unterstrich/ }).click();
     await join.getByRole('button', { name: /Und/ }).click();
     const preview = page.locator('.filename-format-result > code');
-    assert.equal(await preview.textContent(), 'Sommerurlaub_Kai und Regina.jpg');
+    assert.equal(await preview.textContent(), 'Sommerurlaub_Anna Maria Müller und Tom Schmidt.jpg');
+    const nameForms = page.getByRole('group', { name: 'Namensform im Dateinamen' });
+    await nameForms.getByRole('button', { name: /^Vorname/ }).click();
+    assert.equal(await preview.textContent(), 'Sommerurlaub_Anna und Tom.jpg');
+    await nameForms.getByRole('button', { name: /^Spitzname, sonst Vorname/ }).click();
+    assert.equal(await preview.textContent(), 'Sommerurlaub_Anni und Tom.jpg');
     await page.getByRole('button', { name: 'Dateinamen-Regeln speichern' }).click();
     await page.getByText('Einstellungen für Personennamen im Dateinamen gespeichert.', { exact: true }).waitFor();
     const response = await page.request.get(`${apiBase}/settings`);
@@ -1692,6 +1715,8 @@ async function settingsFlow(browser, errors) {
     const saved = await response.json();
     assert.equal(saved.filename_person_block_separator, '_');
     assert.equal(saved.filename_person_joiner, ' und ');
+    assert.equal(saved.filename_person_name_form, 'nickname');
+    assert.equal(saved.filename_person_name_form_default, 'full');
     const ruleHeading = await page.locator('#filename-rule-start').boundingBox();
     assert.ok(ruleHeading && ruleHeading.width > 180, 'Filename rule heading is squeezed into the former number column');
     await screenshot(page, 'settings');
@@ -2581,6 +2606,7 @@ async function suggestionRefreshFlow(browser, errors) {
       windowedGallery: (browser, errors) => windowedGalleryFlow(browser, errors, newPage, webBase),
       liveWorkflowFlow,
       personDirectory: (browser, errors) => personDirectoryFlow(browser, errors, newPage, webBase),
+      personNames: (browser, errors) => personNamesFlow(browser, errors, newPage, webBase),
       assignmentReview: (browser, errors) => assignmentReviewFlow(browser, errors, newPage, webBase, screenshot),
       clusterSafety: (browser, errors) => clusterSafetyFlow(browser, errors, newPage, webBase),
       existingFlow,

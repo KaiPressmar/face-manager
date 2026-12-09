@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { personLabel, usePersonStore } from "../../utils/personNames";
 import type { SharedLibraryController } from "../../hooks/useSharedLibrary";
 import { fetchSharedConflictEvidence, resolveSharedLibrary, sharedLibraryConflictFolder, type SharedLibraryConflict, type SharedLibraryDecision } from "../../utils/api";
 import { navigationHash } from "../../utils/navigation";
@@ -17,9 +18,10 @@ const CONFLICT_REASON: Record<string, string> = {
 };
 const DECISION_SIDES = ["local", "shared"] as const;
 
-function decisionLabel(decision: SharedLibraryDecision) {
+/** The shared side keeps the remote name; a local decision shows the local display name. */
+function decisionLabel(decision: SharedLibraryDecision, local = false) {
   switch (decision.kind) {
-    case "person": return decision.person_name || "Einer Person zugeordnet";
+    case "person": return decision.person_name ? (local ? personLabel(decision.person_name) : decision.person_name) : "Einer Person zugeordnet";
     case "unknown_person": return "Als unbekannte Person aussortiert";
     case "not_face": return "Als kein Gesicht aussortiert";
     case "unassigned": return "Ohne Namen";
@@ -28,14 +30,16 @@ function decisionLabel(decision: SharedLibraryDecision) {
   }
 }
 
-function DecisionPreview({ label, decision, image, loading, onDecoded, children }: {
+function DecisionPreview({ label, local, decision, image, loading, onDecoded, children }: {
   label: string;
+  local?: boolean;
   decision: SharedLibraryDecision;
   image?: string;
   loading: boolean;
   onDecoded: (valid: boolean) => void;
   children?: React.ReactNode;
 }) {
+  usePersonStore();
   const [imageError, setImageError] = useState(false);
   const canShow = image?.startsWith("data:image/jpeg;base64,") && !imageError;
   return (
@@ -56,13 +60,14 @@ function DecisionPreview({ label, decision, image, loading, onDecoded, children 
             onError={() => { setImageError(true); onDecoded(false); }} />
         ) : <p>{loading ? "Ausschnitt wird geladen …" : "Ausschnitt nicht verfügbar"}</p>}
       </div>
-      <strong>{decisionLabel(decision)}</strong>
+      <strong>{decisionLabel(decision, local)}</strong>
       {children}
     </article>
   );
 }
 
 export default function SharedLibraryReview({ controller }: { controller: SharedLibraryController }) {
+  usePersonStore();
   const { resource, readError, working, configured, refresh, mutate } = controller;
   const [selectedCase, setSelectedCase] = useState<SharedLibraryConflict | null>(null);
   const [needsReload, setNeedsReload] = useState(false);
@@ -241,11 +246,11 @@ export default function SharedLibraryReview({ controller }: { controller: Shared
                 const actionLabel = concurrent ? `${label} übernehmen`
                   : side === "local" ? "Entscheidung dieses Geräts übernehmen" : "Entscheidung der Freigabe übernehmen";
                 return (
-                  <DecisionPreview key={`${side}-${previewKey}`} label={label} decision={decision} image={images?.[side]}
+                  <DecisionPreview key={`${side}-${previewKey}`} label={label} local={side === "local"} decision={decision} image={images?.[side]}
                     loading={previewLoading} onDecoded={(valid) => markCrop(side, valid)}>
                     {editable && choices.includes(side) && (
                       <button type="button" className="secondary-button" disabled={working || !cropsDecoded}
-                        aria-label={`${actionLabel} · ${decisionLabel(decision)}`}
+                        aria-label={`${actionLabel} · ${decisionLabel(decision, side === "local")}`}
                         onClick={() => void resolve(side)}>{actionLabel}</button>
                     )}
                   </DecisionPreview>
@@ -279,7 +284,7 @@ export default function SharedLibraryReview({ controller }: { controller: Shared
           {conflicts.map((item, index) => <li key={item.id}>
             <div>
               <strong>{item.relative_path}</strong>
-              <p>{decisionLabel(item.local)} · {decisionLabel(item.shared)}</p>
+              <p>{decisionLabel(item.local, true)} · {decisionLabel(item.shared)}</p>
               {item.source_path && <p>{item.source_path}</p>}
             </div>
             <button type="button" className="secondary-button" aria-label={`Fall prüfen: ${item.relative_path}${item.source_path ? ` · ${item.source_path}` : ""} · ${index + 1} von ${conflicts.length}`}

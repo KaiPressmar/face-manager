@@ -12,6 +12,7 @@ from .shared_sync_journal import digest
 from .shared_sync_merge import Assignment, FaceEvidence, FaceMatch, MergeConflict, MergePlan
 from .shared_sync_reconcile import compare_verified_photo
 from .shared_sync_snapshot import SnapshotPhoto, capture_image, snapshot_device_namespace, snapshot_face_id
+from .person_names import sync_person_name_parts
 from .storage import mark_persons_dirty_for_recluster
 
 
@@ -250,6 +251,8 @@ def _linked_person(connection, scope, decision, available) -> int:
         person_id = connection.execute(
             "INSERT INTO person(name) VALUES (?)", (decision.person_name.strip(),)
         ).lastrowid
+        # Name parts stay local; every library splits the shared name itself.
+        sync_person_name_parts(connection, person_id)
         connection.execute(
             "INSERT INTO shared_sync_person_link VALUES (?, ?, ?)",
             (scope, decision.person_key, person_id),

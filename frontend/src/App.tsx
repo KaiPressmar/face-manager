@@ -13,6 +13,7 @@ import { useUiPreferences } from "./hooks/useUiPreferences";
 import { usePhotoWorkInteraction } from "./hooks/usePhotoWorkInteraction";
 import { useTheme } from "./theme/ThemeContext";
 import { WorkspaceNavigationContext } from "./hooks/useWorkspaceNavigation";
+import { startPersonStore } from "./utils/personNames";
 import ErrorBoundary from "./components/shared/ErrorBoundary";
 import { hasGeoPhotoSelection, type GeoPhotoSelection } from "./utils/geoPhotoSelection";
 import WhatsNewModal from "./components/shared/WhatsNewModal";
@@ -138,6 +139,8 @@ const PagePane: React.FC<{ active: boolean; page: AppPage; children: React.React
 };
 
 const App: React.FC = () => {
+  // Loads the person names (short display names) once; later changes arrive via `clusters` events.
+  useEffect(() => { startPersonStore(); }, []);
   const sharedLibrary = useSharedLibrary();
   const { saveFailed: themeSaveFailed, retrySave: retryThemeSave } = useTheme();
   const [initialEntry] = useState(readNavigationEntry);

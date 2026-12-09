@@ -215,7 +215,8 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     assert.equal(await hints.getAttribute('aria-current'), 'page');
     await photos.click();
     await page.waitForURL(`**/${profile}`);
-    await page.getByRole('heading', { name: person.name, exact: true }).waitFor();
+    // The real server shortens a unique first name to its display name.
+    await page.getByRole('heading', { name: new RegExp(`^(?:${person.name}|${person.name.split(' ')[0]})$`) }).waitFor();
     assert.equal(await photos.getAttribute('aria-current'), 'page');
     await page.goBack();
     await page.waitForURL(`**/${review}`);

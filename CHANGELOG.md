@@ -9,6 +9,8 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Personen haben jetzt Vorname, Nachname und Spitzname. Filter, Gesichter und Listen zeigen einen kurzen Namen, der den Nachnamen nur bei gleichen Vornamen so weit ergänzt, wie es zur Unterscheidung nötig ist. Vorhandene Namen werden automatisch aufgeteilt, unsichere Fälle markiert Face Manager unter „Personen“ zur Prüfung.
+- Unter „Einstellungen → Dateinamen“ wählst du, ob vollständige Namen, nur Vornamen oder Spitznamen in die Dateinamen kommen. Bereits benannte Fotos werden dabei sauber umgestellt.
 - Markiere Lieblingsfotos mit einem Herz – in Bilder, in der Galerie, im Personenprofil und auf der Karte. Mit dem Filter „Favoriten“ siehst du nur diese Fotos, auch auf der Karte, im Reiseverlauf, im Fotobuch und bei der Bildsuche.
 - Du kannst zwei Originalfotos nebeneinander öffnen und beim Vergleichen Zoom und Ausschnitt koppeln.
 - Speichere häufig verwendete Foto- und Prüffilter unter einem Namen, um sie später wieder zu öffnen.
@@ -16,6 +18,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
+- Beim Umbenennen erkennt Face Manager früher angehängte Namen zuverlässiger, auch mit „und“, anderen Trennzeichen oder Personen, die nicht mehr im Foto sind. Der ursprüngliche Dateiname bleibt dabei erhalten, statt einen zweiten Namensblock zu bekommen.
 - Die Desktop-App merkt sich Fenstergröße, Maximierung und Ansichtszoom. Die Bilddetails in der Galerie lassen sich in der gewünschten Breite anzeigen.
 - Das Kontextmenü am Foto bündelt Aktionen für das Foto und die aktuelle Auswahl.
 - Mit Strg+O öffnest du die Importauswahl, mit Strg+F springst du zur Suche im aktuellen Bereich. In der Desktop-App kannst du Bilderordner vor dem Import per Ziehen zur Auswahl hinzufügen.

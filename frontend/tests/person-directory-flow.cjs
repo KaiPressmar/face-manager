@@ -71,7 +71,8 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     const photos = profileNav.getByRole('link', { name: 'Fotos', exact: true });
     const hints = profileNav.getByRole('link', { name: 'Prüfhinweise', exact: true });
     const correct = profileNav.getByRole('link', { name: 'Gesichter korrigieren', exact: true });
-    const portrait = action(workspace, /^Anna Beispiel\b/);
+    // The real server shortens unique first names, mocked pages keep the full name.
+    const portrait = action(workspace, /^Anna\b/);
     await portrait.waitFor();
     assert.equal(await profileNav.count(), 0, 'The directory showed a profile navigation');
     await action(workspace, 'Weitere Personen laden').click();
@@ -98,23 +99,23 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     await portrait.waitFor();
     await search.fill('Anna');
     await portrait.waitFor();
-    await action(workspace, /^Ben Beispiel\b/).waitFor({ state: 'hidden' });
+    await action(workspace, /^Ben\b/).waitFor({ state: 'hidden' });
     await assertFits(page, workspace);
 
     await action(nav, 'Personen').click();
     assert.equal(await search.inputValue(), '', 'The active navigation item retained the directory search');
-    await action(workspace, /^Ben Beispiel\b/).waitFor();
+    await action(workspace, /^Ben\b/).waitFor();
     await back.press('Enter');
     await page.waitForFunction(() => document.querySelector('.person-directory input[type=search]')?.value === 'Anna');
     await forward.press('Enter');
     await page.waitForFunction(() => document.querySelector('.person-directory input[type=search]')?.value === '');
     await back.press('Enter');
-    await action(workspace, /^Ben Beispiel\b/).waitFor({ state: 'hidden' });
+    await action(workspace, /^Ben\b/).waitFor({ state: 'hidden' });
 
     await portrait.press('Enter');
     await page.waitForURL(`**/${reviewRoute}/person/1`);
     const profileHash = new URL(page.url()).hash;
-    const profileName = workspace.getByRole('heading', { name: personName, exact: true });
+    const profileName = workspace.getByRole('heading', { name: /^Anna(?: Beispiel)?$/ });
     await profileName.waitFor();
     assert.equal(await photos.getAttribute('href'), profileHash);
     assert.equal(await hints.getAttribute('href'), `${profileHash}/zuordnungen`);
@@ -255,7 +256,7 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     await page.waitForURL(`**/${directoryHash}`);
     await search.fill('Anna');
     await portrait.waitFor();
-    await action(workspace, /^Ben Beispiel\b/).waitFor({ state: 'hidden' });
+    await action(workspace, /^Ben\b/).waitFor({ state: 'hidden' });
     console.log('PASS person directory: search, profile links, direct correction, photos, focus, history and compact layout');
   } finally {
     await page.close();

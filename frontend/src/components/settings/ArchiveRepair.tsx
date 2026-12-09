@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { usePersonName } from "../../utils/personNames";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { faceCropUrl } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
@@ -44,13 +45,14 @@ function RepairCandidate({ candidate, busy, selected, onChange }: {
   onChange: (checked: boolean) => void;
 }) {
   const [photo, setPhoto] = useState<"loading" | "ready" | "missing">("loading");
+  const { label: shortName, fullName } = usePersonName(candidate.person_name);
   return <label className="archive-repair-face">
     <input type="checkbox" disabled={busy || photo !== "ready"} checked={selected}
       onChange={(event) => onChange(event.currentTarget.checked)} />
     {photo !== "missing" && <img loading="lazy" src={faceCropUrl(candidate.face_id)} alt=""
       onLoad={() => setPhoto("ready")} onError={() => { setPhoto("missing"); onChange(false); }} />}
     <span>
-      <strong>{candidate.person_name}</strong>
+      <strong title={fullName !== shortName ? fullName : undefined}>{shortName}</strong>
       {candidate.photo_filename && <small>{candidate.photo_filename}</small>}
       <small>Früher {candidate.restore_status === "unknown_person" ? "„Unbekannt“" : "„Kein Gesicht“"}</small>
       <small>{candidate.source_name.startsWith("registered-") ? "Vergleichsdatei hinzugefügt am" : "Sicherungsdatei vom"}{" "}

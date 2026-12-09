@@ -5,13 +5,14 @@ import {
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { subscribeToTopic } from "../../utils/events";
 import { countWithLabel } from "../../utils/germanFormatting";
+import { personLabel, usePersonStore } from "../../utils/personNames";
 import "./face-action-history.css";
 
 const dateLabel = new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "short" });
 
 export function describeFaceAction(action: FaceHistoryAction): string {
   const count = countWithLabel(action.face_count, "Gesicht", "Gesichter");
-  if (action.action === "assign_person") return `${count} „${action.person_name ?? "Person"}“ zugeordnet`;
+  if (action.action === "assign_person") return `${count} „${action.person_name ? personLabel(action.person_name) : "Person"}“ zugeordnet`;
   if (action.action === "accept_person_suggestions") return `${count} aus bestätigten Vorschlägen zugeordnet`;
   if (action.action === "accept_review_suggestions") return `${count} aus bestätigten Vorschlägen aussortiert`;
   if (action.action === "move_to_unnamed") return `${count} zu „Ohne Namen“ verschoben`;
@@ -35,6 +36,7 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
   onBusy: (busy: boolean) => void;
   onChanged: () => Promise<void>;
 }) {
+  usePersonStore(); // re-render with the short names once they are loaded
   const [open, setOpen] = useState(false);
   const titleId = useId();
   const dialog = useRef<HTMLElement>(null);

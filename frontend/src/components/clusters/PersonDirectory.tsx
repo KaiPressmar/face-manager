@@ -9,6 +9,8 @@ import { pathBasename } from "../../utils/pathDisplay";
 import {
   fetchPersonDirectory, fetchPersonPhotos, fetchPersonProfile, type PersonDirectoryEntry,
 } from "../../utils/personDirectoryApi";
+import { personInitials } from "../../utils/personNameCore";
+import { usePersons } from "../../utils/personNames";
 import type { NavigateToFaceGroup } from "../people/FaceOverlay";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
 import FavoriteToggle, { FavoriteHeartIcon } from "../shared/FavoriteToggle";
@@ -126,8 +128,7 @@ function Preview({ src, fallback, eager = false }: { src?: string; fallback: Rea
 }
 
 function Portrait({ person, eager }: { person: PersonDirectoryEntry; eager?: boolean }) {
-  const initials = person.name.trim().split(/\s+/).slice(0, 2)
-    .map((word) => Array.from(word)[0]?.toLocaleUpperCase("de")).join("");
+  const initials = personInitials(person);
   return <Preview src={person.representative_face_id == null ? undefined : faceCropUrl(person.representative_face_id)}
     fallback={initials} eager={eager} />;
 }
@@ -150,6 +151,8 @@ export default function PersonDirectory({
 }: PersonDirectoryProps) {
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
+  const [needsReviewOnly, setNeedsReviewOnly] = useState(false);
+  const reviewNameCount = usePersons().filter((candidate) => candidate.needsReview).length;
   const searchId = useId();
   const root = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -183,10 +186,10 @@ export default function PersonDirectory({
   }, [search]);
 
   const loadPeople = useCallback((offset: number, signal: AbortSignal) =>
-    fetchPersonDirectory({ search: query, offset, limit: PAGE_SIZE, signal }), [query]);
+    fetchPersonDirectory({ search: query, offset, limit: PAGE_SIZE, signal, needsReview: needsReviewOnly }), [query, needsReviewOnly]);
   const loadPhotos = useCallback((offset: number, signal: AbortSignal) =>
     fetchPersonPhotos(personId!, { offset, limit: PAGE_SIZE, signal, favoritesOnly }), [personId, favoritesOnly]);
-  const people = usePagedResults(`${libraryRevision}:${pagingKey}:${query}`, version + manualRevision, active && !profileOpen,
+  const people = usePagedResults(`${libraryRevision}:${pagingKey}:${query}:${needsReviewOnly ? "review" : "all"}`, version + manualRevision, active && !profileOpen,
     loadPeople, savedPaging?.query === query ? savedPaging.people : 0);
   const photos = usePagedResults(`${libraryRevision}:${pagingKey}:${personId}:${favoritesOnly ? "favorites" : "all"}`, version + photoRevision, active && profileOpen,
     loadPhotos, savedPaging && savedPaging.personId === personId ? savedPaging.photos : 0);
@@ -341,6 +344,18 @@ export default function PersonDirectory({
             </div>
             {review}
           </div>
+          {(reviewNameCount > 0 || needsReviewOnly) && (
+            <p className="person-directory__name-hint" role="status">
+              {needsReviewOnly
+                ? <>Es werden nur Personen gezeigt, bei denen Vor- und Nachname nicht sicher erkannt sind.</>
+                : <>Bei {reviewNameCount.toLocaleString("de-DE")} {reviewNameCount === 1 ? "Person ist" : "Personen sind"} Vor- und Nachname nicht sicher erkannt.</>}
+              {" "}
+              <button type="button" className="secondary-button" aria-pressed={needsReviewOnly}
+                onClick={() => setNeedsReviewOnly((value) => !value)}>
+                {needsReviewOnly ? "Alle Personen zeigen" : "Prüfen"}
+              </button>
+            </p>
+          )}
           <div aria-busy={people.loading || query !== search.trim()}>
             {people.page?.items.length ? (
               <ul className="person-directory__grid">
@@ -349,7 +364,9 @@ export default function PersonDirectory({
                     <button type="button" className="person-directory__tile" data-directory-person={entry.id}
                       onClick={() => openPerson(entry.id)}>
                       <Portrait person={entry} />
-                      <strong>{entry.name}</strong>
+                      <strong title={(entry.label ?? entry.name) !== entry.name ? entry.name : undefined}>{entry.label ?? entry.name}</strong>
+                      {(entry.label ?? entry.name) !== entry.name && <small className="person-directory__full-name">{entry.name}</small>}
+                      {entry.name_needs_review && <em className="person-directory__review-mark">Namen prüfen</em>}
                       <span>{countWithLabel(entry.photo_count, "Foto", "Fotos")}</span>
                     </button>
                   </li>
@@ -370,7 +387,14 @@ export default function PersonDirectory({
           <header className="person-directory__profile">
             {person && <Portrait person={person} eager />}
             <div className="person-directory__identity">
-              <h1 ref={heading} tabIndex={-1} data-workspace-entry-heading>{person?.name ?? "Person"}</h1>
+              <h1 ref={heading} tabIndex={-1} data-workspace-entry-heading>{person ? person.label ?? person.name : "Person"}</h1>
+              {person && ((person.label ?? person.name) !== person.name || person.nickname) && (
+                <p className="person-directory__full-name">
+                  {[(person.label ?? person.name) !== person.name ? person.name : "",
+                    person.nickname && person.nickname !== (person.label ?? person.name) ? `Spitzname ${person.nickname}` : ""]
+                    .filter(Boolean).join(" · ")}
+                </p>
+              )}
               {person && <div className="person-directory__profile-meta">
                 <p>{favoritesOnly
                   ? photos.page ? countWithLabel(photos.page.total, "Favorit", "Favoriten") : "Favoriten werden geladen …"
@@ -435,8 +459,8 @@ export default function PersonDirectory({
               {galleryIndex >= 0 && (
                 <FullscreenImageGallery images={photoItems} activeIndex={galleryIndex}
                   visualSearchScope={favoritesOnly
-                    ? { personId: person.id, favoritesOnly: true, label: `Person „${person.name}“, nur Favoriten` }
-                    : { personId: person.id, label: `Person „${person.name}“` }}
+                    ? { personId: person.id, favoritesOnly: true, label: `Person „${person.label ?? person.name}“, nur Favoriten` }
+                    : { personId: person.id, label: `Person „${person.label ?? person.name}“` }}
                   onNavigateToCluster={(...target) => {
                     setGallery(undefined);
                     onNavigateToCluster(...target);

@@ -19,6 +19,8 @@ import { pathBasename } from "../../utils/pathDisplay";
 import FaceOverlay, { type NavigateToFaceGroup } from "./FaceOverlay";
 import { imageAspectRatiosMatch } from "../../utils/imageGeometry";
 import { assignLabelLanes } from "../../utils/faceLabels";
+import { personAccessibleName } from "../../utils/personNameCore";
+import { usePersonLabeler, usePersonStoreReady } from "../../utils/personNames";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import type { NormalizedFaceRectangle, SavedManualFace } from "../../utils/manualFaces";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
@@ -372,6 +374,8 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     }
   };
 
+  const labelOf = usePersonLabeler();
+  const personLabelsReady = usePersonStoreReady();
   const renderedFaces: GalleryFace[] = [];
   if (matchingGeometry && imageWidth && imageHeight) {
     for (const face of image.faces) {
@@ -385,7 +389,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     renderedFaces.push({ id: face.id, cluster_id: face.clusterId, person_name: face.name, review_status: "active",
       bbox_x: face.rectangle.x, bbox_y: face.rectangle.y, bbox_w: face.rectangle.width, bbox_h: face.rectangle.height });
   }
-  const faceLanes = assignLabelLanes(renderedFaces, 1);
+  const faceLanes = assignLabelLanes(renderedFaces, 1, 3, labelOf);
 
   return (
     <><div
@@ -511,8 +515,13 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
               {image.faces.filter((face) => face.review_status === "active" && face.person_name && face.cluster_id !== null)
                 .map((face, index, assigned) => {
                   const duplicate = assigned.some((other) => other.id !== face.id && other.person_name === face.person_name);
-                  const label = `${face.person_name}${duplicate ? ` (Gesicht ${index + 1})` : ""}`;
+                  const shortName = labelOf(face.person_name!);
+                  const suffix = duplicate ? ` (Gesicht ${index + 1})` : "";
+                  const label = `${shortName}${suffix}`;
                   return <button type="button" key={face.id} disabled={isDeleting || nestedDialogOpen || sequence?.loading}
+                    title={shortName !== face.person_name ? face.person_name! : undefined}
+                    aria-label={shortName !== face.person_name
+                      ? `${personAccessibleName(shortName, face.person_name!)}${suffix}: Zuordnung prüfen` : undefined}
                     onClick={() => onNavigateToCluster(face.cluster_id!, face.person_name, undefined, face.id)}>
                     {label}: Zuordnung prüfen
                   </button>;
@@ -610,7 +619,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
               }}
             />
           )}
-          {showFaces && !isDeleting && (originalSize || canUsePreview) && renderedFaces.map((face) => (
+          {showFaces && personLabelsReady && !isDeleting && (originalSize || canUsePreview) && renderedFaces.map((face) => (
             <FaceOverlay key={face.id} face={face} naturalWidth={1} naturalHeight={1}
               stackIndex={faceLanes.get(face.id) ?? 0} highlighted={face.id === sequence?.highlightedFaceId}
               onNavigateToCluster={onNavigateToCluster} />

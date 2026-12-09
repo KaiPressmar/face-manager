@@ -24,7 +24,6 @@ import {
   fetchPersonSuggestions,
   fetchReviewSuggestions,
   invalidatePersonsCache,
-  listPersons,
   PersonSuggestion,
   PersonSuggestionDecision,
   PersonSuggestionPhotoConflict,
@@ -32,6 +31,8 @@ import {
   renameCluster,
 } from "../../utils/api";
 import { subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
+import { comparePersons } from "../../utils/personNameCore";
+import { findPerson, listPersons, personLabel, usePersonLabeler } from "../../utils/personNames";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import ClusterFacesGrid from "./ClusterFacesGrid";
@@ -164,11 +165,11 @@ function firstAssignedClusterInSidebarOrder(
   if (assignedClusters.length === 0) {
     return null;
   }
-  return [...assignedClusters].sort((a, b) =>
-    (a.person_name || "")
-      .trim()
-      .localeCompare((b.person_name || "").trim(), "de", { sensitivity: "base" }),
-  )[0];
+  const sortable = (cluster: ClusterSummary) => {
+    const name = (cluster.person_name || "").trim();
+    return findPerson(name) ?? { name, label: name };
+  };
+  return [...assignedClusters].sort((a, b) => comparePersons(sortable(a), sortable(b)))[0];
 }
 
 function mergeReviewGroups(reviewGroups: FaceReviewGroupSummary[]): FaceReviewGroupSummary[] {
@@ -177,6 +178,7 @@ function mergeReviewGroups(reviewGroups: FaceReviewGroupSummary[]): FaceReviewGr
 }
 
 const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibrary, onLeaveSharedReview, onNavigateReview, active = true }) => {
+  const labelOf = usePersonLabeler();
   const sharedReviewActive = navigationTarget?.reviewView === "shared";
   const profileId = navigationTarget?.reviewView === "people" ? navigationTarget.personId : undefined;
   const profileCorrection = profileId !== undefined;
@@ -403,6 +405,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       return {
         kind: "person" as const,
         label: personName,
+        displayLabel: labelOf(personName),
         description: "Alle Gesichtsgruppen dieser Person",
         clusters: clusters.filter(
           (cluster) => (cluster.person_name || "").trim() === personName,
@@ -416,7 +419,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       description: "Alle neuen Gesichtsgruppen",
       clusters: openClusters,
     };
-  }, [clusters, importJobId, openClusters, profileCorrection, profileName, selectedSummary, selectedTarget]);
+  }, [clusters, importJobId, labelOf, openClusters, profileCorrection, profileName, selectedSummary, selectedTarget]);
 
   const scopedClusterIds = useMemo(
     () => currentScope?.clusters.map((cluster) => cluster.cluster_id) ?? [],
@@ -566,7 +569,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     selectedTarget?.type === "group"
       ? `Kategorie: ${selectedReviewGroupSummary?.label || "Gesichter prüfen"}`
       : currentScope?.kind === "person"
-        ? `Person: ${currentScope.label}`
+        ? `Person: ${currentScope.displayLabel}`
         : `Kategorie: ${currentScope?.label || UNKNOWN_PERSON_LABEL}`;
 
   const scopeResetKey = `${workspaceView}:${currentScope?.label ?? ""}:${selectedReviewGroupKey ?? ""}`;
@@ -1811,8 +1814,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           undoActionId: result.history_action.id, openSuggestions: action === "assign_person" && workspaceView === "open" });
       } else if (action === "assign_person") {
         setWorkflowFeedback({ kind: "success", openSuggestions: workspaceView === "open", message: faceIds.length === 1
-          ? "Ein Gesicht wurde „" + payload.person_name + "“ zugewiesen."
-          : `${countWithLabel(faceIds.length, "Gesicht", "Gesichter")} wurden „${payload.person_name}“ zugewiesen.` });
+          ? "Ein Gesicht wurde „" + personLabel(payload.person_name) + "“ zugewiesen."
+          : `${countWithLabel(faceIds.length, "Gesicht", "Gesichter")} wurden „${personLabel(payload.person_name)}“ zugewiesen.` });
       } else if (action === "mark_unknown_person" || action === "mark_not_face") {
         setWorkflowFeedback({ kind: "success", message: `${countWithLabel(result.updated_count ?? faceIds.length, "Gesicht", "Gesichter")} aussortiert.` });
       } else if (action === "restore_to_manual_review") {
@@ -2058,7 +2061,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
 
   const hasCompactDetail = compactDetail && workspaceView !== "suggestions" && !sharedReviewActive;
   const hasCompactList = compact && !compactDetail && !profileCorrection && workspaceView !== "suggestions" && !sharedReviewActive;
-  const correctionHeading = correctionName ? `Zuordnungen von ${correctionName}` : "Zuordnungen korrigieren";
+  const correctionHeading = correctionName ? `Zuordnungen von ${labelOf(correctionName)}` : "Zuordnungen korrigieren";
   const correctionLoading = profileCorrection && (
     workspaceView !== "people" || peopleStatus === "loading" || peopleStatus === "idle" || (isListLoading && !currentScope)
   );
@@ -2297,7 +2300,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
                 <div className="cluster-detail-topbar__identity">
                   <div className="cluster-detail-topbar__headline">
                     <div className="cluster-detail-topbar__entity">
-                      <strong>{selectedSummary?.person_name?.trim() || selectedClusterLabel}</strong>
+                      <strong title={selectedSummary?.person_name?.trim() && labelOf(selectedSummary.person_name.trim()) !== selectedSummary.person_name.trim()
+                        ? selectedSummary.person_name.trim() : undefined}>
+                        {selectedSummary?.person_name?.trim() ? labelOf(selectedSummary.person_name.trim()) : selectedClusterLabel}
+                      </strong>
                     </div>
                     {selectedSummary?.person_name?.trim() && (
                       <div className="cluster-detail-topbar__entity cluster-detail-topbar__entity--secondary">
