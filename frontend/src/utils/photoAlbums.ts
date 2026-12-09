@@ -76,6 +76,8 @@ export function usePhotoAlbums(active = true) {
     {
       active,
       topics: ["clusters"],
+      // Album changes reload at once, as they did before; the events are already rare.
+      debounceMs: 0,
       // A library swap invalidates every album, so none may stay visible meanwhile.
       shouldReload: (_topic, update: { reason?: string } | null) =>
         update?.reason === "database_import" ? "reset" : update?.reason === "albums_changed",

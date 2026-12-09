@@ -27,6 +27,9 @@ export function useApiResource<T>(
 ) {
   const [state, setState] = useState<ApiResourceState<T>>({ data: undefined, error: "", loading: true });
   const latest = useRef({ loader, shouldReload });
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const startedKey = useRef<string | null>(null);
   latest.current = { loader, shouldReload };
   const reloadRef = useRef<() => void>(() => undefined);
   const topicKey = (topics ?? []).join(",");
@@ -41,7 +44,9 @@ export function useApiResource<T>(
       debounceMs, fallbackError, onChange: setState,
     });
     reloadRef.current = resource.reload;
-    resource.start();
+    // A reactivated view keeps showing its last data; a new key starts empty.
+    resource.start(startedKey.current === key ? stateRef.current : { data: undefined, error: "", loading: true });
+    startedKey.current = key;
     return () => { reloadRef.current = () => undefined; resource.stop(); };
   }, [key, active, topicKey, debounceMs, fallbackError]);
 
