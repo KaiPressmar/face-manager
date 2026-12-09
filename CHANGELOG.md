@@ -9,10 +9,18 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
-- Personen haben jetzt Vorname, Nachname und Spitzname. Filter, Gesichter und Listen zeigen einen kurzen Namen, der den Nachnamen nur bei gleichen Vornamen so weit ergänzt, wie es zur Unterscheidung nötig ist. Vorhandene Namen werden automatisch aufgeteilt, unsichere Fälle markiert Face Manager unter „Personen“ zur Prüfung.
-- Unter „Einstellungen → Dateinamen“ wählst du, ob vollständige Namen, nur Vornamen oder Spitznamen in die Dateinamen kommen. Bereits benannte Fotos werden dabei sauber umgestellt.
+### Verbessert
+
+### Behoben
+
+## [0.27.0] - 2026-12-09
+
+### Neu
+
+- Für jede Person kannst du Vor- und Nachnamen sowie einen Spitznamen hinterlegen. Filter, Gesichter und Listen zeigen einen kurzen Namen, der den Nachnamen nur bei gleichen Vornamen so weit ergänzt, wie es zur Unterscheidung nötig ist. Face Manager teilt vorhandene Namen automatisch auf und markiert unsichere Fälle unter „Personen“ zur Prüfung.
+- Unter „Einstellungen → Dateinamen“ wählst du, ob vollständige Namen, nur Vornamen oder Spitznamen in die Dateinamen kommen. Beim nächsten Umbenennen ersetzt Face Manager den bisherigen Namenszusatz, wenn er ihn erkennt.
 - Öffne Bilder, Personen und die Weltkarte per QR-Code auf einem Gerät im Heimnetz, setze Favoriten und verwalte verbundene Geräte am Computer.
-- Markiere Lieblingsfotos mit einem Herz – in Bilder, in der Galerie, im Personenprofil und auf der Karte. Mit dem Filter „Favoriten“ siehst du nur diese Fotos, auch auf der Karte, im Reiseverlauf, im Fotobuch und bei der Bildsuche.
+- Markiere Lieblingsfotos mit einem Herz unter „Bilder“, in der Galerie, im Personenprofil und auf der Karte. Mit dem Filter „Favoriten“ siehst du nur diese Fotos, auch auf der Karte, im Reiseverlauf, im Fotobuch und bei der Bildsuche.
 - Du kannst zwei Originalfotos nebeneinander öffnen und beim Vergleichen Zoom und Ausschnitt koppeln.
 - Speichere häufig verwendete Foto- und Prüffilter unter einem Namen, um sie später wieder zu öffnen.
 - Wähle unter „Darstellung“ deine Akzentfarbe. Face Manager passt sie für helle und dunkle Fenster an, damit Texte und Bedienelemente lesbar bleiben.
@@ -23,11 +31,9 @@ Requests, nicht in diese Versionshinweise.
 - Die Desktop-App merkt sich Fenstergröße, Maximierung und Ansichtszoom. Die Bilddetails in der Galerie lassen sich in der gewünschten Breite anzeigen.
 - Das Kontextmenü am Foto bündelt Aktionen für das Foto und die aktuelle Auswahl.
 - Mit Strg+O öffnest du die Importauswahl, mit Strg+F springst du zur Suche im aktuellen Bereich. In der Desktop-App kannst du Bilderordner vor dem Import per Ziehen zur Auswahl hinzufügen.
-
 - Die Hauptnavigation öffnet jeden Bereich in seiner Standardansicht. Mit den Pfeilen neben dem Bereichsnamen gelangst du zu früheren Ansichten samt Filtern und Auswahl zurück.
 - In jedem Personenprofil sind Fotos, Prüfhinweise und Gesichtskorrektur über dieselben Bereichslinks erreichbar. Über „Alle Personen“ gelangst du mit deiner Suche zurück zur Übersicht.
 - In schmalen und vergrößerten Fenstern passen sich die Kopfzeile und Menüs der verfügbaren Breite an. Fotoergebnisse, Karte und Prüfbelege erscheinen früher im Arbeitsbereich.
-
 - Du kannst Speicherwarnungen für absichtlich getrennte Datenträger unter „Aktivitäten“ ausblenden. Face Manager prüft die Verbindung weiter.
 - Nach dem Wiedereinhängen erkennt Face Manager wieder erreichbare Originale zuverlässiger und aktualisiert die Speicherwarnung unter „Aktivitäten“.
 - Die Bilderansicht lädt beim Start weniger Daten.
