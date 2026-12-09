@@ -11,6 +11,7 @@ import argparse
 from collections import Counter
 import ctypes
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -170,9 +171,10 @@ def main() -> int:
     parser.add_argument("--faces-per-photo", type=int, default=3)
     parser.add_argument("--seed", type=int, default=7)
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="fm-preview-storage-") as temporary:
+    # Windows cannot delete the app's open error log, so close it before cleanup.
+    with tempfile.TemporaryDirectory(prefix="fm-preview-storage-", ignore_cleanup_errors=True) as temporary:
         result = measure(args.photos, args.faces_per_photo, args.seed, Path(temporary))
-        # Release cleanup threads' hold on the directory before it is removed.
+        logging.shutdown()
     print(json.dumps(result, indent=2))
     target = os.environ.get("GITHUB_STEP_SUMMARY")
     if target:
