@@ -252,10 +252,9 @@ class PhotoSearchScope:
     person_id: int | None = None
 
     def sql(self) -> tuple[str, list]:
-        where, params = photo_selection_sql(self.selection)
-        # Geo selection SQL uses a fixed alias, while the registered library
-        # and index queries already use the table name as their alias.
-        filters = [where.replace("i.", "image.")]
+        # The registered library and index queries use the table name as alias.
+        where, params = photo_selection_sql(self.selection, alias="image")
+        filters = [where]
         if self.person_id is not None:
             filters.append("""EXISTS (
                 SELECT 1 FROM face f JOIN cluster c ON c.id = f.cluster_id
@@ -269,6 +268,9 @@ class PhotoSearchScope:
         if self.selection.album_id is not None:
             photos = "album_photo AS scoped CROSS JOIN image ON image.id = scoped.image_id AND scoped.album_id = ?"
             return photos, [self.selection.album_id], replace(self, selection=replace(self.selection, album_id=None))
+        if self.selection.favorites_only:
+            photos = "image_favorite AS scoped CROSS JOIN image ON image.id = scoped.image_id"
+            return photos, [], replace(self, selection=replace(self.selection, favorites_only=False))
         if self.person_id is not None:
             photos = """
                 (SELECT DISTINCT face.image_id FROM cluster JOIN face ON face.cluster_id = cluster.id

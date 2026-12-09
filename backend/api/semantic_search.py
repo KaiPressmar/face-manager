@@ -34,15 +34,18 @@ class SemanticQuery(BaseModel):
     album_id: str | None = None
     from_date: date | None = None
     to_date: date | None = None
+    favorites_only: bool = False
 
 
 def _scope(body: SemanticQuery) -> PhotoSearchScope | None:
-    selection = GeoPhotoSelection(album_id=body.album_id, from_date=body.from_date, to_date=body.to_date)
+    selection = GeoPhotoSelection(
+        album_id=body.album_id, from_date=body.from_date, to_date=body.to_date, favorites_only=body.favorites_only,
+    )
     try:
         validate_photo_selection(selection)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
-    return PhotoSearchScope(selection) if any((selection.album_id, selection.from_date, selection.to_date)) else None
+    return PhotoSearchScope(selection) if any((selection.album_id, selection.from_date, selection.to_date, selection.favorites_only)) else None
 
 
 def create_semantic_search_router(service: VisualSearchService, data_root: Path) -> APIRouter:

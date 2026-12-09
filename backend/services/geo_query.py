@@ -23,6 +23,7 @@ class GeoPhotoSelection:
     to_date: date | None = None
     image_ids: tuple[int, ...] | None = None
     album_id: str | None = None
+    favorites_only: bool = False
 
 
 def validate_photo_selection(selection: GeoPhotoSelection) -> None:
@@ -38,33 +39,35 @@ def validate_photo_selection(selection: GeoPhotoSelection) -> None:
         raise ValueError("Ungültiges Album.")
 
 
-def photo_selection_sql(selection: GeoPhotoSelection, *, require_coordinates: bool = False):
-    """Build an SQL expression for photos with the alias i."""
+def photo_selection_sql(selection: GeoPhotoSelection, *, require_coordinates: bool = False, alias: str = "i"):
+    """Build an SQL expression for photos with the given table alias."""
     clauses = []
     params = []
     if selection.bounds is not None:
         west, east, south, north = (
             selection.bounds.west, selection.bounds.east, selection.bounds.south, selection.bounds.north,
         )
-        clauses.extend(("i.latitude BETWEEN ? AND ?", "i.longitude IS NOT NULL"))
+        clauses.extend((f"{alias}.latitude BETWEEN ? AND ?", f"{alias}.longitude IS NOT NULL"))
         params.extend((south, north))
         if west <= east:
-            clauses.append("i.longitude BETWEEN ? AND ?")
+            clauses.append(f"{alias}.longitude BETWEEN ? AND ?")
         else:
-            clauses.append("(i.longitude >= ? OR i.longitude <= ?)")
+            clauses.append(f"({alias}.longitude >= ? OR {alias}.longitude <= ?)")
         params.extend((west, east))
     elif require_coordinates:
-        clauses.extend(("i.latitude IS NOT NULL", "i.longitude IS NOT NULL"))
+        clauses.extend((f"{alias}.latitude IS NOT NULL", f"{alias}.longitude IS NOT NULL"))
     if selection.from_date:
-        clauses.append("i.captured_at >= ?")
+        clauses.append(f"{alias}.captured_at >= ?")
         params.append(selection.from_date.isoformat())
     if selection.to_date:
-        clauses.append("i.captured_at <= ?")
+        clauses.append(f"{alias}.captured_at <= ?")
         params.append(selection.to_date.isoformat() + "T23:59:59.999999")
     if selection.image_ids is not None:
-        clauses.append("i.id IN (SELECT value FROM json_each(?))")
+        clauses.append(f"{alias}.id IN (SELECT value FROM json_each(?))")
         params.append(json.dumps(selection.image_ids, separators=(",", ":")))
     if selection.album_id is not None:
-        clauses.append("EXISTS (SELECT 1 FROM album_photo ap WHERE ap.album_id = ? AND ap.image_id = i.id)")
+        clauses.append(f"EXISTS (SELECT 1 FROM album_photo ap WHERE ap.album_id = ? AND ap.image_id = {alias}.id)")
         params.append(selection.album_id)
+    if selection.favorites_only:
+        clauses.append(f"{alias}.id IN (SELECT image_id FROM image_favorite)")
     return " AND ".join(clauses) or "1 = 1", params
