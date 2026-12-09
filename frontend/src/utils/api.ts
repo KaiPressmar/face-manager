@@ -272,6 +272,8 @@ export interface FaceImage {
   content_hash: string | null;
   image_width?: number | null;
   image_height?: number | null;
+  /** Personal favorite marker; read through utils/favorites for the live state. */
+  is_favorite?: boolean;
   location_count: number;
   locations: {
     path: string;
@@ -946,6 +948,7 @@ export async function fetchImages({
     if (selection?.from_date) params.set("from_date", selection.from_date);
     if (selection?.to_date) params.set("to_date", selection.to_date);
     if (selection?.album_id) params.set("album_id", selection.album_id);
+    if (selection?.favorites_only) params.set("favorites_only", "true");
     res = await apiFetch(`${API_BASE}/images?${params}`, {
       signal,
       headers: prefetch ? { Purpose: "prefetch" } : undefined,
@@ -1712,6 +1715,42 @@ export async function openImageLocation(imageId: number, imagePath: string) {
   }
 }
 
+/** Mark or unmark one photo as a favorite. */
+export async function setImageFavorite(imageId: number, favorite: boolean): Promise<ImageFavoriteUpdate> {
+  const res = await apiFetch(`${API_BASE}/images/${imageId}/favorite`, { method: favorite ? "PUT" : "DELETE" });
+  if (!res.ok) {
+    throw new Error(await readApiError(res, "Der Favorit konnte nicht gespeichert werden."));
+  }
+  return await res.json();
+}
+
+export interface ImageFavoriteUpdate {
+  image_id: number;
+  favorite: boolean;
+  /** Revision of the matching live `favorites` event. */
+  revision: number;
+}
+
+export interface FavoritesUpdate {
+  favorite: boolean;
+  image_ids: number[];
+  changed: number;
+  revision: number;
+}
+
+/** Mark or unmark several selected photos as favorites. */
+export async function setFavorites(imageIds: number[], favorite: boolean): Promise<FavoritesUpdate> {
+  const res = await apiFetch(`${API_BASE}/favorites`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ favorite, image_ids: imageIds }),
+  });
+  if (!res.ok) {
+    throw new Error(await readApiError(res, "Die Favoriten konnten nicht gespeichert werden."));
+  }
+  return await res.json();
+}
+
 export async function deleteImage(imageId: number) {
   const res = await apiFetch(`${API_BASE}/images/${imageId}`, {
     method: "DELETE",
@@ -1881,6 +1920,7 @@ export interface MapFilters {
   from_date?: string;
   to_date?: string;
   album_id?: string;
+  favorites_only?: boolean;
 }
 
 export interface MapPoint {
@@ -1903,6 +1943,7 @@ export interface MapImage {
   longitude: number;
   captured_at: string | null;
   created_at: string | null;
+  is_favorite?: boolean;
 }
 
 export interface MapPointsResponse {

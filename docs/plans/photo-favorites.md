@@ -3,7 +3,8 @@
 Ausgangspunkt ist `develop` nach PR #251. Anwender sollen jedes Foto mit einem
 Herz als Favorit markieren und überall, wo Fotos gefiltert werden, auf Favoriten
 einschränken können. Der Plan legt Datenmodell, Schnittstellen, alle
-Bedienstellen und die Abnahme fest.
+Bedienstellen und die Abnahme fest. Er wurde nach einem unabhängigen Review
+gegen den Code überarbeitet (Abschnitt „Review-Ergebnis“).
 
 ## Grundsätze
 
@@ -15,18 +16,19 @@ Bedienstellen und die Abnahme fest.
   Gemeinsame Bibliotheken gleichen nur Gesichtsbelege ab; Favoriten werden wie
   Alben nicht übertragen. Sicherung und Wiederherstellung enthalten sie, weil
   die ganze Datenbank gesichert wird.
-- **Ein Filterbegriff für alle Fotobereiche.** Der Filter „Nur Favoriten“ ist
-  Teil der gemeinsamen Fotoauswahl (`GeoPhotoSelection`), genau wie Album und
-  Zeitraum. So wirkt er ohne Sonderwege in Bildern, Karte, Reiseverlauf,
-  Inhalts- und Ähnlichkeitssuche, beim Hinzufügen einer Auswahl zu einem Album
-  und in der Adresszeile.
-- **Ein Herz-Bedienelement.** Eine gemeinsame Komponente `FavoriteToggle`
-  liefert Symbol, Beschriftung, `aria-pressed`, Fokusdarstellung und
-  Fehlermeldung, damit alle Ansichten gleich aussehen und sich gleich verhalten.
+- **Ein Filterbegriff für alle Fotobereiche.** „Nur Favoriten“ ist Teil der
+  gemeinsamen Fotoauswahl (`GeoPhotoSelection.favorites_only`), genau wie Album
+  und Zeitraum. Jeder Endpunkt, der heute Album oder Zeitraum annimmt, nimmt
+  auch den Favoritenfilter an.
+- **Ein Herz-Bedienelement, ein Zustand.** Eine gemeinsame Komponente
+  `FavoriteToggle` liest den Zustand aus einem clientseitigen Favoritenspeicher.
+  Alle Ansichten, Galerien und Fenster zeigen dadurch für dasselbe Foto immer
+  dasselbe Herz, ohne dass jede Ansicht ihre Listen einzeln patchen muss.
 
 ## Datenmodell (Backend)
 
-Neue Tabelle in `backend/db/schema.py` neben `album_photo`:
+Neue Tabelle in `backend/db/schema.py` neben `album_photo`, angelegt vor
+`_migrate_image_locations`:
 
 ```sql
 CREATE TABLE IF NOT EXISTS image_favorite (
@@ -35,198 +37,213 @@ CREATE TABLE IF NOT EXISTS image_favorite (
 );
 ```
 
-- Idempotent in `_initialize_schema` anlegen; ältere Bibliotheken erhalten die
-  leere Tabelle beim Öffnen oder nach einer Wiederherstellung.
-- Eine eigene Tabelle statt einer Spalte hält `image` frei von Nutzerdaten,
-  liefert den Zeitpunkt für spätere Sortierung und wird per `ON DELETE CASCADE`
-  beim Entfernen eines Fotos mitgelöscht. Fremdschlüssel sind aktiv (wie bei
-  `album_photo`); das ist im Test zu belegen.
-- Dubletten: `_merge_duplicate_favorites(cur, canonical_id, duplicate_id)` wird
-  neben `_merge_duplicate_album_photos` aufgerufen und übernimmt den Favoriten
-  (`INSERT … ON CONFLICT DO UPDATE SET favorited_at = MIN(…)`).
-- Bereinigung fehlender Pfade (`services/image_path_cleanup.py`): `_impact`
-  zählt betroffene Favoriten mit, damit die Prüfung eine zwischenzeitliche
-  Änderung erkennt; die Vorschau nennt „n Favoriten“ neben Alben, wenn das Feld
-  dort bereits Albenzahlen ausgibt.
+- Idempotent in `_initialize_schema`; ältere Bibliotheken erhalten die leere
+  Tabelle beim Öffnen oder nach einer Wiederherstellung. Fremdschlüssel sind je
+  Verbindung aktiv (`schema.py:230`), Löschen eines Fotos entfernt den Favoriten.
+- Dubletten: `_merge_duplicate_favorites(cur, canonical_id, duplicate_id)` neben
+  `_merge_duplicate_album_photos` übernimmt den Favoriten
+  (`ON CONFLICT DO UPDATE SET favorited_at = MIN(…)`).
+- Bereinigung fehlender Pfade (`services/image_path_cleanup.py`): `_CleanupImpact`
+  erhält `favorites`, `summary` nennt die Anzahl; die Vorschau in den
+  Einstellungen (`libraryMaintenance.ts`, `SettingsPage.tsx`) zeigt
+  „n Favoriten“ neben den Alben. Ein Favoritenwechsel zwischen Prüfung und
+  Anwendung führt wie bei Alben zu `CleanupReviewChanged`.
 - Gemeinsame Bibliotheken: Die Trigger in `shared_sync_outbox.py` beobachten
-  die neue Tabelle nicht. Ein Test stellt sicher, dass ein Favoritenwechsel
-  keinen Abgleich auslöst.
+  die Tabelle nicht. Ein Test belegt, dass ein Favoritenwechsel keinen Abgleich
+  auslöst.
 
-## Dienst und Schnittstellen (Backend)
+## Dienst, Ereignis und Schnittstellen (Backend)
 
 Neues Modul `backend/services/favorites.py`:
 
-- `set_favorites(image_ids: list[int] | None, selection: GeoPhotoSelection | None, favorite: bool) -> dict`
-  setzt oder entfernt das Herz für einzelne Fotos oder für eine ganze Auswahl
-  (wie `albums.add_album_photos`). Unbekannte IDs werden ignoriert. Rückgabe:
-  `{"changed": n, "favorite": bool, "image_ids": [...]}` (IDs nur bei
-  ID-Aufrufen, sonst begrenzt auf die geänderten IDs bis 5 000).
+- `set_favorites(image_ids: list[int], favorite: bool) -> dict` setzt oder
+  entfernt das Herz für bis zu 10 000 Fotos (Mehrfachauswahl). Unbekannte IDs
+  werden ignoriert. Rückgabe `{"favorite", "image_ids", "changed"}` mit den
+  tatsächlich existierenden IDs. Eine Variante für eine ganze Auswahl gibt es
+  nicht: `GeoPhotoSelection` bildet Personen, Ordner, Suche und Gesichtsstatus
+  nicht ab und könnte daher mehr markieren, als die Ansicht zeigt.
 - Schreiben unter `library.write_lock` mit Generationsprüfung wie `_album_call`
-  (503/409/404/422 gleich abbilden), danach `invalidate_image_query_cache()` und
-  `publish_active_cluster_change("favorites_changed")`, damit offene Ansichten
-  und andere Fenster aktualisieren.
+  (503/409/404/422). Danach nur `QUERY_CACHE_TAG_IMAGES` invalidieren (nicht
+  Gruppen- und Gesichtscaches).
+- Ereignis auf **eigenem Thema `favorites`** mit
+  `{library_id, revision, image_ids, favorite}`; `revision` zählt je Prozess
+  hoch. Das Thema `clusters` bleibt unberührt, weil es dort volle Neuladungen
+  von Bildern und Prüfwarteschlangen auslöst und als zusammengefasstes letztes
+  Ereignis andere Gründe verdrängen würde. Mehr als 500 IDs werden als
+  `image_ids: null` („Unbekannte Menge, neu laden“) gesendet.
 
-Neuer Router `backend/api/favorites.py` (in `app.py` registriert):
+Neuer Router `backend/api/favorites.py`:
 
 | Route | Zweck |
 | --- | --- |
-| `PUT /api/images/{id}/favorite` | Herz setzen (idempotent) |
-| `DELETE /api/images/{id}/favorite` | Herz entfernen (idempotent) |
-| `POST /api/favorites` mit `{favorite, image_ids}` oder `{favorite, selection}` | Mehrfachauswahl, ganze gefilterte Auswahl |
+| `PUT /api/images/{id}/favorite` | Herz setzen (idempotent, 404 für unbekanntes Foto) |
+| `DELETE /api/images/{id}/favorite` | Herz entfernen (idempotent, 404 für unbekanntes Foto) |
+| `POST /api/favorites` mit `{favorite, image_ids}` | Mehrfachauswahl |
 
-Gemeinsame Auswahl (`services/geo_query.py`, `api/photo_selection.py`):
+Gemeinsame Auswahl:
 
-- `GeoPhotoSelection.favorites_only: bool = False` als **letztes** Feld (die
-  Klasse wird positionsweise erzeugt).
-- `photo_selection_sql` ergänzt
-  `EXISTS (SELECT 1 FROM image_favorite fav WHERE fav.image_id = i.id)`.
-  Den Alias-Umbau `i.` → `image.` in `services/visual_search.py` durch einen
-  Parameter `alias` in `photo_selection_sql` ersetzen, damit das neue `fav.`
-  nicht versehentlich verändert wird.
-- `_GeoSelectionBody` erhält `favorites_only: bool = False`; `to_selection` und
-  `optional_map_bounds`-Aufrufer reichen es durch.
-- Ein Auswahlobjekt nur mit `favorites_only` gilt als echte Auswahl (Cache-
-  Umgehung in `list_images_page` und `hasGeoPhotoSelection` im Frontend).
+- `GeoPhotoSelection.favorites_only: bool = False` als letztes Feld.
+- `photo_selection_sql(selection, *, alias="i")` ergänzt
+  `{alias}.id IN (SELECT image_id FROM image_favorite)`. Der Textumbau `i.` →
+  `image.` in `services/visual_search.py` entfällt zugunsten des Parameters.
+- `_GeoSelectionBody.favorites_only` und `to_selection`; eine Auswahl nur mit
+  dem Favoritenfilter ist eine echte, nicht leere Auswahl (auch für
+  `albums._insert_photos`, das sonst mit 422 ablehnt).
 
-Antwortfelder:
+Antwortfeld `is_favorite: bool`:
 
 - `_group_image_rows` und die SELECTs in `storage.list_images_page` und
-  `get_image_detail_rows` liefern `is_favorite: bool`. Damit kennen Galerie,
-  Personenfotos, Bilddetails und alle Galerien, die `fetchImageDetail` oder
-  `fetchFaceImage` nutzen, den Zustand.
-- Karte: `list_map_images`/`list_selected_map_images` liefern `is_favorite`.
-- Inhalts- und Ähnlichkeitssuche: `_with_photo_names` ergänzt `is_favorite`,
-  damit Trefferlisten das Herz anzeigen.
-- Gruppen- und Personengesichter (`/api/clusters/{id}/faces`) bleiben ohne Feld;
-  dort öffnet die Galerie das Foto über die Bilddetails.
+  `get_image_detail_rows` (Bilder, Personenfotos, Bilddetails,
+  `/api/faces/{id}/image`).
+- Karte: `list_map_images`, `list_selected_map_images`.
+- Inhalts- und Ähnlichkeitssuche: `_with_photo_names`.
 
-Filterparameter je Endpunkt (Query `favorites_only=true` bzw. Feld in der
-Auswahl):
+Filter je Endpunkt (`favorites_only`):
 
 | Endpunkt | Änderung |
 | --- | --- |
-| `GET /api/images`, `POST /api/images/search` | Query bzw. `selection.favorites_only` |
-| `GET /api/person-directory/{id}/photos` | Query `favorites_only` |
-| `/api/map/years`, `/points`, `/points/selection`, `/images`, `/images/selection`, `/journey`, `/observed-places` | wie `album_id` durchreichen, Cache-Schlüssel ergänzen |
-| Inhalts- und Ähnlichkeitssuche | über `PhotoSearchScope.selection` |
-| `POST /api/albums/{id}/photos` mit `selection` | automatisch über die Auswahl |
-| `GET /api/image-renames`, `/count`, `/preview` und Umbenennen | Query `favorites_only` in `list_filename_rename_candidates`; die Vorschau und das Ausführen verwenden denselben Filter |
+| `GET /api/images` (baut die Auswahl heute nur für Ausschnitt, Datum, Album), `POST /api/images/search` | Query bzw. `selection.favorites_only` |
+| `GET /api/person-directory/{id}/photos` | Query |
+| `/api/map/years`, `/points`, `/points/selection`, `/images`, `/images/selection`, `/journey`, `/observed-places` | mit Schlüsselwortparametern statt positionsweise durchreichen; `_status`-Summen der Karte und `has_hidden_observation` / `undated_filter` im Reiseverlauf berücksichtigen den Filter, damit Routen nicht durch ausgeblendete Fotos führen |
+| Inhaltssuche (`SemanticQuery`, `_scope`) | Feld ergänzen, Favoritenfilter zählt als Bereich |
+| Ähnlichkeitssuche (`VisualSearchPhoto`, `/example`-Query, `_scope`) | Feld ergänzen, Favoritenfilter zählt als Bereich; `PhotoSearchScope.sources()` startet bei Favoriten von `image_favorite` |
+| Album hinzufügen per Auswahl | über die Auswahl (siehe oben) |
+| Fotobuch-Entwurf (`_AlbumDraftSource`, `extra=forbid`) | Feld `favorites_only` |
+| Gespeicherte Filter (`ui_preferences._valid_saved_filter`) | Schlüssel `favoritesOnly` (bool) erlauben |
 
 ## Frontend
 
-### Typen und API (`utils/api.ts`, `utils/geoPhotoSelection.ts`)
+### Grundlagen
 
-- `FaceImage.is_favorite?: boolean`, `MapImage.is_favorite?: boolean`, Treffer
-  der Suche ebenso.
-- `GeoPhotoSelection.favorites_only?: true`; `hasGeoPhotoSelection` beachtet es.
-- `setImageFavorite(id, favorite)` und `setFavorites({favorite, image_ids | selection})`
-  mit deutschen Fehlertexten („Der Favorit konnte nicht gespeichert werden.“).
-- `fetchImages` überträgt `favorites_only` im GET- und POST-Zweig;
-  `MapFilters`, Karten-, Reise-, Personenfoto- und Umbenennungsabrufe ebenso.
-- `utils/navigation.ts` kodiert und liest `favorites_only` in der Adresszeile
-  (Verlauf, Zurück/Vorwärts, „In Bilder öffnen“ aus Karte und Suche).
-- `utils/savedFilters.ts`: `PhotoFilter.favoritesOnly?: boolean`, damit
-  gespeicherte Filter das Herz enthalten; ältere gespeicherte Filter bleiben
-  gültig.
-
-### Gemeinsame Bausteine
-
-- `components/shared/FavoriteToggle.tsx` + `favorite-toggle.css`: Knopf mit
-  Inline-SVG-Herz (leer/gefüllt, `currentColor`, Akzent über `--theme-danger`
-  oder ein neues Token `--theme-favorite`), `aria-pressed`,
-  `aria-label` „{Dateiname} als Favorit markieren“ / „{Dateiname} aus Favoriten
-  entfernen“, `title` gleichlautend, `stopPropagation` für Maus und Tastatur,
-  Varianten `overlay` (Kachel), `toolbar` (Galerie), `inline` (Listen).
-  Während der Anfrage deaktiviert; bei Fehler Rücksprung und `role="alert"`
-  über den vorhandenen Hinweisweg der Ansicht.
-- `hooks/useFavoriteToggle.ts`: optimistische Änderung, Anfrage, Rücksprung bei
-  Fehler, Rückruf `onFavoriteChange(id, favorite)` an die Elternansicht.
+- `utils/api.ts`: `FaceImage.is_favorite?`, `MapImage.is_favorite?`,
+  Suchtreffer ebenso; `MapFilters.favorites_only?`; `setImageFavorite(id,
+  favorite)` und `setFavorites(imageIds, favorite)` mit deutschen
+  Fehlertexten. `fetchImages` überträgt den Filter im GET- und POST-Zweig.
+- `utils/geoPhotoSelection.ts`: `favorites_only?: true`; `hasGeoPhotoSelection`
+  beachtet es. Entfernen setzt `undefined`, nie `false`.
+- `utils/events.ts`: Thema `favorites` in `EventTopic` und `ALL_TOPICS`.
+- `utils/favorites.ts` (Favoritenspeicher): Überschreibungen
+  `Map<imageId, boolean>` je verifizierter Bibliotheks-ID, `useFavorite(id,
+  serverValue)`, `subscribeToFavoriteChanges`. Quelle sind eigene Änderungen
+  (optimistisch, Rücksprung bei Fehler, jeweils letzter gewünschter Zustand je
+  Foto) und `favorites`-Ereignisse (nur mit passender `library_id`). Springt
+  `revision` oder ist `image_ids` leer, melden die Abonnenten „unbekannte
+  Änderung“; Ansichten mit aktivem Favoritenfilter laden dann neu.
+  Bibliothekswechsel leert den Speicher.
+- `components/shared/FavoriteToggle.tsx` + `favorite-toggle.css`: Inline-SVG-Herz
+  (leer/gefüllt, `currentColor`) nach dem Vorbild `TaskActionIcon`; neues Token
+  `--theme-favorite` für helles und dunkles Theme mit mindestens 3:1 Kontrast,
+  nicht `--theme-danger`. Fester zugänglicher Name „Favorit: {Dateiname}“
+  bzw. „Favorit“ in Kopfzeilen, Zustand nur über `aria-pressed`; `title`
+  „Als Favorit markieren“ / „Aus Favoriten entfernen“. Während der Anfrage
+  `aria-busy`, nicht `disabled`, damit der Fokus bleibt. `stopPropagation`
+  für Maus und Tastatur. Varianten `overlay` (Kachel), `toolbar`
+  (Galerie, mit sichtbarer Beschriftung „Favorit“ im kompakten Fenster, weil
+  dort Symbole in Knöpfen ausgeblendet werden), `badge` (nur Anzeige).
+  Fehler erscheinen über eine kleine `role="alert"`-Meldung der Komponente.
 
 ### Bedienstellen für das Herz
 
 | Ansicht | Herz setzen | Anzeige / Filter |
 | --- | --- | --- |
-| Bilder (`ImageGrid`) | Herz oben rechts auf jeder Kachel: bei Favoriten dauerhaft gefüllt, sonst bei Hover/Fokus sichtbar; auf Touch/schmal immer sichtbar. Im Auswahlmodus nur Anzeige. | Filter „Favoriten“ in der Filterleiste |
-| Kontextmenü „Fotoaktionen“ | „Als Favorit markieren“ / „Aus Favoriten entfernen“; bei Mehrfachauswahl „Auswahl zu Favoriten hinzufügen (n)“ / „… entfernen“ | – |
-| Auswahlleiste „Fotoauswahl“ | „Zu Favoriten“ und „Aus Favoriten“ für alle ausgewählten Fotos (auch nicht geladene IDs) | – |
-| Galerie (`FullscreenImageGallery`) | Herz in der Kopfzeile vor „Zum Album“, Tastenkürzel **F** (nicht in Eingabefeldern und Detailformularen); Zustand in den Bilddetails sichtbar | – |
-| Personenprofil (Fotos) | wie Bilder-Kachel, sofern `ImageGrid` verwendet wird, sonst Herz über der Fotokachel | Filter „Nur Favoriten“ in der Fotoliste des Profils |
-| Karte (`MapGallery`, `MapPhotoTile`) | Herz als Geschwister-Overlay der Kachel (kein verschachtelter Knopf); Galerie aus der Karte wie oben | Filter „Favoriten“ bei den Kartenfiltern; wirkt auf Punkte, Jahre, Fotos, Reiseverlauf und beobachtete Orte |
-| Inhalts- und Ähnlichkeitssuche | gefülltes Herz als Anzeige an Treffern | Suche innerhalb der aktuellen Auswahl inklusive Favoritenfilter |
-| Fotovergleich | Herz je Foto in der Kopfzeile des jeweiligen Fotos | – |
-| Dateinamen | Herzsymbol als Anzeige in der Dateiliste | Filter „Nur Favoriten“ in der Filterleiste |
-| Alben | Albenansicht nutzt die Bilder-Ansicht; dort Herz und Filter | „Favoriten“ kombiniert mit Album zeigt die Favoriten eines Albums |
-| Gesichtsprüfung, Gruppen, Zuordnungsprüfung | kein Herz an Gesichtsausschnitten (es geht um Gesichter, nicht Fotos); die von dort geöffnete Galerie bietet das Herz | – |
+| Bilder (`ImageGrid`) | Herz **unten rechts** auf der Kachel (oben rechts sitzt „n Speicherorte“, oben links Pfad/Ordner und Auswahl): bei Favoriten dauerhaft gefüllt, sonst bei Hover/Fokus; bei `hover: none` immer sichtbar. Im Auswahlmodus nur Anzeige (`badge`). | Filter „Favoriten“ |
+| Kontextmenü „Fotoaktionen“ | „Als Favorit markieren“ / „Aus Favoriten entfernen“; bei Mehrfachauswahl „Auswahl zu Favoriten hinzufügen (n)“ und „Auswahl aus Favoriten entfernen (n)“ | – |
+| Auswahlleiste „Fotoauswahl“ | „Zu Favoriten“ / „Aus Favoriten“ für alle ausgewählten Fotos, auch nicht geladene IDs | – |
+| Galerie (`FullscreenImageGallery`, alle fünf Gastgeber) | Herz in der Kopfzeile vor „Zum Album“; Taste **F** ohne Modifikatoren, nicht bei `isComposing`/`repeat`, nicht in Eingaben, Auswahllisten und `.gallery-details`; `aria-keyshortcuts="F"` | – |
+| Personenprofil (Fotos, `PersonDirectory`) | über Kachel und Galerie | Umschalter „Favoriten“ in der Fotoliste |
+| Gesichtsgruppen, Zuordnungsprüfung, Importprüfung | kein Herz an Gesichtsausschnitten; die geöffnete Galerie bietet es (gleicher Zustand für mehrere Gesichter desselben Fotos über den Speicher) | – |
+| Karte (`MapGallery`, Stoppliste) | Herz als Geschwister-Overlay neben dem Kachelknopf in `MapPhotoTile` (kein verschachtelter Knopf; Raster und Fokusrückgabe `data-gallery-index` erhalten) | Kartenfilter „Favoriten“; wirkt auf Punkte, Jahre, Summen, Fotos, Reiseverlauf, Reisen und beobachtete Orte; Chip und Zurücksetzen wie beim Album; Zustand in `MapWorkspace` |
+| Fotobuch (`MapAlbumDialog`) | – | Übernimmt den Favoritenfilter der Karte im Entwurf |
+| Inhalts- und Ähnlichkeitssuche | Herz als Anzeige an Treffern | Suche innerhalb der aktuellen Auswahl inklusive Favoritenfilter; „In Bilder öffnen“ behält ihn |
+| Fotovergleich | Herz je Foto, nur wenn vollständige Fotodaten vorliegen (Bilder); in der Zuordnungsprüfung nicht | – |
+| Alben | Alben öffnen in Bilder; dort Herz und Filter | Album + Favoriten kombinierbar |
+| Dateinamen | – (bewusst zurückgestellt, siehe unten) | – |
 
 ### Filter in der Bilder-Ansicht (`PeoplePage`, `LibraryFilterBar`)
 
 - Umschaltknopf „Favoriten“ mit Herzsymbol in der Werkzeugzeile neben „Alben“
-  (gleiche Klasse `filter-bar__control`, `aria-pressed`). Der Zustand lebt in
-  `geoSelection.favorites_only`, damit Adresszeile, Verlauf, „Auf Karte
-  zeigen“ und gespeicherte Filter ihn übernehmen.
-- Aktiver Filter erscheint als Chip „Favoriten ×“ (`Favoritenfilter entfernen`)
-  und zählt im Zähler für aktive Filter mit; „Filter zurücksetzen“ entfernt ihn.
+  (`filter-bar__control`, `aria-pressed`, `data-help-anchor="photo-favorites"`).
+  Der Zustand lebt in `geoSelection.favorites_only`; Umschalten ruft
+  `checkpoint()` wie `setDateRange`, damit Zurück/Vorwärts funktioniert. Die
+  Auswahl liegt im Verlaufszustand (`#/bilder/auswahl`), nicht in der Adresse.
+- Aktiver Filter erscheint als Chip „Favoriten“ mit „Favoritenfilter entfernen“
+  wie die Album- und Zeitraumchips; „Filter zurücksetzen“ entfernt ihn.
+- Gespeicherte Filter: `PhotoFilter.favoritesOnly`; `fits` und `onApply`
+  berücksichtigen es; ein gespeicherter Filter ohne Feld entfernt den
+  Favoritenfilter.
+- Die Karte führt einen eigenen Favoritenfilter im Kartenzustand. „In Bilder
+  öffnen“ aus Karte und Suche übernimmt ihn in die Auswahl von Bilder.
 - Leerer Zustand bei aktivem Filter: „Noch keine Favoriten. Markiere Fotos mit
   dem Herz, um sie hier zu sammeln.“ bzw. „Keine Favoriten für diese Filter.“
-- Entfernt man bei aktivem Filter ein Herz, verschwindet das Foto nach dem
-  nächsten Neuladen aus der Liste; die offene Galerie bleibt auf dem Foto, bis
-  man weiterblättert.
-- Personenfilter, Ordner, Suche, Gesichtsstatus und Sortierung bleiben
-  kombinierbar.
+- Entfernt man bei aktivem Filter ein Herz, lädt die Liste neu und das Foto
+  verschwindet; die offene Galerie bleibt auf dem Foto (bestehendes Verhalten).
+- Ohne aktiven Filter lädt eine Herzänderung keine Liste neu.
 
 ### Aktualisierung
 
-- Nach einer lokalen Änderung patcht die Ansicht ihren Zustand sofort
-  (`images`, Galeriebild, Kartenkacheln). Das Ereignis `favorites_changed`
-  auf dem Thema `clusters` lässt Bilder, Karte und Profil neu laden; ist der
-  Favoritenfilter aktiv, verschwinden entfernte Favoriten.
-- Ein Neuladen nach dem eigenen Ereignis darf die Scrollposition und die
-  geöffnete Galerie nicht zurücksetzen (bestehende `scheduleRefresh`-Logik).
+Der Speicher aktualisiert alle sichtbaren Herzen sofort. Ansichten mit aktivem
+Favoritenfilter (Bilder, Personenfotos, Karte) laden bei einer Änderung neu,
+sonst nicht. Andere Ereignisse und Prüfwarteschlangen sind nicht betroffen.
 
 ## Dokumentation und Hilfe
 
 - `CHANGELOG.md` → `Unreleased` → `Neu`: ein Eintrag zu Herz und Filter.
-- README „Bilder, Galerie und Import“ und Kartenabschnitt um Herz, Taste F und
-  Filter ergänzen; Galerie- und Bilder-Screenshots prüfen und bei sichtbarer
-  Änderung ersetzen (`docs/screenshots/maintenance.md`).
-- In-App-Hilfe (`helpTopics.ts`, Thema „photos“): Schritt „Favoriten“ mit
-  Anker am Filterknopf; Tastenkürzel-Liste um F ergänzen.
+- README „Bilder, Galerie und Import“ (Herz, Taste F, Filter) und Kartenabschnitt.
+  Screenshots prüfen und bei sichtbarer Änderung ersetzen.
+- In-App-Hilfe: Schritt „Favoriten“ mit Anker am Filterknopf in dem Thema, das
+  die Bilder-Werkzeugzeile erklärt; die Taste F im Gallerieschritt nennen.
 
 ## Tests
 
 Backend (`backend/tests/test_favorites.py`):
 
-- Setzen, Entfernen, Idempotenz, unbekannte IDs, Auswahl-Variante.
-- Filter in `list_images_page` (mit/ohne weitere Filter, Personenfotos), Karte
-  (Punkte, Bilder, Jahre, Reise), Suche-Scope, Album-Hinzufügen per Auswahl,
-  Dateinamen-Kandidaten.
-- `is_favorite` in Galerie-, Detail- und Kartenantworten; Cache wird nach dem
-  Umschalten ungültig.
-- Dubletten-Zusammenführung übernimmt den Favoriten; Löschen eines Fotos
-  entfernt ihn; Bereinigung zählt ihn in der Prüfung.
-- Ältere Datenbank ohne Tabelle öffnet und erhält sie; Favoritenwechsel
-  erzeugt keinen Eintrag im Abgleichsausgang.
+- Setzen, Entfernen, Idempotenz, 404 für unbekannte Einzel-ID, Mehrfach-IDs mit
+  unbekannten Einträgen, Ereignis mit Revision.
+- Filter: GET und POST `/api/images` nur mit Favoriten und kombiniert;
+  Personenfotos; Karte (Jahre, Punkte, Summen, Bilder, Auswahl); Reiseverlauf
+  mit ausgeblendetem Nicht-Favoriten zwischen zwei Favoritenstopps;
+  beobachtete Orte; Inhalts- und Ähnlichkeitssuche; Album hinzufügen per
+  Auswahl nur mit Favoriten; Fotobuch-Entwurf.
+- `is_favorite` in Galerie-, Detail-, Karten- und Suchantworten; Bildcache ist
+  nach dem Umschalten ungültig.
+- Dubletten (beide / nur Dublette Favorit); Löschen entfernt den Favoriten;
+  Bereinigung zählt und erkennt Änderungen; gespeicherte Filter mit und ohne
+  `favoritesOnly`; ältere Datenbank ohne Tabelle; kein Abgleichseintrag.
 
 Frontend:
 
-- `tests/navigation.test.cjs`: `favorites_only` in Adresse hin und zurück.
-- Gespeicherte Filter: ältere Einträge ohne Feld laden weiterhin.
-- Neuer Browserablauf `tests/favorites-flow.cjs` (in `browser-smoke.cjs`):
-  Herz an Kachel setzen, Filter aktivieren, Herz in der Galerie per Taste F
-  entfernen, Mehrfachauswahl zu Favoriten, Filter in der Karte, Chip entfernen,
-  Neuladen über die Adresse. Desktop- und kompaktes Fenster.
+- `tests/navigation.test.cjs`: `favorites_only` bleibt im Verlaufszustand
+  (auch mit mehr als 200 IDs).
+- Neuer Browserablauf `tests/favorites-flow.cjs`: Herz an Kachel, Filter und
+  Chip, Taste F in der Galerie (Strg+F und F in Eingaben ignoriert),
+  Mehrfachauswahl, Kontextmenü, Kartenfilter, gespeicherter Filter, kein
+  Neuladen aller Seiten ohne aktiven Filter, Desktop- und kompaktes Fenster.
 
 ## Abnahme
 
 - `./scripts/check-all.sh` grün; gezielte Backendtests; `./scripts/check-ui.sh`
-  mit dem neuen Ablauf, sofern Playwright verfügbar ist.
-- Manuell: Herz in jeder Ansicht der Tabelle setzen und entfernen, Filter in
-  Bildern, Personenprofil, Karte und Dateinamen, Kombination mit Album,
-  Zeitraum und Suche, Tastatur- und Screenreader-Beschriftung, schmales
-  Fenster und Textzoom.
+  mit dem neuen Ablauf.
+- Manuell bzw. per Browserablauf: Herz in jeder Ansicht der Tabelle, Filter in
+  Bildern, Personenprofil und Karte, Kombination mit Album, Zeitraum, Suche und
+  Person, Tastatur und zugängliche Namen, schmales Fenster.
 
 ## Nicht Teil dieses Umfangs
 
-- Abgleich von Favoriten zwischen gemeinsamen Bibliotheken.
-- Mehrstufige Bewertungen (Sterne) und Sortierung nach Favorisierungszeit.
-- Schreiben des Favoriten in Bilddateien (XMP/EXIF).
+- Favoritenfilter in „Dateinamen“: berührt Liste, Zählung, Vorschau und
+  Umbenennen samt Ausnahmen bei geringem Nutzen; später möglich.
+- Markieren einer ganzen gefilterten Auswahl ohne Mehrfachauswahl.
+- Abgleich zwischen gemeinsamen Bibliotheken, Sternebewertungen, Sortierung
+  nach Favorisierungszeit, Schreiben in Bilddateien (XMP).
+
+## Review-Ergebnis
+
+Das unabhängige Review bestätigte Datenmodell, Fremdschlüssel, Routen,
+Schreibsperre, Cache-Umgehung bei Auswahlen und die fehlende Synchronisierung.
+Übernommene Korrekturen: eigenes Ereignisthema statt `clusters`; keine
+Auswahlvariante für das Markieren; leere-Auswahl-Prüfung bei Alben;
+gespeicherte Filter im Backend erlauben; Reiseverlauf, Kartensummen, Fotobuch,
+Inhalts- und Ähnlichkeitssuche ausdrücklich angebunden; Verlaufszustand statt
+Adresse; gemeinsamer Favoritenspeicher für alle Galerie-Gastgeber; Herz unten
+rechts; fester zugänglicher Name mit `aria-pressed` und `aria-busy`;
+Tastenkürzel abgesichert; eigenes Farbtoken; Dateinamen-Filter zurückgestellt;
+Bereinigungsvorschau ergänzt.
