@@ -18,6 +18,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
+- Beim Umbenennen erkennt Face Manager früher angehängte Namen zuverlässiger, auch mit „und“, anderen Trennzeichen oder Personen, die nicht mehr im Foto sind. Der ursprüngliche Dateiname bleibt dabei erhalten, statt einen zweiten Namensblock zu bekommen.
 - Die Desktop-App merkt sich Fenstergröße, Maximierung und Ansichtszoom. Die Bilddetails in der Galerie lassen sich in der gewünschten Breite anzeigen.
 - Das Kontextmenü am Foto bündelt Aktionen für das Foto und die aktuelle Auswahl.
 - Mit Strg+O öffnest du die Importauswahl, mit Strg+F springst du zur Suche im aktuellen Bereich. In der Desktop-App kannst du Bilderordner vor dem Import per Ziehen zur Auswahl hinzufügen.

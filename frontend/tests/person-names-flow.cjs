@@ -74,7 +74,7 @@ async function managePerson(browser, errors, newPage, webBase) {
     await workspace.getByRole('button', { name: 'Person verwalten', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Person verwalten', exact: true });
     await dialog.getByText(/nicht sicher erkannt/).waitFor();
-    await dialog.getByText('mit Zweitnamen', { exact: true }).waitFor();
+    await dialog.getByText('mit Zweitnamen, angezeigt wird der erste', { exact: true }).waitFor();
     await dialog.getByText('wird statt des Vornamens angezeigt', { exact: true }).waitFor();
     assert.equal(await dialog.getByRole('textbox', { name: /^Vorname/ }).inputValue(), 'Anna');
     assert.equal(await dialog.getByRole('textbox', { name: /^Nachname/ }).inputValue(), 'Müller');

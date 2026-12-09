@@ -348,6 +348,9 @@ class RenameCandidateQueryTest(unittest.TestCase):
             for table in ("image", "image_location"):
                 self.assertEqual(conn.execute(f"SELECT path FROM {table} WHERE path = ?", (str(target),)).fetchone()[0], str(target))
             self.assertEqual(conn.execute("SELECT count(*) FROM face WHERE image_id = ?", (image_id,)).fetchone()[0], 1)
+            self.assertEqual(conn.execute(
+                "SELECT person_name_suffix FROM image_location WHERE path = ?", (str(target),),
+            ).fetchone()[0], " Anna")
         self.assertEqual(storage.recover_interrupted_image_renames()["resolved_count"], 0)
 
     def test_registered_rename_with_wide_inode_preserves_hash_verified_access(self):

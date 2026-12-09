@@ -254,7 +254,7 @@ Die Beispielporträts stammen von der NASA und der U.S. Navy. [NASA-Porträt in 
 <details>
 <summary>Dateinamen</summary>
 
-Unter **Einstellungen → Dateinamen** legst du fest, welcher Name in die Dateinamen kommt: **Vollständiger Name**, **Vorname** oder **Spitzname, sonst Vorname**. So kannst du vollständige Namen pflegen und trotzdem kurze Dateinamen wie „IMG_1234 Anna, Tom.jpg“ erhalten. Sind zwei Personen mit gleichem Vornamen auf einem Foto, ergänzt Face Manager den Anfang des Nachnamens. Wechselst du die Namensform, ersetzt die nächste Umbenennung den früher angehängten Namensblock, statt einen zweiten anzuhängen.
+Unter **Einstellungen → Dateinamen** legst du fest, welcher Name in die Dateinamen kommt: **Vollständiger Name**, **Vorname** oder **Spitzname, sonst Vorname**. So kannst du vollständige Namen pflegen und trotzdem kurze Dateinamen wie „IMG_1234 Anna, Tom.jpg“ erhalten. Sind zwei Personen mit gleichem Vornamen auf einem Foto, ergänzt Face Manager den Anfang des Nachnamens. Wechselst du die Namensform, ersetzt die nächste Umbenennung den früher angehängten Namensblock, statt einen zweiten anzuhängen. Das gilt auch für Dateien, die eine ältere Version benannt hat, etwa mit „und“ zwischen den Namen, einem Unterstrich als Trennzeichen oder einer Person, die nicht mehr im Foto ist. Nur Namen, die du inzwischen geändert hast, erkennt Face Manager in älteren Dateinamen nicht mehr; die Vorschau zeigt das vor dem Umbenennen.
 
 ![Einstellungen für Dateinamen mit der Auswahl Welcher Name und der Vorschau Sommerurlaub Anna, Tom](docs/screenshots/settings-filenames.webp)
 

@@ -27,7 +27,7 @@ export function personSecondLine(person: PersonOption): string {
   return parts.join(" · ");
 }
 
-function isExactMatch(person: PersonOption, search: string) {
+export function isExactMatch(person: PersonOption, search: string) {
   return personKey(person.name) === search || personKey(person.label ?? person.name) === search ||
     (person.nickname ? personKey(person.nickname) === search : false);
 }

@@ -292,6 +292,14 @@ class PersonNameDatabaseTest(unittest.TestCase):
             app.api_rename_person(other_id, {"name_needs_review": False})
             self.assertEqual(self.person(other_id)["name_needs_review"], 0)
 
+    def test_guarded_rename_without_parts_keeps_the_new_review_mark(self):
+        person_id = self.create("Anna Müller")
+        with patch.object(app, "notify_clusters_changed"), patch.object(app.person_suggestion_worker, "wake"):
+            app.api_rename_person(person_id, {"expected_name": "Anna Müller", "name": "Anna Maria Müller"})
+        person = self.person(person_id)
+        self.assertEqual((person["first_name"], person["last_name"], person["name_needs_review"]),
+                         ("Anna Maria", "Müller", 1))
+
     def test_legacy_name_only_patch_splits_the_new_name(self):
         person_id = self.create("Anna Müller")
         with patch.object(app, "notify_clusters_changed"), patch.object(app.person_suggestion_worker, "wake"):

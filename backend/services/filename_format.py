@@ -1,7 +1,9 @@
 """Generate and validate photo filenames that include recognized people."""
 
+import functools
 import os
 import re
+import unicodedata
 
 DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR = " "
 DEFAULT_FILENAME_PERSON_JOINER = ", "
@@ -45,13 +47,146 @@ def _dedupe_names_in_order(names):
     return ordered
 
 
+_NAME_SEPARATOR = re.compile(r"[\s,;:+&/|()[\]{}._-]+")
+# Older versions or hand-written names often join with words instead of commas.
+_JOINER_WORD = re.compile(r"[\s,;]*\s(?:und|and|u\.)\s[\s,;]*", re.IGNORECASE)
+_LIST_SEPARATOR_CHARS = re.compile(r"[,;&+]")
+# Separators other programs or older settings used before the appendix.
+_FALLBACK_BLOCK_SEPARATOR = re.compile(r"[\s_-]+")
+_PHOTO, _SHORT, _LIBRARY = "photo", "short", "library"
+_MAX_PARSE_STEPS = 5000
+
+
+def _nfc(text: str) -> str:
+    return unicodedata.normalize("NFC", text or "")
+
+
+def _original_prefix(original: str, normalized: str, length: int) -> str:
+    """Return the prefix of ``original`` whose NFC form is ``normalized[:length]``."""
+    if original == normalized:
+        return original[:length]
+    target = normalized[:length]
+    for index in range(len(original) + 1):
+        if _nfc(original[:index]) == target:
+            return original[:index]
+    return target
+
+
+@functools.lru_cache(maxsize=8)
+def _cached_name_entries(kind: str, names: tuple[str, ...]):
+    entries = {name.casefold(): (name, kind) for name in _dedupe_names_in_order(_nfc(n) for n in names)}
+    return entries, frozenset(len(name) for name, _ in entries.values())
+
+
+def _name_table(groups):
+    """Map casefolded names to (written name, kind); earlier groups win.
+
+    Returns the table and its name lengths, longest first. The large library
+    group is cached, so a preview over many photos builds it only once.
+    """
+    table, lengths = {}, set()
+    for kind, names in reversed(groups):
+        if names:
+            entries, entry_lengths = _cached_name_entries(kind, tuple(names))
+            table.update(entries)
+            lengths.update(entry_lengths)
+    return table, sorted(lengths, reverse=True)
+
+
+def _iter_name_parses(text: str, table: dict, lengths: list[int], joiner: str, joiner_words: bool):
+    """Yield every way to read ``text`` as names and separators.
+
+    Each result is ``(entries, list_like)``: the matched table entries and,
+    per gap between two names, whether it reads like a list separator (the
+    configured joiner, a comma or semicolon, & or +, or a word like "und").
+    """
+    folded_joiner = joiner.casefold() if joiner else ""
+    steps = [0]
+
+    def separators(position):
+        seen = set()
+        if not joiner:
+            seen.add(position)
+            yield position, True
+        elif text[position : position + len(joiner)].casefold() == folded_joiner:
+            seen.add(position + len(joiner))
+            yield position + len(joiner), True
+        if joiner_words:
+            match = _JOINER_WORD.match(text, position)
+            if match and match.end() not in seen:
+                seen.add(match.end())
+                yield match.end(), True
+        match = _NAME_SEPARATOR.match(text, position)
+        if match and match.end() not in seen:
+            yield match.end(), bool(_LIST_SEPARATOR_CHARS.search(match.group()))
+
+    def parses_from(position):
+        steps[0] += 1
+        if steps[0] > _MAX_PARSE_STEPS:
+            return
+        for length in lengths:
+            end = position + length
+            if end > len(text):
+                continue
+            entry = table.get(text[position:end].casefold())
+            if entry is None:
+                continue
+            if end == len(text):
+                yield [entry], []
+                continue
+            for next_position, list_like in separators(end):
+                for entries, gaps in parses_from(next_position):
+                    yield [entry, *entries], [list_like, *gaps]
+
+    return parses_from(0)
+
+
+def _acceptable_parse(entries, gaps) -> bool:
+    """Accept names beyond the photo's own only where the block is clearly a list."""
+    kinds = [kind for _, kind in entries]
+    if all(kind == _PHOTO for kind in kinds):
+        return True
+    if not all(gaps):
+        return False
+    if _SHORT in kinds and len(entries) < 2:
+        return False
+    return any(kind != _LIBRARY for kind in kinds)
+
+
+def _find_trailing_block(normalized_stem, starts, names, joiner, joiner_words):
+    table, lengths = names
+    for start, end in starts:
+        root_stem = normalized_stem[:start]
+        suffix_text = normalized_stem[end:].strip()
+        if not root_stem or not suffix_text:
+            continue
+        for entries, gaps in _iter_name_parses(suffix_text, table, lengths, joiner, joiner_words):
+            if _acceptable_parse(entries, gaps):
+                return start, [name for name, _ in entries]
+    return None
+
+
 def _extract_trailing_person_names(
     stem: str,
     detected_names: list[str],
     block_separator: str | None = None,
     joiner: str | None = None,
+    *,
+    expected_names: list[str] | None = None,
+    short_names: list[str] | None = None,
+    library_names: list[str] | None = None,
 ):
-    """Split a filename stem into root text and a trailing person appendix."""
+    """Split a filename stem into root text and a trailing person appendix.
+
+    ``detected_names`` are the photo's people in every recognized form. A
+    block can also hold ``short_names`` (other forms of the photo's people)
+    and ``library_names`` (other people, for example someone no longer in
+    the photo), but only in a block that reads like a list and names at least
+    one of the photo's people. Older joiner words such as "und", other
+    separators before the block and differently normalized Unicode are
+    recognized too. A block that already equals ``expected_names`` is kept
+    exactly where it starts, so correct filenames never change.
+    """
     if not stem or not detected_names:
         return stem, []
 
@@ -64,58 +199,35 @@ def _extract_trailing_person_names(
     if not block_separator:
         return stem, []
 
-    normalized_names = _dedupe_names_in_order(detected_names)
-    if not normalized_names:
+    normalized_stem = _nfc(stem)
+    strict_table = _name_table([(_PHOTO, detected_names)])
+    if not strict_table[0]:
         return stem, []
+    table = _name_table([(_PHOTO, detected_names), (_SHORT, short_names), (_LIBRARY, library_names)])
 
-    known_names = {name.casefold(): name for name in normalized_names}
-    name_patterns = sorted(normalized_names, key=len, reverse=True)
-    separator_pattern = re.compile(r"[\s,;:+&/|()[\]{}._-]+")
-
-    def _parse_suffix_names(suffix_text: str):
-        stripped_suffix = suffix_text.strip()
-        if not stripped_suffix:
-            return []
-
-        suffix_names = []
-        position = 0
-        while position < len(stripped_suffix):
-            matched_name = None
-            for candidate in name_patterns:
-                candidate_length = len(candidate)
-                if stripped_suffix[position : position + candidate_length].casefold() == (
-                    candidate.casefold()
-                ):
-                    matched_name = known_names[candidate.casefold()]
-                    suffix_names.append(matched_name)
-                    position += candidate_length
-                    break
-            if matched_name is None:
-                return []
-            if position >= len(stripped_suffix):
-                return suffix_names
-            if not joiner or stripped_suffix[position : position + len(joiner)].casefold() == joiner.casefold():
-                position += len(joiner)
-                continue
-            separator_match = separator_pattern.match(stripped_suffix, position)
-            if separator_match is None:
-                return []
-            position = separator_match.end()
-
+    primary_starts = []
     search_from = 0
-    while True:
-        separator_index = stem.find(block_separator, search_from)
-        if separator_index < 0:
-            return stem, []
+    while (index := normalized_stem.find(block_separator, search_from)) >= 0:
+        primary_starts.append((index, index + len(block_separator)))
+        search_from = index + len(block_separator)
 
-        suffix_text = stem[separator_index + len(block_separator) :]
-        if suffix_text:
-            suffix_names = _parse_suffix_names(suffix_text)
-            root_stem = stem[:separator_index]
-            if suffix_names and root_stem:
-                return root_stem, suffix_names
-
-        search_from = separator_index + len(block_separator)
+    found = _find_trailing_block(normalized_stem, primary_starts, strict_table, joiner, False)
+    expected = [name.casefold() for name in _dedupe_names_in_order(_nfc(name) for name in expected_names or ())]
+    if not (found and expected and [name.casefold() for name in found[1]] == expected):
+        found = (
+            _find_trailing_block(normalized_stem, primary_starts, table, joiner, True)
+            or _find_trailing_block(
+                normalized_stem,
+                [(match.start(), match.end()) for match in _FALLBACK_BLOCK_SEPARATOR.finditer(normalized_stem)],
+                table,
+                joiner,
+                True,
+            )
+        )
+    if not found:
+        return stem, []
+    start, names = found
+    return _original_prefix(stem, normalized_stem, start), names
 
 
 def build_person_filename_preview(
@@ -127,12 +239,16 @@ def build_person_filename_preview(
     filename_limit: int | None = None,
     known_names: list[str] | None = None,
     stored_suffix: str | None = None,
+    short_names: list[str] | None = None,
+    library_names: list[str] | None = None,
 ):
     """Build a rename preview for one filename based on detected people.
 
     ``detected_names`` are written in this order. ``known_names`` (default:
     the detected names) are recognized in an existing appendix when no
     ``stored_suffix`` (the exact text Face Manager appended last time) matches.
+    ``short_names`` and ``library_names`` help to recognize appendices that
+    older versions or other tools wrote (see ``_extract_trailing_person_names``).
     """
     ordered_names = _dedupe_names_in_order(detected_names)
     if not ordered_names:
@@ -147,11 +263,24 @@ def build_person_filename_preview(
 
     stem, extension = os.path.splitext(filename)
     names_text = joiner.join(ordered_names)
-    stored_block = bool(stored_suffix) and len(stem) > len(stored_suffix) and stem.endswith(stored_suffix)
+    parse_options = {
+        "block_separator": block_separator,
+        "joiner": joiner,
+        "expected_names": ordered_names,
+        "short_names": short_names,
+        "library_names": library_names,
+    }
+    normalized_stem = _nfc(stem)
+    normalized_suffix = _nfc(stored_suffix) if stored_suffix else ""
+    stored_block = (
+        bool(normalized_suffix)
+        and len(normalized_stem) > len(normalized_suffix)
+        and normalized_stem.endswith(normalized_suffix)
+    )
     if stored_block:
-        root_stem = stem[: -len(stored_suffix)]
+        root_stem = _original_prefix(stem, normalized_stem, len(normalized_stem) - len(normalized_suffix))
         parsed_root, current_suffix_names = _extract_trailing_person_names(
-            stem, recognized_names, block_separator=block_separator, joiner=joiner,
+            stem, recognized_names, **parse_options,
         )
         if parsed_root != root_stem:
             current_suffix_names = []
@@ -159,10 +288,7 @@ def build_person_filename_preview(
         if not block_separator and stem.endswith(names_text):
             return None
         root_stem, current_suffix_names = _extract_trailing_person_names(
-            stem,
-            recognized_names,
-            block_separator=block_separator,
-            joiner=joiner,
+            stem, recognized_names, **parse_options,
         )
         if not root_stem:
             root_stem = stem
@@ -185,7 +311,7 @@ def build_person_filename_preview(
                 omitted_person_count = len(ordered_names) - index - 1
                 validation_error = None
 
-    if next_filename == filename and (
+    if _nfc(next_filename) == _nfc(filename) and (
         stored_block or current_suffix_names == ordered_names or omitted_person_count
     ):
         return None

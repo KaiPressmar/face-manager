@@ -1,5 +1,6 @@
 import os
 import tempfile
+import unicodedata
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -196,6 +197,68 @@ class FilenamePersonNameFormTest(unittest.TestCase):
         gerda = self.add_person("Gerda Schmidt", "Gerda", "Schmidt", "Oma")
         self.add_photo("Besuch bei Oma.jpg", gerda)
         self.assertEqual(self.proposed(), {"Besuch bei Oma.jpg": "Besuch bei Oma Gerda Schmidt.jpg"})
+
+    def test_appendices_from_earlier_versions_are_recognized(self):
+        anna = self.add_person("Anna Müller", "Anna", "Müller", "Anni")
+        tom = self.add_person("Tom Schmidt", "Tom", "Schmidt")
+        ben = self.add_person("Ben Becker", "Ben", "Becker")
+        kai = self.add_person("Kai P.", "Kai", "P.")
+        photos = {
+            "IMG_1 Anna Müller, Tom Schmidt.jpg": (anna, tom),
+            "IMG_2 Anna Müller.jpg": (anna, tom),
+            "IMG_3 Tom Schmidt, Anna Müller.jpg": (anna, tom),
+            "IMG_4 Anna Müller, Ben Becker.jpg": (anna,),
+            "IMG_5 Anna Müller und Tom Schmidt.jpg": (anna, tom),
+            "IMG_6 - Anna Müller, Tom Schmidt.jpg": (anna, tom),
+            "IMG_7_Anna Müller_Tom Schmidt.jpg": (anna, tom),
+            "IMG_8 anna müller, tom schmidt.jpg": (anna, tom),
+            "IMG_9 Kai P..jpg": (kai,),
+            unicodedata.normalize("NFD", "IMG_10 Anna Müller.jpg"): (anna,),
+            "IMG_13 Anna, Tom.jpg": (anna, tom),
+        }
+        for filename, people in photos.items():
+            self.add_photo(filename, *people)
+        nfd = unicodedata.normalize("NFD", "IMG_10 Anna Müller.jpg")
+        self.assertEqual(self.proposed(), {
+            "IMG_2 Anna Müller.jpg": "IMG_2 Anna Müller, Tom Schmidt.jpg",
+            "IMG_3 Tom Schmidt, Anna Müller.jpg": "IMG_3 Anna Müller, Tom Schmidt.jpg",
+            "IMG_4 Anna Müller, Ben Becker.jpg": "IMG_4 Anna Müller.jpg",
+            "IMG_5 Anna Müller und Tom Schmidt.jpg": "IMG_5 Anna Müller, Tom Schmidt.jpg",
+            "IMG_7_Anna Müller_Tom Schmidt.jpg": "IMG_7 Anna Müller, Tom Schmidt.jpg",
+            "IMG_8 anna müller, tom schmidt.jpg": "IMG_8 Anna Müller, Tom Schmidt.jpg",
+            "IMG_13 Anna, Tom.jpg": "IMG_13 Anna Müller, Tom Schmidt.jpg",
+        })
+        self.set_form("first")
+        self.assertEqual(self.proposed(), {
+            "IMG_1 Anna Müller, Tom Schmidt.jpg": "IMG_1 Anna, Tom.jpg",
+            "IMG_2 Anna Müller.jpg": "IMG_2 Anna, Tom.jpg",
+            "IMG_3 Tom Schmidt, Anna Müller.jpg": "IMG_3 Anna, Tom.jpg",
+            "IMG_4 Anna Müller, Ben Becker.jpg": "IMG_4 Anna.jpg",
+            "IMG_5 Anna Müller und Tom Schmidt.jpg": "IMG_5 Anna, Tom.jpg",
+            "IMG_6 - Anna Müller, Tom Schmidt.jpg": "IMG_6 - Anna, Tom.jpg",
+            "IMG_7_Anna Müller_Tom Schmidt.jpg": "IMG_7 Anna, Tom.jpg",
+            "IMG_8 anna müller, tom schmidt.jpg": "IMG_8 Anna, Tom.jpg",
+            "IMG_9 Kai P..jpg": "IMG_9 Kai.jpg",
+            nfd: "IMG_10 Anna.jpg",
+        })
+        self.set_form("nickname")
+        self.assertEqual(self.proposed()["IMG_13 Anna, Tom.jpg"], "IMG_13 Anni, Tom.jpg")
+
+    def test_names_in_the_original_text_stay_untouched(self):
+        anna = self.add_person("Anna Müller", "Anna", "Müller")
+        tom = self.add_person("Tom Schmidt", "Tom", "Schmidt")
+        ben = self.add_person("Ben Becker", "Ben", "Becker")
+        self.add_photo("Ausflug mit Tom Anna Müller, Tom Schmidt.jpg", anna, tom)
+        self.add_photo("Ausflug mit Tom Anna Müller.jpg", anna, tom)
+        self.add_photo("Urlaub mit Ben Becker.jpg", anna)
+        self.add_photo("Anna Müller Geburtstag.jpg", anna)
+        self.assertEqual(self.proposed(), {
+            "Ausflug mit Tom Anna Müller.jpg": "Ausflug mit Tom Anna Müller, Tom Schmidt.jpg",
+            "Urlaub mit Ben Becker.jpg": "Urlaub mit Ben Becker Anna Müller.jpg",
+            "Anna Müller Geburtstag.jpg": "Anna Müller Geburtstag Anna Müller.jpg",
+        })
+        self.assertTrue(ben)
+
 
 
 class StoredSuffixPreviewTest(unittest.TestCase):

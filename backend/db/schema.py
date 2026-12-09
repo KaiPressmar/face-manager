@@ -1144,8 +1144,12 @@ def _initialize_schema(conn, *, scan_sources: bool):
         )
         """
     )
-    if "source_hash" not in {row["name"] for row in cur.execute("PRAGMA table_info(image_rename_intent)")}:
+    intent_columns = {row["name"] for row in cur.execute("PRAGMA table_info(image_rename_intent)")}
+    if "source_hash" not in intent_columns:
         cur.execute("ALTER TABLE image_rename_intent ADD COLUMN source_hash TEXT")
+    if "person_name_suffix" not in intent_columns:
+        # Lets recovery of an interrupted rename keep the appended person block.
+        cur.execute("ALTER TABLE image_rename_intent ADD COLUMN person_name_suffix TEXT")
     cur.execute(
         """
         CREATE TABLE IF NOT EXISTS image_rename_quarantine (

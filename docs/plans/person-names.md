@@ -361,11 +361,34 @@ und frühere Formen trotzdem verfehlen. Deshalb gilt:
    Namen, Spitznamen, Namensform, Trennzeichen oder Zuordnungen. Es gilt auch
    bei leerem Trennzeichen.
 2. **Rückfall ohne gespeicherten Block:** Dateien, die vor dieser Version oder
-   außerhalb von Face Manager benannt wurden, erkennt der bestehende Parser. Er
-   kennt die vollständigen Namen der Personen im Foto und zusätzlich deren
-   Formen in der **gewählten** Namensform. Bei `full` ist das exakt das heutige
-   Verhalten. Bei `first` wird so „IMG Anna Müller, Tom Schmidt.jpg“ zu
-   „IMG Anna, Tom.jpg“.
+   außerhalb von Face Manager benannt wurden, erkennt der Parser. Er kennt die
+   vollständigen Namen der Personen im Foto und zusätzlich deren Formen in der
+   **gewählten** Namensform. Bei `first` wird so „IMG Anna Müller, Tom
+   Schmidt.jpg“ zu „IMG Anna, Tom.jpg“. Damit früher benannte Dateien ihre
+   Basis behalten, erkennt er außerdem:
+   - Groß- und Kleinschreibung sowie andere Unicode-Normalisierung (NFD, etwa
+     von macOS). Der Text davor bleibt Byte für Byte erhalten.
+   - Verbindungswörter wie „und“, „and“, „u.“ sowie `&` und `+` zwischen Namen.
+   - Andere Trennzeichen vor dem Block, etwa „IMG_7_Anna Müller_Tom
+     Schmidt.jpg“. Dieser Rückfall greift nur, wenn das eingestellte
+     Trennzeichen keinen Block findet.
+   - Vollständige Namen anderer Personen der Bibliothek, etwa wenn eine Person
+     nicht mehr zugeordnet ist („IMG Anna Müller, Ben Becker.jpg“ → „IMG Anna
+     Müller.jpg“).
+   - Kurzformen der Personen im Foto (Vorname, Rufname, Spitzname), etwa
+     „IMG Anna, Tom.jpg“ nach dem Wechsel zurück zu `full`.
+
+   Kurzformen und andere Personen gelten nur in einem Block, der eindeutig eine
+   Liste ist: mindestens zwei Namen, getrennt durch das eingestellte
+   Verbindungszeichen, Komma, Semikolon, `&`, `+` oder ein Verbindungswort, und
+   mindestens eine Person des Fotos. „Besuch bei Oma.jpg“ und „Urlaub mit Ben
+   Becker.jpg“ bleiben so unverändert. Ist der Dateiname mit dem strengen
+   Parser bereits genau richtig, bleibt er unverändert, auch wenn davor ein
+   Name steht („Ausflug mit Tom Anna Müller, Tom Schmidt.jpg“).
+   Nicht erkennbar sind Blöcke unter einem **früheren** Namen einer Person,
+   denn Face Manager speichert keine Namenshistorie. Solche Dateien erhalten
+   einen zusätzlichen Block, den die Vorschau vor dem Umbenennen zeigt. Nach
+   der ersten Umbenennung mit dieser Version greift Regel 1.
 3. „Nichts zu tun“ bleibt der Textvergleich `proposed == current`.
 4. Wird der Dateiname außerhalb von Face Manager geändert, passt der
    gespeicherte Block nicht mehr und Regel 2 greift.

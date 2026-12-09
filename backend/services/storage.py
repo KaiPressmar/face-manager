@@ -67,6 +67,7 @@ from .geo_query import GeoPhotoSelection, photo_selection_sql
 from .person_names import (
     LABEL_BASES,
     compute_person_labels,
+    given_name,
     search_key,
     sync_person_name_parts,
 )
@@ -3992,7 +3993,8 @@ def update_person_names(
             result_person_id = _rename_person_in_transaction(
                 cur, person_id, normalized_name, expected_target_person_id, expected_source_name,
             )
-        if result_person_id == person_id:
+        # A rename without parts keeps the review mark its new split may set.
+        if result_person_id == person_id and (name_parts or not renamed):
             _write_person_name_parts(cur, person_id, name_parts)
     if renamed:
         invalidate_image_query_cache()
@@ -5475,14 +5477,30 @@ def _filename_person_names(location_rows, name_form: str) -> tuple[list[str], li
     return written, full_names
 
 
+def _filename_person_short_names(location_rows) -> list[str]:
+    """Return every short form of the photo's people, for older appendices."""
+    names = []
+    for row in location_rows:
+        first_name = row["person_first_name"]
+        names.extend((row["person_nickname"], first_name, given_name(first_name)))
+    return [name for name in names if name]
+
+
 def _build_filename_rename_candidates_from_rows(
     rows,
     *,
     block_separator: str,
     joiner: str,
     name_form: str = "full",
+    library_names: list[str] | None = None,
 ):
-    """Build rename candidates from ordered face rows."""
+    """Build rename candidates from ordered face rows.
+
+    ``library_names`` (default: every person's full name) lets the preview
+    recognize an older appendix that still names someone no longer tagged.
+    """
+    if library_names is None:
+        library_names = [person["name"] for person in _load_person_name_rows()]
     candidates = []
     grouped_rows = []
     current_location_rows = []
@@ -5508,6 +5526,7 @@ def _build_filename_rename_candidates_from_rows(
         if directory not in filename_limits:
             filename_limits[directory] = _rename_filename_limit(directory)
         written_names, full_names = _filename_person_names(location_rows, name_form)
+        short_names = _filename_person_short_names(location_rows)
         preview = build_person_filename_preview(
             first_row["filename"],
             written_names,
@@ -5516,6 +5535,8 @@ def _build_filename_rename_candidates_from_rows(
             filename_limit=filename_limits[directory],
             known_names=None if name_form == "full" else full_names,
             stored_suffix=first_row["person_name_suffix"],
+            short_names=short_names,
+            library_names=library_names,
         )
         if not preview:
             continue
@@ -6086,11 +6107,13 @@ def _rename_registered_file(candidate, source: str, target: str, source_stat) ->
             intent["source_hash"] = content_hash
             cursor = conn.execute(
                 """INSERT INTO image_rename_intent
-                   (location_id, image_id, source_path, target_path, staging_path, file_identity, source_hash, proof)
-                   SELECT id, image_id, ?, ?, ?, ?, ?, ? FROM image_location
+                   (location_id, image_id, source_path, target_path, staging_path, file_identity, source_hash, proof,
+                    person_name_suffix)
+                   SELECT id, image_id, ?, ?, ?, ?, ?, ?, ? FROM image_location
                    WHERE id = ? AND image_id = ? AND path = ?""",
                 (source, target, intent["staging_path"], intent["file_identity"],
-                 content_hash, _rename_intent_proof(intent, key), intent["location_id"], intent["image_id"], source),
+                 content_hash, _rename_intent_proof(intent, key), candidate.get("person_name_suffix"),
+                 intent["location_id"], intent["image_id"], source),
             )
             if cursor.rowcount == 0:
                 raise _RenameSourceChanged()
@@ -6188,8 +6211,9 @@ def _recover_registered_rename(intent, key: bytes) -> bool:
     if original_info is not None and not (new_info is not None and _case_only_existing_target(target, source)):
         _publish_registered_rename(intent, intent["source_path"], original_info)
     elif new_info is not None:
-        # The appended block is unknown here; the filename parser takes over.
-        _publish_registered_rename(intent, intent["target_path"], new_info, None)
+        # Intents from older versions carry no block; the filename parser takes over.
+        suffix = intent["person_name_suffix"] if "person_name_suffix" in intent.keys() else None
+        _publish_registered_rename(intent, intent["target_path"], new_info, suffix)
     else:
         return False
     try:

@@ -53,6 +53,8 @@ export default function PersonManagement({ person, reviewScope, onClose, onChang
   const [original] = useState(() => {
     const partless = person.first_name === undefined && person.last_name === undefined && person.nickname === undefined;
     return {
+      // The name the form started from: a rename elsewhere must not mix with these parts.
+      name: person.name,
       first: partless ? cleanPart(person.name) : cleanPart(person.first_name ?? ""),
       last: cleanPart(person.last_name ?? ""),
       nickname: cleanPart(person.nickname ?? ""),
@@ -103,8 +105,9 @@ export default function PersonManagement({ person, reviewScope, onClose, onChang
   const nameFieldsChanged = firstPart !== original.first || lastPart !== original.last;
   const suggestedName = [firstPart, lastPart].filter(Boolean).join(" ");
   const proposedName = (fullNameInput !== null ? cleanPart(fullNameInput) ?? "" :
-    nameFieldsChanged && suggestedName ? suggestedName : person.name);
-  const nameChanged = proposedName !== person.name;
+    nameFieldsChanged && suggestedName ? suggestedName : original.name);
+  // Only a visible difference counts: cleaning spaces or Unicode alone never renames.
+  const nameChanged = proposedName !== original.name && proposedName !== cleanPart(original.name);
   const hasAnyPart = Boolean(firstPart || lastPart || nicknamePart);
   const needsReview = person.name_needs_review === true;
   const localMatch = nameChanged
@@ -196,7 +199,7 @@ export default function PersonManagement({ person, reviewScope, onClose, onChang
       if (match) setConfirmation({ kind: "merge", target: match });
       else void write(async () => (await updatePersonNames(person.id, {
         first_name: firstPart, last_name: lastPart, nickname: nicknamePart,
-        expectedName: person.name, name: nameChanged ? proposedName : undefined,
+        expectedName: original.name, name: nameChanged ? proposedName : undefined,
         confirmReview: needsReview, expectedLibraryId, expectedSourceName: reviewScope?.sourceName ?? person.name,
       })).person_id);
     } else if (mode === "merge" && target) {
@@ -290,11 +293,11 @@ export default function PersonManagement({ person, reviewScope, onClose, onChang
                   </label>
                 ) : (
                   <p>
-                    Vollständiger Name: <strong>{proposedName || person.name}</strong>
-                    {nameChanged && <> (bisher: {person.name})</>}
+                    Vollständiger Name: <strong>{proposedName || original.name}</strong>
+                    {nameChanged && <> (bisher: {original.name})</>}
                     {" · "}
                     <button type="button" className="link-button" disabled={busy} onClick={() => {
-                      setFullNameInput(proposedName);
+                      setFullNameInput(nameChanged ? proposedName : original.name);
                       setEditingFullName(true);
                     }}>Ändern</button>
                   </p>

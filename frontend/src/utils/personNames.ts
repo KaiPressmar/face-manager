@@ -51,11 +51,10 @@ function runLoad(): Promise<PersonRecord[]> {
     throw error;
   }).finally(() => {
     if (inflight === request) inflight = null;
+    // A stale request leaves the flag to the current library's request.
     if (dirty && current === generation) {
       dirty = false;
       void runLoad().catch(() => undefined);
-    } else if (dirty) {
-      dirty = false;
     }
   });
   inflight = request;
