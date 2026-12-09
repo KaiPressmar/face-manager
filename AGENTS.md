@@ -52,6 +52,21 @@ reasoning. Choose effort for the task and inherit the current model when the
 runtime does not support overrides.
 [Codex model options](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex)
 
+## Module boundaries
+
+`backend/app.py` and `backend/services/storage.py` are being split by domain.
+Put new domain logic into a focused service module (for example
+`services/filename_rename.py`, `services/person_suggestions.py`) and new routes
+into a router factory under `backend/api/` that receives its dependencies as
+arguments (see `api/import_sources.py`, `api/image_renames.py`). Do not grow
+`app.py` or `storage.py`. When moving code, update test patch targets to the
+module where a name is looked up at call time.
+
+Library schema changes are numbered steps in `backend/db/migrations.py` above
+the idempotent baseline in `backend/db/schema.py`; never change an existing
+step. Algorithms never overwrite recorded human decisions (assignments,
+rejections, separations, confirmations).
+
 ## Separate release notes from developer notes
 
 Before finishing any implementation, review the complete local diff and classify

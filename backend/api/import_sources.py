@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..db.errors import sqlite_is_busy
 from ..services.desktop import normalize_import_folder_path, to_display_path
-from ..services.storage import get_person_suggestion_epoch
+from ..services.person_suggestions import get_person_suggestion_epoch
 from . import library
 
 

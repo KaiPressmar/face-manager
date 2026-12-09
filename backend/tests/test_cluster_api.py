@@ -6,6 +6,8 @@ from fastapi import HTTPException
 from backend import app
 from backend.services.cache import app_cache
 from backend.services.idle_recluster import IdleReclusterScheduler
+from backend.services.person_suggestions import StalePersonSuggestionError
+from backend.tests.router_endpoints import suggestion_endpoints
 
 
 class ClusterApiTest(unittest.TestCase):
@@ -41,7 +43,7 @@ class ClusterApiTest(unittest.TestCase):
         self.assertEqual(result[0]["cluster_id"], 7)
         self.assertEqual(result[0]["face_count"], 12)
 
-    @patch("backend.app.accept_person_suggestion_assignments")
+    @patch("backend.api.suggestions.accept_person_suggestion_assignments")
     def test_person_suggestions_reject_both_legacy_acceptance_formats(self, accept):
         for data in (
             {"personId": 3, "clusterIds": [9]},
@@ -49,13 +51,13 @@ class ClusterApiTest(unittest.TestCase):
         ):
             with self.subTest(data=data):
                 with self.assertRaises(HTTPException) as error:
-                    app.api_accept_person_suggestions(data)
+                    suggestion_endpoints()["api_accept_person_suggestions"](data)
                 self.assertEqual(error.exception.status_code, 409)
         accept.assert_not_called()
 
-    @patch("backend.app.accept_person_suggestion_assignments")
+    @patch("backend.api.suggestions.accept_person_suggestion_assignments")
     def test_person_suggestions_report_snapshot_conflicts(self, accept):
-        accept.side_effect = app.StalePersonSuggestionError()
+        accept.side_effect = StalePersonSuggestionError()
         decision = {
             "cluster_id": 9,
             "person_id": 3,
@@ -64,7 +66,7 @@ class ClusterApiTest(unittest.TestCase):
             "scope": "preview",
         }
         with self.assertRaises(HTTPException) as error:
-            app.api_accept_person_suggestions({"assignments": [decision]})
+            suggestion_endpoints()["api_accept_person_suggestions"]({"assignments": [decision]})
         self.assertEqual(error.exception.status_code, 409)
         accept.assert_called_once_with([decision])
 
@@ -87,14 +89,14 @@ class ClusterApiTest(unittest.TestCase):
                         patch.object(app, "assignment_review_worker"),
                         patch.object(app, "notify_clusters_changed"),
                         patch.object(app, "reset_import_resources"),
-                        patch.object(app, "accept_person_suggestion_assignments", return_value=1) as accept,
+                        patch("backend.api.suggestions.accept_person_suggestion_assignments", return_value=1) as accept,
                         patch("backend.services.idle_recluster.monotonic", side_effect=lambda: now),
                     ):
                         queue.snapshot.return_value = {"task": {"status": active}}
                         for face_id in range(1, 6):
                             now += 1
                             decision = {"proposal_token": f"reviewed-{face_id}", "face_ids": [face_id]}
-                            result = app.api_accept_person_suggestions({"assignments": [decision]})
+                            result = suggestion_endpoints()["api_accept_person_suggestions"]({"assignments": [decision]})
                             self.assertEqual(result["accepted_count"], 1)
                             self.assertFalse(scheduler.check_now())
                         self.assertEqual(accept.call_count, 5)

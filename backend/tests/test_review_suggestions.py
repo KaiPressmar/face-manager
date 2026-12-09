@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from backend.services import storage
+from backend.services import review_suggestions, storage
 
 
 class ReviewSuggestionTest(unittest.TestCase):
@@ -67,13 +67,14 @@ class ReviewSuggestionTest(unittest.TestCase):
 
             with (
                 patch("backend.services.storage.get_conn", lambda: self._connect(path)),
+                patch("backend.services.review_suggestions.get_conn", lambda: self._connect(path)),
                 patch(
                     "backend.services.storage.get_clustering_profile",
                     return_value={"person_anchor_threshold": 0.4},
                 ),
             ):
                 self.assertEqual(storage.refresh_review_suggestions(), 1)
-                suggestions = storage.list_review_suggestions()
+                suggestions = review_suggestions.list_review_suggestions()
                 self.assertEqual(len(suggestions), 1)
                 self.assertEqual(suggestions[0]["review_status"], "unknown_person")
                 self.assertTrue(suggestions[0]["recommended"])
@@ -85,7 +86,7 @@ class ReviewSuggestionTest(unittest.TestCase):
                 check.close()
                 self.assertEqual([row["review_status"] for row in before], ["active"])
 
-                self.assertEqual(storage.accept_review_suggestions(
+                self.assertEqual(review_suggestions.accept_review_suggestions(
                     [30], expected_face_ids={"30": suggestions[0]["preview_face_ids"]},
                 ), 1)
                 check = self._connect(path)
@@ -129,10 +130,10 @@ class ReviewSuggestionTest(unittest.TestCase):
             )
             conn.close()
 
-            with patch("backend.services.storage.get_conn", lambda: self._connect(path)):
+            with patch("backend.services.review_suggestions.get_conn", lambda: self._connect(path)):
                 shown_statuses = {
                     str(item["cluster_id"]): item["review_status"]
-                    for item in storage.list_review_suggestions()
+                    for item in review_suggestions.list_review_suggestions()
                 }
                 self.assertEqual(
                     shown_statuses,
@@ -145,7 +146,7 @@ class ReviewSuggestionTest(unittest.TestCase):
                 modified.commit()
                 modified.close()
                 with self.assertRaisesRegex(ValueError, "Aussortiervorschlag hat sich geändert"):
-                    storage.accept_review_suggestions([30, 31], shown_statuses)
+                    review_suggestions.accept_review_suggestions([30, 31], shown_statuses)
                 unchanged = self._connect(path)
                 faces_before_confirmation = unchanged.execute(
                     "SELECT cluster_id, review_status FROM face ORDER BY id"
@@ -159,28 +160,28 @@ class ReviewSuggestionTest(unittest.TestCase):
                 changed.execute("INSERT INTO face VALUES (3, 30, 'active')")
                 changed.commit()
                 changed.close()
-                self.assertEqual(next(item for item in storage.list_review_suggestions()
+                self.assertEqual(next(item for item in review_suggestions.list_review_suggestions()
                                       if item["cluster_id"] == 30)["face_count"], 2)
                 with self.assertRaisesRegex(ValueError, "Aussortiervorschlag hat sich geändert"):
-                    storage.accept_review_suggestions(
+                    review_suggestions.accept_review_suggestions(
                         [30], {"30": "unknown_person"}, {"30": [1]},
                     )
                 with self.assertRaises(LookupError):
-                    storage.dismiss_review_suggestion(30, "not_face")
+                    review_suggestions.dismiss_review_suggestion(30, "not_face")
 
                 confirmed = self._connect(path)
                 confirmed.execute("UPDATE cluster SET person_id = 4 WHERE id = 30")
                 confirmed.commit()
                 confirmed.close()
                 self.assertEqual(
-                    [item["cluster_id"] for item in storage.list_review_suggestions()],
+                    [item["cluster_id"] for item in review_suggestions.list_review_suggestions()],
                     [31],
                 )
                 for stale_id in (30, 32, 99):
                     with self.subTest(stale_id=stale_id):
                         with self.assertRaisesRegex(ValueError, "Aussortiervorschlag hat sich geändert"):
-                            storage.accept_review_suggestions([31, stale_id])
-                self.assertEqual(storage.accept_review_suggestions([31], {"31": "unknown_person"}), 1)
+                            review_suggestions.accept_review_suggestions([31, stale_id])
+                self.assertEqual(review_suggestions.accept_review_suggestions([31], {"31": "unknown_person"}), 1)
 
             check = self._connect(path)
             cluster = check.execute("SELECT person_id FROM cluster WHERE id = 30").fetchone()

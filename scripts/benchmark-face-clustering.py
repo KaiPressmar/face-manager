@@ -610,7 +610,7 @@ def measure_proposals(args):
     probes = np.load(args.probes, allow_pickle=False)
     sys.path.insert(0, str(ROOT))
     from backend.db import schema
-    from backend.services import storage
+    from backend.services import person_suggestions
 
     result = {"dataset": json.loads(str(corpus["metadata"])), "results": {}}
     for split in SPLIT_NAMES:
@@ -623,9 +623,9 @@ def measure_proposals(args):
                 with closing(schema.get_conn()) as conn:
                     known = populate_profiles(conn, root, corpus, probes, split, unnamed=True)
                 started = perf_counter()
-                if not storage.refresh_pending_person_suggestions():
+                if not person_suggestions.refresh_pending_person_suggestions():
                     raise RuntimeError("The seeded suggestions were not published")
-                proposals, pending, _, reviewable = storage.get_person_suggestion_snapshot()
+                proposals, pending, _, reviewable = person_suggestions.get_person_suggestion_snapshot()
                 if pending or not reviewable:
                     raise RuntimeError("The seeded snapshot is not ready for review")
                 result["results"][split] = {**proposal_summary(proposals, known),

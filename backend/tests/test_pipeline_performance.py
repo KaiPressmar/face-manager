@@ -14,7 +14,7 @@ import numpy as np
 from PIL import Image, PngImagePlugin
 
 from backend.db import schema
-from backend.services import storage
+from backend.services import person_suggestions, storage
 from backend.services.face_image_quality import LIMITED_COMPARISON_QUALITY
 from backend.services.face_thumbnails import get_cached_face_thumbnail
 from backend.services.image_thumbnails import get_cached_image_thumbnail
@@ -815,19 +815,19 @@ class ParallelImportIntegrationTest(unittest.TestCase):
                     )
                     conn.execute("INSERT INTO face(image_id, cluster_id, embedding) VALUES (1, 1, ?)",
                                  (embedding.tobytes(),))
-                self.assertTrue(storage.refresh_pending_person_suggestions())
-                self.assertEqual(storage.list_person_suggestions(), [])
+                self.assertTrue(person_suggestions.refresh_pending_person_suggestions())
+                self.assertEqual(person_suggestions.list_person_suggestions(), [])
 
                 ImportProcessor(resources).process(str(root), lambda _: None, threading.Event())
                 self.assertEqual(storage.count_scoped_reclusterable_faces(), 0)
                 published = threading.Event()
                 worker = PersonSuggestionWorker(
-                    lambda: True, storage.refresh_pending_person_suggestions, published.set
+                    lambda: True, person_suggestions.refresh_pending_person_suggestions, published.set
                 )
                 worker.start()
                 try:
                     self.assertTrue(published.wait(timeout=5))
-                    [suggestion] = storage.list_person_suggestions()
+                    [suggestion] = person_suggestions.list_person_suggestions()
                     self.assertEqual(suggestion["person_name"], "Anna")
                     self.assertEqual(suggestion["support_count"], 3)
                 finally:
