@@ -147,6 +147,7 @@ from .services.filename_format import (
 )
 from .services.filesystem_paths import filesystem_path
 from .services.photo_data_backfill import PhotoDataBackfill
+from .services.embedding_refresh import EmbeddingRefresh
 from .services.photo_identity import RegisteredPhotoChanged, file_identity
 from .services.photo_source_monitor import PhotoSourceMonitor
 from .services.source_availability import (VerifiedSourcePhoto, library_uses_photo_source,
@@ -1186,6 +1187,7 @@ def _photo_source_returned(generation: int, root: str) -> None:
         import_queue.retry_waiting_sources(root)
         import_sources.retry_offline_sources(root)
         photo_data_backfill.wake()
+        embedding_refresh.wake()
         geo_backfill.retry_unavailable(root)
         face_thumbnail_warmup_queue.retry_gallery_source(root)
         for service in _photo_indexes():
@@ -1235,6 +1237,28 @@ photo_data_backfill = PhotoDataBackfill(
     on_unavailable=photo_source_monitor.observe_failure,
 )
 geo_backfill.on_unavailable = photo_source_monitor.observe_failure
+
+
+def _embedding_refresh_progress() -> None:
+    reset_import_resources()
+    _refresh_embedding_space_status()
+    _publish_background_cluster_progress("embedding_refresh")
+    person_suggestion_worker.wake()
+    assignment_review_worker.wake()
+
+
+_embedding_refresh_progress_throttled = TrailingThrottle(_embedding_refresh_progress, interval=10.0)
+embedding_refresh = EmbeddingRefresh(
+    get_model=lambda: _import_processor.resources.get_model(),
+    generation=library.get_generation, write_lock=library.write_lock,
+    work_slot=lambda: photo_work.slot(
+        "embedding-refresh", lambda: is_backend_idle_for_reclustering() and not photo_work.boosted(),
+        cost=WorkCost(memory_mib=384, gpu=int(get_compute_mode() == "gpu"), io=1),
+    ),
+    activities=background_activities, on_batch=lambda _image_ids: _embedding_refresh_progress_throttled(),
+    on_unavailable=photo_source_monitor.observe_failure,
+    source_available=lambda path: not photo_source_monitor.is_unavailable(path),
+)
 
 
 async def _watch_photo_work() -> None:
@@ -1294,7 +1318,7 @@ def _stop_background_workers(assist_thread: threading.Thread | None, timeout: fl
         import_queue, import_sources, auto_cluster_queue, *_photo_indexes(),
         person_suggestion_worker, assignment_review_worker, geo_backfill,
         image_path_cleanup, face_thumbnail_warmup_queue, shared_library_preview,
-        photo_data_backfill, photo_source_monitor,
+        photo_data_backfill, embedding_refresh, photo_source_monitor,
     )
     idle_recluster_scheduler.stop()
     for worker in workers:
@@ -1349,6 +1373,7 @@ async def lifespan(_app: FastAPI):
         import_sources.start()
         photo_source_monitor.start()
         photo_data_backfill.start()
+        embedding_refresh.start()
         if not schedule_version_clustering_upgrade():
             run_startup_repairs()
             idle_recluster_scheduler.resume_pending()
@@ -2552,7 +2577,8 @@ def api_import_database(
             raise HTTPException(409, "Die Pfadprüfung läuft noch. Bitte versuche es erneut.")
         geo_stopped = True
         photo_data_was_running = photo_data_backfill.indexing
-        if not geo_backfill.stop() or not photo_data_backfill.stop() or not photo_work.drain_background():
+        if (not geo_backfill.stop() or not photo_data_backfill.stop() or not embedding_refresh.stop()
+                or not photo_work.drain_background()):
             raise HTTPException(409, "Hintergrundarbeiten werden noch beendet. Bitte versuche es erneut.")
 
         if recovering:
@@ -2658,6 +2684,7 @@ def api_import_database(
                 photo_source_monitor.retry()
                 if photo_data_was_running or resume_application_workers:
                     photo_data_backfill.start()
+                    embedding_refresh.start()
         for path in (upload, None if library.recovery_required else backup):
             if path is not None:
                 try:

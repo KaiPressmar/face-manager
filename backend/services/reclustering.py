@@ -7,6 +7,7 @@ from time import monotonic, sleep
 
 from ..db.schema import FACE_REVIEW_STATUS_ACTIVE, get_conn
 from .assignment_review_metadata import preserve_metadata_during_regrouping
+from .comparable_embeddings import comparable_embedding_condition
 from .face_action_history import face_action_watch_available, pause_face_action_watch
 from .storage import (
     UNASSIGNED_DIRTY_SENTINEL,
@@ -159,7 +160,7 @@ def recluster_unassigned_faces(progress_callback=None) -> int:
     conn = get_conn()
     cur = conn.cursor()
     rows = cur.execute(
-        """
+        f"""
         SELECT f.id
         FROM face f
         LEFT JOIN cluster c ON c.id = f.cluster_id
@@ -168,6 +169,7 @@ def recluster_unassigned_faces(progress_callback=None) -> int:
             f.cluster_id IS NULL
             OR c.person_id IS NULL
           )
+          AND {comparable_embedding_condition()}
         ORDER BY f.id ASC
         """,
         (FACE_REVIEW_STATUS_ACTIVE,),
@@ -205,24 +207,26 @@ def _load_recluster_group_face_ids(cur, person_id: int | None) -> list[int]:
     """Read the current members of one rebuild group inside the transaction."""
     if person_id is None:
         rows = cur.execute(
-            """
+            f"""
             SELECT f.id
             FROM face f
             LEFT JOIN cluster c ON c.id = f.cluster_id
             WHERE f.review_status = ?
               AND (f.cluster_id IS NULL OR c.person_id IS NULL)
+              AND {comparable_embedding_condition()}
             ORDER BY f.id ASC
             """,
             (FACE_REVIEW_STATUS_ACTIVE,),
         ).fetchall()
     else:
         rows = cur.execute(
-            """
+            f"""
             SELECT f.id
             FROM face f
             JOIN cluster c ON c.id = f.cluster_id
             WHERE f.review_status = ?
               AND c.person_id = ?
+              AND {comparable_embedding_condition()}
             ORDER BY f.id ASC
             """,
             (FACE_REVIEW_STATUS_ACTIVE, int(person_id)),

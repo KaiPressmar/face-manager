@@ -64,7 +64,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -127,7 +128,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -171,7 +173,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -234,7 +237,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -296,7 +300,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -353,7 +358,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -417,7 +423,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -483,7 +490,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -567,7 +575,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -644,7 +653,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -713,7 +723,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -782,7 +793,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -856,7 +868,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 INSERT INTO cluster(id, label, person_id)
                 VALUES (7, 'heterogeneous-old-cluster', NULL);
@@ -933,7 +946,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 INSERT INTO person(id, name) VALUES (1, 'Anna'), (2, 'Bob');
                 INSERT INTO cluster(id, label, person_id) VALUES
@@ -1042,7 +1056,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )

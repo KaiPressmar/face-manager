@@ -29,6 +29,7 @@ from .face_thumbnails import delete_face_thumbnail, write_face_thumbnails
 from .image_thumbnails import write_image_thumbnail
 from .photo_work import PhotoWork
 from .search_keys import location_search_keys
+from .comparable_embeddings import comparable_embedding_condition
 from .photo_identity import (
     database_file_identity,
     file_identity as _file_identity,
@@ -478,12 +479,13 @@ class ImportResources:
                 self._clusterer = FaceClustering()
             if not self._clusterer_loaded:
                 with closing(get_conn()) as conn:
-                    rows = conn.execute("""
+                    rows = conn.execute(f"""
                         SELECT f.embedding, f.cluster_id, f.image_id, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h,
                                i.content_hash, i.visual_hash, i.directory, i.captured_at, i.captured_at_utc,
                                i.capture_time_source
                         FROM face f JOIN cluster c ON c.id = f.cluster_id JOIN image i ON i.id = f.image_id
                         WHERE c.person_id IS NULL AND f.review_status = ? AND length(f.embedding) = 2048
+                          AND {comparable_embedding_condition()}
                         ORDER BY f.id
                     """, (FACE_REVIEW_STATUS_ACTIVE,)).fetchall()
                 if rows:

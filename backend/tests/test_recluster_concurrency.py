@@ -40,7 +40,8 @@ CREATE TABLE face (
     bbox_x REAL, bbox_y REAL, bbox_w REAL, bbox_h REAL,
     cluster_id INTEGER,
     review_status TEXT NOT NULL DEFAULT 'active',
-    embedding BLOB
+    embedding BLOB,
+    embedding_space TEXT
 );
 CREATE TABLE recluster_dirty_person (
     person_id INTEGER PRIMARY KEY

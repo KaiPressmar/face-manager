@@ -38,6 +38,7 @@ from .assignment_review_metadata import (
 )
 from .cache import app_cache
 from .capture_evidence import capture_evidence
+from .comparable_embeddings import comparable_embedding, comparable_embedding_condition
 from .face_action_history import (
     record_face_action,
 )
@@ -534,11 +535,11 @@ def auto_tune_cluster_distance_threshold() -> dict:
     """
     conn = get_conn()
     rows = conn.execute(
-        """
+        f"""
         SELECT f.embedding, c.person_id, c.id AS cluster_id
         FROM face f
         JOIN cluster c ON c.id = f.cluster_id
-        WHERE f.embedding IS NOT NULL
+        WHERE f.embedding IS NOT NULL AND {comparable_embedding_condition()}
           AND c.person_id IS NOT NULL
           AND f.review_status = ?
         ORDER BY c.person_id, f.id
@@ -546,11 +547,11 @@ def auto_tune_cluster_distance_threshold() -> dict:
         (FACE_REVIEW_STATUS_ACTIVE,),
     ).fetchall()
     stability_rows = conn.execute(
-        """
+        f"""
         SELECT f.embedding, c.id AS cluster_id
         FROM face f
         JOIN cluster c ON c.id = f.cluster_id
-        WHERE f.embedding IS NOT NULL
+        WHERE f.embedding IS NOT NULL AND {comparable_embedding_condition()}
           AND c.person_id IS NULL
           AND f.review_status = ?
         ORDER BY c.id, f.id
@@ -1220,7 +1221,7 @@ def _load_recluster_target_rows(cur, projection, image_join, *, unclaimed_only=T
     unclaimed = "AND f.cluster_id IS NULL" if unclaimed_only else ""
     return cur.execute(
         f"""
-        SELECT f.id, f.embedding, f.image_id, {_FACE_BOX_FIELDS}, {projection}
+        SELECT f.id, {comparable_embedding()} AS embedding, f.image_id, {_FACE_BOX_FIELDS}, {projection}
         FROM face f
         JOIN {_RECLUSTER_FACE_IDS_TABLE} target ON target.id = f.id
         {image_join}
@@ -1371,6 +1372,7 @@ def _load_recluster_candidates(cur, excluded_cluster_ids, capture_projection, im
         WHERE f.review_status = ?
           AND f.cluster_id IS NOT NULL
           AND c.person_id IS NULL
+          AND {comparable_embedding_condition()}
           {candidate_exclusions}
         ORDER BY f.id
         """,
@@ -2004,11 +2006,11 @@ def _load_cluster_faces(cluster_id: int):
     """Load faces for one cluster from the database."""
     conn = get_conn()
     rows = conn.execute(
-        """
+        f"""
         SELECT
             f.id, f.image_id,
             f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h, f.cluster_id,
-            p.name AS person_name, f.review_status, f.embedding
+            p.name AS person_name, f.review_status, {comparable_embedding()} AS embedding
         FROM face f
         LEFT JOIN cluster c ON c.id = f.cluster_id
         LEFT JOIN person p ON p.id = c.person_id
@@ -2054,11 +2056,11 @@ def load_all_embeddings() -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     conn = get_conn()
     rows = conn.execute(
-        """
+        f"""
         SELECT f.embedding, f.cluster_id, c.person_id
         FROM face f
         JOIN cluster c ON c.id = f.cluster_id
-        WHERE f.embedding IS NOT NULL
+        WHERE f.embedding IS NOT NULL AND {comparable_embedding_condition()}
           AND f.cluster_id IS NOT NULL
           AND f.review_status = ?
         """,
@@ -2136,24 +2138,24 @@ def _read_review_suggestion_inputs(cur):
         return None
 
     reference_rows = cur.execute(
-        """
+        f"""
         SELECT id, review_status, embedding
         FROM face
         WHERE review_status IN (?, ?)
-          AND embedding IS NOT NULL
+          AND embedding IS NOT NULL AND {comparable_embedding_condition(None)}
         ORDER BY id DESC
         LIMIT 6000
         """,
         (FACE_REVIEW_STATUS_UNKNOWN_PERSON, FACE_REVIEW_STATUS_NOT_FACE),
     ).fetchall()
     target_rows = cur.execute(
-        """
+        f"""
         SELECT f.id, f.cluster_id, f.embedding
         FROM face f
         JOIN cluster c ON c.id = f.cluster_id
         WHERE f.review_status = ?
           AND c.person_id IS NULL
-          AND f.embedding IS NOT NULL
+          AND f.embedding IS NOT NULL AND {comparable_embedding_condition()}
         ORDER BY f.cluster_id, f.id
         """,
         (FACE_REVIEW_STATUS_ACTIVE,),
