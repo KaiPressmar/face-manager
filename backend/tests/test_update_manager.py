@@ -231,6 +231,7 @@ class UpdateMetadataTest(unittest.TestCase):
             request.assert_called_once()
 
 
+@patch.object(update_signing, "UPDATE_SIGNING_PUBLIC_KEYS", ())
 class UpdateDownloadTest(unittest.TestCase):
     def test_activity_reports_bounded_progress_and_verified_completion(self):
         snapshots = []
