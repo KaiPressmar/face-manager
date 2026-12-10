@@ -237,9 +237,11 @@ Wenn du einen gemeinsamen Ordner eingerichtet hast, kannst du hier abweichende Z
 <details>
 <summary>Änderungsverlauf und Gesichter manuell markieren</summary>
 
-Im **Änderungsverlauf** siehst du kürzlich ausgeführte Aktionen. In sehr schmalen Prüfansichten öffnest du ihn über **Verlauf**. Unterstützte Änderungen an der lokalen Bibliothek kannst du mit **Rückgängig** zurücknehmen und mit **Wiederholen** erneut ausführen. Auch umbenannte oder zusammengeführte Personen kannst du dort zurücksetzen, solange beide Personen und ihre Gesichter seitdem unverändert sind.
+Im **Änderungsverlauf** siehst du kürzlich ausgeführte Aktionen. Mit **Rückgängig** und **Wiederholen** kannst du unterstützte Änderungen wie das Umbenennen und Zusammenführen von Personen zurücknehmen und erneut ausführen. Das geht, solange die betroffenen Personen und ihre Gesichter seitdem unverändert sind. Im schmalen Fenster findest du beide Aktionen im Dialog unter **Verlauf**.
 
-![Dialog mit den zuletzt ausgeführten Änderungen](docs/screenshots/people-history.webp)
+![Änderungsverlauf mit einer Umbenennung und einer wiederholten Zusammenführung](docs/screenshots/people-history.webp)
+
+[Änderungsverlauf mit Rückgängig und Wiederholen im schmalen Fenster](docs/screenshots/people-history-compact.webp)
 
 Fehlt ein Gesicht, öffne das Foto und wähle **Gesicht markieren**. Ziehe einen Rahmen auf oder wähle **Zwei Ecken antippen**. Wähle danach die passende Person.
 
