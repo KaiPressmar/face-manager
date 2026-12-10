@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from importlib import metadata
 import json
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -27,6 +29,18 @@ DESKTOP_ICON = f"usr/share/icons/hicolor/scalable/apps/{PACKAGE}.svg"
 APPSTREAM_ID = "io.github.kaipressmar.facemanager"
 APPSTREAM_FILE = f"usr/share/metainfo/{APPSTREAM_ID}.metainfo.xml"
 MAX_RELEASE_BYTES = 2 * 1024**3
+DOC_DIR = f"usr/share/doc/{PACKAGE}"
+LICENSE_FILES = {f"{DOC_DIR}/{name}": name for name in ("LICENSE", "THIRD_PARTY_NOTICES.md")}
+LICENSE_FILES[f"{DOC_DIR}/copyright"] = "LICENSE"
+THIRD_PARTY_DIR = f"{DOC_DIR}/third-party"
+LICENSE_NAME = re.compile(r"(licen[cs]e|copying|notice)", re.IGNORECASE)
+# License texts that THIRD_PARTY_NOTICES.md points to by path.
+REQUIRED_THIRD_PARTY_LICENSES = (
+    ("nvidia_cudnn_cu12", "License.txt"),
+    ("nvidia_cuda_runtime_cu12", "License.txt"),
+    ("opencv_python_headless", "LICENSE-3RD-PARTY.txt"),
+    ("opencv_python_headless", "LICENSE.txt"),
+)
 DESKTOP_ICON_SOURCE = PROJECT_ROOT / "packaging/windows/assets/face-manager-icon.svg"
 VISUAL_ASSET_DIR = "backend/models/visual-assets"
 VISUAL_ASSETS = {
@@ -71,7 +85,7 @@ NVIDIA_LIBRARIES = {
     "curand/lib/libcurand.so.10",
     "cudnn/lib/libcudnn.so.9",
 }
-REQUIRED_FILES |= VISUAL_ASSETS | {f"{PREFIX}/vendor/nvidia/{name}" for name in NVIDIA_LIBRARIES}
+REQUIRED_FILES |= VISUAL_ASSETS | set(LICENSE_FILES) | {f"{PREFIX}/vendor/nvidia/{name}" for name in NVIDIA_LIBRARIES}
 COMMON_RUNTIME_DEPENDENCIES = (
     "python3-gi",
     "python3-gi-cairo",
@@ -161,6 +175,22 @@ def manifest(root, version, target):
     (root / "bundle-manifest.json").write_text(json.dumps(data, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
 
+def licenses(vendor, output):
+    """Copy each bundled wheel's license texts, keeping one folder per distribution."""
+    for dist_info in sorted(vendor.glob("*.dist-info")):
+        for source in sorted(dist_info.rglob("*")):
+            if source.is_file() and LICENSE_NAME.search(source.name):
+                target = output / dist_info.name.removesuffix(".dist-info") / source.relative_to(dist_info)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+    missing = [
+        f"{name}/{filename}" for name, filename in REQUIRED_THIRD_PARTY_LICENSES
+        if not any(output.glob(f"{name}-*/**/{filename}"))
+    ]
+    if missing:
+        raise SystemExit("Missing third-party license texts: " + ", ".join(missing))
+
+
 def appstream_release_attributes(version):
     release = find_release(load_changelog(PROJECT_ROOT / "CHANGELOG.md"), version)
     if release and release["date"]:
@@ -217,6 +247,10 @@ def check(artifact, version):
                     if (not member.isfile() or member.size != len(icon)
                             or archive.extractfile(member).read() != icon):
                         raise SystemExit("The desktop icon differs from the official Face Manager icon")
+                if name in LICENSE_FILES:
+                    source = (PROJECT_ROOT / LICENSE_FILES[name]).read_bytes()
+                    if (not member.isfile() or archive.extractfile(member).read() != source):
+                        raise SystemExit(f"A packaged license file differs from the release source: {name}")
                 if name in VISUAL_ASSETS:
                     source = (PROJECT_ROOT / name.removeprefix(f"{PREFIX}/")).read_bytes()
                     if (not member.isfile() or member.size != len(source)
@@ -232,6 +266,10 @@ def check(artifact, version):
     missing = REQUIRED_FILES - files
     if missing:
         raise SystemExit("Missing package files: " + ", ".join(sorted(missing)))
+    for name, filename in REQUIRED_THIRD_PARTY_LICENSES:
+        pattern = re.compile(rf"{re.escape(THIRD_PARTY_DIR)}/{name}-[^/]+/(?:.*/)?{re.escape(filename)}")
+        if not any(pattern.fullmatch(path) for path in files):
+            raise SystemExit(f"Missing third-party license text: {name}/{filename}")
     desktop = ConfigParser(interpolation=None)
     desktop.read_string(values[DESKTOP_FILE])
     for key in ("Icon", "StartupWMClass"):
@@ -246,6 +284,7 @@ def check(artifact, version):
         or component.get("type") != "desktop-application"
         or component.findtext("id") != APPSTREAM_ID
         or component.findtext("metadata_license") != "FSFAP"
+        or component.findtext("project_license") != "MIT"
         or component.findtext("name") != APPLICATION_NAME
         or component.findtext("name") != desktop.get("Desktop Entry", "Name", fallback=None)
         or component.findtext("launchable[@type='desktop-id']") != Path(DESKTOP_FILE).name
@@ -292,6 +331,9 @@ def check(artifact, version):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
+    licenses_command = commands.add_parser("licenses")
+    licenses_command.add_argument("vendor", type=Path)
+    licenses_command.add_argument("output", type=Path)
     for name in ("manifest", "metainfo", "check"):
         command = commands.add_parser(name)
         command.add_argument("path", type=Path)
@@ -310,6 +352,8 @@ if __name__ == "__main__":
         print(", ".join(TARGETS[args.target].runtime_dependencies))
     elif args.action == "artifact":
         print(TARGETS[args.target].artifact_name(args.version))
+    elif args.action == "licenses":
+        licenses(args.vendor, args.output)
     elif args.action == "manifest":
         manifest(args.path, args.version, TARGETS[args.target])
     elif args.action == "metainfo":

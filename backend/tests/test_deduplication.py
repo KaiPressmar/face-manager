@@ -7,12 +7,8 @@ from unittest.mock import patch
 
 from backend.db import schema
 from backend.services.cache import app_cache
-from backend.services.storage import (
-    build_folder_tree,
-    list_available_image_persons,
-    list_image_locations,
-    list_images_page,
-)
+from backend.services.storage import build_folder_tree, list_image_locations
+from backend.services.image_listing import list_available_image_persons, list_images_page
 
 
 class DeduplicationMigrationTest(unittest.TestCase):

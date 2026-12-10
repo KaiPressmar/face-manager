@@ -19,6 +19,7 @@ from backend.services.person_names import (
     person_search_text,
     split_person_name,
 )
+from backend.tests.router_endpoints import person_endpoints
 
 CASES = json.loads(
     (Path(__file__).parent / "fixtures" / "person_name_split_cases.json").read_text(encoding="utf-8")
@@ -231,12 +232,15 @@ class PersonNameDatabaseTest(unittest.TestCase):
         self.install_name_probe()
         before = self.side_effects()
         with patch.object(app, "notify_clusters_changed") as notify:
-            result = app.api_rename_person(person_id, {
+            result = person_endpoints()["api_rename_person"](person_id, {
                 "first_name": "  Anna  ", "last_name": "Maria Müller", "nickname": "", "expected_name": "Anna Maria Müller",
             })
         notify.assert_called_once_with("person_names")
+        history_action = result.pop("history_action")
         self.assertEqual(result, {"status": "ok", "person_id": person_id})
-        self.assertEqual(self.side_effects(), before)
+        self.assertEqual((history_action["action"], history_action["previous_name"]), ("rename_person", "Anna Maria Müller"))
+        # Only the undoable journal entry is new; name triggers stay silent.
+        self.assertEqual(self.side_effects(), (*before[:2], before[2] + 1))
         person = self.person(person_id)
         self.assertEqual(
             (person["name"], person["first_name"], person["last_name"], person["nickname"], person["name_needs_review"]),
@@ -260,10 +264,10 @@ class PersonNameDatabaseTest(unittest.TestCase):
             ]
             for payload, status in cases:
                 with self.subTest(payload=payload), self.assertRaises(HTTPException) as error:
-                    app.api_rename_person(person_id, payload)
+                    person_endpoints()["api_rename_person"](person_id, payload)
                 self.assertEqual(error.exception.status_code, status)
             with self.assertRaises(HTTPException) as conflict:
-                app.api_rename_person(person_id, {
+                person_endpoints()["api_rename_person"](person_id, {
                     "first_name": "Anna", "last_name": "Schmidt", "expected_name": "Anna Müller",
                     "name": "anna schmidt", "expected_target_person_id": None,
                 })
@@ -271,7 +275,7 @@ class PersonNameDatabaseTest(unittest.TestCase):
             self.assertEqual(conflict.exception.detail["conflict"], {"id": other_id, "name": "Anna Schmidt"})
             self.assertEqual(self.person(person_id)["name"], "Anna Müller")
 
-            renamed = app.api_rename_person(person_id, {
+            renamed = person_endpoints()["api_rename_person"](person_id, {
                 "first_name": "Anna", "last_name": "Müller", "nickname": "Anni",
                 "expected_name": "Anna Müller", "name": "Anna Müller (Oma)",
             })
@@ -282,20 +286,20 @@ class PersonNameDatabaseTest(unittest.TestCase):
 
             with closing(schema.get_conn()) as conn, conn:
                 conn.execute("UPDATE person SET first_name = 'Zweite', name_needs_review = 1 WHERE id = ?", (other_id,))
-            merged = app.api_rename_person(person_id, {
+            merged = person_endpoints()["api_rename_person"](person_id, {
                 "first_name": "Ignoriert", "expected_name": "Anna Müller (Oma)",
                 "name": "Anna Schmidt", "expected_target_person_id": other_id,
             })
             self.assertEqual(merged["person_id"], other_id)
             self.assertEqual(self.person(other_id)["first_name"], "Zweite")
 
-            app.api_rename_person(other_id, {"name_needs_review": False})
+            person_endpoints()["api_rename_person"](other_id, {"name_needs_review": False})
             self.assertEqual(self.person(other_id)["name_needs_review"], 0)
 
     def test_guarded_rename_without_parts_keeps_the_new_review_mark(self):
         person_id = self.create("Anna Müller")
         with patch.object(app, "notify_clusters_changed"), patch.object(app.person_suggestion_worker, "wake"):
-            app.api_rename_person(person_id, {"expected_name": "Anna Müller", "name": "Anna Maria Müller"})
+            person_endpoints()["api_rename_person"](person_id, {"expected_name": "Anna Müller", "name": "Anna Maria Müller"})
         person = self.person(person_id)
         self.assertEqual((person["first_name"], person["last_name"], person["name_needs_review"]),
                          ("Anna Maria", "Müller", 1))
@@ -303,7 +307,7 @@ class PersonNameDatabaseTest(unittest.TestCase):
     def test_legacy_name_only_patch_splits_the_new_name(self):
         person_id = self.create("Anna Müller")
         with patch.object(app, "notify_clusters_changed"), patch.object(app.person_suggestion_worker, "wake"):
-            next_id = app.api_rename_person(person_id, {"name": "Tom Schmidt"})["person_id"]
+            next_id = person_endpoints()["api_rename_person"](person_id, {"name": "Tom Schmidt"})["person_id"]
         person = self.person(next_id)
         self.assertEqual((person["first_name"], person["last_name"]), ("Tom", "Schmidt"))
 
@@ -313,36 +317,36 @@ class PersonNameDatabaseTest(unittest.TestCase):
         tom = self.create("Tom Becker")
         lea = self.create("Lea Marie Vogt")
         max_id = self.create("Max Paul Kern")
-        persons = {person["id"]: person for person in app.api_persons()}
+        persons = {person["id"]: person for person in person_endpoints()["api_persons"]()}
         self.assertEqual(persons[anna_m]["label"], "Anna M.")
         self.assertEqual((persons[tom]["name_needs_review"], persons[lea]["name_needs_review"]), (False, True))
         self.assertEqual(set(persons[lea]), {
             "id", "name", "first_name", "last_name", "nickname", "name_needs_review", "label",
         })
 
-        directory = app.api_person_directory(search="an mü", limit=24, offset=0)
+        directory = person_endpoints()["api_person_directory"](search="an mü", limit=24, offset=0)
         self.assertEqual([item["id"] for item in directory["items"]], [anna_m])
         self.assertEqual(directory["items"][0]["label"], "Anna M.")
-        self.assertEqual([item["id"] for item in app.api_person_directory(search="ller")["items"]], [anna_m])
-        review = app.api_person_directory(limit=1, needs_review=True)
+        self.assertEqual([item["id"] for item in person_endpoints()["api_person_directory"](search="ller")["items"]], [anna_m])
+        review = person_endpoints()["api_person_directory"](limit=1, needs_review=True)
         self.assertEqual((review["total"], review["has_more"], [item["id"] for item in review["items"]]),
                          (2, True, [lea]))
-        review = app.api_person_directory(limit=1, offset=1, needs_review=True)
+        review = person_endpoints()["api_person_directory"](limit=1, offset=1, needs_review=True)
         self.assertEqual((review["has_more"], [item["id"] for item in review["items"]]), (False, [max_id]))
-        self.assertEqual(app.api_person_profile(anna_s)["label"], "Anna S.")
+        self.assertEqual(person_endpoints()["api_person_profile"](anna_s)["label"], "Anna S.")
 
-        preview = app.api_preview_person_name({"person_id": anna_s, "first_name": "Tom", "last_name": "Schmidt"})
+        preview = person_endpoints()["api_preview_person_name"]({"person_id": anna_s, "first_name": "Tom", "last_name": "Schmidt"})
         self.assertEqual(preview["label"], "Tom S.")
         self.assertIsNone(preview["name_conflict"])
         self.assertEqual(
             sorted((item["id"], item["label_before"], item["label_after"]) for item in preview["affected"]),
             sorted([(anna_m, "Anna M.", "Anna"), (tom, "Tom", "Tom B.")]),
         )
-        new = app.api_preview_person_name({"first_name": "Anna", "last_name": "Maier", "name": "anna müller"})
+        new = person_endpoints()["api_preview_person_name"]({"first_name": "Anna", "last_name": "Maier", "name": "anna müller"})
         self.assertEqual(new["name_conflict"], {"id": anna_m, "name": "Anna Müller"})
         self.assertEqual(new["label"], "Anna Ma.")
         with self.assertRaises(HTTPException):
-            app.api_preview_person_name({"person_id": 999})
+            person_endpoints()["api_preview_person_name"]({"person_id": 999})
 
     def test_shared_person_is_split(self):
         from backend.services import shared_sync_apply

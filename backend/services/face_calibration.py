@@ -12,6 +12,7 @@ import numpy as np
 
 from ..db.schema import get_conn
 from .capture_evidence import CaptureEvidence, capture_evidence, distinct_capture_indexes, same_capture
+from .comparable_embeddings import comparable_embedding_condition
 
 
 _INTERVAL_SECONDS = 14 * 24 * 60 * 60
@@ -198,7 +199,7 @@ def _measure(conn):
     rows = conn.execute(f"""
         SELECT f.id AS face_id, c.person_id, f.embedding, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h,
                {_CAPTURE_FIELDS}
-        {_TRUSTED_FACES} AND length(f.embedding) = ?
+        {_TRUSTED_FACES} AND length(f.embedding) = ? AND {comparable_embedding_condition()}
         ORDER BY f.id LIMIT ?
     """, (_EMBEDDING_BYTES, _MAX_EXAMPLES + 1)).fetchall()
     measurement = {"trusted_rows": len(rows), "evaluation_complete": 0}
@@ -241,7 +242,7 @@ def _measure(conn):
 
 def refresh_face_calibration(can_continue, *, now=None):
     """Complete one due shadow evaluation without persisting face evidence."""
-    from .storage import get_person_suggestion_epoch, person_suggestion_epoch_guard
+    from .person_suggestions import get_person_suggestion_epoch, person_suggestion_epoch_guard
 
     if not can_continue():
         return False

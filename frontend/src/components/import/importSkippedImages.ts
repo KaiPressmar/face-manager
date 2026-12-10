@@ -5,7 +5,7 @@ export function importSkippedImages(job: ImportJob): string {
   if (counts && Object.values(counts).some((count) => count > 0)) {
     const folders = counts.directory_unavailable ?? 0;
     const unavailable = counts.image_unavailable ?? 0;
-    const unreadable = counts.image_unreadable ?? 0;
+    const unreadable = (counts.image_unreadable ?? 0) + (counts.analysis_interrupted ?? 0);
     const other = (counts.image_changed ?? 0) + (counts.image_failed ?? 0);
     return [
       folders > 0 && `${folders.toLocaleString("de-DE")} Ordner nicht erreichbar`,

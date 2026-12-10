@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import sqlite3
 import stat
 import threading
 import time
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterable, Iterator, Literal, Optional, Set, Tuple, TypedDict
 
 import numpy as np
-from PIL import Image, ImageFile, UnidentifiedImageError
+from PIL import Image, ImageFile
 
 from ..db.schema import HASH_CHUNK_SIZE, calculate_file_hash, get_conn, get_file_created_at
 from ..error_logging import configure_error_logging
@@ -27,6 +28,8 @@ from .face_image_quality import face_comparison_quality
 from .face_thumbnails import delete_face_thumbnail, write_face_thumbnails
 from .image_thumbnails import write_image_thumbnail
 from .photo_work import PhotoWork
+from .search_keys import location_search_keys
+from .comparable_embeddings import comparable_embedding_condition
 from .photo_identity import (
     database_file_identity,
     file_identity as _file_identity,
@@ -48,6 +51,9 @@ from .filesystem_paths import (
     stored_path as _stored_filesystem_path,
 )
 from .assignment_review_metadata import record_assignment_provenance
+from . import decode_workers, import_inflight
+from .decode_workers import ImageDecodeError, SourceChangedError
+from .import_inflight import ANALYSIS_INTERRUPTED, AnalysisInterrupted, InflightMarker
 from .capture_evidence import capture_evidence
 from .storage import (
     FACE_REVIEW_STATUS_ACTIVE,
@@ -80,6 +86,7 @@ IMPORT_ISSUE_MESSAGES = {
     "image_unreadable": "Die Datei konnte nicht als Bild gelesen werden.",
     "image_changed": "Der Inhalt der Datei hat sich geändert.",
     "image_failed": "Die Verarbeitung der Datei konnte nicht abgeschlossen werden.",
+    ANALYSIS_INTERRUPTED: "Die Analyse der Datei hat Face Manager wiederholt beendet.",
 }
 
 # Recognize common image filenames without opening them. Keep this independent
@@ -149,14 +156,6 @@ def check_waiting_import_source(folder: str | Path) -> tuple[int, int]:
     if not probe.available or probe.root_identity is None:
         raise ImportSourceUnavailable(folder, probe.reason)
     return probe.root_identity
-
-
-class SourceChangedError(OSError):
-    """Signal that a file no longer matches the version selected for import."""
-
-
-class ImageDecodeError(OSError):
-    """Signal that an accessible file could not be decoded as an image."""
 
 
 class SourceUnavailableError(OSError):
@@ -303,27 +302,16 @@ class ImagePreparer:
         Returns:
             RGB image represented as a NumPy array.
         """
-        with _source_access(), open(_filesystem_path(path), "rb") as source:
-            if expected is not None and _file_identity(os.fstat(source.fileno())) != expected.identity:
-                raise SourceChangedError("Die Datei wurde während des Imports geändert.")
-            try:
-                with Image.open(source) as image:
-                    if expected is not None:
-                        expected.geometry = get_image_geometry(image)
-                    pixels = np.asarray(image.convert("RGB"))
-                    if expected is not None:
-                        # An empty fingerprint denotes a format we decoded but
-                        # cannot compare safely after its bytes have changed.
-                        expected.visual_hash = visual_photo_hash(image, expected.geometry, pixels) or ""
-            except (UnidentifiedImageError, Image.DecompressionBombError, ValueError) as exc:
-                raise ImageDecodeError(str(exc)) from exc
-            except OSError as exc:
-                if exc.errno is not None or getattr(exc, "winerror", None) is not None:
-                    raise
-                raise ImageDecodeError(str(exc)) from exc
-            if expected is not None and _file_identity(os.fstat(source.fileno())) != expected.identity:
-                raise SourceChangedError("Die Datei wurde während des Imports geändert.")
+        # A native decoder crash ends a helper process instead of the app.
+        with _source_access():
+            pixels, geometry, visual_hash = decode_workers.decode(
+                _filesystem_path(path),
+                expected.identity if expected is not None else None,
+                describe=expected is not None,
+            )
         if expected is not None:
+            expected.geometry = geometry
+            expected.visual_hash = visual_hash
             expected.verify_current()
         return pixels
 
@@ -473,12 +461,13 @@ class ImportResources:
                 self._clusterer = FaceClustering()
             if not self._clusterer_loaded:
                 with closing(get_conn()) as conn:
-                    rows = conn.execute("""
+                    rows = conn.execute(f"""
                         SELECT f.embedding, f.cluster_id, f.image_id, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h,
                                i.content_hash, i.visual_hash, i.directory, i.captured_at, i.captured_at_utc,
                                i.capture_time_source
                         FROM face f JOIN cluster c ON c.id = f.cluster_id JOIN image i ON i.id = f.image_id
                         WHERE c.person_id IS NULL AND f.review_status = ? AND length(f.embedding) = 2048
+                          AND {comparable_embedding_condition()}
                         ORDER BY f.id
                     """, (FACE_REVIEW_STATUS_ACTIVE,)).fetchall()
                 if rows:
@@ -519,6 +508,17 @@ class _BudgetedFaceModel:
 
     def shared_pipeline_signature(self):
         return self._model.shared_pipeline_signature()
+
+    @property
+    def embedding_space(self):
+        return self._model.embedding_space
+
+
+def _model_embedding_space(model) -> str | None:
+    """Return the space of the vectors the active model writes."""
+    space = getattr(model, "embedding_space", None)
+    # Test doubles without a model identity leave the space unrecorded.
+    return space if isinstance(space, str) else None
 
 
 class ImportProcessor:
@@ -707,9 +707,40 @@ class ImportProcessor:
         conn = get_conn()
         processing_slot_acquired = False
         candidates = None
+        marker_conn = None
+        uncleared_markers: list[InflightMarker] = []
+        decode_pool = None
+
+        def begin_analysis(hashed: HashedImage, *, check_crashes: bool = True) -> InflightMarker | None:
+            """Mark the photo before decoding, unless earlier attempts ended the app."""
+            nonlocal marker_conn
+            if check_crashes and import_inflight.crash_count(
+                conn, hashed.normalized_path
+            ) >= import_inflight.CRASH_SKIP_THRESHOLD:
+                raise AnalysisInterrupted(hashed.normalized_path)
+            # A stopping import must not leave a marker after shutdown cleared them.
+            self._raise_if_cancelled(cancel_event)
+            if marker_conn is None:
+                try:
+                    marker_conn = import_inflight.open_marker_connection(get_conn)
+                except sqlite3.Error:
+                    logger.warning("Could not open the connection for analysis markers", exc_info=True)
+                    return None
+            return import_inflight.mark(marker_conn, hashed.normalized_path, import_job_id)
+
+        def end_analysis(marker: InflightMarker | None) -> None:
+            if marker is None or marker.cleared:
+                return
+            if conn.in_transaction:
+                # An unfinished photo write must not hold the lock the marker needs.
+                conn.rollback()
+            if marker_conn is None or not import_inflight.clear(marker_conn, marker):
+                uncleared_markers.append(marker)
+
         try:
             cursor = conn.cursor()
             worker_count = get_import_worker_count(get_compute_mode())
+            decode_pool = decode_workers.retain(worker_count)
 
             def hash_input(path: Path) -> HashedImage:
                 with self._wait_for_slot(self._input_slot, cancel_event):
@@ -769,6 +800,7 @@ class ImportProcessor:
             for image_path, future, hashed, expiry in candidates:
                 self._raise_if_cancelled(cancel_event)
                 postponed = False
+                marker = None
                 try:
                     if future is not None:
                         with _source_access():
@@ -776,6 +808,9 @@ class ImportProcessor:
                     verify_source_root(image_path)
                     added = False
                     if not self._attach_processed_content(cursor, conn, hashed, cancel_event=cancel_event):
+                        # From here until the result commits, a process crash is
+                        # attributed to this photo at the next start.
+                        marker = begin_analysis(hashed)
                         shared = expiry is not None or (
                             self.shared_analysis is not None and self.shared_analysis.available_for(hashed.normalized_path)
                         )
@@ -797,11 +832,15 @@ class ImportProcessor:
 
                         if model is None:
                             progress_callback({"stage": "loading_model", "current_file": None})
+                            # A failing model or GPU runtime start is not this photo's fault.
+                            end_analysis(marker)
+                            marker = None
                             with self._compute_slot(cancel_event):
                                 try:
                                     model = self.resources.get_model()
                                 except Exception as exc:
                                     raise ImportFailed(f"Die Gesichtserkennung konnte nicht vorbereitet werden. {exc}") from exc
+                            marker = begin_analysis(hashed, check_crashes=False)
                             if self._work_slot is not None:
                                 model = _BudgetedFaceModel(model, lambda: self._compute_slot(cancel_event))
 
@@ -875,6 +914,7 @@ class ImportProcessor:
                             shared_faces=shared_faces,
                             import_job_id=import_job_id,
                             cancel_event=cancel_event,
+                            inflight=marker,
                         )
                     content_groups.setdefault(hashed.content_hash, set()).add(hashed.normalized_path)
                     successful_images += 1
@@ -897,6 +937,12 @@ class ImportProcessor:
                     last_error = _report_import_issue(
                         progress_callback, image_path, "image_unreadable", unreadable_images=unreadable_images,
                     )
+                except AnalysisInterrupted:
+                    unreadable_images += 1
+                    logger.warning("Skipping %s because analyzing it repeatedly ended Face Manager", image_path)
+                    last_error = _report_import_issue(
+                        progress_callback, image_path, ANALYSIS_INTERRUPTED, unreadable_images=unreadable_images,
+                    )
                 except SourceUnavailableError as exc:
                     conn.rollback()
                     unavailable_images += 1
@@ -915,6 +961,8 @@ class ImportProcessor:
                     _report_import_issue(progress_callback, image_path, "image_failed")
                     last_error = f"{image_path}: {exc}"
                 finally:
+                    # Pause, cancellation and ordinary failures are not crashes.
+                    end_analysis(marker)
                     completed_images += not postponed
                     hashed_images += future is not None
                     progress_callback(
@@ -958,7 +1006,12 @@ class ImportProcessor:
             finally:
                 if processing_slot_acquired:
                     self._release_processing_slot()
+                decode_workers.release(decode_pool)
                 conn.close()
+                if marker_conn is not None:
+                    for marker in uncleared_markers:
+                        import_inflight.clear(marker_conn, marker)
+                    marker_conn.close()
 
     @staticmethod
     def _computed_hash(future):
@@ -1195,6 +1248,7 @@ class ImportProcessor:
         shared_faces: list[dict] | None = None,
         import_job_id: str | None = None,
         cancel_event: threading.Event | None = None,
+        inflight: InflightMarker | None = None,
     ) -> bool:
         """Persist inference results. Return false when a parallel import already processed the photo."""
         if shared_faces is None:
@@ -1204,6 +1258,9 @@ class ImportProcessor:
             faces = shared_faces
         if image_np is not None:
             faces = [{**face, "comparison_quality": face_comparison_quality(image_np, face["bbox"])} for face in faces]
+        # Shared results are accepted only for the local pipeline signature,
+        # which includes the weights. They belong to the local model's space.
+        embedding_space = _model_embedding_space(model) if faces else None
         distance_threshold = get_cluster_distance_threshold(conn=connection)
         prepared_clusterer = clusterer
 
@@ -1223,7 +1280,7 @@ class ImportProcessor:
             assert prepared_clusterer is not None
             committed = self._commit_faces(
                 cursor, connection, image_id, faces, prepared_clusterer, distance_threshold, pending_source,
-                import_job_id=import_job_id,
+                import_job_id=import_job_id, embedding_space=embedding_space, inflight=inflight,
             )
 
         invalidate_image_query_cache()
@@ -1277,6 +1334,8 @@ class ImportProcessor:
         pending_source: HashedImage | None,
         *,
         import_job_id: str | None = None,
+        embedding_space: str | None = None,
+        inflight: InflightMarker | None = None,
     ) -> tuple[int, list[int], list[tuple[int, tuple[int, int, int, int]]]] | None:
         """Persist prepared faces, or only attach the path for a raced duplicate."""
         index_dirty = False
@@ -1295,7 +1354,10 @@ class ImportProcessor:
                 self._attach_location(cursor, image_id, pending_source)
                 if matching and matching["processed_at"]:
                     pending_source.verify_current()
+                    import_inflight.clear_in_transaction(cursor, inflight)
                     self._commit_image_write(connection)
+                    if inflight is not None:
+                        inflight.cleared = True
                     return None
             assert image_id is not None
             if not connection.in_transaction:
@@ -1351,9 +1413,9 @@ class ImportProcessor:
                     """
                     INSERT INTO face(
                         image_id, bbox_x, bbox_y, bbox_w, bbox_h,
-                        cluster_id, review_status, embedding, comparison_quality
+                        cluster_id, review_status, embedding, embedding_space, comparison_quality
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         image_id,
@@ -1364,6 +1426,7 @@ class ImportProcessor:
                         cluster_id,
                         FACE_REVIEW_STATUS_ACTIVE,
                         embedding.astype("float32").tobytes(),
+                        embedding_space,
                         face.get("comparison_quality"),
                     ),
                 )
@@ -1410,7 +1473,11 @@ class ImportProcessor:
                        )""",
                     (append_from_generation,),
                 )
+            # The finished photo no longer counts as a crash suspect.
+            import_inflight.clear_in_transaction(cursor, inflight)
             self._commit_image_write(connection)
+            if inflight is not None:
+                inflight.cleared = True
         except Exception:
             try:
                 connection.rollback()
@@ -1712,22 +1779,25 @@ class ImportProcessor:
                 raise SourceChangedError("Der Inhalt des älteren Bibliothekseintrags ist nicht sicher überprüfbar.")
             cls._detach_path(cursor, hashed.normalized_path)
 
+        filename = os.path.basename(hashed.normalized_path)
         cursor.execute(
             """
             INSERT INTO image_location(
                 image_id, path, directory, filename, created_at,
-                file_size, modified_at_ns, file_device, file_inode, file_changed_at_ns, content_hash
+                file_size, modified_at_ns, file_device, file_inode, file_changed_at_ns, content_hash,
+                search_filename_key, search_path_key
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 image_id,
                 hashed.normalized_path,
                 os.path.dirname(hashed.normalized_path),
-                os.path.basename(hashed.normalized_path),
+                filename,
                 hashed.created_at,
                 *identity_values,
                 source_hash,
+                *location_search_keys(hashed.normalized_path, filename),
             ),
         )
 

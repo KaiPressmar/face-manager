@@ -1,0 +1,53 @@
+name: Sign update packages
+description: >-
+  Install the update signing tool and, when packages are given, sign each one
+  and verify the signature against the public keys embedded in the app.
+
+inputs:
+  packages:
+    description: Newline-separated package paths to sign; empty only installs the tool
+    default: ''
+  signing-key:
+    description: Base64 Ed25519 private key (repository secret UPDATE_SIGNING_KEY)
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Install the update signing tool
+      shell: bash
+      run: |
+        tools="${RUNNER_TEMP}/update-signing"
+        if ! python3 -m venv "${tools}"; then
+          rm -rf -- "${tools}"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-venv
+          python3 -m venv "${tools}"
+        fi
+        requirement="$(grep -E '^cryptography[<>=!~ ]' backend/requirements.txt)"
+        "${tools}/bin/python" -m pip install --disable-pip-version-check --quiet "${requirement}"
+        [[ "$("${tools}/bin/python" scripts/update-signing-key.py configured)" == true ]]
+        printf 'UPDATE_SIGNING_PYTHON=%s\n' "${tools}/bin/python" >> "${GITHUB_ENV}"
+
+    - name: Sign and verify packages
+      if: inputs.packages != ''
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+        UPDATE_SIGNING_KEY: ${{ inputs.signing-key }}
+      run: |
+        if [[ -z "${UPDATE_SIGNING_KEY}" ]]; then
+          echo "::error::backend/services/update_signing.py lists public keys, but the repository secret UPDATE_SIGNING_KEY is missing. Set it with 'gh secret set UPDATE_SIGNING_KEY' (see CONTRIBUTING.md)."
+          exit 1
+        fi
+        python="${RUNNER_TEMP}/update-signing/bin/python"
+        while IFS= read -r package; do
+          [[ -n "${package}" ]] || continue
+          name="${package##*/}"
+          digest="$(sha256sum -- "${package}" | cut -d' ' -f1)"
+          "${python}" scripts/update-signing-key.py sign --asset "${name}" --sha256 "${digest}" > "${package}.sig"
+          # The public key check catches a secret that does not match the
+          # keys shipped in the app before any signature is uploaded.
+          "${python}" scripts/update-signing-key.py verify \
+            --asset "${name}" --sha256 "${digest}" --signature-file "${package}.sig"
+        done <<< "${PACKAGES}"

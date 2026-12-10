@@ -15,6 +15,7 @@ from backend.db import schema
 from backend.services import import_sources
 from backend.services.cache import app_cache
 from backend.services.import_queue import ImportJobRepository, ImportQueue
+from backend.tests.router_endpoints import image_endpoints
 
 
 class ImportApiTest(unittest.TestCase):
@@ -299,10 +300,10 @@ class ImportApiTest(unittest.TestCase):
             app._last_import_progress = previous_progress
             app._import_was_busy = previous_busy
 
-    @patch("backend.app.list_available_image_persons", return_value=["Alice", "Unbekannt"])
+    @patch("backend.api.images.list_available_image_persons", return_value=["Alice", "Unbekannt"])
     @patch("backend.app.list_image_locations", return_value={1: []})
-    @patch("backend.app.list_images_page")
-    @patch("backend.app.normalize_import_folder_path", return_value="/photos")
+    @patch("backend.api.images.list_images_page")
+    @patch("backend.api.images.normalize_import_folder_path", return_value="/photos")
     def test_get_images_returns_paginated_payload(
         self,
         normalize_import_folder_path,
@@ -335,7 +336,7 @@ class ImportApiTest(unittest.TestCase):
             10,
         )
 
-        result = app.get_images(
+        result = image_endpoints()["get_images"](
             self.make_request(),
             folders=["/photos"],
             persons=["Alice"],

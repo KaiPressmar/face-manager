@@ -52,7 +52,7 @@ type TaskControlState = "queued" | "waiting_for_source" | "running" | "paused" |
 
 interface LibraryActivity {
   id: string;
-  kind: "photo-metadata" | "import_source_scan";
+  kind: "photo-metadata" | "import_source_scan" | "embedding-refresh";
   status: "running" | "completed" | "failed" | "cancelled";
   processed: number;
   total: number;
@@ -94,6 +94,7 @@ const issueLabels: Record<ImportIssueKind, string> = {
   directory_unavailable: "Ordner nicht erreichbar",
   image_unavailable: "Datei nicht erreichbar",
   image_unreadable: "Datei kann nicht als Bild gelesen werden",
+  analysis_interrupted: "Analyse wurde wiederholt abgebrochen",
   image_changed: "Datei wurde geändert",
   image_failed: "Datei konnte nicht verarbeitet werden",
 };
@@ -456,17 +457,24 @@ const activityCount = new Intl.NumberFormat("de-DE");
 function libraryActivityTask(activity: LibraryActivity): BackgroundTaskView {
   const running = activity.status === "running";
   const sourceScan = activity.kind === "import_source_scan";
+  const faceVectors = activity.kind === "embedding-refresh";
   const tone: TaskTone = activity.status === "running" ? "active" : activity.status;
   const status = { running: "In Arbeit", completed: "Abgeschlossen", failed: "Nicht abgeschlossen", cancelled: "Unterbrochen" };
   const checked = activityCount.format(activity.processed);
   const summary = sourceScan ? `${checked} ${activity.processed === 1 ? "Datei geprüft" : "Dateien geprüft"}`
+    : faceVectors ? running ? `${checked} von ${activityCount.format(activity.total)} Gesichtern aktualisiert`
+      : `${checked} ${activity.processed === 1 ? "Gesicht aktualisiert" : "Gesichter aktualisiert"}`
     : running ? `${checked} von ${activityCount.format(activity.total)} Fotos geprüft` : `${checked} geprüfte Fotos`;
+  const title = sourceScan ? "Bilderordner prüfen"
+    : faceVectors ? "Gesichtsmerkmale werden für das aktuelle Modell neu berechnet"
+    : "Fotostandorte und Aufnahmezeiten prüfen";
   return {
     id: `library:${activity.id}`, sourceId: activity.id, kind: "library",
     controlState: running ? "running" : "terminal",
-    title: sourceScan ? "Bilderordner prüfen" : "Fotostandorte und Aufnahmezeiten prüfen", status: status[activity.status], tone,
+    title, status: status[activity.status], tone,
     summary: activity.unavailable ? `${summary} · ${activityCount.format(activity.unavailable)} Dateien nicht erreichbar` : summary,
-    error: activity.status === "failed" ? "Die Prüfung konnte nicht abgeschlossen werden." : null,
+    error: activity.status !== "failed" ? null
+      : faceVectors ? "Die Neuberechnung wird später fortgesetzt." : "Die Prüfung konnte nicht abgeschlossen werden.",
     progress: running ? boundedProgress(activity.processed, activity.total) : null,
     etaSeconds: null, elapsedSeconds: null, finishedAt: activity.finished_at,
     details: sourceScan ? { href: navigationHash({ page: "people" }), label: "Bilder öffnen" } : undefined,
@@ -680,7 +688,7 @@ const BackgroundTasksStatus: React.FC<{
       setConnectionError(status === "closed");
     });
     const unsubscribeLibrary = subscribeToTopic<{ activities: LibraryActivity[] }>("background-activities", ({ activities }) => {
-      const views = activities.filter((activity) => activity.kind === "photo-metadata" || activity.kind === "import_source_scan")
+      const views = activities.filter((activity) => ["photo-metadata", "import_source_scan", "embedding-refresh"].includes(activity.kind))
         .map(libraryActivityTask);
       const active = views.filter((task) => task.controlState !== "terminal");
       const finished = views.filter((task) => task.controlState === "terminal" && !dismissedLibraryIds.current.has(task.id));

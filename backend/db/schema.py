@@ -17,7 +17,19 @@ from ..config import DB_PATH
 from ..error_logging import configure_error_logging
 from ..services.face_geometry import face_boxes_overlap
 from ..services.photo_index_changes import initialize_photo_index_changes
+from ..services.search_keys import register_search_key_functions
 from .import_sources import create_import_source_tables
+from .migrations import (
+    SCHEMA_VERSION,
+    LibraryNewerThanAppError,
+    PreMigrationBackupError,
+    apply_migrations,
+    backfill_search_keys,
+    has_library_tables,
+    mark_baseline,
+    read_schema_version,
+    snapshot_before_migration,
+)
 
 configure_error_logging()
 logger = logging.getLogger("face_manager.db")
@@ -483,6 +495,11 @@ def _manual_pair_compatible(manual, automatic):
     return has_default_label and automatic["person_id"] in (None, manual["person_id"])
 
 
+def _face_has_embedding_space(cur) -> bool:
+    """Return whether the face table already records embedding spaces."""
+    return any(row[1] == "embedding_space" for row in cur.execute("PRAGMA table_info(face)").fetchall())
+
+
 def _merge_duplicate_image_faces(cur, canonical_id, duplicate_id):
     """Keep distinct or conflicting face records when collapsing image aliases."""
     faces = cur.execute(
@@ -546,10 +563,18 @@ def _merge_duplicate_image_faces(cur, canonical_id, duplicate_id):
                         (face["cluster_id"], face["review_status"], canonical["id"]),
                     )
                 if not canonical["is_manual"] and canonical["embedding"] is None and face["embedding"] is not None:
-                    cur.execute(
-                        "UPDATE face SET embedding = ? WHERE id = ?",
-                        (face["embedding"], canonical["id"]),
-                    )
+                    if _face_has_embedding_space(cur):
+                        cur.execute(
+                            """UPDATE face SET embedding = ?,
+                                      embedding_space = (SELECT embedding_space FROM face WHERE id = ?)
+                               WHERE id = ?""",
+                            (face["embedding"], face["id"], canonical["id"]),
+                        )
+                    else:
+                        cur.execute(
+                            "UPDATE face SET embedding = ? WHERE id = ?",
+                            (face["embedding"], canonical["id"]),
+                        )
                 paired.add(canonical["id"])
                 cur.execute("DELETE FROM face WHERE id = ?", (face["id"],))
                 continue
@@ -646,14 +671,27 @@ def _migrate_image_locations(conn, *, scan_sources: bool):
     if "person_name_suffix" not in location_columns:
         # The exact person block Face Manager appended at the last rename.
         cur.execute("ALTER TABLE image_location ADD COLUMN person_name_suffix TEXT")
-    cur.execute(
-        """
-        INSERT OR IGNORE INTO image_location(
-            image_id, path, directory, filename, created_at
+    if {"search_filename_key", "search_path_key"} <= location_columns:
+        # Copied rows get their search keys too; a library below version 4 gets them from migration 4.
+        register_search_key_functions(conn)
+        cur.execute(
+            """
+            INSERT OR IGNORE INTO image_location(
+                image_id, path, directory, filename, created_at, search_filename_key, search_path_key
+            )
+            SELECT id, path, directory, filename, NULL, photo_search_key(filename), path_search_key(path)
+            FROM image
+            """
         )
-        SELECT id, path, directory, filename, NULL FROM image
-        """
-    )
+    else:
+        cur.execute(
+            """
+            INSERT OR IGNORE INTO image_location(
+                image_id, path, directory, filename, created_at
+            )
+            SELECT id, path, directory, filename, NULL FROM image
+            """
+        )
 
     # A current unique index already rules out duplicate hashes unless we add new ones.
     if not scan_sources:
@@ -1255,12 +1293,76 @@ def _initialize_schema(conn, *, scan_sources: bool):
     initialize_archive_repair(conn)
 
 
+def _snapshot_before_migration(conn, from_version: int) -> None:
+    """Keep a copy of an existing library before any step can transform it."""
+    try:
+        path = snapshot_before_migration(conn, Path(DB_PATH).parent, from_version, SCHEMA_VERSION)
+    except sqlite3.DatabaseError as exc:
+        if _is_recoverable_database_error(exc):
+            # A damaged file follows the established corruption recovery.
+            raise
+        raise PreMigrationBackupError(_PRE_MIGRATION_BACKUP_FAILED) from exc
+    except OSError as exc:
+        raise PreMigrationBackupError(_PRE_MIGRATION_BACKUP_FAILED) from exc
+    logger.info("Saved library version %s before migration to %s", from_version, path)
+
+
+_PRE_MIGRATION_BACKUP_FAILED = (
+    "Die Bibliothek konnte vor der Aktualisierung nicht gesichert werden und wurde nicht verändert. "
+    "Prüfe den freien Speicherplatz und starte Face Manager erneut."
+)
+
+
+def _initialize_versioned_schema(conn, *, scan_sources: bool):
+    """Refuse newer libraries, save older ones, then run baseline and steps."""
+    version = read_schema_version(conn)
+    if version > SCHEMA_VERSION:
+        raise LibraryNewerThanAppError(version, SCHEMA_VERSION)
+    if version < SCHEMA_VERSION and has_library_tables(conn):
+        _snapshot_before_migration(conn, version)
+    # The baseline is idempotent and also repairs integrity at every start.
+    _initialize_schema(conn, scan_sources=scan_sources)
+    mark_baseline(conn)
+    apply_migrations(conn)
+    # Rows written by raw SQL that skipped the keys stay searchable through the
+    # query fallback; this restores their fast path at the next start.
+    repair_missing_search_keys(conn)
+
+
+def repair_missing_search_keys(conn) -> int:
+    """Fill photo search keys that a writer left NULL and return how many rows changed."""
+    if conn.execute(
+        "SELECT 1 FROM image_location WHERE search_filename_key IS NULL OR search_path_key IS NULL LIMIT 1"
+    ).fetchone() is None:
+        return 0
+    try:
+        changed = backfill_search_keys(conn)
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    return changed
+
+
+def count_embedding_space_mismatches(conn, space: str) -> int:
+    """Count stored embeddings that were not created in the given space."""
+    return conn.execute(
+        "SELECT COUNT(*) FROM face WHERE embedding_space IS NOT ? AND embedding IS NOT NULL",
+        (space,),
+    ).fetchone()[0]
+
+
 def init_db(*, recover: bool = True, scan_sources: bool = True):
-    """Create and migrate the application database schema."""
+    """Create and migrate the application database schema.
+
+    Raises:
+        LibraryNewerThanAppError: The library was saved by a newer app version.
+        PreMigrationBackupError: A required pre-migration copy could not be saved.
+    """
     conn = None
     try:
         conn = _open_connection()
-        _initialize_schema(conn, scan_sources=scan_sources)
+        _initialize_versioned_schema(conn, scan_sources=scan_sources)
     except sqlite3.DatabaseError as exc:
         if conn is not None:
             conn.close()
@@ -1269,7 +1371,7 @@ def init_db(*, recover: bool = True, scan_sources: bool = True):
             raise
         recover_database(exc, "database initialization")
         conn = _open_connection()
-        _initialize_schema(conn, scan_sources=scan_sources)
+        _initialize_versioned_schema(conn, scan_sources=scan_sources)
     finally:
         if conn is not None:
             conn.close()

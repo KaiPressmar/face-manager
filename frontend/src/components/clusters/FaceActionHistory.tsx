@@ -11,6 +11,15 @@ import "./face-action-history.css";
 const dateLabel = new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "short" });
 
 export function describeFaceAction(action: FaceHistoryAction): string {
+  // Full names: after an undo the person store may not know the other name any more.
+  const previous = `„${action.previous_name ?? "Person"}“`;
+  const current = `„${action.person_name ?? "Person"}“`;
+  if (action.action === "merge_persons") return `Personen zusammengeführt: ${previous} → ${current}`;
+  if (action.action === "rename_person") {
+    return action.previous_name === action.person_name
+      ? `Namen von ${current} bearbeitet`
+      : `Person umbenannt: ${previous} → ${current}`;
+  }
   const count = countWithLabel(action.face_count, "Gesicht", "Gesichter");
   if (action.action === "assign_person") return `${count} „${action.person_name ? personLabel(action.person_name) : "Person"}“ zugeordnet`;
   if (action.action === "accept_person_suggestions") return `${count} aus bestätigten Vorschlägen zugeordnet`;
@@ -76,7 +85,8 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
         setFeedback(undefined);
       }
       if (event?.reason === "database_import" || event?.reason?.startsWith("faces_batch:") || event?.reason === "split_weak_pair" ||
-          event?.reason === "undo_face_action" || event?.reason === "redo_face_action") {
+          event?.reason === "undo_face_action" || event?.reason === "redo_face_action" ||
+          event?.reason === "rename_person" || event?.reason === "person_names") {
         void reload();
       }
     });

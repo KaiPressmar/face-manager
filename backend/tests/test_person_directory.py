@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from backend import app
 from backend.db import schema
 from backend.services import storage
+from backend.tests.router_endpoints import person_endpoints
 
 
 class PersonDirectoryTest(unittest.TestCase):
@@ -49,8 +50,8 @@ class PersonDirectoryTest(unittest.TestCase):
             ])
 
     def test_search_pagination_and_representative_faces(self):
-        first = app.api_person_directory(limit=2)
-        second = app.api_person_directory(limit=2, offset=2)
+        first = person_endpoints()["api_person_directory"](limit=2)
+        second = person_endpoints()["api_person_directory"](limit=2, offset=2)
         self.assertEqual((first["total"], first["offset"], first["limit"], first["has_more"]), (4, 0, 2, True))
         self.assertEqual([person["id"] for person in first["items"]], [30, 40])
         self.assertEqual([person["id"] for person in second["items"]], [10, 20])
@@ -60,30 +61,30 @@ class PersonDirectoryTest(unittest.TestCase):
             "id": 30, "name": "Anna", "representative_face_id": None, "photo_count": 0,
             **name_fields, "label": "Anna",
         })
-        self.assertEqual(app.api_person_profile(10), {
+        self.assertEqual(person_endpoints()["api_person_profile"](10), {
             **second["items"][0], "assignment_library_id": app.get_person_suggestion_epoch(),
         })
         self.assertEqual(second["items"][0], {
             "id": 10, "name": "Ben", "representative_face_id": 2, "photo_count": 2,
             **name_fields, "label": "Ben",
         })
-        self.assertEqual([item["id"] for item in app.api_person_directory(search=" ÄN ")["items"]], [30, 40])
-        self.assertEqual([item["id"] for item in app.api_person_directory(search="%")["items"]], [20])
-        self.assertEqual(app.api_person_directory(offset=20)["items"], [])
+        self.assertEqual([item["id"] for item in person_endpoints()["api_person_directory"](search=" ÄN ")["items"]], [30, 40])
+        self.assertEqual([item["id"] for item in person_endpoints()["api_person_directory"](search="%")["items"]], [20])
+        self.assertEqual(person_endpoints()["api_person_directory"](offset=20)["items"], [])
 
     def test_photos_are_distinct_and_profile_is_scoped_by_id(self):
         request = SimpleNamespace(headers={})
-        first = app.api_person_photos(request, 10, limit=1)
-        second = app.api_person_photos(request, 10, limit=1, offset=1)
+        first = person_endpoints()["api_person_photos"](request, 10, limit=1)
+        second = person_endpoints()["api_person_photos"](request, 10, limit=1, offset=1)
         self.assertEqual({first["items"][0]["id"], second["items"][0]["id"]}, {1, 2})
         self.assertEqual((first["total"], second["total"]), (2, 2))
         self.assertEqual((first["has_more"], second["has_more"]), (True, False))
-        self.assertEqual(app.api_person_photos(request, 30)["items"], [])
+        self.assertEqual(person_endpoints()["api_person_photos"](request, 30)["items"], [])
         with self.assertRaises(HTTPException) as missing:
-            app.api_person_profile(999)
+            person_endpoints()["api_person_profile"](999)
         self.assertEqual(missing.exception.status_code, 404)
         with self.assertRaises(HTTPException) as missing_photos:
-            app.api_person_photos(request, 999)
+            person_endpoints()["api_person_photos"](request, 999)
         self.assertEqual(missing_photos.exception.status_code, 404)
 
     def test_cluster_summary_uses_a_representative_active_face(self):
@@ -93,9 +94,9 @@ class PersonDirectoryTest(unittest.TestCase):
 
     def test_guarded_rename_and_merge_invalidate_directory_and_keep_exact_scope(self):
         request = SimpleNamespace(headers={})
-        self.assertEqual(app.api_person_profile(10)["photo_count"], 2)
-        self.assertEqual(app.api_person_photos(request, 20)["total"], 1)
-        self.assertEqual(app.api_person_directory(search="Ben")["total"], 1)
+        self.assertEqual(person_endpoints()["api_person_profile"](10)["photo_count"], 2)
+        self.assertEqual(person_endpoints()["api_person_photos"](request, 20)["total"], 1)
+        self.assertEqual(person_endpoints()["api_person_directory"](search="Ben")["total"], 1)
 
         with patch.object(app, "notify_clusters_changed"), patch.object(app.person_suggestion_worker, "wake"):
             for payload in (
@@ -104,33 +105,33 @@ class PersonDirectoryTest(unittest.TestCase):
                 {"name": "Ein freier Name", "expected_target_person_id": 20},
             ):
                 with self.assertRaises(HTTPException) as stale:
-                    app.api_rename_person(10, payload)
+                    person_endpoints()["api_rename_person"](10, payload)
                 self.assertEqual(stale.exception.status_code, 409)
-                self.assertEqual(app.api_person_profile(10)["name"], "Ben")
+                self.assertEqual(person_endpoints()["api_person_profile"](10)["name"], "Ben")
 
-            renamed = app.api_rename_person(10, {
+            renamed = person_endpoints()["api_rename_person"](10, {
                 "name": "Benn", "expected_target_person_id": None,
                 "expected_library_id": app.get_person_suggestion_epoch(),
             })
             self.assertEqual(renamed["person_id"], 10)
-            self.assertEqual(app.api_person_profile(10)["name"], "Benn")
-            self.assertEqual(app.api_person_directory(search="Benn")["items"][0]["id"], 10)
-            merged = app.api_rename_person(10, {"name": "ZOË %", "expected_target_person_id": 20})
+            self.assertEqual(person_endpoints()["api_person_profile"](10)["name"], "Benn")
+            self.assertEqual(person_endpoints()["api_person_directory"](search="Benn")["items"][0]["id"], 10)
+            merged = person_endpoints()["api_rename_person"](10, {"name": "ZOË %", "expected_target_person_id": 20})
             self.assertEqual(merged["person_id"], 20)
-            self.assertEqual(app.api_person_photos(request, 20)["total"], 3)
+            self.assertEqual(person_endpoints()["api_person_photos"](request, 20)["total"], 3)
             with self.assertRaises(HTTPException) as merged_source:
-                app.api_person_profile(10)
+                person_endpoints()["api_person_profile"](10)
             self.assertEqual(merged_source.exception.status_code, 404)
 
     def test_person_management_rejects_a_replaced_library_even_when_ids_match(self):
-        previous_library = app.api_person_profile(10)["assignment_library_id"]
-        with patch.object(app, "get_person_suggestion_epoch", return_value="replacement-library"):
+        previous_library = person_endpoints()["api_person_profile"](10)["assignment_library_id"]
+        with patch("backend.api.persons.get_person_suggestion_epoch", return_value="replacement-library"):
             with self.assertRaises(HTTPException) as stale_rename:
-                app.api_rename_person(10, {
+                person_endpoints()["api_rename_person"](10, {
                     "name": "Zoë %", "expected_target_person_id": 20, "expected_library_id": previous_library,
                 })
             self.assertEqual(stale_rename.exception.status_code, 409)
             with self.assertRaises(HTTPException) as stale_delete:
-                app.api_delete_person(10, "unassigned", expected_library_id=previous_library)
+                person_endpoints()["api_delete_person"](10, "unassigned", expected_library_id=previous_library)
             self.assertEqual(stale_delete.exception.status_code, 409)
-        self.assertEqual(app.api_person_profile(10)["name"], "Ben")
+        self.assertEqual(person_endpoints()["api_person_profile"](10)["name"], "Ben")

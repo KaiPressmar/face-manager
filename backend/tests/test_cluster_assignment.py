@@ -8,6 +8,7 @@ from unittest.mock import patch
 import numpy as np
 
 from backend.db import schema
+from backend.services import reclustering
 from backend.services import storage
 
 
@@ -63,7 +64,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -76,7 +78,8 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)):
+            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
                 storage.assign_cluster_to_person(7, "Kai")
 
                 check_conn = self._make_connection(db_path)
@@ -125,14 +128,16 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
             conn.commit()
             conn.close()
 
-            with patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)):
+            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
                 with self.assertRaises(LookupError):
                     storage.assign_cluster_to_person(7, "Kai")
 
@@ -168,7 +173,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -182,7 +188,8 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)):
+            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
                 storage.assign_cluster_to_person(7, "Kai")
 
                 check_conn = self._make_connection(db_path)
@@ -230,7 +237,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -247,7 +255,8 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)):
+            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
                 storage.assign_cluster_to_person(7, "Kai")
 
                 check_conn = self._make_connection(db_path)
@@ -291,7 +300,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -306,7 +316,8 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)):
+            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
                 storage.assign_cluster_to_person(7, "kai")
 
                 check_conn = self._make_connection(db_path)
@@ -347,7 +358,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -361,7 +373,8 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)):
+            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
                 updated = storage.remove_faces_from_cluster(7, [1])
                 self.assertEqual(updated, 1)
 
@@ -410,7 +423,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -424,7 +438,8 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)):
+            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
                 storage.mark_faces_with_review_status([1], "not_face")
                 storage.restore_faces_to_manual_review([1])
 
@@ -475,7 +490,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -504,7 +520,8 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)):
+            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
                 updated = storage.mark_faces_with_review_status([1, 2], "unknown_person")
                 self.assertEqual(updated, 2)
 
@@ -558,7 +575,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -590,7 +608,8 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)):
+            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
                 updated = storage.remove_faces_from_cluster(7, [1])
                 self.assertEqual(updated, 1)
 
@@ -634,7 +653,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -657,7 +677,8 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)):
+            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
                 storage.restore_faces_to_manual_review([1])
 
                 check_conn = self._make_connection(db_path)
@@ -702,7 +723,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -723,8 +745,9 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)):
-                repaired = storage.repair_active_inbox_faces()
+            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
+                repaired = reclustering.repair_active_inbox_faces()
                 self.assertEqual(repaired, 2)
 
                 check_conn = self._make_connection(db_path)
@@ -770,7 +793,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -802,8 +826,9 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)):
-                reclustered = storage.recluster_unassigned_faces()
+            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
+                reclustered = reclustering.recluster_unassigned_faces()
                 self.assertEqual(reclustered, 2)
 
                 check_conn = self._make_connection(db_path)
@@ -843,7 +868,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 INSERT INTO cluster(id, label, person_id)
                 VALUES (7, 'heterogeneous-old-cluster', NULL);
@@ -869,11 +895,15 @@ class ClusterAssignmentTest(unittest.TestCase):
                     lambda: self._make_connection(db_path),
                 ),
                 patch(
+                    "backend.services.reclustering.get_conn",
+                    lambda: self._make_connection(db_path),
+                ),
+                patch(
                     "backend.services.storage.get_cluster_distance_threshold",
                     return_value=0.15,
                 ),
             ):
-                self.assertEqual(storage.recluster_unassigned_faces(), 4)
+                self.assertEqual(reclustering.recluster_unassigned_faces(), 4)
 
             check_conn = self._make_connection(db_path)
             face_cluster_ids = [
@@ -916,7 +946,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 INSERT INTO person(id, name) VALUES (1, 'Anna'), (2, 'Bob');
                 INSERT INTO cluster(id, label, person_id) VALUES
@@ -966,11 +997,15 @@ class ClusterAssignmentTest(unittest.TestCase):
                     lambda: self._make_connection(db_path),
                 ),
                 patch(
+                    "backend.services.reclustering.get_conn",
+                    lambda: self._make_connection(db_path),
+                ),
+                patch(
                     "backend.services.storage.get_cluster_distance_threshold",
                     return_value=0.15,
                 ),
             ):
-                self.assertEqual(storage.recluster_all_active_faces(), 7)
+                self.assertEqual(reclustering.recluster_all_active_faces(), 7)
 
             check_conn = self._make_connection(db_path)
             rebuilt = check_conn.execute(
@@ -1021,7 +1056,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                     bbox_h REAL,
                     cluster_id INTEGER,
                     review_status TEXT NOT NULL DEFAULT 'active',
-                    embedding BLOB
+                    embedding BLOB,
+                    embedding_space TEXT
                 );
                 """
             )
@@ -1034,7 +1070,8 @@ class ClusterAssignmentTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            with patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)):
+            with (patch("backend.services.storage.get_conn", lambda: self._make_connection(db_path)),
+                  patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
                 cluster_id = storage.assign_faces_to_person([1], "Kai")
 
                 check_conn = self._make_connection(db_path)

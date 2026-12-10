@@ -21,7 +21,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Callable, Optional
 
-from .storage import count_active_inbox_faces, repair_active_inbox_faces
+from .storage import count_active_inbox_faces
+from .reclustering import repair_active_inbox_faces
 from .task_control import BackgroundTaskControl
 
 logger = logging.getLogger("face_manager.autocluster_queue")

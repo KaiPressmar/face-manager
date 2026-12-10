@@ -109,6 +109,18 @@ def main() -> None:
         )
     if 'DestName: "FaceManager-{#AppVersion}.ico"' not in installer:
         raise RuntimeError("Windows installer does not install the versioned shortcut icon")
+    for license_file in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        if f'Source: "{{#SourceDir}}\\{license_file}"; DestDir: "{{app}}"' not in installer:
+            raise RuntimeError(f"Windows installer does not install {license_file}")
+        if not (PROJECT_ROOT / license_file).is_file():
+            raise RuntimeError(f"{license_file} is missing from the repository")
+    if 'license_files["collect_license_files"]()' not in spec:
+        raise RuntimeError("PyInstaller is not configured to bundle third-party license texts")
+    if "packaging/windows/license_files.py" not in build_script:
+        raise RuntimeError("Windows release builds do not verify third-party license texts")
+    linux_script = (PROJECT_ROOT / "scripts/package-linux.sh").read_text(encoding="utf-8")
+    if 'bundle.py" licenses "$vendor"' not in linux_script:
+        raise RuntimeError("Linux release builds do not install third-party license texts")
     if "ChangesAssociations=yes" not in installer:
         raise RuntimeError("Windows installer does not notify the Shell about icon updates")
 

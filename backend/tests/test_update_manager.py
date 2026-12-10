@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
+from backend.services import update_signing
 from backend.services.update_manager import (
     UpdateError,
     UpdateManager,
@@ -42,6 +43,10 @@ def release_payload(version="1.2.0", variant="cpu", content=b"installer", ubuntu
             {
                 "name": f"{installer}.sha256",
                 "browser_download_url": f"{base}/{installer}.sha256",
+            },
+            {
+                "name": f"{installer}.sig",
+                "browser_download_url": f"{base}/{installer}.sig",
             },
         ],
     }
@@ -83,7 +88,7 @@ class UpdateMetadataTest(unittest.TestCase):
 
     def test_release_without_matching_checksum_is_not_downloadable(self):
         payload = release_payload()
-        payload["assets"] = payload["assets"][:1]
+        payload["assets"] = [payload["assets"][0], payload["assets"][2]]
 
         result, candidate = parse_latest_release(payload, "1.1.0", "cpu")
 
@@ -226,6 +231,7 @@ class UpdateMetadataTest(unittest.TestCase):
             request.assert_called_once()
 
 
+@patch.object(update_signing, "UPDATE_SIGNING_PUBLIC_KEYS", ())
 class UpdateDownloadTest(unittest.TestCase):
     def test_activity_reports_bounded_progress_and_verified_completion(self):
         snapshots = []
@@ -421,6 +427,122 @@ class UpdateDownloadTest(unittest.TestCase):
                 manager.launch_downloaded_installer(candidate["version"])
             launch.assert_not_called()
             self.assertEqual(manager.download_state()["status"], "error")
+
+
+class UpdateSignatureTest(unittest.TestCase):
+    def setUp(self):
+        self.private_key = update_signing.generate_private_key()
+        self.public_key = update_signing.public_key_for(self.private_key)
+        keys = patch.object(update_signing, "UPDATE_SIGNING_PUBLIC_KEYS", (self.public_key,))
+        keys.start()
+        self.addCleanup(keys.stop)
+        self.content = b"signed installer"
+        self.checksum = hashlib.sha256(self.content).hexdigest()
+        self.manager = UpdateManager()
+        self.manager._cached_result, self.candidate = parse_latest_release(
+            release_payload(content=self.content), "1.1.0", "cpu"
+        )
+        self.manager._candidate = self.candidate
+
+    def responses(self, signature):
+        name = self.candidate["installer_name"]
+        return [
+            FakeResponse(f"{self.checksum}  {name}\n".encode("ascii"), "https://objects.githubusercontent.com/checksum"),
+            FakeResponse(f"{signature}\n".encode("ascii"), "https://objects.githubusercontent.com/signature"),
+            FakeResponse(self.content, "https://objects.githubusercontent.com/installer"),
+        ]
+
+    def download(self, signature, directory):
+        with patch.object(self.manager, "_request", side_effect=self.responses(signature)):
+            self.manager._download_state = {"status": "downloading"}
+            self.manager._download(self.candidate, directory, "1.1.0")
+        return self.manager.download_state()
+
+    def test_valid_signature_is_downloaded_and_launched(self):
+        signature = update_signing.sign_update(
+            self.private_key, self.candidate["installer_name"], self.checksum
+        )
+        self.assertTrue(self.candidate["signature_url"].endswith(
+            f"/v1.2.0/{self.candidate['installer_name']}.sig"
+        ))
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            self.manager, "can_install", return_value=True,
+        ), patch("backend.services.update_manager.sys.platform", "win32"), patch(
+            "backend.services.update_manager.subprocess.Popen"
+        ) as launch:
+            state = self.download(signature, Path(folder))
+            self.assertEqual(state["status"], "ready")
+            self.assertNotIn("signature", state)
+            self.manager.launch_downloaded_installer("1.2.0")
+            launch.assert_called_once()
+
+    def test_signature_must_match_digest_asset_name_and_trusted_key(self):
+        name = self.candidate["installer_name"]
+        other_key = update_signing.generate_private_key()
+        for label, signature in (
+            ("tampered digest", update_signing.sign_update(self.private_key, name, "0" * 64)),
+            ("older asset name", update_signing.sign_update(
+                self.private_key, "FaceManager-Setup-1.1.0.exe", self.checksum
+            )),
+            ("untrusted key", update_signing.sign_update(other_key, name, self.checksum)),
+            ("malformed", "not base64"),
+        ):
+            with self.subTest(label), tempfile.TemporaryDirectory() as folder:
+                state = self.download(signature, Path(folder))
+                self.assertEqual(state["status"], "error")
+                self.assertIn("Signatur", state["error"])
+                self.assertFalse((Path(folder) / name).exists())
+
+    def test_release_without_signature_is_not_downloadable_when_keys_are_configured(self):
+        payload = release_payload(content=self.content)
+        payload["assets"] = payload["assets"][:2]
+
+        result, candidate = parse_latest_release(payload, "1.1.0", "cpu")
+
+        self.assertTrue(result["update_available"])
+        self.assertFalse(result["download_available"])
+        self.assertIsNone(candidate)
+
+    def test_signature_asset_is_bound_to_the_release_tag(self):
+        payload = release_payload(content=self.content)
+        signature = payload["assets"][2]
+        signature["browser_download_url"] = signature["browser_download_url"].replace("/v1.2.0/", "/v1.1.0/")
+        with self.assertRaises(UpdateError):
+            parse_latest_release(payload, "1.1.0", "cpu")
+
+    def test_launch_rechecks_the_signature_of_the_ready_installer(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            self.manager, "can_install", return_value=True,
+        ), patch("backend.services.update_manager.subprocess.Popen") as launch:
+            installer = Path(folder) / self.candidate["installer_name"]
+            installer.write_bytes(self.content)
+            forged = update_signing.sign_update(
+                update_signing.generate_private_key(), installer.name, self.checksum
+            )
+            self.manager._set_download_ready(
+                self.candidate, installer, len(self.content), self.checksum, forged
+            )
+            with self.assertRaisesRegex(UpdateError, "Signatur"):
+                self.manager.launch_downloaded_installer("1.2.0")
+            launch.assert_not_called()
+            self.assertEqual(self.manager.download_state()["status"], "error")
+
+    def test_without_keys_signatures_are_neither_required_nor_fetched(self):
+        payload = release_payload(content=self.content)
+        payload["assets"] = payload["assets"][:2]
+        with patch.object(update_signing, "UPDATE_SIGNING_PUBLIC_KEYS", ()):
+            result, candidate = parse_latest_release(payload, "1.1.0", "cpu")
+            self.assertTrue(result["download_available"])
+            self.assertNotIn("signature_url", candidate)
+            responses = self.responses("unused")
+            del responses[1]
+            with tempfile.TemporaryDirectory() as folder, patch.object(
+                self.manager, "_request", side_effect=responses
+            ) as request:
+                self.manager._download_state = {"status": "downloading"}
+                self.manager._download(candidate, Path(folder), "1.1.0")
+            self.assertEqual(self.manager.download_state()["status"], "ready")
+            self.assertEqual(request.call_count, 2)
 
 
 class UpdateCacheTest(unittest.TestCase):

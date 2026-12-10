@@ -13,7 +13,8 @@ from backend.db import schema
 from backend.services import assignment_review as review
 from backend.services.assignment_review_metadata import dismiss_evidence
 from backend.services.face_action_history import FaceActionConflict, face_action_history, replay_face_action
-from backend.services.storage import get_person_suggestion_epoch, recluster_all_active_faces
+from backend.services.person_suggestions import get_person_suggestion_epoch
+from backend.services.reclustering import recluster_all_active_faces
 
 
 class WeakPairReviewTest(unittest.TestCase):

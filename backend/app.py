@@ -12,13 +12,13 @@ from collections import OrderedDict
 from concurrent.futures import Future
 from functools import partial, wraps
 from contextlib import asynccontextmanager, closing, contextmanager
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from queue import Full, Queue
 from time import monotonic, sleep
 from uuid import uuid4
-from typing import Annotated, List, Literal
+from typing import Annotated, Literal
 
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request
 from fastapi import Path as ApiPath
@@ -37,10 +37,19 @@ from starlette.concurrency import run_in_threadpool
 from .api import library
 from .api.albums import router as albums_router
 from .api.favorites import router as favorites_router
+from .api.image_renames import create_image_renames_router
+from .api.images import create_images_router
+from .api.persons import create_persons_router
+from .api.reclustering import create_reclustering_router
 from .api.import_sources import create_import_sources_router, normalized_source_path
 from .api.map import router as map_router
-from .api.photo_selection import _GeoSelectionBody, optional_map_bounds, validated_photo_selection
 from .api.semantic_search import create_semantic_search_router
+from .api.suggestions import (
+    ASSIGNMENT_LIBRARY_ID_HEADER,
+    PERSON_SUGGESTIONS_PENDING_HEADER,
+    PERSON_SUGGESTIONS_REVIEWABLE_HEADER,
+    create_suggestions_router,
+)
 from .api.visual_search import create_visual_search_router
 from .changelog import ChangelogError, find_release, load_changelog, released_versions
 from .config import (
@@ -53,13 +62,15 @@ from .config import (
     get_frontend_dist_dir,
 )
 from .db.errors import sqlite_is_busy
-from .db.schema import get_conn, init_db, sqlite_busy_timeout
+from .db.migrations import SCHEMA_VERSION, LibraryNewerThanAppError
+from .db.schema import count_embedding_space_mismatches, get_conn, init_db, sqlite_busy_timeout
 from .error_logging import (
     DEFAULT_FILE_LOG_LEVEL,
     configure_error_logging,
     install_global_exception_hooks,
 )
-from .models.face_model import get_compute_mode, get_runtime_provider_details
+from .models.embedding_space import CANONICAL_EMBEDDING_SPACE
+from .models.face_model import get_active_embedding_space, get_compute_mode, get_runtime_provider_details
 from .models.semantic_model import SEMANTIC_ENCODER_VERSION, load_semantic_encoder
 from .models.visual_model import VISUAL_ENCODER_VERSION, load_visual_encoder
 from .services.archive_repair import (
@@ -135,8 +146,8 @@ from .services.filename_format import (
     build_filename_person_format_summary,
 )
 from .services.filesystem_paths import filesystem_path
-from .services.person_names import clean_person_name_part
 from .services.photo_data_backfill import PhotoDataBackfill
+from .services.embedding_refresh import EmbeddingRefresh
 from .services.photo_identity import RegisteredPhotoChanged, file_identity
 from .services.photo_source_monitor import PhotoSourceMonitor
 from .services.source_availability import (VerifiedSourcePhoto, library_uses_photo_source,
@@ -171,7 +182,6 @@ from .services.library_backup_status import last_library_export, record_library_
 from .services.person_suggestion_worker import PersonSuggestionWorker
 from .services.background_activities import BackgroundActivity, background_activities
 from .services.geo import PHOTO_METADATA_ACTIVITY, geo_backfill
-from .services.geo_query import GeoPhotoSelection
 from .services.ui_preferences import (
     SavedFilterConflict, change_saved_filter, list_saved_filters, load_ui_preferences,
     update_ui_preferences, validate_ui_preferences,
@@ -183,110 +193,92 @@ from .services.update_manager import (
     schedule_process_exit,
     update_manager,
 )
+from .services.filename_rename import (
+    list_interrupted_image_renames,
+    quarantine_restored_rename_intents,
+    recover_interrupted_image_renames,
+)
+from .services.person_suggestions import (
+    PersonSuggestionBusyError,
+    get_person_suggestion_epoch,
+    invalidate_person_suggestion_epoch,
+    is_person_suggestion_epoch_current,
+    refresh_pending_person_suggestions,
+)
 from .services.storage import (
+    CLUSTERING_RECIPE_VERSION,
     DEFAULT_AUTOMATIC_UPDATE_CHECKS,
     DEFAULT_CLUSTER_DISTANCE_THRESHOLD,
     DEFAULT_CLUSTER_STRICTNESS,
     DEFAULT_UI_THEME,
     ManualFaceConflictError,
+    PendingImageRenameError,
     StaleFaceAssignmentError,
-    PersonSuggestionBusyError,
-    PersonSuggestionPhotoConflict,
-    StalePersonSuggestionError,
     _safe_float,
     assign_cluster_to_person,
-    accept_person_suggestion_assignments,
-    build_folder_tree,
-    count_filename_rename_candidates,
-    delete_image,
-    create_cluster_from_faces,
-    create_manual_face,
     assign_faces_to_person,
     auto_tune_cluster_distance_threshold,
-    get_faces_for_review_group,
-    get_face_preview_source,
-    get_image_detail_rows,
-    get_image_preview_source,
-    get_recorded_face_boxes,
+    build_folder_tree,
+    complete_clustering_recipe,
+    create_cluster_from_faces,
+    create_manual_face,
+    delete_image,
+    get_automatic_update_checks,
     get_available_image_path,
-    open_available_image_file,
-    invalidate_image_query_cache,
-    invalidate_person_suggestion_epoch,
-    get_person_suggestion_epoch,
-    is_person_suggestion_epoch_current,
+    get_cluster_distance_threshold,
     get_cluster_faces,
     get_cluster_overview,
     get_cluster_summary,
-    get_cluster_distance_threshold,
     get_clustering_profile,
-    CLUSTERING_RECIPE_VERSION,
-    complete_clustering_recipe,
     get_clustering_recipe_state,
-    prepare_clustering_recipe,
-    get_automatic_update_checks,
-    get_last_seen_changelog_version,
-    get_skipped_update_version,
-    list_face_review_groups,
+    get_face_preview_source,
+    get_faces_for_review_group,
     get_file_log_level,
-    get_ui_appearance,
     get_filename_person_block_separator,
-    get_filename_person_name_form,
     get_filename_person_joiner,
-    get_filename_person_suffix_format,
-    list_image_locations,
-    list_available_image_persons,
-    list_filename_rename_candidates,
-    MAX_PERSON_DIRECTORY_PAGE_SIZE,
-    PendingImageRenameError,
-    StalePersonRenameTargetError,
-    PersonChangedError,
-    PERSON_NAME_PART_FIELDS,
-    get_person_directory_entry,
-    get_person_faces,
-    list_person_directory,
-    list_images_page,
+    get_filename_person_name_form,
+    get_image_detail_rows,
+    get_image_preview_source,
+    get_last_seen_changelog_version,
+    get_recorded_face_boxes,
+    get_skipped_update_version,
+    get_ui_appearance,
+    invalidate_image_query_cache,
     list_cluster_summaries,
-    list_persons,
-    get_person_suggestion_snapshot,
-    list_review_suggestions,
+    list_face_review_groups,
+    list_image_locations,
     mark_faces_with_review_status,
     move_faces_to_unnamed,
-    dismiss_person_suggestion,
-    dismiss_review_suggestion,
-    accept_review_suggestions,
     normalize_face_review_group,
-    normalize_face_status_filters,
-    preview_image_location_renames,
-    list_interrupted_image_renames,
-    quarantine_restored_rename_intents,
-    recover_interrupted_image_renames,
+    open_available_image_file,
+    prepare_clustering_recipe,
+    remove_faces_from_cluster,
     rename_cluster,
-    rename_person,
-    update_person_names,
-    preview_person_names,
-    delete_person,
-    rename_image_locations_to_match_people,
     restore_faces_to_manual_review,
     save_missing_image_geometry,
-    remove_faces_from_cluster,
+    set_automatic_update_checks,
+    set_cluster_distance_threshold,
+    set_clustering_strictness,
+    set_file_log_level,
+    set_filename_person_block_separator,
+    set_filename_person_joiner,
+    set_filename_person_name_form,
+    set_filename_person_suffix_format,
+    set_last_seen_changelog_version,
+    set_skipped_update_version,
+    set_trusted_assignment_examples,
+    set_ui_accent,
+    set_ui_theme,
+)
+from .services.person_directory import (
+    StalePersonRenameTargetError,
+    get_person_directory_entry,
+)
+from .services.reclustering import (
     count_reclusterable_faces,
     count_scoped_reclusterable_faces,
     recluster_all_active_faces,
     repair_active_inbox_faces,
-    refresh_pending_person_suggestions,
-    set_cluster_distance_threshold,
-    set_trusted_assignment_examples,
-    set_clustering_strictness,
-    set_automatic_update_checks,
-    set_last_seen_changelog_version,
-    set_skipped_update_version,
-    set_file_log_level,
-    set_ui_accent,
-    set_ui_theme,
-    set_filename_person_block_separator,
-    set_filename_person_name_form,
-    set_filename_person_joiner,
-    set_filename_person_suffix_format,
 )
 
 configure_error_logging()
@@ -305,6 +297,14 @@ def validate_database_file(path: Path) -> dict[str, int]:
     try:
         conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
         conn.execute("PRAGMA trusted_schema = OFF")
+        if conn.execute("PRAGMA user_version").fetchone()[0] > SCHEMA_VERSION:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Diese Sicherung wurde mit einer neueren Version von Face Manager erstellt. "
+                    "Installiere die aktuelle Version, um sie wiederherzustellen."
+                ),
+            )
         rows = conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'"
         ).fetchall()
@@ -333,6 +333,50 @@ def validate_database_file(path: Path) -> dict[str, int]:
             conn.close()
 
 
+def _refuse_newer_library(error: LibraryNewerThanAppError) -> None:
+    """Keep a library from a newer app closed and unchanged."""
+    logger.error(
+        "Library schema version %s at %s is newer than supported version %s; it stays closed",
+        error.library_version, DB_PATH, error.supported_version,
+    )
+    library.set_recovery_required(True, reason=error.reason)
+
+
+_embedding_space_lock = threading.Lock()
+_embedding_space_status: tuple[str, int] | None = None
+
+
+def _refresh_embedding_space_status(space: str | None = None) -> tuple[str, int] | None:
+    """Count stored embeddings from another model setup and log them once."""
+    global _embedding_space_status
+    space = space or get_active_embedding_space() or CANONICAL_EMBEDDING_SPACE
+    try:
+        with closing(get_conn()) as conn:
+            mismatches = count_embedding_space_mismatches(conn, space)
+    except sqlite3.Error:
+        logger.warning("Could not check the embedding space of stored faces", exc_info=True)
+        return None
+    if mismatches:
+        logger.warning(
+            "%s stored faces were analyzed with a different face model setup than %s", mismatches, space,
+        )
+    with _embedding_space_lock:
+        _embedding_space_status = (space, mismatches)
+    return _embedding_space_status
+
+
+def _embedding_space_details() -> dict:
+    space = get_active_embedding_space() or CANONICAL_EMBEDDING_SPACE
+    with _embedding_space_lock:
+        status = _embedding_space_status
+    if status is None or status[0] != space:
+        status = _refresh_embedding_space_status(space)
+    return {
+        "embedding_space": space,
+        "embedding_space_mismatch_count": status[1] if status is not None else None,
+    }
+
+
 _startup_database = Path(DB_PATH)
 _recovered_at_startup = None
 try:
@@ -340,11 +384,18 @@ try:
     if _recovered_at_startup is RestoreOutcome.ROLLBACK:
         init_db(recover=False, scan_sources=False)
         commit_restore(_startup_database)
+except LibraryNewerThanAppError as error:
+    _refuse_newer_library(error)
 except (LibraryRecoveryError, OSError, HTTPException, sqlite3.Error):
     logger.exception("The interrupted library restore requires attention")
     library.set_recovery_required(True)
 if not library.recovery_required and _recovered_at_startup is None:
-    init_db(scan_sources=False)
+    try:
+        init_db(scan_sources=False)
+    except LibraryNewerThanAppError as error:
+        _refuse_newer_library(error)
+if not library.recovery_required:
+    _refresh_embedding_space_status()
 
 _import_activity_lock = threading.Lock()
 _import_progress_review_cache = AppCache(default_ttl_seconds=1.0, max_entries=4, max_bytes=128 * 1024)
@@ -358,9 +409,6 @@ _image_geometry_timer: threading.Timer | None = None
 _IMAGE_GEOMETRY_RETRY_SECONDS = 1.0
 _IMAGE_GEOMETRY_RETRY_BATCH = 32
 _MAX_PENDING_IMAGE_GEOMETRY = 1024
-PERSON_SUGGESTIONS_PENDING_HEADER = "X-Person-Suggestions-Pending"
-PERSON_SUGGESTIONS_REVIEWABLE_HEADER = "X-Person-Suggestions-Reviewable"
-ASSIGNMENT_LIBRARY_ID_HEADER = "X-Assignment-Library-Id"
 
 
 def _describe_background_activity() -> str | None:
@@ -1139,6 +1187,7 @@ def _photo_source_returned(generation: int, root: str) -> None:
         import_queue.retry_waiting_sources(root)
         import_sources.retry_offline_sources(root)
         photo_data_backfill.wake()
+        embedding_refresh.wake()
         geo_backfill.retry_unavailable(root)
         face_thumbnail_warmup_queue.retry_gallery_source(root)
         for service in _photo_indexes():
@@ -1188,6 +1237,28 @@ photo_data_backfill = PhotoDataBackfill(
     on_unavailable=photo_source_monitor.observe_failure,
 )
 geo_backfill.on_unavailable = photo_source_monitor.observe_failure
+
+
+def _embedding_refresh_progress() -> None:
+    reset_import_resources()
+    _refresh_embedding_space_status()
+    _publish_background_cluster_progress("embedding_refresh")
+    person_suggestion_worker.wake()
+    assignment_review_worker.wake()
+
+
+_embedding_refresh_progress_throttled = TrailingThrottle(_embedding_refresh_progress, interval=10.0)
+embedding_refresh = EmbeddingRefresh(
+    get_model=lambda: _import_processor.resources.get_model(),
+    generation=library.get_generation, write_lock=library.write_lock,
+    work_slot=lambda: photo_work.slot(
+        "embedding-refresh", lambda: is_backend_idle_for_reclustering() and not photo_work.boosted(),
+        cost=WorkCost(memory_mib=384, gpu=int(get_compute_mode() == "gpu"), io=1),
+    ),
+    activities=background_activities, on_batch=lambda _image_ids: _embedding_refresh_progress_throttled(),
+    on_unavailable=photo_source_monitor.observe_failure,
+    source_available=lambda path: not photo_source_monitor.is_unavailable(path),
+)
 
 
 async def _watch_photo_work() -> None:
@@ -1247,7 +1318,7 @@ def _stop_background_workers(assist_thread: threading.Thread | None, timeout: fl
         import_queue, import_sources, auto_cluster_queue, *_photo_indexes(),
         person_suggestion_worker, assignment_review_worker, geo_backfill,
         image_path_cleanup, face_thumbnail_warmup_queue, shared_library_preview,
-        photo_data_backfill, photo_source_monitor,
+        photo_data_backfill, embedding_refresh, photo_source_monitor,
     )
     idle_recluster_scheduler.stop()
     for worker in workers:
@@ -1302,6 +1373,7 @@ async def lifespan(_app: FastAPI):
         import_sources.start()
         photo_source_monitor.start()
         photo_data_backfill.start()
+        embedding_refresh.start()
         if not schedule_version_clustering_upgrade():
             run_startup_repairs()
             idle_recluster_scheduler.resume_pending()
@@ -1524,6 +1596,7 @@ async def log_unhandled_request_errors(request: Request, call_next):
                 content = {"detail": error.detail}
                 if error.status_code == 503 and library.recovery_required:
                     content["code"] = "library_recovery_required"
+                    content["reason"] = library.recovery_reason
                 return JSONResponse(status_code=error.status_code, content=content)
         response = await call_next(request)
         if (response.status_code >= 400 and request.method in {"GET", "HEAD"}
@@ -1763,6 +1836,7 @@ def api_runtime():
         hardware = linux_hardware_inventory()
     return {
         **get_runtime_provider_details(),
+        **_embedding_space_details(),
         "host_platform": platform,
         "display_platform": platform,
         "hardware": hardware,
@@ -2385,6 +2459,7 @@ def api_undo_archive_repair(selection: _ArchiveRepairUndo):
 
 def _initialize_restored_library(*, from_backup: bool = True) -> int:
     init_db(recover=False, scan_sources=False)
+    _refresh_embedding_space_status()
     rename_quarantined_count = 0
     if from_backup:
         # A backup can contain the same journal epoch and sequence as a local
@@ -2414,6 +2489,8 @@ if _recovered_at_startup is RestoreOutcome.EXTERNAL:
     try:
         _initialize_interrupted_restore(_recovered_at_startup)
         commit_restore(_startup_database)
+    except LibraryNewerThanAppError as error:
+        _refuse_newer_library(error)
     except (LibraryRecoveryError, OSError, HTTPException, sqlite3.Error):
         logger.exception("The interrupted external restore could not be completed")
         library.set_recovery_required(True)
@@ -2500,7 +2577,8 @@ def api_import_database(
             raise HTTPException(409, "Die Pfadprüfung läuft noch. Bitte versuche es erneut.")
         geo_stopped = True
         photo_data_was_running = photo_data_backfill.indexing
-        if not geo_backfill.stop() or not photo_data_backfill.stop() or not photo_work.drain_background():
+        if (not geo_backfill.stop() or not photo_data_backfill.stop() or not embedding_refresh.stop()
+                or not photo_work.drain_background()):
             raise HTTPException(409, "Hintergrundarbeiten werden noch beendet. Bitte versuche es erneut.")
 
         if recovering:
@@ -2606,6 +2684,7 @@ def api_import_database(
                 photo_source_monitor.retry()
                 if photo_data_was_running or resume_application_workers:
                     photo_data_backfill.start()
+                    embedding_refresh.start()
         for path in (upload, None if library.recovery_required else backup):
             if path is not None:
                 try:
@@ -2985,136 +3064,17 @@ def _assignment_snapshot(read):
     return {**result, "assignment_library_id": library_id}
 
 
-@app.get("/api/person-suggestions")
-def api_person_suggestions(response: Response):
-    """List conservative, reviewable matches for existing people."""
-    generation = library.get_generation()
-    with library.write_lock:
-        suggestions, pending, library_id, reviewable = get_person_suggestion_snapshot()
-    library.get_generation(generation)
-    response.headers[PERSON_SUGGESTIONS_PENDING_HEADER] = "1" if pending else "0"
-    response.headers[PERSON_SUGGESTIONS_REVIEWABLE_HEADER] = "1" if reviewable else "0"
-    response.headers[ASSIGNMENT_LIBRARY_ID_HEADER] = library_id
-    response.headers["Cache-Control"] = "no-store"
-    return suggestions
+app.include_router(create_suggestions_router(
+    safe_cluster_mutation=safe_cluster_mutation,
+    handle_sqlite_write_contention=_handle_sqlite_write_contention,
+    shared_library_preview=shared_library_preview,
+    notify_clusters_changed=notify_clusters_changed,
+    mark_cluster_assignments_dirty=mark_cluster_assignments_dirty,
+    reset_import_resources=reset_import_resources,
+))
 
 
-@app.post("/api/person-suggestions/accept")
-@safe_cluster_mutation(interactive=True, cancel_reclustering=False)
-def api_accept_person_suggestions(data: dict = Body(...)):
-    """Confirm one or several proposals in a single user action."""
-    assignments = data.get("assignments")
-    if not isinstance(assignments, list) or any(
-        not isinstance(item, dict) or not isinstance(item.get("proposal_token"), str)
-        for item in assignments
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail="Lade die Vorschläge neu und wähle die Gesichter erneut aus.",
-        )
-    try:
-        history_action = None
-        with _handle_sqlite_write_contention(), shared_library_preview.local_face_history_allowed() as history_available:
-            if data.get("record_history") is True and history_available:
-                updated, history_action = accept_person_suggestion_assignments(assignments, record_history=True)
-            else:
-                updated = accept_person_suggestion_assignments(assignments)
-    except PersonSuggestionPhotoConflict as exc:
-        return JSONResponse(status_code=409, content={
-            "code": "person_suggestion_photo_conflict",
-            "detail": str(exc),
-            "conflicts": exc.conflicts,
-        })
-    except StalePersonSuggestionError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except (TypeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    reset_import_resources()
-    mark_cluster_assignments_dirty("accept_person_suggestions")
-    notify_clusters_changed("accept_person_suggestions")
-    return {"status": "ok", "accepted_count": updated, "history_action": history_action}
-
-
-@app.post("/api/person-suggestions/{cluster_id}/dismiss")
-@safe_cluster_mutation(interactive=True, cancel_reclustering=False)
-def api_dismiss_person_suggestion(cluster_id: int, data: dict | None = Body(default=None)):
-    """Dismiss a proposal while leaving its cluster unassigned."""
-    token = (data or {}).get("proposal_token")
-    if not isinstance(token, str) or not token:
-        raise HTTPException(status_code=409, detail="Lade die Vorschläge neu und versuche es erneut.")
-    try:
-        with _handle_sqlite_write_contention():
-            dismiss_person_suggestion(cluster_id, token)
-    except StalePersonSuggestionError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    notify_clusters_changed("dismiss_person_suggestion")
-    return {"status": "ok"}
-
-
-@app.get("/api/review-suggestions")
-def api_review_suggestions():
-    """List conservative proposals learned from explicit review decisions."""
-    with library.write_lock:
-        library_id = get_person_suggestion_epoch()
-        return [dict(item, library_id=library_id) for item in list_review_suggestions()]
-
-
-@app.post("/api/review-suggestions/accept")
-@safe_cluster_mutation(interactive=True, cancel_reclustering=False)
-def api_accept_review_suggestions(data: dict = Body(...)):
-    cluster_ids = data.get("cluster_ids") or data.get("clusterIds") or []
-    expected_statuses = data.get("expected_review_statuses")
-    expected_face_ids = data.get("expected_face_ids")
-    if (
-        data.get("library_id") != get_person_suggestion_epoch()
-        or not isinstance(expected_statuses, dict)
-        or not isinstance(expected_face_ids, dict)
-    ):
-        raise HTTPException(status_code=409, detail="Lade die Vorschläge neu und prüfe die Gesichter erneut.")
-    try:
-        history_action = None
-        with _handle_sqlite_write_contention(), shared_library_preview.local_face_history_allowed() as history_available:
-            if data.get("record_history") is True and history_available:
-                updated, history_action = accept_review_suggestions(
-                    cluster_ids, expected_statuses, expected_face_ids, record_history=True,
-                )
-            else:
-                updated = accept_review_suggestions(cluster_ids, expected_statuses, expected_face_ids)
-    except (TypeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    reset_import_resources()
-    mark_cluster_assignments_dirty("accept_review_suggestions")
-    notify_clusters_changed("accept_review_suggestions")
-    return {"status": "ok", "accepted_count": updated, "history_action": history_action}
-
-
-@app.post("/api/review-suggestions/{cluster_id}/dismiss")
-@safe_cluster_mutation
-def api_dismiss_review_suggestion(cluster_id: int, data: dict | None = Body(default=None)):
-    payload = data or {}
-    category = payload.get("review_status")
-    if payload.get("library_id") != get_person_suggestion_epoch() or category not in ("unknown_person", "not_face"):
-        raise HTTPException(status_code=409, detail="Lade die Aussortiervorschläge neu und versuche es erneut.")
-    try:
-        dismiss_review_suggestion(cluster_id, category)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    notify_clusters_changed("dismiss_review_suggestion")
-    return {"status": "ok"}
-
-
-@app.post("/api/clusters/recluster")
-@safe_cluster_mutation
-def api_recluster_clusters():
-    """Schedule a full rebuild including each person's internal subclusters.
-
-    The request is always accepted: if an import currently holds the writer the
-    task is queued and starts on its own once the import finishes.
-    """
-    idle_recluster_scheduler.clear()
-    task = schedule_full_recluster("manual_recluster")
-    status = task.get("status") if task else "noop"
-    return {"scheduled": task is not None, "status": status, "task": task}
+app.include_router(create_reclustering_router(safe_cluster_mutation, idle_recluster_scheduler, schedule_full_recluster))
 
 
 @app.get("/api/face-review-groups")
@@ -3280,6 +3240,8 @@ def _replay_face_action(selection: _FaceActionReplay, *, redo: bool):
         except FaceActionConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
     reset_import_resources()
+    if result["action"]["action"] in ("rename_person", "merge_persons"):
+        person_suggestion_worker.wake()
     reason = "redo_face_action" if redo else "undo_face_action"
     mark_cluster_assignments_dirty(reason)
     notify_clusters_changed(reason)
@@ -3729,241 +3691,6 @@ def api_undo_assignment_review_archive(selection: _AssignmentReviewArchiveUndo):
         if not history_available:
             raise HTTPException(status_code=409, detail=_SHARED_FACE_HISTORY_BLOCK)
         return _finish_archive_repair(undo_archive_repair, selection.batch_id)
-
-
-# -----------------------------
-# PERSONS
-# -----------------------------
-
-
-@app.get("/api/persons")
-def api_persons():
-    """List known people.
-
-    Returns:
-        Person identifier and name dictionaries.
-    """
-    return list_persons()
-
-
-@app.get("/api/person-directory")
-def api_person_directory(
-    search: Annotated[str, Query(max_length=200)] = "",
-    limit: Annotated[int, Query(ge=1, le=MAX_PERSON_DIRECTORY_PAGE_SIZE)] = 24,
-    offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
-    needs_review: bool = False,
-):
-    generation = library.get_generation()
-    result = list_person_directory(search, limit, offset, needs_review=needs_review)
-    library.get_generation(generation)
-    return result
-
-
-@app.get("/api/person-directory/{person_id}")
-def api_person_profile(person_id: Annotated[int, ApiPath(ge=1, le=2**63 - 1)]):
-    generation = library.get_generation()
-    library_id = get_person_suggestion_epoch()
-    profile = get_person_directory_entry(person_id)
-    library.get_generation(generation)
-    if profile is None:
-        raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.")
-    return {**profile, "assignment_library_id": library_id}
-
-
-@app.get("/api/person-directory/{person_id}/photos")
-def api_person_photos(
-    request: Request,
-    person_id: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
-    limit: Annotated[int, Query(ge=1, le=MAX_PERSON_DIRECTORY_PAGE_SIZE)] = 24,
-    offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
-    favorites_only: bool = False,
-):
-    generation = library.get_generation()
-    if get_person_directory_entry(person_id) is None:
-        library.get_generation(generation)
-        raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.")
-    rows, total = list_images_page(
-        limit=limit, offset=offset, person_id=person_id,
-        **({"selection": GeoPhotoSelection(favorites_only=True)} if favorites_only else {}),
-    )
-    items = _group_image_rows(rows, get_display_platform(request))
-    library.get_generation(generation)
-    return {
-        "items": items, "total": total, "offset": offset, "limit": limit,
-        "has_more": offset + len(items) < total, "available_persons": [],
-    }
-
-
-@app.get("/api/persons/{person_id}/faces")
-def api_person_faces(person_id: int):
-    """List faces assigned to a person.
-
-    Args:
-        person_id: Person identifier.
-
-    Returns:
-        Face dictionaries assigned through clusters.
-    """
-    return get_person_faces(person_id)
-
-
-_PERSON_NAME_CONFLICT_MESSAGE = (
-    "Eine andere Person hat bereits diesen vollständigen Namen. "
-    "Führe die Personen zusammen oder ergänze den vollständigen Namen."
-)
-MAX_PERSON_NAME_LENGTH = 255
-
-
-def _person_name_parts_from_body(data: dict) -> dict:
-    """Validate and clean optional first, last and nickname fields."""
-    parts = {}
-    for field in PERSON_NAME_PART_FIELDS:
-        if field not in data:
-            continue
-        value = data[field]
-        if value is not None and not isinstance(value, str):
-            raise HTTPException(status_code=400, detail="Gib die Namen als Text ein.")
-        cleaned = clean_person_name_part(value)
-        if cleaned is not None and len(cleaned) > MAX_PERSON_NAME_LENGTH:
-            raise HTTPException(
-                status_code=400, detail=f"Ein Name darf höchstens {MAX_PERSON_NAME_LENGTH} Zeichen lang sein.",
-            )
-        parts[field] = cleaned
-    return parts
-
-
-def _rename_person_options(data: dict) -> dict:
-    options = {}
-    if "expected_target_person_id" in data:
-        target_id = data["expected_target_person_id"]
-        if target_id is not None and (type(target_id) is not int or not 0 < target_id <= 2**63 - 1):
-            raise HTTPException(status_code=400, detail="Wähle eine gültige Zielperson aus.")
-        options["expected_target_person_id"] = target_id
-    if "expected_source_name" in data:
-        if not isinstance(data["expected_source_name"], str) or not data["expected_source_name"].strip():
-            raise HTTPException(status_code=400, detail="Lade die Person erneut.")
-        options["expected_source_name"] = data["expected_source_name"]
-    return options
-
-
-@app.patch("/api/persons/{person_id}")
-@safe_cluster_mutation
-def api_rename_person(person_id: int, data: dict = Body(...)):
-    """Rename one person or edit their first name, last name and nickname."""
-    if "expected_library_id" in data:
-        _require_person_management_library(data["expected_library_id"])
-    if data.keys() & {*PERSON_NAME_PART_FIELDS, "name_needs_review", "expected_name"}:
-        return _update_person_names(person_id, data)
-    name = data.get("name") or data.get("person_name") or data.get("personName")
-    if not name or not str(name).strip():
-        raise HTTPException(status_code=400, detail="Gib einen Namen ein.")
-    options = _rename_person_options(data)
-    try:
-        next_person_id = rename_person(person_id, str(name), **options)
-    except StalePersonRenameTargetError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    reset_import_resources()
-    person_suggestion_worker.wake()
-    notify_clusters_changed("rename_person")
-    return {"status": "ok", "person_id": next_person_id}
-
-
-def _update_person_names(person_id: int, data: dict):
-    parts = _person_name_parts_from_body(data)
-    if "name_needs_review" in data and data["name_needs_review"] is not False:
-        raise HTTPException(status_code=400, detail="Die Prüfmarkierung kann nur entfernt werden.")
-    expected_name = data.get("expected_name")
-    if (parts or "expected_name" in data) and not isinstance(expected_name, str):
-        raise HTTPException(status_code=400, detail="Lade die Person erneut.")
-    name = data.get("name")
-    if name is not None:
-        if not isinstance(name, str) or not name.strip():
-            raise HTTPException(status_code=400, detail="Gib einen vollständigen Namen ein.")
-        if len(name.strip()) > MAX_PERSON_NAME_LENGTH:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Der vollständige Name darf höchstens {MAX_PERSON_NAME_LENGTH} Zeichen lang sein.",
-            )
-    options = _rename_person_options(data)
-    # New clients rename in place; a merge needs an explicit target.
-    options.setdefault("expected_target_person_id", None)
-    try:
-        next_person_id, renamed = update_person_names(
-            person_id, expected_name=expected_name, name_parts=parts, name=name, **options,
-        )
-    except PersonChangedError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except StalePersonRenameTargetError as exc:
-        if exc.conflict is not None and options["expected_target_person_id"] is None:
-            raise HTTPException(
-                status_code=409, detail={"message": _PERSON_NAME_CONFLICT_MESSAGE, "conflict": exc.conflict},
-            ) from exc
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    if renamed:
-        reset_import_resources()
-        person_suggestion_worker.wake()
-        notify_clusters_changed("rename_person")
-    else:
-        notify_clusters_changed("person_names")
-    return {"status": "ok", "person_id": next_person_id}
-
-
-@app.post("/api/persons/name-preview")
-def api_preview_person_name(data: dict = Body(...)):
-    """Preview the label of an edited or new person and who else changes. Read-only."""
-    person_id = data.get("person_id")
-    if person_id is not None and (type(person_id) is not int or not 0 < person_id <= 2**63 - 1):
-        raise HTTPException(status_code=400, detail="Wähle eine gültige Person aus.")
-    parts = _person_name_parts_from_body(data)
-    name = data.get("name")
-    if name is not None and not isinstance(name, str):
-        raise HTTPException(status_code=400, detail="Gib einen vollständigen Namen ein.")
-    generation = library.get_generation()
-    try:
-        result = preview_person_names(person_id, parts, name)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.") from exc
-    library.get_generation(generation)
-    return result
-
-
-@app.delete("/api/persons/{person_id}")
-@safe_cluster_mutation
-def api_delete_person(
-    person_id: int,
-    reassignment_group: str = Query(...),
-    expected_library_id: Annotated[str | None, Query(max_length=128)] = None,
-):
-    """Delete one person and reclassify all assigned faces."""
-    if expected_library_id is not None:
-        _require_person_management_library(expected_library_id)
-    try:
-        normalize_face_review_group(reassignment_group)
-        delete_person(person_id, reassignment_group)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    reset_import_resources()
-    mark_cluster_assignments_dirty("delete_person")
-    notify_clusters_changed("delete_person")
-    return {"status": "ok"}
-
-
-def _require_person_management_library(expected_library_id: str) -> None:
-    if expected_library_id != get_person_suggestion_epoch():
-        raise HTTPException(
-            status_code=409,
-            detail="Die Bibliothek hat sich geändert. Öffne das Personenprofil erneut.",
-        )
 
 
 # -----------------------------
@@ -4911,281 +4638,18 @@ app.include_router(map_router)
 app.include_router(create_import_sources_router(import_sources, get_display_platform))
 
 
-@app.get("/api/images")
-def get_images(
-    request: Request,
-    folders: List[str] = Query(default=[]),
-    persons: List[str] = Query(default=[]),
-    sort_by: str = Query(default="date"),
-    sort_direction: str = Query(default="desc"),
-    limit: int = Query(default=40, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-    face_statuses: List[str] = Query(default=[]),
-    all_photos: bool = False,
-    west: Annotated[float | None, Query(ge=-180, le=180)] = None,
-    east: Annotated[float | None, Query(ge=-180, le=180)] = None,
-    south: Annotated[float | None, Query(ge=-90, le=90)] = None,
-    north: Annotated[float | None, Query(ge=-90, le=90)] = None,
-    from_date: date | None = None,
-    to_date: date | None = None,
-    album_id: str | None = None,
-    favorites_only: bool = False,
-    import_job_id: str | None = None,
-    search: Annotated[str | None, Query(max_length=1024)] = None,
-):
-    """List images and oriented face boxes.
-
-    Args:
-        folders: Optional folder roots used to filter images.
-        persons: Optional person names used to require matching faces.
-        sort_by: Primary gallery sort key.
-        sort_direction: Primary gallery sort direction.
-        limit: Maximum number of images returned in one page.
-        offset: Starting image offset for pagination.
-        search: Optional literal substring of a stored filename or path.
-        favorites_only: Restrict the page to photos marked as favorites.
-
-    Returns:
-        Paginated image dictionaries containing nested face data.
-    """
-    bounds = optional_map_bounds(west, east, south, north)
-    selection = None
-    if bounds or from_date or to_date or album_id is not None or favorites_only:
-        selection = validated_photo_selection(GeoPhotoSelection(
-            bounds, from_date, to_date, album_id=album_id, favorites_only=favorites_only,
-        ))
-    return _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                            face_statuses, all_photos, selection, import_job_id, search)
-
-
-@app.post("/api/images/search")
-def search_selected_images(
-    request: Request,
-    selection: Annotated[_GeoSelectionBody, Body(embed=True)],
-    folders: List[str] = Query(default=[]),
-    persons: List[str] = Query(default=[]),
-    sort_by: str = Query(default="date"),
-    sort_direction: str = Query(default="desc"),
-    limit: Annotated[int, Query(ge=1, le=200)] = 40,
-    offset: Annotated[int, Query(ge=0)] = 0,
-    face_statuses: List[str] = Query(default=[]),
-    all_photos: bool = False,
-    import_job_id: str | None = None,
-    search: Annotated[str | None, Query(max_length=1024)] = None,
-):
-    """Apply regular library filters to an explicit photo selection."""
-    return _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                            face_statuses, all_photos, selection.to_selection(), import_job_id, search)
-
-
-def _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                     face_statuses, all_photos, selection, import_job_id=None, search=None):
-    generation = library.get_generation()
-    display_platform = get_display_platform(request)
-    normalized_folders = [normalize_import_folder_path(folder) for folder in folders]
-    import_filter = {"import_job_id": import_job_id} if import_job_id is not None else {}
-    rows, total = list_images_page(
-        folders=normalized_folders,
-        persons=persons,
-        face_statuses=normalize_face_status_filters(face_statuses),
-        sort_by=sort_by,
-        sort_direction=sort_direction,
-        limit=limit,
-        offset=offset,
-        all_photos=all_photos,
-        **import_filter,
-        **({"selection": selection} if selection is not None else {}),
-        **({"search": search} if search is not None else {}),
-    )
-    items = _group_image_rows(rows, display_platform)
-    available_persons = list_available_image_persons(normalized_folders, **import_filter)
-    library.get_generation(generation)
-    return {
-        "items": items,
-        "total": total,
-        "offset": offset,
-        "limit": limit,
-        "has_more": offset + len(items) < total,
-        "available_persons": available_persons,
-    }
-
-
-@app.get("/api/image-renames")
-def api_get_image_rename_candidates(
-    request: Request,
-    folders: List[str] = Query(default=[]),
-    persons: List[str] = Query(default=[]),
-    sort_by: str = Query(default="date"),
-    sort_direction: str = Query(default="desc"),
-    limit: int = Query(default=100, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-    include_total: bool = Query(default=True),
-):
-    """List image paths whose filenames should be updated with person names."""
-    display_platform = get_display_platform(request)
-    normalized_folders = [normalize_import_folder_path(folder) for folder in folders]
-    candidates, total = list_filename_rename_candidates(
-        folders=normalized_folders,
-        persons=persons,
-        sort_by=sort_by,
-        sort_direction=sort_direction,
-        limit=limit,
-        offset=offset,
-    )
-    if include_total:
-        total = count_filename_rename_candidates(
-            folders=normalized_folders,
-            persons=persons,
-            sort_by=sort_by,
-            sort_direction=sort_direction,
-        )
-    else:
-        total = None
-
-    items = []
-    for candidate in candidates:
-        display_directory = (
-            to_display_path(candidate["directory"])
-            if display_platform == "windows"
-            else candidate["directory"]
-        )
-        display_path = (
-            to_display_path(candidate["path"])
-            if display_platform == "windows"
-            else candidate["path"]
-        )
-        items.append(
-            {
-                **candidate,
-                "directory": display_directory,
-                "path": display_path,
-                "proposed_path": os.path.join(
-                    display_directory, candidate["proposed_filename"]
-                ),
-            }
-        )
-
-    return {
-        "items": items,
-        "total": total,
-        "offset": offset,
-        "limit": limit,
-        "has_more": len(items) == limit if total is None else offset + len(items) < total,
-        "available_persons": list_available_image_persons(normalized_folders),
-    }
-
-
-@app.get("/api/image-renames/count")
-def api_count_image_rename_candidates(
-    folders: List[str] = Query(default=[]),
-    persons: List[str] = Query(default=[]),
-    sort_by: str = Query(default="date"),
-    sort_direction: str = Query(default="desc"),
-):
-    """Count image paths whose filenames should be updated with person names."""
-    normalized_folders = [normalize_import_folder_path(folder) for folder in folders]
-    total = count_filename_rename_candidates(
-        folders=normalized_folders,
-        persons=persons,
-        sort_by=sort_by,
-        sort_direction=sort_direction,
-    )
-    return {"total": total}
-
-
-def _image_rename_selection(data):
-    def filter_values(key):
-        values = data.get(key, [])
-        if not isinstance(values, list):
-            raise HTTPException(status_code=422, detail="Die Dateiauswahl ist ungültig.")
-        return (value for value in values if isinstance(value, str) and value.strip())
-
-    return {
-        "folders": [normalize_import_folder_path(path) for path in filter_values("folders")],
-        "persons": [person.strip() for person in filter_values("persons")],
-        "selected_paths": [normalize_import_folder_path(path) for path in filter_values("selected_paths")],
-        "excluded_paths": [normalize_import_folder_path(path) for path in filter_values("excluded_paths")],
-        "rename_all": bool(data.get("rename_all")),
-        "sort_by": data.get("sort_by", "date"),
-        "sort_direction": data.get("sort_direction", "desc"),
-    }
-
-
-@app.post("/api/image-renames/preview")
-def api_preview_image_rename_candidates(request: Request, data: dict = Body(...)):
-    generation = library.get_generation()
-    library_id = get_person_suggestion_epoch()
-    preview = preview_image_location_renames(**_image_rename_selection(data))
-    library.get_generation(generation)
-    if get_display_platform(request) == "windows":
-        for item in preview["items"]:
-            item["path"] = to_display_path(item["path"])
-            if item["target_path"]:
-                item["target_path"] = to_display_path(item["target_path"])
-    return {**preview, "library_id": library_id}
-
-
-def _display_rename_recovery(request: Request, result: dict) -> dict:
-    if get_display_platform(request) == "windows":
-        for group in ("pending", "quarantined"):
-            if group in result:
-                result[group] = [
-                    {key: to_display_path(value) for key, value in item.items()}
-                    for item in result[group]
-                ]
-    return result
-
-
-@app.get("/api/image-renames/recovery")
-def api_list_interrupted_image_renames(request: Request):
-    generation = library.get_generation()
-    report = list_interrupted_image_renames()
-    library.get_generation(generation)
-    return _display_rename_recovery(request, report)
-
-
-@app.post("/api/image-renames/recovery")
-@safe_cluster_mutation
-def api_recover_interrupted_image_renames(request: Request):
-    library.get_generation()
-    try:
-        report = recover_interrupted_image_renames()
-    except OSError as exc:
-        raise HTTPException(status_code=409, detail="Umbenennungen werden bereits geprüft. Versuche es erneut.") from exc
-    if report["resolved_count"]:
-        notify_clusters_changed("image_rename_recovery")
-    return _display_rename_recovery(request, report)
-
-
-@app.post("/api/image-renames/apply")
-@safe_cluster_mutation
-def api_apply_image_rename_candidates(data: dict = Body(...)):
-    """Rename selected image paths and update the database."""
-    library.get_generation()
-    if "expected_library_id" in data and data["expected_library_id"] != get_person_suggestion_epoch():
-        raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Prüfe die Dateinamenvorschläge erneut.")
-    selection = _image_rename_selection(data)
-    targets = data.get("confirmed_targets")
-    if targets is not None:
-        if not isinstance(targets, dict) or not all(
-            isinstance(path, str) and path.strip() and isinstance(confirmation, dict)
-            and isinstance(confirmation.get("target_path"), str) and confirmation["target_path"].strip()
-            and isinstance(confirmation.get("source_token"), str)
-            and re.fullmatch(r"[a-f0-9]{64}", confirmation["source_token"])
-            for path, confirmation in targets.items()
-        ):
-            raise HTTPException(status_code=422, detail="Die bestätigten Dateinamen sind ungültig.")
-        selection["confirmed_targets"] = {
-            normalize_import_folder_path(path): normalize_import_folder_path(confirmation["target_path"])
-            for path, confirmation in targets.items()
-        }
-        selection["confirmed_source_tokens"] = {
-            normalize_import_folder_path(path): confirmation["source_token"]
-            for path, confirmation in targets.items()
-        }
-    result = rename_image_locations_to_match_people(**selection)
-    notify_clusters_changed("image_rename")
-    return result
+app.include_router(create_persons_router(
+    safe_cluster_mutation=safe_cluster_mutation,
+    shared_library_preview=shared_library_preview,
+    reset_import_resources=reset_import_resources,
+    notify_clusters_changed=notify_clusters_changed,
+    mark_cluster_assignments_dirty=mark_cluster_assignments_dirty,
+    person_suggestion_worker=person_suggestion_worker,
+    get_display_platform=get_display_platform,
+    group_image_rows=_group_image_rows,
+))
+app.include_router(create_images_router(get_display_platform, _group_image_rows))
+app.include_router(create_image_renames_router(get_display_platform, notify_clusters_changed, safe_cluster_mutation))
 
 
 # -----------------------------

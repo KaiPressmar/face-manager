@@ -16,7 +16,7 @@ from backend.models.clustering import (
 )
 from backend.services.capture_evidence import capture_evidence
 from backend.services.pipeline import ImportProcessor, ImportResources
-from backend.services.storage import recluster_unassigned_faces
+from backend.services.reclustering import recluster_unassigned_faces
 
 
 def vector(degrees, dimension=2):

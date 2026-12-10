@@ -27,7 +27,11 @@ class LinuxBundleTest(unittest.TestCase):
         self.artifact = Path(scratch.name) / "face-manager.deb"
         for path in bundle.REQUIRED_FILES:
             self.write(path, "")
+        for path, source in bundle.LICENSE_FILES.items():
+            self.write(path, (PROJECT_ROOT / source).read_text(encoding="utf-8"))
         self.write(f"{bundle.PREFIX}/vendor/onnxruntime_ep_openvino/provider.so", "")
+        for name, filename in bundle.REQUIRED_THIRD_PARTY_LICENSES:
+            self.write(f"{bundle.THIRD_PARTY_DIR}/{name}-1.0/{filename}", "license")
         self.write(bundle.DESKTOP_FILE, "[Desktop Entry]\nName=Face Manager\nIcon=face-manager\nStartupWMClass=face-manager\n")
         shutil.copyfile(bundle.DESKTOP_ICON_SOURCE, self.package / bundle.DESKTOP_ICON)
         changelog = patch.object(bundle, "load_changelog", return_value={"releases": [
@@ -139,6 +143,26 @@ class LinuxBundleTest(unittest.TestCase):
         self.write(bundle.DESKTOP_ICON, '<svg viewBox="0 0 1 1"/>')
         with self.assertRaisesRegex(SystemExit, "official Face Manager icon"):
             self.check_package()
+
+    def test_package_requires_third_party_license_texts(self):
+        (self.package / bundle.THIRD_PARTY_DIR / "nvidia_cudnn_cu12-1.0/License.txt").unlink()
+        with self.assertRaisesRegex(SystemExit, "Missing third-party license text: nvidia_cudnn_cu12"):
+            self.check_package()
+
+    def test_licenses_copies_distribution_license_files(self):
+        vendor = self.package / "wheels"
+        output = self.package / "out"
+        for name, filename in bundle.REQUIRED_THIRD_PARTY_LICENSES:
+            nested = "licenses/" if name.startswith("nvidia") else ""
+            self.write(f"wheels/{name}-1.0.dist-info/{nested}{filename}", "license")
+            self.write(f"wheels/{name}-1.0.dist-info/METADATA", "")
+        bundle.licenses(vendor, output)
+        self.assertTrue((output / "nvidia_cudnn_cu12-1.0/licenses/License.txt").is_file())
+        self.assertFalse((output / "nvidia_cudnn_cu12-1.0/METADATA").exists())
+        (output / "opencv_python_headless-1.0/LICENSE.txt").unlink()
+        (vendor / "opencv_python_headless-1.0.dist-info/LICENSE.txt").unlink()
+        with self.assertRaisesRegex(SystemExit, "opencv_python_headless/LICENSE.txt"):
+            bundle.licenses(vendor, self.package / "out2")
 
     def test_package_requires_the_recipe(self):
         (self.encoder_dir / "mobilenet.json").unlink()

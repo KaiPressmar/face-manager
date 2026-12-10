@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from backend import app
 from backend.services.cache import app_cache
 from backend.services import preview_cache_budget as budget, storage
+from backend.tests.router_endpoints import image_rename_endpoints
 
 
 class SettingsApiTest(unittest.TestCase):
@@ -284,10 +285,10 @@ class SettingsApiTest(unittest.TestCase):
 
         self.assertEqual(raised.exception.status_code, 422)
 
-    @patch("backend.app.list_available_image_persons", return_value=["Kai"])
-    @patch("backend.app.count_filename_rename_candidates", return_value=1)
-    @patch("backend.app.list_filename_rename_candidates")
-    @patch("backend.app.normalize_import_folder_path", return_value="/photos")
+    @patch("backend.api.image_renames.list_available_image_persons", return_value=["Kai"])
+    @patch("backend.api.image_renames.count_filename_rename_candidates", return_value=1)
+    @patch("backend.api.image_renames.list_filename_rename_candidates")
+    @patch("backend.api.image_renames.normalize_import_folder_path", return_value="/photos")
     def test_get_image_rename_candidates_returns_payload(
         self,
         normalize_import_folder_path,
@@ -314,7 +315,7 @@ class SettingsApiTest(unittest.TestCase):
             1,
         )
 
-        result = app.api_get_image_rename_candidates(
+        result = image_rename_endpoints()["api_get_image_rename_candidates"](
             request,
             folders=["/photos"],
             persons=["Kai"],
@@ -343,10 +344,10 @@ class SettingsApiTest(unittest.TestCase):
         self.assertEqual(result["total"], 1)
         self.assertEqual(result["items"][0]["path"], "/photos/a.jpg")
 
-    @patch("backend.app.list_available_image_persons", return_value=["Kai"])
-    @patch("backend.app.count_filename_rename_candidates")
-    @patch("backend.app.list_filename_rename_candidates")
-    @patch("backend.app.normalize_import_folder_path", return_value="/photos")
+    @patch("backend.api.image_renames.list_available_image_persons", return_value=["Kai"])
+    @patch("backend.api.image_renames.count_filename_rename_candidates")
+    @patch("backend.api.image_renames.list_filename_rename_candidates")
+    @patch("backend.api.image_renames.normalize_import_folder_path", return_value="/photos")
     def test_get_image_rename_candidates_can_skip_total_count(
         self,
         normalize_import_folder_path,
@@ -357,7 +358,7 @@ class SettingsApiTest(unittest.TestCase):
         request = SimpleNamespace(headers={"x-face-manager-display-platform": "linux"})
         list_filename_rename_candidates.return_value = ([], 0)
 
-        result = app.api_get_image_rename_candidates(
+        result = image_rename_endpoints()["api_get_image_rename_candidates"](
             request,
             folders=["/photos"],
             persons=[],

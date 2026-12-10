@@ -1,7 +1,6 @@
 import React, { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   API_BASE,
-  apiFetch,
   type ApplyImageRenamePayload,
   type ApplyImageRenameResult,
   ImageRenameCandidate,
@@ -11,7 +10,7 @@ import {
   fetchImageRenameCandidates,
   openImageLocation,
   previewImageRenames,
-  readApiError,
+  requestJson,
   fetchSettings,
   type FilenamePersonNameForm,
 } from "../../utils/api";
@@ -66,11 +65,7 @@ interface RenameRecovery {
 }
 
 async function requestRenameRecovery(method = "GET", signal?: AbortSignal): Promise<RenameRecovery> {
-  const response = await apiFetch(`${API_BASE}/image-renames/recovery`, { method, signal });
-  if (!response.ok) {
-    throw new Error(await readApiError(response, "Unterbrochene Umbenennungen konnten nicht geprüft werden."));
-  }
-  return response.json();
+  return requestJson(`${API_BASE}/image-renames/recovery`, { method, signal }, "Unterbrochene Umbenennungen konnten nicht geprüft werden.");
 }
 
 interface RenameWorkspace {

@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch, readApiError, type ImagePage } from "./api";
+import { API_BASE, apiFetch, readApiError, requestJson, type ImagePage } from "./api";
 
 export interface PersonDirectoryEntry {
   id: number;
@@ -33,11 +33,7 @@ export async function fetchPersonDirectory({
 }: PageOptions & { search?: string; needsReview?: boolean } = {}): Promise<PersonDirectoryPage> {
   const query = new URLSearchParams({ search, offset: String(offset), limit: String(limit) });
   if (needsReview) query.set("needs_review", "true");
-  const response = await apiFetch(`${API_BASE}/person-directory?${query}`, { signal });
-  if (!response.ok) {
-    throw new Error(await readApiError(response, "Das Personenverzeichnis konnte nicht geladen werden."));
-  }
-  return await response.json();
+  return requestJson(`${API_BASE}/person-directory?${query}`, { signal }, "Das Personenverzeichnis konnte nicht geladen werden.");
 }
 
 export async function fetchPersonProfile(id: number, signal?: AbortSignal): Promise<PersonDirectoryEntry | null> {
@@ -54,9 +50,5 @@ export async function fetchPersonPhotos(id: number, {
 }: PageOptions & { favoritesOnly?: boolean } = {}): Promise<ImagePage> {
   const query = new URLSearchParams({ offset: String(offset), limit: String(limit) });
   if (favoritesOnly) query.set("favorites_only", "true");
-  const response = await apiFetch(`${API_BASE}/person-directory/${id}/photos?${query}`, { signal });
-  if (!response.ok) {
-    throw new Error(await readApiError(response, "Die Fotos konnten nicht geladen werden."));
-  }
-  return await response.json();
+  return requestJson(`${API_BASE}/person-directory/${id}/photos?${query}`, { signal }, "Die Fotos konnten nicht geladen werden.");
 }

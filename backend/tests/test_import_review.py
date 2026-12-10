@@ -13,7 +13,8 @@ from backend.db import schema
 from backend.services.import_queue import ImportQueue
 from backend.services.import_review import get_import_review, get_import_review_summaries
 from backend.services.pipeline import ImportProcessor
-from backend.services.storage import assign_faces_to_person, list_images_page
+from backend.services.storage import assign_faces_to_person
+from backend.services.image_listing import list_images_page
 
 
 class ImportReviewTest(unittest.TestCase):

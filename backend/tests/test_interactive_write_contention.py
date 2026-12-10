@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from backend import app
 from backend.db import schema
-from backend.services import storage
+from backend.services import person_suggestions, storage
 
 
 class InteractiveWriteContentionTest(unittest.TestCase):
@@ -34,8 +34,8 @@ class InteractiveWriteContentionTest(unittest.TestCase):
                 conn.execute("INSERT INTO face (id, image_id, cluster_id, embedding) VALUES (?, ?, ?, ?)",
                              (face_id, face_id, cluster_id, embedding.tobytes() if cluster_id != 3 else None))
         storage.set_trusted_assignment_examples([2], 1, record_history=False)
-        self.assertTrue(storage.refresh_pending_person_suggestions())
-        [proposal] = storage.list_person_suggestions()
+        self.assertTrue(person_suggestions.refresh_pending_person_suggestions())
+        [proposal] = person_suggestions.list_person_suggestions()
         selection = {"assignments": [dict(
             cluster_id=proposal["cluster_id"], person_id=proposal["person_id"],
             proposal_token=proposal["proposal_token"], face_ids=proposal["face_ids"], scope="detail",
@@ -78,9 +78,10 @@ class InteractiveWriteContentionTest(unittest.TestCase):
         with (closing(TestClient(app.app)) as client,
               closing(schema.get_conn()) as writer,
               patch.object(storage, "get_conn", side_effect=short_wait),
+              patch.object(person_suggestions, "get_conn", side_effect=short_wait),
               patch("backend.error_logging.set_runtime_file_log_level") as set_runtime_level,
               patch.object(app.shared_library_preview, "local_face_history_allowed", return_value=nullcontext(True))):
-            with storage._person_suggestion_epoch_lock:
+            with person_suggestions._person_suggestion_epoch_lock:
                 blocked = submit(client, "POST", "/api/person-suggestions/accept", selection)
                 self.assertEqual(blocked.status_code, 503, blocked.text)
             writer.execute("BEGIN IMMEDIATE")

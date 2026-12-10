@@ -141,6 +141,8 @@ class ExecutionProviderTest(unittest.TestCase):
             ("_last_provider_error", {"new": None}),
             ("ensure_available", {"return_value": "buffalo_l"}),
             ("_canonical_buffalo_weights", {"return_value": None}),
+            # Fake standard packs here test session setup, not checksum pins.
+            ("_pinned_weights_match", {"return_value": True}),
             ("_find_intel_gpu", {"return_value": None}),
         ):
             override = patch(f"backend.models.face_model.{target}", **options)

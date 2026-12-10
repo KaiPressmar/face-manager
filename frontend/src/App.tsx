@@ -624,7 +624,7 @@ const App: React.FC = () => {
             </aside>
           )}
           {libraryNeedsRecovery && page !== "settings" && <div className="workspace-history__notice" role="alert">
-            Die Bibliothek muss nach einer unterbrochenen Wiederherstellung repariert werden.{" "}
+            Die Bibliothek kann gerade nicht geöffnet werden. Den Grund findest du in den Einstellungen.{" "}
             <button type="button" className="secondary-button"
               onClick={() => handleNavigateSettingsSection("daten")}>Wiederherstellung öffnen</button>
           </div>}
