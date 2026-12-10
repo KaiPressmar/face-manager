@@ -9,6 +9,14 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+### Verbessert
+
+### Behoben
+
+## [0.28.0] - 2026-12-10
+
+### Neu
+
 - Umbenennen und Zusammenführen von Personen lässt sich im Änderungsverlauf rückgängig machen und wiederholen.
 
 ### Verbessert
