@@ -14,7 +14,7 @@ import re
 # Base64-encoded raw 32-byte Ed25519 public keys. Several keys allow rotation:
 # a release is accepted if any listed key signed it. While this is empty,
 # updates are verified by their published SHA-256 checksums only.
-UPDATE_SIGNING_PUBLIC_KEYS: tuple[str, ...] = ()
+UPDATE_SIGNING_PUBLIC_KEYS: tuple[str, ...] = ("YymslLP9DOdaJpqqo6NRCYgeKbxhOJUFiodDWwaBVuQ=",)
 
 SIGNATURE_SUFFIX = ".sig"
 _CONTEXT = b"face-manager-update-v1\n"
