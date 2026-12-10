@@ -1,38 +1,32 @@
-# Übergabe: offene Punkte und Release v0.28.0
+# Übergabe für Face Manager v0.28.0
 
-Stand 10. Dezember 2026 · `develop` = `270ca4d` (PR #258, #259, #260 gemergt)
+Stand 10. Dezember 2026. Dieser Branch `ccr-3d4d097f-6x75l1` enthält den geprüften Release-Kandidaten, das lokale Release-Skript und diese Übergabe. Die Veröffentlichung läuft über die bestehenden PRs und `develop` → `main`.
 
-Diese Datei liegt nur auf dem Branch `ccr-3d4d097f-6x75l1`. Sie fasst zusammen, was nach der Architektur-Härtung noch zu tun ist, und beschreibt das Release-Skript `scripts/face-manager-release.sh`.
+## Erledigt
 
-## 1. Was bereits in `develop` ist
+| Schritt | Stand |
+| --- | --- |
+| App-Änderungen | PRs #258–#260 sind in `develop`. Die Änderungen für Anwender stehen im Changelog unter `0.28.0`. |
+| README und Screenshots | [PR #263](https://github.com/KaiPressmar/face-manager/pull/263) wurde nach grüner CI nach `develop` gemergt. Der Änderungsverlauf wurde bei 1440 × 900 und 390 × 844 mit dem laufenden Release-Kandidaten geprüft und neu aufgenommen. Alle 96 README-Links in das Screenshot-Verzeichnis sind gültig. |
+| Lokale Tests | `./scripts/check-all.sh` bestand für den signierten Release-Stand mit Python 3.10 wie in CI. 1252 Backend-Tests mit einem vorgesehenen Skip, 98 Frontend-Tests, Typprüfung und beide Builds. Die 44 Browser-Prüfgruppen und der separate WLAN-Test mit zwei Geräten bestanden ebenfalls. Zwei zu breite Import-Test-Mocks scheitern unter Python 3.14. |
+| Signierung | Das Repository-Secret `UPDATE_SIGNING_KEY` ist gesetzt. Der abgeglichene öffentliche Schlüssel ist über [PR #264](https://github.com/KaiPressmar/face-manager/pull/264) in `develop` (`f5e3c7e`). Ein lokaler Signaturtest war erfolgreich und erkannte eine veränderte Prüfsumme. Der private Schlüssel liegt auf Kais Rechner unter `~/face-manager-update-signing.key` (Modus `600`). Für die Weiterarbeit sind weder der lokale Rechner noch der private Schlüssel nötig. |
+| Release-Vorbereitung | [PR #265](https://github.com/KaiPressmar/face-manager/pull/265) ist **offen**, Merge-Status **CLEAN**. Der geprüfte Head ist `45d4e9298d968d41f7452566b83aabb892d281ad`. `Metadata and scripts`, `Backend`, `Frontend`, `Preview cache (Windows)` und alle drei Ubuntu-Paketjobs waren grün. `Check release PR test results` wird auf diesem PR erwartungsgemäß übersprungen. Der PR ändert ausschließlich `VERSION`, `CHANGELOG.md`, `frontend/package.json` und `frontend/package-lock.json`. |
+| WLAN-Startseite | GitHub Pages ist auf **GitHub Actions** eingestellt. Die öffentliche URL lieferte vor dem Release HTTP 404. Der Workflow ist in `develop` vorhanden und startet beim Merge nach `main`. |
 
-| Bereich | Inhalt | PR |
-| --- | --- | --- |
-| Datensicherheit | Schema-Version mit Sicherung vor Migrationen, Schutz vor älteren App-Versionen, Prüfung der Modellgewichte, Absturzmarkierung beim Import | #258 |
-| Lizenz | MIT-Lizenz (`LICENSE`), `THIRD_PARTY_NOTICES.md`, Lizenztexte in den Installern, AGPL-Schutz für albumentations | #258, #260 |
-| WLAN-Startseite | Workflow `lan-start-page.yml` veröffentlicht die Startseite über GitHub Pages | #258 |
-| Bedienung | Umbenennen und Zusammenführen von Personen rückgängig machen | #258 |
-| Leistung | Vorberechnete Suchschlüssel für Dateinamen und Ordner | #259 |
-| Wartbarkeit | Aufteilung von `storage.py` und `app.py` in Fachmodule und Router | #259, #260 |
-| Phase 3 | Signierte Updates (vorbereitet), Dekodierung in Hilfsprozessen, Neuberechnung bei Modellwechsel, Clustering-Qualitätsschranke, `useApiResource`, Messung des Vorschau-Speichers unter Windows | #260 |
+## Von hier fortsetzen
 
-Details und Begründungen: `docs/plans/architecture-hardening.md` (Abschnitt „Umsetzungsstand“) und `docs/reviews/architecture-greenfield-2026-12.md`.
+1. Den aktuellen GitHub-Stand prüfen. Wenn #265 noch offen ist, den Head und alle anwendbaren Checks erneut abgleichen. Nur bei grünem unverändertem Head den PR mit `--squash --auto --match-head-commit <verifizierter SHA>` mergen und `state=MERGED` bestätigen. Falls er bereits gemergt ist, direkt weitergehen. **Die Version wurde bereits vorbereitet. Keinen weiteren Versionsbump starten.**
+2. Auf aktuellem `origin/develop` die Version `0.28.0` und den leeren `Unreleased`-Abschnitt prüfen. Einen vorhandenen Release-PR wiederverwenden oder `Release v0.28.0` von `develop` nach `main` öffnen. Die PR-Vorlage liegt unter `.agents/skills/release-cut/assets/release-pr.md`. In den Validierungsnachweisen den lokalen Check (Python 3.10), die Screenshot-Prüfung (#263) und die aktivierte Signierung (#264) eintragen. Falls GitHub `BEHIND` oder `DIRTY` meldet, nach Schritt 7 des Release-Runbooks abgleichen und die Prüfungen für den neuen Head abwarten.
+3. Die erfolgreiche CI für den aktuellen Head und `Require develop as source` abwarten. Den Release-PR per Merge-Commit mit `--merge --auto --match-head-commit <verifizierter SHA>` mergen. Den Merge-Commit festhalten. GitHub Actions erzeugt Tag und Release. Parallel auf `main` startet der Workflow **WLAN start page**.
+4. Auf die erfolgreiche **CI** für den Merge-Commit und den Workflow **Publish Release** warten. Prüfen, dass `v0.28.0` auf den Merge-Commit zeigt und das Release veröffentlicht ist. Der aktuelle Workflow liefert **fünf** Installer (Windows Standard und GPU, Ubuntu 22.04, 24.04 und 26.04). Für jeden die passende `.sha256` und `.sig` prüfen. Die Signaturen mit `scripts/update-signing-key.py verify` und dem eingecheckten öffentlichen Schlüssel validieren. Installergrößen und SHA-256 im Abschlussbericht nennen. Installer-Jobs nur bei einem nachgewiesenen vorübergehenden Infrastrukturfehler erneut starten.
+5. Den erfolgreichen Pages-Deploy und HTTP 200 für [die WLAN-Startseite](https://kaipressmar.github.io/face-manager/) prüfen. `main` und `develop` synchronisieren und den Stand dokumentieren. Die frühere WLAN-Adresse für ältere Installationen erreichbar lassen. Der Übergabe-Branch enthält eigene Dateien und bleibt als Referenz erhalten.
 
-## 2. Offene Punkte für den Maintainer
+Detailablauf in [CONTRIBUTING.md](../../CONTRIBUTING.md) und im [Release-Cut-Runbook](../../.agents/skills/release-cut/SKILL.md). Das lokale Skript stammt aus dem ursprünglichen Arbeitsstand. Es beschreibt einzelne Rückfragen und prüft nur drei Installer. Für die Fortsetzung den aktuellen GitHub-Stand und die fünf Installer aus `.github/workflows/release.yml` verwenden.
 
-### Vor dem nächsten Release (Pflicht)
+## Weitere optionale Aufgaben
 
-1. **GitHub Pages einschalten.** Settings → Pages → Source: **GitHub Actions**. Ohne diese Einstellung ist die neue WLAN-Startseite (`https://kaipressmar.github.io/face-manager/`) nicht erreichbar. Das Release-Skript erledigt das in Schritt 1 über die GitHub-API.
-
-### Optional
-
-2. **Update-Signatur aktivieren.** Ohne Schlüssel bleiben Updates wie bisher nur über SHA-256 geprüft. Das Skript erledigt alles in Schritt 2:
-   - Schlüssel erzeugen (`~/face-manager-update-signing.key`)
-   - Secret `UPDATE_SIGNING_KEY` setzen
-   - öffentlichen Schlüssel per PR in `backend/services/update_signing.py` eintragen
-
-   Danach den privaten Schlüssel **offline sichern und vom Rechner löschen**. Rotation und Notfall: `CONTRIBUTING.md`, Abschnitt „Release invariants“.
-3. **Kostenlose Windows-Signierung beantragen** bei der [SignPath Foundation](https://signpath.org/). Ohne Authenticode-Signatur zeigt Windows beim Installieren eine Warnung (SmartScreen). Nicht nötig für dieses Release.
+- Den privaten Schlüssel bei Bedarf offline sichern. Der Wert gehört weder ins Repository noch in PRs oder Chat.
+- Authenticode-Signierung unter Windows ist separat. Eine Bewerbung etwa bei der SignPath Foundation kann der Maintainer später einreichen.
 
 ### Bekannte Grenzen, ohne Handlungsbedarf
 
@@ -48,50 +42,3 @@ Details und Begründungen: `docs/plans/architecture-hardening.md` (Abschnitt „
   - die Lizenzen der einzelnen Bibliotheken im Ubuntu-Wheel von OpenVINO
   - `easydict` (LGPL-3.0) liegt im Ubuntu-Paket als Quelltext bei, wird aber nicht importiert. Siehe `THIRD_PARTY_NOTICES.md`.
 - **InsightFace-Gewichte:** nur für nicht-kommerzielle Forschung. Eine kommerzielle Nutzung bräuchte eine Lizenz von InsightFace oder ein anderes Modell; die Neuberechnung bei Modellwechsel ist dafür vorbereitet.
-
-## 3. Release mit dem Skript
-
-Vorgesehene Version: **0.28.0** (`minor`, weil `Unreleased` eine neue Funktion enthält).
-
-### Voraussetzungen
-
-- `git`, `gh` (angemeldet mit Admin-Rechten auf `KaiPressmar/face-manager`), `python3`, `npm`
-- Entwicklungsumgebung: `./scripts/setup-dev.sh` (für `check-all.sh` und das Signaturwerkzeug)
-- sauberer Arbeitsbaum
-
-### Aufruf (im VS-Code-Terminal, Wurzelordner des Repos)
-
-```bash
-git fetch origin
-git switch ccr-3d4d097f-6x75l1        # dieser Branch mit Skript und Übergabe
-./scripts/face-manager-release.sh minor
-```
-
-Das Skript kopiert sich beim Start in einen temporären Ordner. Es läuft daher weiter, wenn es selbst auf `develop` wechselt, wo es die Datei nicht gibt.
-
-| Schritt | Was passiert | Rückfrage |
-| --- | --- | --- |
-| 1 | GitHub Pages auf „GitHub Actions“ stellen | – |
-| 2 | Optional: Signaturschlüssel, Secret, PR mit öffentlichem Schlüssel, CI abwarten, Squash-Merge | ja/nein, vor dem Merge |
-| 3 | Screenshot-Prüfung bestätigen, `release-version.sh`, Versionshinweise ansehen oder bearbeiten, `check-all.sh`, Vorbereitungs-PR nach `develop`, CI, Squash-Merge | Screenshots, Version, Merge |
-| 4 | Release-PR `develop` → `main`, CI inkl. „Require develop as source“, Merge-Commit | Merge |
-| 5 | CI auf `main` und „Publish Release“ abwarten; Tag, Entwurfsstatus, drei Installer, Prüfsummen und ggf. `.sig` prüfen | – |
-| 6 | Veröffentlichung der WLAN-Startseite prüfen, lokale `main`/`develop` aktualisieren | – |
-
-### Optionen
-
-- `--from N` setzt nach einer Unterbrechung bei Schritt N fort, z. B. `./scripts/face-manager-release.sh --from 4`.
-- `--skip-signing` überspringt Schritt 2.
-- `patch`, `major` oder `X.Y.Z` statt `minor`.
-
-### Wenn etwas schiefgeht
-
-- **CI rot:** Das Skript bricht mit dem passenden `gh`-Befehl ab. Fehler per PR in `develop` beheben und mit `--from` fortsetzen.
-- **Release-PR „BEHIND“ oder „DIRTY“:** `develop` erst mit `main` abgleichen. Die Anleitung steht in `.agents/skills/release-cut/SKILL.md`, Schritt 7.
-- **Installer-Job fehlgeschlagen:** `gh run view <id> --log-failed`. Nur bei klar vorübergehenden Fehlern `gh run rerun <id> --failed`. Nie selbst taggen oder ein Release anlegen.
-- **Getestet:** Lokal getestet sind die Versionsvorbereitung (0.27.0 → 0.28.0, genau vier Dateien), die Ausgabe der Versionshinweise und das Eintragen des Signaturschlüssels samt Changelog-Eintrag. Die Schritte, die GitHub ändern, sind nicht im Trockenlauf getestet.
-
-## 4. Danach
-
-- Ältere App-Versionen öffnen weiter die bisherige Startseiten-Adresse. Sie sollte erreichbar bleiben, bis die meisten Installationen 0.28.0 nutzen (`docs/plans/architecture-hardening.md`, B6).
-- Diesen Branch nach dem Release löschen oder auf `develop` zurücksetzen. Die Übergabe-Datei gehört nicht nach `develop`.

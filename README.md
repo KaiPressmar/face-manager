@@ -30,7 +30,7 @@ sudo apt install ./face-manager_X.Y.Z_ubuntu-22.04_amd64.deb
 
 Öffne Face Manager im Anwendungsmenü. Bei der ersten Gesichtserkennung lädt die Desktop-App das Gesichtsmodell bei Bedarf herunter.
 
-Unter **Einstellungen → Updates → Jetzt nach Updates suchen** kannst du prüfen, ob eine neue Version verfügbar ist. Wähle **Update herunterladen** und anschließend **Update installieren**. Unter Ubuntu schließt sich Face Manager und du bestätigst die Installation im Terminal. Falls dein System den Start der Installation aus der App nicht unterstützt, erreichst du das Paket über **GitHub öffnen**.
+Unter **Einstellungen → Updates → Jetzt nach Updates suchen** kannst du prüfen, ob eine neue Version verfügbar ist. Wähle **Update herunterladen** und anschließend **Update installieren**. Face Manager prüft vor der Installation die digitale Signatur des Updates. Unter Ubuntu schließt sich Face Manager und du bestätigst die Installation im Terminal. Falls dein System den Start der Installation aus der App nicht unterstützt, erreichst du das Paket über **GitHub öffnen**.
 
 Beim manuellen Update unter Windows wähle **Keep current data and update the application (recommended)**, falls der Installer nachfragt. Windows SmartScreen kann beim unsignierten Installer einen Hinweis anzeigen. [Versionshinweise](CHANGELOG.md)
 
@@ -237,9 +237,11 @@ Wenn du einen gemeinsamen Ordner eingerichtet hast, kannst du hier abweichende Z
 <details>
 <summary>Änderungsverlauf und Gesichter manuell markieren</summary>
 
-Im **Änderungsverlauf** siehst du kürzlich ausgeführte Aktionen. In sehr schmalen Prüfansichten öffnest du ihn über **Verlauf**. Unterstützte Änderungen an der lokalen Bibliothek kannst du mit **Rückgängig** zurücknehmen und mit **Wiederholen** erneut ausführen. Auch umbenannte oder zusammengeführte Personen kannst du dort zurücksetzen, solange beide Personen und ihre Gesichter seitdem unverändert sind.
+Im **Änderungsverlauf** siehst du kürzlich ausgeführte Aktionen. Mit **Rückgängig** und **Wiederholen** kannst du unterstützte Änderungen wie das Umbenennen und Zusammenführen von Personen zurücknehmen und erneut ausführen. Das geht, solange die betroffenen Personen und ihre Gesichter seitdem unverändert sind. Im schmalen Fenster findest du beide Aktionen im Dialog unter **Verlauf**.
 
-![Dialog mit den zuletzt ausgeführten Änderungen](docs/screenshots/people-history.webp)
+![Änderungsverlauf mit einer Umbenennung und einer wiederholten Zusammenführung](docs/screenshots/people-history.webp)
+
+[Änderungsverlauf mit Rückgängig und Wiederholen im schmalen Fenster](docs/screenshots/people-history-compact.webp)
 
 Fehlt ein Gesicht, öffne das Foto und wähle **Gesicht markieren**. Ziehe einen Rahmen auf oder wähle **Zwei Ecken antippen**. Wähle danach die passende Person.
 

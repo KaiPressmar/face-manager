@@ -124,6 +124,8 @@ class UbuntuUpdateTest(unittest.TestCase):
                 "backend.services.update_manager.get_build_variant", return_value="linux"
             ), patch(
                 "backend.services.update_manager.terminal_command", return_value=command
+            ), patch(
+                "backend.services.update_signing.UPDATE_SIGNING_PUBLIC_KEYS", ()
             ), patch("backend.services.update_manager.launch_ubuntu_installer") as handoff:
                 with patch("backend.services.update_manager._shutdown_callback", None):
                     self.assertFalse(manager.can_install())
