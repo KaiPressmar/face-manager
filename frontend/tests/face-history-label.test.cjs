@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const load = require('./load-typescript.cjs');
 const {
-  describeFaceHistoryAction, describeHistorySource, nextHistoryCount, visibleHistoryCount,
+  canShowMoreHistory, describeFaceHistoryAction, describeHistorySource, nextHistoryLimit,
 } = load('src/utils/faceHistoryLabel.ts');
 
 const label = (name) => name.split(' ')[0];
@@ -33,11 +33,16 @@ test('the source people are listed briefly', () => {
   assert.equal(describeHistorySource(['A', 'B', 'C', 'D'], label), 'Von „A“, „B“ und 2 weiteren');
 });
 
-test('"Mehr anzeigen" grows the list by ten and never past the total', () => {
-  assert.equal(visibleHistoryCount(50, 0), 10);
-  assert.equal(visibleHistoryCount(4, 0), 4);
-  assert.equal(nextHistoryCount(50, 0), 20);
-  assert.equal(nextHistoryCount(50, 20), 30);
-  assert.equal(nextHistoryCount(25, 20), 25);
-  assert.equal(nextHistoryCount(10, 0), 10);
+test('"Mehr anzeigen" asks the server for ten more entries, up to the fifty it keeps', () => {
+  assert.equal(nextHistoryLimit(10), 20);
+  assert.equal(nextHistoryLimit(40), 50);
+  assert.equal(nextHistoryLimit(50), 50);
+  assert.equal(nextHistoryLimit(3), 20);
+});
+
+test('the button appears only after a full page that is below the server maximum', () => {
+  assert.equal(canShowMoreHistory(10, 10), true);
+  assert.equal(canShowMoreHistory(4, 10), false);
+  assert.equal(canShowMoreHistory(20, 20), true);
+  assert.equal(canShowMoreHistory(50, 50), false);
 });

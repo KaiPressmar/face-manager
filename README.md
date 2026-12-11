@@ -241,7 +241,7 @@ Wenn du einen gemeinsamen Ordner eingerichtet hast, kannst du hier abweichende Z
 <details>
 <summary>Änderungsverlauf und Gesichter manuell markieren</summary>
 
-Im **Änderungsverlauf** siehst du kürzlich ausgeführte Aktionen, darunter auch angenommene Sammelvorschläge. Mit **Rückgängig** und **Wiederholen** kannst du unterstützte Änderungen wie das Umbenennen und Zusammenführen von Personen zurücknehmen und erneut ausführen. Das geht, solange die betroffenen Personen und ihre Gesichter seitdem unverändert sind. Im schmalen Fenster findest du beide Aktionen im Dialog unter **Verlauf**.
+Im **Änderungsverlauf** siehst du kürzlich ausgeführte Aktionen, darunter auch angenommene Sammelvorschläge. Zu jeder Änderung siehst du Vorschaubilder der betroffenen Gesichter und, wenn bekannt, die Person, aus der sie kamen. **Mehr anzeigen** lädt ältere Einträge nach, bis zu 50. Mit **Rückgängig** und **Wiederholen** kannst du unterstützte Änderungen wie das Umbenennen und Zusammenführen von Personen zurücknehmen und erneut ausführen. Das geht, solange die betroffenen Personen und ihre Gesichter seitdem unverändert sind. Im schmalen Fenster findest du beide Aktionen im Dialog unter **Verlauf**.
 
 ![Änderungsverlauf mit einer Umbenennung und einer wiederholten Zusammenführung](docs/screenshots/people-history.webp)
 

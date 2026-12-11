@@ -14,6 +14,7 @@ from backend.db import schema
 from backend.services import reclustering
 from backend.services import face_action_history, storage
 from backend.services.shared_libraries import SharedLibraries
+from backend.tests.router_endpoints import person_endpoints
 
 
 class FaceActionHistoryTest(unittest.TestCase):
@@ -238,6 +239,76 @@ class FaceActionHistoryTest(unittest.TestCase):
                 self.replay(history=action)
         self.assertEqual(self.faces(), changed)
         self.assertEqual(app.api_face_action_history(), action)
+
+    def test_entries_show_a_few_faces_and_the_people_they_came_from(self):
+        app.api_batch_update_faces({"action": "assign_person", "face_ids": [1, 2], "person_name": "Ben"})
+        app.api_batch_update_faces({"action": "mark_unknown_person", "face_ids": [2]})
+        app.api_batch_update_faces({"action": "mark_not_face", "face_ids": [4]})
+        entries = app.api_face_action_history()["entries"]
+        self.assertEqual([(entry["action"], entry["face_ids"], entry["source_person_names"]) for entry in entries], [
+            ("mark_not_face", [4], []),
+            ("mark_unknown_person", [2], ["Ben"]),
+            ("assign_person", [1, 2], ["Anna"]),
+        ])
+        # The target person is never listed as a source.
+        app.api_batch_update_faces({"action": "assign_person", "face_ids": [1], "person_name": "Ben"})
+        self.assertEqual(app.api_face_action_history()["entries"][0]["source_person_names"], [])
+
+    def test_entries_keep_at_most_six_faces_and_five_source_names(self):
+        faces = ", ".join(f"({10 + index}, 1, {20 + index}, 'active', 10, 10, 10, 10)" for index in range(8))
+        clusters = ", ".join(f"({20 + index}, NULL, {30 + index})" for index in range(8))
+        people = ", ".join(f"({30 + index}, 'Quelle {index}')" for index in range(8))
+        self.execute(f"INSERT INTO person(id, name) VALUES {people}; INSERT INTO cluster(id, label, person_id) VALUES {clusters};"
+                     f"INSERT INTO face(id, image_id, cluster_id, review_status, bbox_x, bbox_y, bbox_w, bbox_h) VALUES {faces};")
+        app.api_batch_update_faces({"action": "assign_person", "face_ids": list(range(10, 18)), "person_name": "Ben"})
+        entry = app.api_face_action_history()["entries"][0]
+        self.assertEqual(entry["face_count"], 8)
+        self.assertEqual(entry["face_ids"], list(range(10, 16)))
+        self.assertEqual(entry["source_person_names"], [f"Quelle {index}" for index in range(5)])
+
+    def test_history_limit_defaults_to_ten_and_is_capped_at_fifty(self):
+        for index in range(12):
+            app.api_batch_update_faces({"action": "assign_person", "face_ids": [1], "person_name": "Ben" if index % 2 == 0 else "Anna"})
+        self.assertEqual(len(app.api_face_action_history()["entries"]), 10)
+        self.assertEqual(len(app.api_face_action_history(limit=11)["entries"]), 11)
+        self.assertEqual(len(app.api_face_action_history(limit=1)["entries"]), 1)
+        self.assertEqual(len(app.api_face_action_history(limit=50)["entries"]), 12)
+        self.assertEqual(app.api_face_action_history(limit=50)["entries"][0]["id"], app.api_face_action_history()["entries"][0]["id"])
+        # The endpoint bounds the parameter; the service clamps it for any other caller.
+        self.assertEqual(len(face_action_history.face_action_history("library", limit=500)["entries"]), 12)
+        self.assertEqual(len(face_action_history.face_action_history("library", limit=0)["entries"]), 1)
+        limit = next(parameter for parameter in __import__("inspect").signature(app.api_face_action_history).parameters.values())
+        metadata = limit.annotation.__metadata__[0]
+        self.assertEqual((metadata.metadata[0].ge, metadata.metadata[1].le), (1, 50))
+
+    def test_person_entries_list_moved_faces_for_merges_only(self):
+        for name in ("notify_clusters_changed", "mark_cluster_assignments_dirty", "reset_import_resources"):
+            patcher = patch.object(app, name)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        endpoints = person_endpoints()
+        endpoints["api_rename_person"](2, {"name": "Benno", "expected_target_person_id": None, "expected_source_name": "Ben"})
+        renamed = app.api_face_action_history()["entries"][0]
+        self.assertEqual(renamed["action"], "rename_person")
+        self.assertNotIn("face_ids", renamed)
+        endpoints["api_rename_person"](1, {"name": "Benno", "expected_target_person_id": 2, "expected_source_name": "Anna"})
+        merged = app.api_face_action_history()["entries"][0]
+        self.assertEqual((merged["action"], merged["face_ids"], merged["source_person_names"]),
+                         ("merge_persons", [1, 2], ["Anna"]))
+
+    def test_blocked_shared_history_lists_no_entries_for_any_limit(self):
+        app.api_batch_update_faces({"action": "assign_person", "face_ids": [1], "person_name": "Ben"})
+        coordinator = SharedLibraries()
+        profile = Mock()
+        profile.snapshot.return_value = {"source_path": "shared", "write_enabled": True, "paused": True}
+        coordinator._profiles["library"] = profile
+        with (
+            patch("backend.app.shared_library_preview", coordinator),
+            patch.object(coordinator, "write_available", return_value=True),
+        ):
+            blocked = app.api_face_action_history(limit=50)
+        self.assertTrue(blocked["blocked_reason"])
+        self.assertEqual(blocked["entries"], [])
 
     def test_writable_share_blocks_history_but_allows_regular_assignment(self):
         initial = app.api_batch_update_faces({"action": "assign_person", "face_ids": [1], "person_name": "Ben"})

@@ -53,13 +53,15 @@ export function describeHistorySource(names: readonly string[] | null | undefine
 }
 
 export const HISTORY_PAGE_SIZE = 10;
+export const HISTORY_MAX_ENTRIES = 50;
 export const HISTORY_THUMBNAILS = 4;
 
-/** Entries shown so far; "Mehr anzeigen" raises the count by one page. */
-export function visibleHistoryCount(total: number, shown: number): number {
-  return Math.min(total, Math.max(HISTORY_PAGE_SIZE, shown));
+/** The server returns at most `limit` entries; a full page means there may be more. */
+export function canShowMoreHistory(entryCount: number, limit: number): boolean {
+  return limit < HISTORY_MAX_ENTRIES && entryCount >= limit;
 }
 
-export function nextHistoryCount(total: number, shown: number): number {
-  return Math.min(total, visibleHistoryCount(total, shown) + HISTORY_PAGE_SIZE);
+/** "Mehr anzeigen" asks for one more page of entries, never more than the server keeps. */
+export function nextHistoryLimit(limit: number): number {
+  return Math.min(HISTORY_MAX_ENTRIES, Math.max(HISTORY_PAGE_SIZE, limit) + HISTORY_PAGE_SIZE);
 }

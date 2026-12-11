@@ -16,7 +16,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
-- Der Änderungsverlauf beschreibt zugeordnete Sammelvorschläge mit Person und Anzahl der Gesichter.
+- Der Änderungsverlauf zeigt bis zu 50 Änderungen („Mehr anzeigen“), kleine Vorschaubilder der betroffenen Gesichter und die Person, aus der sie kamen. Zugeordnete Sammelvorschläge sind darin erkennbar.
 - Gesichtsvorschläge sind schneller verfügbar. Du kannst geladene Vorschläge bereits zuordnen, während weitere Vorschauen noch laden.
 - Face Manager fasst ähnliche Gesichter zu weniger, dafür größeren Gruppen zusammen. Unter „Ohne Namen“ findest du dadurch weniger Kleinstgruppen, und die Gesichter einer Person verteilen sich auf weniger Teilgruppen. Gesichter verschiedener Personen, getrennte Gesichter und abgelehnte Vorschläge bleiben weiterhin getrennt.
 - Nach dem Update gruppiert Face Manager die Gesichter einmalig automatisch im Hintergrund neu. Zuordnungen zu Personen bleiben erhalten, und selbst gewählte Einstellungen für die Gruppierung werden nicht überschrieben.

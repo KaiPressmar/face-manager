@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
-  faceCropUrl, fetchFaceActionHistory, replayFaceAction, type FaceActionHistory as History, type FaceHistoryAction,
+  faceCropUrl, replayFaceAction, type FaceActionHistory as History, type FaceHistoryAction,
 } from "../../utils/api";
+import { fetchFaceActionHistoryEntries } from "../../utils/faceHistoryApi";
 import {
-  describeFaceHistoryAction, describeHistorySource, HISTORY_THUMBNAILS, nextHistoryCount, visibleHistoryCount,
-  type FaceHistoryLabelEntry,
+  canShowMoreHistory, describeFaceHistoryAction, describeHistorySource, HISTORY_PAGE_SIZE, HISTORY_THUMBNAILS,
+  nextHistoryLimit, type FaceHistoryLabelEntry,
 } from "../../utils/faceHistoryLabel";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { subscribeToTopic } from "../../utils/events";
@@ -38,10 +39,12 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
   const dialog = useRef<HTMLElement>(null);
   useModalFocus(dialog, () => setOpen(false), !busy, open && active);
   useEffect(() => { if (!active) setOpen(false); }, [active]);
-  useEffect(() => { if (!open) setShownEntries(0); }, [open]);
+  useEffect(() => { if (!open) setEntryLimit(HISTORY_PAGE_SIZE); }, [open]);
   const [history, setHistory] = useState<History>();
   const [loadError, setLoadError] = useState("");
-  const [shownEntries, setShownEntries] = useState(0);
+  const [entryLimit, setEntryLimit] = useState(HISTORY_PAGE_SIZE);
+  const limitRef = useRef(HISTORY_PAGE_SIZE);
+  limitRef.current = entryLimit;
   const [feedback, setFeedback] = useState<{ message: string; error?: boolean }>();
   useEffect(() => { if (!active) setFeedback(undefined); }, [active]);
   useEffect(() => { setFeedback(undefined); }, [scope]);
@@ -60,7 +63,7 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
     requestRef.current?.abort();
     requestRef.current = request;
     try {
-      const current = await fetchFaceActionHistory(request.signal);
+      const current = await fetchFaceActionHistoryEntries(limitRef.current, request.signal);
       if (request.signal.aborted) return;
       setHistory(current);
       setLoadError("");
@@ -90,7 +93,7 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
       unsubscribe();
       requestRef.current?.abort();
     };
-  }, [active, reload, revision]);
+  }, [active, reload, revision, entryLimit]);
 
   const replay = async (mode: "undo" | "redo") => {
     const action = history?.[mode];
@@ -104,6 +107,8 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
       const result = await replayFaceAction(mode, history, action);
       requestRef.current?.abort();
       setHistory(result.history);
+      // The replay answers with the default ten entries; fetch the longer list again.
+      if (limitRef.current > HISTORY_PAGE_SIZE) void reload();
       await onChanged();
       setFeedback({ message: `${mode === "undo" ? "Rückgängig gemacht" : "Wiederholt"}: ${describeFaceAction(result.action)}.` });
       if (hadFocus) window.requestAnimationFrame(() => {
@@ -151,7 +156,7 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
         {compact && controls && <div className="face-action-history__tools">{controls}</div>}
         {history.blocked_reason ? <p>{history.blocked_reason}</p> : history.entries.length > 0 ? <>
           <ol>
-            {history.entries.slice(0, visibleHistoryCount(history.entries.length, shownEntries)).map((entry) => {
+            {history.entries.map((entry) => {
               // The server may add the affected faces and the source people to an entry; show them when present.
               const detail: FaceHistoryLabelEntry = entry;
               const source = describeHistorySource(detail.source_person_names, personLabel);
@@ -168,9 +173,9 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
               </li>;
             })}
           </ol>
-          {history.entries.length > visibleHistoryCount(history.entries.length, shownEntries) &&
+          {canShowMoreHistory(history.entries.length, entryLimit) &&
             <button type="button" className="secondary-button face-action-history__more"
-              onClick={() => setShownEntries(nextHistoryCount(history.entries.length, shownEntries))}>
+              onClick={() => setEntryLimit(nextHistoryLimit(entryLimit))}>
               Mehr anzeigen
             </button>}
         </> : <p>Noch keine umkehrbaren Änderungen.</p>}
