@@ -7,6 +7,7 @@ an app helper before calling these functions sees the patched helper.
 from backend import app
 from backend.api.image_renames import create_image_renames_router
 from backend.api.images import create_images_router
+from backend.api.person_batch import create_person_batch_router
 from backend.api.persons import create_persons_router
 from backend.api.reclustering import create_reclustering_router
 from backend.api.suggestions import create_suggestions_router
@@ -54,4 +55,15 @@ def image_endpoints():
 def recluster_endpoints():
     return _endpoints(create_reclustering_router(
         app.safe_cluster_mutation, app.idle_recluster_scheduler, app.schedule_full_recluster,
+    ))
+
+
+def person_batch_endpoints():
+    return _endpoints(create_person_batch_router(
+        safe_cluster_mutation=app.safe_cluster_mutation,
+        handle_sqlite_write_contention=app._handle_sqlite_write_contention,
+        shared_library_preview=app.shared_library_preview,
+        notify_clusters_changed=app.notify_clusters_changed,
+        mark_cluster_assignments_dirty=app.mark_cluster_assignments_dirty,
+        reset_import_resources=app.reset_import_resources,
     ))

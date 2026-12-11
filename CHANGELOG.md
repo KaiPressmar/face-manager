@@ -11,6 +11,8 @@ Requests, nicht in diese Versionshinweise.
 
 - Im Personenprofil siehst du direkt passende unbenannte Gesichter und Hinweise auf bestehende Zuordnungen, die sich zu prüfen lohnen.
 - In den Gesamtlisten für Vorschläge und Prüfhinweise kannst du Personen nach Namen suchen und die Einträge alphabetisch sortieren.
+- Sammelvorschläge pro Person: Face Manager schlägt auch einzelne Gesichter und Kleinstgruppen vor, die eindeutig zu einer bekannten Person passen. Du bestätigst alle mit einem Schritt; abgelehnte Gesichter werden nicht erneut vorgeschlagen, auch nach einer Neugruppierung.
+- Im Personenprofil zeigt „Untypischste zuerst“ die Gesichter, die am wenigsten zur Person passen, mit einem kurzen Grund wie „Ähnelt eher …“.
 
 ### Verbessert
 
