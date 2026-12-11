@@ -7,6 +7,7 @@ from time import monotonic, sleep
 
 from ..db.schema import FACE_REVIEW_STATUS_ACTIVE, get_conn
 from .assignment_review_metadata import preserve_metadata_during_regrouping
+from .cluster_identity import load_previous_clusters, reuse_cluster_ids
 from .comparable_embeddings import comparable_embedding_condition
 from .face_action_history import face_action_watch_available, pause_face_action_watch
 from .storage import (
@@ -320,14 +321,19 @@ def _read_recluster_group(cur, person_id, capture_projection, image_join):
     with _recluster_snapshot(cur) as version:
         face_ids = _load_recluster_group_face_ids(cur, person_id)
         if not face_ids:
-            return version, face_ids, [], None
+            return version, face_ids, [], None, ({}, {})
         _replace_recluster_temp_ids(cur, _RECLUSTER_FACE_IDS_TABLE, face_ids)
         rows = _load_recluster_target_rows(cur, capture_projection, image_join, unclaimed_only=False)
-        return version, face_ids, rows, get_clustering_profile(cur)
+        previous = load_previous_clusters(cur, _RECLUSTER_FACE_IDS_TABLE)
+        return version, face_ids, rows, get_clustering_profile(cur), previous
 
 
-def _write_recluster_group(cur, person_id, face_ids, partition, *, history_watch_enabled):
-    """Apply a validated partition and keep the group's evidence intact."""
+def _write_recluster_group(cur, person_id, face_ids, partition, *, history_watch_enabled, existing_cluster_ids=()):
+    """Apply a validated partition and keep the group's evidence intact.
+
+    ``existing_cluster_ids`` lists old clusters the partition keeps, so an
+    unchanged group retains its ID (see ``cluster_identity``).
+    """
     if face_ids:
         with (pause_face_action_watch(cur, enabled=history_watch_enabled),
               preserve_metadata_during_regrouping(cur)):
@@ -335,7 +341,7 @@ def _write_recluster_group(cur, person_id, face_ids, partition, *, history_watch
             # Write the final membership in one pass so it never needs detaching.
             _apply_inbox_partition(
                 cur, face_ids, partition, enforce_separations=person_id is None,
-                person_id=person_id, only_unclaimed=False,
+                existing_cluster_ids=existing_cluster_ids, person_id=person_id, only_unclaimed=False,
             )
     _clear_dirty_recluster_person(cur, person_id)
 
@@ -396,7 +402,7 @@ def recluster_all_active_faces(
             nonlocal total_faces, reported_faces, previous_group_plan
             stage("processing")
             check_database_identity()
-            version, face_ids, rows, profile = _read_recluster_group(
+            version, face_ids, rows, profile, previous = _read_recluster_group(
                 cur, person_id, capture_projection, image_join,
             )
             previous_total = total_faces
@@ -428,7 +434,12 @@ def recluster_all_active_faces(
                 ) if rows else None
                 observe("plan", monotonic() - started)
             previous_group_plan = face_ids, rows, profile, partition
-            return version, face_ids, partition
+            # Map identities from this snapshot, not the cached plan's: the
+            # old clusters may have changed even when the inputs did not.
+            started = monotonic()
+            partition, reused_cluster_ids = reuse_cluster_ids(partition, *previous)
+            observe("identity", monotonic() - started)
+            return version, face_ids, partition, reused_cluster_ids
 
         for person_id in groups:
             previous_group_plan = None
@@ -441,7 +452,7 @@ def recluster_all_active_faces(
                 try:
                     # Read only after admission. The group may have changed
                     # while the worker was waiting for several review writes.
-                    version, face_ids, partition = plan(plan_group, person_id)
+                    version, face_ids, partition, reused_cluster_ids = plan(plan_group, person_id)
                 except _ReclusterInterrupted:
                     interrupted = True
                     break
@@ -475,6 +486,7 @@ def recluster_all_active_faces(
                         break
                     _write_recluster_group(
                         cur, person_id, face_ids, partition, history_watch_enabled=history_watch_enabled,
+                        existing_cluster_ids=reused_cluster_ids,
                     )
                     committing_since = monotonic()
                     cur.execute("COMMIT")
