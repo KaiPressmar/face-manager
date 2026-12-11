@@ -562,6 +562,9 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
         ?.querySelector<HTMLButtonElement>("[data-review-profile-link]") : null;
       returnToProfileLink.current = false;
       (opener ?? heading)?.focus();
+      if (!opener && window.matchMedia("(max-height: 660px)").matches) {
+        heading?.scrollIntoView({ block: "start" });
+      }
     } else if (!caseId) {
       titleRef.current?.focus({ preventScroll: true });
     }
