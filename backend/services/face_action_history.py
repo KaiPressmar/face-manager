@@ -13,7 +13,7 @@ from .assignment_review_metadata import assignment_metadata_available
 _ACTIONS = (
     "assign_person", "mark_unknown_person", "mark_not_face", "move_to_unnamed", "restore_to_review",
     "trust_example", "untrust_example", "reject_person",
-    "accept_person_suggestions", "accept_review_suggestions",
+    "accept_person_suggestions", "accept_review_suggestions", "accept_person_batch",
     "split_weak_pair", "confirm_weak_pair",
 )
 _PERSON_ACTIONS = ("rename_person", "merge_persons")
@@ -186,7 +186,7 @@ def record_face_action(cur, face_ids, action, mutation, *, case_id=None):
     person_names = {row["person_name"] for row in current}
     cur.executemany("INSERT OR IGNORE INTO face_action_watch(face_id) VALUES (?)", ((row["id"],) for row in previous))
     person_name = next(iter(person_names)) \
-        if len(person_names) == 1 and action in ("assign_person", "accept_person_suggestions") else None
+        if len(person_names) == 1 and action in ("assign_person", "accept_person_suggestions", "accept_person_batch") else None
     return result, _append_history(cur, action, person_name, len(changed), previous, current)
 
 

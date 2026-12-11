@@ -39,6 +39,7 @@ from .api.albums import router as albums_router
 from .api.favorites import router as favorites_router
 from .api.image_renames import create_image_renames_router
 from .api.images import create_images_router
+from .api.person_batch import create_person_batch_router
 from .api.persons import create_persons_router
 from .api.reclustering import create_reclustering_router
 from .api.import_sources import create_import_sources_router, normalized_source_path
@@ -205,6 +206,7 @@ from .services.person_suggestions import (
     is_person_suggestion_epoch_current,
     refresh_person_suggestions_in_background,
 )
+from .services.person_face_scoring import refresh_person_face_scores_in_background
 from .services.storage import (
     CLUSTERING_RECIPE_VERSION,
     DEFAULT_AUTOMATIC_UPDATE_CHECKS,
@@ -1002,10 +1004,15 @@ def _review_work_may_continue(worker) -> bool:
             and is_backend_idle_for_reclustering())
 
 
+def _refresh_person_suggestion_work() -> bool:
+    may_continue = lambda: _review_work_may_continue(person_suggestion_worker)  # noqa: E731
+    published = refresh_person_suggestions_in_background(_person_suggestion_work_ready, may_continue)
+    return refresh_person_face_scores_in_background(_person_suggestion_work_ready, may_continue) or published
+
+
 person_suggestion_worker = PersonSuggestionWorker(
     _person_suggestion_work_ready,
-    lambda: refresh_person_suggestions_in_background(_person_suggestion_work_ready,
-                                                     lambda: _review_work_may_continue(person_suggestion_worker)),
+    _refresh_person_suggestion_work,
     lambda: event_hub.publish("person-suggestions", {}),
     work_slot=lambda: photo_work.slot("person-suggestions", _person_suggestion_work_ready),
 )
@@ -1043,7 +1050,7 @@ geo_backfill.work_slot = lambda: photo_work.slot(
 
 _VISUAL_FOREGROUND_PREFIXES = (
     "/api/images", "/api/map", "/api/albums", "/api/clusters", "/api/faces",
-    "/api/person-directory", "/api/face-review-groups", "/api/person-suggestions",
+    "/api/person-directory", "/api/face-review-groups", "/api/person-suggestions", "/api/person-batch-suggestions",
     "/api/review-suggestions", "/api/image-renames", "/api/assignment-review",
     "/api/maintenance", "/api/database", "/api/visual-search/query", "/api/visual-search/example",
     "/api/semantic-search/query",
@@ -3075,6 +3082,11 @@ app.include_router(create_suggestions_router(
 ))
 
 
+app.include_router(create_person_batch_router(
+    safe_cluster_mutation=safe_cluster_mutation, handle_sqlite_write_contention=_handle_sqlite_write_contention,
+    shared_library_preview=shared_library_preview, notify_clusters_changed=notify_clusters_changed,
+    mark_cluster_assignments_dirty=mark_cluster_assignments_dirty, reset_import_resources=reset_import_resources,
+))
 app.include_router(create_reclustering_router(safe_cluster_mutation, idle_recluster_scheduler, schedule_full_recluster))
 
 
