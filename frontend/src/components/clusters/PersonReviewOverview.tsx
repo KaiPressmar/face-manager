@@ -4,6 +4,8 @@ import { useApiResource } from "../../hooks/useApiResource";
 import { faceCropUrl, fetchAssignmentReview, fetchPersonSuggestions } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { navigationHash } from "../../utils/navigation";
+import { countFlagged, isFlagged, OUTLIER_PAGE_SIZE } from "../../utils/personOutliers";
+import { fetchPersonOutliers } from "../../utils/personOutliersApi";
 import { caseTitle } from "./assignmentReviewLabels";
 import "./person-review-overview.css";
 
@@ -62,11 +64,21 @@ export default function PersonReviewOverview({ personId, onNavigate }: {
     (signal) => fetchAssignmentReview({ personId, includeArchive: false, limit: PREVIEW_LIMIT, signal }),
     { topics: ["assignment-review", "clusters"], shouldReload: refreshAfterClusterChange, debounceMs: 200 },
   );
+  const outliers = useApiResource(
+    `person-outliers-overview:${personId}`,
+    (signal) => fetchPersonOutliers(personId, { limit: OUTLIER_PAGE_SIZE, signal }),
+    { topics: ["person-suggestions", "clusters"], shouldReload: refreshAfterClusterChange, debounceMs: 200 },
+  );
+  const flaggedFaces = (outliers.data?.items ?? []).filter(isFlagged);
+  const flaggedCount = countFlagged(outliers.data?.items ?? []);
+  // Only the first page is ranked here; when it is all flagged there may be more behind it.
+  const flaggedMore = flaggedCount === OUTLIER_PAGE_SIZE && (outliers.data?.total ?? 0) > OUTLIER_PAGE_SIZE;
   const proposals = (suggestions.data?.items ?? []).filter((item) => item.person_id === personId).slice(0, PREVIEW_LIMIT);
   const hints = (findings.data?.items ?? []).filter((item) => item.person_id === personId
     && item.kind !== "archive" && item.kind !== "profile_comparison").slice(0, PREVIEW_LIMIT);
   const suggestionTarget = { reviewView: "suggestions", personId } as const;
   const findingTarget = { reviewView: "assignments", personId } as const;
+  const outlierTarget = { reviewView: "assignments", personId, assignmentMode: "outliers" } as const;
 
   return <div className="person-review-overview">
     <section aria-label="Passende Gesichter">
@@ -100,6 +112,21 @@ export default function PersonReviewOverview({ personId, onNavigate }: {
         empty={findings.data?.complete === false || findings.data?.comparison_limited
           ? "Im geprüften Teil sind keine Zuordnungen aufgefallen." : "Keine auffälligen Zuordnungen gefunden."}
         retry={findings.reload} />}
+    </section>
+    <section aria-label="Mögliche Fehlzuordnungen">
+      <header><h2>Mögliche Fehlzuordnungen</h2>
+        <ReviewLink target={outlierTarget} onNavigate={onNavigate}>Auffälligste zuerst</ReviewLink>
+      </header>
+      {flaggedFaces.length ? <ul>
+        <li>
+          <ReviewLink className="person-review-overview__item" target={outlierTarget} onNavigate={onNavigate}>
+            <Crops ids={flaggedFaces.slice(0, 2).map((item) => item.face_id)} />
+            <span>{flaggedMore ? `Mehr als ${flaggedCount} auffällige Gesichter prüfen`
+              : `${countWithLabel(flaggedCount, "auffälliges Gesicht", "auffällige Gesichter")} prüfen`}</span>
+          </ReviewLink>
+        </li>
+      </ul> : <PreviewState error={outliers.error} waiting={outliers.loading || !!outliers.data?.pending}
+        empty="Kein Gesicht fällt als falsch zugeordnet auf." retry={outliers.reload} />}
     </section>
   </div>;
 }

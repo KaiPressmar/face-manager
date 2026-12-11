@@ -1,39 +1,20 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
-  fetchFaceActionHistory, replayFaceAction, type FaceActionHistory as History, type FaceHistoryAction,
+  faceCropUrl, fetchFaceActionHistory, replayFaceAction, type FaceActionHistory as History, type FaceHistoryAction,
 } from "../../utils/api";
+import {
+  describeFaceHistoryAction, describeHistorySource, HISTORY_THUMBNAILS, nextHistoryCount, visibleHistoryCount,
+  type FaceHistoryLabelEntry,
+} from "../../utils/faceHistoryLabel";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { subscribeToTopic } from "../../utils/events";
-import { countWithLabel } from "../../utils/germanFormatting";
 import { personLabel, usePersonStore } from "../../utils/personNames";
 import "./face-action-history.css";
 
 const dateLabel = new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "short" });
 
 export function describeFaceAction(action: FaceHistoryAction): string {
-  // Full names: after an undo the person store may not know the other name any more.
-  const previous = `„${action.previous_name ?? "Person"}“`;
-  const current = `„${action.person_name ?? "Person"}“`;
-  if (action.action === "merge_persons") return `Personen zusammengeführt: ${previous} → ${current}`;
-  if (action.action === "rename_person") {
-    return action.previous_name === action.person_name
-      ? `Namen von ${current} bearbeitet`
-      : `Person umbenannt: ${previous} → ${current}`;
-  }
-  const count = countWithLabel(action.face_count, "Gesicht", "Gesichter");
-  if (action.action === "assign_person") return `${count} „${action.person_name ? personLabel(action.person_name) : "Person"}“ zugeordnet`;
-  if (action.action === "accept_person_suggestions") return `${count} aus bestätigten Vorschlägen zugeordnet`;
-  if (action.action === "accept_review_suggestions") return `${count} aus bestätigten Vorschlägen aussortiert`;
-  if (action.action === "move_to_unnamed") return `${count} zu „Ohne Namen“ verschoben`;
-  if (action.action === "restore_to_review") return `${count} erneut zur Prüfung gegeben`;
-  if (action.action === "split_weak_pair") return `${count} aus einer unbenannten Gruppe getrennt`;
-  if (action.action === "confirm_weak_pair") return `${count} als gemeinsame Gruppe bestätigt`;
-  if (action.action === "trust_example") return `${count} als Referenz bestätigt`;
-  if (action.action === "untrust_example") return `${count} als Referenz entfernt`;
-  if (action.action === "reject_person") return `${count} von Vorschlägen für diese Person ausgeschlossen`;
-  return action.action === "mark_unknown_person"
-    ? `${count} als unbekannt aussortiert`
-    : `${count} als „Kein Gesicht“ aussortiert`;
+  return describeFaceHistoryAction(action, personLabel);
 }
 
 /** Success notices go stale quickly; they should not outlive the moment they describe. */
@@ -57,8 +38,10 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
   const dialog = useRef<HTMLElement>(null);
   useModalFocus(dialog, () => setOpen(false), !busy, open && active);
   useEffect(() => { if (!active) setOpen(false); }, [active]);
+  useEffect(() => { if (!open) setShownEntries(0); }, [open]);
   const [history, setHistory] = useState<History>();
   const [loadError, setLoadError] = useState("");
+  const [shownEntries, setShownEntries] = useState(0);
   const [feedback, setFeedback] = useState<{ message: string; error?: boolean }>();
   useEffect(() => { if (!active) setFeedback(undefined); }, [active]);
   useEffect(() => { setFeedback(undefined); }, [scope]);
@@ -166,12 +149,31 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
           <button className="secondary-button" type="button" onClick={() => setOpen(false)} disabled={busy}>Schließen</button>
         </header>
         {compact && controls && <div className="face-action-history__tools">{controls}</div>}
-        {history.blocked_reason ? <p>{history.blocked_reason}</p> : history.entries.length > 0 ? <ol>
-          {history.entries.map((entry) => <li key={entry.id}>
-            <span>{describeFaceAction(entry)}{entry.undone ? " · rückgängig gemacht" : ""}</span>
-            <small>{dateLabel.format(new Date(entry.created_at))}</small>
-          </li>)}
-        </ol> : <p>Noch keine umkehrbaren Änderungen.</p>}
+        {history.blocked_reason ? <p>{history.blocked_reason}</p> : history.entries.length > 0 ? <>
+          <ol>
+            {history.entries.slice(0, visibleHistoryCount(history.entries.length, shownEntries)).map((entry) => {
+              // The server may add the affected faces and the source people to an entry; show them when present.
+              const detail: FaceHistoryLabelEntry = entry;
+              const source = describeHistorySource(detail.source_person_names, personLabel);
+              return <li key={entry.id}>
+                {!!detail.face_ids?.length && <span className="face-action-history__faces" aria-hidden="true">
+                  {detail.face_ids.slice(0, HISTORY_THUMBNAILS).map((id) => <img key={id} alt="" loading="lazy" src={faceCropUrl(id)}
+                    onError={(event) => { event.currentTarget.hidden = true; }} />)}
+                </span>}
+                <span className="face-action-history__text">
+                  <span>{describeFaceAction(entry)}{entry.undone ? " · rückgängig gemacht" : ""}</span>
+                  {source && <small className="face-action-history__source">{source}</small>}
+                </span>
+                <small>{dateLabel.format(new Date(entry.created_at))}</small>
+              </li>;
+            })}
+          </ol>
+          {history.entries.length > visibleHistoryCount(history.entries.length, shownEntries) &&
+            <button type="button" className="secondary-button face-action-history__more"
+              onClick={() => setShownEntries(nextHistoryCount(history.entries.length, shownEntries))}>
+              Mehr anzeigen
+            </button>}
+        </> : <p>Noch keine umkehrbaren Änderungen.</p>}
         {feedback && <p role={feedback.error ? "alert" : "status"}>{feedback.message}</p>}
       </section>
     </div>}

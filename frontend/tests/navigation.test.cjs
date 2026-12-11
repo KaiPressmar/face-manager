@@ -118,3 +118,12 @@ test('inherited object keys are not application routes', () => {
     assert.deepEqual(parseNavigationHash(`#/${name}`), { page: 'people' });
   }
 });
+
+test('the outlier view is a person-scoped assignment route', () => {
+  const entry = { page: 'review', reviewView: 'assignments', personId: 7, assignmentMode: 'outliers' };
+  assert.equal(navigationHash(entry), '#/gesichter-pruefen/person/7/zuordnungen/auffaelligste');
+  assert.deepEqual(parseNavigationHash('#/gesichter-pruefen/person/7/zuordnungen/auffaelligste'), entry);
+  // Without a person there is nothing to rank: the general review stays the default.
+  assert.equal(navigationHash({ page: 'review', reviewView: 'assignments', assignmentMode: 'outliers' }), '#/gesichter-pruefen/zuordnungen');
+  assert.deepEqual(parseNavigationHash('#/gesichter-pruefen/zuordnungen/auffaelligste'), { page: 'review', reviewView: 'assignments' });
+});

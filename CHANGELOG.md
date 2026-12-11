@@ -12,10 +12,11 @@ Requests, nicht in diese Versionshinweise.
 - Im Personenprofil siehst du direkt passende unbenannte Gesichter und Hinweise auf bestehende Zuordnungen, die sich zu prüfen lohnen.
 - In den Gesamtlisten für Vorschläge und Prüfhinweise kannst du Personen nach Namen suchen und die Einträge alphabetisch sortieren.
 - Sammelvorschläge pro Person: Face Manager schlägt auch einzelne Gesichter und Kleinstgruppen vor, die eindeutig zu einer bekannten Person passen. Du bestätigst alle mit einem Schritt; abgelehnte Gesichter werden nicht erneut vorgeschlagen, auch nach einer Neugruppierung.
-- Im Personenprofil zeigt „Untypischste zuerst“ die Gesichter, die am wenigsten zur Person passen, mit einem kurzen Grund wie „Ähnelt eher …“.
+- Im Personenprofil zeigt „Auffälligste zuerst“ die Gesichter, die am wenigsten zur Person passen, mit einem kurzen Grund wie „Ähnelt eher …“. Du kannst sie einzeln oder gemeinsam zur vorgeschlagenen oder einer anderen Person verschieben, aus der Person entfernen oder als „Kein Gesicht“ aussortieren, auch mit der Tastatur. Von dir zugeordnete oder bestätigte Gesichter sind markiert und werden nie automatisch verändert. Die Profilübersicht weist darauf hin, wenn Gesichter einer anderen Person ähneln.
 
 ### Verbessert
 
+- Der Änderungsverlauf beschreibt zugeordnete Sammelvorschläge mit Person und Anzahl der Gesichter.
 - Gesichtsvorschläge sind schneller verfügbar. Du kannst geladene Vorschläge bereits zuordnen, während weitere Vorschauen noch laden.
 - Face Manager fasst ähnliche Gesichter zu weniger, dafür größeren Gruppen zusammen. Unter „Ohne Namen“ findest du dadurch weniger Kleinstgruppen, und die Gesichter einer Person verteilen sich auf weniger Teilgruppen. Gesichter verschiedener Personen, getrennte Gesichter und abgelehnte Vorschläge bleiben weiterhin getrennt.
 - Nach dem Update gruppiert Face Manager die Gesichter einmalig automatisch im Hintergrund neu. Zuordnungen zu Personen bleiben erhalten, und selbst gewählte Einstellungen für die Gruppierung werden nicht überschrieben.

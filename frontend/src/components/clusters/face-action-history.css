@@ -4,6 +4,19 @@
 .face-action-history ol { margin: .25rem .5rem .5rem; padding-inline-start: 1.35rem; }
 .face-action-history li { margin-block: .3rem; }
 .face-action-history li small { display: inline-block; margin-inline-start: .6rem; color: var(--text-muted); }
+.face-action-history__dialog li { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .6rem; }
+.face-action-history__dialog li > small { margin-inline-start: auto; }
+.face-action-history__text { display: grid; flex: 1 1 14rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.face-action-history li .face-action-history__text small { margin-inline-start: 0; }
+.face-action-history__faces { display: flex; flex: none; gap: 3px; }
+.face-action-history__faces img {
+  inline-size: 32px;
+  block-size: 32px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  background: var(--surface-2);
+}
+.face-action-history__more { margin-block-start: .25rem; }
 
 .review-page .review-inbox,
 .face-action-history__dialog {

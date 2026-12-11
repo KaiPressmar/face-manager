@@ -112,7 +112,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Gesichter prüfen",
-        text: "Öffne „Personen“, um nach Namen zu suchen. Unter „Fotos“ und „Gesichter korrigieren“ siehst du passende neue Gesichter und auffällige bestehende Zuordnungen. „Vorschläge“ und „Prüfhinweise“ öffnen die vollständigen Ansichten für diese Person. Für die ganze Bibliothek wählst du in der Personenübersicht „Gesichter prüfen“.",
+        text: "Öffne „Personen“, um nach Namen zu suchen. Unter „Fotos“ und „Gesichter korrigieren“ siehst du passende neue Gesichter und auffällige bestehende Zuordnungen. „Vorschläge“ und „Prüfhinweise“ öffnen die vollständigen Ansichten für diese Person. „Auffälligste zuerst“ zeigt die Gesichter, die am wenigsten zur Person passen, und lässt dich sie zur richtigen Person verschieben oder entfernen. Für die ganze Bibliothek wählst du in der Personenübersicht „Gesichter prüfen“.",
         anchors: ["review-entry", "suggestions", "nav-people"],
         advance: { destination: "suggestions", label: "Vorschläge öffnen und weiter" },
       },
