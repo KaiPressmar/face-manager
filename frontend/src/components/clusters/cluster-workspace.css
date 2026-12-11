@@ -428,6 +428,8 @@
   color: var(--theme-selected-text);
 }
 .person-review-navigation b {
+  flex: none;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
   font-size: .8em;
 }
@@ -470,6 +472,15 @@
   min-width: 0;
   padding-inline: 5px;
   text-align: start;
+}
+
+/* Narrow tabs may wrap the count below the label, but never break a word or a number apart. */
+.person-review-navigation[data-narrow] :is(button, a) {
+  flex-wrap: wrap;
+  column-gap: 4px;
+  row-gap: 0;
+  overflow-wrap: normal;
+  hyphens: auto;
 }
 
 .person-review-navigation__more > summary {
