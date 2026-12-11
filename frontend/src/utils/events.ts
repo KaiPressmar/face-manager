@@ -20,6 +20,7 @@ export type EventTopic =
   | "image-path-cleanup"
   | "update-download"
   | "person-suggestions"
+  | "assignment-review"
   | "favorites"
   | "clusters";
 
@@ -48,6 +49,7 @@ const ALL_TOPICS: EventTopic[] = [
   "image-path-cleanup",
   "update-download",
   "person-suggestions",
+  "assignment-review",
   "favorites",
   "clusters",
 ];

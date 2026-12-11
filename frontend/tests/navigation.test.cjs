@@ -18,11 +18,14 @@ test('review and settings deep links preserve their targets', () => {
     { page: 'review', clusterId: 42 },
     { page: 'review', reviewView: 'open' },
     { page: 'review', reviewView: 'suggestions' },
+    { page: 'review', reviewView: 'suggestions', personId: 12 },
+    { page: 'review', reviewView: 'suggestions', personId: 12, proposal: { kind: 'person', clusterId: 42 } },
     { page: 'review', reviewView: 'people' },
     { page: 'review', reviewView: 'archive' },
     { page: 'review', reviewView: 'shared' },
     { page: 'review', reviewView: 'assignments' },
     { page: 'review', reviewView: 'assignments', personId: 12 },
+    { page: 'review', reviewView: 'assignments', personId: 12, assignmentCaseId: 'a'.repeat(64) },
     { page: 'review', reviewView: 'assignments', assignmentFaceId: 84 },
     { page: 'review', reviewView: 'assignments', assignmentMode: 'weak_pairs' },
     { page: 'review', reviewView: 'assignments', assignmentMode: 'profile_comparisons', assignmentCaseId: 'case_test' },
@@ -104,6 +107,8 @@ test('malformed group IDs never silently navigate to another group', () => {
   for (const id of ['1oops', '1.5', '-1', '0', 'Infinity', '9007199254740992', '1e2', '']) {
     assert.deepEqual(parseNavigationHash(`#/gesichter-pruefen/gruppe/${id}`), { page: 'review' });
     assert.deepEqual(parseNavigationHash(`#/gesichter-pruefen/zuordnungen/gesicht/${id}`), { page: 'review' });
+    assert.deepEqual(parseNavigationHash(`#/gesichter-pruefen/person/12/vorschlaege/gruppe/${id}`),
+      { page: 'review', reviewView: 'suggestions', personId: 12 });
   }
   assert.deepEqual(parseNavigationHash('#/unknown'), { page: 'people' });
 });

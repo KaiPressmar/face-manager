@@ -22,7 +22,9 @@ const mapFaceliftFlow = require('./map-facelift-flow.cjs');
 const { streetTileFixture } = require('./street-tile-fixture.cjs');
 const personDirectoryFlow = require('./person-directory-flow.cjs');
 const personNamesFlow = require('./person-names-flow.cjs');
+const personProfileReviewFlow = require('./person-profile-review-flow.cjs');
 const personSuggestionBatchFlow = require('./person-suggestion-batch-flow.cjs');
+const reviewPersonSearchFlow = require('./review-person-search-flow.cjs');
 const photoSearchFlow = require('./photo-search-flow.cjs');
 const savedFiltersFlow = require('./saved-filters-flow.cjs');
 const favoritesFlow = require('./favorites-flow.cjs');
@@ -2606,6 +2608,7 @@ async function suggestionRefreshFlow(browser, errors) {
       windowedGallery: (browser, errors) => windowedGalleryFlow(browser, errors, newPage, webBase),
       liveWorkflowFlow,
       personDirectory: (browser, errors) => personDirectoryFlow(browser, errors, newPage, webBase),
+      personProfileReview: (browser, errors) => personProfileReviewFlow(browser, errors, newPage, webBase),
       personNames: (browser, errors) => personNamesFlow(browser, errors, newPage, webBase),
       assignmentReview: (browser, errors) => assignmentReviewFlow(browser, errors, newPage, webBase, screenshot),
       clusterSafety: (browser, errors) => clusterSafetyFlow(browser, errors, newPage, webBase),
@@ -2618,6 +2621,7 @@ async function suggestionRefreshFlow(browser, errors) {
       responsiveFlow,
       reviewInboxFlow,
       personSuggestionBatch: (browser, errors) => personSuggestionBatchFlow(browser, errors, newPage, webBase),
+      reviewPersonSearch: (browser, errors) => reviewPersonSearchFlow(browser, errors, newPage, webBase),
       suggestionRefreshFlow,
       albumLibrary: (browser, errors) => albumLibraryFlow(browser, errors, newPage, webBase),
       importReview: (browser, errors) => importReviewFlow(browser, errors, newPage, webBase),

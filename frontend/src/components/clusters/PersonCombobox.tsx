@@ -33,27 +33,28 @@ export function isExactMatch(person: PersonOption, search: string) {
 }
 
 interface Props {
-  people: PersonOption[];
+  people: readonly PersonOption[];
   label: string;
   placeholder: string;
   value: string;
   disabled?: boolean;
   describedBy?: string;
   initialFocus?: boolean;
+  maxOptions?: number;
   onChange: (value: string) => void;
   onSelect: (person: PersonOption) => void;
   onConfirm?: () => void;
 }
 
 export default function PersonCombobox({
-  people, label, placeholder, value, disabled, describedBy, initialFocus, onChange, onSelect, onConfirm,
+  people, label, placeholder, value, disabled, describedBy, initialFocus, maxOptions, onChange, onSelect, onConfirm,
 }: Props) {
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [activePersonId, setActivePersonId] = useState<number | null>(null);
   const search = personKey(value);
-  const options = useMemo(() => {
+  const matchingOptions = useMemo(() => {
     if (!search) return people;
     const matches = searchPersons(people, value);
     const exactIndex = matches.findIndex((person) => personKey(person.name) === search);
@@ -62,6 +63,7 @@ export default function PersonCombobox({
       ? [matches[exact], ...matches.slice(0, exact), ...matches.slice(exact + 1)]
       : matches;
   }, [people, search, value]);
+  const options = maxOptions === undefined ? matchingOptions : matchingOptions.slice(0, maxOptions);
 
   const expanded = open && !disabled && options.length > 0;
   const activeIndex = options.findIndex((person) => person.id === activePersonId);

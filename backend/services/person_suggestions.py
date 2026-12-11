@@ -34,6 +34,8 @@ _person_suggestion_epoch_lock = Lock()
 _person_suggestion_epoch = uuid4().hex
 _PERSON_SUGGESTION_PREVIEW_LIMIT = 6
 _PERSON_SUGGESTION_REVIEW_FACE_LIMIT = 1024
+_PROPOSAL_SCORE_FACE_BATCH = 512
+_PROPOSAL_SCORE_MODE_BATCH = 512
 
 
 def _person_suggestion_generation(cur):
@@ -203,25 +205,60 @@ def _load_person_proposal_references(conn, can_continue):
     return {person_id: np.vstack(groups) for person_id, groups in modes.items()}, examples, photo_boxes
 
 
-def _best_proposal_matches(vectors, prototypes, can_continue):
-    """Keep only each face's two best identities, using bounded score matrices."""
+def _proposal_prototype_blocks(prototypes):
+    """Pack consecutive people into blocks without splitting their identities."""
+    person_ids = []
+    starts = []
+    modes = []
+    mode_count = 0
+    for person_id, person_modes in prototypes.items():
+        if modes and mode_count + len(person_modes) > _PROPOSAL_SCORE_MODE_BATCH:
+            yield np.asarray(person_ids), starts, np.vstack(modes)
+            person_ids, starts, modes = [], [], []
+            mode_count = 0
+        person_ids.append(person_id)
+        starts.append(mode_count)
+        modes.append(person_modes)
+        mode_count += len(person_modes)
+    if modes:
+        yield np.asarray(person_ids), starts, np.vstack(modes)
+
+
+def _best_proposal_matches(vectors, prototype_blocks, can_continue):
+    """Keep only each face's two best distinct identities."""
     best = np.full(len(vectors), np.inf, dtype=np.float32)
     second = best.copy()
     winners = np.zeros(len(vectors), dtype=np.int64)
-    for person_id, modes in prototypes.items():
-        distances = np.full(len(vectors), np.inf, dtype=np.float32)
-        for start in range(0, len(vectors), 512):
+    for start in range(0, len(vectors), _PROPOSAL_SCORE_FACE_BATCH):
+        stop = start + _PROPOSAL_SCORE_FACE_BATCH
+        part = vectors[start:stop]
+        rows = np.arange(len(part))
+        best_part, second_part = best[start:stop], second[start:stop]
+        winner_part = winners[start:stop]
+        for person_ids, starts, modes in prototype_blocks:
             if not can_continue():
                 return None
-            part = vectors[start : start + 512]
-            nearest = distances[start : start + len(part)]
-            for offset in range(0, len(modes), 64):
-                local = 1.0 - np.max(part @ modes[offset : offset + 64].T, axis=1)
-                np.minimum(nearest, local, out=nearest)
-        better = distances < best
-        second = np.where(better, best, np.minimum(second, distances))
-        np.minimum(best, distances, out=best)
-        winners[better] = person_id
+            similarities = np.maximum.reduceat(part @ modes[:_PROPOSAL_SCORE_MODE_BATCH].T, starts, axis=1)
+            # Only a block for one identity can exceed the mode batch size.
+            for offset in range(_PROPOSAL_SCORE_MODE_BATCH, len(modes), _PROPOSAL_SCORE_MODE_BATCH):
+                if not can_continue():
+                    return None
+                chunk = modes[offset : offset + _PROPOSAL_SCORE_MODE_BATCH]
+                local = np.max(part @ chunk.T, axis=1, keepdims=True)
+                np.maximum(similarities, local, out=similarities)
+
+            distances = np.subtract(1.0, similarities, out=similarities)
+            local_winners = np.argmin(distances, axis=1)
+            local_best = distances[rows, local_winners]
+            distances[rows, local_winners] = np.inf
+            local_second = np.min(distances, axis=1)
+
+            # Strict comparison retains the first identity on equal distances.
+            better = local_best < best_part
+            np.minimum(second_part, np.where(better, best_part, local_best), out=second_part)
+            np.minimum(second_part, local_second, out=second_part)
+            np.minimum(best_part, local_best, out=best_part)
+            winner_part[better] = person_ids[local_winners[better]]
     return winners, best, second
 
 
@@ -245,10 +282,11 @@ def _reference_face_ids(examples, supported_vectors, *, hint_captures=None, limi
 def _score_person_proposal_groups(rows, prototypes, can_continue):
     pending = []
     pending_count = 0
+    prototype_blocks = tuple(_proposal_prototype_blocks(prototypes))
 
     def score():
         matrix = np.vstack([vectors for _, _, _, vectors in pending])
-        matches = _best_proposal_matches(matrix, prototypes, can_continue)
+        matches = _best_proposal_matches(matrix, prototype_blocks, can_continue)
         if matches is None:
             yield None
             return
@@ -269,7 +307,7 @@ def _score_person_proposal_groups(rows, prototypes, can_continue):
             continue
         pending.append((cluster_id, len(group_rows), valid, vectors))
         pending_count += len(vectors)
-        if pending_count >= 512:
+        if pending_count >= _PROPOSAL_SCORE_FACE_BATCH:
             yield from score()
             pending.clear()
             pending_count = 0
@@ -494,7 +532,9 @@ def list_person_suggestions() -> list[dict]:
     return suggestions
 
 
-def get_person_suggestion_snapshot() -> tuple[list[dict], bool, str, bool]:
+def get_person_suggestion_snapshot(
+    *, person_id: int | None = None, limit: int | None = None,
+) -> tuple[list[dict], bool, str, bool]:
     """Read published suggestions and whether they can still be reviewed."""
     with _person_suggestion_epoch_lock, closing(get_conn()) as conn:
         conn.execute("BEGIN")
@@ -504,9 +544,13 @@ def get_person_suggestion_snapshot() -> tuple[list[dict], bool, str, bool]:
         if not reviewable:
             return [], pending, _person_suggestion_epoch, False
         unchanged = f"AND {_UNCHANGED_SUGGESTION_MEMBERSHIP}" if pending else ""
+        person_filter = "AND s.person_id = ?" if person_id is not None else ""
+        parameters = (person_id,) if person_id is not None else ()
         rows = conn.execute(
-            f"""{_PUBLISHED_PERSON_SUGGESTIONS} {unchanged}
-                ORDER BY p.name COLLATE NOCASE, s.confidence DESC, s.face_count DESC, s.cluster_id"""
+            f"""{_PUBLISHED_PERSON_SUGGESTIONS} {unchanged} {person_filter}
+                ORDER BY p.name COLLATE NOCASE, s.confidence DESC, s.face_count DESC, s.cluster_id
+                LIMIT ?""",
+            (*parameters, limit if limit is not None else -1),
         )
         result = []
         for row in rows:

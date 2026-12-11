@@ -112,14 +112,14 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Gesichter prüfen",
-        text: "Öffne „Personen“, um nach Namen zu suchen. Im Profil wechselst du zwischen „Fotos“, „Prüfhinweise“ und „Gesichter korrigieren“. Für die Prüfung der ganzen Bibliothek wählst du in der Personenübersicht „Gesichter prüfen“.",
+        text: "Öffne „Personen“, um nach Namen zu suchen. Unter „Fotos“ und „Gesichter korrigieren“ siehst du passende neue Gesichter und auffällige bestehende Zuordnungen. „Vorschläge“ und „Prüfhinweise“ öffnen die vollständigen Ansichten für diese Person. Für die ganze Bibliothek wählst du in der Personenübersicht „Gesichter prüfen“.",
         anchors: ["review-entry", "suggestions", "nav-people"],
         advance: { destination: "suggestions", label: "Vorschläge öffnen und weiter" },
       },
       {
         title: "Namensvorschläge prüfen",
         text: "Vergleiche unter „Vorschläge“ die Gesichter mit bereits bestätigten Aufnahmen. Unter „Auffällige Zuordnungen“ kannst du auch bestehende Zuordnungen anhand der Originalfotos vergleichen und korrigieren.",
-        note: "Öffne „Vorschläge auswählen“ bei einer Person, um alle verfügbaren Empfehlungen gemeinsam zu markieren. Bei einem Widerspruch zeigt Face Manager die betroffenen Ausschnitte. Passe die Auswahl an, um die übrigen Gesichter zuzuordnen.",
+        note: "Nutze „Person suchen“ oder „Sortierung“ in den Gesamtlisten der Vorschläge und auffälligen Zuordnungen. In der Einzelansicht kannst du mit „Geladene Gesichter auswählen“ bereits verfügbare Gesichter zuordnen. Bei einem Widerspruch führt „Ersten Widerspruch anzeigen“ zum ersten betroffenen Ausschnitt.",
         anchors: ["suggestions"],
         advance: { destination: "unnamed", label: "Ohne Namen öffnen und weiter" },
       },

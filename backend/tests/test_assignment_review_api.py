@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import numpy as np
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 from backend import app
 from backend.db import schema
@@ -63,6 +64,39 @@ class AssignmentReviewApiTest(unittest.TestCase):
             app.api_assignment_review(include_weak_pairs=True, include_profile_comparisons=True)
         self.assertEqual(ambiguous.exception.status_code, 422)
 
+    def test_profile_preview_limits_current_findings_without_scanning_backups(self):
+        with closing(schema.get_conn()) as conn, conn:
+            record_person_rejection(conn, [1, 2], 1)
+            record_person_rejection(conn, [3], 2)
+
+        with (
+            patch.object(app, "preview_archive_repair", side_effect=AssertionError("unexpected archive scan")),
+            closing(TestClient(app.app)) as client,
+        ):
+            response = client.get("/api/assignment-review?person_id=1&include_archive=false&limit=1")
+
+        self.assertEqual(response.status_code, 200)
+        result = response.json()
+        self.assertEqual(result["person"], {"id": 1, "name": "Andrea"})
+        self.assertEqual(result["total"], 2)
+        self.assertTrue(result["has_more"])
+        self.assertEqual([(item["person_id"], item["kind"]) for item in result["items"]], [(1, "recurrence")])
+        self.assertFalse(result["archive"]["items"])
+        self.assertEqual(result["archive"]["total"], 0)
+
+    def test_suggestion_preview_validates_query_and_reports_snapshot_status(self):
+        with closing(TestClient(app.app)) as client:
+            response = client.get("/api/person-suggestions?person_id=1&limit=3")
+            for query in ("person_id=0", "person_id=9223372036854775808", "limit=0", "limit=51"):
+                with self.subTest(query=query):
+                    self.assertEqual(client.get(f"/api/person-suggestions?{query}").status_code, 422)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [])
+        self.assertEqual(response.headers["X-Assignment-Library-Id"], self.library_id)
+        self.assertEqual(response.headers["X-Person-Suggestions-Pending"], "1")
+        self.assertEqual(response.headers["X-Person-Suggestions-Reviewable"], "0")
+
     def test_pagination_pins_window_while_cache_finishes_and_rejects_stale_offsets(self):
         with closing(schema.get_conn()) as conn, conn:
             conn.executescript("""
@@ -99,6 +133,32 @@ class AssignmentReviewApiTest(unittest.TestCase):
                     person_id=1, offset=1, page_source="cache", page_generation=refreshed["page_generation"],
                 )
             self.assertEqual(reset.exception.status_code, 409)
+
+    def test_person_sort_orders_before_current_offsets_in_window_and_cache(self):
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE person SET name = CASE id WHEN 1 THEN 'Zoë' ELSE 'Äna' END")
+            conn.execute("UPDATE face SET cluster_id = 3 WHERE id = 3")
+            record_person_rejection(conn, [1, 2], 1)
+            record_person_rejection(conn, [3], 2)
+
+        for source in ("window", "cache"):
+            with self.subTest(source=source):
+                if source == "cache":
+                    while refresh_assignment_review(lambda: True):
+                        pass
+                defaults = {"page_source": source, "include_archive": False}
+                priority = app.api_assignment_review(**defaults)
+                self.assertEqual([item["faces"][0]["face_id"] for item in priority["items"]], [1, 2, 3])
+                for direction, face_ids in (("asc", [3, 1, 2]), ("desc", [1, 2, 3])):
+                    page_ids = []
+                    for offset in range(3):
+                        page = app.api_assignment_review(
+                            person_sort=direction, offset=offset, limit=1, **defaults,
+                        )
+                        self.assertEqual(page["total"], 3)
+                        self.assertEqual(page["has_more"], offset < 2)
+                        page_ids.append(page["items"][0]["faces"][0]["face_id"])
+                    self.assertEqual(page_ids, face_ids)
 
     def resolve(self, case, face_ids, action, *, expected_faces=None, **scope):
         return app.api_resolve_assignment_review(app._AssignmentReviewResolve(
@@ -254,6 +314,30 @@ class AssignmentReviewApiTest(unittest.TestCase):
             ))
         self.assertEqual(refused.exception.status_code, 409)
         self.assertEqual(self.assignments()[1], (2, 1, "active"))
+
+    def test_person_sort_interleaves_archived_conflicts_and_candidates_before_offsets(self):
+        self.change("UPDATE person SET name = CASE id WHEN 1 THEN 'Zoë' ELSE 'Äna' END")
+        self.change("UPDATE face SET cluster_id=NULL, review_status='unknown_person'")
+        self.backup("database-archived.sqlite")
+        self.change("UPDATE face SET review_status='not_face' WHERE id=3")
+        self.backup("database-disagreeing.sqlite")
+        self.change("UPDATE face SET cluster_id=CASE id WHEN 3 THEN 3 ELSE 1 END, review_status='active'")
+
+        default = app.api_assignment_review()["archive"]
+        self.assertEqual([item["faces"][0]["face_id"] for item in default["items"]], [1, 2, 3])
+        candidate, _, conflict = default["items"]
+        self.assertIn("archive_token", candidate)
+        self.assertNotIn("archive_token", conflict)
+        with patch.object(app, "_ASSIGNMENT_REVIEW_PAGE", 2):
+            first = app.api_assignment_review(person_sort="asc")["archive"]
+            second = app.api_assignment_review(person_sort="asc", archive_offset=2)["archive"]
+            descending = app.api_assignment_review(person_sort="desc")["archive"]
+        self.assertEqual(first["items"], [conflict, candidate])
+        self.assertEqual(second["items"], default["items"][1:2])
+        self.assertEqual(descending["items"], default["items"][:2])
+        self.assertEqual(first["total"], 3)
+        self.assertTrue(first["has_more"])
+        self.assertFalse(second["has_more"])
 
     def test_cross_group_move_is_explicit_and_undoable(self):
         source_faces = [self.reviewed_face(2), self.reviewed_face(3)]

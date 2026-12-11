@@ -3453,7 +3453,7 @@ def _archive_assignment_review_item(candidate: dict) -> dict:
 
 
 def _assignment_review_page(person_id, face_id, offset, scan_after, include_weak_pairs, include_profile_comparisons,
-                            page_source, page_generation):
+                            page_source, page_generation, limit, person_sort):
     with closing(get_conn()) as conn:
         conn.execute("BEGIN")
         generation = assignment_review_page_generation(conn)
@@ -3463,20 +3463,20 @@ def _assignment_review_page(person_id, face_id, offset, scan_after, include_weak
         hints, status = None, None
         if page_source != "window" and can_use_cache:
             hints, status = cached_assignment_review(
-                person_id=person_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE,
-                profile_comparisons=include_profile_comparisons, connection=conn,
+                person_id=person_id, offset=offset, limit=limit,
+                profile_comparisons=include_profile_comparisons, connection=conn, person_sort=person_sort,
             )
         if page_source == "cache" and hints is None:
             raise HTTPException(status_code=409, detail="Die Prüfung hat sich geändert. Lade die Hinweise ab Seite eins.")
         source = "cache" if hints is not None else "window"
         if hints is None:
-            parameters = dict(offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE, scan_after=scan_after, connection=conn)
+            parameters = dict(offset=offset, limit=limit, scan_after=scan_after, connection=conn)
             if include_weak_pairs:
                 hints = list_weak_pair_review(**parameters)
             elif include_profile_comparisons:
-                hints = list_profile_comparisons(person_id=person_id, face_id=face_id, **parameters)
+                hints = list_profile_comparisons(person_id=person_id, face_id=face_id, person_sort=person_sort, **parameters)
             else:
-                hints = list_assignment_review(person_id=person_id, face_id=face_id, **parameters)
+                hints = list_assignment_review(person_id=person_id, face_id=face_id, person_sort=person_sort, **parameters)
                 if status is None:
                     status = assignment_review_status(connection=conn)
         if include_weak_pairs or include_profile_comparisons:
@@ -3495,6 +3495,9 @@ def api_assignment_review(
     include_profile_comparisons: bool = False,
     page_source: Literal["window", "cache"] | None = None,
     page_generation: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
+    include_archive: bool = True,
+    limit: Annotated[int | None, Query(ge=1, le=_ASSIGNMENT_REVIEW_PAGE)] = None,
+    person_sort: Literal["asc", "desc"] | None = None,
 ):
     generation = library.get_generation()
     library_id = get_person_suggestion_epoch()
@@ -3514,13 +3517,16 @@ def api_assignment_review(
         raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.")
     hints, review_status = _assignment_review_page(
         person_id, face_id, offset, scan_after, include_weak_pairs, include_profile_comparisons, page_source, page_generation,
+        _ASSIGNMENT_REVIEW_PAGE if limit is None else limit, person_sort,
     )
     backups = {
         "candidates": [], "conflicts": [], "review_count": 0, "has_more": False,
         "checked_backups": 0, "skipped_conflicts": 0, "dismissed_count": 0, "latest_batch": None,
-    } if include_weak_pairs or include_profile_comparisons else preview_archive_repair(
+    } if not include_archive or include_weak_pairs or include_profile_comparisons else preview_archive_repair(
         person_id=person_id, face_id=face_id, offset=archive_offset, limit=_ASSIGNMENT_REVIEW_PAGE, include_conflicts=True,
+        person_sort=person_sort,
     )
+    archive_items = backups.get("ordered_items", backups["candidates"] + backups["conflicts"])
     with shared_library_preview.local_face_history_allowed() as history_available:
         result = {
             **hints, "library_id": library_id, "face": face,
@@ -3528,7 +3534,7 @@ def api_assignment_review(
             "history_available": history_available,
             "history_blocked_reason": None if history_available else _SHARED_FACE_HISTORY_BLOCK,
             "archive": {
-                "items": [_archive_assignment_review_item(item) for item in backups["candidates"] + backups["conflicts"]],
+                "items": [_archive_assignment_review_item(item) for item in archive_items],
                 "total": backups["review_count"], "has_more": backups["has_more"],
                 "checked_backups": backups["checked_backups"], "skipped_conflicts": backups["skipped_conflicts"],
                 "dismissed_count": backups["dismissed_count"], "latest_batch": backups["latest_batch"],

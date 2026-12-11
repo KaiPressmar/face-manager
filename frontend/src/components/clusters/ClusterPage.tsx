@@ -39,6 +39,7 @@ import ClusterFacesGrid from "./ClusterFacesGrid";
 import FaceGroupGallery from "./FaceGroupGallery";
 import ClusterList from "./ClusterList";
 import ReviewInbox from "./ReviewInbox";
+import PersonReviewOverview from "./PersonReviewOverview";
 import PersonAssignment, { type PersonOption } from "./PersonAssignment";
 import PersonManagement from "./PersonManagement";
 import { useModalFocus } from "../../hooks/useModalFocus";
@@ -181,6 +182,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const labelOf = usePersonLabeler();
   const sharedReviewActive = navigationTarget?.reviewView === "shared";
   const profileId = navigationTarget?.reviewView === "people" ? navigationTarget.personId : undefined;
+  const suggestionPersonId = navigationTarget?.reviewView === "suggestions" ? navigationTarget.personId : undefined;
   const profileCorrection = profileId !== undefined;
   const proposalDetail = navigationTarget?.proposal;
   const [matchesCompact, setMatchesCompact] = useState(() => window.matchMedia(COMPACT_REVIEW_QUERY).matches);
@@ -208,7 +210,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     : persons.find((person) => person.id === profileId)?.name;
   const [peopleStatus, setPeopleStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const correctionName = peopleStatus === "ready" ? profileName?.trim() : undefined;
+  const suggestionPersonName = persons.find((person) => person.id === suggestionPersonId)?.name;
   const [personSuggestions, setPersonSuggestions] = useState<PersonSuggestion[]>([]);
+  const visiblePersonSuggestions = useMemo(() => suggestionPersonId === undefined ? personSuggestions
+    : personSuggestions.filter((item) => item.person_id === suggestionPersonId), [personSuggestions, suggestionPersonId]);
   const [reviewSuggestions, setReviewSuggestions] = useState<ReviewSuggestion[]>([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(true);
   const [suggestionsPending, setSuggestionsPending] = useState(false);
@@ -756,8 +761,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   }, []);
 
   useEffect(() => {
-    if (active && peopleStatus === "idle" && (workspaceView !== "suggestions" || detailModal)) ensurePersonsLoaded();
-  }, [active, workspaceView, detailModal, ensurePersonsLoaded, peopleStatus]);
+    if (active && peopleStatus === "idle" && (workspaceView !== "suggestions" || detailModal || suggestionPersonId !== undefined)) {
+      ensurePersonsLoaded();
+    }
+  }, [active, workspaceView, detailModal, ensurePersonsLoaded, peopleStatus, suggestionPersonId]);
 
   const captureSuggestionAnchor = React.useCallback(() => {
     const pane = suggestionPane.current;
@@ -1110,10 +1117,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     selectedTarget,
   ]);
 
-  const followSuggestions = !sharedReviewActive && (workspaceView === "suggestions" || Boolean(proposalDetail) ||
+  const followSuggestions = !sharedReviewActive && !profileCorrection && (workspaceView === "suggestions" || Boolean(proposalDetail) ||
     Boolean(navigationTarget?.autoReview && (suggestionsLoading || suggestionsPending)));
   useEffect(() => {
-    const canLoad = active && !sharedReviewActive;
+    const canLoad = active && !sharedReviewActive && !profileCorrection;
     let timer: number | undefined;
     const run = () => {
       suggestionsNeedRefresh.current = false;
@@ -1160,7 +1167,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       }
       followupSuggestions.current = false;
     };
-  }, [active, followSuggestions, loadSuggestions, sharedReviewActive]);
+  }, [active, followSuggestions, loadSuggestions, profileCorrection, sharedReviewActive]);
 
   useEffect(() => {
     if (!active || !followSuggestions || !suggestionsPending) return;
@@ -2062,6 +2069,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const hasCompactDetail = compactDetail && workspaceView !== "suggestions" && !sharedReviewActive;
   const hasCompactList = compact && !compactDetail && !profileCorrection && workspaceView !== "suggestions" && !sharedReviewActive;
   const correctionHeading = correctionName ? `Zuordnungen von ${labelOf(correctionName)}` : "Zuordnungen korrigieren";
+  const suggestionHeading = suggestionPersonName ? `Vorschläge für ${labelOf(suggestionPersonName)}` : "Vorschläge für diese Person";
   const correctionLoading = profileCorrection && (
     workspaceView !== "people" || peopleStatus === "loading" || peopleStatus === "idle" || (isListLoading && !currentScope)
   );
@@ -2123,7 +2131,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     >
       <div className="review-page__heading" hidden={!!proposalDetail}>
         <header className="review-page__header">
-          <h1>{profileCorrection ? correctionHeading : "Gesichter prüfen"}</h1>
+          <h1>{profileCorrection ? correctionHeading : suggestionPersonId !== undefined ? suggestionHeading : "Gesichter prüfen"}</h1>
           {navigationTarget?.autoReview && autoReviewToken.current === navigationTarget.token &&
             (suggestionsLoading || suggestionsPending || isListLoading || (!listReady && !listError)) &&
             <p role="status">Prüfbereiche werden geladen …</p>}
@@ -2150,12 +2158,15 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
               setWorkflowFeedback(null);
               setAssignmentRevision((value) => value + 1);
               ensurePersonsLoaded(true);
-              await Promise.all([refreshAllData(), loadSuggestions()]);
+              await Promise.all([refreshAllData(), profileCorrection ? undefined : loadSuggestions()]);
             }} />
         </div>}
       </div>
 
-      {!profileCorrection && !proposalDetail && <nav className="person-review-navigation"
+      {active && profileId !== undefined && correctionName && onNavigateReview &&
+        <PersonReviewOverview key={profileId} personId={profileId} onNavigate={onNavigateReview} />}
+
+      {!profileCorrection && suggestionPersonId === undefined && !proposalDetail && <nav className="person-review-navigation"
         data-narrow={narrowReviewNav || undefined} aria-label="Prüfbereiche">
         <div className="person-review-navigation__primary">
           <button type="button" onClick={() => onNavigateReview?.({ reviewView: "directory" })}>Personenverzeichnis</button>
@@ -2195,9 +2206,11 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
 
       <div ref={suggestionPane} hidden={workspaceView !== "suggestions" || sharedReviewActive || profileCorrection}>
         <ReviewInbox
+          key={suggestionPersonId ?? "all"}
           openProposal={proposalDetail}
-          onNavigateProposal={(proposal) => onNavigateReview?.({ reviewView: "suggestions", proposal })}
-          personSuggestions={personSuggestions}
+          onNavigateProposal={(proposal) => onNavigateReview?.({ reviewView: "suggestions", personId: suggestionPersonId, proposal })}
+          personSuggestions={visiblePersonSuggestions}
+          personScoped={suggestionPersonId !== undefined}
           reviewSuggestions={reviewSuggestions}
           busy={isMutating}
           personSuggestionsBlocked={personSuggestionsBlocked}
@@ -2210,7 +2223,6 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
             selectCluster(clusterId, { scrollToCluster: true, source: "explicit" });
           }}
           onOpenFace={(faceId, token, opener) => void openSuggestionPhoto(faceId, token, opener)}
-          onAcceptPerson={(decision) => handleAcceptSelectedPeople([decision])}
           onAcceptSelectedPeople={handleAcceptSelectedPeople}
           onDismissPerson={handleDismissSuggestion}
           onAcceptReview={handleAcceptReviewSuggestions}

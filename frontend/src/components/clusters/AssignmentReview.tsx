@@ -14,9 +14,12 @@ import type { NavigateToFaceGroup } from "../people/FaceOverlay";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
 import PhotoComparisonDialog, { type ComparisonPhoto } from "../people/PhotoComparisonDialog";
 import FaceActionHistory from "./FaceActionHistory";
-import { listPersons, usePersonLabeler } from "../../utils/personNames";
+import { listPersons, usePersonLabeler, usePersons } from "../../utils/personNames";
 import PersonAssignment, { type PersonOption } from "./PersonAssignment";
+import PersonCombobox from "./PersonCombobox";
 import PersonManagement from "./PersonManagement";
+import ReviewPersonSort, { type PersonSort } from "./ReviewPersonSort";
+import { assignmentReviewKinds, caseTitle } from "./assignmentReviewLabels";
 import "./review-workflow.css";
 import "./assignment-review.css";
 
@@ -25,6 +28,8 @@ interface Props {
   faceId?: number;
   routeMode?: ReviewMode;
   routeCaseId?: string;
+  personSort: PersonSort;
+  onPersonSortChange: (value: PersonSort) => void;
   onRouteChange?: (mode: ReviewMode, caseId?: string) => void;
   onNavigateReview: (target: Omit<ClusterNavigationTarget, "token">) => void;
   onNavigateToCluster: NavigateToFaceGroup;
@@ -45,17 +50,6 @@ const rememberedCaseLocations = new Map<string, PageLocation>();
 const emptyOptions: PersonOption[] = [];
 const ARCHIVE_SELECTION_LIMIT = 200;
 const REFERENCE_SELECTION_LIMIT = 32;
-
-const kinds = {
-  archive: ["Frühere Aussortierung", "Eine Sicherung enthält für denselben Gesichtsausschnitt einen früheren Archivstatus."],
-  same_photo: ["Mehrfach auf demselben Foto", "Mehrere Gesichter desselben Fotos sind derselben Person zugeordnet. Prüfe die Ausschnitte im Foto."],
-  similar_name: ["Ähnliche Personennamen", "Die Namen ähneln sich und die Vergleichsbilder zeigen Ähnlichkeiten. Prüfe vor Änderungen beide Profile."],
-  outlier: ["Ungewöhnliches Gesicht in einer Gruppe", "Das Gesicht weicht von den Vergleichsgesichtern ab. Licht, Perspektive oder Alter können das erklären."],
-  recurrence: ["Wiederholte Korrekturen", "Bei ähnlichen Ausschnitten gab es frühere Korrekturen. Prüfe die aktuelle Zuordnung im Foto."],
-  weak_pair: ["Zweiergruppe mit wenig Vergleichsmaterial", "Diese Gruppe enthält zwei ähnliche Aufnahmen. Weitere Vergleichsfotos in der Gruppe fehlen."],
-  unnamed_copy_conflict: ["Getrennte Gesichter auf demselben Foto", "Die getrennten Ausschnitte liegen in derselben unbenannten Gruppe. Öffne die Originalfotos oder prüfe die Gruppe."],
-  profile_comparison: ["Unterschiedliche Aufnahmen im Profil", "Beide Teilgruppen gehören zum selben Profil. Die Aufnahmen können dieselbe Person in unterschiedlichen Jahren oder aus anderen Blickwinkeln zeigen."],
-} as const;
 
 const origins: Record<AssignmentReviewFace["assignment_origin"], string> = {
   unknown: "Herkunft der Zuordnung unbekannt",
@@ -90,18 +84,6 @@ function archiveLabel(status: AssignmentReviewCase["restore_status"]) {
   return "Früherer Archivstatus unklar";
 }
 
-function caseTitle(item: AssignmentReviewCase) {
-  switch (item.reason_code) {
-    case "conflicting_backup_evidence": return "Widersprüchlicher Sicherungshinweis";
-    case "unusual_cluster": return "Ungewöhnliche Gesichtsgruppe";
-    case "mixed_cluster_pair": return "Zwei ungewöhnliche Gesichter in einer Gruppe";
-    case "distinct_faces_exact_photo_copies": return "Getrennte Gesichter auf Kopien desselben Fotos";
-    case "distinct_faces_unnamed_exact_copies": return "Getrennte Gesichter auf Kopien desselben Fotos";
-    case "trusted_profile_conflict": return "Möglicher Widerspruch zu bestätigten Referenzen";
-    default: return kinds[item.kind][0];
-  }
-}
-
 function caseExplanation(item: AssignmentReviewCase) {
   switch (item.reason_code) {
     case "conflicting_backup_evidence":
@@ -119,7 +101,7 @@ function caseExplanation(item: AssignmentReviewCase) {
     case "trusted_profile_conflict":
       return "Diese Aufnahmen weichen von den bestätigten Referenzen des Profils ab. Bestätigte Aufnahmen eines anderen Profils sind ähnlich.";
     default:
-      return kinds[item.kind][1];
+      return assignmentReviewKinds[item.kind][1];
   }
 }
 
@@ -327,8 +309,11 @@ function References({ personId, revision, disabled, onOpen, onChange, onCorrect 
 }
 
 export default function AssignmentReview({ personId, faceId, routeMode = "findings", routeCaseId, onRouteChange,
+  personSort, onPersonSortChange,
   onNavigateReview, onNavigateToCluster }: Props) {
   const labelOf = usePersonLabeler();
+  const directory = usePersons();
+  const [personSearch, setPersonSearch] = useState("");
   const titleRef = useRef<HTMLHeadingElement>(null);
   const detailRef = useRef<HTMLHeadingElement>(null);
   const coverageStatusRef = useRef<HTMLParagraphElement>(null);
@@ -343,7 +328,10 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
   const coverage = useRef<(number | undefined)[]>([undefined]);
   const offsets = useRef({ current: 0, archive: 0 });
   const modeRef = useRef<ReviewMode>(routeMode);
+  const sortRef = useRef(personSort);
   const caseRef = useRef(routeCaseId);
+  const routedCase = useRef(routeCaseId);
+  routedCase.current = routeCaseId;
   const locations = useRef(new Map<string, PageLocation>());
   const returnToProfileLink = useRef(routeCaseId ? rememberedCaseLocations.get(routeCaseId)?.returnToProfileLink : false);
   const routeChange = useRef(onRouteChange);
@@ -385,7 +373,7 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
   const updateCase = useCallback((id?: string) => {
     caseRef.current = id;
     setCaseId(id);
-    if (modeRef.current === "profile_comparisons") routeChange.current?.(modeRef.current, id);
+    if (modeRef.current === "profile_comparisons" || routedCase.current) routeChange.current?.(modeRef.current, id);
   }, []);
 
   const load = useCallback(async (mode?: "current" | "archive" | "nextCoverage" | "previousCoverage" | "reset" | "restoreCase") => {
@@ -410,6 +398,8 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
       const fetchPage = (pagePin?: typeof pin) => fetchAssignmentReview({ ...scope, offset, archiveOffset, scanAfter,
         pageSource: pagePin?.pageSource, pageGeneration: pagePin?.pageGeneration,
         includeWeakPairs: modeRef.current === "weak_pairs", includeProfileComparisons: modeRef.current === "profile_comparisons",
+        personSort: scope.personId === undefined && scope.faceId === undefined
+          && modeRef.current !== "weak_pairs" && sortRef.current !== "default" ? sortRef.current : undefined,
         signal: request.signal });
       let next;
       try {
@@ -572,6 +562,9 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
         ?.querySelector<HTMLButtonElement>("[data-review-profile-link]") : null;
       returnToProfileLink.current = false;
       (opener ?? heading)?.focus();
+      if (!opener && window.matchMedia("(max-height: 660px)").matches) {
+        heading?.scrollIntoView({ block: "start" });
+      }
     } else if (!caseId) {
       titleRef.current?.focus({ preventScroll: true });
     }
@@ -793,6 +786,15 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
     void load("reset");
   };
 
+  const changePersonSort = (nextSort: PersonSort) => {
+    sortRef.current = nextSort;
+    onPersonSortChange(nextSort);
+    setResult(undefined);
+    coverage.current = [undefined];
+    locations.current.clear();
+    void load("reset");
+  };
+
   const rememberCase = (id: string, returnToProfileLink = false) => {
     const location = locations.current.get(id);
     if (!location) return;
@@ -838,6 +840,22 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
     </div>}
     {loading && <p className="assignment-review__scope" role="status">Zuordnungen werden geladen …</p>}
     {contextLoading && <p className="assignment-review__scope" role="status">Foto oder Profil wird geladen …</p>}
+    {!opened && globalReview && !showWeakPairs && <div className="review-person-filters">
+      <div className="review-person-filters__field">
+        <span aria-hidden="true">Person suchen</span>
+        <PersonCombobox people={directory} label="Person suchen" value={personSearch}
+          placeholder="Vor-, Nach- oder Spitzname" maxOptions={30} disabled={busy}
+          onChange={setPersonSearch} onSelect={(person) => {
+            const scroller = titleRef.current?.closest<HTMLElement>(".page-content");
+            onNavigateReview({ reviewView: "assignments", personId: person.id,
+              ...(showProfileComparisons ? { assignmentMode: "profile_comparisons" as const } : {}) });
+            scroller?.scrollTo({ top: 0 });
+          }} />
+      </div>
+      <ReviewPersonSort value={personSort} disabled={busy} onChange={changePersonSort} />
+    </div>}
+    {!opened && personId !== undefined && <button type="button" className="secondary-button"
+      onClick={() => onNavigateReview({ reviewView: "assignments" })}>Alle Prüfhinweise der Bibliothek</button>}
     {result && <>
       {result.history_blocked_reason && <p className="assignment-review__scope">{result.history_blocked_reason}</p>}
       {!opened && reviewMode === "findings" && <div className="assignment-review__tabs" role="group" aria-label="Bereiche der Zuordnungsprüfung">

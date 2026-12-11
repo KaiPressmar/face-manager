@@ -1143,8 +1143,13 @@ export async function assignClusterToPerson(
   invalidatePersonsCache();
 }
 
-export async function fetchPersonSuggestions(signal?: AbortSignal) {
-  const res = await apiFetch(`${API_BASE}/person-suggestions`, { signal });
+export async function fetchPersonSuggestions(signal?: AbortSignal, scope?: { personId: number; limit?: number }) {
+  const params = new URLSearchParams();
+  if (scope) {
+    params.set("person_id", String(scope.personId));
+    if (scope.limit !== undefined) params.set("limit", String(scope.limit));
+  }
+  const res = await apiFetch(`${API_BASE}/person-suggestions${scope ? "?" + params : ""}`, { signal });
   if (!res.ok) {
     throw new Error("Die Personenvorschläge konnten nicht geladen werden.");
   }
@@ -1426,8 +1431,9 @@ export function fetchAssignmentReviewStatus(signal?: AbortSignal) {
 }
 
 export function fetchAssignmentReview({ personId, faceId, offset = 0, archiveOffset = 0, scanAfter,
-  includeWeakPairs, includeProfileComparisons, pageSource, pageGeneration, signal }: AssignmentReviewScope & {
+  includeWeakPairs, includeProfileComparisons, includeArchive, limit, personSort, pageSource, pageGeneration, signal }: AssignmentReviewScope & {
   offset?: number; archiveOffset?: number; scanAfter?: number; includeWeakPairs?: boolean; includeProfileComparisons?: boolean;
+  includeArchive?: boolean; limit?: number; personSort?: "asc" | "desc";
   pageSource?: AssignmentReviewSnapshot["page_source"]; pageGeneration?: number; signal?: AbortSignal } = {}) {
   const params = new URLSearchParams({ offset: String(offset), archive_offset: String(archiveOffset) });
   if (personId !== undefined) params.set("person_id", String(personId));
@@ -1435,6 +1441,9 @@ export function fetchAssignmentReview({ personId, faceId, offset = 0, archiveOff
   if (scanAfter !== undefined) params.set("scan_after", String(scanAfter));
   if (includeWeakPairs) params.set("include_weak_pairs", "true");
   if (includeProfileComparisons) params.set("include_profile_comparisons", "true");
+  if (includeArchive === false) params.set("include_archive", "false");
+  if (limit !== undefined) params.set("limit", String(limit));
+  if (personSort) params.set("person_sort", personSort);
   if (pageSource !== undefined && pageGeneration !== undefined) {
     params.set("page_source", pageSource);
     params.set("page_generation", String(pageGeneration));

@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from ..db.schema import get_conn
+from ..db.schema import get_conn, normalize_person_name_key, person_name_sort_key
 from .assignment_review_metadata import assignment_metadata_available
 from .shared_sync_backup import _sync_directory
 from .shared_sync_merge import _intersection_over_union
@@ -611,6 +611,7 @@ def _batch_in_scope(batch, person_id, face_id):
 
 def preview_archive_repair(
     *, person_id=None, face_id=None, offset=0, limit=None, include_dismissed=False, include_conflicts=False,
+    person_sort=None,
 ):
     """Show historical archive evidence without writing or inferring intent."""
     if offset < 0 or (limit is not None and not 1 <= limit <= _MAX_SELECTION):
@@ -636,8 +637,23 @@ def preview_archive_repair(
         if scan.conflicts:
             dismissed = {row[0] for row in connection.execute("SELECT fingerprint FROM assignment_review_dismissal")}
             conflicts = [(identifier, row) for row in scan.conflicts if (identifier := _conflict_id(row)) not in dismissed]
-        page = candidates[offset:offset + page_size]
-        conflict_page = conflicts[max(0, offset - len(candidates)):max(0, offset + page_size - len(candidates))]
+        ordered_page = None
+        if person_sort is None:
+            page = candidates[offset:offset + page_size]
+            conflict_page = conflicts[max(0, offset - len(candidates)):max(0, offset + page_size - len(candidates))]
+        else:
+            # Keep actionable and conflicting records in the same name order
+            # before applying the shared archive offset.
+            entries = [(candidate[0].row, candidate, None) for candidate in candidates]
+            entries.extend((conflict[1], None, conflict) for conflict in conflicts)
+            entries.sort(
+                key=lambda entry: (person_name_sort_key(entry[0]["person_name"]),
+                                   normalize_person_name_key(entry[0]["person_name"])),
+                reverse=person_sort == "desc",
+            )
+            ordered_page = entries[offset:offset + page_size]
+            page = [candidate for _, candidate, _ in ordered_page if candidate is not None]
+            conflict_page = [conflict for _, _, conflict in ordered_page if conflict is not None]
         metadata = _assignment_metadata(
             connection, [item.row["face_id"] for item, _ in page] + [row["face_id"] for _, row in conflict_page],
         )
@@ -665,6 +681,9 @@ def preview_archive_repair(
                 for identifier, row in conflict_page
             ]
             result["review_count"] = review_count
+        if ordered_page is not None:
+            by_face = {item["face_id"]: item for item in result["candidates"] + result.get("conflicts", [])}
+            result["ordered_items"] = [by_face[row["face_id"]] for row, _, _ in ordered_page]
         return result
 
 
