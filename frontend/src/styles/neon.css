@@ -1429,6 +1429,8 @@ button.folder-expand-button:hover:not(:disabled) { background: var(--wash-5); }
   display: flex;
   gap: 5px;
   opacity: 0;
+  /* Invisible chips must not swallow clicks meant for the face labels below. */
+  pointer-events: none;
   transform: translateY(-4px);
   transition: opacity 0.18s ease, transform 0.18s ease;
 }
@@ -1436,12 +1438,23 @@ button.folder-expand-button:hover:not(:disabled) { background: var(--wash-5); }
 .image-gallery-card:hover .image-file-actions,
 .image-gallery-card:focus-within .image-file-actions {
   opacity: 1;
+  pointer-events: auto;
   transform: translateY(0);
+}
+
+/* Face labels are the main content of a card: they stay readable above the file chips,
+   which step aside while a label is hovered or focused. */
+.image-gallery-card .hologram-label { z-index: 75; }
+
+.image-gallery-card:has(.hologram-label:hover, .hologram-label:focus-visible) .image-file-actions {
+  opacity: 0;
+  pointer-events: none;
 }
 
 @media (hover: none) {
   .image-file-actions {
     opacity: 1;
+    pointer-events: auto;
     transform: translateY(0);
   }
 }

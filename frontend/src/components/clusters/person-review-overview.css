@@ -33,7 +33,7 @@
 
 .person-review-overview ul {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: 4px;
   margin: 6px 0 0;
   padding: 0;
@@ -49,7 +49,12 @@
   padding: 4px;
   border-radius: var(--radius-md);
   color: var(--text);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+}
+
+.person-review-overview__item > span:not(.person-review-overview__crops) {
+  min-inline-size: 0;
+  flex: 1 1 0;
 }
 
 .person-review-overview__item:hover {

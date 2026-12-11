@@ -176,3 +176,25 @@ export function personInitials(person: Pick<PersonLike, "name" | "label" | "nick
   const base = person.nickname || first || last || person.name;
   return Array.from(base.trim()).slice(0, 2).join("").toLocaleUpperCase("de");
 }
+
+/** True when the search names the person by full name, short label or nickname. */
+export function isExactPersonMatch(person: PersonLike, search: string): boolean {
+  return personKey(person.name) === search || personKey(person.label ?? person.name) === search ||
+    (person.nickname ? personKey(person.nickname) === search : false);
+}
+
+export interface AssignmentTarget<T extends PersonLike> {
+  /** The one person the typed name stands for: the full name, or a short name that fits exactly one person. */
+  exact: T | undefined;
+  /** Without an exact target: existing people the typed text matches. Creating a new person must not be the default then. */
+  candidates: T[];
+}
+
+export function resolveAssignmentTarget<T extends PersonLike>(people: readonly T[], typed: string): AssignmentTarget<T> {
+  const search = personKey(typed);
+  if (!search) return { exact: undefined, candidates: [] };
+  const shortMatches = people.filter((person) => isExactPersonMatch(person, search));
+  const exact = people.find((person) => personKey(person.name) === search) ??
+    (shortMatches.length === 1 ? shortMatches[0] : undefined);
+  return { exact, candidates: exact ? [] : searchPersons(people, typed) };
+}

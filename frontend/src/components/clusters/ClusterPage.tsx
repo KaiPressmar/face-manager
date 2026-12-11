@@ -32,7 +32,7 @@ import {
 } from "../../utils/api";
 import { subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
 import { comparePersons } from "../../utils/personNameCore";
-import { findPerson, listPersons, personLabel, usePersonLabeler } from "../../utils/personNames";
+import { findPerson, listPersons, personLabel, usePersonLabeler, usePersonStore } from "../../utils/personNames";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import ClusterFacesGrid from "./ClusterFacesGrid";
@@ -222,6 +222,13 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const autoReviewToken = useRef<number>();
   const [workflowFeedback, setWorkflowFeedback] = useState<ReviewFeedback | null>(null);
   const workflowFeedbackId = useId();
+  // Success notices must not follow the user to other pages or linger for minutes.
+  useEffect(() => { if (!active) setWorkflowFeedback(null); }, [active]);
+  useEffect(() => {
+    if (!workflowFeedback || workflowFeedback.kind === "error") return;
+    const timer = window.setTimeout(() => setWorkflowFeedback(null), 60_000);
+    return () => window.clearTimeout(timer);
+  }, [workflowFeedback]);
   // Opening the page through a jump must not flash the suggestions inbox first:
   // derive the work area from the destination right away.
   const [workspaceView, setWorkspaceView] = useState<ReviewWorkspaceView>(() => {
@@ -739,6 +746,12 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
 
   const personsLoadedRef = useRef(false);
   const personsLoadingRef = useRef(false);
+  // The shared person store reloads on rename and merge events; mirror it so the
+  // combobox labels do not stay stale until the page is reloaded.
+  const personStore = usePersonStore();
+  useEffect(() => {
+    if (personStore.ready && personsLoadedRef.current) setPersons(personStore.index.persons as PersonOption[]);
+  }, [personStore]);
   const ensurePersonsLoaded = React.useCallback((refresh = false) => {
     if (personsLoadingRef.current || (personsLoadedRef.current && !refresh)) return;
     personsLoadingRef.current = true;
@@ -1507,7 +1520,11 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     const selectedIsArchive = selectedTarget?.type === "group" &&
       reviewGroups.some((group) => group.group_key === selectedTarget.groupKey);
     if (!selectedIsArchive) {
-      const preferred = reviewGroups.find((group) => group.group_key === "unknown_person")
+      // Open on a category that has entries; an empty "Unbekannte Personen" next to a filled one is a dead end.
+      const filled = (key: string) => reviewGroups.find((group) => group.group_key === key && group.face_count > 0);
+      const preferred = filled("unknown_person") ?? filled("not_face")
+        ?? reviewGroups.find((group) => group.face_count > 0)
+        ?? reviewGroups.find((group) => group.group_key === "unknown_person")
         ?? reviewGroups.find((group) => group.group_key === "not_face");
       setSelectedTarget(preferred ? { type: "group", groupKey: preferred.group_key } : null);
     }
@@ -2022,6 +2039,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   );
 
   const selectWorkspaceView = (view: ReviewWorkspaceView, overview = false) => {
+    setWorkflowFeedback(null);
     if (onNavigateReview) {
       if (workspaceView !== view || sharedReviewActive || overview) onNavigateReview({
         reviewView: view, ...(view === "open" && importJobId ? { importJobId } : {}),
@@ -2150,7 +2168,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
               header?.querySelector<HTMLInputElement>('[role="combobox"]')?.focus({ preventScroll: true });
             }}>Auswahl bearbeiten ({checkedFaceIds.length})</button>
           )}
-          <FaceActionHistory active={active} busy={isMutating} compact={compact} revision={assignmentRevision}
+          <FaceActionHistory active={active} busy={isMutating} compact={compact} revision={assignmentRevision} scope={workspaceView}
             recentActionId={workflowFeedback?.undoActionId}
             recentActionDescription={workflowFeedbackId}
             onBusy={setIsMutating} onChanged={async () => {
