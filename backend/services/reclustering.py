@@ -8,6 +8,7 @@ from time import monotonic, sleep
 from ..db.schema import FACE_REVIEW_STATUS_ACTIVE, get_conn
 from .assignment_review_metadata import preserve_metadata_during_regrouping
 from .cluster_identity import load_previous_clusters, reuse_cluster_ids
+from .cluster_merge import group_merge_threshold, load_merge_constraints
 from .comparable_embeddings import comparable_embedding_condition
 from .face_action_history import face_action_watch_available, pause_face_action_watch
 from .storage import (
@@ -321,11 +322,12 @@ def _read_recluster_group(cur, person_id, capture_projection, image_join):
     with _recluster_snapshot(cur) as version:
         face_ids = _load_recluster_group_face_ids(cur, person_id)
         if not face_ids:
-            return version, face_ids, [], None, ({}, {})
+            return version, face_ids, [], None, ({}, {}), None
         _replace_recluster_temp_ids(cur, _RECLUSTER_FACE_IDS_TABLE, face_ids)
         rows = _load_recluster_target_rows(cur, capture_projection, image_join, unclaimed_only=False)
         previous = load_previous_clusters(cur, _RECLUSTER_FACE_IDS_TABLE)
-        return version, face_ids, rows, get_clustering_profile(cur), previous
+        constraints = load_merge_constraints(cur, _RECLUSTER_FACE_IDS_TABLE, unnamed=person_id is None)
+        return version, face_ids, rows, get_clustering_profile(cur), previous, constraints
 
 
 def _write_recluster_group(cur, person_id, face_ids, partition, *, history_watch_enabled, existing_cluster_ids=()):
@@ -402,7 +404,7 @@ def recluster_all_active_faces(
             nonlocal total_faces, reported_faces, previous_group_plan
             stage("processing")
             check_database_identity()
-            version, face_ids, rows, profile, previous = _read_recluster_group(
+            version, face_ids, rows, profile, previous, constraints = _read_recluster_group(
                 cur, person_id, capture_projection, image_join,
             )
             previous_total = total_faces
@@ -421,19 +423,20 @@ def recluster_all_active_faces(
                     progress_callback(progress, total_faces)
 
             _check_recluster_computation(cancel_token)
-            if previous_group_plan is not None and (face_ids, rows, profile) == previous_group_plan[:3]:
+            if previous_group_plan is not None and (face_ids, rows, profile, constraints) == previous_group_plan[:4]:
                 # A database-wide version change can be unrelated to this
                 # group. The newly read version still gates publication.
-                partition = previous_group_plan[3]
+                partition = previous_group_plan[4]
             else:
                 previous_group_plan = None
                 started = monotonic()
                 partition = _plan_fresh_inbox_clusters(
                     rows, profile, group_progress, stage,
                     lambda: _check_recluster_computation(cancel_token),
+                    merge_threshold=group_merge_threshold(profile, person_id), merge_constraints=constraints,
                 ) if rows else None
                 observe("plan", monotonic() - started)
-            previous_group_plan = face_ids, rows, profile, partition
+            previous_group_plan = face_ids, rows, profile, constraints, partition
             # Map identities from this snapshot, not the cached plan's: the
             # old clusters may have changed even when the inputs did not.
             started = monotonic()

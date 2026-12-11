@@ -265,7 +265,8 @@ def score_corpus(cache, selected_split):
             captures = np.arange(len(vectors))
             labels = cluster_inbox_faces(vectors, profile["neighbor_threshold"], capture_ids=captures, photo_ids=captures,
                                          cohesion_threshold=profile["cohesion_threshold"],
-                                         outlier_threshold=profile["outlier_threshold"])
+                                         outlier_threshold=profile["outlier_threshold"],
+                                         merge_threshold=profile["merge_threshold"])
             people = np.concatenate((reference_owners, active))
             anchor_labels = labels[:len(anchors)].reshape(people_count, REFERENCE_COUNT)
             probe_labels = labels[len(anchors):]

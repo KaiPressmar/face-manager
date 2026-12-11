@@ -187,13 +187,13 @@ class ReclusterConcurrencyTest(unittest.TestCase):
             replacement = self._angle_embedding(95)
             original_plan = storage._plan_fresh_inbox_clusters
 
-            def plan(rows, *args):
+            def plan(rows, *args, **kwargs):
                 attempts.append([(row["id"], row["embedding"]) for row in rows])
                 if len(attempts) == 1:
                     planning.set()
                     if not allow_plan.wait(timeout=5):
                         raise RuntimeError("The test did not release the group planner")
-                return original_plan(rows, *args)
+                return original_plan(rows, *args, **kwargs)
 
             def run():
                 try:
@@ -263,10 +263,10 @@ class ReclusterConcurrencyTest(unittest.TestCase):
 
             original_plan = storage._plan_fresh_inbox_clusters
 
-            def check_slot(rows, *args):
+            def check_slot(rows, *args, **kwargs):
                 self.assertTrue(in_slot)
                 planned_faces.append([row["id"] for row in rows])
-                return original_plan(rows, *args)
+                return original_plan(rows, *args, **kwargs)
 
             def check_commit(*_):
                 self.assertFalse(in_slot)
@@ -374,12 +374,12 @@ class ReclusterConcurrencyTest(unittest.TestCase):
             attempts = 0
             original_plan = storage._plan_fresh_inbox_clusters
 
-            def write_during_plan(rows, *args):
+            def write_during_plan(rows, *args, **kwargs):
                 nonlocal attempts
                 attempts += 1
                 with self._make_connection(db_path) as writer:
                     writer.execute("INSERT INTO app_settings(key, value) VALUES ('ui_test', 'dark')")
-                return original_plan(rows, *args)
+                return original_plan(rows, *args, **kwargs)
 
             with (
                 patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
@@ -397,7 +397,7 @@ class ReclusterConcurrencyTest(unittest.TestCase):
             self._seed(db_path, faces=[(1, 10, None, 0), (2, 10, None, 2)])
             attempts = 0
 
-            def plan(rows, *_):
+            def plan(rows, *_, **__):
                 nonlocal attempts
                 attempts += 1
                 with self._make_connection(db_path) as writer:
@@ -632,7 +632,7 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                         "SELECT cluster_id FROM face WHERE id IN (1, 2) ORDER BY id"
                     ).fetchall(), committed_ids)
 
-    def test_recipe_recognizes_completed_software_markers_and_ignores_empty_libraries(self):
+    def test_recipe_rebuilds_older_recipes_once_and_ignores_empty_libraries(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             db_path = Path(temp_dir) / "database.sqlite"
             self._seed(db_path)
@@ -640,9 +640,17 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                 conn.execute("INSERT INTO app_settings VALUES ('applied_clustering_version', '0.25.0')")
             with (patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
                   patch.object(reclustering, "get_conn", lambda: self._make_connection(db_path))):
+                # Recipe 2 merges fragments, so libraries grouped by recipe 1 rebuild once.
+                self.assertEqual(storage.get_clustering_recipe_state(), "needed")
+                with self._make_connection(db_path) as conn:
+                    conn.execute("INSERT INTO app_settings VALUES ('clustering_recipe', '1:current')")
+                self.assertEqual(storage.get_clustering_recipe_state(), "needed")
+                with self._make_connection(db_path) as conn:
+                    conn.execute("UPDATE app_settings SET value = ? WHERE key = 'clustering_recipe'",
+                                 (f"{storage.CLUSTERING_RECIPE_VERSION + 1}:current",))
                 self.assertEqual(storage.get_clustering_recipe_state(), "current")
                 with self._make_connection(db_path) as conn:
-                    conn.execute("UPDATE app_settings SET value = '0.24.0'")
+                    conn.execute("DELETE FROM app_settings WHERE key = 'clustering_recipe'")
                 self.assertEqual(storage.get_clustering_recipe_state(), "needed")
                 storage.prepare_clustering_recipe()
                 self.assertEqual(reclustering.count_scoped_reclusterable_faces(), 0)

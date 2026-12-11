@@ -440,7 +440,7 @@ class ClusterApiTest(unittest.TestCase):
         rebuilt = app._apply_version_clustering_upgrade(progress_callback=progress)
 
         self.assertEqual(rebuilt, 8)
-        auto_tune.assert_called_once_with()
+        auto_tune.assert_called_once_with(keep_manual_profile=True)
         recluster.assert_called_once_with(
             progress_callback=progress,
             cancel_token=None,

@@ -219,7 +219,6 @@ from .services.storage import (
     _safe_float,
     assign_cluster_to_person,
     assign_faces_to_person,
-    auto_tune_cluster_distance_threshold,
     build_folder_tree,
     complete_clustering_recipe,
     create_cluster_from_faces,
@@ -276,6 +275,7 @@ from .services.person_directory import (
     StalePersonRenameTargetError,
     get_person_directory_entry,
 )
+from .services.clustering_profile import auto_tune_cluster_distance_threshold
 from .services.reclustering import (
     count_reclusterable_faces,
     count_scoped_reclusterable_faces,
@@ -875,7 +875,7 @@ def _apply_version_clustering_upgrade(progress_callback=None, cancel_token=None,
             with _recluster_work_slot() as admitted:
                 if admitted:
                     try:
-                        auto_tune_cluster_distance_threshold()
+                        auto_tune_cluster_distance_threshold(keep_manual_profile=True)
                     except ValueError as exc:
                         logger.info("Skipped clustering upgrade auto-tune: %s", exc)
                     except Exception:
