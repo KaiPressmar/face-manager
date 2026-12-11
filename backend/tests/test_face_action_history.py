@@ -154,7 +154,9 @@ class FaceActionHistoryTest(unittest.TestCase):
     def test_background_regrouping_keeps_assignments_reversible(self):
         app.api_batch_update_faces({"action": "assign_person", "face_ids": [1], "person_name": "Ben"})
         prior_cluster = self.faces()[0][1]
-        reclustering.recluster_all_active_faces()
+        # A split or merge still gives the group a new ID; force that case.
+        with patch.object(reclustering, "reuse_cluster_ids", side_effect=lambda partition, *_: (partition, [])):
+            reclustering.recluster_all_active_faces()
         self.assertNotEqual(self.faces()[0][1], prior_cluster)
         self.assertEqual(self.faces()[0][3], "Ben")
         self.replay()
@@ -162,6 +164,16 @@ class FaceActionHistoryTest(unittest.TestCase):
         self.assertEqual(self.faces()[1][3], "Anna")
         self.replay(redo=True)
         self.assertEqual(self.faces()[0][1:], (prior_cluster, "active", "Ben"))
+
+    def test_regrouping_that_keeps_cluster_ids_keeps_assignments_reversible(self):
+        app.api_batch_update_faces({"action": "assign_person", "face_ids": [1], "person_name": "Ben"})
+        before = self.faces()[:3]  # Face 4 has no group yet and receives one.
+        reclustering.recluster_all_active_faces()
+        self.assertEqual(self.faces()[:3], before)
+        self.replay()
+        self.assertEqual(self.faces()[0][3], "Anna")
+        self.replay(redo=True)
+        self.assertEqual(self.faces()[:3], before)
 
     def test_stale_expected_state_and_prior_library_id_are_rejected(self):
         history = app.api_face_action_history()

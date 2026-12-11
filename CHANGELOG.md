@@ -29,6 +29,7 @@ Requests, nicht in diese Versionshinweise.
 - Hinweise wie „Rückgängig gemacht …“ verschwinden beim Wechsel der Ansicht oder nach kurzer Zeit.
 - Die Karte „Mehrfach auf demselben Foto“ im Personenprofil bricht nicht mehr Wort für Wort um, und „Pfad“ und „Ordner“ in der Bilderübersicht verdecken die Namen an den Gesichtern nicht mehr.
 - Nach dem Annehmen eines Personenvorschlags lassen sich weitere Vorschläge wieder zügig prüfen. Zuvor konnten Vorschläge, passende Gesichter und auffällige Zuordnungen dauerhaft „wird aktualisiert“ anzeigen, und eine einzelne Zuordnung löste eine minutenlange Neugruppierung aller unbenannten Gesichter aus.
+- Hintergrund-Neugruppierungen verwerfen keine Auswahl oder Aktion mehr und lassen abgelehnte Vorschläge abgelehnt, solange sich eine Gruppe nicht verändert.
 
 ## [0.28.0] - 2026-12-10
 

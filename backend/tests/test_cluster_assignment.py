@@ -1016,9 +1016,7 @@ class ClusterAssignmentTest(unittest.TestCase):
                 ORDER BY f.id
                 """
             ).fetchall()
-            old_clusters = check_conn.execute(
-                "SELECT COUNT(*) AS count FROM cluster WHERE id IN (7, 8, 9)"
-            ).fetchone()["count"]
+            old_clusters = {row["id"] for row in check_conn.execute("SELECT id FROM cluster WHERE id IN (7, 8, 9)")}
             check_conn.close()
 
             anna_clusters = {row["cluster_id"] for row in rebuilt[:4]}
@@ -1028,7 +1026,11 @@ class ClusterAssignmentTest(unittest.TestCase):
             self.assertTrue(all(row["person_id"] == 1 for row in rebuilt[:4]))
             self.assertTrue(all(row["person_id"] == 2 for row in rebuilt[4:6]))
             self.assertIsNone(rebuilt[6]["person_id"])
-            self.assertEqual(old_clusters, 0)
+            # Anna's even split keeps no ID; unchanged groups keep theirs.
+            self.assertNotIn(7, anna_clusters)
+            self.assertEqual(bob_clusters, {8})
+            self.assertEqual(rebuilt[6]["cluster_id"], 9)
+            self.assertEqual(old_clusters, {8, 9})
 
     def test_assign_faces_to_person_creates_dedicated_cluster(self):
         with tempfile.TemporaryDirectory() as temp_dir:
