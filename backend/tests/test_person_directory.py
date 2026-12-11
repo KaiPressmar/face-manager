@@ -135,3 +135,27 @@ class PersonDirectoryTest(unittest.TestCase):
                 person_endpoints()["api_delete_person"](10, "unassigned", expected_library_id=previous_library)
             self.assertEqual(stale_delete.exception.status_code, 409)
         self.assertEqual(person_endpoints()["api_person_profile"](10)["name"], "Ben")
+
+    def _delete_person_into(self, group):
+        from backend.services.person_directory import delete_person
+
+        with closing(schema.get_conn()) as conn:
+            faces_before = conn.execute("SELECT COUNT(*) FROM face").fetchone()[0]
+        delete_person(10, group)
+        with closing(schema.get_conn()) as conn:
+            self.assertIsNone(conn.execute("SELECT 1 FROM person WHERE id = 10").fetchone())
+            self.assertIsNone(conn.execute("SELECT 1 FROM cluster WHERE person_id = 10").fetchone())
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM face").fetchone()[0], faces_before)
+            self.assertEqual(conn.execute("SELECT person_id FROM cluster WHERE id = 201").fetchone()[0], 20)
+
+    def test_delete_person_into_unassigned_releases_emptied_clusters(self):
+        self._delete_person_into("unassigned")
+        with closing(schema.get_conn()) as conn:
+            statuses = {row[0] for row in conn.execute("SELECT review_status FROM face WHERE id IN (2, 3, 4, 7)")}
+        self.assertEqual(statuses, {"active"})
+
+    def test_delete_person_into_unknown_person(self):
+        self._delete_person_into("unknown_person")
+
+    def test_delete_person_into_not_face(self):
+        self._delete_person_into("not_face")

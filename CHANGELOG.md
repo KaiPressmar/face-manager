@@ -19,6 +19,8 @@ Requests, nicht in diese Versionshinweise.
 ### Behoben
 
 - Bei widersprüchlichen Gesichtern markiert Face Manager auch in der Einzelansicht die betroffenen Ausschnitte. Du kannst die Auswahl direkt korrigieren.
+- Personen lassen sich wieder entfernen, wenn ihre Gesichter zurück zu „Ohne Namen“ wechseln sollen.
+- Umbenennen, Zusammenführen und Entfernen von Personen bleiben nicht mehr minutenlang hängen, während im Hintergrund gearbeitet wird. Ist die Bibliothek kurz beschäftigt, kannst du es direkt erneut versuchen.
 
 ## [0.28.0] - 2026-12-10
 

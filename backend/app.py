@@ -1562,6 +1562,14 @@ _PHOTO_WORK_CONTROLS = {
 }
 
 
+def _unhandled_api_error(request: Request) -> JSONResponse:
+    logger.exception("Unhandled API error for %s %s", request.method, request.url.path)
+    return JSONResponse(
+        {"detail": "Ein unerwarteter Fehler ist aufgetreten. Details stehen im Fehlerprotokoll."},
+        status_code=500,
+    )
+
+
 @app.middleware("http")
 async def log_unhandled_request_errors(request: Request, call_next):
     """Log unexpected request failures and return a stable JSON response."""
@@ -1606,21 +1614,15 @@ async def log_unhandled_request_errors(request: Request, call_next):
         return response
     except HTTPException:
         raise
+    except sqlite3.OperationalError as error:
+        if not sqlite_is_busy(error):
+            return _unhandled_api_error(request)
+        # A write that met a long-held library lock is safe to repeat.
+        logger.warning("Library write busy for %s %s", request.method, request.url.path)
+        busy = _library_write_busy()
+        return JSONResponse({"detail": busy.detail}, status_code=busy.status_code, headers=busy.headers)
     except Exception:
-        logger.exception(
-            "Unhandled API error for %s %s",
-            request.method,
-            request.url.path,
-        )
-        return JSONResponse(
-            {
-                "detail": (
-                    "Internal server error. Face Manager attempted to recover "
-                    "automatically. See the error log for details."
-                )
-            },
-            status_code=500,
-        )
+        return _unhandled_api_error(request)
     finally:
         if read_admitted:
             library.finish_read()
@@ -4646,6 +4648,7 @@ app.include_router(create_import_sources_router(import_sources, get_display_plat
 
 app.include_router(create_persons_router(
     safe_cluster_mutation=safe_cluster_mutation,
+    handle_sqlite_write_contention=_handle_sqlite_write_contention,
     shared_library_preview=shared_library_preview,
     reset_import_resources=reset_import_resources,
     notify_clusters_changed=notify_clusters_changed,
