@@ -23,6 +23,7 @@ Requests, nicht in diese Versionshinweise.
 - Umbenennen, Zusammenführen und Entfernen von Personen sowie das Benennen von Gesichtsgruppen bleiben nicht mehr minutenlang hängen, während im Hintergrund gearbeitet wird. Ist die Bibliothek kurz beschäftigt, kannst du es direkt erneut versuchen.
 - „Rückgängig“ nimmt ein Zusammenführen oder Umbenennen von Personen in der Prüfansicht jetzt schon beim ersten Klick zurück.
 - Nach dem Umbenennen oder Zusammenführen einer Person zeigt die Namensauswahl sofort die aktuellen Namen, ohne die Seite neu zu laden.
+- „Erneut prüfen“ für aussortierte Gesichter lässt sich jetzt rückgängig machen und wiederholen, statt mit einer Fehlermeldung zu scheitern.
 - Passt ein eingegebener Name auf mehrere vorhandene Personen, legt Face Manager nicht mehr versehentlich eine doppelte Person an. Du wählst zuerst eine Person aus; „neu anlegen“ bleibt als eigener Schritt möglich.
 - „Aussortiert“ öffnet auf einer Kategorie mit Gesichtern statt auf einer leeren. Nach einer Zuordnung bei aktiver Suche zeigt die Liste nicht mehr „Keine Treffer“, während rechts schon die nächste Gruppe erscheint.
 - Hinweise wie „Rückgängig gemacht …“ verschwinden beim Wechsel der Ansicht oder nach kurzer Zeit.

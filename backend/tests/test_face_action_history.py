@@ -93,6 +93,25 @@ class FaceActionHistoryTest(unittest.TestCase):
                 self.replay(redo=True)
                 self.assertEqual(self.faces(), after)
 
+    def test_restoring_archived_faces_to_review_is_undoable(self):
+        app.api_batch_update_faces({"action": "mark_not_face", "face_ids": [1, 2]})
+        archived = self.faces()
+        self.assertEqual([row[2:] for row in archived[:2]], [("not_face", None)] * 2)
+        restored = app.api_batch_update_faces({"action": "restore_to_manual_review", "face_ids": [1, 2]})
+        self.assertEqual(restored["history_action"]["action"], "restore_to_review")
+        self.assertEqual(restored["history_action"]["face_count"], 2)
+        reviewed = self.faces()
+        self.assertEqual([row[2] for row in reviewed[:2]], ["active"] * 2)
+        history = app.api_face_action_history()
+        self.assertEqual(history["undo"], restored["history_action"])
+        self.replay(history=history)
+        self.assertEqual(self.faces(), archived)
+        self.replay(redo=True)
+        self.assertEqual(self.faces(), reviewed)
+        self.replay()
+        self.replay()
+        self.assertEqual(self.faces()[:2], [(1, 7, "active", "Anna"), (2, 7, "active", "Anna")])
+
     def test_stack_is_persisted_and_a_new_action_invalidates_redo(self):
         app.api_batch_update_faces({"action": "assign_person", "face_ids": [1], "person_name": "Ben"})
         app.api_batch_update_faces({"action": "mark_not_face", "face_ids": [1]})
