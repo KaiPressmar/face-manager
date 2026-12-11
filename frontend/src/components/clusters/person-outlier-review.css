@@ -243,3 +243,137 @@
     grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 1fr));
   }
 }
+
+/* Whole groups that do not fit the person */
+.person-outliers__groups {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--theme-danger);
+  border-radius: var(--radius-md);
+  background: var(--theme-danger-surface);
+}
+
+.person-outliers__groups h2 {
+  font-size: var(--font-section);
+}
+
+.person-outliers__group-list,
+.person-outliers__group-preview,
+.person-outliers__group-faces {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.person-outliers__group-list {
+  display: grid;
+  gap: 10px;
+}
+
+.person-outliers__group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-md);
+  background: var(--theme-panel);
+}
+
+.person-outliers__group-preview {
+  display: grid;
+  grid-template-columns: repeat(3, 56px);
+  gap: 4px;
+  align-content: start;
+}
+
+.person-outliers__group-preview img {
+  display: block;
+  inline-size: 56px;
+  block-size: 56px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+}
+
+.person-outliers__group-body {
+  display: grid;
+  flex: 1 1 260px;
+  align-content: start;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.person-outliers__reason[data-reason="foreign_group"] {
+  color: var(--theme-danger);
+}
+
+.person-outliers__group-hint {
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--theme-warning-surface);
+  color: var(--theme-warning);
+  font-size: var(--font-control);
+}
+
+.person-outliers__group-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.person-outliers__group-actions button {
+  min-block-size: 36px;
+  font-size: var(--font-control);
+}
+
+.person-outliers__group-faces {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 6px;
+  max-block-size: 360px;
+  overflow: auto;
+}
+
+.person-outliers__group-faces li {
+  position: relative;
+}
+
+.person-outliers__group-faces li:not([data-kept]) img {
+  opacity: .35;
+}
+
+.person-outliers__group-photo {
+  display: block;
+  position: relative;
+  z-index: 0;
+  inline-size: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  cursor: zoom-in;
+}
+
+.person-outliers__group-photo img {
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 1;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+}
+
+.person-outliers__group-faces input {
+  position: absolute;
+  z-index: 1;
+  inset: 4px auto auto 4px;
+  inline-size: 18px;
+  block-size: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.person-outliers__badge--small {
+  inset: auto 4px 4px auto;
+  padding: 0 6px;
+}

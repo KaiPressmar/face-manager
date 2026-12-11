@@ -337,6 +337,8 @@ class PersonFaceScoringTest(unittest.TestCase):
         self.assertEqual(group["core_face_count"], 21)
         self.assertEqual((group["contains_confirmed"], group["confirmed_face_count"]), (True, 1))
         self.assertEqual((group["contains_manual"], group["manual_face_count"]), (True, 9))
+        # The provenance lets a move compare against the stored assignment.
+        self.assertEqual(sum(face["provenance"] == "manual" for face in group["faces"]), 9)
         self.assertIsNone(group["suggested_person_id"])
         self.assertIn(group["nearest_other_person_id"], (self.anna, self.ben))
         # Read-only, and faces that leave the person leave the summary.

@@ -1196,7 +1196,7 @@ def get_person_outlier_groups(person_id: int) -> dict:
             "face_count": len(faces),
             "face_ids": [face_id for face_id, _ in faces],
             "faces": [
-                {"face_id": face_id, "image_id": image_id, "cluster_id": row["cluster_id"],
+                {"face_id": face_id, "image_id": image_id, "cluster_id": row["cluster_id"], "provenance": row["provenance"],
                  "is_manual": row["provenance"] == "manual", "is_confirmed": row["trusted_person_id"] == person_id}
                 for (face_id, image_id), row in zip(faces, rows)
             ],

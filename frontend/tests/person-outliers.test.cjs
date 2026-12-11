@@ -115,3 +115,73 @@ test('feedback and the warning for decided faces read as German sentences', () =
   assert.equal(protectedWarning([items[1]]), 'Dieses Gesicht hast du selbst zugeordnet oder bestätigt.');
   assert.equal(protectedWarning([items[1], items[2], items[0]]), '2 dieser Gesichter hast du selbst zugeordnet oder bestätigt.');
 });
+
+const {
+  chunk, confirmedWarning, foreignGroupSummary, groupOutgrowsCore, groupTargets, visibleGroup, visibleGroups, withoutGroupFaces,
+  GROUP_SIZE_HINT, REVIEW_BATCH_LIMIT,
+} = load('src/utils/personOutliers.ts');
+
+const group = (extra = {}) => ({
+  group_id: 'g1', cluster_ids: [3], face_count: 3, face_ids: [10, 11, 12], preview_face_ids: [10, 11],
+  faces: [
+    { face_id: 10, image_id: 100, cluster_id: 3, provenance: 'manual', is_manual: true, is_confirmed: false },
+    { face_id: 11, image_id: 110, cluster_id: 3, provenance: 'accepted', is_manual: false, is_confirmed: true },
+    { face_id: 12, image_id: 120, cluster_id: 3, provenance: null, is_manual: false, is_confirmed: false },
+  ],
+  distance_to_core: 0.7, core_face_count: 2, nearest_other_person_id: 5, nearest_other_person_name: 'Anna',
+  suggested_person_id: 5, suggested_person_name: 'Anna', contains_confirmed: true, confirmed_face_count: 1,
+  contains_manual: true, manual_face_count: 1, reason: 'Gruppe passt nicht zu den übrigen Gesichtern', reason_code: 'foreign_group',
+  ...extra,
+});
+
+test('foreign groups count as flagged and carry their own reason code', () => {
+  assert.equal(isFlagged({ reason_code: 'foreign_group' }), true);
+});
+
+test('group faces become correction targets with the stored provenance', () => {
+  const targets = groupTargets(group(), new Set());
+  assert.deepEqual(targets.map((item) => [item.face_id, assignmentOrigin(item), item.is_confirmed]),
+    [[10, 'manual', false], [11, 'confirmed', true], [12, 'unknown', false]]);
+  assert.equal(targets[0].suggested_person_id, 5);
+  assert.deepEqual(groupTargets(group(), new Set([11])).map((item) => item.face_id), [10, 12]);
+});
+
+test('only confirmed references need a question for a group; manual faces do not', () => {
+  assert.equal(confirmedWarning(groupTargets(group(), new Set([11]))), undefined);
+  assert.equal(confirmedWarning(groupTargets(group(), new Set())), 'Eines dieser Gesichter hast du als Referenz der Person bestätigt.');
+  assert.equal(confirmedWarning([{ is_confirmed: true }, { is_confirmed: true }]), '2 dieser Gesichter hast du als Referenz der Person bestätigt.');
+});
+
+test('a group shrinks as its faces leave and disappears when empty', () => {
+  const shrunk = visibleGroup(group(), new Set([10]));
+  assert.equal(shrunk.face_count, 2);
+  assert.deepEqual(shrunk.face_ids, [11, 12]);
+  assert.deepEqual(shrunk.preview_face_ids, [11]);
+  assert.equal(shrunk.contains_manual, false);
+  assert.equal(shrunk.contains_confirmed, true);
+  const untouched = group();
+  assert.equal(visibleGroup(untouched, new Set([99])), untouched);
+  assert.equal(visibleGroup(untouched, new Set([10, 11, 12])), null);
+  assert.deepEqual(visibleGroups([untouched, group({ group_id: 'g2' })], new Set([10, 11, 12])).length, 0);
+});
+
+test('a group larger than the rest of the person gets the hint', () => {
+  assert.equal(groupOutgrowsCore(group({ face_count: 3, core_face_count: 2 })), true);
+  assert.equal(groupOutgrowsCore(group({ face_count: 2, core_face_count: 2 })), false);
+  assert.equal(GROUP_SIZE_HINT, 'Diese Gruppe ist größer als der Rest – prüfe, welche Seite richtig ist.');
+});
+
+test('the overview prefers the foreign-group signal', () => {
+  assert.equal(foreignGroupSummary(1, 160, 'Clara'), '1 Gruppe mit 160 Gesichtern passt nicht zu Clara');
+  assert.equal(foreignGroupSummary(2, 12, 'Clara'), '2 Gruppen mit 12 Gesichtern passen nicht zu Clara');
+  assert.equal(foreignGroupSummary(1, 1, 'Clara'), '1 Gruppe mit 1 Gesicht passt nicht zu Clara');
+  assert.equal(foreignGroupSummary(0, 0, 'Clara'), '');
+});
+
+test('faces of groups are listed apart and large changes are split', () => {
+  assert.deepEqual(withoutGroupFaces(items, [group({ face_ids: [1, 3] })]).map((item) => item.face_id), [2, 4]);
+  assert.equal(withoutGroupFaces(items, []).length, 4);
+  assert.deepEqual(chunk([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+  assert.deepEqual(chunk([], 2), []);
+  assert.equal(REVIEW_BATCH_LIMIT, 200);
+});

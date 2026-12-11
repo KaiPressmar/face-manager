@@ -3,7 +3,7 @@
  * component stays thin and these rules are covered by unit tests.
  */
 
-export type OutlierReasonCode = "other_person" | "closer_to_other" | "atypical" | "few_similar" | "typical";
+export type OutlierReasonCode = "foreign_group" | "other_person" | "closer_to_other" | "atypical" | "few_similar" | "typical";
 
 export interface PersonOutlier {
   face_id: number;
@@ -15,6 +15,9 @@ export interface PersonOutlier {
   suggested_person_id: number | null;
   suggested_person_name: string | null;
   related_person_id: number | null;
+  group_id?: string | number | null;
+  group_face_count?: number | null;
+  distance_to_core?: number | null;
   mode_distance?: number | null;
   neighbour_agreement?: number | null;
   margin?: number | null;
@@ -32,13 +35,58 @@ export interface PersonOutlierPage {
   total: number;
   offset: number;
   limit: number;
+  /** Whole groups of the person that look like someone else, and their faces in all. */
+  foreign_group_count?: number;
+  foreign_face_count?: number;
   items: PersonOutlier[];
 }
+
+export interface OutlierGroupFace {
+  face_id: number;
+  image_id: number;
+  cluster_id: number | null;
+  provenance?: string | null;
+  is_manual: boolean;
+  is_confirmed: boolean;
+}
+
+export interface OutlierGroup {
+  group_id: string | number;
+  cluster_ids: number[];
+  face_count: number;
+  face_ids: number[];
+  faces: OutlierGroupFace[];
+  preview_face_ids: number[];
+  distance_to_core: number | null;
+  core_face_count: number;
+  nearest_other_person_id: number | null;
+  nearest_other_person_name: string | null;
+  suggested_person_id: number | null;
+  suggested_person_name: string | null;
+  contains_confirmed: boolean;
+  confirmed_face_count: number;
+  contains_manual: boolean;
+  manual_face_count: number;
+  reason: string;
+  reason_code: "foreign_group";
+}
+
+export interface OutlierGroupPage {
+  person_id: number;
+  person_name: string;
+  library_id: string;
+  generation: number | null;
+  pending: boolean;
+  items: OutlierGroup[];
+}
+
+/** The review endpoints take at most this many faces per change. */
+export const REVIEW_BATCH_LIMIT = 200;
 
 export const OUTLIER_PAGE_SIZE = 50;
 
 /** Faces that another person is closer to; the others are merely unusual looking. */
-const FLAGGED_CODES: ReadonlySet<string> = new Set(["other_person", "closer_to_other"]);
+const FLAGGED_CODES: ReadonlySet<string> = new Set(["foreign_group", "other_person", "closer_to_other"]);
 
 export const isFlagged = (item: Pick<PersonOutlier, "reason_code">) => FLAGGED_CODES.has(item.reason_code);
 
@@ -194,4 +242,73 @@ export function protectedWarning(targets: readonly Pick<PersonOutlier, "is_manua
   return decided === 1
     ? "Dieses Gesicht hast du selbst zugeordnet oder bestätigt."
     : `${decided} dieser Gesichter hast du selbst zugeordnet oder bestätigt.`;
+}
+
+// ------------------------------------------------------------------- groups
+
+export function chunk<T>(items: readonly T[], size: number): T[][] {
+  const parts: T[][] = [];
+  for (let start = 0; start < items.length; start += size) parts.push(items.slice(start, start + size));
+  return parts;
+}
+
+/** The group without faces that already left it; null once nothing remains. */
+export function visibleGroup(group: OutlierGroup, removed: ReadonlySet<number>): OutlierGroup | null {
+  const faces = group.faces.filter((face) => !removed.has(face.face_id));
+  if (faces.length === 0) return null;
+  if (faces.length === group.faces.length) return group;
+  return {
+    ...group, faces, face_count: faces.length, face_ids: faces.map((face) => face.face_id),
+    preview_face_ids: group.preview_face_ids.filter((id) => !removed.has(id)),
+    contains_confirmed: faces.some((face) => face.is_confirmed),
+    confirmed_face_count: faces.filter((face) => face.is_confirmed).length,
+    manual_face_count: faces.filter((face) => face.is_manual).length,
+    contains_manual: faces.some((face) => face.is_manual),
+  };
+}
+
+export const visibleGroups = (groups: readonly OutlierGroup[], removed: ReadonlySet<number>): OutlierGroup[] =>
+  groups.flatMap((group) => visibleGroup(group, removed) ?? []);
+
+/** A group larger than the rest of the person may well be the right side. */
+export const groupOutgrowsCore = (group: Pick<OutlierGroup, "face_count" | "core_face_count">) => group.face_count > group.core_face_count;
+
+export const GROUP_SIZE_HINT = "Diese Gruppe ist größer als der Rest – prüfe, welche Seite richtig ist.";
+
+/** Every face of the group except those the person deselected. */
+export function groupTargets(group: OutlierGroup, deselected: ReadonlySet<number>): PersonOutlier[] {
+  return group.faces.filter((face) => !deselected.has(face.face_id)).map((face) => ({
+    face_id: face.face_id, image_id: face.image_id, cluster_id: face.cluster_id, score: 1, reason: group.reason,
+    reason_code: "foreign_group", suggested_person_id: group.suggested_person_id,
+    suggested_person_name: group.suggested_person_name, related_person_id: group.nearest_other_person_id,
+    group_id: group.group_id, group_face_count: group.face_count, distance_to_core: group.distance_to_core,
+    provenance: face.provenance ?? (face.is_manual ? "manual" : null), is_manual: face.is_manual, is_confirmed: face.is_confirmed,
+  }));
+}
+
+/** Manual faces are common in a group; only trusted examples need a second look. */
+export function confirmedWarning(targets: readonly Pick<PersonOutlier, "is_confirmed">[]): string | undefined {
+  const confirmed = targets.filter((item) => item.is_confirmed).length;
+  if (confirmed === 0) return undefined;
+  return confirmed === 1
+    ? "Eines dieser Gesichter hast du als Referenz der Person bestätigt."
+    : `${confirmed} dieser Gesichter hast du als Referenz der Person bestätigt.`;
+}
+
+export function groupSizeLabel(count: number): string {
+  return `${count.toLocaleString("de-DE")} ${count === 1 ? "Gesicht" : "Gesichter"}`;
+}
+
+/** Overview line for the profile; empty when no whole group stands out. */
+export function foreignGroupSummary(groupCount: number, faceCount: number, personLabel: string): string {
+  if (groupCount <= 0 || faceCount <= 0) return "";
+  const faces = `${faceCount.toLocaleString("de-DE")} ${faceCount === 1 ? "Gesicht" : "Gesichtern"}`;
+  return groupCount === 1 ? `1 Gruppe mit ${faces} passt nicht zu ${personLabel}`
+    : `${groupCount.toLocaleString("de-DE")} Gruppen mit ${faces} passen nicht zu ${personLabel}`;
+}
+
+/** Faces of the groups are listed in their own section, not again in the ranked grid. */
+export function withoutGroupFaces<T extends Pick<PersonOutlier, "face_id">>(items: readonly T[], groups: readonly OutlierGroup[]): T[] {
+  const inGroups = new Set(groups.flatMap((group) => group.face_ids));
+  return inGroups.size === 0 ? [...items] : items.filter((item) => !inGroups.has(item.face_id));
 }

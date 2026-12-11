@@ -2,7 +2,7 @@ import {
   API_BASE, applyAssignmentReviewFaces, batchUpdateFaces, requestJson,
   type AssignmentReviewFace, type FaceHistoryAction,
 } from "./api";
-import { assignmentOrigin, OUTLIER_PAGE_SIZE, type PersonOutlier, type PersonOutlierPage } from "./personOutliers";
+import { assignmentOrigin, OUTLIER_PAGE_SIZE, type OutlierGroupPage, type PersonOutlier, type PersonOutlierPage } from "./personOutliers";
 
 const MAX_PAGE = 200;
 
@@ -11,6 +11,11 @@ export async function fetchPersonOutliers(personId: number, { offset = 0, limit 
   const query = new URLSearchParams({ limit: String(Math.min(MAX_PAGE, Math.max(1, limit))), offset: String(offset) });
   return requestJson(`${API_BASE}/persons/${personId}/outliers?${query}`, { signal },
     "Die auffälligen Gesichter konnten nicht geladen werden.");
+}
+
+export function fetchPersonOutlierGroups(personId: number, signal?: AbortSignal): Promise<OutlierGroupPage> {
+  return requestJson(`${API_BASE}/persons/${personId}/outlier-groups`, { signal },
+    "Die auffälligen Gruppen konnten nicht geladen werden.");
 }
 
 /** Loads the first `count` faces again, in as many requests as the server page limit needs. */

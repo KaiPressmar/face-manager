@@ -3,8 +3,9 @@ import type { ClusterNavigationTarget } from "../../App";
 import { useApiResource } from "../../hooks/useApiResource";
 import { faceCropUrl, fetchAssignmentReview, fetchPersonSuggestions } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
+import { usePersonLabeler } from "../../utils/personNames";
 import { navigationHash } from "../../utils/navigation";
-import { countFlagged, isFlagged, OUTLIER_PAGE_SIZE } from "../../utils/personOutliers";
+import { countFlagged, foreignGroupSummary, isFlagged, OUTLIER_PAGE_SIZE } from "../../utils/personOutliers";
 import { fetchPersonOutliers } from "../../utils/personOutliersApi";
 import { caseTitle } from "./assignmentReviewLabels";
 import "./person-review-overview.css";
@@ -73,6 +74,9 @@ export default function PersonReviewOverview({ personId, onNavigate }: {
   const flaggedCount = countFlagged(outliers.data?.items ?? []);
   // Only the first page is ranked here; when it is all flagged there may be more behind it.
   const flaggedMore = flaggedCount === OUTLIER_PAGE_SIZE && (outliers.data?.total ?? 0) > OUTLIER_PAGE_SIZE;
+  const labelOf = usePersonLabeler();
+  const foreignSummary = foreignGroupSummary(outliers.data?.foreign_group_count ?? 0, outliers.data?.foreign_face_count ?? 0,
+    outliers.data ? labelOf(outliers.data.person_name) : "");
   const proposals = (suggestions.data?.items ?? []).filter((item) => item.person_id === personId).slice(0, PREVIEW_LIMIT);
   const hints = (findings.data?.items ?? []).filter((item) => item.person_id === personId
     && item.kind !== "archive" && item.kind !== "profile_comparison").slice(0, PREVIEW_LIMIT);
@@ -117,11 +121,11 @@ export default function PersonReviewOverview({ personId, onNavigate }: {
       <header><h2>Mögliche Fehlzuordnungen</h2>
         <ReviewLink target={outlierTarget} onNavigate={onNavigate}>Auffälligste zuerst</ReviewLink>
       </header>
-      {flaggedFaces.length ? <ul>
+      {flaggedFaces.length || foreignSummary ? <ul>
         <li>
           <ReviewLink className="person-review-overview__item" target={outlierTarget} onNavigate={onNavigate}>
             <Crops ids={flaggedFaces.slice(0, 2).map((item) => item.face_id)} />
-            <span>{flaggedMore ? `Mehr als ${flaggedCount} auffällige Gesichter prüfen`
+            <span>{foreignSummary ? foreignSummary : flaggedMore ? `Mehr als ${flaggedCount} auffällige Gesichter prüfen`
               : `${countWithLabel(flaggedCount, "auffälliges Gesicht", "auffällige Gesichter")} prüfen`}</span>
           </ReviewLink>
         </li>
