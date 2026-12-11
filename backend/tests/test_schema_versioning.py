@@ -123,6 +123,29 @@ class SchemaVersioningTest(unittest.TestCase):
         self.assertEqual([path.name[:len("database-v1-to-")] for path in self.snapshots()], ["database-v1-to-"])
         self.assertEqual(_version(self.db_path), SCHEMA_VERSION)
 
+    def test_version_five_library_gains_deferred_review_state_once(self):
+        schema.init_db(scan_sources=False)
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            conn.execute("DROP TABLE face_inbox_placement")
+            conn.execute("DROP TABLE face_action_created_person")
+            conn.execute("DROP INDEX idx_face_person_rejection_person")
+            conn.execute("DROP INDEX idx_face_assignment_metadata_trusted_person")
+            conn.execute("PRAGMA user_version = 5")
+
+        schema.init_db(scan_sources=False)
+        schema.init_db(scan_sources=False)
+
+        self.assertGreaterEqual(_version(self.db_path), 6)
+        self.assertEqual(len(self.snapshots()), 1)
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        self.assertTrue({
+            "face_inbox_placement", "face_action_created_person",
+            "idx_face_person_rejection_person", "idx_face_assignment_metadata_trusted_person",
+        } <= names)
+        self.assertEqual(_columns(self.db_path, "face_inbox_placement"),
+                         {"face_id", "excluded_cluster_id", "queued_at"})
+
     def test_newer_library_is_refused_and_left_unchanged(self):
         schema.init_db(scan_sources=False)
         with closing(sqlite3.connect(self.db_path)) as conn, conn:
