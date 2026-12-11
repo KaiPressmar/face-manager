@@ -9,6 +9,7 @@ import numpy as np
 from backend.db import schema
 from backend.services import assignment_review as review
 from backend.services import assignment_review_worker as worker
+from backend.services import background_pass
 from backend.services.assignment_review_metadata import dismiss_evidence, record_person_rejection
 
 
@@ -82,6 +83,20 @@ class AssignmentReviewWorkerTest(unittest.TestCase):
         self.assertEqual(worker.assignment_review_status()["checked_faces"], 0)
         self.assertTrue(worker.refresh_assignment_review(lambda: True))
         self.assertEqual(worker.cached_assignment_review()[0]["items"], [])
+
+    def test_foreground_read_pauses_a_scanned_window_instead_of_discarding_it(self):
+        readiness = iter([True, False, False, True, True])
+        with patch.object(background_pass, "sleep") as wait:
+            self.assertTrue(worker.refresh_assignment_review(lambda: next(readiness), may_continue=lambda: True))
+        self.assertEqual(wait.call_count, 2)
+        self.assertEqual(worker.assignment_review_status()["checked_faces"], 3)
+
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE face SET cluster_id = 2 WHERE id = 2")
+        readiness = iter([True, False])
+        with patch.object(background_pass, "sleep"):
+            self.assertFalse(worker.refresh_assignment_review(lambda: next(readiness), may_continue=lambda: False))
+        self.assertTrue(worker.assignment_review_status()["pending"])
 
     def test_library_wide_limit_is_not_attributed_to_an_individual_profile(self):
         with patch.object(review, "_MAX_PEERS", 1):
