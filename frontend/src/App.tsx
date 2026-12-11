@@ -4,6 +4,7 @@ import type { TopbarAction } from "./components/layout/Topbar";
 import type { HelpAdvance, HelpDestination, HelpMapAction, HelpTopic } from "./components/shared/helpTopics";
 import PeopleWorkspace from "./components/people/PeoplePage";
 import PersonWorkspaceNavigation from "./components/clusters/PersonWorkspaceNavigation";
+import type { PersonSort } from "./components/clusters/ReviewPersonSort";
 import { VisualSearchNavigationContext, type VisualSearchOpenOptions } from "./components/visual-search/VisualSearchNavigation";
 import type { FaceReviewGroupKey } from "./utils/api";
 import { useSharedLibrary } from "./hooks/useSharedLibrary";
@@ -156,6 +157,7 @@ const App: React.FC = () => {
   const albumDraftSequence = useRef(0);
   const [clusterNavigationTarget, setClusterNavigationTarget] =
     useState<ClusterNavigationTarget | null>(() => reviewTarget(initialEntry, 0));
+  const [assignmentPersonSort, setAssignmentPersonSort] = useState<PersonSort>("default");
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(
     () => initialEntry.settingsSection,
   );
@@ -515,7 +517,8 @@ const App: React.FC = () => {
         const personId = clusterNavigationTarget?.personId;
         const directory = view === "directory";
         const assignments = view === "assignments";
-        const personSection = view === "directory" || view === "assignments" || view === "people" ? view : undefined;
+        const personSection = view === "directory" || view === "suggestions" || view === "assignments" || view === "people"
+          ? view : undefined;
         const personWorkspaceClass = personId !== undefined && view === "people"
           ? "person-review-workspace--correction" : "person-review-workspace";
         if (active && directory) personDirectoryVisited.current = true;
@@ -537,6 +540,7 @@ const App: React.FC = () => {
                   onOpenPerson={(personId) => handleNavigateReview({ reviewView: "directory", personId })}
                   onBack={() => handleNavigateReview({ reviewView: "directory" })}
                   onReview={openGeneralReview}
+                  onNavigateReview={handleNavigateReview}
                   onNavigateToCluster={handleNavigateToCluster}
                 />
               </Suspense>
@@ -545,6 +549,7 @@ const App: React.FC = () => {
               <AssignmentReview key={`${clusterNavigationTarget?.personId ?? "all"}/${clusterNavigationTarget?.assignmentFaceId ?? "all"}`}
                 personId={clusterNavigationTarget?.personId} faceId={clusterNavigationTarget?.assignmentFaceId}
                 routeMode={clusterNavigationTarget?.assignmentMode} routeCaseId={clusterNavigationTarget?.assignmentCaseId}
+                personSort={assignmentPersonSort} onPersonSortChange={setAssignmentPersonSort}
                 onRouteChange={handleAssignmentRoute}
                 onNavigateReview={handleNavigateReview} onNavigateToCluster={handleNavigateToCluster} />
             </Suspense>}

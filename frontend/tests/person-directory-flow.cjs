@@ -66,7 +66,7 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     const directoryHash = new URL(page.url()).hash;
     assert.notEqual(directoryHash, reviewRoute, 'The main Personen entry bypassed the directory');
 
-    const search = workspace.getByRole('searchbox', { name: 'Person suchen' });
+    const search = workspace.locator('.person-directory--overview').getByRole('searchbox', { name: 'Person suchen' });
     const profileNav = workspace.getByRole('navigation', { name: 'Bereiche der Person' });
     const photos = profileNav.getByRole('link', { name: 'Fotos', exact: true });
     const hints = profileNav.getByRole('link', { name: 'Prüfhinweise', exact: true });

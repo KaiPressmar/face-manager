@@ -9,9 +9,16 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Im Personenprofil siehst du direkt passende unbenannte Gesichter und Hinweise auf bestehende Zuordnungen, die sich zu prüfen lohnen.
+- In den Gesamtlisten für Vorschläge und Prüfhinweise kannst du Personen nach Namen suchen und die Einträge alphabetisch sortieren.
+
 ### Verbessert
 
+- Gesichtsvorschläge sind schneller verfügbar. Du kannst geladene Vorschläge bereits zuordnen, während weitere Vorschauen noch laden.
+
 ### Behoben
+
+- Bei widersprüchlichen Gesichtern markiert Face Manager auch in der Einzelansicht die betroffenen Ausschnitte. Du kannst die Auswahl direkt korrigieren.
 
 ## [0.28.0] - 2026-12-10
 

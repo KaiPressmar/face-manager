@@ -21,6 +21,17 @@
   gap: 16px;
 }
 
+.person-directory__review > summary:not([hidden]) {
+  min-block-size: 40px;
+  padding: 8px 0;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.person-directory__review > summary[hidden] {
+  display: none;
+}
+
 .person-directory__toolbar {
   display: grid;
   grid-template-columns: minmax(0, 29rem) max-content;

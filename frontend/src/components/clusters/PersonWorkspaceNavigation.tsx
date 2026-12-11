@@ -4,6 +4,7 @@ import "./person-workspace-navigation.css";
 
 const sections = [
   ["directory", "Fotos"],
+  ["suggestions", "Vorschläge"],
   ["assignments", "Prüfhinweise"],
   ["people", "Gesichter korrigieren"],
 ] as const;

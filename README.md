@@ -129,7 +129,7 @@ Unter **Personen** findest du die bereits benannten Personen. **Gesichter prüfe
 <details>
 <summary>Personenverzeichnis, Profil und Verwaltung</summary>
 
-Suche eine Person nach Namen und öffne ihr Profil. Oben wechselst du zwischen **Fotos**, **Prüfhinweise** und **Gesichter korrigieren**. **Alle Personen** führt zur Übersicht mit deinem Suchfilter. Über **Personen** in der Hauptnavigation öffnest du die Übersicht direkt ohne Filter. Mit den Verlaufspfeilen kannst du zu vorherigen Ansichten zurück- und wieder vorwärtsgehen.
+Suche eine Person nach Namen und öffne ihr Profil. Oben wechselst du zwischen **Fotos**, **Vorschläge**, **Prüfhinweise** und **Gesichter korrigieren**. Unter **Fotos** und **Gesichter korrigieren** siehst du eine Vorschau für diese Person. **Passende Gesichter** führt zu noch unbenannten Aufnahmen, die du zuordnen kannst. **Auffällige Zuordnungen** zeigt Hinweise zu Gesichtern, die bereits im Profil sind und sich zu prüfen lohnen. Öffne einen Ausschnitt für den jeweiligen Vorschlag oder Hinweis. Ist das Fotofenster schmal und niedrig, klappst du die Vorschau über **Vorschläge und Prüfhinweise** auf. **Alle Personen** führt zur Übersicht mit deinem Suchfilter. Über **Personen** in der Hauptnavigation öffnest du die Übersicht direkt ohne Filter. Mit den Verlaufspfeilen kannst du zu vorherigen Ansichten zurück- und wieder vorwärtsgehen.
 
 Unter **Person verwalten** pflegst du **Vorname** (mit Zweitnamen), **Nachname** und **Spitzname**, führst die Person mit einem anderen Eintrag zusammen oder entfernst sie aus dem Verzeichnis. Vor dem Zusammenführen oder Entfernen siehst du, wohin die zugeordneten Gesichter wechseln.
 
@@ -137,7 +137,7 @@ Face Manager zeigt überall einen kurzen Namen: den Spitznamen, sonst den ersten
 
 ![Personenverzeichnis mit den Kurznamen Eileen und Grace, den vollständigen Namen darunter und dem Hinweis Namen prüfen](docs/screenshots/people-directory.webp)
 
-![Profil von Eileen Collins mit Bereichsnavigation und zugeordneten Fotos](docs/screenshots/people-profile.webp)
+![Profil von Eileen Collins mit passenden Gesichtern, einem Zuordnungshinweis und ihren Fotos](docs/screenshots/people-profile.webp)
 
 [Personenprofil im schmalen Fenster](docs/screenshots/people-profile-compact.webp)
 
@@ -148,13 +148,15 @@ Face Manager zeigt überall einen kurzen Namen: den Spitznamen, sonst den ersten
 <details>
 <summary>Vorschläge</summary>
 
-Öffne einen Vorschlag, um die Gesichter mit bereits bestätigten Fotos zu vergleichen. Die Ansicht zeigt, wie viele Gesichter geladen und markiert sind. Prüfe die Anzahl in der Aktion, bevor du die markierten Gesichter zuordnest. Unter **Weitere Aktionen** kannst du die Gesichtsgruppe öffnen oder den Vorschlag verwerfen.
+In der Gesamtliste findest du mit **Person suchen** Vorschläge nach Vor-, Nach- oder Spitzname. Über **Sortierung** ordnest du die Personen von **A–Z** oder **Z–A**. Die Suche erfasst auch Vorschläge, die weiter unten in der Liste stehen.
 
-Mit **Mehrere auswählen** kannst du gut belegte Gruppenvorschläge gemeinsam bestätigen. Vorschläge mit demselben Zielprofil stehen zusammen. Über **Vorschläge auswählen** kannst du passende Empfehlungen für eine Person gemeinsam markieren und einzelne Gesichter herausnehmen. Bei einem Widerspruch führt **Ersten Widerspruch anzeigen** zum ersten markierten Ausschnitt. Sobald du den Widerspruch in der Auswahl aufgelöst hast, kannst du die übrigen Gesichter zuordnen. Hinweise zu einzelnen ähnlichen Gesichtern prüfst du im Detail. Bei der manuellen Zuordnung kannst du durch alle vorhandenen Personennamen scrollen oder die Liste durch Tippen filtern. Nach der ersten Namensvergabe führt **Weitere passende Gesichter prüfen** zurück zu den Vorschlägen. Bestätigte Vorschläge kannst du über den lokalen Änderungsverlauf rückgängig machen.
+Öffne einen Vorschlag, um die Gesichter mit bereits bestätigten Fotos zu vergleichen. Die Ansicht zeigt, wie viele Gesichter geladen und markiert sind. Lädt ein Foto noch, kannst du mit **Geladene Gesichter auswählen** bereits die verfügbaren Gesichter prüfen und zuordnen. Weitere Gesichter bleiben unter **Ohne Namen**. Unter **Weitere Aktionen** kannst du die Gesichtsgruppe öffnen oder den Vorschlag verwerfen.
+
+Mit **Mehrere auswählen** kannst du gut belegte Gruppenvorschläge gemeinsam bestätigen. Über **Vorschläge auswählen** öffnest du die Sammelauswahl für eine Person. **Alle verfügbaren Empfehlungen markieren** wählt die angezeigten Empfehlungen aus, deren Vorschauen bereits geladen sind. Du kannst einzelne Gesichter abwählen oder **Weitere Personenvorschläge anzeigen**. Bei einem Widerspruch führt **Ersten Widerspruch anzeigen** in der Sammel- und Einzelansicht zum ersten betroffenen Ausschnitt. Sobald du den Widerspruch in der Auswahl aufgelöst hast, kannst du die übrigen Gesichter zuordnen. Hinweise zu einzelnen ähnlichen Gesichtern prüfst du im Detail. Bei der manuellen Zuordnung kannst du durch alle vorhandenen Personennamen scrollen oder die Liste durch Tippen filtern. Nach der ersten Namensvergabe führt **Weitere passende Gesichter prüfen** zurück zu den Vorschlägen. Bestätigte Vorschläge kannst du über den lokalen Änderungsverlauf rückgängig machen.
 
 Ein laufender Import lässt gültige Vorschläge bedienbar. Nach einer Bestätigung kannst du direkt den nächsten gültigen Vorschlag prüfen. Face Manager bündelt aufeinanderfolgende Zuordnungen für die Aktualisierung der Gesichtsgruppen. Die Vorschlagsliste aktualisiert sich im Hintergrund und zeigt bei einer vorübergehenden Sperre den Grund an.
 
-![Übersicht mit zwei Personenvorschlägen und Vorschaubildern](docs/screenshots/people-review.webp)
+![Personenvorschläge mit Namenssuche, Sortierung und einem Treffer für Eileen Collins](docs/screenshots/people-review.webp)
 
 ![Sammelauswahl mit zwei markierten Gesichtsausschnitten und gesperrter Zuordnung](docs/screenshots/people-suggestion-batch.webp)
 
@@ -186,7 +188,7 @@ Ein laufender Import lässt gültige Vorschläge bedienbar. Nach einer Bestätig
 
 Öffne im Profil **Gesichter korrigieren**, um die Gesichter dieser Person auszuwählen. Im allgemeinen Prüfbereich öffnet **Alle Zuordnungen** die Übersicht nach Personen und Gruppen. In schmalen Fenstern stehen **Alle Zuordnungen**, **Auffällige Zuordnungen**, **Aussortiert** und **Abgleich** unter **Weitere Prüfbereiche**. Markiere falsch zugeordnete Gesichter und weise sie einer anderen Person zu. Über die weiteren Aktionen kannst du die markierten Gesichter auch wieder zur Prüfung vorlegen.
 
-Unter **Auffällige Zuordnungen** siehst du mögliche Widersprüche, die Face Manager in ruhigen Momenten lokal prüft. Dazu gehören zwei getrennte Gesichtsausschnitte derselben Person auf einem Foto, auffällige Ähnlichkeiten oder Abweichungen und frühere Aussortierungen aus Sicherungen. Im Profil öffnest du **Prüfhinweise** für die ausgewählte Person. Unter **Gesichter im Profil** kannst du eindeutige Aufnahmen als Referenz bestätigen oder Gesichter aus mehreren Gruppen gemeinsam korrigieren. Öffne das jeweilige Foto für den Zusammenhang, markiere die betroffenen Gesichter und entscheide über das Ziel. **Zu „Ohne Namen“ verschieben** hält sie für die spätere Benennung sichtbar. **Als unbekannt aussortieren** verschiebt sie ins Archiv.
+Unter **Auffällige Zuordnungen** siehst du mögliche Widersprüche, die Face Manager in ruhigen Momenten lokal prüft. Dazu gehören zwei getrennte Gesichtsausschnitte derselben Person auf einem Foto, auffällige Ähnlichkeiten oder Abweichungen und frühere Aussortierungen aus Sicherungen. Wähle in **Person suchen** einen Namen aus, um alle Prüfhinweise dieser Person zu öffnen. Die Gesamtliste kannst du über **Sortierung** nach Person ordnen. Im Profil führt **Prüfhinweise** ebenfalls dorthin. Unter **Gesichter im Profil** kannst du eindeutige Aufnahmen als Referenz bestätigen oder Gesichter aus mehreren Gruppen gemeinsam korrigieren. Öffne das jeweilige Foto für den Zusammenhang, markiere die betroffenen Gesichter und entscheide über das Ziel. **Zu „Ohne Namen“ verschieben** hält sie für die spätere Benennung sichtbar. **Als unbekannt aussortieren** verschiebt sie ins Archiv.
 
 Referenzen mit Brille, aus verschiedenen Blickwinkeln oder aus unterschiedlichen Jahren helfen, das Profil bei späteren Prüfungen einzuordnen.
 
@@ -206,7 +208,7 @@ Mit **Unbenannte Gruppen prüfen** kannst du Zweiergruppen mit wenig Vergleichsm
 
 Direkt im Foto findest du in den **Bilddetails** neben der Person **Zuordnung prüfen**. Unter **Frühere Aussortierung** kannst du eine ältere Sicherung zum Vergleich hinzufügen. Wenn die Bibliothek den lokalen Änderungsverlauf unterstützt, kannst du bestätigte Gesichtskorrekturen rückgängig machen.
 
-![Gesichter von Eileen Collins in getrennten Gruppen der Korrekturansicht](docs/screenshots/people-corrections.webp)
+![Korrekturansicht von Eileen Collins mit Vorschlägen und Hinweisen über den zugeordneten Gesichtern](docs/screenshots/people-corrections.webp)
 
 ![Korrekturübersicht mit der Suche nach Personen und Gesichtsgruppen](docs/screenshots/people-correction-overview.webp)
 

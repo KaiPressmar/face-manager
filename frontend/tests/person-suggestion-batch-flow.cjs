@@ -14,6 +14,9 @@ module.exports = async function personSuggestionBatchFlow(browser, errors, newPa
   let listing = suggestions;
   const submissions = [];
   const conflictDetail = 'Prüfe die betroffenen Gesichtsausschnitte.';
+  const requestedPreviews = new Set();
+  let releaseLastPreview;
+  const lastPreview = new Promise((resolve) => { releaseLastPreview = resolve; });
 
   try {
     await page.route('**/api/person-suggestions', (route) => route.fulfill({
@@ -24,9 +27,12 @@ module.exports = async function personSuggestionBatchFlow(browser, errors, newPa
       json: listing,
     }));
     await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
-    await page.route(/\/api\/faces\/10[0-5]\d\/crop\?/, (route) => route.fulfill({
-      contentType: 'image/svg+xml', body: portrait,
-    }));
+    await page.route(/\/api\/faces\/10[0-5]\d\/crop\?/, async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      requestedPreviews.add(path);
+      if (path.endsWith('/1049/crop')) await lastPreview;
+      await route.fulfill({ contentType: 'image/svg+xml', body: portrait });
+    });
     await page.route('**/api/person-suggestions/accept', async (route) => {
       const { assignments } = route.request().postDataJSON();
       submissions.push(assignments);
@@ -51,10 +57,30 @@ module.exports = async function personSuggestionBatchFlow(browser, errors, newPa
     assert.equal(await group.getByRole('article').count(), 18);
     await open.click();
     const mark = bulk.getByRole('button', { name: 'Alle verfügbaren Empfehlungen markieren' });
-    await mark.and(bulk.locator('button:enabled')).waitFor();
+    const readyMark = mark.and(bulk.locator('button:enabled'));
+    const rowMark = (position) => group.getByRole('checkbox', {
+      name: `Vorschlag ${position} für Anna Beispiel markieren`, exact: true,
+    });
+    const waitForReadyRows = (first, last) => Promise.all(Array.from({ length: last - first + 1 }, (_, index) =>
+      rowMark(first + index).and(group.locator('input:enabled')).waitFor()));
+    assert.equal(await group.getByRole('article').count(), 18);
+    await waitForReadyRows(1, 18);
+    assert.equal(requestedPreviews.size, 36, 'The first page requested previews belonging to other pages');
+    await readyMark.click();
+    await bulk.getByRole('button', { name: '36 Gesichter zuordnen' }).waitFor();
+
+    await inbox.getByRole('button', { name: 'Weitere Personenvorschläge anzeigen' }).click();
     assert.equal(await group.getByRole('article').count(), 26);
     assert.equal(await inbox.getByRole('button', { name: 'Weitere Personenvorschläge anzeigen' }).count(), 0);
-    await mark.click();
+    await waitForReadyRows(19, 24);
+    assert.equal(await rowMark(25).isDisabled(), true);
+    await readyMark.click();
+    await bulk.getByRole('button', { name: '48 Gesichter zuordnen' }).waitFor();
+    assert.equal(await rowMark(25).isChecked(), false, 'A proposal with a pending crop was marked');
+    releaseLastPreview();
+    await waitForReadyRows(25, 25);
+    assert.equal(await rowMark(25).isChecked(), false, 'A newly loaded proposal was silently marked');
+    await readyMark.click();
     const save = bulk.getByRole('button', { name: '50 Gesichter zuordnen' });
     await save.click();
 
@@ -96,8 +122,83 @@ module.exports = async function personSuggestionBatchFlow(browser, errors, newPa
     assert.deepEqual(submissions[1], submissions[0].map((item) => ({
       ...item, face_ids: item.face_ids.filter((id) => !excluded.has(id)),
     })));
-    console.log('PASS grouped suggestions: known conflicts block submission during refresh until all are resolved');
+    console.log('PASS grouped suggestions: ready rows can be marked before remaining previews, and conflicts block resubmission');
   } finally {
+    releaseLastPreview();
     await page.close();
   }
+
+  await personSuggestionDetailConflictFlow(browser, errors, newPage, webBase, portrait, conflictDetail);
 };
+
+async function personSuggestionDetailConflictFlow(browser, errors, newPage, webBase, portrait, conflictDetail) {
+  const page = await newPage(browser, 390, 844, errors);
+  const faceIds = [1100, 1101, 1102, 1103];
+  const proposal = {
+    cluster_id: 3, person_id: 1, person_name: 'Anna Beispiel', recommended: true,
+    proposal_token: 'detail-conflict', face_ids: faceIds, preview_face_ids: faceIds,
+    reference_face_ids: [], face_count: faceIds.length,
+  };
+  const submissions = [];
+  let saved = false;
+  let releaseLastPreview;
+  const lastPreview = new Promise((resolve) => { releaseLastPreview = resolve; });
+  try {
+    await page.route('**/api/person-suggestions', (route) => route.fulfill({ json: saved ? [] : [proposal] }));
+    await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
+    await page.route(/\/api\/faces\/110[0-3]\/crop\?/, async (route) => {
+      if (new URL(route.request().url()).pathname.endsWith('/1103/crop')) await lastPreview;
+      await route.fulfill({ contentType: 'image/svg+xml', body: portrait });
+    });
+    await page.route('**/api/person-suggestions/accept', async (route) => {
+      submissions.push(route.request().postDataJSON().assignments);
+      if (submissions.length === 1) {
+        await route.fulfill({ status: 409, json: {
+          code: 'person_suggestion_photo_conflict',
+          detail: conflictDetail,
+          conflicts: [[1100, 1101], [1102]],
+        } });
+        return;
+      }
+      saved = true;
+      await route.fulfill({ json: { status: 'ok', accepted_count: 1 } });
+    });
+
+    await page.goto(`${webBase}/#/gesichter-pruefen/vorschlaege/person/3`, { waitUntil: 'domcontentloaded' });
+    const detail = page.getByRole('region', { name: 'Gruppe prüfen', exact: true });
+    const assign = (label) => detail.getByRole('button', { name: label, exact: true });
+    const assignThree = assign('3 ausgewählte Gesichter zuordnen');
+    await assignThree.waitFor();
+    assert.equal(await assignThree.isDisabled(), true);
+    await detail.getByRole('button', { name: 'Geladene Gesichter auswählen', exact: true }).click();
+    await assignThree.click();
+    await detail.getByText(conflictDetail, { exact: true }).waitFor();
+    assert.equal(await assignThree.isDisabled(), true);
+    releaseLastPreview();
+    const loadedLate = detail.locator('[data-review-face="1103"] input:enabled');
+    await loadedLate.waitFor();
+    assert.equal(await loadedLate.isChecked(), false, 'A newly loaded face was silently selected');
+    const affectedCrops = detail.locator('[data-review-conflict]');
+    const affectedIds = () => affectedCrops.evaluateAll((crops) => crops.map((crop) => crop.dataset.reviewFace));
+    assert.deepEqual(await affectedIds(), ['1100', '1101', '1102']);
+    const jump = detail.getByRole('button', { name: 'Ersten Widerspruch anzeigen', exact: true });
+    await jump.click();
+    const firstConflict = detail.locator('[data-review-face="1100"] input');
+    await firstConflict.and(page.locator(':focus')).waitFor();
+    await firstConflict.press('Space');
+    assert.deepEqual(await affectedIds(), ['1102']);
+    assert.equal(await assign('2 ausgewählte Gesichter zuordnen').isDisabled(), true);
+    await detail.locator('[data-review-face="1102"] input').uncheck();
+    await assign('1 ausgewähltes Gesicht zuordnen').click();
+    await detail.waitFor({ state: 'hidden' });
+    const decision = (face_ids) => ({
+      cluster_id: proposal.cluster_id, person_id: proposal.person_id,
+      proposal_token: proposal.proposal_token, scope: 'detail', face_ids,
+    });
+    assert.deepEqual(submissions, [[decision(faceIds.slice(0, 3))], [decision([1101])]]);
+    console.log('PASS detail suggestions: loaded-only selection is stable and conflicts can be resolved inline');
+  } finally {
+    releaseLastPreview();
+    await page.close();
+  }
+}

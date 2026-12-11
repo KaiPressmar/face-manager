@@ -11,7 +11,7 @@ import unicodedata
 
 import numpy as np
 
-from ..db.schema import get_conn
+from ..db.schema import get_conn, normalize_person_name_key, person_name_sort_key
 from .capture_evidence import capture_evidence, distinct_capture_indexes, exact_capture_keys, same_capture
 from .comparable_embeddings import comparable_embedding
 from .face_action_history import record_face_action
@@ -596,13 +596,22 @@ def assignment_review_window(*, person_id=None, face_id=None, scan_after=None, s
                 "next_scan_after": None if complete else targets[-1].id}
 
 
+def _sort_review_items_by_person(items, person_sort):
+    if person_sort is not None:
+        items.sort(
+            key=lambda item: (person_name_sort_key(item["person_name"]), normalize_person_name_key(item["person_name"])),
+            reverse=person_sort == "desc",
+        )
+
+
 def list_assignment_review(*, person_id=None, face_id=None, offset=0, limit=40, scan_after=None,
-                           include_dismissed=False, connection=None):
+                           include_dismissed=False, connection=None, person_sort=None):
     """Return a deterministic page of findings from a bounded scan window."""
     offset, limit = max(0, offset), _cap(limit)
     window = assignment_review_window(person_id=person_id, face_id=face_id, scan_after=scan_after,
                                       include_dismissed=include_dismissed, connection=connection)
     items = window["items"]
+    _sort_review_items_by_person(items, person_sort)
     return {
         "items": items[offset:offset + limit], "total": len(items), "has_more": offset + limit < len(items),
         "scanned_count": window["scanned_count"], "complete": window["next_scan_after"] is None and not window["limited"],
@@ -730,10 +739,12 @@ def _undismissed(conn, items, *, hide_confirmed_pairs=False):
     return [item for item in items if item["id"] not in dismissed]
 
 
-def list_profile_comparisons(*, person_id=None, face_id=None, offset=0, limit=40, scan_after=None, connection=None):
+def list_profile_comparisons(*, person_id=None, face_id=None, offset=0, limit=40, scan_after=None, connection=None,
+                             person_sort=None):
     offset, limit = max(0, offset), _cap(limit)
     result = profile_comparison_window(person_id=person_id, face_id=face_id, scan_after=scan_after, connection=connection)
     items = sorted(result["items"], key=lambda item: (item["person_id"], item["faces"][0]["face_id"], item["id"]))
+    _sort_review_items_by_person(items, person_sort)
     return {
         "items": items[offset:offset + limit], "total": len(items), "has_more": offset + limit < len(items),
         "scanned_count": result["scanned_count"], "complete": result["next_scan_after"] is None and not result["limited"],

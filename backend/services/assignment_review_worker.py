@@ -144,8 +144,9 @@ def refresh_assignment_review(can_continue, *, profile_comparisons=False):
     return True
 
 
-def _visible_query(hints, person_id=None):
-    sql = f"""FROM {hints} h WHERE NOT EXISTS (
+def _visible_query(hints, person_id=None, *, join_people=False):
+    people = "JOIN person p ON p.id = h.person_id" if join_people else ""
+    sql = f"""FROM {hints} h {people} WHERE NOT EXISTS (
         SELECT 1 FROM assignment_review_dismissal WHERE fingerprint = h.id
     )"""
     parameters = []
@@ -177,7 +178,8 @@ def assignment_review_status(*, connection=None):
         return _status(conn, *_read_state(conn, scan), hints)
 
 
-def cached_assignment_review(*, person_id=None, offset=0, limit=40, profile_comparisons=False, connection=None):
+def cached_assignment_review(*, person_id=None, offset=0, limit=40, profile_comparisons=False, connection=None,
+                             person_sort=None):
     """Return the completed generation or defer to the current foreground scan."""
     scan, hints = _worker_tables(profile_comparisons)
     with (closing(get_conn()) if connection is None else nullcontext(connection)) as conn:
@@ -191,9 +193,12 @@ def cached_assignment_review(*, person_id=None, offset=0, limit=40, profile_comp
             # A library-wide limit may come from another profile. Let the
             # foreground scan report coverage for the requested person.
             return None, status
-        sql, parameters = _visible_query(hints, person_id)
+        sql, parameters = _visible_query(hints, person_id, join_people=person_sort is not None)
         total = conn.execute(f"SELECT COUNT(*) {sql}", parameters).fetchone()[0]
         order = "h.person_id, h.first_face_id, h.id" if profile_comparisons else "h.rank, h.first_face_id, h.id"
+        if person_sort is not None:
+            direction = "DESC" if person_sort == "desc" else "ASC"
+            order = f"person_name_sort_key(p.name) {direction}, person_name_key(p.name) {direction}, {order}"
         rows = conn.execute(f"""
             SELECT h.payload {sql} ORDER BY {order} LIMIT ? OFFSET ?
         """, (*parameters, limit, offset))

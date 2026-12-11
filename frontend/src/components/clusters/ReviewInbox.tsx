@@ -4,13 +4,15 @@ import {
   faceCropUrl, type PersonSuggestion, type PersonSuggestionDecision, type PersonSuggestionPhotoConflict, type ReviewSuggestion,
 } from "../../utils/api";
 import type { ReviewProposal } from "../../utils/navigation";
-import { usePersonLabeler } from "../../utils/personNames";
+import { comparePersons, matchesPerson, usePersonLabeler, usePersonStore } from "../../utils/personNames";
+import ReviewPersonSort, { type PersonSort } from "./ReviewPersonSort";
 import "./review-workflow.css";
 
 interface Props {
   openProposal?: ReviewProposal;
   onNavigateProposal: (target?: ReviewProposal) => void;
   personSuggestions: PersonSuggestion[];
+  personScoped?: boolean;
   reviewSuggestions: ReviewSuggestion[];
   busy: boolean;
   personSuggestionsBlocked: boolean;
@@ -19,9 +21,8 @@ interface Props {
   onRetry: () => Promise<void>;
   onOpenCluster: (clusterId: number) => void;
   onOpenFace?: (faceId: number, proposalToken: string, opener: HTMLButtonElement) => void;
-  onAcceptPerson: (decision: PersonSuggestionDecision) => Promise<boolean>;
   onAcceptSelectedPeople: (decisions: PersonSuggestionDecision[],
-    onPhotoConflict: (conflict: PersonSuggestionPhotoConflict) => void) => Promise<boolean>;
+    onPhotoConflict: ReportPhotoConflict) => Promise<boolean>;
   onDismissPerson: (item: PersonSuggestion) => Promise<boolean>;
   onAcceptReview: (suggestions: ReviewSuggestion[]) => Promise<boolean>;
   onDismissReview: (item: ReviewSuggestion) => Promise<boolean>;
@@ -35,6 +36,7 @@ type FaceLoads = Partial<Record<number, FaceStatus>>;
 type FaceAttempts = Partial<Record<number, number>>;
 type QueuePreviews = { loads: FaceLoads; attempts?: FaceAttempts };
 type OpenFace = (id: number, opener: HTMLButtonElement) => void;
+type ReportPhotoConflict = (conflict: PersonSuggestionPhotoConflict) => void;
 type BatchConflict = { error: PersonSuggestionPhotoConflict; submittedKeys: ReadonlySet<string> };
 const EMPTY_LOADS: FaceLoads = {};
 const NO_EXCLUDED_FACES: ReadonlySet<number> = new Set();
@@ -60,6 +62,14 @@ function groupByPerson(suggestions: PersonSuggestion[]) {
 
 function selectedFaces(ids: number[], loads: FaceLoads, excluded: ReadonlySet<number>) {
   return ids.filter((id) => loads[id] === "loaded" && !excluded.has(id));
+}
+
+function selectedConflictFaces(conflict: PersonSuggestionPhotoConflict | undefined, selected: ReadonlySet<number>) {
+  return new Set(conflict?.conflicts.filter((ids) => ids.every((id) => selected.has(id))).flat());
+}
+
+function focusFirstConflict(container: HTMLElement | null) {
+  container?.querySelector<HTMLElement>("[data-review-conflict] input:enabled")?.focus();
 }
 
 function personDecision(
@@ -189,7 +199,7 @@ interface DetailProps {
   onRefresh: () => void;
   onOpenCluster: () => void;
   onOpenFace?: OpenFace;
-  onAccept: Props["onAcceptPerson"];
+  onAccept: Props["onAcceptSelectedPeople"];
   onAcceptReview: Props["onAcceptReview"];
   onDismiss: () => Promise<boolean>;
 }
@@ -206,6 +216,7 @@ const ProposalDetail: React.FC<DetailProps> = ({
   const titleRef = useRef<HTMLHeadingElement>(null);
   const detailRef = useRef<HTMLElement>(null);
   const candidatesHeadingRef = useRef<HTMLHeadingElement>(null);
+  const jumpToConflictRef = useRef<HTMLButtonElement>(null);
   const [visibleCount, setVisibleCount] = useState(FACE_BATCH_SIZE);
   const [loads, setLoads] = useState<FaceLoads>({});
   const [excluded, setExcluded] = useState<ReadonlySet<number>>(() => new Set(allIds.slice(FACE_BATCH_SIZE)));
@@ -213,17 +224,20 @@ const ProposalDetail: React.FC<DetailProps> = ({
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [photoConflict, setPhotoConflict] = useState<PersonSuggestionPhotoConflict>();
   const reasonId = useId();
   const ids = allIds.slice(0, visibleCount);
   const selected = selectedFaces(ids, loads, excluded);
   const loaded = ids.filter((id) => loads[id] === "loaded").length;
   const unavailable = ids.filter((id) => loads[id] === "error");
-  const waiting = ids.some((id) => !loads[id]);
+  const waitingForSelection = ids.some((id) => !loads[id] && !excluded.has(id));
+  const conflictingFaces = selectedConflictFaces(photoConflict, new Set(selected));
   const completeArchive = !!archive && archive.face_count > 0 && archive.face_count === allIds.length;
   const stale = !current || itemKey(current) !== itemKey(proposal);
   const personActionUnavailable = !!person && personSuggestionsBlocked;
   const disabled = blocked || personActionUnavailable || saving || stale || conflicting || retrying;
-  const canAssign = !disabled && !!person?.proposal_token && !waiting && selected.length > 0;
+  const canAssign = !disabled && !!person?.proposal_token && !waitingForSelection
+    && !conflictingFaces.size && selected.length > 0;
   const canFile = !disabled && completeArchive && allIds.every((id) => loads[id] === "loaded");
   let assignReason: string | undefined;
   if (person && !canAssign) {
@@ -236,12 +250,18 @@ const ProposalDetail: React.FC<DetailProps> = ({
       : "Diese Zuordnung braucht einen neuen Vorschlag. Prüfe die aktualisierte Liste.";
     else if (conflicting) assignReason = "Öffne die Gesichtsgruppe, um den Widerspruch zu prüfen.";
     else if (!person.proposal_token) assignReason = LOAD_ERROR_REASON;
-    else if (waiting) assignReason = "Warte, bis die Vorschauen geladen sind.";
+    else if (conflictingFaces.size) assignReason = "Passe die markierte Auswahl an.";
+    else if (waitingForSelection) assignReason = loaded
+      ? "Warte auf die Vorschauen oder wähle nur geladene Gesichter aus."
+      : "Warte, bis die Vorschauen geladen sind.";
     else if (!loaded && unavailable.length) assignReason = "Lade die fehlenden Vorschauen erneut.";
     else assignReason = "Wähle mindestens ein geladenes Gesicht aus.";
   }
 
   useLayoutEffect(() => titleRef.current?.focus({ preventScroll: true }), []);
+  useLayoutEffect(() => {
+    if (photoConflict) jumpToConflictRef.current?.focus({ preventScroll: true });
+  }, [photoConflict]);
 
   const retryList = async (trigger: HTMLButtonElement) => {
     setRetrying(true);
@@ -281,13 +301,17 @@ const ProposalDetail: React.FC<DetailProps> = ({
     });
   };
 
-  const save = async (action: () => Promise<boolean>) => {
+  const save = async (action: (onPhotoConflict: ReportPhotoConflict) => Promise<boolean>) => {
     if (disabled) return;
     setSaving(true);
     setFailed(false);
+    let hasPhotoConflict = false;
     try {
-      if (await action()) onClose();
-      else setFailed(true);
+      if (await action((conflict) => {
+        hasPhotoConflict = true;
+        setPhotoConflict(conflict);
+      })) onClose();
+      else if (!hasPhotoConflict) setFailed(true);
     } catch {
       setFailed(true);
     } finally {
@@ -334,6 +358,13 @@ const ProposalDetail: React.FC<DetailProps> = ({
           )}
         </div>
       )}
+      {!stale && conflictingFaces.size > 0 && (
+        <div className="review-workflow-feedback">
+          <span role="alert">{photoConflict?.message}</span>
+          <button ref={jumpToConflictRef} type="button" className="secondary-button" disabled={disabled}
+            onClick={() => focusFirstConflict(detailRef.current)}>Ersten Widerspruch anzeigen</button>
+        </div>
+      )}
       <div className="review-person-detail__evidence">
         {person && (
           <ComparisonFaces ids={person.reference_face_ids} busy={disabled} onOpenFace={onOpenFace} />
@@ -349,6 +380,7 @@ const ProposalDetail: React.FC<DetailProps> = ({
             blocked={disabled}
             eager
             attempts={attempts}
+            conflictingFaces={conflictingFaces}
             onLoad={(id, status) => setLoads((currentLoads) =>
               currentLoads[id] === status ? currentLoads : { ...currentLoads, [id]: status })}
             onToggle={person ? (id) => setExcluded((before) => {
@@ -365,7 +397,8 @@ const ProposalDetail: React.FC<DetailProps> = ({
                 candidatesHeadingRef.current?.focus({ preventScroll: true });
                 setExcluded(new Set(allIds));
               }}>Auswahl aufheben</button>}
-            {person && selected.length < loaded && <button type="button" className="secondary-button" disabled={disabled}
+            {person && loaded > 0 && (selected.length < loaded || waitingForSelection) && <button type="button"
+              className="secondary-button" disabled={disabled}
               onClick={() => {
                 candidatesHeadingRef.current?.focus({ preventScroll: true });
                 setExcluded(new Set(allIds.filter((id) => loads[id] !== "loaded")));
@@ -382,7 +415,7 @@ const ProposalDetail: React.FC<DetailProps> = ({
           <>
             <button type="button" className="primary-button" disabled={!canAssign}
               aria-describedby={assignReason ? reasonId : undefined}
-              onClick={() => void save(() => onAccept(personDecision(person, selected, "detail")))}>
+              onClick={() => void save((onPhotoConflict) => onAccept([personDecision(person, selected, "detail")], onPhotoConflict))}>
               {selected.length === 1 ? "1 ausgewähltes Gesicht zuordnen" : selected.length > 1
                 ? `${selected.length} ausgewählte Gesichter zuordnen` : "Gesichter zuordnen"}
             </button>
@@ -440,12 +473,16 @@ function QueuePhotos({ ids, loads, attempts, onLoad }: {
 
 const ReviewInbox: React.FC<Props> = ({
   openProposal, onNavigateProposal,
-  personSuggestions, reviewSuggestions, busy, personSuggestionsBlocked, loading, error, onRetry, onOpenCluster, onOpenFace,
-  onAcceptPerson, onAcceptSelectedPeople, onDismissPerson, onAcceptReview, onDismissReview, onOpenNewFaces,
+  personSuggestions, personScoped, reviewSuggestions, busy, personSuggestionsBlocked, loading, error, onRetry, onOpenCluster, onOpenFace,
+  onAcceptSelectedPeople, onDismissPerson, onAcceptReview, onDismissReview, onOpenNewFaces,
 }) => {
   const labelOf = usePersonLabeler();
+  const { index } = usePersonStore();
+  const [personSearch, setPersonSearch] = useState("");
+  const [personSort, setPersonSort] = useState<PersonSort>("default");
   const [visiblePersonCount, setVisiblePersonCount] = useState(CARD_BATCH_SIZE);
   const [visibleReviewCount, setVisibleReviewCount] = useState(CARD_BATCH_SIZE);
+  const [visibleBatchPersonCount, setVisibleBatchPersonCount] = useState(CARD_BATCH_SIZE);
   const [previewsByKey, setPreviewsByKey] = useState<Record<string, QueuePreviews>>({});
   const [batch, setBatch] = useState<ReviewProposal["kind"] | null>(null);
   const [batchPersonId, setBatchPersonId] = useState<number | null>(null);
@@ -465,21 +502,33 @@ const ReviewInbox: React.FC<Props> = ({
   const batchConflictReasonId = useId();
 
   const personGroups = useMemo(() => groupByPerson(personSuggestions), [personSuggestions]);
-  const groupedOrder = useMemo(() => [...personGroups.values()].flat(), [personGroups]);
+  const query = personSearch.trim();
+  const groupedOrder = useMemo(() => {
+    const groups = [...personGroups.values()].map((items) => ({
+      items, person: index.find(items[0].person_name) ?? { name: items[0].person_name },
+    })).filter(({ person }) => !query || matchesPerson(person, query));
+    if (personSort !== "default") {
+      const direction = personSort === "asc" ? 1 : -1;
+      groups.sort((left, right) => direction * comparePersons({ name: left.person.name }, { name: right.person.name }));
+    }
+    return groups.flatMap(({ items }) => items);
+  }, [index, personGroups, personSort, query]);
   const proposals = useMemo<Proposal[]>(() => [
     ...personSuggestions.map((item): Proposal => ({ kind: "person", item })),
-    ...reviewSuggestions.map((item): Proposal => ({ kind: "archive", item })),
-  ], [personSuggestions, reviewSuggestions]);
+    ...(personScoped ? [] : reviewSuggestions.map((item): Proposal => ({ kind: "archive", item }))),
+  ], [personSuggestions, personScoped, reviewSuggestions]);
   const conflictingIds = useMemo(() => {
     const personIds = new Set(personSuggestions.map((item) => item.cluster_id));
     return new Set(reviewSuggestions.filter((item) => personIds.has(item.cluster_id)).map((item) => item.cluster_id));
   }, [personSuggestions, reviewSuggestions]);
 
   const blocked = busy || !!error;
-  const shownPeople = batchPersonId === null ? groupedOrder.slice(0, visiblePersonCount) : personGroups.get(batchPersonId) ?? [];
+  const personQueue = batchPersonId === null ? groupedOrder : personGroups.get(batchPersonId) ?? [];
+  const visibleCount = batchPersonId === null ? visiblePersonCount : visibleBatchPersonCount;
+  const shownPeople = personQueue.slice(0, visibleCount);
   const shownPersonGroups = groupByPerson(shownPeople);
   const batchPerson = batchPersonId === null ? undefined : personGroups.get(batchPersonId)?.[0];
-  const shownArchive = reviewSuggestions.slice(0, visibleReviewCount);
+  const shownArchive = personScoped || query ? [] : reviewSuggestions.slice(0, visibleReviewCount);
   const current = openProposal ? proposals.find((proposal) => targetMatches(proposal, openProposal)) : undefined;
   const detail = openProposal && detailSnapshot && targetMatches(detailSnapshot, openProposal) ? detailSnapshot : current;
 
@@ -568,15 +617,11 @@ const ReviewInbox: React.FC<Props> = ({
     });
   };
 
-  const personIds = (item: PersonSuggestion) => {
-    const eligible = new Set(item.face_ids);
-    return item.preview_face_ids.filter((id) => eligible.has(id));
-  };
   const batchEligible = (proposal: Proposal) => {
     const { item } = proposal;
     if (!item.recommended || conflictingIds.has(item.cluster_id)) return false;
     return proposal.kind === "person"
-      ? !!proposal.item.proposal_token && personIds(proposal.item).length > 0
+      ? !!proposal.item.proposal_token && proposal.item.preview_face_ids.length > 0
       : item.face_count > 0 && item.face_count === item.preview_face_ids.length;
   };
   const markable = (proposal: Proposal, ids: number[]) => {
@@ -587,7 +632,7 @@ const ReviewInbox: React.FC<Props> = ({
   const peopleInBatch = shownPeople.filter((item) => batchEligible({ kind: "person", item }));
   const chosenPeople = peopleInBatch.flatMap((item) => {
     const proposal = { kind: "person", item } as const;
-    const ids = personIds(item);
+    const ids = item.preview_face_ids;
     const key = personKey(item);
     if (!marks.has(key) || !markable(proposal, ids)) return [];
     const included = ids.filter((id) => !batchExclusions[key]?.has(id));
@@ -595,18 +640,11 @@ const ReviewInbox: React.FC<Props> = ({
   });
   const chosenArchive = shownArchive.filter((item) => marks.has(archiveKey(item))
     && markable({ kind: "archive", item }, item.preview_face_ids));
-  const readyBatchKeys = batch === "person" ? peopleInBatch.filter((item) => markable({ kind: "person", item }, personIds(item))).map(personKey)
+  const readyBatchKeys = batch === "person" ? peopleInBatch.filter((item) => markable({ kind: "person", item }, item.preview_face_ids)).map(personKey)
     : shownArchive.filter((item) => markable({ kind: "archive", item }, item.preview_face_ids)).map(archiveKey);
-  const groupedBatchLoading = batchPersonId !== null && peopleInBatch.some((item) =>
-    personIds(item).some((id) => !previewsByKey[personKey(item)]?.loads[id]));
-  const conflictingFaces = new Set<number>();
-  if (batchConflict) {
-    const activeFaces = new Set(chosenPeople.filter((item) => batchConflict.submittedKeys.has(personKey(item)))
-      .flatMap((item) => item.face_ids));
-    for (const ids of batchConflict.error.conflicts) {
-      if (ids.every((id) => activeFaces.has(id))) ids.forEach((id) => conflictingFaces.add(id));
-    }
-  }
+  const conflictingFaces = selectedConflictFaces(batchConflict?.error, new Set(
+    chosenPeople.filter((item) => batchConflict?.submittedKeys.has(personKey(item))).flatMap((item) => item.face_ids),
+  ));
   const activePhotoConflict = conflictingFaces.size > 0 ? batchConflict?.error : undefined;
   const chosenCount = batch === "person" ? chosenPeople.length : chosenArchive.length;
   const chosenFaces = batch === "person" ? chosenPeople.reduce((count, item) => count + item.face_ids.length, 0)
@@ -639,6 +677,7 @@ const ReviewInbox: React.FC<Props> = ({
     setBatchConflict(undefined);
     setBatch(batch === kind ? null : kind);
     setBatchPersonId(batch === kind ? null : personId);
+    setVisibleBatchPersonCount(CARD_BATCH_SIZE);
   };
 
   const toggleBatchFace = (key: string, id: number) => {
@@ -663,7 +702,7 @@ const ReviewInbox: React.FC<Props> = ({
     const inBatch = batch === proposal.kind && batchEligible(proposal);
     const personBatch = inBatch && person;
     const selectionBlocked = blocked || (!!person && personSuggestionsBlocked);
-    const ids = person ? personIds(person) : item.preview_face_ids;
+    const ids = item.preview_face_ids;
     const previews = previewsByKey[key];
     const loads = previews?.loads ?? EMPTY_LOADS;
     const failedIds = inBatch ? ids.filter((id) => loads[id] === "error") : [];
@@ -736,6 +775,20 @@ const ReviewInbox: React.FC<Props> = ({
   return (
     <div ref={rootRef} className="review-inbox" aria-busy={busy || (loading && !proposals.length && !error)}>
       <div ref={queueRef} hidden={!!openProposal} className="review-queue">
+        {!personScoped && <div className="review-person-filters">
+          <label className="review-person-filters__field">
+            <span>Person suchen</span>
+            <input type="search" value={personSearch} placeholder="Vor-, Nach- oder Spitzname"
+              disabled={busy || !!batch} onChange={(event) => {
+                setPersonSearch(event.currentTarget.value);
+                setVisiblePersonCount(CARD_BATCH_SIZE);
+              }} />
+          </label>
+          <ReviewPersonSort value={personSort} disabled={busy || !!batch} onChange={(sort) => {
+            setPersonSort(sort);
+            setVisiblePersonCount(CARD_BATCH_SIZE);
+          }} />
+        </div>}
         {error && <div className="review-workflow-feedback" role="alert">
           <span>{error}</span>
           <button type="button" className="secondary-button" onClick={onRetry} disabled={busy}>Erneut laden</button>
@@ -745,12 +798,14 @@ const ReviewInbox: React.FC<Props> = ({
             : personSuggestionsBlocked ? "Vorschläge werden nach geänderten Prüfdaten aktualisiert."
               : "Vorschläge werden aktualisiert. Vorhandene Vorschläge kannst du weiter prüfen."}
         </p>}
-        {!proposals.length && !loading && !error && (
+        {!query && !proposals.length && !loading && !error && (
           <section className="review-inbox-empty">
-            <h2 ref={headingRef} tabIndex={-1}>Keine Vorschläge offen</h2>
-            <button className="primary-button" onClick={onOpenNewFaces} type="button">Ohne Namen öffnen</button>
+            <h2 ref={headingRef} tabIndex={-1}>{personScoped ? "Keine passenden Gesichter vorgeschlagen" : "Keine Vorschläge offen"}</h2>
+            {!personScoped && <button className="primary-button" onClick={onOpenNewFaces} type="button">Ohne Namen öffnen</button>}
           </section>
         )}
+        {query && !groupedOrder.length && !loading && !error &&
+          <p role="status">Keine Vorschläge für diese Suche.</p>}
         {batch && (
           <section ref={batchRef} tabIndex={-1} className="review-inbox-bulk" aria-label="Sammelbestätigung">
             <p role="status">
@@ -769,7 +824,7 @@ const ReviewInbox: React.FC<Props> = ({
                 Auswahl beenden
               </button>
               {(batchPerson ? peopleInBatch.length > 0 : readyBatchKeys.length > 1) && <button className="review-inbox-bulk__select" type="button"
-                disabled={blocked || groupedBatchLoading || (batch === "person" && personSuggestionsBlocked)
+                disabled={blocked || (batch === "person" && personSuggestionsBlocked)
                   || readyBatchKeys.every((key) => marks.has(key))}
                 aria-describedby={personSuggestionsBlocked && batch === "person" ? batchReasonId : undefined}
                 onClick={() => setMarks((current) => new Set([...current, ...readyBatchKeys]))}>
@@ -777,7 +832,7 @@ const ReviewInbox: React.FC<Props> = ({
               </button>}
               {activePhotoConflict && <button ref={jumpToConflictRef} className="review-inbox-bulk__select" type="button"
                 disabled={blocked || personSuggestionsBlocked}
-                onClick={() => queueRef.current?.querySelector<HTMLElement>("[data-review-conflict] input:enabled")?.focus()}>
+                onClick={() => focusFirstConflict(queueRef.current)}>
                 Ersten Widerspruch anzeigen
               </button>}
               <button className="primary-button" type="button"
@@ -838,11 +893,12 @@ const ReviewInbox: React.FC<Props> = ({
                 );
               })}
             </div>
-            {batchPersonId === null && visiblePersonCount < groupedOrder.length && (
+            {visibleCount < personQueue.length && (
               <button className="review-inbox-load-more" type="button"
                 onClick={() => {
-                  const next = groupedOrder[visiblePersonCount];
-                  setVisiblePersonCount((count) => count + CARD_BATCH_SIZE);
+                  const next = personQueue[visibleCount];
+                  const showMore = batchPersonId === null ? setVisiblePersonCount : setVisibleBatchPersonCount;
+                  showMore((count) => count + CARD_BATCH_SIZE);
                   focusQueueRow(`person:${next.cluster_id}:${next.person_id}`);
                 }}>Weitere Personenvorschläge anzeigen</button>
             )}
@@ -881,7 +937,7 @@ const ReviewInbox: React.FC<Props> = ({
           onOpenCluster={() => onOpenCluster(detail.item.cluster_id)}
           onOpenFace={detail.kind === "person" && onOpenFace
             ? (id, opener) => onOpenFace(id, detail.item.proposal_token, opener) : undefined}
-          onAccept={onAcceptPerson}
+          onAccept={onAcceptSelectedPeople}
           onAcceptReview={onAcceptReview}
           onDismiss={() => detail.kind === "person" ? onDismissPerson(detail.item) : onDismissReview(detail.item)} />
       ) : (
