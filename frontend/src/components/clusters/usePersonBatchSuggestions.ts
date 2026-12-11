@@ -8,12 +8,15 @@ import {
 import { type ClustersEvent, getConnectionStatus, subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
 import type { EchoFilter } from "../../utils/refreshCoalescing";
 import {
-  appendGroups, blockingConflictFaces, excludedBatchFaces, keepExclusions, selectedBatchFaces, toggleFaceExclusion,
-  toggleGroupExclusion, withoutFaces,
+  appendGroups, blockingConflictFaces, excludedBatchFaces, isSettledEntry, keepExclusions, MAX_BATCH_ACCEPT_FACES,
+  planAcceptChunks, selectedBatchFaces, toggleFaceExclusion, toggleGroupExclusion, withoutFaces,
 } from "./personBatchSelection";
 
 export const BATCH_PERSON_PAGE = 10;
 export const BATCH_GROUP_PAGE = 40;
+/** Page size and parallel requests when loading a person's remaining groups for „accept all“. */
+const FULL_GROUP_PAGE = 200;
+const FULL_GROUP_CONCURRENCY = 3;
 /** Fallback refresh while the live event stream is down. */
 export const BATCH_POLL_MS = 15_000;
 const RELOAD_DELAY_MS = 150;
@@ -28,6 +31,16 @@ export interface BatchPerson extends PersonBatchEntry {
   notice?: string;
 }
 
+/** An accept running in the background after the queue has moved on. */
+export interface BatchProgress {
+  personName: string;
+  phase: "waiting" | "loading" | "saving";
+  done: number;
+  total: number;
+}
+
+export type BatchAcceptScope = "all" | "viewed";
+
 export interface BatchState {
   loaded: boolean;
   loading: boolean;
@@ -39,12 +52,16 @@ export interface BatchState {
   activeId: number | null;
   exclusions: Readonly<Record<number, ReadonlySet<number>>>;
   unavailable: ReadonlySet<number>;
+  progress: Readonly<Record<number, BatchProgress>>;
 }
 
 export interface BatchAccepted {
   personName: string;
   count: number;
+  /** Only set when the faces were assigned in one undoable step. */
   historyAction: FaceHistoryAction | null;
+  /** Number of saved steps; more than one when the selection exceeded one call. */
+  parts: number;
 }
 
 interface Options {
@@ -62,7 +79,7 @@ const EMPTY_SET: ReadonlySet<number> = new Set();
 
 const INITIAL: BatchState = {
   loaded: false, loading: false, error: null, pending: false, reviewable: false, total: 0,
-  persons: [], activeId: null, exclusions: {}, unavailable: EMPTY_SET,
+  persons: [], activeId: null, exclusions: {}, unavailable: EMPTY_SET, progress: {},
 };
 
 function toPerson(entry: PersonBatchEntry): BatchPerson {
@@ -80,6 +97,8 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
   const callbacks = useRef({ onAccepted, onMessage });
   callbacks.current = { onAccepted, onMessage };
   const inFlight = useRef(new Set<number>());
+  // Accepted persons stay hidden while the batch still lists only faces the reviewer left out.
+  const settled = useRef(new Map<number, { token: string; faces: ReadonlySet<number> }>());
   const skipped = useRef<number[]>([]);
   const writes = useRef<Promise<void>>(Promise.resolve());
   const request = useRef<AbortController>();
@@ -98,6 +117,17 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
     });
   }, []);
 
+  /** True while the listed person only holds faces settled by an earlier accept of the same snapshot. */
+  const hidden = useCallback((item: PersonBatchEntry) => {
+    const entry = settled.current.get(item.person_id);
+    if (!entry) return false;
+    if (entry.token !== item.token) {
+      settled.current.delete(item.person_id);
+      return false;
+    }
+    return isSettledEntry(item, entry);
+  }, []);
+
   /** Merge a fresh first page into the queue without disturbing the person being reviewed. */
   const merge = useCallback((items: PersonBatchEntry[], meta: Pick<BatchState, "pending" | "reviewable" | "total">) => {
     update((current) => {
@@ -105,7 +135,7 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
       const persons: BatchPerson[] = [];
       const exclusions: Record<number, ReadonlySet<number>> = { ...current.exclusions };
       for (const item of items) {
-        if (inFlight.current.has(item.person_id)) continue;
+        if (inFlight.current.has(item.person_id) || hidden(item)) continue;
         const before = previous.get(item.person_id);
         if (before && before.token === item.token && item.person_id === current.activeId) {
           // Same snapshot: keep the loaded pages and the reviewer's place.
@@ -132,7 +162,7 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
         ? current.activeId : persons[0]?.person_id ?? null;
       return { ...current, ...meta, loaded: true, loading: false, error: null, persons, activeId, exclusions };
     });
-  }, [update]);
+  }, [hidden, update]);
 
   const reload = useCallback(async function load(): Promise<void> {
     if (request.current) {
@@ -149,9 +179,11 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
         personId: scope, limit: Math.min(50, Math.max(BATCH_PERSON_PAGE, loadedPersons)), groupLimit: BATCH_GROUP_PAGE,
       }, controller.signal);
       if (controller.signal.aborted) return;
-      merge(result.reviewable ? result.items : [], {
+      const items = result.reviewable ? result.items : [];
+      const hiddenCount = items.filter((item) => !inFlight.current.has(item.person_id) && hidden(item)).length;
+      merge(items, {
         pending: result.pending, reviewable: result.reviewable,
-        total: Math.max(0, result.total - [...inFlight.current].length),
+        total: Math.max(0, result.total - inFlight.current.size - hiddenCount),
       });
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -168,7 +200,7 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
         }
       }
     }
-  }, [merge, scope, update]);
+  }, [hidden, merge, scope, update]);
 
   const scheduleReload = useCallback((delay = RELOAD_DELAY_MS) => {
     if (!visibleRef.current) {
@@ -247,13 +279,14 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
       if (!result.reviewable) return;
       update((latest) => {
         const known = new Set(latest.persons.map((person) => person.person_id));
-        const added = result.items.filter((item) => !known.has(item.person_id) && !inFlight.current.has(item.person_id)).map(toPerson);
+        const added = result.items.filter((item) => !known.has(item.person_id) && !inFlight.current.has(item.person_id)
+          && !hidden(item)).map(toPerson);
         return { ...latest, persons: [...latest.persons, ...added], total: Math.max(latest.total, result.total) };
       });
     } catch (error) {
       callbacks.current.onMessage("error", error instanceof Error ? error.message : "Weitere Personen konnten nicht geladen werden.");
     }
-  }, [scope, update]);
+  }, [hidden, scope, update]);
 
   const setActive = useCallback((id: number) => update((current) => ({ ...current, activeId: id })), [update]);
 
@@ -286,20 +319,60 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
     });
   }, [update]);
 
-  /** Accept the person's selection. The queue moves on at once; the write runs in order behind earlier ones. */
-  const accept = useCallback((id: number) => {
+  const setProgress = useCallback((id: number, progress: BatchProgress | null) => update((current) => {
+    const next = { ...current.progress };
+    if (progress) next[id] = progress;
+    else delete next[id];
+    return { ...current, progress: next };
+  }), [update]);
+
+  /** All groups of the person: the loaded ones plus the remaining pages of the same snapshot. */
+  const loadAllGroups = useCallback(async (person: BatchPerson) => {
+    const offsets: number[] = [];
+    for (let offset = person.nextGroupOffset; offset < person.group_count; offset += FULL_GROUP_PAGE) offsets.push(offset);
+    const pages: PersonBatchGroup[][] = new Array(offsets.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < offsets.length) {
+        const index = next++;
+        const result = await fetchPersonBatchSuggestions({
+          personId: person.person_id, limit: 1, groupLimit: FULL_GROUP_PAGE, groupOffset: offsets[index],
+        });
+        const entry = result.reviewable ? result.items.find((item) => item.person_id === person.person_id) : undefined;
+        if (!entry || entry.token !== person.token) throw new StalePersonBatch("Die Vorschläge für diese Person wurden aktualisiert.");
+        pages[index] = entry.groups;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(FULL_GROUP_CONCURRENCY, offsets.length) }, worker));
+    return pages.reduce<PersonBatchGroup[]>((all, page) => appendGroups(all, page), person.groups);
+  }, []);
+
+  /**
+   * Accept the person's selection: by default every proposed face except the
+   * excluded ones, also in groups not loaded yet; with "viewed" only the loaded
+   * groups. The queue moves on at once; the write runs in order behind earlier
+   * ones and is split into several calls when it exceeds the server limit.
+   */
+  const accept = useCallback((id: number, scope: BatchAcceptScope = "all") => {
     const current = stateRef.current;
     const person = current.persons.find((item) => item.person_id === id);
     if (!person) return false;
     const excluded = current.exclusions[id] ?? EMPTY_SET;
-    const faces = selectedBatchFaces(person.groups, excluded, current.unavailable);
-    if (!faces.length || blockingConflictFaces(person.conflict?.conflicts, new Set(faces)).size) return false;
+    const unavailable = current.unavailable;
+    const loadedSelection = selectedBatchFaces(person.groups, excluded, unavailable);
+    const complete = person.nextGroupOffset >= person.group_count;
+    if ((!loadedSelection.length && (scope === "viewed" || complete))
+      || blockingConflictFaces(person.conflict?.conflicts, new Set(loadedSelection)).size) return false;
+    const name = person.person_name;
     inFlight.current.add(id);
     update((latest) => {
       const index = latest.persons.findIndex((item) => item.person_id === id);
       const persons = latest.persons.filter((item) => item.person_id !== id);
       const next = latest.persons[index + 1] ?? persons[0];
-      return { ...latest, persons, activeId: next?.person_id ?? null, total: Math.max(0, latest.total - 1) };
+      return {
+        ...latest, persons, activeId: next?.person_id ?? null, total: Math.max(0, latest.total - 1),
+        progress: { ...latest.progress, [id]: { personName: name, phase: "waiting", done: 0, total: 0 } },
+      };
     });
     const restore = (change: Partial<BatchPerson>) => update((latest) => {
       const persons = [{ ...person, ...change }, ...latest.persons.filter((item) => item.person_id !== id)];
@@ -307,28 +380,74 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
     });
     writes.current = writes.current.then(async () => {
       const write = echo.begin("accept_person_batch_suggestions");
+      let groups: PersonBatchGroup[] = person.groups;
+      const accepted: number[] = [];
+      let total = 0;
       try {
-        const result = await acceptPersonBatchSuggestions({ person_id: id, token: person.token, face_ids: faces });
-        callbacks.current.onAccepted({ personName: person.person_name, count: result.accepted_count, historyAction: result.history_action });
+        if (scope === "all" && !complete) {
+          setProgress(id, { personName: name, phase: "loading", done: 0, total: 0 });
+          groups = await loadAllGroups(person);
+        }
+        const chunks = planAcceptChunks(groups, excluded, unavailable, MAX_BATCH_ACCEPT_FACES);
+        total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+        if (!total) {
+          restore({ notice: "Es sind keine Gesichter mehr ausgewählt." });
+          return;
+        }
+        const conflicts = blockingConflictFaces(person.conflict?.conflicts, new Set(chunks.flat()));
+        if (conflicts.size) {
+          restore({ groups: appendGroups(person.groups, groups.filter((group) => group.face_ids.some((faceId) => conflicts.has(faceId)))) });
+          return;
+        }
+        let historyAction: FaceHistoryAction | null = null;
+        for (const chunk of chunks) {
+          setProgress(id, { personName: name, phase: "saving", done: accepted.length, total });
+          const result = await acceptPersonBatchSuggestions({ person_id: id, token: person.token, face_ids: chunk });
+          accepted.push(...chunk);
+          historyAction = result.history_action;
+        }
+        // Everything this review covered is settled: accepted, or deliberately left out.
+        const reviewed = new Set<number>(accepted);
+        for (const group of groups) for (const faceId of group.face_ids) reviewed.add(faceId);
+        settled.current.set(id, { token: person.token, faces: reviewed });
+        callbacks.current.onAccepted({
+          personName: name, count: accepted.length, historyAction: chunks.length === 1 ? historyAction : null, parts: chunks.length,
+        });
       } catch (error) {
         inFlight.current.delete(id);
+        const partial = accepted.length > 0;
+        const done = partial
+          ? `${accepted.length.toLocaleString("de-DE")} von ${total.toLocaleString("de-DE")} Gesichtern wurden „${name}“ bereits zugeordnet. `
+          : "";
+        if (partial) callbacks.current.onAccepted({ personName: name, count: accepted.length, historyAction: null, parts: 0 });
+        // After a partial accept, the server's group order no longer matches the loaded pages.
+        const remaining = (list: PersonBatchGroup[]) => withoutFaces(list, accepted);
+        const afterPartial = partial ? {
+          face_count: Math.max(0, person.face_count - accepted.length),
+          group_count: remaining(groups).length,
+          nextGroupOffset: complete ? person.nextGroupOffset : 0,
+        } : {};
         if (error instanceof PersonSuggestionPhotoConflict) {
-          restore({ conflict: error, notice: undefined });
+          const conflictFaces = new Set(error.conflicts.flat());
+          const shown = appendGroups(remaining(person.groups),
+            remaining(groups).filter((group) => group.face_ids.some((faceId) => conflictFaces.has(faceId))));
+          restore({ ...afterPartial, groups: shown, conflict: error, notice: done ? done.trim() : undefined });
         } else if (error instanceof StalePersonBatch) {
           restore({ notice: undefined });
-          await refreshPerson(id, `${error.message} Deine Abwahl bleibt erhalten.`);
+          await refreshPerson(id, `${done}${error.message} Deine Abwahl bleibt erhalten.`);
         } else {
-          restore({});
-          callbacks.current.onMessage("error", error instanceof Error ? error.message : "Die Gesichter konnten nicht zugeordnet werden.");
+          restore({ ...afterPartial, groups: remaining(person.groups), notice: done ? done.trim() : undefined });
+          callbacks.current.onMessage("error", `${done}${error instanceof Error ? error.message : "Die Gesichter konnten nicht zugeordnet werden."}`);
         }
       } finally {
         inFlight.current.delete(id);
+        setProgress(id, null);
         echo.settle(write, ["batch"]);
         scheduleReload();
       }
     });
     return true;
-  }, [echo, refreshPerson, scheduleReload, update]);
+  }, [echo, loadAllGroups, refreshPerson, scheduleReload, setProgress, update]);
 
   /** Stop proposing the excluded faces for this person (permanent, not undoable). */
   const dismissExcluded = useCallback(async (id: number) => {
@@ -381,6 +500,7 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
         request.current?.abort();
         request.current = undefined;
         inFlight.current.clear();
+        settled.current.clear();
         skipped.current = [];
         setState(INITIAL);
         stateRef.current = INITIAL;
@@ -432,6 +552,7 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
     request.current?.abort();
     request.current = undefined;
     inFlight.current.clear();
+    settled.current.clear();
     skipped.current = [];
     setState(INITIAL);
     stateRef.current = INITIAL;

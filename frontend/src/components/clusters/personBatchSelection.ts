@@ -145,3 +145,63 @@ export function moveBatchFocus(visibleCounts: readonly number[], focus: BatchFoc
     }
   }
 }
+
+/** Largest selection the server accepts in one call. */
+export const MAX_BATCH_ACCEPT_FACES = 5000;
+
+/**
+ * Split the selected faces into calls of at most `max` faces. Groups stay
+ * together where they fit, so a group is not split across two calls unless it
+ * is larger than one call itself.
+ */
+export function planAcceptChunks(groups: readonly BatchGroupLike[], excluded: ReadonlySet<number>,
+  unavailable: ReadonlySet<number> = new Set(), max = MAX_BATCH_ACCEPT_FACES): number[][] {
+  const chunks: number[][] = [];
+  let chunk: number[] = [];
+  const seen = new Set<number>();
+  for (const group of groups) {
+    const faces = group.face_ids.filter((id) => !seen.has(id) && !excluded.has(id) && !unavailable.has(id));
+    faces.forEach((id) => seen.add(id));
+    if (!faces.length) continue;
+    if (chunk.length && chunk.length + faces.length > max) {
+      chunks.push(chunk);
+      chunk = [];
+    }
+    for (let start = 0; start < faces.length; start += max) {
+      const part = faces.slice(start, start + max);
+      if (chunk.length + part.length > max) {
+        chunks.push(chunk);
+        chunk = [];
+      }
+      chunk.push(...part);
+    }
+  }
+  if (chunk.length) chunks.push(chunk);
+  return chunks;
+}
+
+/**
+ * Faces an „accept all“ would assign: every proposed face of the person minus
+ * the excluded ones and the loaded faces without a preview. Faces not loaded
+ * yet count as selected; the user has not seen them to exclude them.
+ */
+export function selectedTotal(faceCount: number, groups: readonly BatchGroupLike[], excluded: ReadonlySet<number>,
+  unavailable: ReadonlySet<number> = new Set()) {
+  const loaded = new Set(groups.flatMap((group) => group.face_ids));
+  let left = 0;
+  left += excluded.size;
+  for (const id of loaded) if (unavailable.has(id) && !excluded.has(id)) left += 1;
+  return Math.max(0, faceCount - left);
+}
+
+/**
+ * After an accept, the person can still be listed with faces the reviewer
+ * deliberately left out until the next suggestion pass. It counts as settled
+ * when every listed face is one of them.
+ */
+export function isSettledEntry(entry: { token: string; face_count: number; group_offset: number; group_count: number;
+  groups: readonly BatchGroupLike[] }, settled: { token: string; faces: ReadonlySet<number> } | undefined) {
+  if (!settled || settled.token !== entry.token) return false;
+  if (entry.face_count > settled.faces.size) return false;
+  return entry.groups.every((group) => group.face_ids.every((id) => settled.faces.has(id)));
+}

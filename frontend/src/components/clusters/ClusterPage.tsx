@@ -278,10 +278,12 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     visible: batchVisible,
     personId: suggestionPersonId,
     echo,
-    onAccepted: ({ personName, count, historyAction }) => {
+    onAccepted: ({ personName, count, historyAction, parts }) => {
+      // Several saved steps have no single undo; the change history lists each of them.
       setWorkflowFeedback({ kind: "success", undoActionId: historyAction?.id,
-        message: `${countWithLabel(count, "Gesicht", "Gesichter")} „${labelOf(personName)}“ zugeordnet.` });
-      if (historyAction) setAssignmentRevision((revision) => revision + 1);
+        message: `${countWithLabel(count, "Gesicht", "Gesichter")} „${labelOf(personName)}“ zugeordnet.`
+          + (parts > 1 ? ` Rückgängig machen kannst du das im Änderungsverlauf in ${parts} Schritten.` : "") });
+      setAssignmentRevision((revision) => revision + 1);
     },
     onMessage: (kind, message) => setWorkflowFeedback({ kind, message }),
   });

@@ -5,7 +5,7 @@ import { countWithLabel } from "../../utils/germanFormatting";
 import { usePersonLabeler } from "../../utils/personNames";
 import {
   type BatchFocus, batchGroupKey, blockingConflictFaces, excludedBatchFaces, type FocusMove, isGroupExcluded,
-  moveBatchFocus, selectedBatchFaces,
+  MAX_BATCH_ACCEPT_FACES, moveBatchFocus, selectedBatchFaces, selectedTotal,
 } from "./personBatchSelection";
 import type { BatchPerson, PersonBatchController } from "./usePersonBatchSuggestions";
 import "./person-batch-review.css";
@@ -128,6 +128,10 @@ const PersonBatchCard: React.FC<{
   const loadedFaces = batch.loadedFaceCount(person.groups);
   const unavailableCount = person.groups.reduce((sum, group) => sum + group.face_ids.filter((id) => state.unavailable.has(id)).length, 0);
   const moreGroups = person.nextGroupOffset < person.group_count;
+  // „Accept all“ also covers the groups not loaded yet; exclusions only exist where the reviewer looked.
+  const total = moreGroups ? selectedTotal(person.face_count, person.groups, excluded, state.unavailable) : selected.length;
+  const unseenFaces = Math.max(0, person.face_count - loadedFaces);
+  const allSelected = total === person.face_count;
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [focus, setFocus] = useState<BatchFocus>({ group: 0, face: 0 });
   const [dismissing, setDismissing] = useState(false);
@@ -138,14 +142,19 @@ const PersonBatchCard: React.FC<{
   const reasonId = useId();
   const conflictId = useId();
   const disabled = busy || dismissing;
-  const canAccept = !disabled && selected.length > 0 && blocking.size === 0;
+  const canAccept = !disabled && total > 0 && blocking.size === 0;
+  const canAcceptViewed = !disabled && selected.length > 0 && blocking.size === 0;
   const reason = busy ? "Eine andere Änderung wird gespeichert."
-    : !selected.length ? "Wähle mindestens ein Gesicht aus."
+    : !total ? "Wähle mindestens ein Gesicht aus."
     : blocking.size ? "Passe die markierte Auswahl an." : undefined;
 
+  // A group with a photo conflict shows all faces, so every conflicting face can be reached.
+  const conflictFaces = useMemo(() => new Set(person.conflict?.conflicts.flat() ?? []), [person.conflict]);
+  const isExpanded = (group: PersonBatchGroup) => expanded.has(batchGroupKey(group))
+    || (conflictFaces.size > 0 && group.face_ids.some((id) => conflictFaces.has(id)));
   const visibleCounts = useMemo(() => person.groups.map((group) =>
-    expanded.has(batchGroupKey(group)) ? group.face_ids.length : Math.min(FACES_PER_GROUP, group.face_ids.length)),
-  [expanded, person.groups]);
+    isExpanded(group) ? group.face_ids.length : Math.min(FACES_PER_GROUP, group.face_ids.length)),
+  [conflictFaces, expanded, person.groups]);
 
   // Load the next page of groups before the reviewer reaches the end.
   useEffect(() => {
@@ -170,9 +179,9 @@ const PersonBatchCard: React.FC<{
     tile?.scrollIntoView({ block: "nearest" });
   };
 
-  const accept = () => {
-    if (!canAccept) return;
-    batch.accept(person.person_id);
+  const accept = (scope: "all" | "viewed" = "all") => {
+    if (!(scope === "all" ? canAccept : canAcceptViewed)) return;
+    batch.accept(person.person_id, scope);
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -241,7 +250,7 @@ const PersonBatchCard: React.FC<{
             unavailableKey={ids.filter((id) => state.unavailable.has(id)).join(",")}
             conflictKey={blocking.size ? ids.filter((id) => blocking.has(id)).join(",") : ""}
             focusedFace={focusGroup === index ? focusFaceIndex : -1}
-            expanded={expanded.has(batchGroupKey(group))} disabled={disabled}
+            expanded={isExpanded(group)} disabled={disabled}
             onToggleFace={toggleFace} onToggleGroup={toggleGroup} onExpand={expand} onFocusFace={focusFace}
             onUnavailable={markUnavailable} onOpenFace={openFace} />;
         })}
@@ -258,9 +267,17 @@ const PersonBatchCard: React.FC<{
       </div>
       <footer className="person-batch-card__actions">
         <button type="button" className="primary-button" disabled={!canAccept} aria-keyshortcuts="Enter"
-          aria-describedby={reason ? reasonId : blocking.size ? conflictId : undefined} onClick={accept}>
-          {selected.length ? `${facesLabel(selected.length)} „${name}“ zuordnen` : "Gesichter zuordnen"}
+          aria-describedby={reason ? reasonId : blocking.size ? conflictId : undefined} onClick={() => accept("all")}>
+          {!total ? "Gesichter zuordnen"
+            : allSelected && total > 1 ? `Alle ${facesLabel(total)} „${name}“ zuordnen`
+            : `${facesLabel(total)} „${name}“ zuordnen`}
         </button>
+        {moreGroups && <button type="button" className="secondary-button" disabled={!canAcceptViewed}
+          title="Ordnet nur die Gruppen zu, die bereits geladen sind. Die übrigen bleiben Vorschläge."
+          aria-label={`Nur angesehene Gruppen zuordnen (${facesLabel(selected.length)})`} onClick={() => accept("viewed")}>
+          <span className="person-batch-card__long">Nur angesehene Gruppen zuordnen ({facesLabel(selected.length)})</span>
+          <span className="person-batch-card__short" aria-hidden="true">Nur angesehene ({number(selected.length)})</span>
+        </button>}
         <button type="button" className="secondary-button" disabled={disabled || excludedFaces.length === 0}
           title="Die abgewählten Gesichter werden dieser Person nicht mehr vorgeschlagen."
           onClick={async () => {
@@ -276,12 +293,19 @@ const PersonBatchCard: React.FC<{
         <button type="button" className="person-batch-card__skip" disabled={dismissing}
           onClick={() => batch.skip(person.person_id)}>Überspringen</button>
         <p role="status">
-          <span>{number(selected.length)} {ofLoadedFaces(loadedFaces)} ausgewählt
-            {unavailableCount > 0 && ` · ${number(unavailableCount)} ohne Vorschau`}
-            {moreGroups && ` · ${number(person.groups.length)} von ${number(person.group_count)} Gruppen geladen`}</span>
+          {moreGroups ? <>
+            <span className="person-batch-card__long">
+              {number(total)} von {number(person.face_count)} Gesichtern ausgewählt, davon {number(unseenFaces)} in Gruppen,
+              die du noch nicht angesehen hast
+              {unavailableCount > 0 && ` · ${number(unavailableCount)} ohne Vorschau`}
+              {` · ${number(person.groups.length)} von ${number(person.group_count)} Gruppen angesehen`}</span>
+            <span className="person-batch-card__short">
+              {number(total)} ausgewählt · {number(unseenFaces)} noch nicht angesehen</span>
+          </> : <span>{number(selected.length)} {ofLoadedFaces(loadedFaces)} ausgewählt
+            {unavailableCount > 0 && ` · ${number(unavailableCount)} ohne Vorschau`}</span>}
           {reason && <span id={reasonId} className="review-action-reason">{reason}</span>}
           {moreGroups && <span className="review-action-reason person-batch-card__explain">
-            Zugeordnet werden die geladenen Gruppen. Weitere laden beim Scrollen.</span>}
+            Die Hauptschaltfläche ordnet auch diese Gruppen zu. Weitere Gruppen laden beim Scrollen.</span>}
           {excludedFaces.length > 0 && <span className="review-action-reason person-batch-card__explain">
             Abgewählte Gesichter bleiben Vorschläge, bis du „Nicht diese Person“ wählst.</span>}
           {unavailableCount > 0 && <button type="button" className="person-batch-card__skip"
@@ -337,6 +361,17 @@ const PersonBatchReview: React.FC<Props> = ({ batch, busy, personScoped, onOpenF
           {!personScoped && <button type="button" className="primary-button" onClick={onOpenUnnamed}>Ohne Namen öffnen</button>}
         </div>
       </section>}
+      {Object.entries(state.progress).map(([id, progress]) => (
+        <p key={id} className="review-workflow-feedback person-batch-progress" role="status">
+          <span>{progress.phase === "waiting" ? `„${labelOf(progress.personName)}“ wartet auf das Speichern …`
+            : progress.phase === "loading" ? `Alle Vorschläge für „${labelOf(progress.personName)}“ werden geladen …`
+            : progress.total <= MAX_BATCH_ACCEPT_FACES
+              ? `${facesLabel(progress.total)} ${progress.total === 1 ? "wird" : "werden"} „${labelOf(progress.personName)}“ zugeordnet …`
+              : `${number(progress.done)} von ${number(progress.total)} Gesichtern „${labelOf(progress.personName)}“ zugeordnet …`}</span>
+          {progress.phase === "saving" && progress.total > MAX_BATCH_ACCEPT_FACES && <progress max={progress.total} value={progress.done}
+            aria-label={`Fortschritt für „${labelOf(progress.personName)}“`} />}
+        </p>
+      ))}
       {state.persons.length > 1 && !personScoped && <nav className="person-batch-queue" aria-label="Personen mit Sammelvorschlägen">
         {state.persons.map((person) => (
           <button type="button" key={person.person_id} aria-current={person.person_id === active?.person_id ? "true" : undefined}

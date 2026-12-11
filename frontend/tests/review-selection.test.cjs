@@ -91,3 +91,38 @@ test('„Ohne Namen“ filters and sorts groups by size', () => {
   assert.equal(matchesGroupSize(4, '4-10'), true);
   assert.equal(matchesGroupSize(10, '11+'), false);
 });
+
+test('accepting all splits large selections into whole-group calls', () => {
+  const groups = [group(1, [1, 2, 3]), group(2, [4, 5]), group(3, [6, 7, 8, 9]), group(4, [10])];
+  assert.deepEqual(selection.planAcceptChunks(groups, new Set(), new Set(), 5000), [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]);
+  // Groups stay together while they fit; excluded and preview-less faces are left out.
+  assert.deepEqual(selection.planAcceptChunks(groups, new Set([2]), new Set([10]), 5),
+    [[1, 3, 4, 5], [6, 7, 8, 9]]);
+  // A group larger than one call is split; no call exceeds the limit and no face repeats.
+  const big = [group(1, [1, 2]), group(2, [3, 4, 5, 6, 7]), group(3, [3, 8])];
+  const chunks = selection.planAcceptChunks(big, new Set(), new Set(), 3);
+  assert.ok(chunks.every((chunk) => chunk.length > 0 && chunk.length <= 3));
+  assert.deepEqual(chunks.flat().sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(selection.planAcceptChunks(groups, new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])), []);
+  assert.equal(selection.MAX_BATCH_ACCEPT_FACES, 5000);
+});
+
+test('the total to accept counts faces in groups not seen yet', () => {
+  const loaded = [group(1, [1, 2, 3]), group(2, [4])];
+  assert.equal(selection.selectedTotal(120, loaded, new Set()), 120);
+  assert.equal(selection.selectedTotal(120, loaded, new Set([1, 4])), 118);
+  assert.equal(selection.selectedTotal(120, loaded, new Set([1]), new Set([1, 2])), 118, 'An excluded face without preview counts once');
+  assert.equal(selection.selectedTotal(2, loaded, new Set([1, 2, 3])), 0);
+});
+
+test('an accepted person stays hidden while only left-out faces are listed', () => {
+  const entry = (token, face_ids, face_count = face_ids.length) => ({
+    token, face_count, group_offset: 0, group_count: 1, groups: [group(5, face_ids)],
+  });
+  const settled = { token: 't1', faces: new Set([1, 2, 3, 4]) };
+  assert.equal(selection.isSettledEntry(entry('t1', [3, 4]), settled), true);
+  assert.equal(selection.isSettledEntry(entry('t1', [3, 9]), settled), false, 'A face the reviewer never saw shows the person again');
+  assert.equal(selection.isSettledEntry(entry('t1', [3], 7), settled), false, 'More faces than were reviewed');
+  assert.equal(selection.isSettledEntry(entry('t2', [3]), settled), false, 'A new suggestion pass shows the person again');
+  assert.equal(selection.isSettledEntry(entry('t1', [3]), undefined), false);
+});

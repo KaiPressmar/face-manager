@@ -396,6 +396,10 @@
   overflow-wrap: anywhere;
 }
 
+.person-batch-card__actions .person-batch-card__short {
+  display: none;
+}
+
 .person-batch-card__actions button:disabled {
   opacity: .55;
 }
@@ -438,6 +442,14 @@
     flex: 1 1 100%;
   }
 
+  .person-batch-card__actions .person-batch-card__long {
+    display: none;
+  }
+
+  .person-batch-card__actions .person-batch-card__short {
+    display: inline;
+  }
+
   .person-batch-card__actions .person-batch-card__explain {
     display: none;
   }
@@ -462,4 +474,16 @@
   .person-batch-face__open {
     transition: none;
   }
+}
+
+.person-batch-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.person-batch-progress progress {
+  inline-size: min(240px, 100%);
+  accent-color: var(--theme-action);
 }

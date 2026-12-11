@@ -119,7 +119,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Namensvorschläge prüfen",
         text: "Unter „Vorschläge“ zeigt „Pro Person“ alle Gesichter, die zu einer Person passen, vorausgewählt auf einer Karte. Wähle Unpassendes per Klick oder Leertaste ab, mit X eine ganze Gruppe, und ordne den Rest mit Enter zu. „Nicht diese Person“ schlägt die abgewählten Gesichter nicht erneut vor. Unter „Auffällige Zuordnungen“ vergleichst und korrigierst du bestehende Zuordnungen anhand der Originalfotos.",
-        note: "J und K springen zur nächsten oder vorigen Gruppe. Unter „Einzelne Gruppen“ prüfst du Vorschläge Gruppe für Gruppe und nutzt „Person suchen“ oder „Sortierung“. Bei einem Widerspruch führt „Ersten Widerspruch anzeigen“ zum ersten betroffenen Ausschnitt.",
+        note: "J und K springen zur nächsten oder vorigen Gruppe. Enter ordnet auch Gruppen zu, die du noch nicht angesehen hast; „Nur angesehene Gruppen zuordnen“ beschränkt sich auf die geladenen. Unter „Einzelne Gruppen“ prüfst du Vorschläge Gruppe für Gruppe und nutzt „Person suchen“ oder „Sortierung“. Bei einem Widerspruch führt „Ersten Widerspruch anzeigen“ zum ersten betroffenen Ausschnitt.",
         anchors: ["suggestions"],
         advance: { destination: "unnamed", label: "Ohne Namen öffnen und weiter" },
       },
