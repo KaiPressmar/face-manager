@@ -8,7 +8,6 @@ import sqlite3
 import subprocess
 import tempfile
 import threading
-from collections import OrderedDict
 from concurrent.futures import Future
 from functools import partial, wraps
 from contextlib import asynccontextmanager, closing, contextmanager
@@ -175,6 +174,8 @@ from .services.import_queue import ImportQueue
 from .services.import_review import get_import_review, get_import_review_summaries
 from .services.import_sources import ImportSources
 from .services.idle_recluster import IdleReclusterScheduler
+from .services.image_geometry_pending import PendingImageGeometry
+from .services.lock_monitor import slow_requests
 from .services.shared_libraries import shared_library_preview
 from .services.shared_sync_import import SharedImportAnalysis
 from .services.pipeline import ImportCancelled, ImportProcessor
@@ -406,11 +407,7 @@ _last_import_progress: dict[str, tuple[int, int]] = {}
 _version_clustering_lock = threading.Lock()
 _version_clustering_pending = False
 _imports_finalizing = 0
-_pending_image_geometry: OrderedDict[tuple[int, str], tuple[int, int, int]] = OrderedDict()
-_image_geometry_timer: threading.Timer | None = None
-_IMAGE_GEOMETRY_RETRY_SECONDS = 1.0
-_IMAGE_GEOMETRY_RETRY_BATCH = 32
-_MAX_PENDING_IMAGE_GEOMETRY = 1024
+image_geometry = PendingImageGeometry(library, lambda *args: save_missing_image_geometry(*args))
 
 
 def _describe_background_activity() -> str | None:
@@ -1330,12 +1327,7 @@ def _stop_background_workers(assist_thread: threading.Thread | None, timeout: fl
     for worker in workers:
         worker.request_stop()
     photo_work.wake_waiters()
-    with library.state_lock:
-        global _image_geometry_timer
-        if _image_geometry_timer is not None:
-            _image_geometry_timer.cancel()
-            _image_geometry_timer = None
-        _pending_image_geometry.clear()
+    image_geometry.close()
     for worker in workers:
         try:
             stopped = worker.stop(timeout=max(0.0, deadline - monotonic()))
@@ -1595,6 +1587,7 @@ async def log_unhandled_request_errors(request: Request, call_next):
     if not photo_work.begin_request(foreground=track_foreground, mutation=mutation, interactive_read=interactive_read):
         return JSONResponse(status_code=409, content={"detail": "Face Manager wird geschlossen."})
     started = monotonic()
+    slow_request = slow_requests.begin(request.method, path)
     read_admitted = False
     try:
         if path.startswith("/api/") and path not in _RECOVERY_ENDPOINTS:
@@ -1630,6 +1623,7 @@ async def log_unhandled_request_errors(request: Request, call_next):
     except Exception:
         return _unhandled_api_error(request)
     finally:
+        slow_requests.end(slow_request)
         if read_admitted:
             library.finish_read()
         if track_foreground:
@@ -2552,7 +2546,8 @@ def api_import_database(
         with library.state_lock:
             library.restoring = restore_gate = True
             library.generation += 1
-            _pending_image_geometry.clear()
+            image_geometry.clear()
+        image_geometry.wait_for_saves()
         photo_source_monitor.invalidate()
         photo_work.reset_boost()
         photo_work.wake_waiters()
@@ -3250,7 +3245,8 @@ def _replay_face_action(selection: _FaceActionReplay, *, redo: bool):
         if not allowed:
             raise HTTPException(status_code=409, detail=_SHARED_FACE_HISTORY_BLOCK)
         try:
-            result = replay_face_action(selection.action_id, selection.revision, selection.library_id, redo=redo)
+            with _handle_sqlite_write_contention():
+                result = replay_face_action(selection.action_id, selection.revision, selection.library_id, redo=redo)
         except FaceActionConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
     reset_import_resources()
@@ -3263,13 +3259,13 @@ def _replay_face_action(selection: _FaceActionReplay, *, redo: bool):
 
 
 @app.post("/api/faces/action-history/undo")
-@safe_cluster_mutation
+@safe_cluster_mutation(interactive=True)
 def api_undo_face_action(selection: _FaceActionReplay):
     return _replay_face_action(selection, redo=False)
 
 
 @app.post("/api/faces/action-history/redo")
-@safe_cluster_mutation
+@safe_cluster_mutation(interactive=True)
 def api_redo_face_action(selection: _FaceActionReplay):
     return _replay_face_action(selection, redo=True)
 
@@ -3962,54 +3958,6 @@ def _registered_preview(preview_id: int, face: bool):
     return image_id, content_hash, bbox, cached, needs_geometry
 
 
-def _try_save_image_geometry(key: tuple[int, str], geometry: tuple[int, int, int]) -> bool:
-    try:
-        save_missing_image_geometry(*key, geometry)
-    except sqlite3.Error as exc:
-        message = str(exc).lower()
-        if isinstance(exc, sqlite3.OperationalError) and ("locked" in message or "busy" in message):
-            return False
-        logger.warning("Could not store photo dimensions for image %s", key[0], exc_info=True)
-    return True
-
-
-def _schedule_image_geometry_retry() -> None:
-    global _image_geometry_timer
-    if _image_geometry_timer is None:
-        _image_geometry_timer = threading.Timer(_IMAGE_GEOMETRY_RETRY_SECONDS, _retry_image_geometry)
-        _image_geometry_timer.daemon = True
-        _image_geometry_timer.start()
-
-
-def _retry_image_geometry() -> None:
-    global _image_geometry_timer
-    with library.state_lock:
-        _image_geometry_timer = None
-        if library.restoring or library.recovery_required:
-            return
-        for key in list(_pending_image_geometry)[:_IMAGE_GEOMETRY_RETRY_BATCH]:
-            if not _try_save_image_geometry(key, _pending_image_geometry[key]):
-                break
-            del _pending_image_geometry[key]
-        if _pending_image_geometry:
-            _schedule_image_geometry_retry()
-
-
-def _remember_image_geometry(
-    image_id: int, content_hash: str, geometry: tuple[int, int, int], generation: int,
-) -> None:
-    key = (image_id, content_hash)
-    with library.state_lock:
-        if library.restoring or library.recovery_required or generation != library.generation:
-            return
-        if not _pending_image_geometry and _try_save_image_geometry(key, geometry):
-            return
-        _pending_image_geometry[key] = geometry
-        if len(_pending_image_geometry) > _MAX_PENDING_IMAGE_GEOMETRY:
-            _pending_image_geometry.popitem(last=False)
-        _schedule_image_geometry_retry()
-
-
 def _load_registered_preview(image_id: int, content_hash: str, generation: int):
     library.get_generation(generation)
     locations = list_image_locations([image_id], include_source_hash=True).get(image_id, ())
@@ -4111,7 +4059,7 @@ def _render_registered_previews(batch: PreviewBatch, image_id: int, content_hash
                 if not validated:
                     guard()
                 if request.needs_geometry and not saved_geometry:
-                    _remember_image_geometry(image_id, content_hash, geometry, generation)
+                    image_geometry.remember(image_id, content_hash, geometry, generation)
                     saved_geometry = True
                 batch.finish(request, path)
             except (OSError, ValueError) as error:
@@ -4407,7 +4355,7 @@ def _resolve_image_geometry(image_id: int, content_hash: str | None, generation:
             geometry = read_verified_preview_geometry(path, location.get("source_hash", content_hash))
         except (OSError, ValueError, Image.DecompressionBombError):
             continue
-        _remember_image_geometry(image_id, content_hash, geometry, generation)
+        image_geometry.remember(image_id, content_hash, geometry, generation)
         return geometry, path
     return None, None
 
@@ -4423,8 +4371,7 @@ async def get_image_detail(request: Request, image_id: int, resolve_geometry: bo
     geometry = _stored_image_geometry(rows[0])
     content_hash = rows[0]["content_hash"]
     if geometry is None:
-        with library.state_lock:
-            geometry = _pending_image_geometry.get((image_id, content_hash))
+        geometry = image_geometry.get((image_id, content_hash))
     if geometry is None and any(row["face_id"] is not None for row in rows):
         geometry, path = await _run_source_work(
             partial(_resolve_image_geometry, image_id, content_hash, generation),
@@ -4450,8 +4397,7 @@ def _registered_face_preview(image_id: int, source) -> FacePreview | None:
         return None
     geometry = _stored_image_geometry(source)
     if geometry is None:
-        with library.state_lock:
-            geometry = _pending_image_geometry.get((image_id, content_hash))
+        geometry = image_geometry.get((image_id, content_hash))
     if geometry is None:
         return None
     cached = get_cached_image_thumbnail(image_id, content_hash)
@@ -4639,21 +4585,20 @@ async def api_face_box_suggestions(
 
 @app.get("/api/faces/{face_id}/image")
 def api_face_image(request: Request, face_id: int, proposal_token: str | None = None):
-    """Resolve a face used in a proposal to its original photo context."""
-    with library.write_lock:
-        if proposal_token is not None and not is_person_suggestion_epoch_current(proposal_token):
-            raise HTTPException(status_code=409, detail="Die Bibliothek hat sich geändert. Lade den Vorschlag neu.")
-        conn = get_conn()
-        try:
-            row = conn.execute("SELECT image_id FROM face WHERE id = ?", (face_id,)).fetchone()
-        finally:
-            conn.close()
-        if row is None:
-            raise HTTPException(status_code=404, detail="Das Gesicht wurde nicht gefunden.")
-        image = api_image_detail(request, int(row["image_id"]))
-        if not any(face["id"] == face_id for face in image["faces"]):
-            raise HTTPException(status_code=404, detail="Das Gesicht wurde nicht gefunden.")
-        return image
+    """Resolve a face used in a proposal to its original photo context.
+
+    Read admission fences a library change, so this never waits for the writer.
+    """
+    if proposal_token is not None and not is_person_suggestion_epoch_current(proposal_token):
+        raise HTTPException(status_code=409, detail="Die Bibliothek hat sich geändert. Lade den Vorschlag neu.")
+    with closing(get_conn()) as conn:
+        row = conn.execute("SELECT image_id FROM face WHERE id = ?", (face_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Das Gesicht wurde nicht gefunden.")
+    image = api_image_detail(request, int(row["image_id"]))
+    if not any(face["id"] == face_id for face in image["faces"]):
+        raise HTTPException(status_code=404, detail="Das Gesicht wurde nicht gefunden.")
+    return image
 
 
 app.include_router(albums_router)

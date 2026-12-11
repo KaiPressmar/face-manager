@@ -5,7 +5,6 @@ import sqlite3
 from collections import defaultdict
 from contextlib import closing, contextmanager
 from itertools import groupby, islice
-from threading import Lock
 from uuid import uuid4
 
 import numpy as np
@@ -19,6 +18,7 @@ from .capture_evidence import capture_evidence, distinct_capture_indexes, same_c
 from .comparable_embeddings import comparable_embedding
 from .face_action_history import record_face_action
 from .face_geometry import face_boxes_overlap
+from .lock_monitor import MonitoredLock
 from .storage import (
     _CAPTURE_FIELDS,
     _FACE_BOX_FIELDS,
@@ -32,13 +32,14 @@ from .storage import (
     mark_persons_dirty_for_recluster,
 )
 
-_person_suggestion_epoch_lock = Lock()
+# Held while a snapshot is published or a library is replaced. Never evaluate
+# readiness callbacks under it: they take scheduler and queue locks.
+_person_suggestion_epoch_lock = MonitoredLock("person_suggestion_epoch_lock")
 _person_suggestion_epoch = uuid4().hex
 _PERSON_SUGGESTION_PREVIEW_LIMIT = 6
 _PERSON_SUGGESTION_REVIEW_FACE_LIMIT = 1024
 _PROPOSAL_SCORE_FACE_BATCH = 512
 _PROPOSAL_SCORE_MODE_BATCH = 512
-_PUBLISH_ATTEMPTS = 20
 
 
 def _person_suggestion_generation(cur):
@@ -94,15 +95,22 @@ def invalidate_person_suggestion_epoch() -> None:
 
 
 def get_person_suggestion_epoch() -> str:
-    """Return the active library epoch for other snapshot-aware endpoints."""
-    with _person_suggestion_epoch_lock:
-        return _person_suggestion_epoch
+    """Return the active library epoch for other snapshot-aware endpoints.
+
+    Reading the string is atomic. Callers often hold the library writer or
+    state lock, so this must never wait for a publisher holding the epoch lock;
+    use ``person_suggestion_epoch_guard`` to keep the epoch stable instead.
+    """
+    return _person_suggestion_epoch
 
 
 @contextmanager
-def person_suggestion_epoch_guard():
-    """Hold the library epoch stable before acquiring a SQLite writer slot."""
-    with _person_suggestion_epoch_lock:
+def person_suggestion_epoch_guard(*, interactive: bool = False):
+    """Hold the library epoch stable before acquiring a SQLite writer slot.
+
+    An interactive caller raises ``PersonSuggestionBusyError`` after a short wait.
+    """
+    with _interactive_person_suggestion_lock() if interactive else _person_suggestion_epoch_lock:
         yield _person_suggestion_epoch
 
 
@@ -111,8 +119,7 @@ def is_person_suggestion_epoch_current(proposal_token: str) -> bool:
     if not isinstance(proposal_token, str):
         return False
     epoch, _, snapshot = proposal_token.partition(".")
-    with _person_suggestion_epoch_lock:
-        return bool(snapshot) and epoch == _person_suggestion_epoch
+    return bool(snapshot) and epoch == _person_suggestion_epoch
 
 
 def _same_photo_keys(row):
@@ -442,10 +449,10 @@ def refresh_pending_person_suggestions(can_publish=None, *, may_continue=None) -
     false. Any library write meanwhile changes the generation, so the result of
     such a pass is discarded and the next pass scores the new generation.
     """
-    with _person_suggestion_epoch_lock:
-        if can_publish is not None and not can_publish():
-            return False
-        epoch = _person_suggestion_epoch
+    # Readiness takes scheduler and queue locks: never evaluate it under the epoch lock.
+    if can_publish is not None and not can_publish():
+        return False
+    epoch = _person_suggestion_epoch
     can_continue = YieldingPass(can_publish, may_continue, obsolete=lambda: epoch != _person_suggestion_epoch)
     with closing(get_conn()) as read:
         read.execute("BEGIN")
@@ -471,43 +478,40 @@ def refresh_pending_person_suggestions(can_publish=None, *, may_continue=None) -
                 )
             }
 
-    for _ in range(_PUBLISH_ATTEMPTS):
-        # Wait outside the lock: interactive accepts take it with a short timeout.
-        if not can_continue.wait_until_publishable():
+    # Check readiness outside the lock: interactive accepts take it with a
+    # short timeout. Under it, the epoch and the claimed generation decide.
+    if not can_continue.wait_until_publishable():
+        return False
+    with _person_suggestion_epoch_lock:
+        if epoch != _person_suggestion_epoch:
             return False
-        with _person_suggestion_epoch_lock:
-            if epoch != _person_suggestion_epoch:
+        with closing(get_conn()) as write, write:
+            write.execute("BEGIN IMMEDIATE")
+            claimed = write.execute(
+                """UPDATE person_suggestion_state SET processed_generation = ?
+                   WHERE id = 1 AND generation = ? AND processed_generation < ?""",
+                (generation, generation, generation),
+            )
+            if claimed.rowcount != 1:
                 return False
-            if can_publish is not None and not can_publish():
-                continue  # A request started just now; wait for it instead of discarding the pass.
-            with closing(get_conn()) as write, write:
-                write.execute("BEGIN IMMEDIATE")
-                claimed = write.execute(
-                    """UPDATE person_suggestion_state SET processed_generation = ?
-                       WHERE id = 1 AND generation = ? AND processed_generation < ?""",
-                    (generation, generation, generation),
+            dismissed = {
+                row["cluster_id"]: (row["person_id"], row["eligible_face_ids"])
+                for row in write.execute(
+                    "SELECT cluster_id, person_id, eligible_face_ids FROM cluster_person_suggestion WHERE status = 'dismissed'"
                 )
-                if claimed.rowcount != 1:
-                    return False
-                dismissed = {
-                    row["cluster_id"]: (row["person_id"], row["eligible_face_ids"])
-                    for row in write.execute(
-                        "SELECT cluster_id, person_id, eligible_face_ids FROM cluster_person_suggestion WHERE status = 'dismissed'"
-                    )
-                }
-                write.execute("DELETE FROM cluster_person_suggestion WHERE status = 'pending'")
-                write.executemany(
-                    """INSERT OR REPLACE INTO cluster_person_suggestion(
-                           cluster_id, person_id, confidence, best_distance, runner_up_margin, support_count,
-                           face_count, support_ratio, eligible_face_ids, reference_face_ids,
-                           proposal_kind, independent_capture_count, generation, snapshot_token
-                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    ((*proposal, generation, previous_tokens.get(proposal) or uuid4().hex) for proposal in proposals
-                     if dismissed.get(proposal[0]) != (proposal[1], proposal[8])),
-                )
-                write.execute("DELETE FROM person_suggestion_review_cluster")
-            return True
-    return False
+            }
+            write.execute("DELETE FROM cluster_person_suggestion WHERE status = 'pending'")
+            write.executemany(
+                """INSERT OR REPLACE INTO cluster_person_suggestion(
+                       cluster_id, person_id, confidence, best_distance, runner_up_margin, support_count,
+                       face_count, support_ratio, eligible_face_ids, reference_face_ids,
+                       proposal_kind, independent_capture_count, generation, snapshot_token
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                ((*proposal, generation, previous_tokens.get(proposal) or uuid4().hex) for proposal in proposals
+                 if dismissed.get(proposal[0]) != (proposal[1], proposal[8])),
+            )
+            write.execute("DELETE FROM person_suggestion_review_cluster")
+        return True
 
 
 def refresh_person_suggestions_in_background(can_publish, may_continue) -> bool:

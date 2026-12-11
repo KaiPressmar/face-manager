@@ -181,41 +181,52 @@ class AutoClusterQueue:
             run_when_empty=run_when_empty,
         )
         result = None
-        with self._lock:
-            if self._stopping:
-                return None
-            # A new request can arrive during the terminal notification, before
-            # the worker has handed off its already accepted follow-up.
-            promoted = self._promote_pending_locked()
-            active = self._task is not None and self._task.status in ACTIVE_STATUSES
-            if active and self._task.status in {"running", "paused", "cancelling"}:
-                # Coalesce behind the running task; it is picked up on completion.
-                self._coalesce_pending_locked(request)
-                result = self._task.to_dict()
-            elif active:  # a deferred (queued, not yet started) task exists
-                if request.priority >= self._active_request.priority:
-                    self._active_request = request
-                    self._task.kind = request.kind
-                    self._task.reason = request.reason
-                    self._task.total_faces = max(0, request.count_callable())
-                self._maybe_launch_locked()
-                result = self._task.to_dict()
-            else:
-                total_faces = max(0, request.count_callable())
-                if total_faces > 0 or request.run_when_empty:
-                    self._task = AutoClusterTask(
-                        id=f"autocluster-{uuid.uuid4().hex[:12]}",
-                        kind=request.kind,
-                        reason=request.reason,
-                        status="queued",
-                        created_at=_utc_now(),
-                        total_faces=total_faces,
-                        stage="preparing",
-                    )
-                    self._active_request = request
-                    self._thread = None
+        promoted = False
+        total_faces = None
+        while True:
+            with self._lock:
+                if self._stopping:
+                    return None
+                # A new request can arrive during the terminal notification, before
+                # the worker has handed off its already accepted follow-up.
+                promoted = self._promote_pending_locked() or promoted
+                active = self._task is not None and self._task.status in ACTIVE_STATUSES
+                if active and self._task.status in {"running", "paused", "cancelling"}:
+                    # Coalesce behind the running task; it is picked up on completion.
+                    self._coalesce_pending_locked(request)
+                    result = self._task.to_dict()
+                    break
+                replaces = not active or request.priority >= self._active_request.priority
+                if replaces and total_faces is None:
+                    pass  # Count outside the lock, then decide again on the current state.
+                elif active:  # a deferred (queued, not yet started) task exists
+                    if replaces:
+                        self._active_request = request
+                        self._task.kind = request.kind
+                        self._task.reason = request.reason
+                        self._task.total_faces = total_faces
                     self._maybe_launch_locked()
                     result = self._task.to_dict()
+                    break
+                else:
+                    if total_faces > 0 or request.run_when_empty:
+                        self._task = AutoClusterTask(
+                            id=f"autocluster-{uuid.uuid4().hex[:12]}",
+                            kind=request.kind,
+                            reason=request.reason,
+                            status="queued",
+                            created_at=_utc_now(),
+                            total_faces=total_faces,
+                            stage="preparing",
+                        )
+                        self._active_request = request
+                        self._thread = None
+                        self._maybe_launch_locked()
+                        result = self._task.to_dict()
+                    break
+            # Counting reads every face. Snapshots and readiness checks need this
+            # lock, so never hold it during the count.
+            total_faces = max(0, request.count_callable())
         if result is not None or promoted:
             self._notify_change()
         return result

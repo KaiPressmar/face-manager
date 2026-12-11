@@ -576,7 +576,8 @@ def replay_face_action(action_id, revision, library_id, *, redo=False):
     from .person_suggestions import person_suggestion_epoch_guard
     from .storage import invalidate_image_query_cache, mark_persons_dirty_for_recluster
 
-    with person_suggestion_epoch_guard() as current_library, closing(get_conn()) as conn, conn:
+    # Undo and redo are interactive: report a busy publisher instead of queueing behind it.
+    with person_suggestion_epoch_guard(interactive=True) as current_library, closing(get_conn()) as conn, conn:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
         if library_id != current_library:

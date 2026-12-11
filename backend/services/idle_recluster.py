@@ -76,7 +76,12 @@ class IdleReclusterScheduler:
                 current_timer.cancel()
             if self._stopped or not self._dirty:
                 return False
-            if not self._is_idle():
+        # The idle check takes queue locks; readiness callers wait on this lock.
+        idle = self._is_idle()
+        with self._lock:
+            if self._stopped or not self._dirty or self._timer is not None:
+                return False  # Stopped, cleared, or re-armed by a newer change meanwhile.
+            if not idle:
                 self._arm_locked(self._retry_seconds)
                 return False
             reason = self._last_reason
