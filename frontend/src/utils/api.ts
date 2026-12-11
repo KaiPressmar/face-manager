@@ -382,6 +382,8 @@ export interface ImagePage {
 
 export interface ClusterSummary {
   cluster_id: number;
+  /** The group was just formed and is being placed among existing groups in the background. */
+  placement_pending?: boolean;
   cluster_label?: string | null;
   person_name: string | null;
   face_count: number;

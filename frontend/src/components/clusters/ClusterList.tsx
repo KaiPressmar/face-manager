@@ -59,7 +59,12 @@ interface ClusterListProps {
   onToggleGroup?: (clusterId: number) => void;
   onSelectGroups?: (clusterIds: number[], selected: boolean) => void;
   selectionPanel?: React.ReactNode;
+  /** Reports whether a search in "Ohne Namen" matches no group at all. */
+  onOpenSearchEmpty?: (empty: boolean) => void;
 }
+
+/** True while the background pass is still placing a temporary group. */
+export const isPlacementPending = (cluster: ClusterSummary) => cluster.placement_pending === true;
 
 const ClusterList: React.FC<ClusterListProps> = ({
   mode,
@@ -93,6 +98,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
   onToggleGroup,
   onSelectGroups,
   selectionPanel,
+  onOpenSearchEmpty,
 }) => {
   const safeClusters = Array.isArray(clusters) ? clusters : [];
   const clusterRefs = useRef<Record<number, HTMLButtonElement | null>>({});
@@ -177,7 +183,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
     }))
     .filter((entry) => entry.clusters.length > 0);
 
-  const unknownClusters = safeClusters.filter((cluster) => {
+  const matchesUnknown = (cluster: ClusterSummary) => {
     if ((cluster.person_name || "").trim()) {
       return false;
     }
@@ -185,14 +191,20 @@ const ClusterList: React.FC<ClusterListProps> = ({
     const customClusterLabel = cluster.cluster_label?.trim() || "";
     const suggested = suggestedNames?.get(cluster.cluster_id);
     return (
-      cluster.cluster_id === selected ||
       (suggested ? matchesPersonSearch(suggested) : false) ||
       matchesSearch(UNKNOWN_PERSON_LABEL) ||
       matchesSearch(clusterLabel) ||
       matchesSearch(String(cluster.cluster_id)) ||
       (customClusterLabel ? matchesSearch(customClusterLabel) : false)
     );
-  });
+  };
+  // A search without any hit shows the empty state, not the group that happens to be open.
+  const unknownHits = safeClusters.filter(matchesUnknown);
+  const openSearchEmpty = mode === "open" && normalizedSearch !== "" && unknownHits.length === 0;
+  const unknownClusters = openSearchEmpty ? [] : safeClusters.filter(
+    (cluster) => !(cluster.person_name || "").trim() && (cluster.cluster_id === selected || matchesUnknown(cluster)),
+  );
+  useEffect(() => { onOpenSearchEmpty?.(openSearchEmpty); }, [onOpenSearchEmpty, openSearchEmpty]);
 
   const allReviewEntries = reviewGroups
     .filter((group) => group.group_key !== "unassigned")
@@ -251,17 +263,21 @@ const ClusterList: React.FC<ClusterListProps> = ({
     }
   }, [selectedGroupName]);
 
+  const personEntryKey = personEntries.map((entry) => entry.personName).join("\u0000");
+  const personEntryNames = useMemo(() => (personEntryKey ? personEntryKey.split("\u0000") : []), [personEntryKey]);
   useEffect(() => {
     if (openSectionKey !== "persons") {
       return;
     }
-    if (personEntries.length === 0) {
-      setExpandedPersonNames({});
+    // `personEntries` is a new array on every render; a state update must keep its
+    // identity when nothing changes, or this effect re-triggers itself endlessly.
+    if (personEntryNames.length === 0) {
+      setExpandedPersonNames((current) => (Object.keys(current).length ? {} : current));
       return;
     }
 
     setExpandedPersonNames((current) => {
-      const visiblePersonNames = new Set(personEntries.map((entry) => entry.personName));
+      const visiblePersonNames = new Set(personEntryNames);
       const keptEntries = Object.entries(current).filter(([personName]) =>
         visiblePersonNames.has(personName),
       );
@@ -269,9 +285,9 @@ const ClusterList: React.FC<ClusterListProps> = ({
       if (keptEntries.some(([, isExpanded]) => isExpanded)) {
         return removedHiddenPerson ? Object.fromEntries(keptEntries) : current;
       }
-      return { ...Object.fromEntries(keptEntries), [personEntries[0].personName]: true };
+      return { ...Object.fromEntries(keptEntries), [personEntryNames[0]]: true };
     });
-  }, [openSectionKey, personEntries]);
+  }, [openSectionKey, personEntryNames]);
 
   if (isLoading) {
     return (
@@ -326,6 +342,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
           <small>
             {countWithLabel(cluster.face_count, "Gesicht", "Gesichter")}{Boolean(newFaceCounts?.[cluster.cluster_id]) && ` · ${newFaceCounts?.[cluster.cluster_id]} neu`}
             {suggested && ` · Vorschlag: ${personInfo(suggested).label ?? suggested}`}
+            {isPlacementPending(cluster) && " · Wird einsortiert …"}
           </small>
         </span>
       </button>
