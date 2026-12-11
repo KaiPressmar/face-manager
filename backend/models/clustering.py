@@ -688,6 +688,8 @@ class FaceClustering:
         self._cluster_captures: dict[int, list[object]] = {}
         self._cluster_photos: dict[int, dict[object, list[tuple | None]]] = {}
         self._cluster_witnesses: dict[int, list[np.ndarray]] = {}
+        # Near ties between two groups this close join the better one.
+        self._tie_merge_threshold: float | None = None
         # Cluster ids start at 1. Zero is avoided because it collides with the
         # "no cluster" sentinel in falsy checks across the stack and cannot be
         # distinguished from an unset id in some UI paths.
@@ -1038,9 +1040,22 @@ class FaceClustering:
         candidates.sort()
         if len(candidates) > 1:
             required_margin = max(0.01, distance_threshold * 0.03)
-            if candidates[1][0] - candidates[0][0] < required_margin:
+            if candidates[1][0] - candidates[0][0] < required_margin and not self._same_appearance(
+                    candidates[0][1], candidates[1][1]):
                 return None, False
         return candidates[0][1], burst_blocked
+
+    def _same_appearance(self, first: int, second: int) -> bool:
+        """Return whether two tied candidates are fragments of one appearance.
+
+        A tie between two distinct people must stay unresolved. A tie between
+        two close fragments only decides which fragment grows; starting a third
+        group would split the appearance further.
+        """
+        threshold = self._tie_merge_threshold
+        return threshold is not None and float(
+            1.0 - self._cluster_centroid(first) @ self._cluster_centroid(second)
+        ) <= threshold
 
     def _query_inbox(self, row, distance_threshold, photo_keys, box):
         count = min(_INBOX_NEIGHBORS, self._inbox_count)
@@ -1087,12 +1102,15 @@ class FaceClustering:
         photo_ids=None,
         boxes=None,
         progress_callback: Callable[[int, int], None] | None = None,
+        tie_merge_threshold: float | None = None,
     ) -> Tuple[np.ndarray, np.ndarray]:
         """Assign embeddings to nearest clusters and add them to the index.
 
         Args:
             embeddings: Two-dimensional face embedding array.
             distance_threshold: Maximum cosine distance for cluster reuse.
+            tie_merge_threshold: Join the better of two tied unnamed groups
+                when their centroids lie within this distance.
 
         Returns:
             Assigned cluster IDs and generated internal HNSW IDs.
@@ -1102,6 +1120,7 @@ class FaceClustering:
                 wrong vector dimension.
         """
         self._ensure_initialized()
+        self._tie_merge_threshold = tie_merge_threshold
 
         embeddings = np.asarray(embeddings, dtype=np.float32)
         if embeddings.ndim != 2:
@@ -1170,11 +1189,18 @@ def cluster_inbox_faces(
     stable_ids=None,
     cohesion_threshold: float | None = None,
     outlier_threshold: float | None = None,
+    merge_threshold: float | None = None,
+    merge_constraints=None,
     progress_callback: Callable[[int, int], None] | None = None,
     stage_callback: Callable[[str], None] | None = None,
     check_cancelled: Callable[[], None] | None = None,
 ) -> np.ndarray:
-    """Rebuild appearance groups in a stable order and return labels in input order."""
+    """Rebuild appearance groups in a stable order and return labels in input order.
+
+    A ``merge_threshold`` resolves near ties between close groups and joins
+    close fragments afterwards (see ``services.cluster_merge``), keeping the
+    ``merge_constraints`` given by face ID in ``stable_ids``.
+    """
     values = np.asarray(embeddings, dtype=np.float32)
     if values.ndim != 2:
         raise ValueError("Expected a two-dimensional embedding matrix")
@@ -1206,7 +1232,7 @@ def cluster_inbox_faces(
     clusterer = FaceClustering(dim=dimension, capacity=count)
     labels, _ = clusterer.add_and_assign(
         indexed, distance_threshold, allow_person_matches=False,
-        progress_callback=progress_callback, **ordered_metadata,
+        progress_callback=progress_callback, tie_merge_threshold=merge_threshold, **ordered_metadata,
     )
     del clusterer
     if stage_callback is not None:
@@ -1219,6 +1245,15 @@ def cluster_inbox_faces(
         outlier_threshold=outlier_threshold, separate_small_outliers=True,
         check_cancelled=check_cancelled, **ordered_metadata,
     )
+    if merge_threshold is not None:
+        from ..services.cluster_merge import constraint_rows, merge_clusters_by_centroid
+
+        cannot_link, rejections = constraint_rows(merge_constraints, None if stable_ids is None else ids, order)
+        labels = merge_clusters_by_centroid(
+            indexed, labels, merge_threshold,
+            outlier_threshold if outlier_threshold is not None else min(1.0, distance_threshold * 1.12),
+            cannot_link=cannot_link, rejections=rejections, check_cancelled=check_cancelled, **ordered_metadata,
+        )
     result = np.empty(count, dtype=int)
     result[order] = labels
     return result

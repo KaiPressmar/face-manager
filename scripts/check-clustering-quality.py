@@ -124,7 +124,7 @@ def cluster(vectors, photo_ids):
     return cluster_inbox_faces(
         vectors, profile["neighbor_threshold"], capture_ids=photo_ids, photo_ids=photo_ids,
         stable_ids=list(range(len(vectors))), cohesion_threshold=profile["cohesion_threshold"],
-        outlier_threshold=profile["outlier_threshold"],
+        outlier_threshold=profile["outlier_threshold"], merge_threshold=profile["merge_threshold"],
     )
 
 

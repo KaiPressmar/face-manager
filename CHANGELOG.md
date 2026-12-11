@@ -17,6 +17,8 @@ Requests, nicht in diese Versionshinweise.
 ### Verbessert
 
 - Gesichtsvorschläge sind schneller verfügbar. Du kannst geladene Vorschläge bereits zuordnen, während weitere Vorschauen noch laden.
+- Face Manager fasst ähnliche Gesichter zu weniger, dafür größeren Gruppen zusammen. Unter „Ohne Namen“ findest du dadurch weniger Kleinstgruppen, und die Gesichter einer Person verteilen sich auf weniger Teilgruppen. Gesichter verschiedener Personen, getrennte Gesichter und abgelehnte Vorschläge bleiben weiterhin getrennt.
+- Nach dem Update gruppiert Face Manager die Gesichter einmalig automatisch im Hintergrund neu. Zuordnungen zu Personen bleiben erhalten, und selbst gewählte Einstellungen für die Gruppierung werden nicht überschrieben.
 
 ### Behoben
 
