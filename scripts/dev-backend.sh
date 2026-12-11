@@ -23,4 +23,4 @@ exec "${PYTHON}" -m uvicorn backend.app:app \
   --reload-exclude "backend/tests" \
   --reload-exclude "backend/.pytest_cache" \
   --host "${FACE_MANAGER_DEV_HOST:-127.0.0.1}" \
-  --port 8000
+  --port "${FACE_MANAGER_DEV_PORT:-8000}"

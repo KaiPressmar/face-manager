@@ -18,6 +18,17 @@ if [[ ! -x "${PROJECT_ROOT}/frontend/node_modules/.bin/vite" ]]; then
   printf 'Frontend dependencies missing; run npm --prefix frontend install.\n' >&2
   exit 1
 fi
+# Explicit NODE_PATH / PLAYWRIGHT_BROWSERS_PATH stay authoritative. When unset, use a global Playwright
+# install (cloud sessions preinstall it) and the shared browser directory if present.
+if [[ -z "${NODE_PATH:-}" ]] && command -v npm >/dev/null 2>&1; then
+  GLOBAL_MODULES="$(npm root -g 2>/dev/null || true)"
+  if [[ -n "$GLOBAL_MODULES" ]] && NODE_PATH="$GLOBAL_MODULES" node -e 'require("playwright")' 2>/dev/null; then
+    export NODE_PATH="$GLOBAL_MODULES"
+  fi
+fi
+if [[ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" && -d /opt/pw-browsers ]]; then
+  export PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers
+fi
 if [[ -z "${NODE_PATH:-}" ]] || ! NODE_PATH="$NODE_PATH" node -e 'require("playwright")' 2>/dev/null; then
   printf 'Playwright is required externally. Set NODE_PATH to a directory containing playwright (for example /tmp/face-manager-map-browser/node_modules).\n' >&2
   exit 1

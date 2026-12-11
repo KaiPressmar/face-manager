@@ -19,6 +19,7 @@ const workspaceNavigationFlow = require('./workspace-navigation-flow.cjs');
 const activityNoticeFlow = require('./activity-notice-flow.cjs');
 const windowedGalleryFlow = require('./windowed-gallery-flow.cjs');
 const mapFaceliftFlow = require('./map-facelift-flow.cjs');
+const guards = require('./browser-guards.cjs');
 const { streetTileFixture } = require('./street-tile-fixture.cjs');
 const personDirectoryFlow = require('./person-directory-flow.cjs');
 const personNamesFlow = require('./person-names-flow.cjs');
@@ -57,6 +58,7 @@ async function newPage(browser, width, height, errors, { persistentPreferences =
   const page = await browser.newPage({ viewport: { width, height }, ...options });
   page.setDefaultTimeout(12000);
   page.on('pageerror', (error) => errors.push(error.message));
+  guards.attachConsoleGuard(page, errors);
   if (legacyPersonNames) {
     // Most flows predate name parts and read full names in the UI. Serve the real list without display
     // names, as an older server would; the person store then falls back to full names. Flows that
@@ -1117,6 +1119,12 @@ async function mapSelectionAndJourneyFlow(browser, errors) {
     await satelliteLoaded;
     await page.locator('.gps-map__satellite[visibility="visible"]').waitFor({ state: 'attached' });
     await page.getByRole('link', { name: /NASA Earth Observatory/ }).waitFor();
+    // Leaving the map with the satellite image shown must not leave it visible through other pages.
+    await page.evaluate(() => { location.hash = '#/bilder'; });
+    await page.locator('[data-workspace-page="people"].page-pane--active').waitFor();
+    await guards.assertNoHiddenPaneBleed(page, 'after leaving the satellite map');
+    await page.evaluate(() => { location.hash = '#/weltkarte'; });
+    await page.getByRole('link', { name: /NASA Earth Observatory/ }).waitFor();
     await page.getByLabel('Kartenstil').selectOption('landscape');
     await page.getByLabel('Kartenausschnitt', { exact: true }).selectOption('Welt');
     await results.getByText('85 Fotos', { exact: true }).waitFor();
@@ -1917,6 +1925,8 @@ async function responsiveFlow(browser, errors) {
         await page.setViewportSize({ width: 390, height: 844 });
       }
       await page.waitForTimeout(400);
+      await guards.assertNoHiddenPaneBleed(page, `after opening ${route}`);
+      await guards.assertNoHorizontalOverflow(page, { widths: [320, 390], context: route });
       const width = await page.evaluate(() => ({ page: document.documentElement.scrollWidth, viewport: window.innerWidth }));
       assert.ok(width.page <= width.viewport + 1, `${route}: ${width.page}px document overflows ${width.viewport}px viewport`);
       await screenshot(page, `mobile-${route}`);
@@ -2019,6 +2029,8 @@ async function reviewInboxFlow(browser, errors) {
     for (const [width, height] of viewports) {
       await page.setViewportSize({ width, height });
       await assertReviewFits(page, [inbox, card], `Review inbox at ${width}×${height}`);
+      await guards.assertNoBrokenWords(page, '.person-review-navigation button, .person-review-navigation summary',
+        `Review tabs at ${width}×${height}`);
     }
 
     await open.press('Enter');
@@ -2641,12 +2653,15 @@ async function suggestionRefreshFlow(browser, errors) {
       freshInstallFlow,
       manualFace: (browser, errors) => manualFaceFlow(browser, errors, newPage, webBase, apiBase, screenshot),
     };
+    // UI_SMOKE_ONLY=responsiveFlow,reviewInboxFlow limits a run to some flows while developing.
+    const only = (process.env.UI_SMOKE_ONLY || '').split(',').filter(Boolean);
     for (const [name, flow] of Object.entries(flows)) {
+      if (only.length && !only.includes(name)) continue;
       console.log(`START browser smoke: ${name}`);
       await flow(browser, errors);
     }
-    assert.deepEqual(errors, [], `Browser page errors: ${errors.join('; ')}`);
-    console.log('PASS browser smoke: no uncaught page errors');
+    assert.deepEqual(errors, [], `Browser page or console errors: ${errors.join('; ')}`);
+    console.log('PASS browser smoke: no uncaught page errors or unexpected console messages');
   } finally {
     await browser.close();
   }
