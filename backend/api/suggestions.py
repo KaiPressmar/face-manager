@@ -1,6 +1,8 @@
 """HTTP endpoints for reviewing person and review-queue suggestions."""
 
-from fastapi import APIRouter, Body, HTTPException, Response
+from typing import Annotated
+
+from fastapi import APIRouter, Body, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 
 from . import library
@@ -35,11 +37,15 @@ def create_suggestions_router(
     router = APIRouter()
 
     @router.get("/api/person-suggestions")
-    def api_person_suggestions(response: Response):
+    def api_person_suggestions(
+        response: Response,
+        person_id: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
+        limit: Annotated[int | None, Query(ge=1, le=50)] = None,
+    ):
         """List conservative, reviewable matches for existing people."""
         generation = library.get_generation()
         with library.write_lock:
-            suggestions, pending, library_id, reviewable = get_person_suggestion_snapshot()
+            suggestions, pending, library_id, reviewable = get_person_suggestion_snapshot(person_id=person_id, limit=limit)
         library.get_generation(generation)
         response.headers[PERSON_SUGGESTIONS_PENDING_HEADER] = "1" if pending else "0"
         response.headers[PERSON_SUGGESTIONS_REVIEWABLE_HEADER] = "1" if reviewable else "0"

@@ -62,6 +62,10 @@ class PersonSuggestionWorker:
         with self._lock:
             return self._thread is not None
 
+    @property
+    def stopping(self) -> bool:
+        return self._stop.is_set()
+
     def request_stop(self) -> None:
         with self._lock:
             self._restart_on_exit = False

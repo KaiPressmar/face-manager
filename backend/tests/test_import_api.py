@@ -1,3 +1,4 @@
+import os
 import sys
 import tempfile
 import unittest
@@ -5,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from time import monotonic, sleep
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -18,9 +19,29 @@ from backend.services.import_queue import ImportJobRepository, ImportQueue
 from backend.tests.router_endpoints import image_endpoints
 
 
+_real_isdir = os.path.isdir
+
+
+def _isdir_for(path, result):
+    """Fake the folder check for one path only; library folders stay real."""
+    def check(candidate):
+        if os.fspath(candidate) != path:
+            return _real_isdir(candidate)
+        if isinstance(result, BaseException):
+            raise result
+        return result
+    return check
+
+
 class ImportApiTest(unittest.TestCase):
     def setUp(self):
         app_cache.clear()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        database = patch.object(schema, "DB_PATH", str(Path(folder.name) / "library.sqlite"))
+        database.start()
+        self.addCleanup(database.stop)
+        schema.init_db(scan_sources=False)
 
     @staticmethod
     def make_request(display_platform: str = "linux"):
@@ -29,7 +50,7 @@ class ImportApiTest(unittest.TestCase):
         )
 
     @patch.object(app, "import_queue")
-    @patch("backend.app.os.path.isdir", return_value=True)
+    @patch("backend.app.os.path.isdir", side_effect=_isdir_for("/photos", True))
     @patch("backend.app.normalize_import_folder_path", return_value="/photos")
     @patch("backend.app.to_display_path", return_value=r"D:\Photos")
     @patch("backend.app.is_wsl_host", return_value=True)
@@ -53,7 +74,7 @@ class ImportApiTest(unittest.TestCase):
         self.assertEqual(result["id"], "job-1")
         self.assertEqual(result["folder_path"], r"D:\Photos")
 
-    @patch("backend.app.os.path.isdir", return_value=False)
+    @patch("backend.app.os.path.isdir", side_effect=_isdir_for("/missing", False))
     def test_create_import_rejects_missing_folder(self, _):
         with self.assertRaises(HTTPException) as raised:
             app.api_create_import(
@@ -139,17 +160,18 @@ class ImportApiTest(unittest.TestCase):
                         self.assertEqual(sources[0]["id"], known["id"])
 
     @patch.object(app, "import_queue")
-    @patch("backend.app.os.path.isdir", side_effect=AssertionError("Shared folders are checked by the worker"))
+    @patch("backend.app.os.path.isdir", side_effect=_isdir_for(
+        "/mnt/family/event", AssertionError("Shared folders are checked by the worker")))
     @patch.object(app.shared_library_preview, "contains_source", return_value=True)
     def test_import_from_a_configured_share_does_not_wait_for_filesystem(self, _, directory_check, queue):
         queue.enqueue.return_value = {"folder_path": "/mnt/family/event", "status": "queued"}
         result = app.api_create_import(self.make_request(), {"folder_path": "/mnt/family/event"})
         self.assertEqual(result["status"], "queued")
-        directory_check.assert_not_called()
+        self.assertNotIn(call("/mnt/family/event"), directory_check.call_args_list)
         queue.enqueue.assert_called_once_with("/mnt/family/event")
 
     @patch.object(app, "import_queue")
-    @patch("backend.app.os.path.isdir", return_value=True)
+    @patch("backend.app.os.path.isdir", side_effect=_isdir_for("/photos", True))
     @patch("backend.app.normalize_import_folder_path", return_value="/photos")
     @patch("backend.app.to_display_path")
     def test_linux_client_keeps_unix_paths(

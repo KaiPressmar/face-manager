@@ -1,22 +1,24 @@
 """Conservative proposals that match unassigned groups to known people."""
 
 import json
+import sqlite3
 from collections import defaultdict
 from contextlib import closing, contextmanager
 from itertools import groupby, islice
-from threading import Lock
-from time import monotonic
 from uuid import uuid4
 
 import numpy as np
 
-from ..db.schema import FACE_REVIEW_STATUS_ACTIVE, get_conn
+from ..db.errors import sqlite_is_busy
+from ..db.schema import FACE_REVIEW_STATUS_ACTIVE, get_conn, sqlite_busy_timeout
 from ..models.clustering import FaceClustering
 from .assignment_review_metadata import assignment_metadata_available, record_assignment_provenance
+from .background_pass import YieldingPass
 from .capture_evidence import capture_evidence, distinct_capture_indexes, same_capture
 from .comparable_embeddings import comparable_embedding
 from .face_action_history import record_face_action
 from .face_geometry import face_boxes_overlap
+from .lock_monitor import MonitoredLock
 from .storage import (
     _CAPTURE_FIELDS,
     _FACE_BOX_FIELDS,
@@ -30,10 +32,14 @@ from .storage import (
     mark_persons_dirty_for_recluster,
 )
 
-_person_suggestion_epoch_lock = Lock()
+# Held while a snapshot is published or a library is replaced. Never evaluate
+# readiness callbacks under it: they take scheduler and queue locks.
+_person_suggestion_epoch_lock = MonitoredLock("person_suggestion_epoch_lock")
 _person_suggestion_epoch = uuid4().hex
 _PERSON_SUGGESTION_PREVIEW_LIMIT = 6
 _PERSON_SUGGESTION_REVIEW_FACE_LIMIT = 1024
+_PROPOSAL_SCORE_FACE_BATCH = 512
+_PROPOSAL_SCORE_MODE_BATCH = 512
 
 
 def _person_suggestion_generation(cur):
@@ -89,15 +95,22 @@ def invalidate_person_suggestion_epoch() -> None:
 
 
 def get_person_suggestion_epoch() -> str:
-    """Return the active library epoch for other snapshot-aware endpoints."""
-    with _person_suggestion_epoch_lock:
-        return _person_suggestion_epoch
+    """Return the active library epoch for other snapshot-aware endpoints.
+
+    Reading the string is atomic. Callers often hold the library writer or
+    state lock, so this must never wait for a publisher holding the epoch lock;
+    use ``person_suggestion_epoch_guard`` to keep the epoch stable instead.
+    """
+    return _person_suggestion_epoch
 
 
 @contextmanager
-def person_suggestion_epoch_guard():
-    """Hold the library epoch stable before acquiring a SQLite writer slot."""
-    with _person_suggestion_epoch_lock:
+def person_suggestion_epoch_guard(*, interactive: bool = False):
+    """Hold the library epoch stable before acquiring a SQLite writer slot.
+
+    An interactive caller raises ``PersonSuggestionBusyError`` after a short wait.
+    """
+    with _interactive_person_suggestion_lock() if interactive else _person_suggestion_epoch_lock:
         yield _person_suggestion_epoch
 
 
@@ -106,8 +119,7 @@ def is_person_suggestion_epoch_current(proposal_token: str) -> bool:
     if not isinstance(proposal_token, str):
         return False
     epoch, _, snapshot = proposal_token.partition(".")
-    with _person_suggestion_epoch_lock:
-        return bool(snapshot) and epoch == _person_suggestion_epoch
+    return bool(snapshot) and epoch == _person_suggestion_epoch
 
 
 def _same_photo_keys(row):
@@ -203,25 +215,60 @@ def _load_person_proposal_references(conn, can_continue):
     return {person_id: np.vstack(groups) for person_id, groups in modes.items()}, examples, photo_boxes
 
 
-def _best_proposal_matches(vectors, prototypes, can_continue):
-    """Keep only each face's two best identities, using bounded score matrices."""
+def _proposal_prototype_blocks(prototypes):
+    """Pack consecutive people into blocks without splitting their identities."""
+    person_ids = []
+    starts = []
+    modes = []
+    mode_count = 0
+    for person_id, person_modes in prototypes.items():
+        if modes and mode_count + len(person_modes) > _PROPOSAL_SCORE_MODE_BATCH:
+            yield np.asarray(person_ids), starts, np.vstack(modes)
+            person_ids, starts, modes = [], [], []
+            mode_count = 0
+        person_ids.append(person_id)
+        starts.append(mode_count)
+        modes.append(person_modes)
+        mode_count += len(person_modes)
+    if modes:
+        yield np.asarray(person_ids), starts, np.vstack(modes)
+
+
+def _best_proposal_matches(vectors, prototype_blocks, can_continue):
+    """Keep only each face's two best distinct identities."""
     best = np.full(len(vectors), np.inf, dtype=np.float32)
     second = best.copy()
     winners = np.zeros(len(vectors), dtype=np.int64)
-    for person_id, modes in prototypes.items():
-        distances = np.full(len(vectors), np.inf, dtype=np.float32)
-        for start in range(0, len(vectors), 512):
+    for start in range(0, len(vectors), _PROPOSAL_SCORE_FACE_BATCH):
+        stop = start + _PROPOSAL_SCORE_FACE_BATCH
+        part = vectors[start:stop]
+        rows = np.arange(len(part))
+        best_part, second_part = best[start:stop], second[start:stop]
+        winner_part = winners[start:stop]
+        for person_ids, starts, modes in prototype_blocks:
             if not can_continue():
                 return None
-            part = vectors[start : start + 512]
-            nearest = distances[start : start + len(part)]
-            for offset in range(0, len(modes), 64):
-                local = 1.0 - np.max(part @ modes[offset : offset + 64].T, axis=1)
-                np.minimum(nearest, local, out=nearest)
-        better = distances < best
-        second = np.where(better, best, np.minimum(second, distances))
-        np.minimum(best, distances, out=best)
-        winners[better] = person_id
+            similarities = np.maximum.reduceat(part @ modes[:_PROPOSAL_SCORE_MODE_BATCH].T, starts, axis=1)
+            # Only a block for one identity can exceed the mode batch size.
+            for offset in range(_PROPOSAL_SCORE_MODE_BATCH, len(modes), _PROPOSAL_SCORE_MODE_BATCH):
+                if not can_continue():
+                    return None
+                chunk = modes[offset : offset + _PROPOSAL_SCORE_MODE_BATCH]
+                local = np.max(part @ chunk.T, axis=1, keepdims=True)
+                np.maximum(similarities, local, out=similarities)
+
+            distances = np.subtract(1.0, similarities, out=similarities)
+            local_winners = np.argmin(distances, axis=1)
+            local_best = distances[rows, local_winners]
+            distances[rows, local_winners] = np.inf
+            local_second = np.min(distances, axis=1)
+
+            # Strict comparison retains the first identity on equal distances.
+            better = local_best < best_part
+            np.minimum(second_part, np.where(better, best_part, local_best), out=second_part)
+            np.minimum(second_part, local_second, out=second_part)
+            np.minimum(best_part, local_best, out=best_part)
+            winner_part[better] = person_ids[local_winners[better]]
     return winners, best, second
 
 
@@ -245,10 +292,11 @@ def _reference_face_ids(examples, supported_vectors, *, hint_captures=None, limi
 def _score_person_proposal_groups(rows, prototypes, can_continue):
     pending = []
     pending_count = 0
+    prototype_blocks = tuple(_proposal_prototype_blocks(prototypes))
 
     def score():
         matrix = np.vstack([vectors for _, _, _, vectors in pending])
-        matches = _best_proposal_matches(matrix, prototypes, can_continue)
+        matches = _best_proposal_matches(matrix, prototype_blocks, can_continue)
         if matches is None:
             yield None
             return
@@ -269,7 +317,7 @@ def _score_person_proposal_groups(rows, prototypes, can_continue):
             continue
         pending.append((cluster_id, len(group_rows), valid, vectors))
         pending_count += len(vectors)
-        if pending_count >= 512:
+        if pending_count >= _PROPOSAL_SCORE_FACE_BATCH:
             yield from score()
             pending.clear()
             pending_count = 0
@@ -393,24 +441,19 @@ def _collect_person_proposals(conn, can_continue):
     return proposals
 
 
-def refresh_pending_person_suggestions(can_publish=None) -> bool:
-    """Publish one coherent generation when it is still current after scoring."""
-    next_check = 0.0
+def refresh_pending_person_suggestions(can_publish=None, *, may_continue=None) -> bool:
+    """Publish one coherent generation when it is still current after scoring.
 
-    def can_continue():
-        nonlocal next_check
-        if can_publish is None:
-            return True
-        current = monotonic()
-        if current < next_check:
-            return True
-        next_check = current + 0.05
-        return can_publish()
-
-    with _person_suggestion_epoch_lock:
-        if can_publish is not None and not can_publish():
-            return False
-        epoch = _person_suggestion_epoch
+    With ``may_continue``, scoring pauses while only ``can_publish`` is false,
+    for example during a foreground read, and stops when ``may_continue`` is
+    false. Any library write meanwhile changes the generation, so the result of
+    such a pass is discarded and the next pass scores the new generation.
+    """
+    # Readiness takes scheduler and queue locks: never evaluate it under the epoch lock.
+    if can_publish is not None and not can_publish():
+        return False
+    epoch = _person_suggestion_epoch
+    can_continue = YieldingPass(can_publish, may_continue, obsolete=lambda: epoch != _person_suggestion_epoch)
     with closing(get_conn()) as read:
         read.execute("BEGIN")
         state = _person_suggestion_generation(read)
@@ -435,8 +478,12 @@ def refresh_pending_person_suggestions(can_publish=None) -> bool:
                 )
             }
 
+    # Check readiness outside the lock: interactive accepts take it with a
+    # short timeout. Under it, the epoch and the claimed generation decide.
+    if not can_continue.wait_until_publishable():
+        return False
     with _person_suggestion_epoch_lock:
-        if epoch != _person_suggestion_epoch or (can_publish is not None and not can_publish()):
+        if epoch != _person_suggestion_epoch:
             return False
         with closing(get_conn()) as write, write:
             write.execute("BEGIN IMMEDIATE")
@@ -464,7 +511,18 @@ def refresh_pending_person_suggestions(can_publish=None) -> bool:
                  if dismissed.get(proposal[0]) != (proposal[1], proposal[8])),
             )
             write.execute("DELETE FROM person_suggestion_review_cluster")
-    return True
+        return True
+
+
+def refresh_person_suggestions_in_background(can_publish, may_continue) -> bool:
+    """Run one background pass; the worker retries a busy library on its next wake."""
+    with sqlite_busy_timeout(100):
+        try:
+            return refresh_pending_person_suggestions(can_publish, may_continue=may_continue)
+        except sqlite3.OperationalError as error:
+            if not sqlite_is_busy(error):
+                raise
+            return False
 
 
 _PUBLISHED_PERSON_SUGGESTIONS = """
@@ -494,7 +552,9 @@ def list_person_suggestions() -> list[dict]:
     return suggestions
 
 
-def get_person_suggestion_snapshot() -> tuple[list[dict], bool, str, bool]:
+def get_person_suggestion_snapshot(
+    *, person_id: int | None = None, limit: int | None = None,
+) -> tuple[list[dict], bool, str, bool]:
     """Read published suggestions and whether they can still be reviewed."""
     with _person_suggestion_epoch_lock, closing(get_conn()) as conn:
         conn.execute("BEGIN")
@@ -504,9 +564,13 @@ def get_person_suggestion_snapshot() -> tuple[list[dict], bool, str, bool]:
         if not reviewable:
             return [], pending, _person_suggestion_epoch, False
         unchanged = f"AND {_UNCHANGED_SUGGESTION_MEMBERSHIP}" if pending else ""
+        person_filter = "AND s.person_id = ?" if person_id is not None else ""
+        parameters = (person_id,) if person_id is not None else ()
         rows = conn.execute(
-            f"""{_PUBLISHED_PERSON_SUGGESTIONS} {unchanged}
-                ORDER BY p.name COLLATE NOCASE, s.confidence DESC, s.face_count DESC, s.cluster_id"""
+            f"""{_PUBLISHED_PERSON_SUGGESTIONS} {unchanged} {person_filter}
+                ORDER BY p.name COLLATE NOCASE, s.confidence DESC, s.face_count DESC, s.cluster_id
+                LIMIT ?""",
+            (*parameters, limit if limit is not None else -1),
         )
         result = []
         for row in rows:

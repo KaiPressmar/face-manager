@@ -91,7 +91,7 @@
 @media (max-width: 550px) {
   .person-workspace-navigation__sections {
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     inline-size: 100%;
   }
 

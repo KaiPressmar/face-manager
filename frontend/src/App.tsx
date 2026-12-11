@@ -4,6 +4,7 @@ import type { TopbarAction } from "./components/layout/Topbar";
 import type { HelpAdvance, HelpDestination, HelpMapAction, HelpTopic } from "./components/shared/helpTopics";
 import PeopleWorkspace from "./components/people/PeoplePage";
 import PersonWorkspaceNavigation from "./components/clusters/PersonWorkspaceNavigation";
+import type { PersonSort } from "./components/clusters/ReviewPersonSort";
 import { VisualSearchNavigationContext, type VisualSearchOpenOptions } from "./components/visual-search/VisualSearchNavigation";
 import type { FaceReviewGroupKey } from "./utils/api";
 import { useSharedLibrary } from "./hooks/useSharedLibrary";
@@ -64,6 +65,7 @@ const ImageRenamePage = memo(lazy(() => import("./components/renaming/ImageRenam
 const SettingsPage = memo(lazy(() => import("./components/settings/SettingsPage")));
 const MapPage = memo(lazy(() => import("./components/map/MapPage")));
 const AssignmentReview = lazy(() => import("./components/clusters/AssignmentReview"));
+const PersonOutlierReview = lazy(() => import("./components/clusters/PersonOutlierReview"));
 const HelpTour = lazy(() => import("./components/shared/HelpTour"));
 
 const PAGE_ORDER: AppPage[] = ["people", "map", "renaming", "review", "settings"];
@@ -156,6 +158,7 @@ const App: React.FC = () => {
   const albumDraftSequence = useRef(0);
   const [clusterNavigationTarget, setClusterNavigationTarget] =
     useState<ClusterNavigationTarget | null>(() => reviewTarget(initialEntry, 0));
+  const [assignmentPersonSort, setAssignmentPersonSort] = useState<PersonSort>("default");
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(
     () => initialEntry.settingsSection,
   );
@@ -515,7 +518,9 @@ const App: React.FC = () => {
         const personId = clusterNavigationTarget?.personId;
         const directory = view === "directory";
         const assignments = view === "assignments";
-        const personSection = view === "directory" || view === "assignments" || view === "people" ? view : undefined;
+        const outliers = assignments && personId !== undefined && clusterNavigationTarget?.assignmentMode === "outliers";
+        const personSection = outliers ? "outliers" as const
+          : view === "directory" || view === "suggestions" || view === "assignments" || view === "people" ? view : undefined;
         const personWorkspaceClass = personId !== undefined && view === "people"
           ? "person-review-workspace--correction" : "person-review-workspace";
         if (active && directory) personDirectoryVisited.current = true;
@@ -537,14 +542,20 @@ const App: React.FC = () => {
                   onOpenPerson={(personId) => handleNavigateReview({ reviewView: "directory", personId })}
                   onBack={() => handleNavigateReview({ reviewView: "directory" })}
                   onReview={openGeneralReview}
+                  onNavigateReview={handleNavigateReview}
                   onNavigateToCluster={handleNavigateToCluster}
                 />
               </Suspense>
             </div>}
-            {active && assignments && <Suspense fallback={<p role="status">Zuordnungen werden geladen …</p>}>
+            {active && outliers && personId !== undefined && <Suspense fallback={<p role="status">Auffällige Gesichter werden geladen …</p>}>
+              <PersonOutlierReview key={personId} personId={personId}
+                onNavigateReview={handleNavigateReview} onNavigateToCluster={handleNavigateToCluster} />
+            </Suspense>}
+            {active && assignments && !outliers && <Suspense fallback={<p role="status">Zuordnungen werden geladen …</p>}>
               <AssignmentReview key={`${clusterNavigationTarget?.personId ?? "all"}/${clusterNavigationTarget?.assignmentFaceId ?? "all"}`}
                 personId={clusterNavigationTarget?.personId} faceId={clusterNavigationTarget?.assignmentFaceId}
-                routeMode={clusterNavigationTarget?.assignmentMode} routeCaseId={clusterNavigationTarget?.assignmentCaseId}
+                routeMode={clusterNavigationTarget?.assignmentMode === "outliers" ? undefined : clusterNavigationTarget?.assignmentMode} routeCaseId={clusterNavigationTarget?.assignmentCaseId}
+                personSort={assignmentPersonSort} onPersonSortChange={setAssignmentPersonSort}
                 onRouteChange={handleAssignmentRoute}
                 onNavigateReview={handleNavigateReview} onNavigateToCluster={handleNavigateToCluster} />
             </Suspense>}

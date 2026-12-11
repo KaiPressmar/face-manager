@@ -137,10 +137,31 @@ def _add_photo_search_keys(conn: sqlite3.Connection) -> None:
     backfill_search_keys(conn)
 
 
+def _add_person_batch_dismissals(conn: sqlite3.Connection) -> None:
+    """Remember per face which person a batch suggestion was declined for.
+
+    Keyed by face rather than group, so a decision survives regrouping.
+    """
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS person_batch_dismissal (
+            face_id INTEGER NOT NULL REFERENCES face(id) ON DELETE CASCADE,
+            person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+            dismissed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (face_id, person_id)
+        ) WITHOUT ROWID
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_person_batch_dismissal_person ON person_batch_dismissal(person_id)"
+    )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(2, "Record the embedding space of stored faces", _add_face_embedding_space),
     Migration(3, "Track photos whose analysis ended the app", _add_import_crash_tracking),
     Migration(4, "Precompute photo search keys for filenames and folders", _add_photo_search_keys),
+    Migration(5, "Remember declined per-face person batch suggestions", _add_person_batch_dismissals),
 )
 SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else BASELINE_SCHEMA_VERSION
 

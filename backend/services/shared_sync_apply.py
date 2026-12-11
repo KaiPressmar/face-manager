@@ -388,7 +388,7 @@ def apply_unambiguous(connection, *, scope: str, source_path: str, device_id: st
     emptied_clusters = set()
     touched_people = set()
     applied = 0
-    changed_faces = False
+    changed_faces = released_faces = False
     for match in (*candidates, *corrections):
         decision = match.decision
         row = rows[match.local.face_id]
@@ -420,7 +420,7 @@ def apply_unambiguous(connection, *, scope: str, source_path: str, device_id: st
                                (FACE_REVIEW_STATUS_ACTIVE, row["id"]))
             if row["cluster_id"] is not None:
                 emptied_clusters.add(row["cluster_id"])
-            changed_faces = True
+            changed_faces = released_faces = True
         if not correction:
             connection.execute(
                 "INSERT INTO shared_sync_face_receipt VALUES (?, ?, ?)", (row["id"], scope, match.shared.face_id)
@@ -434,7 +434,8 @@ def apply_unambiguous(connection, *, scope: str, source_path: str, device_id: st
             "DELETE FROM cluster WHERE id = ? AND NOT EXISTS (SELECT 1 FROM face WHERE cluster_id = cluster.id)",
             [(cluster_id,) for cluster_id in emptied_clusters],
         )
-        mark_persons_dirty_for_recluster(connection, touched_people)
+        # Faces released without a group are placed by the next unnamed-pool rebuild.
+        mark_persons_dirty_for_recluster(connection, touched_people, include_unassigned=released_faces)
     if observations:
         fresh = capture_image(connection, source_path, device_id, image_id)
         current = scoped_snapshot(connection, scope=scope, device_id=device_id, local=fresh)
@@ -511,7 +512,7 @@ def _set_conflict_assignment(connection, row, decision: Assignment, person_id: i
             "DELETE FROM cluster WHERE id = ? AND NOT EXISTS (SELECT 1 FROM face WHERE cluster_id = cluster.id)",
             (row["cluster_id"],),
         )
-    mark_persons_dirty_for_recluster(connection, (row["person_id"], person_id))
+    mark_persons_dirty_for_recluster(connection, (row["person_id"], person_id), include_unassigned=cluster_id is None)
 
 
 def _validate_resolution_id(event_id: str) -> None:

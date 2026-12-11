@@ -283,6 +283,11 @@ class PhotoWork:
         with self._lock:
             return self._may_start_locked(self._clock())
 
+    def writes_idle(self) -> bool:
+        """Report whether started background reads may continue; foreground reads only pause them."""
+        with self._lock:
+            return not (self._installing or self._closing or self._mutations)
+
     def may_start_index(self, *, sharing_import: bool = False) -> bool:
         self._refresh_memory_limit()
         with self._lock:

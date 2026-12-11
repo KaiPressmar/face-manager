@@ -1,4 +1,4 @@
-import { eventsUrl, invalidateLibraryMediaUrls, type PhotoSourceAvailability } from "./api";
+import { eventsUrl, invalidateLibraryMediaUrls, invalidateSharedReads, type PhotoSourceAvailability } from "./api";
 
 /**
  * Live backend event channel over Server-Sent Events.
@@ -20,10 +20,22 @@ export type EventTopic =
   | "image-path-cleanup"
   | "update-download"
   | "person-suggestions"
+  | "assignment-review"
   | "favorites"
   | "clusters";
 
 export type ConnectionStatus = "connecting" | "open" | "closed";
+
+/** Payload of the `clusters` topic: what changed and in which library. */
+export interface ClustersEvent {
+  reason?: string;
+  library_id?: string;
+  source?: string;
+  revision?: number;
+}
+
+/** Topics whose events mean that cached reads of review data are outdated. */
+const DATA_TOPICS = new Set<EventTopic>(["clusters", "person-suggestions", "assignment-review"]);
 
 type TopicHandler = (data: unknown) => void;
 type StatusHandler = (status: ConnectionStatus) => void;
@@ -48,6 +60,7 @@ const ALL_TOPICS: EventTopic[] = [
   "image-path-cleanup",
   "update-download",
   "person-suggestions",
+  "assignment-review",
   "favorites",
   "clusters",
 ];
@@ -138,6 +151,8 @@ export function subscribeToPhotoSourceRecovery(paths: string[], since: number, r
 }
 
 function notifyTopic(topic: EventTopic, payload: unknown) {
+  // Reads started before this change must not be shared with the reloads it triggers.
+  if (DATA_TOPICS.has(topic) && (payload as ClustersEvent | null)?.reason !== "library_identity") invalidateSharedReads();
   if (topic === "clusters" && (payload as { reason?: string } | null)?.reason === "database_import") {
     invalidateLibraryMediaUrls();
     unavailableSourceScopes.clear();
@@ -251,6 +266,11 @@ export function subscribeToTopic<T = unknown>(
     set?.delete(wrapped);
     closeConnectionIfIdle();
   };
+}
+
+/** Current state of the shared event stream; polling is only needed while it is not open. */
+export function getConnectionStatus(): ConnectionStatus {
+  return status;
 }
 
 /**

@@ -101,3 +101,132 @@
   font-size: var(--font-meta);
   font-weight: 400;
 }
+
+.cluster-open-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-block-start: 6px;
+}
+
+.cluster-open-filters label {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  color: var(--theme-text-secondary);
+  font-size: var(--font-meta);
+}
+
+.cluster-open-filters select {
+  min-width: 0;
+  min-height: 36px;
+  padding: 4px 6px;
+  border: 1px solid var(--theme-control-border);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-control);
+}
+
+.cluster-nav-shell .cluster-nav-search__meta {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.cluster-open-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}
+
+.cluster-nav-section__body--scroll .cluster-open-row + .cluster-open-row {
+  border-block-start: 1px solid var(--theme-border);
+}
+
+.cluster-open-row[data-checked] {
+  background: var(--theme-group);
+}
+
+.cluster-open-row__check {
+  display: grid;
+  place-items: center;
+  min-width: 36px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.cluster-open-row__check input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.cluster-open-row__check:has(input:focus-visible) {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+.cluster-group-selection {
+  display: grid;
+  gap: 8px;
+  margin-block: 4px 8px;
+  padding: 10px;
+  border: 1px solid var(--theme-border);
+  border-inline-start: 3px solid var(--theme-action);
+  border-radius: var(--radius-md);
+  background: var(--theme-panel);
+}
+
+.cluster-group-selection > p {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-control);
+  font-weight: 600;
+}
+
+.cluster-group-selection__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cluster-group-selection__actions .cluster-action-button,
+.cluster-group-selection__actions .cluster-selection-status__link {
+  min-height: 36px;
+  white-space: normal;
+}
+
+.cluster-group-selection__actions .cluster-action-button {
+  flex: 1 1 96px;
+  padding-inline: 8px;
+}
+
+.cluster-group-selection__label {
+  flex-basis: 100%;
+  color: var(--text-muted);
+  font-size: var(--font-meta);
+}
+
+/* The count above already names the scope; keep the line for screen readers only. */
+.cluster-group-selection .cluster-assignment-workflow > p:first-of-type {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.cluster-group-selection .cluster-assign-bar {
+  flex-wrap: wrap;
+}
+
+@media (pointer: coarse) {
+  .cluster-open-filters select,
+  .cluster-group-selection__actions .cluster-action-button {
+    min-height: 44px;
+  }
+}

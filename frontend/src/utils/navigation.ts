@@ -11,7 +11,7 @@ export type SettingsSection =
   | "daten";
 
 export type ReviewProposal = { kind: "person" | "archive"; clusterId: number };
-export type AssignmentMode = "findings" | "weak_pairs" | "profile_comparisons";
+export type AssignmentMode = "findings" | "weak_pairs" | "profile_comparisons" | "outliers";
 
 export interface NavigationEntry {
   page: AppPage;
@@ -111,10 +111,16 @@ export function navigationHash(entry: NavigationEntry): string {
     if (entry.assignmentFaceId !== undefined) return `${base}/zuordnungen/gesicht/${entry.assignmentFaceId}`;
     const assignment = entry.personId === undefined ? `${base}/zuordnungen` : `${base}/person/${entry.personId}/zuordnungen`;
     if (entry.assignmentMode === "weak_pairs") return `${assignment}/schwache-paare`;
+    if (entry.assignmentMode === "outliers" && entry.personId !== undefined) return `${assignment}/auffaelligste`;
     if (entry.assignmentMode === "profile_comparisons") {
       return entry.assignmentCaseId ? `${assignment}/profilvergleiche/${encodeURIComponent(entry.assignmentCaseId)}` : `${assignment}/profilvergleiche`;
     }
+    if (entry.personId !== undefined && entry.assignmentCaseId) return `${assignment}/hinweis/${encodeURIComponent(entry.assignmentCaseId)}`;
     return assignment;
+  }
+  if (entry.page === "review" && entry.reviewView === "suggestions" && entry.personId !== undefined) {
+    const suggestions = `${base}/person/${entry.personId}/vorschlaege`;
+    return entry.proposal?.kind === "person" ? `${suggestions}/gruppe/${entry.proposal.clusterId}` : suggestions;
   }
   if (entry.page === "review" && entry.proposal) return `${base}/vorschlaege/${entry.proposal.kind === "person" ? "person" : "ablage"}/${entry.proposal.clusterId}`;
   if (entry.page === "review" && entry.personId !== undefined) {
@@ -147,12 +153,12 @@ function positiveId(raw?: string) {
   return Number.isSafeInteger(id) && id > 0 ? id : undefined;
 }
 
-function assignmentRoute(mode?: string, caseId?: string): Pick<NavigationEntry, "assignmentMode" | "assignmentCaseId"> {
+function assignmentRoute(mode?: string, caseId?: string, personScoped = false): Pick<NavigationEntry, "assignmentMode" | "assignmentCaseId"> {
+  const validCase = /^[a-zA-Z0-9_-]{1,128}$/.test(caseId ?? "") ? { assignmentCaseId: caseId } : {};
   if (mode === "schwache-paare") return { assignmentMode: "weak_pairs" };
-  if (mode === "profilvergleiche") return {
-    assignmentMode: "profile_comparisons",
-    ...(/^[a-zA-Z0-9_-]{1,128}$/.test(caseId ?? "") ? { assignmentCaseId: caseId } : {}),
-  };
+  if (personScoped && mode === "auffaelligste") return { assignmentMode: "outliers" };
+  if (mode === "profilvergleiche") return { assignmentMode: "profile_comparisons", ...validCase };
+  if (personScoped && mode === "hinweis") return validCase;
   return {};
 }
 
@@ -188,7 +194,12 @@ export function parseNavigationHash(hash: string, state?: NavigationEntry | null
   if (page === "review" && segments[1] === "person") {
     const personId = positiveId(segments[2]);
     if (personId !== undefined) {
-      if (segments[3] === "zuordnungen") return { page, reviewView: "assignments", personId, ...assignmentRoute(segments[4], segments[5]) };
+      if (segments[3] === "zuordnungen") return { page, reviewView: "assignments", personId, ...assignmentRoute(segments[4], segments[5], true) };
+      if (segments[3] === "vorschlaege") {
+        const clusterId = segments[4] === "gruppe" ? positiveId(segments[5]) : undefined;
+        return { page, reviewView: "suggestions", personId,
+          ...(clusterId === undefined ? {} : { proposal: { kind: "person", clusterId } }) };
+      }
       if (segments[3] !== "korrigieren") return { page, reviewView: "directory", personId };
       const clusterId = segments[4] === "gruppe" ? positiveId(segments[5]) : undefined;
       return { page, reviewView: "people", personId, ...(clusterId === undefined ? {} : { clusterId }) };

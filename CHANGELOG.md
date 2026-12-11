@@ -13,6 +13,43 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
+## [0.29.0] - 2026-12-11
+
+### Neu
+
+- Im Personenprofil siehst du direkt passende unbenannte Gesichter und Hinweise auf bestehende Zuordnungen, die sich zu prüfen lohnen.
+- In den Gesamtlisten für Vorschläge und Prüfhinweise kannst du Personen nach Namen suchen und die Einträge alphabetisch sortieren.
+- Sammelvorschläge pro Person: Unter „Vorschläge“ zeigt Face Manager für jede Person alle passenden unbenannten Gesichter auf einer Karte, auch einzelne Gesichter und Kleinstgruppen, etwa „120 Gesichter in 40 Gruppen sehen aus wie Anna“. Alles ist vorausgewählt: Du wählst nur Unpassendes ab, per Klick, Leertaste oder mit X für eine ganze Gruppe, und ordnest dann alle übrigen mit einem Klick oder Enter zu, auch in Gruppen, die du noch nicht angesehen hast. „Nicht diese Person“ schlägt die abgewählten Gesichter nicht erneut vor, auch nach einer Neugruppierung. Die bisherige Ansicht findest du unter „Einzelne Gruppen“.
+- In „Ohne Namen“ kannst du Gruppen nach Größe sortieren und filtern, zum Beispiel nur Einzelgesichter oder Gruppen mit mehr als 10 Gesichtern. Mehrere Gruppen wählst du per Häkchen aus und ordnest sie gemeinsam einer Person zu oder sortierst sie aus. Die Suche findet auch Gruppen, für die eine Person vorgeschlagen wird.
+- Im Personenprofil zeigt „Auffälligste zuerst“ die Gesichter, die am wenigsten zur Person passen, mit einem kurzen Grund wie „Ähnelt eher …“. Du kannst sie einzeln oder gemeinsam zur vorgeschlagenen oder einer anderen Person verschieben, aus der Person entfernen oder als „Kein Gesicht“ aussortieren, auch mit der Tastatur. Von dir zugeordnete oder bestätigte Gesichter sind markiert und werden nie automatisch verändert. Ganze Gruppen, die nicht zur Person passen, erscheinen oben als eigener Abschnitt; du ordnest sie auf einmal zu oder prüfst vorher die einzelnen Gesichter. Die Profilübersicht weist darauf hin, wenn Gesichter oder ganze Gruppen einer anderen Person ähneln.
+
+### Verbessert
+
+- Der Änderungsverlauf zeigt bis zu 50 Änderungen („Mehr anzeigen“), kleine Vorschaubilder der betroffenen Gesichter und die Person, aus der sie kamen. Zugeordnete Sammelvorschläge sind darin erkennbar.
+- Gesichtsvorschläge sind schneller verfügbar. Du kannst geladene Vorschläge bereits zuordnen, während weitere Vorschauen noch laden.
+- Face Manager fasst ähnliche Gesichter zu weniger, dafür größeren Gruppen zusammen. Unter „Ohne Namen“ findest du dadurch weniger Kleinstgruppen, und die Gesichter einer Person verteilen sich auf weniger Teilgruppen. Gesichter verschiedener Personen, getrennte Gesichter und abgelehnte Vorschläge bleiben weiterhin getrennt.
+- Nach dem Update gruppiert Face Manager die Gesichter einmalig automatisch im Hintergrund neu. Zuordnungen zu Personen bleiben erhalten, und selbst gewählte Einstellungen für die Gruppierung werden nicht überschrieben.
+- Ist die Bibliothek kurz beschäftigt, wiederholt Face Manager Zuordnungen und andere Änderungen in der Prüfansicht automatisch und zeigt dabei „Bibliothek ist kurz beschäftigt – wird wiederholt …“.
+- Die Prüfansicht lädt nach Änderungen nichts mehr doppelt nach und reagiert dadurch schneller. Neue Vorschläge erscheinen von selbst, sobald sie fertig berechnet sind.
+
+### Behoben
+
+- In schmalen Fenstern zerreißen die Bereiche „Personenverzeichnis“, „Vorschläge“ und „Ohne Namen“ ihre Namen und Zahlen nicht mehr mitten im Wort.
+- Bei widersprüchlichen Gesichtern markiert Face Manager auch in der Einzelansicht die betroffenen Ausschnitte. Du kannst die Auswahl direkt korrigieren.
+- Personen lassen sich wieder entfernen, wenn ihre Gesichter zurück zu „Ohne Namen“ wechseln sollen.
+- Gruppiert Face Manager im Hintergrund neu, bleiben deine markierten Gesichter erhalten, und die geöffnete Gruppe springt zu der Gruppe, in der diese Gesichter jetzt liegen, statt mit einer Fehlermeldung zu verschwinden.
+- Umbenennen, Zusammenführen und Entfernen von Personen sowie das Benennen von Gesichtsgruppen bleiben nicht mehr minutenlang hängen, während im Hintergrund gearbeitet wird. Ist die Bibliothek kurz beschäftigt, kannst du es direkt erneut versuchen.
+- „Rückgängig“ nimmt ein Zusammenführen oder Umbenennen von Personen in der Prüfansicht jetzt schon beim ersten Klick zurück.
+- Nach dem Umbenennen oder Zusammenführen einer Person zeigt die Namensauswahl sofort die aktuellen Namen, ohne die Seite neu zu laden.
+- „Erneut prüfen“ für aussortierte Gesichter lässt sich jetzt rückgängig machen und wiederholen, statt mit einer Fehlermeldung zu scheitern.
+- Passt ein eingegebener Name auf mehrere vorhandene Personen, legt Face Manager nicht mehr versehentlich eine doppelte Person an. Du wählst zuerst eine Person aus; „neu anlegen“ bleibt als eigener Schritt möglich.
+- „Aussortiert“ öffnet auf einer Kategorie mit Gesichtern statt auf einer leeren. Nach einer Zuordnung bei aktiver Suche zeigt die Liste nicht mehr „Keine Treffer“, während rechts schon die nächste Gruppe erscheint.
+- Hinweise wie „Rückgängig gemacht …“ verschwinden beim Wechsel der Ansicht oder nach kurzer Zeit.
+- Die Karte „Mehrfach auf demselben Foto“ im Personenprofil bricht nicht mehr Wort für Wort um, und „Pfad“ und „Ordner“ in der Bilderübersicht verdecken die Namen an den Gesichtern nicht mehr.
+- Nach dem Annehmen eines Personenvorschlags lassen sich weitere Vorschläge wieder zügig prüfen. Zuvor konnten Vorschläge, passende Gesichter und auffällige Zuordnungen dauerhaft „wird aktualisiert“ anzeigen, und eine einzelne Zuordnung löste eine minutenlange Neugruppierung aller unbenannten Gesichter aus.
+- Hintergrund-Neugruppierungen verwerfen keine Auswahl oder Aktion mehr und lassen abgelehnte Vorschläge abgelehnt, solange sich eine Gruppe nicht verändert.
+- Face Manager reagiert nicht mehr minutenlang verzögert, wenn mehrere Hintergrundarbeiten und eine Änderung zusammentreffen. Ist die Bibliothek beim Rückgängigmachen oder Wiederholen kurz beschäftigt, kannst du es direkt erneut versuchen.
+
 ## [0.28.0] - 2026-12-10
 
 ### Neu

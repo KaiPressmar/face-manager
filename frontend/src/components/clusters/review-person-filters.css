@@ -1,0 +1,35 @@
+.review-person-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  gap: var(--toolbar-gap, 8px);
+  align-items: end;
+  max-inline-size: 34rem;
+  margin-block-end: 8px;
+}
+
+.review-person-filters__field {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+  color: var(--text-muted);
+  font-size: var(--font-control);
+}
+
+.review-person-filters :is(input, select) {
+  display: block;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: 6px 9px;
+  border: 1px solid var(--theme-control-border);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  color: var(--text);
+  font: inherit;
+}
+
+@media (max-width: 380px) {
+  .assignment-review .review-person-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

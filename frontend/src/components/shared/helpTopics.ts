@@ -112,21 +112,21 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Gesichter prüfen",
-        text: "Öffne „Personen“, um nach Namen zu suchen. Im Profil wechselst du zwischen „Fotos“, „Prüfhinweise“ und „Gesichter korrigieren“. Für die Prüfung der ganzen Bibliothek wählst du in der Personenübersicht „Gesichter prüfen“.",
+        text: "Öffne „Personen“, um nach Namen zu suchen. Unter „Fotos“ und „Gesichter korrigieren“ siehst du passende neue Gesichter und auffällige bestehende Zuordnungen. „Vorschläge“ und „Prüfhinweise“ öffnen die vollständigen Ansichten für diese Person. „Auffälligste zuerst“ zeigt die Gesichter, die am wenigsten zur Person passen, und lässt dich sie zur richtigen Person verschieben oder entfernen. Für die ganze Bibliothek wählst du in der Personenübersicht „Gesichter prüfen“.",
         anchors: ["review-entry", "suggestions", "nav-people"],
         advance: { destination: "suggestions", label: "Vorschläge öffnen und weiter" },
       },
       {
         title: "Namensvorschläge prüfen",
-        text: "Vergleiche unter „Vorschläge“ die Gesichter mit bereits bestätigten Aufnahmen. Unter „Auffällige Zuordnungen“ kannst du auch bestehende Zuordnungen anhand der Originalfotos vergleichen und korrigieren.",
-        note: "Öffne „Vorschläge auswählen“ bei einer Person, um alle verfügbaren Empfehlungen gemeinsam zu markieren. Bei einem Widerspruch zeigt Face Manager die betroffenen Ausschnitte. Passe die Auswahl an, um die übrigen Gesichter zuzuordnen.",
+        text: "Unter „Vorschläge“ zeigt „Pro Person“ alle Gesichter, die zu einer Person passen, vorausgewählt auf einer Karte. Wähle Unpassendes per Klick oder Leertaste ab, mit X eine ganze Gruppe, und ordne den Rest mit Enter zu. „Nicht diese Person“ schlägt die abgewählten Gesichter nicht erneut vor. Unter „Auffällige Zuordnungen“ vergleichst und korrigierst du bestehende Zuordnungen anhand der Originalfotos.",
+        note: "J und K springen zur nächsten oder vorigen Gruppe. Enter ordnet auch Gruppen zu, die du noch nicht angesehen hast; „Nur angesehene Gruppen zuordnen“ beschränkt sich auf die geladenen. Unter „Einzelne Gruppen“ prüfst du Vorschläge Gruppe für Gruppe und nutzt „Person suchen“ oder „Sortierung“. Bei einem Widerspruch führt „Ersten Widerspruch anzeigen“ zum ersten betroffenen Ausschnitt.",
         anchors: ["suggestions"],
         advance: { destination: "unnamed", label: "Ohne Namen öffnen und weiter" },
       },
       {
         title: "Gesichter zuordnen",
         text: "Öffne unter „Ohne Namen“ eine Gruppe. Markiere die passenden Gesichter, suche die Person oder lege sie neu an. Prüfe vor dem Bestätigen, wie viele Gesichter ausgewählt sind. Gib den Namen frei ein, zum Beispiel „Anna Müller“. Unter „Person verwalten“ pflegst du Vorname, Nachname und Spitzname getrennt. Überall erscheint ein kurzer Name: der Spitzname oder Vorname, bei gleichen Vornamen mit dem Anfang des Nachnamens, etwa „Anna M.“. Der vollständige Name steht im Tooltip und im Profil.",
-        note: "Fehlt ein Gesicht? Öffne das Foto und wähle „Gesicht markieren“. Zeichne einen Rahmen oder tippe zwei Ecken an.",
+        note: "Mit „Größe“ und „Reihenfolge“ findest du etwa einzelne Gesichter schneller. Über die Häkchen vor den Gruppen ordnest du mehrere Gruppen auf einmal zu oder sortierst sie aus. Fehlt ein Gesicht? Öffne das Foto, wähle „Gesicht markieren“ und zeichne einen Rahmen oder tippe zwei Ecken an.",
         anchors: ["unnamed"],
       },
     ],

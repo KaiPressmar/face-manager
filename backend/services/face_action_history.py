@@ -7,21 +7,46 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from ..db.schema import get_conn
+from ..db.schema import FACE_REVIEW_STATUS_ACTIVE, get_conn
 from .assignment_review_metadata import assignment_metadata_available
 
 _ACTIONS = (
-    "assign_person", "mark_unknown_person", "mark_not_face", "move_to_unnamed",
+    "assign_person", "mark_unknown_person", "mark_not_face", "move_to_unnamed", "restore_to_review",
     "trust_example", "untrust_example", "reject_person",
-    "accept_person_suggestions", "accept_review_suggestions",
+    "accept_person_suggestions", "accept_review_suggestions", "accept_person_batch",
     "split_weak_pair", "confirm_weak_pair",
 )
 _PERSON_ACTIONS = ("rename_person", "merge_persons")
 _HISTORY_LIMIT = 50
 _PREVIEW_LIMIT = 10
+_MAX_ENTRIES = _HISTORY_LIMIT
+_THUMBNAIL_FACES = 6
+_SOURCE_NAMES = 5
 # Person actions also show the earlier name, which is the label of their before state.
 _SUMMARY_FIELDS = """id, action, person_name, face_count, created_at, undone,
     CASE WHEN action IN ('rename_person', 'merge_persons') THEN json_extract(before_state, '$.label') END AS previous_name"""
+# List entries also carry a few affected faces and the people they came from, read from the stored
+# states inside the same query. Person renames touch no faces; a merge lists the faces it moved.
+_ENTRY_FIELDS = f"""{_SUMMARY_FIELDS},
+    CASE WHEN action = 'rename_person' THEN '[]' ELSE (
+        SELECT json_group_array(face_id) FROM (
+            SELECT json_extract(value, '$.id') AS face_id
+            FROM json_each(
+                CASE WHEN action = 'merge_persons' THEN before_state ELSE after_state END,
+                CASE WHEN action = 'merge_persons' THEN '$.faces' ELSE '$' END
+            ) ORDER BY face_id LIMIT {_THUMBNAIL_FACES}
+        )
+    ) END AS face_ids,
+    CASE WHEN action = 'rename_person' THEN '[]'
+         WHEN action = 'merge_persons' THEN json_array(json_extract(before_state, '$.label'))
+         ELSE (
+        SELECT json_group_array(name) FROM (
+            SELECT DISTINCT json_extract(value, '$.person_name') AS name FROM json_each(before_state)
+            WHERE json_extract(value, '$.person_name') IS NOT NULL
+              AND json_extract(value, '$.person_name') IS NOT face_action_history.person_name
+            ORDER BY name LIMIT {_SOURCE_NAMES}
+        )
+    ) END AS source_person_names"""
 _CONFLICT = "Die betroffenen Gesichter oder ihre Zuordnungen wurden inzwischen geändert."
 _STALE = "Der Änderungsverlauf wurde inzwischen geändert. Lade ihn erneut."
 _ASSIGNMENT_METADATA_DEFAULTS = {"provenance": None, "trusted_person_id": None, "rejected_person_ids": []}
@@ -146,13 +171,16 @@ def _selected_states(cur, face_ids):
     return rows
 
 
-def _summary(row) -> dict:
+def _summary(row, *, detailed=False) -> dict:
     summary = {
         "id": row["id"], "action": row["action"], "face_count": row["face_count"],
         "person_name": row["person_name"], "created_at": row["created_at"], "undone": bool(row["undone"]),
     }
     if row["action"] in _PERSON_ACTIONS:
         summary["previous_name"] = row["previous_name"]
+    if detailed and row["action"] != "rename_person":
+        summary["face_ids"] = json.loads(row["face_ids"])
+        summary["source_person_names"] = json.loads(row["source_person_names"])
     return summary
 
 
@@ -186,7 +214,7 @@ def record_face_action(cur, face_ids, action, mutation, *, case_id=None):
     person_names = {row["person_name"] for row in current}
     cur.executemany("INSERT OR IGNORE INTO face_action_watch(face_id) VALUES (?)", ((row["id"],) for row in previous))
     person_name = next(iter(person_names)) \
-        if len(person_names) == 1 and action in ("assign_person", "accept_person_suggestions") else None
+        if len(person_names) == 1 and action in ("assign_person", "accept_person_suggestions", "accept_person_batch") else None
     return result, _append_history(cur, action, person_name, len(changed), previous, current)
 
 
@@ -310,25 +338,26 @@ def _history_head(cur, undone, *, with_states=False):
     ).fetchone()
 
 
-def _history(cur, library_id, *, blocked_reason=None):
+def _history(cur, library_id, *, blocked_reason=None, limit=_PREVIEW_LIMIT):
     revision = cur.execute("SELECT revision FROM face_action_state WHERE id = 1").fetchone()[0]
     if blocked_reason:
         return {"library_id": library_id, "revision": revision, "undo": None, "redo": None,
                 "entries": [], "blocked_reason": blocked_reason}
     undo, redo = (_history_head(cur, undone) for undone in (False, True))
     entries = cur.execute(
-        f"SELECT {_SUMMARY_FIELDS} FROM face_action_history ORDER BY position DESC LIMIT ?", (_PREVIEW_LIMIT,),
+        f"SELECT {_ENTRY_FIELDS} FROM face_action_history ORDER BY position DESC LIMIT ?",
+        (max(1, min(limit, _MAX_ENTRIES)),),
     ).fetchall()
     return {
         "library_id": library_id, "revision": revision, "undo": _summary(undo) if undo else None,
-        "redo": _summary(redo) if redo else None, "entries": [_summary(row) for row in entries],
+        "redo": _summary(redo) if redo else None, "entries": [_summary(row, detailed=True) for row in entries],
     }
 
 
-def face_action_history(library_id, *, blocked_reason=None):
+def face_action_history(library_id, *, blocked_reason=None, limit=_PREVIEW_LIMIT):
     with closing(get_conn()) as conn, conn:
         conn.execute("BEGIN")
-        return _history(conn.cursor(), library_id, blocked_reason=blocked_reason)
+        return _history(conn.cursor(), library_id, blocked_reason=blocked_reason, limit=limit)
 
 
 def _same_assignment(actual, expected):
@@ -547,7 +576,8 @@ def replay_face_action(action_id, revision, library_id, *, redo=False):
     from .person_suggestions import person_suggestion_epoch_guard
     from .storage import invalidate_image_query_cache, mark_persons_dirty_for_recluster
 
-    with person_suggestion_epoch_guard() as current_library, closing(get_conn()) as conn, conn:
+    # Undo and redo are interactive: report a busy publisher instead of queueing behind it.
+    with person_suggestion_epoch_guard(interactive=True) as current_library, closing(get_conn()) as conn, conn:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
         if library_id != current_library:
@@ -583,7 +613,13 @@ def replay_face_action(action_id, revision, library_id, *, redo=False):
                         DELETE FROM face_pair_separation WHERE first_face_id = ? AND second_face_id = ?
                     """
                     cur.execute(sql, split_pair_ids)
-            mark_persons_dirty_for_recluster(cur, {row["person_id"] for row in [*actual, *desired]})
+            # Restored states keep their groups; only faces left without one need the unnamed pool rebuilt.
+            mark_persons_dirty_for_recluster(
+                cur, {row["person_id"] for row in [*actual, *desired]},
+                include_unassigned=any(
+                    row["cluster_id"] is None and row["review_status"] == FACE_REVIEW_STATUS_ACTIVE for row in desired
+                ),
+            )
         cur.execute("UPDATE face_action_history SET undone = ? WHERE id = ?", (not redo, action_id))
         cur.execute("UPDATE face_action_state SET revision = revision + 1 WHERE id = 1")
         action = {**_summary(entry), "undone": not redo}

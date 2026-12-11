@@ -355,7 +355,8 @@ def compare(args):
                 else:
                     clusters = cluster_inbox_faces(vectors, args.threshold,
                         capture_ids=captures[order], photo_ids=photos[order],
-                        cohesion_threshold=args.cohesion_threshold, outlier_threshold=args.outlier_threshold)
+                        cohesion_threshold=args.cohesion_threshold, outlier_threshold=args.outlier_threshold,
+                        merge_threshold=args.merge_threshold)
                 elapsed = round(perf_counter() - start, 3)
                 partition = clusters[np.argsort(order)]
                 metrics = clustering_metrics(people, partition)
@@ -664,6 +665,7 @@ def main():
     comparison.add_argument("--threshold", default=0.5, type=float)
     comparison.add_argument("--cohesion-threshold", type=float)
     comparison.add_argument("--outlier-threshold", type=float)
+    comparison.add_argument("--merge-threshold", type=float, help="merge close groups, for example 0.30")
     comparison.add_argument("--split", choices=("both", *SPLIT_NAMES), default="both")
     comparison.add_argument("--seed", default=76, type=int)
     comparison.add_argument("--orders", default=1, type=int, help="Evaluate this many fixed input permutations")

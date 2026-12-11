@@ -1,0 +1,1218 @@
+"""Propose unnamed faces for named people by a vote of their nearest named faces.
+
+A background pass compares every active unnamed face with all named faces in
+chunked matrix products. A face is proposed for a person when its nearest face
+of that person is at most ``MAX_DISTANCE`` away and at least ``MIN_VOTES`` of
+its ``NEIGHBOURS`` nearest named faces belong to that person. Several faces of
+one person from the same photo copy or burst count as one neighbour. The same
+pass ranks each person's own faces from least to most typical.
+
+The results are derived data. They are kept in memory, keyed by the library
+epoch and the suggestion generation, and are rebuilt within seconds after a
+restart; storing them would add large background writes that compete with
+interactive ones. Only dismissals, which are human decisions, are stored, per
+face so that they survive regrouping. Nothing here moves a face on its own: an
+assignment happens only when a person accepts an explicit selection.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import threading
+from collections import defaultdict
+from contextlib import closing
+from dataclasses import dataclass, field
+from datetime import datetime
+from time import monotonic
+
+import numpy as np
+
+from ..db.errors import sqlite_is_busy
+from ..db.schema import FACE_REVIEW_STATUS_ACTIVE, get_conn, sqlite_busy_timeout
+from .assignment_review_metadata import assignment_metadata_available, record_assignment_provenance
+from .background_pass import YieldingPass
+from .capture_evidence import capture_evidence
+from .comparable_embeddings import comparable_embedding
+from .face_action_history import record_face_action
+from . import person_suggestions
+from .face_geometry import face_boxes_overlap
+from .person_suggestions import (
+    _interactive_person_suggestion_lock,
+    _named_photo_conflict,
+    _same_photo_keys,
+    _validate_proposal_photo_choices,
+    get_person_suggestion_epoch,
+    person_suggestion_epoch_guard,
+)
+from .storage import (
+    _create_cluster_for_faces,
+    _proposal_box,
+    _valid_proposal_id,
+    invalidate_image_query_cache,
+    mark_persons_dirty_for_recluster,
+)
+
+NEIGHBOURS = 10
+MIN_VOTES = 7
+MAX_DISTANCE = 0.5
+# A face about as close to another person is left for manual review.
+MIN_MARGIN = 0.05
+APPEARANCE_MODES = 8
+PREVIEW_LIMIT = 6
+MAX_ACCEPT_FACES = 5000
+HISTORY_ACTION = "accept_person_batch"
+_BURST_SECONDS = 3.0
+# Candidates kept per face before merging copies and bursts into one vote.
+_CANDIDATES = 40
+_QUERY_CHUNK = 1024
+_MODE_ITERATIONS = 10
+_ATYPICAL_DISTANCE = 0.45
+# Groups of one person whose centres lie closer than this form one component.
+# Fragments of the same person lie a median 0.115 (p75 0.17) apart.
+_COMPONENT_LINK = 0.4
+# A component this far from the person's core is treated as someone else. In a
+# real library of 28 people, distinct people's centres were at least 0.66 apart
+# (p1 0.78), while one person's group with a new beard in dim light lay 0.665
+# from that person's core. The value errs towards missing lookalike siblings;
+# a person photographed as a child and as an adult may still exceed it, so
+# flagged groups are only listed, never moved.
+FOREIGN_GROUP_DISTANCE = 0.7
+FOREIGN_GROUP_MIN_FACES = 3
+# A flagged group this close to another person's core is suggested for that person.
+_SUGGEST_GROUP_DISTANCE = 0.4
+FOREIGN_GROUP_REASON = "Gruppe passt nicht zu den übrigen Gesichtern"
+
+STALE_MESSAGE = "Die Vorschläge haben sich geändert. Lade sie neu und prüfe die Auswahl erneut."
+OUTDATED_MESSAGE = (
+    "Die Gesichter wurden inzwischen geändert. Sobald die Vorschläge aktualisiert sind, "
+    "kannst du sie erneut prüfen."
+)
+
+
+class StalePersonBatchError(ValueError):
+    """The reviewed batch no longer matches the published proposals or the library."""
+
+    def __init__(self, message: str = STALE_MESSAGE):
+        super().__init__(message)
+
+
+@dataclass
+class _References:
+    """Named faces used as voters, sorted so that each person is contiguous."""
+
+    vectors: np.ndarray
+    person_index: np.ndarray
+    persons: np.ndarray
+    starts: np.ndarray
+    groups: np.ndarray
+    folders: np.ndarray
+    dedupe_keys: np.ndarray
+
+    @classmethod
+    def build(cls, vectors, person_ids, groups, folders):
+        persons, person_index = np.unique(person_ids, return_inverse=True)
+        order = np.argsort(person_index, kind="stable")
+        if not np.array_equal(order, np.arange(len(order))):
+            raise ValueError("References must be sorted by person")
+        starts = np.searchsorted(person_index, np.arange(len(persons)))
+        groups = np.asarray(groups, dtype=np.int64)
+        return cls(vectors, person_index.astype(np.int64), persons.astype(np.int64), starts, groups,
+                   np.asarray(folders, dtype=np.int64), groups * max(1, len(persons)) + person_index)
+
+
+@dataclass
+class _Votes:
+    rows: np.ndarray
+    person_max: np.ndarray
+    votes: np.ndarray
+    counted: np.ndarray
+    kth_similarity: np.ndarray
+
+
+def _vote(queries, refs, *, self_columns=None, query_groups=None, query_folders=None, min_similarity=None):
+    """Count each query's nearest named faces per person, one vote per capture and person.
+
+    Rows that cannot reach ``min_similarity`` are dropped early; ``rows``
+    lists the query rows that remain.
+    """
+    count = len(refs.vectors)
+    similarities = queries @ refs.vectors.T
+    if self_columns is not None:
+        own = np.flatnonzero(self_columns >= 0)
+        similarities[own, self_columns[own]] = -2.0
+    if query_groups is not None:
+        similarities[query_groups[:, None] == refs.groups[None, :]] = -2.0
+    if query_folders is not None:
+        similarities[(query_folders[:, None] == refs.folders[None, :]) & (query_folders[:, None] >= 0)] = -2.0
+    rows = np.arange(len(queries))
+    if min_similarity is not None:
+        rows = np.flatnonzero(similarities.max(axis=1, initial=-2.0) >= min_similarity)
+        similarities = similarities[rows]
+    size = len(rows)
+    person_count = len(refs.persons)
+    person_max = np.maximum.reduceat(similarities, refs.starts, axis=1) if size else np.empty((0, person_count))
+    width = min(_CANDIDATES, count)
+    if width < count:
+        candidates = np.argpartition(similarities, count - width, axis=1)[:, count - width:]
+    else:
+        candidates = np.broadcast_to(np.arange(count), (size, count)).copy()
+    candidate_similarity = np.take_along_axis(similarities, candidates, axis=1)
+    order = np.argsort(-candidate_similarity, axis=1, kind="stable")
+    candidates = np.take_along_axis(candidates, order, axis=1)
+    candidate_similarity = np.take_along_axis(candidate_similarity, order, axis=1)
+    keys = refs.dedupe_keys[candidates]
+    by_key = np.argsort(keys, axis=1, kind="stable")
+    sorted_keys = np.take_along_axis(keys, by_key, axis=1)
+    first_sorted = np.ones(sorted_keys.shape, dtype=bool)
+    first_sorted[:, 1:] = sorted_keys[:, 1:] != sorted_keys[:, :-1]
+    first = np.empty_like(first_sorted)
+    np.put_along_axis(first, by_key, first_sorted, axis=1)
+    valid = first & (candidate_similarity > -1.5)
+    counted_mask = valid & (np.cumsum(valid, axis=1) <= NEIGHBOURS)
+    persons = refs.person_index[candidates]
+    flat = (np.arange(size)[:, None] * person_count + persons)[counted_mask]
+    votes = np.bincount(flat, minlength=size * person_count).reshape(size, person_count)
+    counted = counted_mask.sum(axis=1)
+    kth = np.where(counted_mask, candidate_similarity, np.inf).min(axis=1, initial=np.inf)
+    kth[counted < NEIGHBOURS] = -1.0
+    return _Votes(rows, person_max, votes, counted, kth)
+
+
+def _winners(result):
+    """Return majority person index, its votes, distances and the closest other person."""
+    size = len(result.rows)
+    index = np.arange(size)
+    best = np.argmax(result.votes + 1e-3 * result.person_max, axis=1) if size else np.zeros(0, dtype=np.int64)
+    best_votes = result.votes[index, best]
+    best_distance = 1.0 - result.person_max[index, best]
+    others = result.person_max.copy()
+    others[index, best] = -np.inf
+    if others.shape[1] > 1:
+        second = np.argmax(others, axis=1)
+        second_distance = 1.0 - others[index, second]
+    else:
+        second = np.full(size, -1)
+        second_distance = np.full(size, 2.0)
+    return best, best_votes, best_distance, second, np.minimum(second_distance, 2.0)
+
+
+def _qualifies(votes, distance, margin):
+    return (votes >= MIN_VOTES) & (distance <= MAX_DISTANCE) & (margin >= MIN_MARGIN)
+
+
+def _confidence(votes, counted, distance, margin):
+    vote_quality = votes / np.maximum(counted, NEIGHBOURS)
+    distance_quality = np.clip((MAX_DISTANCE - distance) / 0.3, 0, 1)
+    margin_quality = np.clip(margin / 0.25, 0, 1)
+    return np.round(0.5 * vote_quality + 0.3 * distance_quality + 0.2 * margin_quality, 4)
+
+
+def _parse_vectors(blobs):
+    """Normalize stored embeddings; return the valid positions and their vectors."""
+    positions = [index for index, blob in enumerate(blobs) if isinstance(blob, bytes) and len(blob) == 2048]
+    if not positions:
+        return np.zeros(0, dtype=np.int64), np.zeros((0, 512), dtype=np.float32)
+    matrix = np.frombuffer(b"".join(blobs[index] for index in positions), dtype=np.float32).reshape(-1, 512)
+    norms = np.linalg.norm(matrix, axis=1)
+    usable = np.isfinite(norms) & (norms > 1e-12)
+    vectors = (matrix[usable] / norms[usable, None]).astype(np.float32, copy=False)
+    return np.asarray(positions, dtype=np.int64)[usable], np.ascontiguousarray(vectors)
+
+
+def _instant_seconds(evidence):
+    instant = evidence.instant
+    if instant is None:
+        return None
+    if instant.tzinfo is None:
+        return False, (instant - datetime(1970, 1, 1)).total_seconds()
+    return True, instant.timestamp()
+
+
+def capture_groups(evidence):
+    """Label photo copies and bursts so that each label counts as one capture."""
+    parent = list(range(len(evidence)))
+
+    def find(index):
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    def union(first, second):
+        first, second = find(first), find(second)
+        if first != second:
+            parent[max(first, second)] = min(first, second)
+
+    seen = {}
+    timed = []
+    for index, item in enumerate(evidence):
+        for key in (("image", item.image_id), ("content", item.content_hash), ("visual", item.visual_hash)):
+            if key[1] is not None:
+                union(index, seen.setdefault(key, index))
+        moment = _instant_seconds(item)
+        if item.directory is not None and moment is not None:
+            timed.append((item.directory, moment[0], moment[1], index))
+    timed.sort()
+    for previous, current in zip(timed, timed[1:]):
+        if previous[:2] == current[:2] and current[2] - previous[2] <= _BURST_SECONDS:
+            union(previous[3], current[3])
+    return np.asarray([find(index) for index in range(len(evidence))], dtype=np.int64)
+
+
+def appearance_modes(vectors, modes=APPEARANCE_MODES):
+    """Return supported spherical k-means centres of one person's faces.
+
+    Centres backed by fewer than max(3, 5 %) of the faces are dropped, so a few
+    stray faces cannot define a typical appearance of their own.
+    """
+    count = len(vectors)
+    if count == 0:
+        return np.zeros((0, vectors.shape[1] if vectors.ndim == 2 else 512), dtype=np.float32)
+    mean = vectors.mean(axis=0)
+    norm = np.linalg.norm(mean)
+    if count <= 2 or norm <= 1e-12:
+        return (mean / max(norm, 1e-12))[None, :].astype(np.float32)
+    random = np.random.default_rng(0)
+    centres = [vectors[int(np.argmax(vectors @ (mean / norm)))]]
+    closest = vectors @ centres[0]
+    # About ten faces per centre: small people keep a single typical appearance.
+    for _ in range(min(modes, max(1, count // 10)) - 1):
+        weights = np.clip(1.0 - closest, 0, None) ** 2
+        if weights.sum() <= 1e-9:
+            break
+        choice = int(random.choice(count, p=weights / weights.sum()))
+        centres.append(vectors[choice])
+        np.maximum(closest, vectors @ vectors[choice], out=closest)
+    centres = np.vstack(centres)
+    for _ in range(_MODE_ITERATIONS):
+        assignment = np.argmax(vectors @ centres.T, axis=1)
+        updated = centres.copy()
+        for mode in range(len(centres)):
+            members = vectors[assignment == mode]
+            if len(members):
+                total = members.sum(axis=0)
+                length = np.linalg.norm(total)
+                if length > 1e-12:
+                    updated[mode] = total / length
+        if np.allclose(updated, centres, atol=1e-5):
+            break
+        centres = updated
+    assignment = np.argmax(vectors @ centres.T, axis=1)
+    support = np.bincount(assignment, minlength=len(centres))
+    supported = support >= max(3, int(np.ceil(0.05 * count)))
+    if not supported.any():
+        supported = support == support.max()
+    return centres[supported].astype(np.float32)
+
+
+@dataclass
+class _Proposal:
+    face_id: int
+    image_id: int
+    cluster_id: int | None
+    person_id: int
+    confidence: float
+    distance: float
+    votes: int
+    neighbours: int
+    margin: float
+    kth_similarity: float
+
+
+@dataclass
+class _Outlier:
+    face_id: int
+    image_id: int
+    cluster_id: int | None
+    score: float
+    mode_distance: float
+    agreement: float
+    margin: float
+    reason_code: str
+    related_person_id: int | None
+    suggested_person_id: int | None
+    group_id: int | None = None
+    distance_to_core: float | None = None
+
+
+@dataclass
+class _ForeignGroup:
+    """A coherent component of a person's faces far away from the person's core."""
+
+    group_id: int
+    faces: list[tuple[int, int]]
+    distance_to_core: float
+    core_face_count: int
+    nearest_other_person_id: int | None = None
+    nearest_other_distance: float | None = None
+    suggested_person_id: int | None = None
+
+
+@dataclass
+class _Snapshot:
+    epoch: str
+    generation: int
+    proposals: dict[int, list[_Proposal]]
+    digests: dict[int, str]
+    outliers: dict[int, list[_Outlier]]
+    stats: dict
+    foreign_groups: dict[int, list[_ForeignGroup]] = field(default_factory=dict)
+    continued_generation: int | None = None
+    newly_named: list[tuple[int, np.ndarray]] = field(default_factory=list)
+
+    def proposal(self, person_id, face_id):
+        return self._index.get((person_id, face_id))
+
+    def __post_init__(self):
+        self._index = {
+            (person_id, item.face_id): item for person_id, items in self.proposals.items() for item in items
+        }
+
+
+_state_lock = threading.Lock()
+_snapshot: _Snapshot | None = None
+
+
+def _current_snapshot(epoch=None) -> _Snapshot | None:
+    epoch = epoch or get_person_suggestion_epoch()
+    with _state_lock:
+        snapshot = _snapshot
+    return snapshot if snapshot is not None and snapshot.epoch == epoch else None
+
+
+def reset_person_face_scores() -> None:
+    """Forget published scores, for example in tests or after replacing a library."""
+    global _snapshot
+    with _state_lock:
+        _snapshot = None
+
+
+def _generation(conn) -> int:
+    return int(conn.execute("SELECT generation FROM person_suggestion_state WHERE id = 1").fetchone()[0])
+
+
+def _table_exists(conn, name) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone() is not None
+
+
+def _digest(person_id, face_ids) -> str:
+    payload = f"{person_id}:" + ",".join(map(str, sorted(face_ids)))
+    return hashlib.blake2b(payload.encode(), digest_size=8).hexdigest()
+
+
+def _token(epoch, person_id, digest) -> str:
+    return f"{epoch}.{person_id}.{digest}"
+
+
+@dataclass
+class _Named:
+    face_ids: np.ndarray
+    image_ids: np.ndarray
+    cluster_ids: list
+    person_ids: np.ndarray
+    vectors: np.ndarray
+    groups: np.ndarray
+    folders: np.ndarray
+    is_reference: np.ndarray
+    rejections: set
+    photo_boxes: dict
+    trusted: np.ndarray
+    core: np.ndarray = None
+    group_ids: np.ndarray = None
+    group_distances: dict = field(default_factory=dict)
+
+
+def _load_named(conn, can_continue):
+    """Load every active named face with a comparable vector, sorted by person."""
+    with_metadata = assignment_metadata_available(conn)
+    trust = "m.trusted_person_id" if with_metadata else "NULL"
+    join = "LEFT JOIN face_assignment_metadata m ON m.face_id = f.id" if with_metadata else ""
+    rejects = """EXISTS(SELECT 1 FROM face_person_rejection r
+                        WHERE r.face_id = f.id AND r.person_id = c.person_id)""" if with_metadata else "0"
+    cursor = conn.execute(f"""
+        SELECT f.id, f.image_id, f.cluster_id, c.person_id, {comparable_embedding()} AS embedding,
+               i.content_hash, i.visual_hash, i.directory, i.captured_at, i.captured_at_utc,
+               i.capture_time_source, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h,
+               {trust} AS trusted_person_id, {rejects} AS rejects_label
+        FROM face f JOIN cluster c ON c.id = f.cluster_id JOIN image i ON i.id = f.image_id
+        {join}
+        WHERE f.review_status = ? AND c.person_id IS NOT NULL
+        ORDER BY c.person_id, f.id
+    """, (FACE_REVIEW_STATUS_ACTIVE,))
+    rows = []
+    while True:
+        if not can_continue():
+            return None
+        part = cursor.fetchmany(2048)
+        if not part:
+            break
+        rows.extend(part)
+    photo_boxes = defaultdict(list)
+    for row in rows:
+        box = _proposal_box(row)
+        if box is not None:
+            for key in _same_photo_keys(row):
+                photo_boxes[key].append((row["person_id"], row["trusted_person_id"], box))
+    positions, vectors = _parse_vectors([row["embedding"] for row in rows])
+    rows = [rows[index] for index in positions]
+    evidence = [capture_evidence(row) for row in rows]
+    folder_ids = {}
+    folders = np.asarray([
+        folder_ids.setdefault(item.directory, len(folder_ids)) if item.directory else -1 for item in evidence
+    ], dtype=np.int64)
+    return _Named(
+        face_ids=np.asarray([row["id"] for row in rows], dtype=np.int64),
+        image_ids=np.asarray([row["image_id"] for row in rows], dtype=np.int64),
+        cluster_ids=[row["cluster_id"] for row in rows],
+        person_ids=np.asarray([row["person_id"] for row in rows], dtype=np.int64),
+        vectors=vectors,
+        groups=capture_groups(evidence),
+        folders=folders,
+        is_reference=np.asarray([not row["rejects_label"] for row in rows], dtype=bool),
+        rejections=set(),
+        photo_boxes=photo_boxes,
+        trusted=np.asarray([row["trusted_person_id"] == row["person_id"] for row in rows], dtype=bool),
+    )
+
+
+def _references(named):
+    """Build voters; faces outside their person's core vote for a stand-in (-person id)."""
+    labels = named.person_ids if named.core is None else np.where(named.core, named.person_ids, -named.person_ids)
+    rows = np.flatnonzero(named.is_reference)
+    rows = rows[np.argsort(labels[rows], kind="stable")]
+    refs = _References.build(
+        named.vectors[rows], labels[rows], named.groups[rows], named.folders[rows],
+    )
+    columns = np.full(len(named.face_ids), -1, dtype=np.int64)
+    columns[rows] = np.arange(len(rows))
+    return refs, columns
+
+
+def _exclusions(conn):
+    """Return human decisions that rule out a face for a person."""
+    excluded = set()
+    separations = []
+    if assignment_metadata_available(conn):
+        excluded.update(conn.execute("SELECT face_id, person_id FROM face_person_rejection").fetchall())
+        if _table_exists(conn, "face_pair_separation"):
+            separations = conn.execute("SELECT first_face_id, second_face_id FROM face_pair_separation").fetchall()
+    if _table_exists(conn, "person_batch_dismissal"):
+        excluded.update(conn.execute("SELECT face_id, person_id FROM person_batch_dismissal").fetchall())
+    for row in conn.execute(
+        "SELECT person_id, eligible_face_ids FROM cluster_person_suggestion WHERE status = 'dismissed'"
+    ):
+        try:
+            face_ids = json.loads(row[1] or "[]")
+        except ValueError:
+            continue
+        excluded.update((face_id, row[0]) for face_id in face_ids if isinstance(face_id, int))
+    return {tuple(item) for item in excluded}, [tuple(pair) for pair in separations]
+
+
+def _score_unnamed(conn, refs, can_continue):
+    """Stream unnamed faces in chunks and keep those that pass the vote."""
+    cursor = conn.execute(f"""
+        SELECT f.id, f.image_id, f.cluster_id, {comparable_embedding()} AS embedding,
+               i.content_hash, i.visual_hash, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h
+        FROM face f JOIN image i ON i.id = f.image_id LEFT JOIN cluster c ON c.id = f.cluster_id
+        WHERE f.review_status = ? AND c.person_id IS NULL
+    """, (FACE_REVIEW_STATUS_ACTIVE,))
+    proposals = []
+    scored = 0
+    while True:
+        if not can_continue():
+            return None
+        rows = cursor.fetchmany(_QUERY_CHUNK)
+        if not rows:
+            return proposals, scored
+        positions, vectors = _parse_vectors([row["embedding"] for row in rows])
+        scored += len(positions)
+        if not len(positions):
+            continue
+        result = _vote(vectors, refs, min_similarity=1.0 - MAX_DISTANCE)
+        best, votes, distance, _second, second_distance = _winners(result)
+        margin = second_distance - distance
+        confidence = _confidence(votes, result.counted, distance, margin)
+        # A stand-in winner means the face resembles a group that does not fit its person.
+        for local in np.flatnonzero(_qualifies(votes, distance, margin) & (refs.persons[best] > 0)):
+            row = rows[positions[result.rows[local]]]
+            proposals.append((row, _Proposal(
+                face_id=int(row["id"]), image_id=int(row["image_id"]), cluster_id=row["cluster_id"],
+                person_id=int(refs.persons[best[local]]), confidence=float(confidence[local]),
+                distance=round(float(distance[local]), 4), votes=int(votes[local]),
+                neighbours=int(result.counted[local]), margin=round(float(margin[local]), 4),
+                kth_similarity=float(result.kth_similarity[local]),
+            )))
+
+
+def _respect_decisions(candidates, named, excluded, separations):
+    """Drop proposals that contradict a rejection, dismissal, separation or photo."""
+    kept = [(row, item) for row, item in candidates if (item.face_id, item.person_id) not in excluded]
+    named_person = dict(zip(named.face_ids.tolist(), named.person_ids.tolist()))
+    proposed = {item.face_id: item.person_id for _, item in kept}
+    dropped = set()
+    for first, second in separations:
+        for face_id, other in ((first, second), (second, first)):
+            person_id = proposed.get(face_id)
+            if person_id is not None and person_id in (named_person.get(other), proposed.get(other)):
+                dropped.add(face_id)
+    by_photo = defaultdict(list)
+    for row, item in kept:
+        box = _proposal_box(row)
+        if box is None:
+            continue
+        for key in _same_photo_keys(row):
+            if any(_named_photo_conflict(item.person_id, other_person, other_trusted, face_boxes_overlap(box, other_box))
+                   for other_person, other_trusted, other_box in named.photo_boxes.get(key, ())):
+                dropped.add(item.face_id)
+            for other_id, other_box in by_photo[item.person_id, key]:
+                if other_id != item.face_id and not face_boxes_overlap(box, other_box):
+                    dropped.update((item.face_id, other_id))
+            by_photo[item.person_id, key].append((item.face_id, box))
+    return [item for _, item in kept if item.face_id not in dropped]
+
+
+def _unit_centroids(vectors, keys):
+    """Return the unique keys and the normalized centre of each key's vectors."""
+    units, inverse = np.unique(keys, return_inverse=True)
+    order = np.argsort(inverse, kind="stable")
+    sums = np.add.reduceat(vectors[order].astype(np.float64), np.searchsorted(inverse[order], np.arange(len(units))))
+    norms = np.linalg.norm(sums, axis=1, keepdims=True)
+    return units, inverse, (sums / np.maximum(norms, 1e-12)).astype(np.float32)
+
+
+def _linked_components(centroids, link):
+    """Single-linkage components of centres closer than ``link``, labelled by their lowest index.
+
+    Each centre repeatedly takes the lowest label among its close centres;
+    pointer jumping keeps the number of rounds small.
+    """
+    count = len(centroids)
+    labels = np.arange(count)
+    while True:
+        lowest = labels.copy()
+        for start in range(0, count, 1024):
+            close = centroids[start:start + 1024] @ centroids.T >= 1.0 - link
+            lowest[start:start + 1024] = np.where(close, labels[None, :], count).min(axis=1)
+        while not np.array_equal(lowest[lowest], lowest):
+            lowest = lowest[lowest]
+        if np.array_equal(lowest, labels):
+            return labels
+        labels = lowest
+
+
+def _normalized(vector):
+    return vector / max(float(np.linalg.norm(vector)), 1e-12)
+
+
+def _detect_foreign_groups(named, can_continue):
+    """Split each person's faces into a core and components that look like someone else.
+
+    Groups closer than ``_COMPONENT_LINK`` form a component. The core is the
+    component with trusted examples, otherwise the one with most independent
+    captures. Components closer than ``FOREIGN_GROUP_DISTANCE`` to the core join
+    it; larger ones extend it further. The rest leave the core so they cannot
+    vouch for themselves, and those with ``FOREIGN_GROUP_MIN_FACES`` faces or
+    more are reported as foreign groups.
+    """
+    named.core = np.ones(len(named.face_ids), dtype=bool)
+    named.group_ids = np.full(len(named.face_ids), -1, dtype=np.int64)
+    named.group_distances = {}
+    cluster_keys = np.asarray([-1 if value is None else value for value in named.cluster_ids], dtype=np.int64)
+    groups = {}
+    core_centres = {}
+    for person_id in np.unique(named.person_ids):
+        if not can_continue():
+            return None
+        rows = np.flatnonzero(named.person_ids == person_id)
+        units, inverse, centroids = _unit_centroids(named.vectors[rows], cluster_keys[rows])
+        labels = _linked_components(centroids, _COMPONENT_LINK)[inverse]
+        components = []
+        for label in np.unique(labels):
+            members = rows[labels == label]
+            components.append({
+                "rows": members, "centre": _normalized(named.vectors[members].sum(axis=0)),
+                "weight": (bool(named.trusted[members].any()), len(np.unique(named.groups[members])), len(members)),
+            })
+        components.sort(key=lambda item: item["weight"], reverse=True)
+        core = [components[0]]
+        bridges = [components[0]["centre"]]
+        remaining = components[1:]
+        while True:
+            for component in remaining:
+                component["distance"] = 1.0 - float(np.max(np.vstack(bridges) @ component["centre"]))
+            joining = [component for component in remaining if component["distance"] < FOREIGN_GROUP_DISTANCE]
+            if not joining:
+                break
+            core.extend(joining)
+            # Only substantial components extend the core; a stray face is too noisy to bridge.
+            bridges.extend(item["centre"] for item in joining if len(item["rows"]) >= FOREIGN_GROUP_MIN_FACES)
+            remaining = [component for component in remaining if component["distance"] >= FOREIGN_GROUP_DISTANCE]
+        core_rows = np.concatenate([component["rows"] for component in core])
+        core_centres[int(person_id)] = _normalized(named.vectors[core_rows].sum(axis=0))
+        for component in remaining:
+            members = component["rows"]
+            named.core[members] = False
+            if len(members) < FOREIGN_GROUP_MIN_FACES:
+                continue
+            group_id = int(cluster_keys[members].min())
+            named.group_ids[members] = group_id
+            named.group_distances[group_id] = component["distance"]
+            order = members[np.argsort(-(named.vectors[members] @ component["centre"]), kind="stable")]
+            groups.setdefault(int(person_id), []).append((_ForeignGroup(
+                group_id=group_id,
+                faces=[(int(named.face_ids[row]), int(named.image_ids[row])) for row in order],
+                distance_to_core=round(component["distance"], 4), core_face_count=int(len(core_rows)),
+            ), component["centre"]))
+    result = {}
+    for person_id, items in groups.items():
+        others = [(other_id, centre) for other_id, centre in core_centres.items() if other_id != person_id]
+        for group, centre in items:
+            if others:
+                distances = [1.0 - float(other_centre @ centre) for _, other_centre in others]
+                nearest = int(np.argmin(distances))
+                group.nearest_other_person_id = others[nearest][0]
+                group.nearest_other_distance = round(distances[nearest], 4)
+                if distances[nearest] <= _SUGGEST_GROUP_DISTANCE:
+                    group.suggested_person_id = others[nearest][0]
+        result[person_id] = sorted(
+            (group for group, _ in items), key=lambda group: (-len(group.faces), -group.distance_to_core),
+        )
+    return result
+
+
+def _rank_outliers(named, refs, columns, can_continue):
+    """Score each named face by how little it resembles the rest of its person."""
+    # Only core faces define a person's typical appearance and count as agreeing neighbours.
+    modes = {}
+    real = refs.persons > 0
+    for index, person_id in enumerate(refs.persons):
+        if person_id <= 0:
+            continue
+        stop = refs.starts[index + 1] if index + 1 < len(refs.starts) else len(refs.vectors)
+        modes[int(person_id)] = appearance_modes(refs.vectors[refs.starts[index]:stop])
+        if not can_continue():
+            return None
+    position = {int(person_id): index for index, person_id in enumerate(refs.persons)}
+    outliers = defaultdict(list)
+    for start in range(0, len(named.face_ids), _QUERY_CHUNK):
+        if not can_continue():
+            return None
+        stop = min(start + _QUERY_CHUNK, len(named.face_ids))
+        vectors = named.vectors[start:stop]
+        result = _vote(vectors, refs, self_columns=columns[start:stop], query_groups=named.groups[start:stop])
+        best, votes, best_distance, _second, _ = _winners(result)
+        for local in range(stop - start):
+            face = start + local
+            person_id = int(named.person_ids[face])
+            own = position.get(person_id)
+            centres = modes.get(person_id)
+            mode_distance = 1.0 - float(np.max(centres @ vectors[local])) if centres is not None and len(centres) else 1.0
+            counted = int(result.counted[local])
+            own_votes = int(result.votes[local, own]) if own is not None else 0
+            agreement = own_votes / counted if counted else 0.0
+            own_distance = 1.0 - float(result.person_max[local, own]) if own is not None else 2.0
+            others = np.where(real, result.person_max[local], -np.inf)
+            if own is not None:
+                others[own] = -np.inf
+            nearest_other = int(np.argmax(others)) if np.isfinite(others).any() else None
+            other_distance = 1.0 - float(others[nearest_other]) if nearest_other is not None else 2.0
+            margin = float(np.clip(other_distance - min(own_distance, 2.0), -2.0, 2.0))
+            winner = int(best[local])
+            suggested = None
+            # The same rule as for unnamed faces, measured against the face's own person.
+            if (winner != own and refs.persons[winner] > 0 and _qualifies(votes[local], best_distance[local],
+                                             min(own_distance, 2.0) - best_distance[local])
+                    and (int(named.face_ids[face]), int(refs.persons[winner])) not in named.rejections):
+                suggested = int(refs.persons[winner])
+            # Neighbour evidence dominates; distance from the typical appearance breaks ties
+            # among faces whose neighbours all agree, such as rare angles.
+            score = (0.25 * min(max(mode_distance, 0.0) / 0.8, 1.0) + 0.45 * (1.0 - agreement)
+                     + 0.30 * min(max((0.2 - margin) / 0.4, 0.0), 1.0))
+            related = int(refs.persons[nearest_other]) if nearest_other is not None and other_distance < 2.0 else None
+            group_id = int(named.group_ids[face]) if named.group_ids is not None and named.group_ids[face] >= 0 else None
+            core_distance = named.group_distances.get(group_id) if group_id is not None else None
+            if core_distance is not None:
+                # The whole group looks like someone else; rank it above single doubtful faces.
+                score = max(score, 0.8 + 0.2 * min(max((core_distance - FOREIGN_GROUP_DISTANCE) / 0.3, 0.0), 1.0))
+                reason = "foreign_group"
+                if suggested is not None:
+                    related = suggested
+            elif suggested is not None:
+                reason, related = "other_person", suggested
+            elif margin < 0 and related is not None:
+                reason = "closer_to_other"
+            elif mode_distance >= _ATYPICAL_DISTANCE:
+                reason = "atypical"
+            elif agreement < 0.5:
+                reason = "few_similar"
+            else:
+                reason = "typical"
+            outliers[person_id].append(_Outlier(
+                face_id=int(named.face_ids[face]), image_id=int(named.image_ids[face]),
+                cluster_id=named.cluster_ids[face], score=round(float(score), 4),
+                mode_distance=round(mode_distance, 4), agreement=round(agreement, 4), margin=round(margin, 4),
+                reason_code=reason, related_person_id=related, suggested_person_id=suggested,
+                group_id=group_id, distance_to_core=None if core_distance is None else round(core_distance, 4),
+            ))
+    for items in outliers.values():
+        items.sort(key=lambda item: (-item.score, item.face_id))
+    return dict(outliers)
+
+
+def _compute(conn, can_continue, generation, epoch, clock):
+    """Score one generation inside the caller's read transaction, then release it."""
+    started = clock()
+    named = _load_named(conn, can_continue)
+    if named is None:
+        return None
+    excluded, separations = _exclusions(conn)
+    named.rejections = excluded
+    foreign_groups = _detect_foreign_groups(named, can_continue)
+    if foreign_groups is None:
+        return None
+    if not (named.is_reference & named.core).any():
+        conn.rollback()
+        return _Snapshot(epoch, generation, {}, {}, {}, {"named_faces": 0, "scored_faces": 0, "seconds": 0.0})
+    refs, columns = _references(named)
+    scored = _score_unnamed(conn, refs, can_continue)
+    if scored is None:
+        return None
+    # Everything below works on memory only; end the read snapshot early.
+    conn.rollback()
+    candidates, scored_count = scored
+    proposals = defaultdict(list)
+    for item in _respect_decisions(candidates, named, excluded, separations):
+        proposals[item.person_id].append(item)
+    outliers = _rank_outliers(named, refs, columns, can_continue)
+    if outliers is None:
+        return None
+    for items in proposals.values():
+        items.sort(key=lambda item: (-item.confidence, item.distance, item.face_id))
+    digests = {person_id: _digest(person_id, [item.face_id for item in items]) for person_id, items in proposals.items()}
+    stats = {
+        "named_faces": int(len(refs.vectors)), "scored_faces": int(scored_count),
+        "proposed_faces": sum(map(len, proposals.values())), "persons": len(proposals),
+        "seconds": round(clock() - started, 3),
+    }
+    stats["foreign_groups"] = sum(map(len, foreign_groups.values()))
+    stats["foreign_faces"] = sum(len(group.faces) for items in foreign_groups.values() for group in items)
+    return _Snapshot(epoch, generation, dict(proposals), digests, outliers, stats, foreign_groups=foreign_groups)
+
+
+def refresh_person_face_scores(can_publish=None, *, may_continue=None, clock=None) -> bool:
+    """Score the current generation once and publish it if nothing changed meanwhile."""
+    global _snapshot
+    clock = clock or monotonic
+    if can_publish is not None and not can_publish():
+        return False
+    epoch = get_person_suggestion_epoch()
+    can_continue = YieldingPass(can_publish, may_continue, obsolete=lambda: epoch != get_person_suggestion_epoch())
+    with closing(get_conn()) as read:
+        read.execute("BEGIN")
+        generation = _generation(read)
+        current = _current_snapshot(epoch)
+        if current is not None and current.generation == generation:
+            return False
+        snapshot = _compute(read, can_continue, generation, epoch, clock)
+    if snapshot is None:
+        return False
+    # Readiness takes scheduler and queue locks: check it before the epoch lock.
+    if not can_continue.wait_until_publishable():
+        return False
+    with person_suggestion_epoch_guard() as current_epoch:
+        if current_epoch != epoch:
+            return False
+        with closing(get_conn()) as conn:
+            if _generation(conn) != generation:
+                return False
+        with _state_lock:
+            _snapshot = snapshot
+        return True
+
+
+def refresh_person_face_scores_in_background(can_publish, may_continue) -> bool:
+    """Run one background pass; a busy library is retried on the worker's next wake."""
+    with sqlite_busy_timeout(100):
+        try:
+            return refresh_person_face_scores(can_publish, may_continue=may_continue)
+        except sqlite3.OperationalError as error:
+            if not sqlite_is_busy(error):
+                raise
+            return False
+
+
+def _review_state(conn, snapshot):
+    """Return (pending, reviewable) for the published snapshot and current generation."""
+    if snapshot is None:
+        return True, False
+    generation = _generation(conn)
+    if generation == snapshot.generation:
+        return False, True
+    return True, generation == snapshot.continued_generation
+
+
+def _json_ids(values) -> str:
+    return json.dumps([int(value) for value in values])
+
+
+def _still_proposable(conn, pairs):
+    """Keep (face, person) pairs that are still active, unnamed and not ruled out."""
+    if not pairs:
+        return set()
+    face_ids = _json_ids({face_id for face_id, _ in pairs})
+    open_faces = {row[0] for row in conn.execute("""
+        SELECT f.id FROM json_each(?) j CROSS JOIN face f ON f.id = j.value
+        LEFT JOIN cluster c ON c.id = f.cluster_id
+        WHERE f.review_status = ? AND c.person_id IS NULL
+    """, (face_ids, FACE_REVIEW_STATUS_ACTIVE))}
+    ruled_out = set()
+    if _table_exists(conn, "person_batch_dismissal"):
+        ruled_out.update(map(tuple, conn.execute(
+            "SELECT face_id, person_id FROM person_batch_dismissal WHERE face_id IN (SELECT value FROM json_each(?))",
+            (face_ids,),
+        )))
+    if assignment_metadata_available(conn):
+        ruled_out.update(map(tuple, conn.execute(
+            "SELECT face_id, person_id FROM face_person_rejection WHERE face_id IN (SELECT value FROM json_each(?))",
+            (face_ids,),
+        )))
+        if _table_exists(conn, "face_pair_separation"):
+            # Drive the lookup from the given faces; the planner would scan faces otherwise.
+            separated = conn.execute("""
+                SELECT j.value, s.second_face_id FROM json_each(?) j
+                CROSS JOIN face_pair_separation s ON s.first_face_id = j.value
+                UNION ALL
+                SELECT j.value, s.first_face_id FROM json_each(?) j
+                CROSS JOIN face_pair_separation s ON s.second_face_id = j.value
+            """, (face_ids, face_ids)).fetchall()
+            if separated:
+                partners = dict(conn.execute("""
+                    SELECT f.id, c.person_id FROM json_each(?) j CROSS JOIN face f ON f.id = j.value
+                    JOIN cluster c ON c.id = f.cluster_id
+                    WHERE f.review_status = ? AND c.person_id IS NOT NULL
+                """, (_json_ids({other for _, other in separated}), FACE_REVIEW_STATUS_ACTIVE)).fetchall())
+                ruled_out.update((face_id, partners[other]) for face_id, other in separated if other in partners)
+    return {pair for pair in pairs if pair[0] in open_faces and pair not in ruled_out}
+
+
+def _group_payload(cluster_id, items):
+    confidences = [item.confidence for item in items]
+    face_ids = [item.face_id for item in items]
+    return {
+        "cluster_id": cluster_id,
+        "face_ids": face_ids,
+        "face_confidences": confidences,
+        "preview_face_ids": face_ids[:PREVIEW_LIMIT],
+        "face_count": len(items),
+        "confidence": round(sum(confidences) / len(confidences), 4),
+        "min_confidence": min(confidences),
+        "best_distance": min(item.distance for item in items),
+        "min_votes": min(item.votes for item in items),
+        "min_margin": min(item.margin for item in items),
+    }
+
+
+def get_person_batch_suggestions(
+    *, person_id: int | None = None, limit: int = 10, offset: int = 0,
+    group_limit: int = 40, group_offset: int = 0,
+) -> dict:
+    """Return one paged entry per person with their proposed faces grouped by cluster."""
+    epoch = get_person_suggestion_epoch()
+    snapshot = _current_snapshot(epoch)
+    with closing(get_conn()) as conn:
+        conn.execute("BEGIN")
+        pending, reviewable = _review_state(conn, snapshot)
+        result = {
+            "library_id": epoch, "generation": snapshot.generation if snapshot else None,
+            "pending": pending, "reviewable": reviewable, "total": 0,
+            "offset": offset, "limit": limit, "items": [],
+        }
+        if not reviewable:
+            return result
+        selected = {person_id: snapshot.proposals.get(person_id, [])} if person_id is not None else snapshot.proposals
+        pairs = {(item.face_id, pid) for pid, items in selected.items() for item in items}
+        valid = _still_proposable(conn, pairs)
+        names = dict(conn.execute("SELECT id, name FROM person").fetchall())
+    entries = []
+    for pid, items in selected.items():
+        open_items = [item for item in items if (item.face_id, pid) in valid]
+        if not open_items or pid not in names:
+            continue
+        groups = defaultdict(list)
+        for item in open_items:
+            groups[item.cluster_id].append(item)
+        ordered = sorted(
+            (_group_payload(cluster_id, members) for cluster_id, members in groups.items()),
+            key=lambda group: (-group["confidence"], -group["face_count"], group["face_ids"][0]),
+        )
+        entries.append({
+            "person_id": pid, "person_name": names[pid], "face_count": len(open_items),
+            "group_count": len(ordered), "token": _token(epoch, pid, snapshot.digests[pid]),
+            "group_offset": group_offset, "groups": ordered[group_offset:group_offset + group_limit],
+        })
+    entries.sort(key=lambda entry: (-entry["face_count"], entry["person_name"].casefold(), entry["person_id"]))
+    result["total"] = len(entries)
+    result["items"] = entries[offset:offset + limit]
+    return result
+
+
+def _parse_token(token):
+    if not isinstance(token, str):
+        return None
+    parts = token.split(".")
+    if len(parts) != 3 or not parts[1].isdigit():
+        return None
+    return parts[0], int(parts[1]), parts[2]
+
+
+def _normalize_selection(person_id, face_ids):
+    if not _valid_proposal_id(person_id):
+        raise ValueError("Wähle eine gültige Person aus.")
+    if (not isinstance(face_ids, list) or not face_ids or not all(map(_valid_proposal_id, face_ids))):
+        raise ValueError("Wähle mindestens ein Gesicht aus.")
+    if len(face_ids) != len(set(face_ids)):
+        raise ValueError("Jedes Gesicht darf nur einmal ausgewählt werden.")
+    if len(face_ids) > MAX_ACCEPT_FACES:
+        raise ValueError(f"Bestätige höchstens {MAX_ACCEPT_FACES} Gesichter auf einmal.")
+    return sorted(face_ids)
+
+
+def _check_continuation(cur, snapshot, person_id, face_ids, generation):
+    """After batch accepts since publication, make sure no new face could change a vote."""
+    if generation == snapshot.generation:
+        return
+    others = [vectors for other_id, vectors in snapshot.newly_named if other_id != person_id]
+    if not others:
+        return
+    rows = cur.execute(
+        f"SELECT id, {comparable_embedding(None)} AS embedding FROM face WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
+        (_json_ids(face_ids),),
+    ).fetchall()
+    positions, vectors = _parse_vectors([row["embedding"] for row in rows])
+    if len(positions) != len(face_ids):
+        raise StalePersonBatchError(OUTDATED_MESSAGE)
+    # A new face of another person matters once it could enter the ten counted
+    # neighbours or shrink the margin to the proposed person below the minimum.
+    proposals = [snapshot.proposal(person_id, rows[index]["id"]) for index in positions]
+    threshold = np.asarray([
+        min(item.kth_similarity, 1.0 - item.distance - MIN_MARGIN) - 1e-3 for item in proposals
+    ])
+    newest = np.vstack(others)
+    for start in range(0, len(vectors), 512):
+        closest = (vectors[start:start + 512] @ newest.T).max(axis=1)
+        if np.any(closest >= threshold[start:start + 512]):
+            raise StalePersonBatchError(OUTDATED_MESSAGE)
+
+
+def accept_person_batch(person_id, token, face_ids, *, record_history: bool = False):
+    """Assign an explicitly reviewed selection of proposed faces in one transaction.
+
+    Returns ``(accepted_count, new_cluster_ids, history_entry)``.
+    """
+    face_ids = _normalize_selection(person_id, face_ids)
+    parsed = _parse_token(token)
+    if parsed is None or parsed[1] != person_id:
+        raise StalePersonBatchError()
+    with _interactive_person_suggestion_lock():
+        # The epoch lock is held and not reentrant: read the epoch directly.
+        epoch = person_suggestions._person_suggestion_epoch
+        snapshot = _current_snapshot(epoch)
+        if snapshot is None or parsed[0] != epoch or snapshot.digests.get(person_id) != parsed[2]:
+            raise StalePersonBatchError()
+        if any(snapshot.proposal(person_id, face_id) is None for face_id in face_ids):
+            raise StalePersonBatchError()
+        with closing(get_conn()) as conn, conn:
+            cur = conn.cursor()
+            cur.execute("BEGIN IMMEDIATE")
+            generation = _generation(cur)
+            if generation not in (snapshot.generation, snapshot.continued_generation):
+                raise StalePersonBatchError(OUTDATED_MESSAGE)
+            if cur.execute("SELECT 1 FROM person WHERE id = ?", (person_id,)).fetchone() is None:
+                raise StalePersonBatchError("Die Person wurde inzwischen geändert oder gelöscht.")
+            if _still_proposable(cur, {(face_id, person_id) for face_id in face_ids}) != {
+                (face_id, person_id) for face_id in face_ids
+            }:
+                raise StalePersonBatchError(OUTDATED_MESSAGE)
+            _check_continuation(cur, snapshot, person_id, face_ids, generation)
+            rows = cur.execute(f"""
+                SELECT f.id, f.image_id, f.cluster_id, i.content_hash, i.visual_hash,
+                       f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h
+                FROM face f JOIN image i ON i.id = f.image_id
+                WHERE f.id IN (SELECT value FROM json_each(?)) ORDER BY f.id
+            """, (_json_ids(face_ids),)).fetchall()
+            _validate_proposal_photo_choices(cur, [(person_id, row) for row in rows])
+
+            def mutate():
+                by_cluster = defaultdict(list)
+                for row in rows:
+                    by_cluster[row["cluster_id"]].append(row["id"])
+                created = [
+                    _create_cluster_for_faces(cur, members, person_id=person_id)
+                    for _, members in sorted(by_cluster.items(), key=lambda entry: entry[1][0])
+                ]
+                record_assignment_provenance(cur, face_ids, "accepted")
+                cur.execute("""
+                    DELETE FROM cluster WHERE id IN (SELECT value FROM json_each(?))
+                      AND NOT EXISTS (SELECT 1 FROM face WHERE face.cluster_id = cluster.id)
+                """, (_json_ids(key for key in by_cluster if key is not None),))
+                # Only this person's groups are rebuilt; the unnamed pool stays as it is (#273).
+                mark_persons_dirty_for_recluster(cur, [person_id])
+                return created
+
+            if record_history:
+                created, entry = record_face_action(cur, face_ids, HISTORY_ACTION, mutate)
+            else:
+                created, entry = mutate(), None
+            new_generation = _generation(cur)
+            accepted = cur.execute(
+                f"SELECT {comparable_embedding(None)} AS embedding FROM face WHERE id IN (SELECT value FROM json_each(?))",
+                (_json_ids(face_ids),),
+            ).fetchall()
+        # Committed: later accepts from the same review may continue on this snapshot.
+        _, vectors = _parse_vectors([row["embedding"] for row in accepted])
+        with _state_lock:
+            if _snapshot is snapshot:
+                snapshot.continued_generation = new_generation
+                snapshot.newly_named.append((person_id, vectors))
+    invalidate_image_query_cache()
+    return len(face_ids), created, entry
+
+
+def dismiss_person_batch(person_id, face_ids) -> int:
+    """Remember per face that the person declined these proposals."""
+    face_ids = _normalize_selection(person_id, face_ids)
+    with closing(get_conn()) as conn, conn:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        if cur.execute("SELECT 1 FROM person WHERE id = ?", (person_id,)).fetchone() is None:
+            raise LookupError("Die Person wurde nicht gefunden.")
+        cur.execute("""
+            INSERT OR IGNORE INTO person_batch_dismissal(face_id, person_id)
+            SELECT id, ? FROM face WHERE id IN (SELECT value FROM json_each(?))
+        """, (person_id, _json_ids(face_ids)))
+        return cur.rowcount
+
+
+def _person_review_state(person_id):
+    """Read the snapshot and the person's current faces for the read-only outlier views."""
+    epoch = get_person_suggestion_epoch()
+    snapshot = _current_snapshot(epoch)
+    with closing(get_conn()) as conn:
+        conn.execute("BEGIN")
+        person = conn.execute("SELECT name FROM person WHERE id = ?", (person_id,)).fetchone()
+        if person is None:
+            raise LookupError("Die Person wurde nicht gefunden.")
+        base = {
+            "person_id": person_id, "person_name": person[0], "library_id": epoch,
+            "generation": snapshot.generation if snapshot else None,
+            "pending": snapshot is None or _generation(conn) != snapshot.generation,
+        }
+        if snapshot is None:
+            return base, None, {}, {}
+        metadata = assignment_metadata_available(conn)
+        fields = "m.provenance, m.trusted_person_id" if metadata else "NULL AS provenance, NULL AS trusted_person_id"
+        join = "LEFT JOIN face_assignment_metadata m ON m.face_id = f.id" if metadata else ""
+        current = {row["id"]: row for row in conn.execute(f"""
+            SELECT f.id, f.cluster_id, {fields}
+            FROM face f JOIN cluster c ON c.id = f.cluster_id {join}
+            WHERE c.person_id = ? AND f.review_status = ?
+        """, (person_id, FACE_REVIEW_STATUS_ACTIVE))}
+        names = dict(conn.execute("SELECT id, name FROM person").fetchall())
+    return base, snapshot, current, names
+
+
+def _current_foreign_groups(snapshot, person_id, current):
+    """Yield each flagged group with the faces that still belong to the person."""
+    for group in snapshot.foreign_groups.get(person_id, []):
+        faces = [(face_id, image_id) for face_id, image_id in group.faces if face_id in current]
+        if faces:
+            yield group, faces
+
+
+def get_person_outliers(person_id: int, *, limit: int = 50, offset: int = 0) -> dict:
+    """Return the person's faces, least typical first, from the published snapshot."""
+    base, snapshot, current, names = _person_review_state(person_id)
+    result = {**base, "total": 0, "offset": offset, "limit": limit, "items": [],
+              "foreign_group_count": 0, "foreign_face_count": 0}
+    if snapshot is None:
+        return result
+    group_sizes = {group.group_id: len(faces) for group, faces in _current_foreign_groups(snapshot, person_id, current)}
+    result["foreign_group_count"] = len(group_sizes)
+    result["foreign_face_count"] = sum(group_sizes.values())
+    remaining = [item for item in snapshot.outliers.get(person_id, []) if item.face_id in current]
+    result["total"] = len(remaining)
+    for item in remaining[offset:offset + limit]:
+        row = current[item.face_id]
+        related_name = names.get(item.related_person_id)
+        if item.reason_code == "foreign_group":
+            reason = FOREIGN_GROUP_REASON
+        elif item.reason_code == "other_person" and related_name:
+            reason = f"Ähnelt eher {related_name}"
+        elif item.reason_code == "closer_to_other" and related_name:
+            reason = f"Liegt nah an {related_name}"
+        elif item.reason_code in ("atypical", "other_person", "closer_to_other"):
+            reason = "Weit vom typischen Aussehen"
+        elif item.reason_code == "few_similar":
+            reason = "Wenige ähnliche Gesichter dieser Person"
+        else:
+            reason = "Passt zum typischen Aussehen"
+        suggested = item.suggested_person_id if item.suggested_person_id in names else None
+        result["items"].append({
+            "face_id": item.face_id, "image_id": item.image_id, "cluster_id": row["cluster_id"],
+            "score": item.score, "reason": reason, "reason_code": item.reason_code,
+            "suggested_person_id": suggested, "suggested_person_name": names.get(suggested),
+            "related_person_id": item.related_person_id if related_name else None,
+            "mode_distance": item.mode_distance, "neighbour_agreement": item.agreement, "margin": item.margin,
+            "group_id": item.group_id, "group_face_count": group_sizes.get(item.group_id),
+            "distance_to_core": item.distance_to_core,
+            "provenance": row["provenance"], "is_manual": row["provenance"] == "manual",
+            "is_confirmed": row["trusted_person_id"] == person_id,
+        })
+    return result
+
+
+def get_person_outlier_groups(person_id: int) -> dict:
+    """List the person's coherent groups that look like someone else, largest first."""
+    base, snapshot, current, names = _person_review_state(person_id)
+    result = {**base, "items": []}
+    if snapshot is None:
+        return result
+    for group, faces in _current_foreign_groups(snapshot, person_id, current):
+        rows = [current[face_id] for face_id, _ in faces]
+        confirmed = sum(row["trusted_person_id"] == person_id for row in rows)
+        manual = sum(row["provenance"] == "manual" for row in rows)
+        nearest = group.nearest_other_person_id if group.nearest_other_person_id in names else None
+        suggested = group.suggested_person_id if group.suggested_person_id in names else None
+        result["items"].append({
+            "group_id": group.group_id,
+            "cluster_ids": sorted({row["cluster_id"] for row in rows}),
+            "face_count": len(faces),
+            "face_ids": [face_id for face_id, _ in faces],
+            "faces": [
+                {"face_id": face_id, "image_id": image_id, "cluster_id": row["cluster_id"], "provenance": row["provenance"],
+                 "is_manual": row["provenance"] == "manual", "is_confirmed": row["trusted_person_id"] == person_id}
+                for (face_id, image_id), row in zip(faces, rows)
+            ],
+            "preview_face_ids": [face_id for face_id, _ in faces[:PREVIEW_LIMIT]],
+            "distance_to_core": group.distance_to_core,
+            "core_face_count": group.core_face_count,
+            "nearest_other_person_id": nearest,
+            "nearest_other_person_name": names.get(nearest),
+            "nearest_other_distance": group.nearest_other_distance if nearest is not None else None,
+            "suggested_person_id": suggested,
+            "suggested_person_name": names.get(suggested),
+            "contains_confirmed": confirmed > 0, "confirmed_face_count": confirmed,
+            "contains_manual": manual > 0, "manual_face_count": manual,
+            "reason": FOREIGN_GROUP_REASON,
+            "reason_code": "foreign_group",
+        })
+    return result
+
+
+def person_face_score_stats() -> dict | None:
+    """Expose the last pass's size and duration for diagnostics."""
+    snapshot = _current_snapshot()
+    return None if snapshot is None else dict(snapshot.stats, generation=snapshot.generation)

@@ -425,7 +425,7 @@ class GeoApiTest(unittest.IsolatedAsyncioTestCase):
                 patch.object(app, "get_cached_image_thumbnail", side_effect=[evicted, None]),
                 patch.object(app, "_load_registered_preview", return_value=(Mock(), (1, 200, 150))) as load,
                 patch.object(app, "write_image_thumbnail", return_value=recreated) as render,
-                patch.object(app, "_remember_image_geometry"),
+                patch.object(app.image_geometry, "remember"),
             ):
                 response = await app.get_image_thumbnail(7, Mock(headers={}))
             self.assertEqual(response.body, recreated.read_bytes())

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { ClusterNavigationTarget } from "../../App";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { faceCropUrl, imageThumbnailUrl, type FaceImage } from "../../utils/api";
 import { subscribeToTopic } from "../../utils/events";
@@ -15,9 +16,11 @@ import type { NavigateToFaceGroup } from "../people/FaceOverlay";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
 import FavoriteToggle, { FavoriteHeartIcon } from "../shared/FavoriteToggle";
 import PersonManagement from "./PersonManagement";
+import PersonReviewOverview from "./PersonReviewOverview";
 import "./person-directory.css";
 
 const PAGE_SIZE = 32;
+const SHORT_PROFILE_QUERY = "(max-width: 550px) and (max-height: 650px)";
 
 interface Page<T> {
   items: T[];
@@ -139,6 +142,7 @@ interface PersonDirectoryProps {
   onOpenPerson: (id: number) => void;
   onBack: () => void;
   onReview: () => void;
+  onNavigateReview: (target: Omit<ClusterNavigationTarget, "token">) => void;
   reviewCount?: number;
   onNavigateToCluster: NavigateToFaceGroup;
   onManualFaceSaved?: (detail: FaceImage, faceId: number) => void;
@@ -146,9 +150,17 @@ interface PersonDirectoryProps {
 }
 
 export default function PersonDirectory({
-  personId, active, onOpenPerson, onBack, onReview, reviewCount,
+  personId, active, onOpenPerson, onBack, onReview, onNavigateReview, reviewCount,
   onNavigateToCluster, onManualFaceSaved, revision = 0,
 }: PersonDirectoryProps) {
+  const [shortProfile, setShortProfile] = useState(() => window.matchMedia(SHORT_PROFILE_QUERY).matches);
+  useEffect(() => {
+    const media = window.matchMedia(SHORT_PROFILE_QUERY);
+    const update = () => setShortProfile(media.matches);
+    media.addEventListener("change", update);
+    update();
+    return () => media.removeEventListener("change", update);
+  }, []);
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [needsReviewOnly, setNeedsReviewOnly] = useState(false);
@@ -414,6 +426,10 @@ export default function PersonDirectory({
           ) : activeProfile?.value === null ? <p>Diese Person ist in der Bibliothek nicht mehr vorhanden.</p>
             : !person ? <p role="status">Personenprofil wird geladen …</p> : (
             <>
+              {active && <details key={person.id} open={!shortProfile} className="person-directory__review-overview">
+                <summary hidden={!shortProfile}>Vorschläge und Prüfhinweise</summary>
+                <PersonReviewOverview personId={person.id} onNavigate={onNavigateReview} />
+              </details>}
               <section className="person-directory__photos" aria-label="Fotos" aria-busy={photos.loading}>
                 <div className="person-directory__photo-tools" role="group" aria-label="Fotofilter">
                   <button type="button" className={`secondary-button person-directory__favorites${favoritesOnly ? " person-directory__favorites--active" : ""}`}

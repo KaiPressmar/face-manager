@@ -1,15 +1,22 @@
 import type { MouseEvent } from "react";
+import type { ReviewView } from "../../utils/navigation";
 import { navigationHash } from "../../utils/navigation";
 import "./person-workspace-navigation.css";
 
 const sections = [
   ["directory", "Fotos"],
+  ["suggestions", "Vorschläge"],
   ["assignments", "Prüfhinweise"],
+  ["outliers", "Auffälligste zuerst"],
   ["people", "Gesichter korrigieren"],
 ] as const;
 
-type PersonSection = typeof sections[number][0];
-type PersonDestination = { reviewView: PersonSection; personId?: number };
+/** "outliers" is a mode of the assignment review, shown as its own area of the person. */
+export type PersonSection = typeof sections[number][0];
+type PersonDestination = { reviewView: ReviewView; personId?: number; assignmentMode?: "outliers" };
+
+const destination = (view: PersonSection, personId?: number): PersonDestination =>
+  view === "outliers" ? { reviewView: "assignments", personId, assignmentMode: "outliers" } : { reviewView: view, personId };
 
 export default function PersonWorkspaceNavigation({ personId, section, onNavigate }: {
   personId: number;
@@ -37,9 +44,9 @@ export default function PersonWorkspaceNavigation({ personId, section, onNavigat
         {sections.map(([view, label]) => (
           <li key={view}>
             <a id={`person-${personId}-section-${view}`}
-              href={navigationHash({ page: "review", reviewView: view, personId })}
+              href={navigationHash({ page: "review", ...destination(view, personId) })}
               aria-current={section === view ? "page" : undefined}
-              onClick={(event) => follow(event, { reviewView: view, personId })}>{label}</a>
+              onClick={(event) => follow(event, destination(view, personId))}>{label}</a>
           </li>
         ))}
       </ul>

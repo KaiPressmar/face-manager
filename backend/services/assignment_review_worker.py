@@ -6,6 +6,7 @@ from contextlib import closing, nullcontext
 from time import monotonic
 
 from ..db.schema import get_conn
+from .background_pass import YieldingPass
 
 
 logger = logging.getLogger("face_manager.assignment_review")
@@ -92,11 +93,16 @@ def _current(state, generation):
     return state is not None and state["generation"] == generation and state["revision"] == _REVISION
 
 
-def refresh_assignment_review(can_continue, *, profile_comparisons=False):
-    """Scan one bounded window and publish only if its library evidence is still current."""
+def refresh_assignment_review(can_continue, *, profile_comparisons=False, may_continue=None):
+    """Scan one bounded window and publish only if its library evidence is still current.
+
+    With ``may_continue``, a scanned window waits while only ``can_continue`` is
+    false, for example during a foreground read, instead of being discarded.
+    """
     from .assignment_review import assignment_review_window, profile_comparison_window, review_hint_rank
 
     scan, hints = _worker_tables(profile_comparisons)
+    gate = YieldingPass(can_continue, may_continue)
 
     started = monotonic()
     if not can_continue():
@@ -114,7 +120,7 @@ def refresh_assignment_review(can_continue, *, profile_comparisons=False):
             result = assignment_review_window(
                 scan_after=cursor, scan_size=_WINDOW_SIZE, include_dismissed=True, connection=conn,
             )
-    if not can_continue():
+    if not gate.wait_until_publishable():
         return False
 
     next_cursor = result["next_scan_after"]
@@ -144,8 +150,9 @@ def refresh_assignment_review(can_continue, *, profile_comparisons=False):
     return True
 
 
-def _visible_query(hints, person_id=None):
-    sql = f"""FROM {hints} h WHERE NOT EXISTS (
+def _visible_query(hints, person_id=None, *, join_people=False):
+    people = "JOIN person p ON p.id = h.person_id" if join_people else ""
+    sql = f"""FROM {hints} h {people} WHERE NOT EXISTS (
         SELECT 1 FROM assignment_review_dismissal WHERE fingerprint = h.id
     )"""
     parameters = []
@@ -177,7 +184,8 @@ def assignment_review_status(*, connection=None):
         return _status(conn, *_read_state(conn, scan), hints)
 
 
-def cached_assignment_review(*, person_id=None, offset=0, limit=40, profile_comparisons=False, connection=None):
+def cached_assignment_review(*, person_id=None, offset=0, limit=40, profile_comparisons=False, connection=None,
+                             person_sort=None):
     """Return the completed generation or defer to the current foreground scan."""
     scan, hints = _worker_tables(profile_comparisons)
     with (closing(get_conn()) if connection is None else nullcontext(connection)) as conn:
@@ -191,9 +199,12 @@ def cached_assignment_review(*, person_id=None, offset=0, limit=40, profile_comp
             # A library-wide limit may come from another profile. Let the
             # foreground scan report coverage for the requested person.
             return None, status
-        sql, parameters = _visible_query(hints, person_id)
+        sql, parameters = _visible_query(hints, person_id, join_people=person_sort is not None)
         total = conn.execute(f"SELECT COUNT(*) {sql}", parameters).fetchone()[0]
         order = "h.person_id, h.first_face_id, h.id" if profile_comparisons else "h.rank, h.first_face_id, h.id"
+        if person_sort is not None:
+            direction = "DESC" if person_sort == "desc" else "ASC"
+            order = f"person_name_sort_key(p.name) {direction}, person_name_key(p.name) {direction}, {order}"
         rows = conn.execute(f"""
             SELECT h.payload {sql} ORDER BY {order} LIMIT ? OFFSET ?
         """, (*parameters, limit, offset))

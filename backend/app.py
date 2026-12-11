@@ -8,7 +8,6 @@ import sqlite3
 import subprocess
 import tempfile
 import threading
-from collections import OrderedDict
 from concurrent.futures import Future
 from functools import partial, wraps
 from contextlib import asynccontextmanager, closing, contextmanager
@@ -39,6 +38,7 @@ from .api.albums import router as albums_router
 from .api.favorites import router as favorites_router
 from .api.image_renames import create_image_renames_router
 from .api.images import create_images_router
+from .api.person_batch import create_person_batch_router
 from .api.persons import create_persons_router
 from .api.reclustering import create_reclustering_router
 from .api.import_sources import create_import_sources_router, normalized_source_path
@@ -174,6 +174,8 @@ from .services.import_queue import ImportQueue
 from .services.import_review import get_import_review, get_import_review_summaries
 from .services.import_sources import ImportSources
 from .services.idle_recluster import IdleReclusterScheduler
+from .services.image_geometry_pending import PendingImageGeometry
+from .services.lock_monitor import slow_requests
 from .services.shared_libraries import shared_library_preview
 from .services.shared_sync_import import SharedImportAnalysis
 from .services.pipeline import ImportCancelled, ImportProcessor
@@ -203,8 +205,9 @@ from .services.person_suggestions import (
     get_person_suggestion_epoch,
     invalidate_person_suggestion_epoch,
     is_person_suggestion_epoch_current,
-    refresh_pending_person_suggestions,
+    refresh_person_suggestions_in_background,
 )
+from .services.person_face_scoring import refresh_person_face_scores_in_background
 from .services.storage import (
     CLUSTERING_RECIPE_VERSION,
     DEFAULT_AUTOMATIC_UPDATE_CHECKS,
@@ -217,7 +220,6 @@ from .services.storage import (
     _safe_float,
     assign_cluster_to_person,
     assign_faces_to_person,
-    auto_tune_cluster_distance_threshold,
     build_folder_tree,
     complete_clustering_recipe,
     create_cluster_from_faces,
@@ -274,6 +276,7 @@ from .services.person_directory import (
     StalePersonRenameTargetError,
     get_person_directory_entry,
 )
+from .services.clustering_profile import auto_tune_cluster_distance_threshold
 from .services.reclustering import (
     count_reclusterable_faces,
     count_scoped_reclusterable_faces,
@@ -404,11 +407,7 @@ _last_import_progress: dict[str, tuple[int, int]] = {}
 _version_clustering_lock = threading.Lock()
 _version_clustering_pending = False
 _imports_finalizing = 0
-_pending_image_geometry: OrderedDict[tuple[int, str], tuple[int, int, int]] = OrderedDict()
-_image_geometry_timer: threading.Timer | None = None
-_IMAGE_GEOMETRY_RETRY_SECONDS = 1.0
-_IMAGE_GEOMETRY_RETRY_BATCH = 32
-_MAX_PENDING_IMAGE_GEOMETRY = 1024
+image_geometry = PendingImageGeometry(library, lambda *args: save_missing_image_geometry(*args))
 
 
 def _describe_background_activity() -> str | None:
@@ -873,7 +872,7 @@ def _apply_version_clustering_upgrade(progress_callback=None, cancel_token=None,
             with _recluster_work_slot() as admitted:
                 if admitted:
                     try:
-                        auto_tune_cluster_distance_threshold()
+                        auto_tune_cluster_distance_threshold(keep_manual_profile=True)
                     except ValueError as exc:
                         logger.info("Skipped clustering upgrade auto-tune: %s", exc)
                     except Exception:
@@ -996,19 +995,21 @@ def _person_suggestion_work_ready() -> bool:
     )
 
 
-def _refresh_person_suggestions_in_background() -> bool:
-    with sqlite_busy_timeout(100):
-        try:
-            return refresh_pending_person_suggestions(can_publish=_person_suggestion_work_ready)
-        except sqlite3.OperationalError as error:
-            if not sqlite_is_busy(error):
-                raise
-            return False
+def _review_work_may_continue(worker) -> bool:
+    """Foreground reads pause a started pass; writes, stopping or clustering end it."""
+    return (not worker.stopping and _review_changes_settled() and photo_work.writes_idle()
+            and is_backend_idle_for_reclustering())
+
+
+def _refresh_person_suggestion_work() -> bool:
+    may_continue = lambda: _review_work_may_continue(person_suggestion_worker)  # noqa: E731
+    published = refresh_person_suggestions_in_background(_person_suggestion_work_ready, may_continue)
+    return refresh_person_face_scores_in_background(_person_suggestion_work_ready, may_continue) or published
 
 
 person_suggestion_worker = PersonSuggestionWorker(
     _person_suggestion_work_ready,
-    _refresh_person_suggestions_in_background,
+    _refresh_person_suggestion_work,
     lambda: event_hub.publish("person-suggestions", {}),
     work_slot=lambda: photo_work.slot("person-suggestions", _person_suggestion_work_ready),
 )
@@ -1017,13 +1018,15 @@ _next_face_calibration_check = 0.0
 
 def _refresh_assignment_background() -> bool:
     global _next_face_calibration_check
-    if refresh_assignment_review(_person_suggestion_work_ready):
+    review = partial(refresh_assignment_review, _person_suggestion_work_ready,
+                     may_continue=lambda: _review_work_may_continue(assignment_review_worker))
+    if review():
         return True
     now = monotonic()
     if now >= _next_face_calibration_check:
         _next_face_calibration_check = now + 30.0
         refresh_face_calibration(_person_suggestion_work_ready)
-    return refresh_assignment_review(_person_suggestion_work_ready, profile_comparisons=True)
+    return review(profile_comparisons=True)
 
 
 assignment_review_worker = PersonSuggestionWorker(
@@ -1044,7 +1047,7 @@ geo_backfill.work_slot = lambda: photo_work.slot(
 
 _VISUAL_FOREGROUND_PREFIXES = (
     "/api/images", "/api/map", "/api/albums", "/api/clusters", "/api/faces",
-    "/api/person-directory", "/api/face-review-groups", "/api/person-suggestions",
+    "/api/person-directory", "/api/face-review-groups", "/api/person-suggestions", "/api/person-batch-suggestions",
     "/api/review-suggestions", "/api/image-renames", "/api/assignment-review",
     "/api/maintenance", "/api/database", "/api/visual-search/query", "/api/visual-search/example",
     "/api/semantic-search/query",
@@ -1324,12 +1327,7 @@ def _stop_background_workers(assist_thread: threading.Thread | None, timeout: fl
     for worker in workers:
         worker.request_stop()
     photo_work.wake_waiters()
-    with library.state_lock:
-        global _image_geometry_timer
-        if _image_geometry_timer is not None:
-            _image_geometry_timer.cancel()
-            _image_geometry_timer = None
-        _pending_image_geometry.clear()
+    image_geometry.close()
     for worker in workers:
         try:
             stopped = worker.stop(timeout=max(0.0, deadline - monotonic()))
@@ -1562,6 +1560,14 @@ _PHOTO_WORK_CONTROLS = {
 }
 
 
+def _unhandled_api_error(request: Request) -> JSONResponse:
+    logger.exception("Unhandled API error for %s %s", request.method, request.url.path)
+    return JSONResponse(
+        {"detail": "Ein unerwarteter Fehler ist aufgetreten. Details stehen im Fehlerprotokoll."},
+        status_code=500,
+    )
+
+
 @app.middleware("http")
 async def log_unhandled_request_errors(request: Request, call_next):
     """Log unexpected request failures and return a stable JSON response."""
@@ -1581,6 +1587,7 @@ async def log_unhandled_request_errors(request: Request, call_next):
     if not photo_work.begin_request(foreground=track_foreground, mutation=mutation, interactive_read=interactive_read):
         return JSONResponse(status_code=409, content={"detail": "Face Manager wird geschlossen."})
     started = monotonic()
+    slow_request = slow_requests.begin(request.method, path)
     read_admitted = False
     try:
         if path.startswith("/api/") and path not in _RECOVERY_ENDPOINTS:
@@ -1606,22 +1613,17 @@ async def log_unhandled_request_errors(request: Request, call_next):
         return response
     except HTTPException:
         raise
+    except sqlite3.OperationalError as error:
+        if not sqlite_is_busy(error):
+            return _unhandled_api_error(request)
+        # A write that met a long-held library lock is safe to repeat.
+        logger.warning("Library write busy for %s %s", request.method, request.url.path)
+        busy = _library_write_busy()
+        return JSONResponse({"detail": busy.detail}, status_code=busy.status_code, headers=busy.headers)
     except Exception:
-        logger.exception(
-            "Unhandled API error for %s %s",
-            request.method,
-            request.url.path,
-        )
-        return JSONResponse(
-            {
-                "detail": (
-                    "Internal server error. Face Manager attempted to recover "
-                    "automatically. See the error log for details."
-                )
-            },
-            status_code=500,
-        )
+        return _unhandled_api_error(request)
     finally:
+        slow_requests.end(slow_request)
         if read_admitted:
             library.finish_read()
         if track_foreground:
@@ -2544,7 +2546,8 @@ def api_import_database(
         with library.state_lock:
             library.restoring = restore_gate = True
             library.generation += 1
-            _pending_image_geometry.clear()
+            image_geometry.clear()
+        image_geometry.wait_for_saves()
         photo_source_monitor.invalidate()
         photo_work.reset_boost()
         photo_work.wake_waiters()
@@ -3074,6 +3077,11 @@ app.include_router(create_suggestions_router(
 ))
 
 
+app.include_router(create_person_batch_router(
+    safe_cluster_mutation=safe_cluster_mutation, handle_sqlite_write_contention=_handle_sqlite_write_contention,
+    shared_library_preview=shared_library_preview, notify_clusters_changed=notify_clusters_changed,
+    mark_cluster_assignments_dirty=mark_cluster_assignments_dirty, reset_import_resources=reset_import_resources,
+))
 app.include_router(create_reclustering_router(safe_cluster_mutation, idle_recluster_scheduler, schedule_full_recluster))
 
 
@@ -3142,14 +3150,15 @@ def api_assign_person_to_cluster(cluster_id: int, data: dict = Body(...)):
 
 
 @app.patch("/api/clusters/{cluster_id}")
-@safe_cluster_mutation
+@safe_cluster_mutation(interactive=True)
 def api_rename_cluster(cluster_id: int, data: dict = Body(...)):
     """Rename one cluster."""
     label = data.get("label") or data.get("cluster_label") or data.get("clusterLabel")
     if not label or not str(label).strip():
         raise HTTPException(status_code=400, detail="Gib einen Namen für die Gesichtsgruppe ein.")
     try:
-        rename_cluster(cluster_id, str(label))
+        with _handle_sqlite_write_contention():
+            rename_cluster(cluster_id, str(label))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except LookupError as exc:
@@ -3213,11 +3222,11 @@ _SHARED_FACE_HISTORY_BLOCK = "Rückgängig und Wiederholen sind bei schreibend a
 
 
 @app.get("/api/faces/action-history")
-def api_face_action_history():
+def api_face_action_history(limit: Annotated[int, Query(ge=1, le=50)] = 10):
     generation = library.get_generation()
     library_id = get_person_suggestion_epoch()
     with shared_library_preview.local_face_history_allowed() as allowed:
-        result = face_action_history(library_id, blocked_reason=None if allowed else _SHARED_FACE_HISTORY_BLOCK)
+        result = face_action_history(library_id, blocked_reason=None if allowed else _SHARED_FACE_HISTORY_BLOCK, limit=limit)
     library.get_generation(generation)
     return result
 
@@ -3236,7 +3245,8 @@ def _replay_face_action(selection: _FaceActionReplay, *, redo: bool):
         if not allowed:
             raise HTTPException(status_code=409, detail=_SHARED_FACE_HISTORY_BLOCK)
         try:
-            result = replay_face_action(selection.action_id, selection.revision, selection.library_id, redo=redo)
+            with _handle_sqlite_write_contention():
+                result = replay_face_action(selection.action_id, selection.revision, selection.library_id, redo=redo)
         except FaceActionConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
     reset_import_resources()
@@ -3249,13 +3259,13 @@ def _replay_face_action(selection: _FaceActionReplay, *, redo: bool):
 
 
 @app.post("/api/faces/action-history/undo")
-@safe_cluster_mutation
+@safe_cluster_mutation(interactive=True)
 def api_undo_face_action(selection: _FaceActionReplay):
     return _replay_face_action(selection, redo=False)
 
 
 @app.post("/api/faces/action-history/redo")
-@safe_cluster_mutation
+@safe_cluster_mutation(interactive=True)
 def api_redo_face_action(selection: _FaceActionReplay):
     return _replay_face_action(selection, redo=True)
 
@@ -3349,8 +3359,12 @@ def api_batch_update_faces(data: dict = Body(...)):
             else:
                 response = {"status": "ok", response_field: result}
         elif action == "restore_to_manual_review":
-            updated = restore_faces_to_manual_review(face_ids, expected_faces=expected_faces)
-            response = {"status": "ok", "updated_count": updated}
+            with shared_library_preview.local_face_history_allowed() as record_history:
+                result = restore_faces_to_manual_review(
+                    face_ids, expected_faces=expected_faces, record_history=record_history, history_action="restore_to_review",
+                )
+            updated, history_action = result if record_history else (result, None)
+            response = {"status": "ok", "updated_count": updated, **({"history_action": history_action} if record_history else {})}
         else:
             raise HTTPException(status_code=400, detail="Diese Aktion ist nicht verfügbar.")
     except (StaleFaceAssignmentError, StalePersonRenameTargetError) as exc:
@@ -3453,7 +3467,7 @@ def _archive_assignment_review_item(candidate: dict) -> dict:
 
 
 def _assignment_review_page(person_id, face_id, offset, scan_after, include_weak_pairs, include_profile_comparisons,
-                            page_source, page_generation):
+                            page_source, page_generation, limit, person_sort):
     with closing(get_conn()) as conn:
         conn.execute("BEGIN")
         generation = assignment_review_page_generation(conn)
@@ -3463,20 +3477,20 @@ def _assignment_review_page(person_id, face_id, offset, scan_after, include_weak
         hints, status = None, None
         if page_source != "window" and can_use_cache:
             hints, status = cached_assignment_review(
-                person_id=person_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE,
-                profile_comparisons=include_profile_comparisons, connection=conn,
+                person_id=person_id, offset=offset, limit=limit,
+                profile_comparisons=include_profile_comparisons, connection=conn, person_sort=person_sort,
             )
         if page_source == "cache" and hints is None:
             raise HTTPException(status_code=409, detail="Die Prüfung hat sich geändert. Lade die Hinweise ab Seite eins.")
         source = "cache" if hints is not None else "window"
         if hints is None:
-            parameters = dict(offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE, scan_after=scan_after, connection=conn)
+            parameters = dict(offset=offset, limit=limit, scan_after=scan_after, connection=conn)
             if include_weak_pairs:
                 hints = list_weak_pair_review(**parameters)
             elif include_profile_comparisons:
-                hints = list_profile_comparisons(person_id=person_id, face_id=face_id, **parameters)
+                hints = list_profile_comparisons(person_id=person_id, face_id=face_id, person_sort=person_sort, **parameters)
             else:
-                hints = list_assignment_review(person_id=person_id, face_id=face_id, **parameters)
+                hints = list_assignment_review(person_id=person_id, face_id=face_id, person_sort=person_sort, **parameters)
                 if status is None:
                     status = assignment_review_status(connection=conn)
         if include_weak_pairs or include_profile_comparisons:
@@ -3495,6 +3509,9 @@ def api_assignment_review(
     include_profile_comparisons: bool = False,
     page_source: Literal["window", "cache"] | None = None,
     page_generation: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
+    include_archive: bool = True,
+    limit: Annotated[int | None, Query(ge=1, le=_ASSIGNMENT_REVIEW_PAGE)] = None,
+    person_sort: Literal["asc", "desc"] | None = None,
 ):
     generation = library.get_generation()
     library_id = get_person_suggestion_epoch()
@@ -3514,13 +3531,16 @@ def api_assignment_review(
         raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.")
     hints, review_status = _assignment_review_page(
         person_id, face_id, offset, scan_after, include_weak_pairs, include_profile_comparisons, page_source, page_generation,
+        _ASSIGNMENT_REVIEW_PAGE if limit is None else limit, person_sort,
     )
     backups = {
         "candidates": [], "conflicts": [], "review_count": 0, "has_more": False,
         "checked_backups": 0, "skipped_conflicts": 0, "dismissed_count": 0, "latest_batch": None,
-    } if include_weak_pairs or include_profile_comparisons else preview_archive_repair(
+    } if not include_archive or include_weak_pairs or include_profile_comparisons else preview_archive_repair(
         person_id=person_id, face_id=face_id, offset=archive_offset, limit=_ASSIGNMENT_REVIEW_PAGE, include_conflicts=True,
+        person_sort=person_sort,
     )
+    archive_items = backups.get("ordered_items", backups["candidates"] + backups["conflicts"])
     with shared_library_preview.local_face_history_allowed() as history_available:
         result = {
             **hints, "library_id": library_id, "face": face,
@@ -3528,7 +3548,7 @@ def api_assignment_review(
             "history_available": history_available,
             "history_blocked_reason": None if history_available else _SHARED_FACE_HISTORY_BLOCK,
             "archive": {
-                "items": [_archive_assignment_review_item(item) for item in backups["candidates"] + backups["conflicts"]],
+                "items": [_archive_assignment_review_item(item) for item in archive_items],
                 "total": backups["review_count"], "has_more": backups["has_more"],
                 "checked_backups": backups["checked_backups"], "skipped_conflicts": backups["skipped_conflicts"],
                 "dismissed_count": backups["dismissed_count"], "latest_batch": backups["latest_batch"],
@@ -3938,54 +3958,6 @@ def _registered_preview(preview_id: int, face: bool):
     return image_id, content_hash, bbox, cached, needs_geometry
 
 
-def _try_save_image_geometry(key: tuple[int, str], geometry: tuple[int, int, int]) -> bool:
-    try:
-        save_missing_image_geometry(*key, geometry)
-    except sqlite3.Error as exc:
-        message = str(exc).lower()
-        if isinstance(exc, sqlite3.OperationalError) and ("locked" in message or "busy" in message):
-            return False
-        logger.warning("Could not store photo dimensions for image %s", key[0], exc_info=True)
-    return True
-
-
-def _schedule_image_geometry_retry() -> None:
-    global _image_geometry_timer
-    if _image_geometry_timer is None:
-        _image_geometry_timer = threading.Timer(_IMAGE_GEOMETRY_RETRY_SECONDS, _retry_image_geometry)
-        _image_geometry_timer.daemon = True
-        _image_geometry_timer.start()
-
-
-def _retry_image_geometry() -> None:
-    global _image_geometry_timer
-    with library.state_lock:
-        _image_geometry_timer = None
-        if library.restoring or library.recovery_required:
-            return
-        for key in list(_pending_image_geometry)[:_IMAGE_GEOMETRY_RETRY_BATCH]:
-            if not _try_save_image_geometry(key, _pending_image_geometry[key]):
-                break
-            del _pending_image_geometry[key]
-        if _pending_image_geometry:
-            _schedule_image_geometry_retry()
-
-
-def _remember_image_geometry(
-    image_id: int, content_hash: str, geometry: tuple[int, int, int], generation: int,
-) -> None:
-    key = (image_id, content_hash)
-    with library.state_lock:
-        if library.restoring or library.recovery_required or generation != library.generation:
-            return
-        if not _pending_image_geometry and _try_save_image_geometry(key, geometry):
-            return
-        _pending_image_geometry[key] = geometry
-        if len(_pending_image_geometry) > _MAX_PENDING_IMAGE_GEOMETRY:
-            _pending_image_geometry.popitem(last=False)
-        _schedule_image_geometry_retry()
-
-
 def _load_registered_preview(image_id: int, content_hash: str, generation: int):
     library.get_generation(generation)
     locations = list_image_locations([image_id], include_source_hash=True).get(image_id, ())
@@ -4087,7 +4059,7 @@ def _render_registered_previews(batch: PreviewBatch, image_id: int, content_hash
                 if not validated:
                     guard()
                 if request.needs_geometry and not saved_geometry:
-                    _remember_image_geometry(image_id, content_hash, geometry, generation)
+                    image_geometry.remember(image_id, content_hash, geometry, generation)
                     saved_geometry = True
                 batch.finish(request, path)
             except (OSError, ValueError) as error:
@@ -4383,7 +4355,7 @@ def _resolve_image_geometry(image_id: int, content_hash: str | None, generation:
             geometry = read_verified_preview_geometry(path, location.get("source_hash", content_hash))
         except (OSError, ValueError, Image.DecompressionBombError):
             continue
-        _remember_image_geometry(image_id, content_hash, geometry, generation)
+        image_geometry.remember(image_id, content_hash, geometry, generation)
         return geometry, path
     return None, None
 
@@ -4399,8 +4371,7 @@ async def get_image_detail(request: Request, image_id: int, resolve_geometry: bo
     geometry = _stored_image_geometry(rows[0])
     content_hash = rows[0]["content_hash"]
     if geometry is None:
-        with library.state_lock:
-            geometry = _pending_image_geometry.get((image_id, content_hash))
+        geometry = image_geometry.get((image_id, content_hash))
     if geometry is None and any(row["face_id"] is not None for row in rows):
         geometry, path = await _run_source_work(
             partial(_resolve_image_geometry, image_id, content_hash, generation),
@@ -4426,8 +4397,7 @@ def _registered_face_preview(image_id: int, source) -> FacePreview | None:
         return None
     geometry = _stored_image_geometry(source)
     if geometry is None:
-        with library.state_lock:
-            geometry = _pending_image_geometry.get((image_id, content_hash))
+        geometry = image_geometry.get((image_id, content_hash))
     if geometry is None:
         return None
     cached = get_cached_image_thumbnail(image_id, content_hash)
@@ -4615,21 +4585,20 @@ async def api_face_box_suggestions(
 
 @app.get("/api/faces/{face_id}/image")
 def api_face_image(request: Request, face_id: int, proposal_token: str | None = None):
-    """Resolve a face used in a proposal to its original photo context."""
-    with library.write_lock:
-        if proposal_token is not None and not is_person_suggestion_epoch_current(proposal_token):
-            raise HTTPException(status_code=409, detail="Die Bibliothek hat sich geändert. Lade den Vorschlag neu.")
-        conn = get_conn()
-        try:
-            row = conn.execute("SELECT image_id FROM face WHERE id = ?", (face_id,)).fetchone()
-        finally:
-            conn.close()
-        if row is None:
-            raise HTTPException(status_code=404, detail="Das Gesicht wurde nicht gefunden.")
-        image = api_image_detail(request, int(row["image_id"]))
-        if not any(face["id"] == face_id for face in image["faces"]):
-            raise HTTPException(status_code=404, detail="Das Gesicht wurde nicht gefunden.")
-        return image
+    """Resolve a face used in a proposal to its original photo context.
+
+    Read admission fences a library change, so this never waits for the writer.
+    """
+    if proposal_token is not None and not is_person_suggestion_epoch_current(proposal_token):
+        raise HTTPException(status_code=409, detail="Die Bibliothek hat sich geändert. Lade den Vorschlag neu.")
+    with closing(get_conn()) as conn:
+        row = conn.execute("SELECT image_id FROM face WHERE id = ?", (face_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Das Gesicht wurde nicht gefunden.")
+    image = api_image_detail(request, int(row["image_id"]))
+    if not any(face["id"] == face_id for face in image["faces"]):
+        raise HTTPException(status_code=404, detail="Das Gesicht wurde nicht gefunden.")
+    return image
 
 
 app.include_router(albums_router)
@@ -4640,6 +4609,7 @@ app.include_router(create_import_sources_router(import_sources, get_display_plat
 
 app.include_router(create_persons_router(
     safe_cluster_mutation=safe_cluster_mutation,
+    handle_sqlite_write_contention=_handle_sqlite_write_contention,
     shared_library_preview=shared_library_preview,
     reset_import_resources=reset_import_resources,
     notify_clusters_changed=notify_clusters_changed,

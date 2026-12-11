@@ -1,8 +1,10 @@
 import sqlite3
 import tempfile
+import threading
 import unittest
 from contextlib import closing, nullcontext
 from pathlib import Path
+from time import monotonic
 from unittest.mock import patch
 
 import numpy as np
@@ -10,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from backend import app
 from backend.db import schema
-from backend.services import person_suggestions, storage
+from backend.services import person_directory, person_suggestions, storage
 
 
 class InteractiveWriteContentionTest(unittest.TestCase):
@@ -127,6 +129,78 @@ class InteractiveWriteContentionTest(unittest.TestCase):
             set_runtime_level.assert_called_once_with("WARNING")
             self.assertEqual(preferences["ui_theme"], "dark")
             self.assertEqual(preferences["last_seen_changelog_version"], app.APP_VERSION)
+
+    def test_person_management_reports_a_busy_library_and_can_be_retried(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(schema, "DB_PATH", str(Path(directory) / "library.sqlite")):
+                schema.init_db(scan_sources=False)
+                with closing(schema.get_conn()) as conn, conn:
+                    conn.executemany("INSERT INTO person (id, name) VALUES (?, ?)", [(1, "Anna"), (2, "Ben")])
+                    conn.executemany("INSERT INTO cluster (id, person_id) VALUES (?, ?)", [(1, 1), (2, 2)])
+                    for face_id, cluster_id in ((1, 1), (2, 2)):
+                        conn.execute("INSERT INTO image (id, path, directory, filename) VALUES (?, ?, '/p', ?)",
+                                     (face_id, f"/p/{face_id}.jpg", f"{face_id}.jpg"))
+                        conn.execute("INSERT INTO face (id, image_id, cluster_id) VALUES (?, ?, ?)",
+                                     (face_id, face_id, cluster_id))
+
+                def short_wait():
+                    conn = schema.get_conn()
+                    conn.execute("PRAGMA busy_timeout = 10")
+                    return conn
+
+                rename = ("PATCH", "/api/persons/1", {"first_name": "Anne", "last_name": None, "nickname": None, "name": "Anne",
+                                                      "expected_name": "Anna"})
+                remove = ("DELETE", "/api/persons/2?reassignment_group=unassigned", None)
+                rename_group = ("PATCH", "/api/clusters/1", {"label": "Familie"})
+                with (closing(TestClient(app.app)) as client,
+                      closing(schema.get_conn()) as writer,
+                      patch.object(storage, "get_conn", side_effect=short_wait),
+                      patch.object(person_directory, "get_conn", side_effect=short_wait),
+                      patch.object(app.shared_library_preview, "local_face_history_allowed",
+                                   return_value=nullcontext(False))):
+                    def submit(method, path, data):
+                        return client.request(method, path, json=data) if data is not None else client.request(method, path)
+
+                    writer.execute("BEGIN IMMEDIATE")
+                    try:
+                        for request in (rename, remove, rename_group):
+                            with self.subTest(path=request[1]):
+                                response = submit(*request)
+                                self.assertEqual(response.status_code, 503, response.text)
+                                self.assertEqual(response.headers["Retry-After"], "2")
+                                self.assertIn("Versuche es gleich erneut", response.json()["detail"])
+                    finally:
+                        writer.rollback()
+                    self.assertEqual(dict(writer.execute("SELECT id, name FROM person")), {1: "Anna", 2: "Ben"})
+
+                    for request in (rename, remove, rename_group):
+                        response = submit(*request)
+                        self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(dict(writer.execute("SELECT id, name FROM person")), {1: "Anne"})
+                    self.assertEqual(writer.execute("SELECT label FROM cluster WHERE id = 1").fetchone()[0], "Familie")
+
+                    # A group rename must not queue behind a long library write (#271).
+                    held, release = threading.Event(), threading.Event()
+
+                    def hold_library():
+                        with app.library.write_lock:
+                            held.set()
+                            release.wait(5)
+
+                    holder = threading.Thread(target=hold_library)
+                    holder.start()
+                    try:
+                        held.wait(5)
+                        started = monotonic()
+                        response = submit("PATCH", "/api/clusters/1", {"label": "Urlaub"})
+                        self.assertEqual(response.status_code, 503, response.text)
+                        self.assertEqual(response.headers["Retry-After"], "2")
+                        self.assertLess(monotonic() - started, 2)
+                    finally:
+                        release.set()
+                        holder.join()
+                    self.assertEqual(writer.execute(
+                        "SELECT cluster_id, review_status FROM face WHERE id = 2").fetchone()[1], "active")
 
     def test_other_sqlite_errors_are_not_reported_as_contention(self):
         with self.assertRaisesRegex(sqlite3.OperationalError, "no such table"):

@@ -4,6 +4,7 @@ from io import BytesIO
 import tempfile
 import threading
 import unittest
+from collections import OrderedDict
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
@@ -201,8 +202,8 @@ class ImageDetailWithoutFacesTest(unittest.IsolatedAsyncioTestCase):
         with (
             tempfile.TemporaryDirectory() as temp_dir,
             patch("backend.services.image_thumbnails.get_data_root", side_effect=lambda: Path(temp_dir)),
-            patch.object(app, "_pending_image_geometry", app.OrderedDict()),
-            patch.object(app, "_schedule_image_geometry_retry") as schedule,
+            patch.object(app.image_geometry, "_pending", OrderedDict()),
+            patch.object(app.image_geometry, "_schedule_retry") as schedule,
         ):
             self._prepare_geometry_photo(temp_dir, registered=True)
             request = SimpleNamespace(headers={})
@@ -225,8 +226,8 @@ class ImageDetailWithoutFacesTest(unittest.IsolatedAsyncioTestCase):
                 finally:
                     writer.rollback()
 
-                app._retry_image_geometry()
-                self.assertFalse(app._pending_image_geometry)
+                app.image_geometry.retry()
+                self.assertFalse(app.image_geometry._pending)
                 self.assertEqual(app.api_image_detail(request, 85)["image_width"], 80)
 
     async def test_geometry_resolves_legacy_and_cached_previews_without_saved_dimensions(self):
@@ -238,7 +239,7 @@ class ImageDetailWithoutFacesTest(unittest.IsolatedAsyncioTestCase):
                     patch.object(schema, "DB_PATH", str(Path(temp_dir) / "geometry.sqlite")),
                     patch("backend.services.image_thumbnails.get_data_root", return_value=Path(temp_dir)),
                 ):
-                    with patch.object(app, "_remember_image_geometry"):
+                    with patch.object(app.image_geometry, "remember"):
                         self.assertEqual((await app.get_image_thumbnail(85, request)).status_code, 200)
                     self.assertIsNone(app.api_image_detail(request, 85)["image_width"])
                     detail = await app.get_image_detail(request, 85, resolve_geometry=True)

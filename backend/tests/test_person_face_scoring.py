@@ -1,0 +1,439 @@
+import json
+import tempfile
+import unittest
+from contextlib import ExitStack, closing
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import numpy as np
+from fastapi import HTTPException, Response
+
+from backend import app
+from backend.db import schema
+from backend.services import background_pass, person_face_scoring as scoring, reclustering
+from backend.services import face_action_history as history
+from backend.services.capture_evidence import CaptureEvidence
+from backend.services.person_suggestions import get_person_suggestion_epoch
+from backend.tests.router_endpoints import person_batch_endpoints
+
+
+def _vector(axis, rng, noise=0.02, mix=None):
+    vector = np.zeros(512, dtype=np.float32)
+    vector[axis] = 1.0
+    if mix is not None:
+        vector[mix] = 1.0
+    vector += noise * rng.standard_normal(512).astype(np.float32)
+    return vector / np.linalg.norm(vector)
+
+
+class VoteTest(unittest.TestCase):
+    def test_copies_and_bursts_form_one_capture(self):
+        moment = __import__("datetime").datetime(2024, 5, 1, 12, 0, 0)
+        delta = __import__("datetime").timedelta
+        evidence = [
+            CaptureEvidence(1, "a", None, "/x", moment),
+            CaptureEvidence(2, None, None, "/x", moment + delta(seconds=2)),
+            CaptureEvidence(3, "a", None, "/y", None),
+            CaptureEvidence(4, None, None, "/x", moment + delta(seconds=30)),
+            CaptureEvidence(5, None, None, "/z", moment + delta(seconds=1)),
+        ]
+        groups = scoring.capture_groups(evidence)
+        self.assertEqual(groups[0], groups[1])
+        self.assertEqual(groups[0], groups[2])
+        self.assertEqual(len({groups[0], groups[3], groups[4]}), 3)
+
+    def test_burst_duplicates_vote_once(self):
+        rng = np.random.default_rng(1)
+        # Ten frames of one burst for person 1 are closest, but count as one vote.
+        vectors = np.vstack([_vector(0, rng, 0.01) for _ in range(10)] + [_vector(0, rng, 0.03) for _ in range(8)])
+        persons = np.asarray([1] * 10 + [2] * 8)
+        groups = np.asarray([0] * 10 + list(range(1, 9)))
+        refs = scoring._References.build(vectors, persons, groups, np.full(18, -1))
+        result = scoring._vote(_vector(0, rng, 0.01)[None, :], refs)
+        best, votes, *_ = scoring._winners(result)
+        self.assertEqual(int(refs.persons[best[0]]), 2)
+        self.assertEqual(int(result.votes[0, 0]), 1)
+        self.assertEqual(int(votes[0]), 8)
+        self.assertEqual(int(result.counted[0]), 9)
+
+    def test_vote_rule_requires_majority_and_distance(self):
+        rng = np.random.default_rng(2)
+        vectors = np.vstack([_vector(0, rng) for _ in range(10)] + [_vector(1, rng) for _ in range(10)])
+        refs = scoring._References.build(vectors, np.asarray([1] * 10 + [2] * 10), np.arange(20), np.full(20, -1))
+        queries = np.vstack([_vector(0, rng), _vector(0, rng, mix=1), _vector(7, rng)])
+        result = scoring._vote(queries, refs, min_similarity=1 - scoring.MAX_DISTANCE)
+        best, votes, distance, _, second_distance = scoring._winners(result)
+        qualifies = scoring._qualifies(votes, distance, second_distance - distance)
+        # The far face cannot reach any named face and is skipped before voting.
+        self.assertEqual(result.rows.tolist(), [0, 1])
+        self.assertEqual(qualifies.tolist(), [True, False])
+        self.assertEqual(int(refs.persons[best[0]]), 1)
+        self.assertGreater(second_distance[0] - distance[0], 0.5)
+
+
+class PersonFaceScoringTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        database = patch.object(schema, "DB_PATH", str(Path(directory.name) / "database.sqlite"))
+        database.start()
+        self.addCleanup(database.stop)
+        schema.init_db()
+        scoring.reset_person_face_scores()
+        self.addCleanup(scoring.reset_person_face_scores)
+        self.rng = np.random.default_rng(7)
+        self.image_number = 0
+        self.anna, anna_cluster = self._group("Anna")
+        self.ben, ben_cluster = self._group("Ben")
+        self.anna_faces = self._faces(anna_cluster, [_vector(0, self.rng) for _ in range(12)])
+        self.ben_faces = self._faces(ben_cluster, [_vector(1, self.rng) for _ in range(12)])
+        _, self.pair_cluster = self._group()
+        _, self.single_cluster = self._group()
+        _, self.ben_cluster_open = self._group()
+        _, self.other_cluster = self._group()
+        self.pair = self._faces(self.pair_cluster, [_vector(0, self.rng) for _ in range(2)])
+        self.single = self._faces(self.single_cluster, [_vector(0, self.rng)])
+        self.open_ben = self._faces(self.ben_cluster_open, [_vector(1, self.rng)])
+        self.ambiguous, self.stranger = self._faces(
+            self.other_cluster, [_vector(0, self.rng, mix=1), _vector(9, self.rng)],
+        )
+
+    def _group(self, name=None):
+        with closing(schema.get_conn()) as conn, conn:
+            person_id = conn.execute("INSERT INTO person(name) VALUES (?)", (name,)).lastrowid if name else None
+            return person_id, conn.execute("INSERT INTO cluster(person_id) VALUES (?)", (person_id,)).lastrowid
+
+    def _faces(self, cluster_id, vectors):
+        ids = []
+        with closing(schema.get_conn()) as conn, conn:
+            for vector in vectors:
+                self.image_number += 1
+                image_id = conn.execute(
+                    "INSERT INTO image(path, directory, filename) VALUES (?, '/pictures', ?)",
+                    (f"/pictures/{self.image_number}.jpg", f"{self.image_number}.jpg"),
+                ).lastrowid
+                ids.append(conn.execute(
+                    "INSERT INTO face(image_id, cluster_id, embedding, bbox_x, bbox_y, bbox_w, bbox_h)"
+                    " VALUES (?, ?, ?, 10, 10, 50, 50)",
+                    (image_id, cluster_id, vector.astype(np.float32).tobytes()),
+                ).lastrowid)
+        return ids
+
+    def _sql(self, statement, parameters=()):
+        with closing(schema.get_conn()) as conn, conn:
+            return [tuple(row) for row in conn.execute(statement, parameters).fetchall()]
+
+    def _refresh(self):
+        self.assertTrue(scoring.refresh_person_face_scores())
+        return scoring.get_person_batch_suggestions()
+
+    def _entry(self, result, person_id):
+        return next((item for item in result["items"] if item["person_id"] == person_id), None)
+
+    def _owner(self, face_id):
+        return self._sql(
+            "SELECT c.person_id FROM face f LEFT JOIN cluster c ON c.id = f.cluster_id WHERE f.id = ?", (face_id,),
+        )[0][0]
+
+    def test_scoring_proposes_singletons_and_pairs_but_not_ambiguous_or_far_faces(self):
+        result = self._refresh()
+        self.assertTrue(result["reviewable"])
+        self.assertFalse(result["pending"])
+        anna = self._entry(result, self.anna)
+        self.assertEqual(anna["person_name"], "Anna")
+        self.assertEqual(anna["face_count"], 3)
+        self.assertEqual(anna["group_count"], 2)
+        self.assertEqual({group["cluster_id"] for group in anna["groups"]}, {self.pair_cluster, self.single_cluster})
+        self.assertEqual(sorted(face for group in anna["groups"] for face in group["face_ids"]), sorted(self.pair + self.single))
+        confidences = [group["confidence"] for group in anna["groups"]]
+        self.assertEqual(confidences, sorted(confidences, reverse=True))
+        for group in anna["groups"]:
+            self.assertGreaterEqual(group["min_votes"], scoring.MIN_VOTES)
+            self.assertLessEqual(group["best_distance"], scoring.MAX_DISTANCE)
+            self.assertEqual(group["preview_face_ids"], group["face_ids"][:scoring.PREVIEW_LIMIT])
+        self.assertEqual(self._entry(result, self.ben)["face_count"], 1)
+        proposed = {face for item in result["items"] for group in item["groups"] for face in group["face_ids"]}
+        self.assertNotIn(self.ambiguous, proposed)
+        self.assertNotIn(self.stranger, proposed)
+        # Paging keeps responses small.
+        page = scoring.get_person_batch_suggestions(limit=1, group_limit=1)
+        self.assertEqual(page["total"], 2)
+        self.assertEqual(len(page["items"]), 1)
+        self.assertEqual(len(page["items"][0]["groups"]), 1)
+
+    def test_rejections_separations_and_dismissals_rule_out_the_person(self):
+        self._sql("INSERT INTO face_person_rejection(face_id, person_id) VALUES (?, ?)", (self.single[0], self.anna))
+        self._sql("INSERT INTO face_pair_separation VALUES (?, ?)", tuple(sorted((self.anna_faces[0], self.pair[0]))))
+        result = self._refresh()
+        self.assertEqual(
+            [face for group in self._entry(result, self.anna)["groups"] for face in group["face_ids"]], [self.pair[1]],
+        )
+        # A dismissal applies immediately, without a new scoring pass.
+        self.assertEqual(scoring.dismiss_person_batch(self.ben, self.open_ben), 1)
+        self.assertIsNone(self._entry(scoring.get_person_batch_suggestions(), self.ben))
+        # Separations recorded after publication also apply immediately.
+        self._sql("INSERT INTO face_pair_separation VALUES (?, ?)", tuple(sorted((self.anna_faces[1], self.pair[1]))))
+        self.assertEqual(scoring.get_person_batch_suggestions()["items"], [])
+
+    def _endpoints(self, stack):
+        self.notify = stack.enter_context(patch.object(app, "notify_clusters_changed"))
+        self.dirty = stack.enter_context(patch.object(app, "mark_cluster_assignments_dirty"))
+        stack.enter_context(patch.object(app, "reset_import_resources"))
+        return person_batch_endpoints()
+
+    def _accept(self, endpoints, entry, face_ids, **extra):
+        return endpoints["api_accept_person_batch_suggestions"]({
+            "person_id": entry["person_id"], "token": entry["token"], "face_ids": face_ids, **extra,
+        })
+
+    def test_accept_is_atomic_undoable_and_rejects_stale_tokens(self):
+        result = self._refresh()
+        anna = self._entry(result, self.anna)
+        with ExitStack() as stack:
+            endpoints = self._endpoints(stack)
+            for faces in ([*self.pair, self.stranger], [*self.pair, *self.open_ben]):
+                with self.assertRaises(HTTPException) as error:
+                    self._accept(endpoints, anna, faces)
+                self.assertEqual(error.exception.status_code, 409)
+            with self.assertRaises(HTTPException) as error:
+                self._accept(endpoints, dict(anna, token=anna["token"][:-1] + "0"), self.pair)
+            self.assertEqual(error.exception.status_code, 409)
+            self.assertEqual({self._owner(face) for face in self.pair + self.single}, {None})
+            self.notify.assert_not_called()
+
+            accepted = self._accept(endpoints, anna, self.pair + self.single, record_history=True)
+            self.assertEqual(accepted["accepted_count"], 3)
+            self.assertEqual(len(accepted["cluster_ids"]), 2)
+            self.assertEqual(accepted["history_action"]["action"], "accept_person_batch")
+            self.assertEqual(accepted["history_action"]["person_name"], "Anna")
+            self.notify.assert_called_once_with("accept_person_batch_suggestions")
+        self.assertEqual({self._owner(face) for face in self.pair + self.single}, {self.anna})
+        self.assertEqual(
+            {row[0] for row in self._sql("SELECT person_id FROM recluster_dirty_person")}, {self.anna},
+        )
+        self.assertEqual({row[0] for row in self._sql(
+            "SELECT provenance FROM face_assignment_metadata WHERE face_id IN (?, ?, ?)", (*self.pair, *self.single),
+        )}, {"accepted"})
+
+        library = get_person_suggestion_epoch()
+        snapshot = history.face_action_history(library)
+        history.replay_face_action(accepted["history_action"]["id"], snapshot["revision"], library)
+        self.assertEqual(
+            {face: self._sql("SELECT cluster_id FROM face WHERE id = ?", (face,))[0][0] for face in self.pair + self.single},
+            {**{face: self.pair_cluster for face in self.pair}, self.single[0]: self.single_cluster},
+        )
+        self.assertEqual({self._owner(face) for face in self.pair + self.single}, {None})
+
+    def test_unrelated_change_makes_the_batch_stale_until_rescored(self):
+        anna = self._entry(self._refresh(), self.anna)
+        self._sql("UPDATE person SET name = 'Anna B.' WHERE id = ?", (self.anna,))
+        stale = scoring.get_person_batch_suggestions()
+        self.assertEqual((stale["pending"], stale["reviewable"], stale["items"]), (True, False, []))
+        with ExitStack() as stack:
+            endpoints = self._endpoints(stack)
+            with self.assertRaises(HTTPException) as error:
+                self._accept(endpoints, anna, self.pair)
+            self.assertEqual(error.exception.status_code, 409)
+            self.assertIn("geändert", error.exception.detail)
+            fresh = self._entry(self._refresh(), self.anna)
+            self.assertEqual(fresh["token"], anna["token"])
+            self.assertEqual(self._accept(endpoints, fresh, self.pair)["accepted_count"], 2)
+
+    def test_consecutive_batches_continue_on_one_snapshot(self):
+        result = self._refresh()
+        anna, ben = self._entry(result, self.anna), self._entry(result, self.ben)
+        with ExitStack() as stack:
+            endpoints = self._endpoints(stack)
+            self._accept(endpoints, anna, self.pair)
+            following = scoring.get_person_batch_suggestions()
+            self.assertEqual((following["pending"], following["reviewable"]), (True, True))
+            self.assertEqual(self._entry(following, self.anna)["face_count"], 1)
+            self.assertEqual(self._accept(endpoints, ben, self.open_ben)["accepted_count"], 1)
+        self.assertEqual(self._owner(self.open_ben[0]), self.ben)
+
+    def test_continuation_stops_when_a_new_face_could_change_the_vote(self):
+        _, cluster = self._group()
+        near_anna = self._faces(cluster, [_vector(0, self.rng) for _ in range(9)])
+        result = self._refresh()
+        anna = self._entry(result, self.anna)
+        snapshot = scoring._current_snapshot()
+        # Simulate an accepted batch for Ben made of faces right next to Anna's proposals.
+        self._sql("UPDATE person SET name = 'Ben B.' WHERE id = ?", (self.ben,))
+        with closing(schema.get_conn()) as conn:
+            snapshot.continued_generation = scoring._generation(conn)
+        snapshot.newly_named.append((self.ben, np.vstack([_vector(0, self.rng, 0.0)])))
+        with ExitStack() as stack:
+            endpoints = self._endpoints(stack)
+            with self.assertRaises(HTTPException) as error:
+                self._accept(endpoints, anna, near_anna[:1])
+            self.assertEqual((error.exception.status_code, error.exception.detail), (409, scoring.OUTDATED_MESSAGE))
+            # Faces far from the newly named ones remain acceptable on the same snapshot.
+            snapshot.newly_named[-1] = (self.ben, np.vstack([_vector(1, self.rng, 0.0)]))
+            self.assertEqual(self._accept(endpoints, anna, near_anna[:1])["accepted_count"], 1)
+
+    def test_dismissals_persist_across_a_recluster(self):
+        anna = self._entry(self._refresh(), self.anna)
+        with ExitStack() as stack:
+            endpoints = self._endpoints(stack)
+            dismissed = endpoints["api_dismiss_person_batch_suggestions"]({"person_id": self.anna, "face_ids": self.single})
+            self.assertEqual(dismissed, {"status": "ok", "dismissed_count": 1})
+            self.notify.assert_called_once_with("dismiss_person_batch_suggestions")
+            with self.assertRaises(HTTPException) as error:
+                endpoints["api_dismiss_person_batch_suggestions"]({"person_id": 999, "face_ids": self.single})
+            self.assertEqual(error.exception.status_code, 404)
+        before = {face: self._sql("SELECT cluster_id FROM face WHERE id = ?", (face,))[0][0] for face in self.single}
+        reclustering.recluster_all_active_faces()
+        after = {face: self._sql("SELECT cluster_id FROM face WHERE id = ?", (face,))[0][0] for face in self.single}
+        self.assertNotEqual(before, after)
+        self.assertEqual(self._sql("SELECT face_id, person_id FROM person_batch_dismissal"), [(self.single[0], self.anna)])
+        refreshed = self._refresh()
+        proposed = {face for group in self._entry(refreshed, self.anna)["groups"] for face in group["face_ids"]}
+        self.assertNotIn(self.single[0], proposed)
+        self.assertTrue(set(self.pair) <= proposed)
+        self.assertNotEqual(anna["token"], self._entry(refreshed, self.anna)["token"])
+
+    def _clara_with_foreign_block(self):
+        """Clara: a core of 21 faces in two groups and a coherent block of 9 strangers."""
+        clara, first = self._group("Clara")
+        _, second = self._group()
+        _, block = self._group()
+        self._sql("UPDATE cluster SET person_id = ? WHERE id IN (?, ?)", (clara, second, block))
+        core = self._faces(first, [_vector(3, self.rng) for _ in range(11)])
+        core += self._faces(second, [_vector(3, self.rng) for _ in range(10)])
+        strangers = self._faces(block, [_vector(5, self.rng) for _ in range(9)])
+        self._sql(
+            "INSERT INTO face_assignment_metadata(face_id, provenance) SELECT value, 'manual' FROM json_each(?)",
+            (json.dumps(strangers),),
+        )
+        return clara, block, core, strangers
+
+    def test_coherent_foreign_block_ranks_first_and_cannot_vouch_for_itself(self):
+        clara, block, core, strangers = self._clara_with_foreign_block()
+        _, open_group = self._group()
+        lookalike = self._faces(open_group, [_vector(5, self.rng)])[0]
+        self._sql("INSERT INTO face_assignment_metadata(face_id, trusted_person_id) VALUES (?, ?)", (core[0], clara))
+        self._sql("UPDATE face_assignment_metadata SET trusted_person_id = ? WHERE face_id = ?", (clara, strangers[0]))
+        result = self._refresh()
+        proposed = {face for item in result["items"] for group in item["groups"] for face in group["face_ids"]}
+        self.assertNotIn(lookalike, proposed)
+
+        endpoints = person_batch_endpoints()
+        ranked = endpoints["api_person_outliers"](Response(), clara, limit=50, offset=0)
+        self.assertEqual((ranked["foreign_group_count"], ranked["foreign_face_count"]), (1, 9))
+        self.assertEqual({item["face_id"] for item in ranked["items"][:9]}, set(strangers))
+        for item in ranked["items"][:9]:
+            self.assertEqual(item["reason_code"], "foreign_group")
+            self.assertEqual(item["reason"], "Gruppe passt nicht zu den übrigen Gesichtern")
+            self.assertEqual((item["group_id"], item["group_face_count"]), (block, 9))
+            self.assertGreaterEqual(item["score"], 0.8)
+        self.assertTrue(all(item["reason_code"] != "foreign_group" for item in ranked["items"][9:]))
+
+        groups = endpoints["api_person_outlier_groups"](Response(), clara)
+        [group] = groups["items"]
+        self.assertEqual(group["cluster_ids"], [block])
+        self.assertEqual(sorted(group["face_ids"]), sorted(strangers))
+        self.assertEqual(group["preview_face_ids"], group["face_ids"][:scoring.PREVIEW_LIMIT])
+        self.assertGreaterEqual(group["distance_to_core"], scoring.FOREIGN_GROUP_DISTANCE)
+        self.assertEqual(group["core_face_count"], 21)
+        self.assertEqual((group["contains_confirmed"], group["confirmed_face_count"]), (True, 1))
+        self.assertEqual((group["contains_manual"], group["manual_face_count"]), (True, 9))
+        # The provenance lets a move compare against the stored assignment.
+        self.assertEqual(sum(face["provenance"] == "manual" for face in group["faces"]), 9)
+        self.assertIsNone(group["suggested_person_id"])
+        self.assertIn(group["nearest_other_person_id"], (self.anna, self.ben))
+        # Read-only, and faces that leave the person leave the summary.
+        self._sql("UPDATE face SET cluster_id = ? WHERE id = ?", (open_group, strangers[1]))
+        self.assertEqual(endpoints["api_person_outlier_groups"](Response(), clara)["items"][0]["face_count"], 8)
+        self.assertEqual(self._owner(strangers[2]), clara)
+        with self.assertRaises(HTTPException) as error:
+            endpoints["api_person_outlier_groups"](Response(), 999)
+        self.assertEqual(error.exception.status_code, 404)
+
+    def test_foreign_block_close_to_another_person_is_suggested_for_them(self):
+        clara, block, _, strangers = self._clara_with_foreign_block()
+        self._sql("UPDATE face SET embedding = ? WHERE id IN (SELECT value FROM json_each(?))",
+                  (_vector(1, self.rng, 0.0).tobytes(), json.dumps(strangers)))
+        self._refresh()
+        [group] = scoring.get_person_outlier_groups(clara)["items"]
+        self.assertEqual((group["suggested_person_id"], group["suggested_person_name"]), (self.ben, "Ben"))
+
+    def test_two_appearances_of_one_person_are_not_flagged(self):
+        clara, first = self._group("Clara")
+        _, second = self._group()
+        self._sql("UPDATE cluster SET person_id = ? WHERE id = ?", (clara, second))
+        # Centres about 0.45 apart: farther than one group, closer than another person.
+        other_look = np.zeros(512, dtype=np.float32)
+        other_look[3], other_look[4] = 0.55, np.sqrt(1 - 0.55 ** 2)
+        self._faces(first, [_vector(3, self.rng) for _ in range(14)])
+        looks = []
+        for _ in range(10):
+            vector = other_look + 0.02 * self.rng.standard_normal(512).astype(np.float32)
+            looks.append(vector / np.linalg.norm(vector))
+        self._faces(second, looks)
+        self._refresh()
+        ranked = scoring.get_person_outliers(clara, limit=50)
+        self.assertEqual((ranked["foreign_group_count"], ranked["foreign_face_count"]), (0, 0))
+        self.assertTrue(all(item["reason_code"] != "foreign_group" for item in ranked["items"]))
+        self.assertEqual(scoring.get_person_outlier_groups(clara)["items"], [])
+
+    def test_outliers_rank_an_injected_foreign_face_first(self):
+        _, anna_more = self._group()
+        self._sql("UPDATE cluster SET person_id = ? WHERE id = ?", (self.anna, anna_more))
+        intruder = self._faces(anna_more, [_vector(1, self.rng)])[0]
+        self._sql("INSERT INTO face_assignment_metadata(face_id, provenance) VALUES (?, 'manual')", (intruder,))
+        self._refresh()
+        endpoint = person_batch_endpoints()["api_person_outliers"]
+        ranked = endpoint(Response(), self.anna, limit=5, offset=0)
+        first = ranked["items"][0]
+        self.assertEqual(first["face_id"], intruder)
+        self.assertEqual(first["suggested_person_id"], self.ben)
+        self.assertEqual(first["reason"], "Ähnelt eher Ben")
+        self.assertTrue(first["is_manual"])
+        self.assertFalse(first["is_confirmed"])
+        self.assertEqual(ranked["total"], 13)
+        scores = [item["score"] for item in ranked["items"]]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+        self.assertTrue(all(item["suggested_person_id"] is None for item in ranked["items"][1:]))
+        # Read-only: nothing moved.
+        self.assertEqual(self._owner(intruder), self.anna)
+        with self.assertRaises(HTTPException) as error:
+            endpoint(Response(), 999, limit=5, offset=0)
+        self.assertEqual(error.exception.status_code, 404)
+
+    def test_background_pass_pauses_for_foreground_reads_and_stops_for_writes(self):
+        calls = []
+
+        def busy_every_third_check():
+            calls.append(len(calls) % 3 != 2)
+            return calls[-1]
+
+        with patch.object(background_pass, "CHECK_SECONDS", 0), patch.object(background_pass, "sleep") as sleep:
+            with patch.object(scoring, "_QUERY_CHUNK", 1):
+                self.assertFalse(scoring.refresh_person_face_scores(
+                    Mock(side_effect=[True, False]), may_continue=lambda: False,
+                ))
+                self.assertIsNone(scoring._current_snapshot())
+                self.assertTrue(scoring.refresh_person_face_scores(busy_every_third_check, may_continue=lambda: True))
+        self.assertIn(False, calls)
+        sleep.assert_called()
+        self.assertEqual(self._entry(scoring.get_person_batch_suggestions(), self.anna)["face_count"], 3)
+        # The same generation is not scored twice.
+        self.assertFalse(scoring.refresh_person_face_scores())
+
+    def test_obsolete_pass_is_not_published(self):
+        compute = scoring._compute
+
+        def write_meanwhile(*args):
+            result = compute(*args)
+            self._faces(self.single_cluster, [_vector(0, self.rng)])
+            return result
+
+        with patch.object(scoring, "_compute", side_effect=write_meanwhile):
+            self.assertFalse(scoring.refresh_person_face_scores())
+        self.assertIsNone(scoring._current_snapshot())
+        result = scoring.get_person_batch_suggestions()
+        self.assertEqual((result["pending"], result["reviewable"]), (True, False))
+
+
+if __name__ == "__main__":
+    unittest.main()

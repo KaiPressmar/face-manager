@@ -1,42 +1,30 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
-  fetchFaceActionHistory, replayFaceAction, type FaceActionHistory as History, type FaceHistoryAction,
+  faceCropUrl, replayFaceAction, type FaceActionHistory as History, type FaceHistoryAction,
 } from "../../utils/api";
+import { fetchFaceActionHistoryEntries } from "../../utils/faceHistoryApi";
+import {
+  canShowMoreHistory, describeFaceHistoryAction, describeHistorySource, HISTORY_PAGE_SIZE, HISTORY_THUMBNAILS,
+  nextHistoryLimit, type FaceHistoryLabelEntry,
+} from "../../utils/faceHistoryLabel";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { subscribeToTopic } from "../../utils/events";
-import { countWithLabel } from "../../utils/germanFormatting";
 import { personLabel, usePersonStore } from "../../utils/personNames";
 import "./face-action-history.css";
 
 const dateLabel = new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "short" });
 
 export function describeFaceAction(action: FaceHistoryAction): string {
-  // Full names: after an undo the person store may not know the other name any more.
-  const previous = `„${action.previous_name ?? "Person"}“`;
-  const current = `„${action.person_name ?? "Person"}“`;
-  if (action.action === "merge_persons") return `Personen zusammengeführt: ${previous} → ${current}`;
-  if (action.action === "rename_person") {
-    return action.previous_name === action.person_name
-      ? `Namen von ${current} bearbeitet`
-      : `Person umbenannt: ${previous} → ${current}`;
-  }
-  const count = countWithLabel(action.face_count, "Gesicht", "Gesichter");
-  if (action.action === "assign_person") return `${count} „${action.person_name ? personLabel(action.person_name) : "Person"}“ zugeordnet`;
-  if (action.action === "accept_person_suggestions") return `${count} aus bestätigten Vorschlägen zugeordnet`;
-  if (action.action === "accept_review_suggestions") return `${count} aus bestätigten Vorschlägen aussortiert`;
-  if (action.action === "move_to_unnamed") return `${count} zu „Ohne Namen“ verschoben`;
-  if (action.action === "split_weak_pair") return `${count} aus einer unbenannten Gruppe getrennt`;
-  if (action.action === "confirm_weak_pair") return `${count} als gemeinsame Gruppe bestätigt`;
-  if (action.action === "trust_example") return `${count} als Referenz bestätigt`;
-  if (action.action === "untrust_example") return `${count} als Referenz entfernt`;
-  if (action.action === "reject_person") return `${count} von Vorschlägen für diese Person ausgeschlossen`;
-  return action.action === "mark_unknown_person"
-    ? `${count} als unbekannt aussortiert`
-    : `${count} als „Kein Gesicht“ aussortiert`;
+  return describeFaceHistoryAction(action, personLabel);
 }
 
-export default function FaceActionHistory({ active, busy, compact = false, revision, recentActionId, recentActionDescription, onBusy, onChanged }: {
+/** Success notices go stale quickly; they should not outlive the moment they describe. */
+const FEEDBACK_LIFETIME_MS = 60_000;
+
+export default function FaceActionHistory({ active, busy, compact = false, revision, scope, recentActionId, recentActionDescription, onBusy, onChanged }: {
   active: boolean;
+  /** A change of scope (for example the review view) dismisses the notice of the previous one. */
+  scope?: string;
   busy: boolean;
   compact?: boolean;
   revision: number;
@@ -51,9 +39,20 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
   const dialog = useRef<HTMLElement>(null);
   useModalFocus(dialog, () => setOpen(false), !busy, open && active);
   useEffect(() => { if (!active) setOpen(false); }, [active]);
+  useEffect(() => { if (!open) setEntryLimit(HISTORY_PAGE_SIZE); }, [open]);
   const [history, setHistory] = useState<History>();
   const [loadError, setLoadError] = useState("");
+  const [entryLimit, setEntryLimit] = useState(HISTORY_PAGE_SIZE);
+  const limitRef = useRef(HISTORY_PAGE_SIZE);
+  limitRef.current = entryLimit;
   const [feedback, setFeedback] = useState<{ message: string; error?: boolean }>();
+  useEffect(() => { if (!active) setFeedback(undefined); }, [active]);
+  useEffect(() => { setFeedback(undefined); }, [scope]);
+  useEffect(() => {
+    if (!feedback || feedback.error) return;
+    const timer = window.setTimeout(() => setFeedback(undefined), FEEDBACK_LIFETIME_MS);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
   const requestRef = useRef<AbortController>();
   const replaying = useRef(false);
   const undoButton = useRef<HTMLButtonElement>(null);
@@ -64,7 +63,7 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
     requestRef.current?.abort();
     requestRef.current = request;
     try {
-      const current = await fetchFaceActionHistory(request.signal);
+      const current = await fetchFaceActionHistoryEntries(limitRef.current, request.signal);
       if (request.signal.aborted) return;
       setHistory(current);
       setLoadError("");
@@ -94,7 +93,7 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
       unsubscribe();
       requestRef.current?.abort();
     };
-  }, [active, reload, revision]);
+  }, [active, reload, revision, entryLimit]);
 
   const replay = async (mode: "undo" | "redo") => {
     const action = history?.[mode];
@@ -108,6 +107,8 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
       const result = await replayFaceAction(mode, history, action);
       requestRef.current?.abort();
       setHistory(result.history);
+      // The replay answers with the default ten entries; fetch the longer list again.
+      if (limitRef.current > HISTORY_PAGE_SIZE) void reload();
       await onChanged();
       setFeedback({ message: `${mode === "undo" ? "Rückgängig gemacht" : "Wiederholt"}: ${describeFaceAction(result.action)}.` });
       if (hadFocus) window.requestAnimationFrame(() => {
@@ -153,12 +154,31 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
           <button className="secondary-button" type="button" onClick={() => setOpen(false)} disabled={busy}>Schließen</button>
         </header>
         {compact && controls && <div className="face-action-history__tools">{controls}</div>}
-        {history.blocked_reason ? <p>{history.blocked_reason}</p> : history.entries.length > 0 ? <ol>
-          {history.entries.map((entry) => <li key={entry.id}>
-            <span>{describeFaceAction(entry)}{entry.undone ? " · rückgängig gemacht" : ""}</span>
-            <small>{dateLabel.format(new Date(entry.created_at))}</small>
-          </li>)}
-        </ol> : <p>Noch keine umkehrbaren Änderungen.</p>}
+        {history.blocked_reason ? <p>{history.blocked_reason}</p> : history.entries.length > 0 ? <>
+          <ol>
+            {history.entries.map((entry) => {
+              // The server may add the affected faces and the source people to an entry; show them when present.
+              const detail: FaceHistoryLabelEntry = entry;
+              const source = describeHistorySource(detail.source_person_names, personLabel);
+              return <li key={entry.id}>
+                {!!detail.face_ids?.length && <span className="face-action-history__faces" aria-hidden="true">
+                  {detail.face_ids.slice(0, HISTORY_THUMBNAILS).map((id) => <img key={id} alt="" loading="lazy" src={faceCropUrl(id)}
+                    onError={(event) => { event.currentTarget.hidden = true; }} />)}
+                </span>}
+                <span className="face-action-history__text">
+                  <span>{describeFaceAction(entry)}{entry.undone ? " · rückgängig gemacht" : ""}</span>
+                  {source && <small className="face-action-history__source">{source}</small>}
+                </span>
+                <small>{dateLabel.format(new Date(entry.created_at))}</small>
+              </li>;
+            })}
+          </ol>
+          {canShowMoreHistory(history.entries.length, entryLimit) &&
+            <button type="button" className="secondary-button face-action-history__more"
+              onClick={() => setEntryLimit(nextHistoryLimit(entryLimit))}>
+              Mehr anzeigen
+            </button>}
+        </> : <p>Noch keine umkehrbaren Änderungen.</p>}
         {feedback && <p role={feedback.error ? "alert" : "status"}>{feedback.message}</p>}
       </section>
     </div>}

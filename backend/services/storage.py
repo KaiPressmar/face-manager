@@ -29,7 +29,6 @@ from ..models.clustering import (
     consolidate_small_clusters,
     order_embeddings_by_similarity,
     split_heterogeneous_clusters,
-    tune_distance_threshold,
 )
 from .assignment_review_metadata import (
     assignment_metadata_available, clear_person_rejection, clear_unnamed_pair_separations,
@@ -38,6 +37,8 @@ from .assignment_review_metadata import (
 )
 from .cache import app_cache
 from .capture_evidence import capture_evidence
+from .cluster_merge import derive_merge_thresholds, group_merge_threshold
+from .clustering_profile import CLUSTERING_PROFILE_SOURCE_SETTING, MANUAL_PROFILE
 from .comparable_embeddings import comparable_embedding, comparable_embedding_condition
 from .face_action_history import (
     record_face_action,
@@ -64,7 +65,7 @@ logger = logging.getLogger("face_manager.storage")
 DEFAULT_CLUSTER_DISTANCE_THRESHOLD = 0.5
 DEFAULT_CLUSTER_STRICTNESS = 1.0 - DEFAULT_CLUSTER_DISTANCE_THRESHOLD
 # Increment this only when existing faces need a different clustering pass.
-CLUSTERING_RECIPE_VERSION = 1
+CLUSTERING_RECIPE_VERSION = 2
 _CLUSTERING_RECIPE_SETTING = "clustering_recipe"
 DEFAULT_FILENAME_PERSON_SUFFIX_FORMAT = " {names}"
 DEFAULT_PERSISTED_FILE_LOG_LEVEL = DEFAULT_FILE_LOG_LEVEL
@@ -340,6 +341,7 @@ def _derive_clustering_profile(distance_threshold: float) -> dict[str, float]:
         "ambiguity_margin": float(max(0.055, neighbor * 0.09)),
         "cluster_support_ratio": 0.80,
         "outlier_threshold": float(min(1.0, neighbor * 1.12)),
+        **derive_merge_thresholds(neighbor),
     }
 
 
@@ -366,7 +368,9 @@ def get_clustering_profile(conn=None) -> dict[str, float]:
                 'cluster_person_anchor_threshold',
                 'cluster_ambiguity_margin',
                 'cluster_support_ratio',
-                'cluster_outlier_threshold'
+                'cluster_outlier_threshold',
+                'cluster_merge_threshold',
+                'cluster_person_merge_threshold'
             )
             """
         ).fetchall()
@@ -381,6 +385,8 @@ def get_clustering_profile(conn=None) -> dict[str, float]:
         "cluster_ambiguity_margin": "ambiguity_margin",
         "cluster_support_ratio": "cluster_support_ratio",
         "cluster_outlier_threshold": "outlier_threshold",
+        "cluster_merge_threshold": "merge_threshold",
+        "cluster_person_merge_threshold": "person_merge_threshold",
     }
     for row in rows:
         try:
@@ -391,8 +397,11 @@ def get_clustering_profile(conn=None) -> dict[str, float]:
     return profile
 
 
-def _persist_clustering_profile(profile: dict[str, float], *, conn=None) -> dict[str, float]:
-    """Persist all internal thresholds as one atomic profile update."""
+def _persist_clustering_profile(profile: dict[str, float], *, conn=None, source: str = MANUAL_PROFILE) -> dict[str, float]:
+    """Persist all internal thresholds as one atomic profile update.
+
+    ``source`` records whether a person chose the values; an upgrade keeps them.
+    """
     settings = {
         "cluster_distance_threshold": profile["neighbor_threshold"],
         "cluster_cohesion_threshold": profile["cohesion_threshold"],
@@ -401,7 +410,8 @@ def _persist_clustering_profile(profile: dict[str, float], *, conn=None) -> dict
         "cluster_support_ratio": profile["cluster_support_ratio"],
         "cluster_outlier_threshold": profile["outlier_threshold"],
     }
-    _write_app_settings([(key, str(float(value))) for key, value in settings.items()], conn=conn)
+    rows = [(key, str(float(value))) for key, value in settings.items()]
+    _write_app_settings([*rows, (CLUSTERING_PROFILE_SOURCE_SETTING, source)], conn=conn)
     return get_clustering_profile(conn) if conn is not None else get_clustering_profile()
 
 def get_filename_person_suffix_format() -> str:
@@ -524,222 +534,6 @@ def set_clustering_strictness(value: float, *, conn=None) -> dict[str, float]:
     return _persist_clustering_profile(
         _derive_clustering_profile(1.0 - strictness), conn=conn
     )
-
-
-def auto_tune_cluster_distance_threshold() -> dict:
-    """Tune the threshold from faces in person-assigned clusters.
-
-    The sample is capped and taken round-robin across people so tuning remains
-    responsive and people with large photo collections do not crowd out those
-    with only a few assigned faces.
-    """
-    conn = get_conn()
-    rows = conn.execute(
-        f"""
-        SELECT f.embedding, c.person_id, c.id AS cluster_id
-        FROM face f
-        JOIN cluster c ON c.id = f.cluster_id
-        WHERE f.embedding IS NOT NULL AND {comparable_embedding_condition()}
-          AND c.person_id IS NOT NULL
-          AND f.review_status = ?
-        ORDER BY c.person_id, f.id
-        """,
-        (FACE_REVIEW_STATUS_ACTIVE,),
-    ).fetchall()
-    stability_rows = conn.execute(
-        f"""
-        SELECT f.embedding, c.id AS cluster_id
-        FROM face f
-        JOIN cluster c ON c.id = f.cluster_id
-        WHERE f.embedding IS NOT NULL AND {comparable_embedding_condition()}
-          AND c.person_id IS NULL
-          AND f.review_status = ?
-        ORDER BY c.id, f.id
-        """,
-        (FACE_REVIEW_STATUS_ACTIVE,),
-    ).fetchall()
-    conn.close()
-
-    by_person_cluster: dict[int, dict[int, list[np.ndarray]]] = defaultdict(
-        lambda: defaultdict(list)
-    )
-    for row in rows:
-        embedding = np.frombuffer(row["embedding"], dtype=np.float32)
-        if embedding.size != 512:
-            logger.warning(
-                "Skipping invalid %s-dimensional embedding during threshold tuning",
-                embedding.size,
-            )
-            continue
-        cluster_embeddings = by_person_cluster[int(row["person_id"])][
-            int(row["cluster_id"])
-        ]
-        if len(cluster_embeddings) < 100:
-            cluster_embeddings.append(embedding)
-
-    by_person: dict[int, list[tuple[np.ndarray, int]]] = {}
-    for person_id, clusters in by_person_cluster.items():
-        person_sample = []
-        for sample_index in range(100):
-            for cluster_id in sorted(clusters):
-                cluster_embeddings = clusters[cluster_id]
-                if sample_index >= len(cluster_embeddings):
-                    continue
-                person_sample.append((cluster_embeddings[sample_index], cluster_id))
-                if len(person_sample) >= 100:
-                    break
-            if len(person_sample) >= 100:
-                break
-        by_person[person_id] = person_sample
-
-    sampled_embeddings: list[np.ndarray] = []
-    sampled_person_ids: list[int] = []
-    sampled_cluster_ids: list[int] = []
-    for sample_index in range(100):
-        for person_id, person_rows in by_person.items():
-            if sample_index >= len(person_rows):
-                continue
-            embedding, cluster_id = person_rows[sample_index]
-            sampled_embeddings.append(embedding)
-            sampled_person_ids.append(person_id)
-            sampled_cluster_ids.append(cluster_id)
-            if len(sampled_embeddings) >= 4000:
-                break
-        if len(sampled_embeddings) >= 4000:
-            break
-
-    if not sampled_embeddings:
-        raise ValueError(
-            "No person-assigned faces with embeddings are available for auto-tuning."
-        )
-
-    result = tune_distance_threshold(
-        np.vstack(sampled_embeddings),
-        np.asarray(sampled_person_ids, dtype=np.int64),
-        cluster_ids=np.asarray(sampled_cluster_ids, dtype=np.int64),
-    )
-    tuned_threshold = float(result["threshold"])
-    normalized_samples = np.vstack(sampled_embeddings).astype(np.float32)
-    normalized_samples /= (
-        np.linalg.norm(normalized_samples, axis=1, keepdims=True) + 1e-12
-    )
-    sampled_people = np.asarray(sampled_person_ids, dtype=np.int64)
-    sampled_clusters = np.asarray(sampled_cluster_ids, dtype=np.int64)
-
-    robust_cluster_radii = []
-    for cluster_id in np.unique(sampled_clusters):
-        members = normalized_samples[sampled_clusters == cluster_id]
-        if members.shape[0] < 3:
-            continue
-        centroid = np.mean(members, axis=0)
-        centroid /= np.linalg.norm(centroid) + 1e-12
-        robust_cluster_radii.append(
-            float(np.quantile(1.0 - members @ centroid, 0.95))
-        )
-    cohesion_threshold = tuned_threshold
-    if robust_cluster_radii:
-        observed_cohesion = float(np.quantile(robust_cluster_radii, 0.75))
-        cohesion_threshold = float(
-            np.clip(
-                observed_cohesion,
-                tuned_threshold * 0.85,
-                tuned_threshold,
-            )
-        )
-
-    # Preserve already coherent unknown groups as unsupervised stability
-    # anchors. Heterogeneous legacy clusters are excluded because their robust
-    # radius is already above the tuned identity boundary.
-    stability_clusters: defaultdict[int, list[np.ndarray]] = defaultdict(list)
-    oversized_stability_clusters: set[int] = set()
-    for row in stability_rows:
-        cluster_id = int(row["cluster_id"])
-        cluster_embeddings = stability_clusters[cluster_id]
-        if len(cluster_embeddings) >= 1000:
-            oversized_stability_clusters.add(cluster_id)
-            continue
-        embedding = np.frombuffer(row["embedding"], dtype=np.float32)
-        if embedding.size == 512:
-            cluster_embeddings.append(embedding)
-    stable_unknown_radii = []
-    for cluster_id, cluster_embeddings in stability_clusters.items():
-        if cluster_id in oversized_stability_clusters:
-            continue
-        if len(cluster_embeddings) < 5:
-            continue
-        members = np.vstack(cluster_embeddings).astype(np.float32)
-        members /= np.linalg.norm(members, axis=1, keepdims=True) + 1e-12
-        centroid = np.mean(members, axis=0)
-        centroid /= np.linalg.norm(centroid) + 1e-12
-        radius = float(np.quantile(1.0 - members @ centroid, 0.95))
-        if radius <= tuned_threshold:
-            stable_unknown_radii.append(radius)
-    if stable_unknown_radii:
-        # Every current cluster that already fits the tuned identity boundary
-        # is a stability constraint. This prevents auto-tuning from destroying
-        # a known-good but visually diverse group merely because most assigned
-        # person subclusters happen to be tighter.
-        stability_floor = float(max(stable_unknown_radii))
-        cohesion_threshold = float(
-            np.clip(
-                max(cohesion_threshold, stability_floor),
-                tuned_threshold * 0.85,
-                tuned_threshold,
-            )
-        )
-
-    positive_distances = []
-    negative_distances = []
-    observed_margins = []
-    for index, embedding in enumerate(normalized_samples):
-        same_cluster = sampled_clusters == sampled_clusters[index]
-        same_cluster[index] = False
-        same_person = sampled_people == sampled_people[index]
-        same_person[index] = False
-        positive_mask = same_cluster if np.any(same_cluster) else same_person
-        negative_mask = sampled_people != sampled_people[index]
-        if not np.any(positive_mask) or not np.any(negative_mask):
-            continue
-        positive = float(np.min(1.0 - normalized_samples[positive_mask] @ embedding))
-        negative = float(np.min(1.0 - normalized_samples[negative_mask] @ embedding))
-        positive_distances.append(positive)
-        negative_distances.append(negative)
-        observed_margins.append(negative - positive)
-
-    anchor_threshold = min(0.48, tuned_threshold * 0.70)
-    ambiguity_margin = max(0.055, tuned_threshold * 0.09)
-    if positive_distances and negative_distances:
-        positive_coverage = float(np.quantile(positive_distances, 0.75))
-        negative_safety = float(np.quantile(negative_distances, 0.01))
-        ambiguity_margin = float(
-            np.clip(np.quantile(observed_margins, 0.10) * 0.50, 0.055, 0.18)
-        )
-        anchor_threshold = float(
-            np.clip(
-                min(negative_safety - ambiguity_margin, tuned_threshold * 0.80),
-                max(0.18, positive_coverage),
-                0.48,
-            )
-        )
-
-    persisted_profile = _persist_clustering_profile(
-        {
-            "neighbor_threshold": tuned_threshold,
-            "cohesion_threshold": cohesion_threshold,
-            "person_anchor_threshold": anchor_threshold,
-            "ambiguity_margin": ambiguity_margin,
-            "cluster_support_ratio": 0.80,
-            "outlier_threshold": float(
-                min(1.0, max(tuned_threshold, cohesion_threshold * 1.12))
-            ),
-        }
-    )
-    result["threshold"] = persisted_profile["neighbor_threshold"]
-    result["strictness"] = persisted_profile["strictness"]
-    result["profile"] = persisted_profile
-    result["precision_priority"] = True
-    result["stability_cluster_count"] = len(stable_unknown_radii)
-    return result
 
 
 def set_filename_person_suffix_format(value: str, *, conn=None) -> str:
@@ -1013,13 +807,13 @@ def _ensure_recluster_dirty_table(cur) -> None:
 def mark_persons_dirty_for_recluster(
     cur,
     person_ids=None,
-    include_unassigned: bool = True,
+    include_unassigned: bool = False,
 ) -> None:
     """Record which persons need their subclusters rebuilt.
 
     Written inside the same transaction as the assignment change so the scope
-    can never drift from the data. Passing ``person_ids=None`` marks every
-    person, which is the safe fallback for coarse changes.
+    can never drift from the data. ``person_ids=None`` marks every person. The
+    large unnamed pool is marked only on request, for faces left without a group.
     """
     targets: set[int] = set()
     if person_ids is None:
@@ -1039,7 +833,7 @@ def mark_persons_dirty_for_recluster(
     )
 
 
-def mark_persons_dirty_for_faces(cur, face_ids, include_unassigned: bool = True) -> None:
+def mark_persons_dirty_for_faces(cur, face_ids, include_unassigned: bool = False) -> None:
     """Mark the persons currently owning the given faces as needing a rebuild."""
     normalized = [int(face_id) for face_id in face_ids or []]
     if not normalized:
@@ -1232,8 +1026,9 @@ def _load_recluster_target_rows(cur, projection, image_join, *, unclaimed_only=T
     ).fetchall()
 
 
-def _plan_fresh_inbox_clusters(target_rows, profile, progress_callback=None, stage_callback=None, check_cancelled=None):
-    """Compute a fresh group partition without mutating SQLite."""
+def _plan_fresh_inbox_clusters(target_rows, profile, progress_callback=None, stage_callback=None, check_cancelled=None,
+                               *, merge_threshold=None, merge_constraints=None):
+    """Compute a fresh group partition without mutating SQLite (pool merge threshold by default)."""
     from ..models.clustering import cluster_inbox_faces
 
     if stage_callback is not None:
@@ -1251,7 +1046,8 @@ def _plan_fresh_inbox_clusters(target_rows, profile, progress_callback=None, sta
         matrix, profile["neighbor_threshold"], **_clustering_capture_context(target_with_embeddings),
         stable_ids=face_ids, cohesion_threshold=profile["cohesion_threshold"],
         outlier_threshold=profile["outlier_threshold"], progress_callback=progress_callback,
-        stage_callback=stage_callback, check_cancelled=check_cancelled,
+        merge_threshold=group_merge_threshold(profile, None) if merge_threshold is None else merge_threshold,
+        merge_constraints=merge_constraints, stage_callback=stage_callback, check_cancelled=check_cancelled,
     ) if face_ids else []
     return face_ids, labels, without_embeddings
 
@@ -2745,7 +2541,7 @@ def mark_faces_with_review_status(
 
 def restore_faces_to_manual_review(
     face_ids, *, expected_faces=None, expected_source_person_id=None, reject_source=False, record_history=False,
-    expected_review_metadata=None, validate=None,
+    expected_review_metadata=None, validate=None, history_action="move_to_unnamed",
 ):
     """Restore selected faces to the visible manual review queue."""
     normalized_face_ids = _normalize_face_ids(face_ids)
@@ -2777,7 +2573,7 @@ def restore_faces_to_manual_review(
             mark_persons_dirty_for_recluster(cur, affected_person_ids)
             return restored_count
 
-        result = record_face_action(cur, normalized_face_ids, "move_to_unnamed", mutate) if record_history else mutate()
+        result = record_face_action(cur, normalized_face_ids, history_action, mutate) if record_history else mutate()
     invalidate_image_query_cache()
     return result
 

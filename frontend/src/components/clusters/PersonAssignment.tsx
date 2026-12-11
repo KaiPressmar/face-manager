@@ -1,5 +1,7 @@
 import { useId, useState } from "react";
-import PersonCombobox, { isExactMatch, personKey, type PersonOption } from "./PersonCombobox";
+import { countWithLabel } from "../../utils/germanFormatting";
+import { resolveAssignmentTarget } from "../../utils/personNameCore";
+import PersonCombobox, { personKey, type PersonOption } from "./PersonCombobox";
 
 export type { PersonOption } from "./PersonCombobox";
 
@@ -21,23 +23,27 @@ export default function PersonAssignment({
   const scopeId = useId();
   const [query, setQuery] = useState("");
   const name = query.trim();
-  const search = personKey(name);
   // A full name wins; a short name or nickname counts only when it names one person.
-  const shortMatches = search ? people.filter((person) => isExactMatch(person, search)) : [];
-  const exact = people.find((person) => personKey(person.name) === search) ??
-    (shortMatches.length === 1 ? shortMatches[0] : undefined);
+  const { exact, candidates } = resolveAssignmentTarget(people, name);
+  // Existing people match the typed text but none is meant exactly: choosing one is required,
+  // creating a new person stays possible as a deliberate secondary action.
+  const ambiguous = candidates.length > 0;
   const disabled = busy || faceCount === 0;
   const alreadyAssigned = Boolean(currentPersonName && personKey(exact?.name ?? name) === personKey(currentPersonName));
-  const canAssign = !alreadyAssigned && !disabled && peopleStatus === "ready" && !!name;
+  const ready = !alreadyAssigned && !disabled && peopleStatus === "ready" && !!name;
+  const canAssign = ready && !ambiguous;
   const targetDescription = !name || peopleStatus !== "ready" || alreadyAssigned ? undefined : exact
-    ? `Vorhandenes Profil „${exact.name}“ verwenden.` : "Kein vorhandenes Profil mit diesem Namen gefunden.";
+    ? `Vorhandenes Profil „${exact.name}“ verwenden.`
+    : ambiguous ? `${countWithLabel(candidates.length, "passende Person", "passende Personen")} – bitte auswählen.`
+    : "Kein vorhandenes Profil mit diesem Namen gefunden.";
 
   const submit = () => {
     if (canAssign) onAssign(exact?.name ?? name);
   };
 
   const count = faceCount === 1 ? "1 Gesicht" : `${faceCount} Gesichter`;
-  const actionLabel = explicitScope && name && !alreadyAssigned
+  const actionLabel = ambiguous && !alreadyAssigned ? "Person auswählen"
+    : explicitScope && name && !alreadyAssigned
     ? exact ? `${count} „${exact.name}“ zuordnen` : `„${name}“ anlegen und ${count} zuordnen`
     : !name || alreadyAssigned
     ? "Person zuweisen"
@@ -55,6 +61,9 @@ export default function PersonAssignment({
         <button className="cluster-action-button cluster-action-button--primary" type="button" disabled={!canAssign} onClick={submit}>
           {actionLabel}
         </button>
+        {ambiguous && ready && <button className="secondary-button" type="button" onClick={() => onAssign(name)}>
+          „{name}“ trotzdem neu anlegen
+        </button>}
       </div>
       <p id={scopeId} className="cluster-assignment-workflow__scope">
         {explicitScope && faceCount === 0 ? "Keine Gesichter ausgewählt"

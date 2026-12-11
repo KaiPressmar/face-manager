@@ -289,8 +289,11 @@ def delete_person(person_id: int, reassignment_group: str):
                 FACE_REVIEW_STATUS_NOT_FACE,
             )
 
-    cur.execute("DELETE FROM person WHERE id = ?", (person_id,))
+    # Emptied clusters still reference the person; remove them before the
+    # person row so the foreign key holds for every reassignment group.
     _delete_empty_clusters(cur)
+    cur.execute("UPDATE cluster SET person_id = NULL WHERE person_id = ?", (person_id,))
+    cur.execute("DELETE FROM person WHERE id = ?", (person_id,))
     conn.commit()
     conn.close()
     invalidate_image_query_cache()
