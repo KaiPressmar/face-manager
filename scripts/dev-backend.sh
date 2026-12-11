@@ -19,8 +19,8 @@ exec "${PYTHON}" -m uvicorn backend.app:app \
   --reload \
   --reload-dir "${PROJECT_ROOT}/backend" \
   --reload-include '*.py' \
-  --reload-exclude "${PROJECT_ROOT}/backend/.venv" \
-  --reload-exclude "${PROJECT_ROOT}/backend/tests" \
-  --reload-exclude "${PROJECT_ROOT}/backend/.pytest_cache" \
+  --reload-exclude "backend/.venv" \
+  --reload-exclude "backend/tests" \
+  --reload-exclude "backend/.pytest_cache" \
   --host "${FACE_MANAGER_DEV_HOST:-127.0.0.1}" \
   --port 8000

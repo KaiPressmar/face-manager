@@ -426,7 +426,7 @@ export default function PersonDirectory({
           ) : activeProfile?.value === null ? <p>Diese Person ist in der Bibliothek nicht mehr vorhanden.</p>
             : !person ? <p role="status">Personenprofil wird geladen …</p> : (
             <>
-              {active && <details key={person.id} open={!shortProfile} className="person-directory__review">
+              {active && <details key={person.id} open={!shortProfile} className="person-directory__review-overview">
                 <summary hidden={!shortProfile}>Vorschläge und Prüfhinweise</summary>
                 <PersonReviewOverview personId={person.id} onNavigate={onNavigateReview} />
               </details>}

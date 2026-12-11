@@ -82,6 +82,7 @@ def _require_person_management_library(expected_library_id: str) -> None:
 def create_persons_router(
     *,
     safe_cluster_mutation,
+    handle_sqlite_write_contention,
     shared_library_preview,
     reset_import_resources,
     notify_clusters_changed,
@@ -164,7 +165,7 @@ def create_persons_router(
 
 
     @router.patch("/api/persons/{person_id}")
-    @safe_cluster_mutation
+    @safe_cluster_mutation(interactive=True)
     def api_rename_person(person_id: int, data: dict = Body(...)):
         """Rename one person or edit their first name, last name and nickname."""
         if "expected_library_id" in data:
@@ -176,7 +177,7 @@ def create_persons_router(
             raise HTTPException(status_code=400, detail="Gib einen Namen ein.")
         options = _rename_person_options(data)
         try:
-            with shared_library_preview.local_face_history_allowed() as record_history:
+            with handle_sqlite_write_contention(), shared_library_preview.local_face_history_allowed() as record_history:
                 result = rename_person(person_id, str(name), record_history=record_history, **options)
             next_person_id, history_action = result if record_history else (result, None)
         except StalePersonRenameTargetError as exc:
@@ -211,7 +212,7 @@ def create_persons_router(
         # New clients rename in place; a merge needs an explicit target.
         options.setdefault("expected_target_person_id", None)
         try:
-            with shared_library_preview.local_face_history_allowed() as record_history:
+            with handle_sqlite_write_contention(), shared_library_preview.local_face_history_allowed() as record_history:
                 next_person_id, renamed, *recorded = update_person_names(
                     person_id, expected_name=expected_name, name_parts=parts, name=name,
                     record_history=record_history, **options,
@@ -257,7 +258,7 @@ def create_persons_router(
 
 
     @router.delete("/api/persons/{person_id}")
-    @safe_cluster_mutation
+    @safe_cluster_mutation(interactive=True)
     def api_delete_person(
         person_id: int,
         reassignment_group: str = Query(...),
@@ -268,7 +269,8 @@ def create_persons_router(
             _require_person_management_library(expected_library_id)
         try:
             normalize_face_review_group(reassignment_group)
-            delete_person(person_id, reassignment_group)
+            with handle_sqlite_write_contention():
+                delete_person(person_id, reassignment_group)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except LookupError as exc:

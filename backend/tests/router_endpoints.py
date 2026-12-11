@@ -36,6 +36,7 @@ def suggestion_endpoints():
 def person_endpoints():
     return _endpoints(create_persons_router(
         safe_cluster_mutation=app.safe_cluster_mutation,
+        handle_sqlite_write_contention=app._handle_sqlite_write_contention,
         shared_library_preview=app.shared_library_preview,
         reset_import_resources=app.reset_import_resources,
         notify_clusters_changed=app.notify_clusters_changed,
