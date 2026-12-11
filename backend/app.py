@@ -203,7 +203,7 @@ from .services.person_suggestions import (
     get_person_suggestion_epoch,
     invalidate_person_suggestion_epoch,
     is_person_suggestion_epoch_current,
-    refresh_pending_person_suggestions,
+    refresh_person_suggestions_in_background,
 )
 from .services.storage import (
     CLUSTERING_RECIPE_VERSION,
@@ -996,19 +996,16 @@ def _person_suggestion_work_ready() -> bool:
     )
 
 
-def _refresh_person_suggestions_in_background() -> bool:
-    with sqlite_busy_timeout(100):
-        try:
-            return refresh_pending_person_suggestions(can_publish=_person_suggestion_work_ready)
-        except sqlite3.OperationalError as error:
-            if not sqlite_is_busy(error):
-                raise
-            return False
+def _review_work_may_continue(worker) -> bool:
+    """Foreground reads pause a started pass; writes, stopping or clustering end it."""
+    return (not worker.stopping and _review_changes_settled() and photo_work.writes_idle()
+            and is_backend_idle_for_reclustering())
 
 
 person_suggestion_worker = PersonSuggestionWorker(
     _person_suggestion_work_ready,
-    _refresh_person_suggestions_in_background,
+    lambda: refresh_person_suggestions_in_background(_person_suggestion_work_ready,
+                                                     lambda: _review_work_may_continue(person_suggestion_worker)),
     lambda: event_hub.publish("person-suggestions", {}),
     work_slot=lambda: photo_work.slot("person-suggestions", _person_suggestion_work_ready),
 )
@@ -1017,13 +1014,15 @@ _next_face_calibration_check = 0.0
 
 def _refresh_assignment_background() -> bool:
     global _next_face_calibration_check
-    if refresh_assignment_review(_person_suggestion_work_ready):
+    review = partial(refresh_assignment_review, _person_suggestion_work_ready,
+                     may_continue=lambda: _review_work_may_continue(assignment_review_worker))
+    if review():
         return True
     now = monotonic()
     if now >= _next_face_calibration_check:
         _next_face_calibration_check = now + 30.0
         refresh_face_calibration(_person_suggestion_work_ready)
-    return refresh_assignment_review(_person_suggestion_work_ready, profile_comparisons=True)
+    return review(profile_comparisons=True)
 
 
 assignment_review_worker = PersonSuggestionWorker(
@@ -3144,14 +3143,15 @@ def api_assign_person_to_cluster(cluster_id: int, data: dict = Body(...)):
 
 
 @app.patch("/api/clusters/{cluster_id}")
-@safe_cluster_mutation
+@safe_cluster_mutation(interactive=True)
 def api_rename_cluster(cluster_id: int, data: dict = Body(...)):
     """Rename one cluster."""
     label = data.get("label") or data.get("cluster_label") or data.get("clusterLabel")
     if not label or not str(label).strip():
         raise HTTPException(status_code=400, detail="Gib einen Namen für die Gesichtsgruppe ein.")
     try:
-        rename_cluster(cluster_id, str(label))
+        with _handle_sqlite_write_contention():
+            rename_cluster(cluster_id, str(label))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except LookupError as exc:

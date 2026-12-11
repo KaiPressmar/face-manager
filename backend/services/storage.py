@@ -1013,13 +1013,13 @@ def _ensure_recluster_dirty_table(cur) -> None:
 def mark_persons_dirty_for_recluster(
     cur,
     person_ids=None,
-    include_unassigned: bool = True,
+    include_unassigned: bool = False,
 ) -> None:
     """Record which persons need their subclusters rebuilt.
 
     Written inside the same transaction as the assignment change so the scope
-    can never drift from the data. Passing ``person_ids=None`` marks every
-    person, which is the safe fallback for coarse changes.
+    can never drift from the data. ``person_ids=None`` marks every person. The
+    large unnamed pool is marked only on request, for faces left without a group.
     """
     targets: set[int] = set()
     if person_ids is None:
@@ -1039,7 +1039,7 @@ def mark_persons_dirty_for_recluster(
     )
 
 
-def mark_persons_dirty_for_faces(cur, face_ids, include_unassigned: bool = True) -> None:
+def mark_persons_dirty_for_faces(cur, face_ids, include_unassigned: bool = False) -> None:
     """Mark the persons currently owning the given faces as needing a rebuild."""
     normalized = [int(face_id) for face_id in face_ids or []]
     if not normalized:

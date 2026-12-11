@@ -1,18 +1,20 @@
 """Conservative proposals that match unassigned groups to known people."""
 
 import json
+import sqlite3
 from collections import defaultdict
 from contextlib import closing, contextmanager
 from itertools import groupby, islice
 from threading import Lock
-from time import monotonic
 from uuid import uuid4
 
 import numpy as np
 
-from ..db.schema import FACE_REVIEW_STATUS_ACTIVE, get_conn
+from ..db.errors import sqlite_is_busy
+from ..db.schema import FACE_REVIEW_STATUS_ACTIVE, get_conn, sqlite_busy_timeout
 from ..models.clustering import FaceClustering
 from .assignment_review_metadata import assignment_metadata_available, record_assignment_provenance
+from .background_pass import YieldingPass
 from .capture_evidence import capture_evidence, distinct_capture_indexes, same_capture
 from .comparable_embeddings import comparable_embedding
 from .face_action_history import record_face_action
@@ -36,6 +38,7 @@ _PERSON_SUGGESTION_PREVIEW_LIMIT = 6
 _PERSON_SUGGESTION_REVIEW_FACE_LIMIT = 1024
 _PROPOSAL_SCORE_FACE_BATCH = 512
 _PROPOSAL_SCORE_MODE_BATCH = 512
+_PUBLISH_ATTEMPTS = 20
 
 
 def _person_suggestion_generation(cur):
@@ -431,24 +434,19 @@ def _collect_person_proposals(conn, can_continue):
     return proposals
 
 
-def refresh_pending_person_suggestions(can_publish=None) -> bool:
-    """Publish one coherent generation when it is still current after scoring."""
-    next_check = 0.0
+def refresh_pending_person_suggestions(can_publish=None, *, may_continue=None) -> bool:
+    """Publish one coherent generation when it is still current after scoring.
 
-    def can_continue():
-        nonlocal next_check
-        if can_publish is None:
-            return True
-        current = monotonic()
-        if current < next_check:
-            return True
-        next_check = current + 0.05
-        return can_publish()
-
+    With ``may_continue``, scoring pauses while only ``can_publish`` is false,
+    for example during a foreground read, and stops when ``may_continue`` is
+    false. Any library write meanwhile changes the generation, so the result of
+    such a pass is discarded and the next pass scores the new generation.
+    """
     with _person_suggestion_epoch_lock:
         if can_publish is not None and not can_publish():
             return False
         epoch = _person_suggestion_epoch
+    can_continue = YieldingPass(can_publish, may_continue, obsolete=lambda: epoch != _person_suggestion_epoch)
     with closing(get_conn()) as read:
         read.execute("BEGIN")
         state = _person_suggestion_generation(read)
@@ -473,36 +471,54 @@ def refresh_pending_person_suggestions(can_publish=None) -> bool:
                 )
             }
 
-    with _person_suggestion_epoch_lock:
-        if epoch != _person_suggestion_epoch or (can_publish is not None and not can_publish()):
+    for _ in range(_PUBLISH_ATTEMPTS):
+        # Wait outside the lock: interactive accepts take it with a short timeout.
+        if not can_continue.wait_until_publishable():
             return False
-        with closing(get_conn()) as write, write:
-            write.execute("BEGIN IMMEDIATE")
-            claimed = write.execute(
-                """UPDATE person_suggestion_state SET processed_generation = ?
-                   WHERE id = 1 AND generation = ? AND processed_generation < ?""",
-                (generation, generation, generation),
-            )
-            if claimed.rowcount != 1:
+        with _person_suggestion_epoch_lock:
+            if epoch != _person_suggestion_epoch:
                 return False
-            dismissed = {
-                row["cluster_id"]: (row["person_id"], row["eligible_face_ids"])
-                for row in write.execute(
-                    "SELECT cluster_id, person_id, eligible_face_ids FROM cluster_person_suggestion WHERE status = 'dismissed'"
+            if can_publish is not None and not can_publish():
+                continue  # A request started just now; wait for it instead of discarding the pass.
+            with closing(get_conn()) as write, write:
+                write.execute("BEGIN IMMEDIATE")
+                claimed = write.execute(
+                    """UPDATE person_suggestion_state SET processed_generation = ?
+                       WHERE id = 1 AND generation = ? AND processed_generation < ?""",
+                    (generation, generation, generation),
                 )
-            }
-            write.execute("DELETE FROM cluster_person_suggestion WHERE status = 'pending'")
-            write.executemany(
-                """INSERT OR REPLACE INTO cluster_person_suggestion(
-                       cluster_id, person_id, confidence, best_distance, runner_up_margin, support_count,
-                       face_count, support_ratio, eligible_face_ids, reference_face_ids,
-                       proposal_kind, independent_capture_count, generation, snapshot_token
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                ((*proposal, generation, previous_tokens.get(proposal) or uuid4().hex) for proposal in proposals
-                 if dismissed.get(proposal[0]) != (proposal[1], proposal[8])),
-            )
-            write.execute("DELETE FROM person_suggestion_review_cluster")
-    return True
+                if claimed.rowcount != 1:
+                    return False
+                dismissed = {
+                    row["cluster_id"]: (row["person_id"], row["eligible_face_ids"])
+                    for row in write.execute(
+                        "SELECT cluster_id, person_id, eligible_face_ids FROM cluster_person_suggestion WHERE status = 'dismissed'"
+                    )
+                }
+                write.execute("DELETE FROM cluster_person_suggestion WHERE status = 'pending'")
+                write.executemany(
+                    """INSERT OR REPLACE INTO cluster_person_suggestion(
+                           cluster_id, person_id, confidence, best_distance, runner_up_margin, support_count,
+                           face_count, support_ratio, eligible_face_ids, reference_face_ids,
+                           proposal_kind, independent_capture_count, generation, snapshot_token
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    ((*proposal, generation, previous_tokens.get(proposal) or uuid4().hex) for proposal in proposals
+                     if dismissed.get(proposal[0]) != (proposal[1], proposal[8])),
+                )
+                write.execute("DELETE FROM person_suggestion_review_cluster")
+            return True
+    return False
+
+
+def refresh_person_suggestions_in_background(can_publish, may_continue) -> bool:
+    """Run one background pass; the worker retries a busy library on its next wake."""
+    with sqlite_busy_timeout(100):
+        try:
+            return refresh_pending_person_suggestions(can_publish, may_continue=may_continue)
+        except sqlite3.OperationalError as error:
+            if not sqlite_is_busy(error):
+                raise
+            return False
 
 
 _PUBLISHED_PERSON_SUGGESTIONS = """

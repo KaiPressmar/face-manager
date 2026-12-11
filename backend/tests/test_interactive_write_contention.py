@@ -1,8 +1,10 @@
 import sqlite3
 import tempfile
+import threading
 import unittest
 from contextlib import closing, nullcontext
 from pathlib import Path
+from time import monotonic
 from unittest.mock import patch
 
 import numpy as np
@@ -149,6 +151,7 @@ class InteractiveWriteContentionTest(unittest.TestCase):
                 rename = ("PATCH", "/api/persons/1", {"first_name": "Anne", "last_name": None, "nickname": None, "name": "Anne",
                                                       "expected_name": "Anna"})
                 remove = ("DELETE", "/api/persons/2?reassignment_group=unassigned", None)
+                rename_group = ("PATCH", "/api/clusters/1", {"label": "Familie"})
                 with (closing(TestClient(app.app)) as client,
                       closing(schema.get_conn()) as writer,
                       patch.object(storage, "get_conn", side_effect=short_wait),
@@ -160,7 +163,7 @@ class InteractiveWriteContentionTest(unittest.TestCase):
 
                     writer.execute("BEGIN IMMEDIATE")
                     try:
-                        for request in (rename, remove):
+                        for request in (rename, remove, rename_group):
                             with self.subTest(path=request[1]):
                                 response = submit(*request)
                                 self.assertEqual(response.status_code, 503, response.text)
@@ -170,10 +173,32 @@ class InteractiveWriteContentionTest(unittest.TestCase):
                         writer.rollback()
                     self.assertEqual(dict(writer.execute("SELECT id, name FROM person")), {1: "Anna", 2: "Ben"})
 
-                    for request in (rename, remove):
+                    for request in (rename, remove, rename_group):
                         response = submit(*request)
                         self.assertEqual(response.status_code, 200, response.text)
                     self.assertEqual(dict(writer.execute("SELECT id, name FROM person")), {1: "Anne"})
+                    self.assertEqual(writer.execute("SELECT label FROM cluster WHERE id = 1").fetchone()[0], "Familie")
+
+                    # A group rename must not queue behind a long library write (#271).
+                    held, release = threading.Event(), threading.Event()
+
+                    def hold_library():
+                        with app.library.write_lock:
+                            held.set()
+                            release.wait(5)
+
+                    holder = threading.Thread(target=hold_library)
+                    holder.start()
+                    try:
+                        held.wait(5)
+                        started = monotonic()
+                        response = submit("PATCH", "/api/clusters/1", {"label": "Urlaub"})
+                        self.assertEqual(response.status_code, 503, response.text)
+                        self.assertEqual(response.headers["Retry-After"], "2")
+                        self.assertLess(monotonic() - started, 2)
+                    finally:
+                        release.set()
+                        holder.join()
                     self.assertEqual(writer.execute(
                         "SELECT cluster_id, review_status FROM face WHERE id = 2").fetchone()[1], "active")
 

@@ -171,9 +171,10 @@ class SharedSyncApplyTests(unittest.TestCase):
         )
         self.assertEqual(len(comparison.equivalent), 3)
         self.assertFalse(comparison.conflicts)
+        # Applying shared names releases no face into the unnamed pool, so only Anna is rebuilt.
         self.assertEqual([row[0] for row in self.connection.execute(
             "SELECT person_id FROM recluster_dirty_person ORDER BY person_id"
-        )], [-1, 1])
+        )], [1])
 
     def test_caller_rollback_is_atomic_and_restores_assignments_and_links(self):
         box = self._face(1)

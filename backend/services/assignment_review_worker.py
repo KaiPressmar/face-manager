@@ -6,6 +6,7 @@ from contextlib import closing, nullcontext
 from time import monotonic
 
 from ..db.schema import get_conn
+from .background_pass import YieldingPass
 
 
 logger = logging.getLogger("face_manager.assignment_review")
@@ -92,11 +93,16 @@ def _current(state, generation):
     return state is not None and state["generation"] == generation and state["revision"] == _REVISION
 
 
-def refresh_assignment_review(can_continue, *, profile_comparisons=False):
-    """Scan one bounded window and publish only if its library evidence is still current."""
+def refresh_assignment_review(can_continue, *, profile_comparisons=False, may_continue=None):
+    """Scan one bounded window and publish only if its library evidence is still current.
+
+    With ``may_continue``, a scanned window waits while only ``can_continue`` is
+    false, for example during a foreground read, instead of being discarded.
+    """
     from .assignment_review import assignment_review_window, profile_comparison_window, review_hint_rank
 
     scan, hints = _worker_tables(profile_comparisons)
+    gate = YieldingPass(can_continue, may_continue)
 
     started = monotonic()
     if not can_continue():
@@ -114,7 +120,7 @@ def refresh_assignment_review(can_continue, *, profile_comparisons=False):
             result = assignment_review_window(
                 scan_after=cursor, scan_size=_WINDOW_SIZE, include_dismissed=True, connection=conn,
             )
-    if not can_continue():
+    if not gate.wait_until_publishable():
         return False
 
     next_cursor = result["next_scan_after"]

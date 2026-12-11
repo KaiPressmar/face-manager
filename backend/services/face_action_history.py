@@ -7,7 +7,7 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from ..db.schema import get_conn
+from ..db.schema import FACE_REVIEW_STATUS_ACTIVE, get_conn
 from .assignment_review_metadata import assignment_metadata_available
 
 _ACTIONS = (
@@ -583,7 +583,13 @@ def replay_face_action(action_id, revision, library_id, *, redo=False):
                         DELETE FROM face_pair_separation WHERE first_face_id = ? AND second_face_id = ?
                     """
                     cur.execute(sql, split_pair_ids)
-            mark_persons_dirty_for_recluster(cur, {row["person_id"] for row in [*actual, *desired]})
+            # Restored states keep their groups; only faces left without one need the unnamed pool rebuilt.
+            mark_persons_dirty_for_recluster(
+                cur, {row["person_id"] for row in [*actual, *desired]},
+                include_unassigned=any(
+                    row["cluster_id"] is None and row["review_status"] == FACE_REVIEW_STATUS_ACTIVE for row in desired
+                ),
+            )
         cur.execute("UPDATE face_action_history SET undone = ? WHERE id = ?", (not redo, action_id))
         cur.execute("UPDATE face_action_state SET revision = revision + 1 WHERE id = 1")
         action = {**_summary(entry), "undone": not redo}

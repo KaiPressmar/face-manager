@@ -12,7 +12,7 @@ from backend.db import schema
 from backend.services.capture_evidence import capture_evidence, same_capture
 from backend.services import reclustering
 from backend.services import face_action_history as history
-from backend.services import person_suggestions, storage
+from backend.services import background_pass, person_suggestions, storage
 from backend.services.pipeline import ImagePreparer, ImportProcessor, SourceChangedError
 
 
@@ -172,7 +172,10 @@ class PersonSuggestionTest(unittest.TestCase):
         self.assertTrue(all(final[face_id] == (open_group, None) for face_id in supported[2:] + residual))
         with closing(schema.get_conn()) as conn:
             dirty = {row["person_id"] for row in conn.execute("SELECT person_id FROM recluster_dirty_person")}
-        self.assertEqual(dirty, {anna, -1})
+            # The remaining unnamed faces keep their group; only Anna needs a rebuild (#273).
+            scope = storage._count_recluster_group_faces(conn.cursor(), scoped=True)
+        self.assertEqual(dirty, {anna})
+        self.assertEqual(scope, {anna: 5})
 
     def test_first_confirmed_person_is_useful_after_a_new_import(self):
         anna, confirmed = self._group("Anna")
@@ -758,6 +761,47 @@ class PersonSuggestionTest(unittest.TestCase):
         self.assertFalse(person_suggestions.refresh_pending_person_suggestions(Mock(side_effect=[True, False])))
         self.assertEqual(person_suggestions.list_person_suggestions(), [])
         self.assertEqual(self._refresh()[0]["support_count"], 4)
+
+    def test_foreground_reads_pause_scoring_until_the_generation_is_published(self):
+        # #273: a 5 s UI poll made publication briefly impossible during every
+        # long pass; aborting on each one meant suggestions never became current.
+        _, confirmed = self._group("Anna")
+        self._faces(confirmed, [(1, 0)] * 2)
+        for _ in range(8):
+            _, open_group = self._group()
+            self._faces(open_group, [(1, 0)] * 3)
+        calls = []
+
+        def busy_every_third_check():
+            calls.append(len(calls) % 3 != 2)
+            return calls[-1]
+
+        with patch.object(background_pass, "CHECK_SECONDS", 0), patch.object(background_pass, "sleep"):
+            self.assertTrue(person_suggestions.refresh_pending_person_suggestions(
+                busy_every_third_check, may_continue=lambda: True,
+            ))
+        self.assertIn(False, calls)
+        generation, processed = self._state()
+        self.assertEqual(processed, generation)
+        self.assertEqual(len(person_suggestions.list_person_suggestions()), 8)
+
+    def test_writes_or_an_exhausted_pause_budget_stop_scoring(self):
+        _, confirmed = self._group("Anna")
+        _, open_group = self._group()
+        self._faces(confirmed, [(1, 0)] * 2)
+        self._faces(open_group, [(1, 0)] * 3)
+        readiness = iter([True, False])
+        with patch.object(background_pass, "CHECK_SECONDS", 0), patch.object(background_pass, "sleep"):
+            self.assertFalse(person_suggestions.refresh_pending_person_suggestions(
+                lambda: next(readiness, False), may_continue=lambda: False,
+            ))
+            readiness = iter([True])
+            with patch.object(background_pass, "MAX_PAUSE_SECONDS", 0):
+                self.assertFalse(person_suggestions.refresh_pending_person_suggestions(
+                    lambda: next(readiness, False), may_continue=lambda: True,
+                ))
+        self.assertEqual(self._state()[1], 0)
+        self.assertEqual(len(self._refresh()), 1)
 
     def test_worker_only_publishes_the_generation_it_scored(self):
         _, confirmed = self._group("Anna")
