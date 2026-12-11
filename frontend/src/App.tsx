@@ -65,6 +65,7 @@ const ImageRenamePage = memo(lazy(() => import("./components/renaming/ImageRenam
 const SettingsPage = memo(lazy(() => import("./components/settings/SettingsPage")));
 const MapPage = memo(lazy(() => import("./components/map/MapPage")));
 const AssignmentReview = lazy(() => import("./components/clusters/AssignmentReview"));
+const PersonOutlierReview = lazy(() => import("./components/clusters/PersonOutlierReview"));
 const HelpTour = lazy(() => import("./components/shared/HelpTour"));
 
 const PAGE_ORDER: AppPage[] = ["people", "map", "renaming", "review", "settings"];
@@ -517,8 +518,9 @@ const App: React.FC = () => {
         const personId = clusterNavigationTarget?.personId;
         const directory = view === "directory";
         const assignments = view === "assignments";
-        const personSection = view === "directory" || view === "suggestions" || view === "assignments" || view === "people"
-          ? view : undefined;
+        const outliers = assignments && personId !== undefined && clusterNavigationTarget?.assignmentMode === "outliers";
+        const personSection = outliers ? "outliers" as const
+          : view === "directory" || view === "suggestions" || view === "assignments" || view === "people" ? view : undefined;
         const personWorkspaceClass = personId !== undefined && view === "people"
           ? "person-review-workspace--correction" : "person-review-workspace";
         if (active && directory) personDirectoryVisited.current = true;
@@ -545,10 +547,14 @@ const App: React.FC = () => {
                 />
               </Suspense>
             </div>}
-            {active && assignments && <Suspense fallback={<p role="status">Zuordnungen werden geladen …</p>}>
+            {active && outliers && personId !== undefined && <Suspense fallback={<p role="status">Auffällige Gesichter werden geladen …</p>}>
+              <PersonOutlierReview key={personId} personId={personId}
+                onNavigateReview={handleNavigateReview} onNavigateToCluster={handleNavigateToCluster} />
+            </Suspense>}
+            {active && assignments && !outliers && <Suspense fallback={<p role="status">Zuordnungen werden geladen …</p>}>
               <AssignmentReview key={`${clusterNavigationTarget?.personId ?? "all"}/${clusterNavigationTarget?.assignmentFaceId ?? "all"}`}
                 personId={clusterNavigationTarget?.personId} faceId={clusterNavigationTarget?.assignmentFaceId}
-                routeMode={clusterNavigationTarget?.assignmentMode} routeCaseId={clusterNavigationTarget?.assignmentCaseId}
+                routeMode={clusterNavigationTarget?.assignmentMode === "outliers" ? undefined : clusterNavigationTarget?.assignmentMode} routeCaseId={clusterNavigationTarget?.assignmentCaseId}
                 personSort={assignmentPersonSort} onPersonSortChange={setAssignmentPersonSort}
                 onRouteChange={handleAssignmentRoute}
                 onNavigateReview={handleNavigateReview} onNavigateToCluster={handleNavigateToCluster} />

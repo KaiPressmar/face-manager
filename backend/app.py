@@ -3227,11 +3227,11 @@ _SHARED_FACE_HISTORY_BLOCK = "Rückgängig und Wiederholen sind bei schreibend a
 
 
 @app.get("/api/faces/action-history")
-def api_face_action_history():
+def api_face_action_history(limit: Annotated[int, Query(ge=1, le=50)] = 10):
     generation = library.get_generation()
     library_id = get_person_suggestion_epoch()
     with shared_library_preview.local_face_history_allowed() as allowed:
-        result = face_action_history(library_id, blocked_reason=None if allowed else _SHARED_FACE_HISTORY_BLOCK)
+        result = face_action_history(library_id, blocked_reason=None if allowed else _SHARED_FACE_HISTORY_BLOCK, limit=limit)
     library.get_generation(generation)
     return result
 

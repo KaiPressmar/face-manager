@@ -12,6 +12,7 @@ from ..services.person_face_scoring import (
     accept_person_batch,
     dismiss_person_batch,
     get_person_batch_suggestions,
+    get_person_outlier_groups,
     get_person_outliers,
 )
 from ..services.person_suggestions import PersonSuggestionPhotoConflict
@@ -112,6 +113,19 @@ def create_person_batch_router(
         generation = library.get_generation()
         try:
             result = get_person_outliers(person_id, limit=limit, offset=offset)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        library.get_generation(generation)
+        response.headers[ASSIGNMENT_LIBRARY_ID_HEADER] = result["library_id"]
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
+    @router.get("/api/persons/{person_id}/outlier-groups")
+    def api_person_outlier_groups(response: Response, person_id: _ID):
+        """List coherent groups of the person that look like someone else; read-only."""
+        generation = library.get_generation()
+        try:
+            result = get_person_outlier_groups(person_id)
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         library.get_generation(generation)

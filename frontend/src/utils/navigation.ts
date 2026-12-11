@@ -11,7 +11,7 @@ export type SettingsSection =
   | "daten";
 
 export type ReviewProposal = { kind: "person" | "archive"; clusterId: number };
-export type AssignmentMode = "findings" | "weak_pairs" | "profile_comparisons";
+export type AssignmentMode = "findings" | "weak_pairs" | "profile_comparisons" | "outliers";
 
 export interface NavigationEntry {
   page: AppPage;
@@ -111,6 +111,7 @@ export function navigationHash(entry: NavigationEntry): string {
     if (entry.assignmentFaceId !== undefined) return `${base}/zuordnungen/gesicht/${entry.assignmentFaceId}`;
     const assignment = entry.personId === undefined ? `${base}/zuordnungen` : `${base}/person/${entry.personId}/zuordnungen`;
     if (entry.assignmentMode === "weak_pairs") return `${assignment}/schwache-paare`;
+    if (entry.assignmentMode === "outliers" && entry.personId !== undefined) return `${assignment}/auffaelligste`;
     if (entry.assignmentMode === "profile_comparisons") {
       return entry.assignmentCaseId ? `${assignment}/profilvergleiche/${encodeURIComponent(entry.assignmentCaseId)}` : `${assignment}/profilvergleiche`;
     }
@@ -155,6 +156,7 @@ function positiveId(raw?: string) {
 function assignmentRoute(mode?: string, caseId?: string, personScoped = false): Pick<NavigationEntry, "assignmentMode" | "assignmentCaseId"> {
   const validCase = /^[a-zA-Z0-9_-]{1,128}$/.test(caseId ?? "") ? { assignmentCaseId: caseId } : {};
   if (mode === "schwache-paare") return { assignmentMode: "weak_pairs" };
+  if (personScoped && mode === "auffaelligste") return { assignmentMode: "outliers" };
   if (mode === "profilvergleiche") return { assignmentMode: "profile_comparisons", ...validCase };
   if (personScoped && mode === "hinweis") return validCase;
   return {};

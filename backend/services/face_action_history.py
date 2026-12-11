@@ -19,9 +19,34 @@ _ACTIONS = (
 _PERSON_ACTIONS = ("rename_person", "merge_persons")
 _HISTORY_LIMIT = 50
 _PREVIEW_LIMIT = 10
+_MAX_ENTRIES = _HISTORY_LIMIT
+_THUMBNAIL_FACES = 6
+_SOURCE_NAMES = 5
 # Person actions also show the earlier name, which is the label of their before state.
 _SUMMARY_FIELDS = """id, action, person_name, face_count, created_at, undone,
     CASE WHEN action IN ('rename_person', 'merge_persons') THEN json_extract(before_state, '$.label') END AS previous_name"""
+# List entries also carry a few affected faces and the people they came from, read from the stored
+# states inside the same query. Person renames touch no faces; a merge lists the faces it moved.
+_ENTRY_FIELDS = f"""{_SUMMARY_FIELDS},
+    CASE WHEN action = 'rename_person' THEN '[]' ELSE (
+        SELECT json_group_array(face_id) FROM (
+            SELECT json_extract(value, '$.id') AS face_id
+            FROM json_each(
+                CASE WHEN action = 'merge_persons' THEN before_state ELSE after_state END,
+                CASE WHEN action = 'merge_persons' THEN '$.faces' ELSE '$' END
+            ) ORDER BY face_id LIMIT {_THUMBNAIL_FACES}
+        )
+    ) END AS face_ids,
+    CASE WHEN action = 'rename_person' THEN '[]'
+         WHEN action = 'merge_persons' THEN json_array(json_extract(before_state, '$.label'))
+         ELSE (
+        SELECT json_group_array(name) FROM (
+            SELECT DISTINCT json_extract(value, '$.person_name') AS name FROM json_each(before_state)
+            WHERE json_extract(value, '$.person_name') IS NOT NULL
+              AND json_extract(value, '$.person_name') IS NOT face_action_history.person_name
+            ORDER BY name LIMIT {_SOURCE_NAMES}
+        )
+    ) END AS source_person_names"""
 _CONFLICT = "Die betroffenen Gesichter oder ihre Zuordnungen wurden inzwischen geändert."
 _STALE = "Der Änderungsverlauf wurde inzwischen geändert. Lade ihn erneut."
 _ASSIGNMENT_METADATA_DEFAULTS = {"provenance": None, "trusted_person_id": None, "rejected_person_ids": []}
@@ -146,13 +171,16 @@ def _selected_states(cur, face_ids):
     return rows
 
 
-def _summary(row) -> dict:
+def _summary(row, *, detailed=False) -> dict:
     summary = {
         "id": row["id"], "action": row["action"], "face_count": row["face_count"],
         "person_name": row["person_name"], "created_at": row["created_at"], "undone": bool(row["undone"]),
     }
     if row["action"] in _PERSON_ACTIONS:
         summary["previous_name"] = row["previous_name"]
+    if detailed and row["action"] != "rename_person":
+        summary["face_ids"] = json.loads(row["face_ids"])
+        summary["source_person_names"] = json.loads(row["source_person_names"])
     return summary
 
 
@@ -310,25 +338,26 @@ def _history_head(cur, undone, *, with_states=False):
     ).fetchone()
 
 
-def _history(cur, library_id, *, blocked_reason=None):
+def _history(cur, library_id, *, blocked_reason=None, limit=_PREVIEW_LIMIT):
     revision = cur.execute("SELECT revision FROM face_action_state WHERE id = 1").fetchone()[0]
     if blocked_reason:
         return {"library_id": library_id, "revision": revision, "undo": None, "redo": None,
                 "entries": [], "blocked_reason": blocked_reason}
     undo, redo = (_history_head(cur, undone) for undone in (False, True))
     entries = cur.execute(
-        f"SELECT {_SUMMARY_FIELDS} FROM face_action_history ORDER BY position DESC LIMIT ?", (_PREVIEW_LIMIT,),
+        f"SELECT {_ENTRY_FIELDS} FROM face_action_history ORDER BY position DESC LIMIT ?",
+        (max(1, min(limit, _MAX_ENTRIES)),),
     ).fetchall()
     return {
         "library_id": library_id, "revision": revision, "undo": _summary(undo) if undo else None,
-        "redo": _summary(redo) if redo else None, "entries": [_summary(row) for row in entries],
+        "redo": _summary(redo) if redo else None, "entries": [_summary(row, detailed=True) for row in entries],
     }
 
 
-def face_action_history(library_id, *, blocked_reason=None):
+def face_action_history(library_id, *, blocked_reason=None, limit=_PREVIEW_LIMIT):
     with closing(get_conn()) as conn, conn:
         conn.execute("BEGIN")
-        return _history(conn.cursor(), library_id, blocked_reason=blocked_reason)
+        return _history(conn.cursor(), library_id, blocked_reason=blocked_reason, limit=limit)
 
 
 def _same_assignment(actual, expected):
