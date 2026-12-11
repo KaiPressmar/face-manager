@@ -3351,8 +3351,12 @@ def api_batch_update_faces(data: dict = Body(...)):
             else:
                 response = {"status": "ok", response_field: result}
         elif action == "restore_to_manual_review":
-            updated = restore_faces_to_manual_review(face_ids, expected_faces=expected_faces)
-            response = {"status": "ok", "updated_count": updated}
+            with shared_library_preview.local_face_history_allowed() as record_history:
+                result = restore_faces_to_manual_review(
+                    face_ids, expected_faces=expected_faces, record_history=record_history, history_action="restore_to_review",
+                )
+            updated, history_action = result if record_history else (result, None)
+            response = {"status": "ok", "updated_count": updated, **({"history_action": history_action} if record_history else {})}
         else:
             raise HTTPException(status_code=400, detail="Diese Aktion ist nicht verfügbar.")
     except (StaleFaceAssignmentError, StalePersonRenameTargetError) as exc:

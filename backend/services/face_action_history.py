@@ -11,7 +11,7 @@ from ..db.schema import FACE_REVIEW_STATUS_ACTIVE, get_conn
 from .assignment_review_metadata import assignment_metadata_available
 
 _ACTIONS = (
-    "assign_person", "mark_unknown_person", "mark_not_face", "move_to_unnamed",
+    "assign_person", "mark_unknown_person", "mark_not_face", "move_to_unnamed", "restore_to_review",
     "trust_example", "untrust_example", "reject_person",
     "accept_person_suggestions", "accept_review_suggestions",
     "split_weak_pair", "confirm_weak_pair",

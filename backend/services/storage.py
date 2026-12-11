@@ -2745,7 +2745,7 @@ def mark_faces_with_review_status(
 
 def restore_faces_to_manual_review(
     face_ids, *, expected_faces=None, expected_source_person_id=None, reject_source=False, record_history=False,
-    expected_review_metadata=None, validate=None,
+    expected_review_metadata=None, validate=None, history_action="move_to_unnamed",
 ):
     """Restore selected faces to the visible manual review queue."""
     normalized_face_ids = _normalize_face_ids(face_ids)
@@ -2777,7 +2777,7 @@ def restore_faces_to_manual_review(
             mark_persons_dirty_for_recluster(cur, affected_person_ids)
             return restored_count
 
-        result = record_face_action(cur, normalized_face_ids, "move_to_unnamed", mutate) if record_history else mutate()
+        result = record_face_action(cur, normalized_face_ids, history_action, mutate) if record_history else mutate()
     invalidate_image_query_cache()
     return result
 

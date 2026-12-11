@@ -1264,7 +1264,7 @@ export async function dismissReviewSuggestion(item: ReviewSuggestion): Promise<v
 export interface FaceHistoryAction {
   id: string;
   action: "assign_person" | "mark_unknown_person" | "mark_not_face" | "move_to_unnamed"
-    | "trust_example" | "untrust_example" | "reject_person" | "accept_person_suggestions" | "accept_review_suggestions"
+    | "restore_to_review" | "trust_example" | "untrust_example" | "reject_person" | "accept_person_suggestions" | "accept_review_suggestions"
     | "split_weak_pair" | "confirm_weak_pair" | "rename_person" | "merge_persons";
   face_count: number;
   person_name: string | null;

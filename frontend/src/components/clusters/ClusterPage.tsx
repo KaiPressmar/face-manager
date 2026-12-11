@@ -1835,7 +1835,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       setDetailModal(null);
       if (result.history_action) {
         setWorkflowFeedback({ kind: "success", message: `${describeFaceAction(result.history_action)}.`,
-          undoActionId: result.history_action.id, openSuggestions: action === "assign_person" && workspaceView === "open" });
+          undoActionId: result.history_action.id, openSuggestions: action === "assign_person" && workspaceView === "open",
+          openUnnamed: action === "restore_to_manual_review" });
       } else if (action === "assign_person") {
         setWorkflowFeedback({ kind: "success", openSuggestions: workspaceView === "open", message: faceIds.length === 1
           ? "Ein Gesicht wurde „" + personLabel(payload.person_name) + "“ zugewiesen."
