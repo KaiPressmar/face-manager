@@ -68,7 +68,6 @@ _BURST_SECONDS = 3.0
 _CANDIDATES = 40
 _QUERY_CHUNK = 1024
 _MODE_ITERATIONS = 10
-_PUBLISH_ATTEMPTS = 20
 _ATYPICAL_DISTANCE = 0.45
 # Groups of one person whose centres lie closer than this form one component.
 # Fragments of the same person lie a median 0.115 (p75 0.17) apart.
@@ -820,21 +819,18 @@ def refresh_person_face_scores(can_publish=None, *, may_continue=None, clock=Non
         snapshot = _compute(read, can_continue, generation, epoch, clock)
     if snapshot is None:
         return False
-    for _ in range(_PUBLISH_ATTEMPTS):
-        if not can_continue.wait_until_publishable():
+    # Readiness takes scheduler and queue locks: check it before the epoch lock.
+    if not can_continue.wait_until_publishable():
+        return False
+    with person_suggestion_epoch_guard() as current_epoch:
+        if current_epoch != epoch:
             return False
-        with person_suggestion_epoch_guard() as current_epoch:
-            if current_epoch != epoch:
+        with closing(get_conn()) as conn:
+            if _generation(conn) != generation:
                 return False
-            if can_publish is not None and not can_publish():
-                continue
-            with closing(get_conn()) as conn:
-                if _generation(conn) != generation:
-                    return False
-            with _state_lock:
-                _snapshot = snapshot
-            return True
-    return False
+        with _state_lock:
+            _snapshot = snapshot
+        return True
 
 
 def refresh_person_face_scores_in_background(can_publish, may_continue) -> bool:

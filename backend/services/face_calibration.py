@@ -261,12 +261,13 @@ def refresh_face_calibration(can_continue, *, now=None):
     if not can_continue():
         return False
 
+    # can_continue takes scheduler and queue locks: never call it under the epoch lock.
     with person_suggestion_epoch_guard() as current_library:
         if library != current_library:
             return False
         with closing(get_conn()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
-            if not can_continue() or generation != conn.execute(
+            if generation != conn.execute(
                 "SELECT generation FROM person_suggestion_state WHERE id = 1"
             ).fetchone()[0]:
                 return False

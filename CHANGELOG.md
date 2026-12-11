@@ -39,6 +39,7 @@ Requests, nicht in diese Versionshinweise.
 - Die Karte „Mehrfach auf demselben Foto“ im Personenprofil bricht nicht mehr Wort für Wort um, und „Pfad“ und „Ordner“ in der Bilderübersicht verdecken die Namen an den Gesichtern nicht mehr.
 - Nach dem Annehmen eines Personenvorschlags lassen sich weitere Vorschläge wieder zügig prüfen. Zuvor konnten Vorschläge, passende Gesichter und auffällige Zuordnungen dauerhaft „wird aktualisiert“ anzeigen, und eine einzelne Zuordnung löste eine minutenlange Neugruppierung aller unbenannten Gesichter aus.
 - Hintergrund-Neugruppierungen verwerfen keine Auswahl oder Aktion mehr und lassen abgelehnte Vorschläge abgelehnt, solange sich eine Gruppe nicht verändert.
+- Face Manager reagiert nicht mehr minutenlang verzögert, wenn mehrere Hintergrundarbeiten und eine Änderung zusammentreffen. Ist die Bibliothek beim Rückgängigmachen oder Wiederholen kurz beschäftigt, kannst du es direkt erneut versuchen.
 
 ## [0.28.0] - 2026-12-10
 

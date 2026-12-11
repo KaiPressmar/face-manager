@@ -117,7 +117,7 @@ class ManualFaceTest(unittest.IsolatedAsyncioTestCase):
         self.register(content_hash='registered')
         geometry = (8, 120, 80)
         self.cache_preview('registered', 8)
-        with patch.object(app, '_pending_image_geometry', {(1, 'registered'): geometry}):
+        with patch.object(app.image_geometry, '_pending', {(1, 'registered'): geometry}):
             detail = await app.get_image_detail(SimpleNamespace(headers={}), 1, resolve_geometry=True)
             self.assertEqual((detail['image_width'], detail['image_height']), (80, 120))
             await app.api_create_manual_face(1, await self.from_preview())

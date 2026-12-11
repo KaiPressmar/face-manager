@@ -7,11 +7,13 @@ from contextlib import contextmanager
 from fastapi import HTTPException
 
 from ..services.events import publish_cluster_change
+from ..services.lock_monitor import MonitoredLock
 
 # Serializes database replacement with cluster mutations and album writes.
-write_lock = threading.RLock()
-# Also guards pending image geometry in the API during a library change.
-state_lock = threading.Lock()
+write_lock = MonitoredLock("library.write_lock", threading.RLock())
+# Also guards pending image geometry in the API during a library change. The
+# event loop takes it for every request: hold it only for in-memory updates.
+state_lock = MonitoredLock("library.state_lock")
 _readers = threading.Condition(state_lock)
 _active_reads = 0
 _restore_requested = False
@@ -102,6 +104,8 @@ def set_recovery_required(required: bool, reason: str | None = None) -> None:
 
 
 def publish_active_cluster_change(reason: str, *, source: str | None = None) -> None:
+    # Publishing only reads the library epoch without its lock and hands the
+    # payload to the event loop, so this stays short under the state lock.
     with state_lock:
         if not restoring and not recovery_required:
             if source is None:
