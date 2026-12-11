@@ -28,7 +28,6 @@ from .storage import (
     QUERY_CACHE_TAG_PERSONS,
     QUERY_CACHE_TAG_RENAMES,
     QUERY_CACHE_TAG_SETTINGS,
-    QUERY_CACHE_TTL_SECONDS,
     _id_batches,
     get_filename_person_block_separator,
     get_filename_person_joiner,
@@ -42,6 +41,7 @@ from .image_listing import (
     _matching_images_cte,
     _normalize_person_filters,
 )
+from .location_aliases import alias_location_ids
 from .person_directory import _load_person_name_rows
 
 logger = logging.getLogger("face_manager.filename_rename")
@@ -56,6 +56,107 @@ def _rename_filename_limit(directory: str) -> int:
         return 255
 
 
+RENAME_CANDIDATE_CACHE_TTL_SECONDS = 120.0
+# Measuring tens of thousands of nested candidates costs about as much as
+# building them, so the entry is charged a flat budget instead.
+_RENAME_CANDIDATE_CACHE_BYTES = 32 * 1024 * 1024
+_RENAME_CANDIDATE_CACHE_TAGS = frozenset({
+    QUERY_CACHE_TAG_RENAMES,
+    QUERY_CACHE_TAG_IMAGES,
+    QUERY_CACHE_TAG_PERSONS,
+    QUERY_CACHE_TAG_SETTINGS,
+})
+
+
+def _dedupe_alias_candidates(candidates: list[dict]) -> list[dict]:
+    """Drop candidates that name the same file as another candidate of the photo.
+
+    A photo can be registered under its real folder and under a symlinked alias
+    of that folder. Renaming both entries would collide, so only the location
+    under the real path stays (otherwise the one with the lowest id). Copies of
+    a photo in different real folders are separate files and all stay.
+    """
+    ignored = alias_location_ids(
+        (candidate["location_id"], candidate["image_id"], candidate["path"])
+        for candidate in candidates
+    )
+    if not ignored:
+        return candidates
+    return [candidate for candidate in candidates if candidate["location_id"] not in ignored]
+
+
+def _load_all_filename_rename_candidates(
+    *, block_separator, joiner, name_form, folders, persons, sort_by, sort_direction,
+) -> list[dict]:
+    conn = get_conn()
+    try:
+        rows = _fetch_filename_rename_candidate_rows(
+            conn,
+            folders=folders,
+            persons=persons,
+            sort_by=sort_by,
+            sort_direction=sort_direction,
+            limit=None,
+            offset=0,
+        )
+    finally:
+        conn.close()
+    candidates = _build_filename_rename_candidates_from_rows(
+        rows,
+        block_separator=block_separator,
+        joiner=joiner,
+        name_form=name_form,
+    )
+    return _dedupe_alias_candidates(candidates)
+
+
+def _filename_rename_candidate_list(
+    suffix_format, folders, persons, sort_by, sort_direction,
+) -> list[dict]:
+    """Return the complete ordered candidate list for one filter and sort.
+
+    Whether a photo is a candidate depends on its file on disk and on the name
+    preview, so the list cannot be cut in SQL. It is built once per filter and
+    sort and reused by every page and by the count, which keeps page cost
+    independent of the offset and the total stable across pages. Image,
+    person, rename and setting changes invalidate it.
+    """
+    suffix_format = suffix_format or get_filename_person_suffix_format()
+    block_separator = get_filename_person_block_separator()
+    joiner = get_filename_person_joiner()
+    name_form = get_filename_person_name_form()
+    folders = folders or []
+    persons = _normalize_person_filters(persons)
+    sort_by = "folder" if sort_by == "folder" else "date"
+    sort_direction = "asc" if sort_direction == "asc" else "desc"
+    cache_key = (
+        "filename_rename_candidate_list",
+        suffix_format,
+        block_separator,
+        joiner,
+        name_form,
+        tuple(folders),
+        tuple(persons),
+        sort_by,
+        sort_direction,
+    )
+    return app_cache.get_or_set(
+        cache_key,
+        lambda: _load_all_filename_rename_candidates(
+            block_separator=block_separator,
+            joiner=joiner,
+            name_form=name_form,
+            folders=folders,
+            persons=persons,
+            sort_by=sort_by,
+            sort_direction=sort_direction,
+        ),
+        ttl_seconds=RENAME_CANDIDATE_CACHE_TTL_SECONDS,
+        tags=set(_RENAME_CANDIDATE_CACHE_TAGS),
+        size_bytes=_RENAME_CANDIDATE_CACHE_BYTES,
+    )
+
+
 def list_filename_rename_candidates(
     suffix_format: str | None = None,
     folders=None,
@@ -66,96 +167,15 @@ def list_filename_rename_candidates(
     offset: int = 0,
 ):
     """List image locations whose filenames should be updated with person names."""
-    suffix_format = suffix_format or get_filename_person_suffix_format()
-    block_separator = get_filename_person_block_separator()
-    joiner = get_filename_person_joiner()
-    name_form = get_filename_person_name_form()
-    folders = folders or []
-    persons = _normalize_person_filters(persons)
-    sort_by = "folder" if sort_by == "folder" else "date"
-    sort_direction = "asc" if sort_direction == "asc" else "desc"
-    if limit is not None:
-        limit = max(1, min(int(limit), MAX_IMAGE_PAGE_SIZE))
+    candidates = _filename_rename_candidate_list(
+        suffix_format, folders, persons, sort_by, sort_direction,
+    )
+    total = len(candidates)
+    if limit is None:
+        return list(candidates), total
+    limit = max(1, min(int(limit), MAX_IMAGE_PAGE_SIZE))
     offset = max(0, int(offset))
-
-    cache_key = (
-        "filename_rename_candidates",
-        suffix_format,
-        block_separator,
-        joiner,
-        name_form,
-        tuple(folders),
-        tuple(persons),
-        sort_by,
-        sort_direction,
-        limit,
-        offset,
-    )
-
-    def load_candidates():
-        conn = get_conn()
-        try:
-            if limit is None:
-                rows = _fetch_filename_rename_candidate_rows(
-                    conn,
-                    folders=folders,
-                    persons=persons,
-                    sort_by=sort_by,
-                    sort_direction=sort_direction,
-                    limit=None,
-                    offset=0,
-                )
-                candidates = _build_filename_rename_candidates_from_rows(
-                    rows,
-                    block_separator=block_separator,
-                    joiner=joiner,
-                    name_form=name_form,
-                )
-                return candidates, len(candidates)
-
-            scan_size = max(MAX_IMAGE_PAGE_SIZE, limit * 4)
-            raw_offset = 0
-            collected_candidates = []
-            target_size = offset + limit
-
-            while len(collected_candidates) < target_size:
-                rows = _fetch_filename_rename_candidate_rows(
-                    conn,
-                    folders=folders,
-                    persons=persons,
-                    sort_by=sort_by,
-                    sort_direction=sort_direction,
-                    limit=scan_size,
-                    offset=raw_offset,
-                )
-                if not rows:
-                    break
-                collected_candidates.extend(
-                    _build_filename_rename_candidates_from_rows(
-                        rows,
-                        block_separator=block_separator,
-                        joiner=joiner,
-                        name_form=name_form,
-                    )
-                )
-                raw_offset += scan_size
-
-            total = len(collected_candidates)
-            return collected_candidates[offset : offset + limit], total
-        finally:
-            conn.close()
-
-    return app_cache.get_or_set(
-        cache_key,
-        load_candidates,
-        ttl_seconds=QUERY_CACHE_TTL_SECONDS,
-        tags={
-            QUERY_CACHE_TAG_RENAMES,
-            QUERY_CACHE_TAG_IMAGES,
-            QUERY_CACHE_TAG_PERSONS,
-            QUERY_CACHE_TAG_SETTINGS,
-        },
-    )
+    return candidates[offset : offset + limit], total
 
 
 def _filename_rename_location_order(prefix: str, sort_by: str, sort_direction: str):
@@ -385,44 +405,9 @@ def count_filename_rename_candidates(
     sort_direction: str = "desc",
 ):
     """Count rename candidates after preview filtering."""
-    suffix_format = suffix_format or get_filename_person_suffix_format()
-    block_separator = get_filename_person_block_separator()
-    joiner = get_filename_person_joiner()
-    name_form = get_filename_person_name_form()
-    folders = folders or []
-    persons = _normalize_person_filters(persons)
-    sort_by = "folder" if sort_by == "folder" else "date"
-    sort_direction = "asc" if sort_direction == "asc" else "desc"
-    cache_key = (
-        "filename_rename_candidates_count",
-        suffix_format,
-        block_separator,
-        joiner,
-        name_form,
-        tuple(folders),
-        tuple(persons),
-        sort_by,
-        sort_direction,
-    )
-    return app_cache.get_or_set(
-        cache_key,
-        lambda: list_filename_rename_candidates(
-            suffix_format=suffix_format,
-            folders=folders,
-            persons=persons,
-            sort_by=sort_by,
-            sort_direction=sort_direction,
-            limit=None,
-            offset=0,
-        )[1],
-        ttl_seconds=QUERY_CACHE_TTL_SECONDS,
-        tags={
-            QUERY_CACHE_TAG_RENAMES,
-            QUERY_CACHE_TAG_IMAGES,
-            QUERY_CACHE_TAG_PERSONS,
-            QUERY_CACHE_TAG_SETTINGS,
-        },
-    )
+    return len(_filename_rename_candidate_list(
+        suffix_format, folders, persons, sort_by, sort_direction,
+    ))
 
 
 def list_filename_rename_candidates_for_paths(

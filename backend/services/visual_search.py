@@ -341,6 +341,8 @@ class VisualSearchService:
         self._image_prepared = False
         self._enabled, self._paused = self._load_options()
         self._revision = 0
+        self._text_vectors: OrderedDict[tuple[str, str], np.ndarray] = OrderedDict()
+        self._text_results: OrderedDict[tuple, tuple[tuple, list[dict], dict]] = OrderedDict()
         self._readers = 0
         self._counts_loaded = False
         self._scan_generation: int | None = None
@@ -1732,28 +1734,79 @@ class VisualSearchService:
             """, params).fetchone()
         return {"indexed": matched, "total": total}
 
+    def _search_signature(self) -> tuple:
+        """Describe the index and library files a cached text search was ranked on."""
+        def stamp(path: str, journal: bool = False):
+            try:
+                info = os.stat(path)
+            except OSError:
+                return None
+            # Opening a reader creates an empty journal; only content counts.
+            return None if journal and not info.st_size else (info.st_mtime_ns, info.st_size)
+
+        library_path = str(schema.DB_PATH)
+        index_path = str(self._index_path)
+        return (
+            stamp(index_path), stamp(index_path + "-wal", True),
+            stamp(library_path), stamp(library_path + "-wal", True),
+        )
+
+    @staticmethod
+    def _scope_cache_key(eligible_ids) -> tuple | None:
+        """Return a hashable scope, or None when the scope cannot be cached."""
+        if eligible_ids is None:
+            return ()
+        if isinstance(eligible_ids, PhotoSearchScope):
+            return (eligible_ids.selection, eligible_ids.person_id)
+        return None
+
+    def _remember(self, cache: OrderedDict, key, value, limit: int) -> None:
+        with self._lock:
+            cache[key] = value
+            cache.move_to_end(key)
+            while len(cache) > limit:
+                cache.popitem(last=False)
+
     def search_text(self, text: str, *, limit: int = 24,
                     eligible_ids: Collection[int] | PhotoSearchScope | None = None) -> dict:
         request = self._request_state()
         text = text.strip()
         if not text:
             raise VisualSearchError(422, "Gib einen Suchtext ein.")
-        # Text uses a separate model tower. Give it a foreground slot rather
-        # than waiting for all already-running image encodes to finish.
-        with self._inference(wait_seconds=.15, text=True) as encoder:
-            self._check_current(*request)
-            encode_text = getattr(encoder, "encode_text", None)
-            if not callable(encode_text):
-                raise VisualSearchError(503, "Das Modell unterstützt keine Textsuche.")
-            try:
-                query = _normalized_vector(encode_text([text])[0])
-                self._observe_dimensions(query.size)
-            except SemanticModelBusy as error:
-                raise VisualSearchError(503, str(error)) from error
-            except Exception as error:
-                logger.debug("The visual text encoder is unavailable", exc_info=True)
-                raise VisualSearchError(503, "Das Modell für die Textsuche ist nicht verfügbar.") from error
-            version = encoder.version
+        # Repeating a search must not encode and rank the whole index again
+        # while neither the index nor the library has changed.
+        scope_key = self._scope_cache_key(eligible_ids)
+        version = self._known_version
+        result_key = (request, text, scope_key, limit, version)
+        signature = self._search_signature() if scope_key is not None and version else None
+        if signature is not None:
+            with self._lock:
+                cached = self._text_results.get(result_key)
+                if cached is not None and cached[0] == signature:
+                    self._text_results.move_to_end(result_key)
+                    return {**self._result([dict(item) for item in cached[1]], *request), "coverage": dict(cached[2])}
+        query = self._text_vectors.get((text, version)) if version else None
+        if query is not None:
+            with self._lock:
+                self._text_vectors.move_to_end((text, version))
+        else:
+            # Text uses a separate model tower. Give it a foreground slot rather
+            # than waiting for all already-running image encodes to finish.
+            with self._inference(wait_seconds=.15, text=True) as encoder:
+                self._check_current(*request)
+                encode_text = getattr(encoder, "encode_text", None)
+                if not callable(encode_text):
+                    raise VisualSearchError(503, "Das Modell unterstützt keine Textsuche.")
+                try:
+                    query = _normalized_vector(encode_text([text])[0])
+                    self._observe_dimensions(query.size)
+                except SemanticModelBusy as error:
+                    raise VisualSearchError(503, str(error)) from error
+                except Exception as error:
+                    logger.debug("The visual text encoder is unavailable", exc_info=True)
+                    raise VisualSearchError(503, "Das Modell für die Textsuche ist nicht verfügbar.") from error
+                version = encoder.version
+            self._remember(self._text_vectors, (text, version), query, 64)
         with self._lock:
             self._check_current(*request)
             has_index = self._index_path.is_file()
@@ -1763,6 +1816,11 @@ class VisualSearchService:
                 items = self._rank(conn, query, version, limit, eligible_ids, request=request)
                 with self._ranking_budget(conn):
                     coverage = self._coverage(conn, version, eligible_ids)
+            if scope_key is not None and signature is not None and version == self._known_version:
+                self._remember(
+                    self._text_results, result_key,
+                    (signature, [dict(item) for item in items], dict(coverage)), 16,
+                )
         else:
             with self.library_read(*request) as conn:
                 items = []

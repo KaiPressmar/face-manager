@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..db.errors import sqlite_is_busy
 from ..services.desktop import normalize_import_folder_path, to_display_path
+from ..services.location_aliases import canonical_source_path
 from ..services.person_suggestions import get_person_suggestion_epoch
 from . import library
 
@@ -42,6 +43,17 @@ def normalized_source_path(path: str) -> str:
     if "\0" in path or not path.strip():
         raise HTTPException(status_code=422, detail="Wähle einen Bilderordner aus.")
     return os.path.abspath(normalize_import_folder_path(path))
+
+
+def existing_source_path(path: str) -> str:
+    """Validate a folder a person adds and resolve symlink aliases of it."""
+    normalized = normalized_source_path(path)
+    if not normalized.startswith(("\\\\", "//")) and not os.path.isdir(normalized):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Der Ordner existiert nicht oder ist nicht erreichbar: {to_display_path(normalized)}",
+        )
+    return canonical_source_path(normalized)
 
 
 @contextmanager
@@ -93,8 +105,9 @@ def create_import_sources_router(sources, display_platform):
 
     @router.post("", status_code=201)
     def register_source(body: _FolderRequest, request: Request):
+        folder_path = existing_source_path(body.folder_path)
         with _edit(body.library_id):
-            return display(sources.register(normalized_source_path(body.folder_path)), request)
+            return display(sources.register(folder_path), request)
 
     @router.patch("/{source_id}")
     def update_source(source_id: str, body: _SourceSettings, request: Request):
@@ -114,10 +127,9 @@ def create_import_sources_router(sources, display_platform):
 
     @router.post("/{source_id}/relink", status_code=202)
     def relink_source(source_id: str, body: _FolderRequest, request: Request):
+        folder_path = canonical_source_path(normalized_source_path(body.folder_path))
         with _edit(body.library_id):
-            return display(sources.relink(
-                source_id, normalized_source_path(body.folder_path), confirm=body.confirm,
-            ), request)
+            return display(sources.relink(source_id, folder_path, confirm=body.confirm), request)
 
     @router.delete("/{source_id}/relink")
     def cancel_source_preview(source_id: str, library_id: str, request: Request):

@@ -829,7 +829,8 @@ def main() -> int:
         suffix = ", ".join(names[p] for p in photo["people"])
         photo["renamed"] = f" {suffix}"
         photo["stem"] += photo["renamed"]
-    expected_candidates = sum(1 + photos[i]["alias"] for i in named_photos if photos[i]["renamed"] is None)
+    # The app lists a photo registered under its real folder and a symlink alias once.
+    expected_candidates = sum(1 for i in named_photos if photos[i]["renamed"] is None)
 
     # Files on disk: photos/real/<year>/<event>/..., photos/alias -> real.
     real_root, alias_root = root / "photos" / "real", root / "photos" / "alias"
