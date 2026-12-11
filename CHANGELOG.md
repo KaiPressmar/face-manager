@@ -26,6 +26,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
+- In schmalen Fenstern zerreißen die Bereiche „Personenverzeichnis“, „Vorschläge“ und „Ohne Namen“ ihre Namen und Zahlen nicht mehr mitten im Wort.
 - Bei widersprüchlichen Gesichtern markiert Face Manager auch in der Einzelansicht die betroffenen Ausschnitte. Du kannst die Auswahl direkt korrigieren.
 - Personen lassen sich wieder entfernen, wenn ihre Gesichter zurück zu „Ohne Namen“ wechseln sollen.
 - Gruppiert Face Manager im Hintergrund neu, bleiben deine markierten Gesichter erhalten, und die geöffnete Gruppe springt zu der Gruppe, in der diese Gesichter jetzt liegen, statt mit einer Fehlermeldung zu verschwinden.
