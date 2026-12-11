@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from contextlib import ExitStack, closing
@@ -290,6 +291,88 @@ class PersonFaceScoringTest(unittest.TestCase):
         self.assertNotIn(self.single[0], proposed)
         self.assertTrue(set(self.pair) <= proposed)
         self.assertNotEqual(anna["token"], self._entry(refreshed, self.anna)["token"])
+
+    def _clara_with_foreign_block(self):
+        """Clara: a core of 21 faces in two groups and a coherent block of 9 strangers."""
+        clara, first = self._group("Clara")
+        _, second = self._group()
+        _, block = self._group()
+        self._sql("UPDATE cluster SET person_id = ? WHERE id IN (?, ?)", (clara, second, block))
+        core = self._faces(first, [_vector(3, self.rng) for _ in range(11)])
+        core += self._faces(second, [_vector(3, self.rng) for _ in range(10)])
+        strangers = self._faces(block, [_vector(5, self.rng) for _ in range(9)])
+        self._sql(
+            "INSERT INTO face_assignment_metadata(face_id, provenance) SELECT value, 'manual' FROM json_each(?)",
+            (json.dumps(strangers),),
+        )
+        return clara, block, core, strangers
+
+    def test_coherent_foreign_block_ranks_first_and_cannot_vouch_for_itself(self):
+        clara, block, core, strangers = self._clara_with_foreign_block()
+        _, open_group = self._group()
+        lookalike = self._faces(open_group, [_vector(5, self.rng)])[0]
+        self._sql("INSERT INTO face_assignment_metadata(face_id, trusted_person_id) VALUES (?, ?)", (core[0], clara))
+        self._sql("UPDATE face_assignment_metadata SET trusted_person_id = ? WHERE face_id = ?", (clara, strangers[0]))
+        result = self._refresh()
+        proposed = {face for item in result["items"] for group in item["groups"] for face in group["face_ids"]}
+        self.assertNotIn(lookalike, proposed)
+
+        endpoints = person_batch_endpoints()
+        ranked = endpoints["api_person_outliers"](Response(), clara, limit=50, offset=0)
+        self.assertEqual((ranked["foreign_group_count"], ranked["foreign_face_count"]), (1, 9))
+        self.assertEqual({item["face_id"] for item in ranked["items"][:9]}, set(strangers))
+        for item in ranked["items"][:9]:
+            self.assertEqual(item["reason_code"], "foreign_group")
+            self.assertEqual(item["reason"], "Gruppe passt nicht zu den übrigen Gesichtern")
+            self.assertEqual((item["group_id"], item["group_face_count"]), (block, 9))
+            self.assertGreaterEqual(item["score"], 0.8)
+        self.assertTrue(all(item["reason_code"] != "foreign_group" for item in ranked["items"][9:]))
+
+        groups = endpoints["api_person_outlier_groups"](Response(), clara)
+        [group] = groups["items"]
+        self.assertEqual(group["cluster_ids"], [block])
+        self.assertEqual(sorted(group["face_ids"]), sorted(strangers))
+        self.assertEqual(group["preview_face_ids"], group["face_ids"][:scoring.PREVIEW_LIMIT])
+        self.assertGreaterEqual(group["distance_to_core"], scoring.FOREIGN_GROUP_DISTANCE)
+        self.assertEqual(group["core_face_count"], 21)
+        self.assertEqual((group["contains_confirmed"], group["confirmed_face_count"]), (True, 1))
+        self.assertEqual((group["contains_manual"], group["manual_face_count"]), (True, 9))
+        self.assertIsNone(group["suggested_person_id"])
+        self.assertIn(group["nearest_other_person_id"], (self.anna, self.ben))
+        # Read-only, and faces that leave the person leave the summary.
+        self._sql("UPDATE face SET cluster_id = ? WHERE id = ?", (open_group, strangers[1]))
+        self.assertEqual(endpoints["api_person_outlier_groups"](Response(), clara)["items"][0]["face_count"], 8)
+        self.assertEqual(self._owner(strangers[2]), clara)
+        with self.assertRaises(HTTPException) as error:
+            endpoints["api_person_outlier_groups"](Response(), 999)
+        self.assertEqual(error.exception.status_code, 404)
+
+    def test_foreign_block_close_to_another_person_is_suggested_for_them(self):
+        clara, block, _, strangers = self._clara_with_foreign_block()
+        self._sql("UPDATE face SET embedding = ? WHERE id IN (SELECT value FROM json_each(?))",
+                  (_vector(1, self.rng, 0.0).tobytes(), json.dumps(strangers)))
+        self._refresh()
+        [group] = scoring.get_person_outlier_groups(clara)["items"]
+        self.assertEqual((group["suggested_person_id"], group["suggested_person_name"]), (self.ben, "Ben"))
+
+    def test_two_appearances_of_one_person_are_not_flagged(self):
+        clara, first = self._group("Clara")
+        _, second = self._group()
+        self._sql("UPDATE cluster SET person_id = ? WHERE id = ?", (clara, second))
+        # Centres about 0.45 apart: farther than one group, closer than another person.
+        other_look = np.zeros(512, dtype=np.float32)
+        other_look[3], other_look[4] = 0.55, np.sqrt(1 - 0.55 ** 2)
+        self._faces(first, [_vector(3, self.rng) for _ in range(14)])
+        looks = []
+        for _ in range(10):
+            vector = other_look + 0.02 * self.rng.standard_normal(512).astype(np.float32)
+            looks.append(vector / np.linalg.norm(vector))
+        self._faces(second, looks)
+        self._refresh()
+        ranked = scoring.get_person_outliers(clara, limit=50)
+        self.assertEqual((ranked["foreign_group_count"], ranked["foreign_face_count"]), (0, 0))
+        self.assertTrue(all(item["reason_code"] != "foreign_group" for item in ranked["items"]))
+        self.assertEqual(scoring.get_person_outlier_groups(clara)["items"], [])
 
     def test_outliers_rank_an_injected_foreign_face_first(self):
         _, anna_more = self._group()
