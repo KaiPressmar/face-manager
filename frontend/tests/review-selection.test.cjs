@@ -1,0 +1,93 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const load = require('./load-typescript.cjs');
+const { majorityGroup, remapByRepresentative, sampleFaces } = load('src/utils/selectionRemap.ts');
+const selection = load('src/components/clusters/personBatchSelection.ts');
+const { arrangeOpenGroups, matchesGroupSize } = load('src/components/clusters/openGroupFilters.ts');
+
+const group = (cluster_id, face_ids) => ({ cluster_id, face_ids });
+
+test('a regrouped open group is found through its portrait face', () => {
+  const groups = [{ cluster_id: 40, representative_face_id: 7 }, { cluster_id: 41, representative_face_id: 99 }];
+  assert.equal(remapByRepresentative([5, 6, 7], groups), 40);
+  assert.equal(remapByRepresentative([1, 2], groups), null);
+  const ambiguous = [...groups, { cluster_id: 42, representative_face_id: 5 }];
+  assert.equal(remapByRepresentative([5, 7], ambiguous), null, 'Two candidates are not guessed');
+});
+
+test('the group holding most of the looked-up faces wins', () => {
+  const lookups = new Map([[1, 40], [2, 41], [3, 41], [4, null], [5, 99]]);
+  assert.equal(majorityGroup(lookups, new Set([40, 41])), 41);
+  assert.equal(majorityGroup(new Map([[1, 40], [2, 41]]), new Set([40, 41])), 40, 'Ties keep the first group');
+  assert.equal(majorityGroup(new Map([[1, 99]]), new Set([40])), null, 'Groups outside the list do not count');
+  assert.equal(majorityGroup(new Map(), new Set([40])), null);
+});
+
+test('lookups spread over the known faces', () => {
+  assert.deepEqual(sampleFaces([3, 1], [1, 2], 6), [3, 1, 2]);
+  const sample = sampleFaces([], Array.from({ length: 100 }, (_, index) => index + 1), 4);
+  assert.deepEqual(sample, [1, 26, 51, 76]);
+});
+
+test('faces and groups toggle in and out of the batch selection', () => {
+  const groups = [group(1, [10, 11]), group(2, [20]), group(null, [30])];
+  let excluded = new Set();
+  assert.deepEqual(selection.selectedBatchFaces(groups, excluded), [10, 11, 20, 30], 'Everything starts selected');
+  excluded = selection.toggleFaceExclusion(excluded, 11);
+  assert.deepEqual(selection.selectedBatchFaces(groups, excluded), [10, 20, 30]);
+  excluded = selection.toggleGroupExclusion(excluded, groups[0]);
+  assert.equal(selection.isGroupExcluded(excluded, groups[0]), true, 'X excludes the whole group');
+  assert.deepEqual(selection.selectedBatchFaces(groups, excluded), [20, 30]);
+  excluded = selection.toggleGroupExclusion(excluded, groups[0]);
+  assert.deepEqual(selection.selectedBatchFaces(groups, excluded), [10, 11, 20, 30], 'X again includes it');
+  excluded = selection.toggleFaceExclusion(excluded, 20);
+  assert.deepEqual(selection.excludedBatchFaces(groups, excluded), [20]);
+  assert.deepEqual(selection.selectedBatchFaces(groups, new Set(), new Set([30])), [10, 11, 20],
+    'A face without a preview is not accepted unseen');
+  assert.equal(selection.batchGroupKey(groups[2]), 'faces-30');
+});
+
+test('exclusions survive a reload where their faces are still proposed', () => {
+  const excluded = new Set([10, 20, 99]);
+  const reloaded = [group(1, [10, 11]), group(5, [20])];
+  assert.equal(selection.keepExclusions(excluded, reloaded, false), excluded, 'Faces on later pages keep their choice');
+  assert.deepEqual([...selection.keepExclusions(excluded, reloaded, true)], [10, 20]);
+});
+
+test('further pages append without repeating groups or faces', () => {
+  const first = [group(1, [10, 11]), group(2, [20])];
+  const merged = selection.appendGroups(first, [group(2, [20]), group(3, [11, 30]), group(4, [40])]);
+  assert.deepEqual(merged.map((item) => [item.cluster_id, item.face_ids]), [[1, [10, 11]], [2, [20]], [3, [30]], [4, [40]]]);
+  assert.deepEqual(selection.withoutFaces(merged, [20, 30]).map((item) => item.cluster_id), [1, 4]);
+});
+
+test('a photo conflict blocks only while all its faces stay selected', () => {
+  const conflicts = [[10, 20], [30]];
+  assert.deepEqual([...selection.blockingConflictFaces(conflicts, new Set([10, 20, 30]))].sort(), [10, 20, 30]);
+  assert.deepEqual([...selection.blockingConflictFaces(conflicts, new Set([10, 30]))], [30]);
+  assert.equal(selection.blockingConflictFaces(undefined, new Set([10])).size, 0);
+});
+
+test('J/K move between groups, arrows between faces', () => {
+  const counts = [3, 0, 2];
+  const move = (focus, step) => selection.moveBatchFocus(counts, focus, step);
+  assert.deepEqual(move({ group: 0, face: 2 }, 'next-group'), { group: 2, face: 0 }, 'Empty groups are skipped');
+  assert.deepEqual(move({ group: 2, face: 1 }, 'next-group'), { group: 2, face: 1 }, 'The last group stays');
+  assert.deepEqual(move({ group: 2, face: 1 }, 'previous-group'), { group: 0, face: 0 });
+  assert.deepEqual(move({ group: 0, face: 2 }, 'next-face'), { group: 2, face: 0 });
+  assert.deepEqual(move({ group: 2, face: 0 }, 'previous-face'), { group: 0, face: 2 });
+  assert.deepEqual(move({ group: 9, face: 9 }, 'first'), { group: 0, face: 0 });
+  assert.deepEqual(move({ group: 0, face: 0 }, 'last'), { group: 2, face: 1 });
+  assert.deepEqual(selection.moveBatchFocus([], { group: 3, face: 1 }, 'next-face'), { group: 0, face: 0 });
+});
+
+test('„Ohne Namen“ filters and sorts groups by size', () => {
+  const groups = [{ id: 'a', face_count: 3 }, { id: 'b', face_count: 1 }, { id: 'c', face_count: 12 }, { id: 'd', face_count: 3 }];
+  assert.deepEqual(arrangeOpenGroups(groups, 'largest', 'all').map((item) => item.id), ['c', 'a', 'd', 'b']);
+  assert.deepEqual(arrangeOpenGroups(groups, 'smallest', 'all').map((item) => item.id), ['b', 'a', 'd', 'c']);
+  assert.deepEqual(arrangeOpenGroups(groups, 'default', '2-3').map((item) => item.id), ['a', 'd']);
+  assert.deepEqual(arrangeOpenGroups(groups, 'largest', '11+').map((item) => item.id), ['c']);
+  assert.equal(matchesGroupSize(1, '1'), true);
+  assert.equal(matchesGroupSize(4, '4-10'), true);
+  assert.equal(matchesGroupSize(10, '11+'), false);
+});

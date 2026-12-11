@@ -1,0 +1,465 @@
+.person-batch-mode {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-block-end: 10px;
+  padding: 2px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+}
+
+.person-batch-mode button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--font-control);
+  font-weight: 600;
+}
+
+.person-batch-mode button:hover:not([aria-pressed="true"]) {
+  background: var(--theme-group);
+  color: var(--text);
+}
+
+.person-batch-mode button[aria-pressed="true"] {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+  box-shadow: inset 0 -2px var(--theme-action);
+}
+
+.person-batch-mode button:focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: -2px;
+}
+
+.person-batch-mode b {
+  font-size: .8em;
+  font-variant-numeric: tabular-nums;
+}
+
+.person-batch-mode__status {
+  align-self: center;
+  padding-inline: 8px;
+  color: var(--text-muted);
+  font-size: var(--font-meta);
+}
+
+.person-batch-review {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* Same quiet, left-aligned empty state as the per-group suggestions. */
+.person-batch-review .review-inbox-empty {
+  padding: 16px 0;
+  border: 0;
+  border-block-end: 1px solid var(--theme-border);
+  border-radius: 0;
+  background: transparent;
+  text-align: start;
+}
+
+.person-batch-review .review-inbox-empty p {
+  max-width: 60ch;
+  margin: 0 0 12px;
+  font-size: var(--font-body);
+}
+
+.person-batch-review__empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.person-batch-queue {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.person-batch-queue button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-control);
+}
+
+.person-batch-queue button:hover {
+  background: var(--theme-group);
+}
+
+.person-batch-queue button[aria-current="true"] {
+  border-color: var(--theme-action);
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+}
+
+.person-batch-queue button:focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 2px;
+}
+
+.person-batch-queue b {
+  color: inherit;
+  font-size: var(--font-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.person-batch-queue__more {
+  border-style: dashed !important;
+  color: var(--text-muted) !important;
+}
+
+.person-batch-card {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.person-batch-card__header h2 {
+  margin: 0;
+  font-size: clamp(19px, 2.4vw, 24px);
+  overflow-wrap: anywhere;
+}
+
+.person-batch-card__hint {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-meta);
+  line-height: 1.5;
+}
+
+.person-batch-card kbd {
+  display: inline-block;
+  min-width: 1.5em;
+  padding: 0 4px;
+  border: 1px solid var(--theme-control-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: .85em;
+  text-align: center;
+}
+
+.person-batch-card__groups {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.person-batch-group {
+  display: grid;
+  /* The face grid's auto-fill would otherwise claim its full max-width as minimum. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-md);
+  background: var(--theme-panel);
+  /* Off-screen groups skip layout and painting, so long pages stay fluid. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
+}
+
+.person-batch-group:focus-within {
+  border-color: var(--theme-action);
+}
+
+.person-batch-group[data-excluded] {
+  border-style: dashed;
+  background: transparent;
+}
+
+.person-batch-group__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--text-muted);
+  font-size: var(--font-meta);
+}
+
+.person-batch-group__header strong {
+  color: var(--text);
+  font-size: var(--font-control);
+}
+
+.person-batch-group__toggle,
+.person-batch-group__more,
+.person-batch-card__skip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-control);
+}
+
+.person-batch-group__toggle:hover:not(:disabled),
+.person-batch-group__more:hover,
+.person-batch-card__skip:hover:not(:disabled) {
+  background: var(--theme-group);
+}
+
+.person-batch-group__faces {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 6px;
+  max-width: 920px;
+}
+
+.person-batch-group__more {
+  justify-content: center;
+  min-height: 84px;
+  border: 1px dashed var(--theme-border);
+  color: var(--text-muted);
+}
+
+.person-batch-face {
+  position: relative;
+  min-width: 0;
+}
+
+.person-batch-face__toggle {
+  display: block;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  cursor: pointer;
+  opacity: .45;
+  filter: grayscale(.7);
+  transition: opacity var(--dur-fast) var(--ease), filter var(--dur-fast) var(--ease);
+}
+
+.person-batch-face[data-selected] .person-batch-face__toggle {
+  opacity: 1;
+  filter: none;
+  outline: 2px solid var(--theme-action);
+  outline-offset: -2px;
+}
+
+.person-batch-face__toggle::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--theme-control-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+}
+
+.person-batch-face[data-selected] .person-batch-face__toggle::after {
+  content: "✓";
+  display: grid;
+  place-items: center;
+  border-color: var(--theme-action);
+  background: var(--theme-action);
+  color: var(--theme-on-action);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.person-batch-face__toggle:focus-visible {
+  outline: 3px solid var(--theme-focus) !important;
+  outline-offset: 1px !important;
+  opacity: 1;
+}
+
+.person-batch-face__toggle[aria-disabled="true"] {
+  cursor: default;
+}
+
+.person-batch-face__toggle img,
+.person-batch-face__unavailable {
+  position: static;
+  z-index: auto;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.person-batch-face__unavailable {
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-align: center;
+}
+
+.person-batch-face[data-review-conflict] .person-batch-face__toggle {
+  outline: 2px solid var(--theme-warning);
+  outline-offset: -2px;
+}
+
+.person-batch-face__conflict {
+  display: block;
+  margin-block-start: 2px;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--theme-warning-surface);
+  color: var(--theme-warning);
+  font-size: 11px;
+  text-align: center;
+}
+
+.person-batch-face__open {
+  position: absolute;
+  z-index: 2;
+  inset-block-end: 4px;
+  inset-inline-end: 4px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text);
+  font-size: 13px;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+
+.person-batch-face:hover .person-batch-face__open,
+.person-batch-face:focus-within .person-batch-face__open {
+  opacity: 1;
+}
+
+.person-batch-card__more {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  min-height: 1px;
+  color: var(--text-muted);
+  font-size: var(--font-control);
+}
+
+.person-batch-card__more p {
+  margin: 0;
+}
+
+.person-batch-card__actions {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding-block: 10px;
+  border-block-start: 1px solid var(--theme-border);
+  background: var(--bg);
+  /* Covers the page padding below the stuck bar, so faces do not show through. */
+  box-shadow: 0 24px 0 0 var(--bg);
+}
+
+.person-batch-card__actions .primary-button,
+.person-batch-card__actions .secondary-button {
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.person-batch-card__actions button:disabled {
+  opacity: .55;
+}
+
+.person-batch-card__actions > p {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+@media (max-width: 600px) {
+  .person-batch-group__faces {
+    grid-template-columns: repeat(auto-fill, minmax(68px, 1fr));
+  }
+
+  .person-batch-card__hint span {
+    display: none;
+  }
+
+  /* One scrollable row keeps the faces in view on phones. */
+  .person-batch-queue {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-block-end: 4px;
+    scrollbar-width: thin;
+  }
+
+  .person-batch-queue button {
+    flex: 0 0 auto;
+  }
+
+  .person-batch-card__actions {
+    gap: 4px 8px;
+    padding-block: 8px;
+  }
+
+  .person-batch-card__actions .primary-button {
+    flex: 1 1 100%;
+  }
+
+  .person-batch-card__actions .person-batch-card__explain {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .person-batch-face__open {
+    opacity: 1;
+    width: 36px;
+    height: 36px;
+  }
+
+  .person-batch-group__toggle,
+  .person-batch-card__skip,
+  .person-batch-queue button {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .person-batch-face__toggle,
+  .person-batch-face__open {
+    transition: none;
+  }
+}

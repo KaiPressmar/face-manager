@@ -148,7 +148,9 @@ Face Manager zeigt überall einen kurzen Namen: den Spitznamen, sonst den ersten
 <details>
 <summary>Vorschläge</summary>
 
-In der Gesamtliste findest du mit **Person suchen** Vorschläge nach Vor-, Nach- oder Spitzname. Über **Sortierung** ordnest du die Personen von **A–Z** oder **Z–A**. Die Suche erfasst auch Vorschläge, die weiter unten in der Liste stehen.
+**Pro Person** fasst alle passenden unbenannten Gesichter einer Person auf einer Karte zusammen, auch einzelne Gesichter und Kleinstgruppen, etwa „120 Gesichter in 40 Gruppen sehen aus wie Anna“. Alles ist vorausgewählt. Wähle Unpassendes per Klick oder Leertaste ab; **X** wählt die ganze Gruppe ab, **J** und **K** springen zur nächsten oder vorigen Gruppe. Mit **Enter** oder der Hauptschaltfläche ordnest du die Auswahl zu, danach erscheint die nächste Person. Weitere Gruppen laden beim Scrollen; zugeordnet werden die geladenen. **Nicht diese Person** sorgt dafür, dass die abgewählten Gesichter dieser Person nicht erneut vorgeschlagen werden. Solange Face Manager die Vorschläge noch berechnet, kannst du unter **Einzelne Gruppen** weiterarbeiten.
+
+Unter **Einzelne Gruppen** findest du mit **Person suchen** Vorschläge nach Vor-, Nach- oder Spitzname. Über **Sortierung** ordnest du die Personen von **A–Z** oder **Z–A**. Die Suche erfasst auch Vorschläge, die weiter unten in der Liste stehen.
 
 Öffne einen Vorschlag, um die Gesichter mit bereits bestätigten Fotos zu vergleichen. Die Ansicht zeigt, wie viele Gesichter geladen und markiert sind. Lädt ein Foto noch, kannst du mit **Geladene Gesichter auswählen** bereits die verfügbaren Gesichter prüfen und zuordnen. Weitere Gesichter bleiben unter **Ohne Namen**. Unter **Weitere Aktionen** kannst du die Gesichtsgruppe öffnen oder den Vorschlag verwerfen.
 
@@ -170,6 +172,8 @@ Ein laufender Import lässt gültige Vorschläge bedienbar. Nach einer Bestätig
 <summary>Ohne Namen</summary>
 
 Öffne eine Gruppe und markiere die passenden Gesichter. Gehören alle Gesichter zur selben Person, wähle **Ganze Gruppe auswählen**. Über **Aussortieren oder lösen** findest du weitere Aktionen für die Auswahl. In schmalen Fenstern kehrst du mit **Zur Gruppenliste** zur Auswahl zurück.
+
+Über **Reihenfolge** und **Größe** ordnest du die Liste nach der Anzahl der Gesichter oder zeigst nur Gruppen einer bestimmten Größe, etwa einzelne Gesichter. Mit den Häkchen vor den Gruppen oder per Schaltfläche für alle sichtbaren Gruppen wählst du mehrere Gruppen aus und ordnest sie gemeinsam einer Person zu oder sortierst sie als **Unbekannt** oder **Fehlerkennung** aus. Die Suche findet auch Gruppen, für die eine Person vorgeschlagen wird.
 
 ![Gesichtsprüfung mit aktivem Bereich Ohne Namen und offenen Gruppen](docs/screenshots/people-unnamed.webp)
 
