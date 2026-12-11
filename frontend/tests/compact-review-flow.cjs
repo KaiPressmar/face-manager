@@ -596,11 +596,11 @@ async function groupedPersonSuggestionsFlow(browser, errors, newPage, webBase) {
     await excluded.uncheck();
     await secondMark.check();
     await bulk.getByRole('button', { name: '3 Gesichter zuordnen', exact: true }).click();
-    await page.getByText('Die Bibliothek speichert gerade andere Änderungen. Versuche es gleich erneut.', { exact: true }).waitFor();
+    // A briefly busy library is retried automatically; the retry then meets the changed proposal.
+    await page.locator('.library-busy-notice[role="status"]').getByText('Bibliothek ist kurz beschäftigt – wird wiederholt …').waitFor();
     assert.equal(await firstMark.isChecked(), true);
     assert.equal(await secondMark.isChecked(), true);
     assert.equal(await excluded.isChecked(), false);
-    await bulk.getByRole('button', { name: '3 Gesichter zuordnen', exact: true }).click();
     await page.getByText('Ein Vorschlag hat sich geändert.', { exact: true }).waitFor();
     await secondMark.and(page.locator('input:not(:checked):enabled')).waitFor();
     assert.equal(await firstMark.isChecked(), true);

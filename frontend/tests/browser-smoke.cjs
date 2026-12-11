@@ -24,6 +24,7 @@ const personDirectoryFlow = require('./person-directory-flow.cjs');
 const personNamesFlow = require('./person-names-flow.cjs');
 const personProfileReviewFlow = require('./person-profile-review-flow.cjs');
 const personSuggestionBatchFlow = require('./person-suggestion-batch-flow.cjs');
+const personBatchReviewFlow = require('./person-batch-review-flow.cjs');
 const reviewPersonSearchFlow = require('./review-person-search-flow.cjs');
 const photoSearchFlow = require('./photo-search-flow.cjs');
 const savedFiltersFlow = require('./saved-filters-flow.cjs');
@@ -72,6 +73,13 @@ async function newPage(browser, width, height, errors, { persistentPreferences =
       }
     });
   }
+  // Most flows review per-group proposals. An empty batch keeps "Vorschläge" in that mode;
+  // flows that exercise the batch per person register their own route, which takes precedence.
+  await page.route(/\/api\/person-batch-suggestions(\?.*)?$/, (route) => route.request().method() === 'GET'
+    ? route.fulfill({ json: {
+      library_id: null, generation: null, pending: false, reviewable: true, total: 0, offset: 0, limit: 10, items: [],
+    } })
+    : route.continue());
   if (!persistentPreferences) {
     // Each flow starts with fresh presentation preferences unless it exercises
     // installation-wide persistence against the actual test backend.
@@ -2621,6 +2629,7 @@ async function suggestionRefreshFlow(browser, errors) {
       responsiveFlow,
       reviewInboxFlow,
       personSuggestionBatch: (browser, errors) => personSuggestionBatchFlow(browser, errors, newPage, webBase),
+      personBatchReview: (browser, errors) => personBatchReviewFlow(browser, errors, newPage, webBase),
       reviewPersonSearch: (browser, errors) => reviewPersonSearchFlow(browser, errors, newPage, webBase),
       suggestionRefreshFlow,
       albumLibrary: (browser, errors) => albumLibraryFlow(browser, errors, newPage, webBase),

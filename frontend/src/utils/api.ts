@@ -1,6 +1,9 @@
 import type { ThemeMode } from "./theme";
 import type { GeoPhotoSelection } from "./geoPhotoSelection";
 import type { ApiPerson } from "./personNameCore";
+import {
+  busyRetryDelay, createSharedRequests, isBusyRetryable, MAX_BUSY_ATTEMPTS, parseRetryAfter, waitFor,
+} from "./requestPolicy";
 
 declare global {
   interface Window {
@@ -37,13 +40,62 @@ const DISPLAY_PLATFORM = resolveDisplayPlatform();
 export const OPERATION_BLOCKED_EVENT = "face-manager:operation-blocked";
 const PERSON_SUGGESTION_PHOTO_CONFLICT = "person_suggestion_photo_conflict";
 
+/** Fired while a write is repeated because the library is briefly busy. */
+export const LIBRARY_BUSY_RETRY_EVENT = "face-manager:library-busy-retry";
+export interface LibraryBusyRetryDetail {
+  /** Retry number that is about to be sent; 0 once the write is finished. */
+  attempt: number;
+  delayMs: number;
+  /** Set when the repeated write has finished, successfully or not. */
+  settled?: { ok: boolean };
+}
+
+function announceBusyRetry(detail: LibraryBusyRetryDetail) {
+  window.dispatchEvent(new CustomEvent<LibraryBusyRetryDetail>(LIBRARY_BUSY_RETRY_EVENT, { detail }));
+}
+
+function requestPath(input: string) {
+  try {
+    return new URL(input, window.location.origin).pathname.replace(/\/+$/, "");
+  } catch {
+    return input;
+  }
+}
+
+/**
+ * Identical reads in flight are shared. A write or a change event starts a new
+ * data generation, so later reads never join a request that may be outdated.
+ */
+const sharedReads = createSharedRequests();
+
+export function invalidateSharedReads() {
+  sharedReads.invalidate();
+}
+
 export async function apiFetch(input: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers);
   headers.set("x-face-manager-display-platform", DISPLAY_PLATFORM);
-  const response = await fetch(input, {
-    ...init,
-    headers,
-  });
+  const method = (init.method ?? "GET").toUpperCase();
+  const retryable = isBusyRetryable(method, requestPath(input), init.body);
+  let attempt = 1;
+  let response: Response;
+  for (;;) {
+    response = await fetch(input, { ...init, headers });
+    if (!retryable || response.status !== 503 || attempt >= MAX_BUSY_ATTEMPTS) break;
+    const retryAfter = parseRetryAfter(response.headers.get("Retry-After"), Date.now());
+    if (retryAfter === null || await requiresLibraryRecovery(response)) break;
+    const delayMs = busyRetryDelay(attempt, retryAfter);
+    announceBusyRetry({ attempt, delayMs });
+    try {
+      await waitFor(delayMs, init.signal);
+    } catch (error) {
+      announceBusyRetry({ attempt: 0, delayMs: 0, settled: { ok: false } });
+      throw error;
+    }
+    attempt += 1;
+  }
+  if (attempt > 1) announceBusyRetry({ attempt: 0, delayMs: 0, settled: { ok: response.ok } });
+  if (method !== "GET" && method !== "HEAD" && response.ok) sharedReads.invalidate();
   if (response.status === 409) {
     const payload = await response.clone().json().catch(() => null);
     const nameConflict = typeof payload?.detail === "object" && payload.detail !== null && "conflict" in payload.detail;
@@ -956,11 +1008,17 @@ export function invalidatePersonsCache() {
 
 /** Raw `GET /api/persons`; use `listPersons` from `personNames.ts` instead. */
 export async function fetchPersonsRaw(): Promise<ApiPerson[]> {
-  const data = await requestJson<any>(`${API_BASE}/persons`, undefined, "Die Personenliste konnte nicht geladen werden.");
-  return Array.isArray(data) ? data : [];
+  return sharedReads.run("persons", undefined, async (signal) => {
+    const data = await requestJson<any>(`${API_BASE}/persons`, { signal }, "Die Personenliste konnte nicht geladen werden.");
+    return Array.isArray(data) ? data : [];
+  });
 }
 
-export async function fetchClusters(signal?: AbortSignal): Promise<ClusterSummary[]> {
+export function fetchClusters(signal?: AbortSignal): Promise<ClusterSummary[]> {
+  return sharedReads.run("clusters", signal, loadClusters);
+}
+
+async function loadClusters(signal: AbortSignal): Promise<ClusterSummary[]> {
   const res = await apiFetch(`${API_BASE}/clusters`, { signal });
   if (!res.ok) throw new Error("Die Gesichtsgruppen konnten nicht geladen werden.");
   const payload = await res.json();
@@ -1052,7 +1110,11 @@ export async function fetchClusterOverview(signal?: AbortSignal): Promise<Cluste
   return { clusters, review_groups: reviewGroups, first_cluster: firstCluster };
 }
 
-export async function fetchClusterFaces(id: number, signal?: AbortSignal): Promise<ClusterDetails | null> {
+export function fetchClusterFaces(id: number, signal?: AbortSignal): Promise<ClusterDetails | null> {
+  return sharedReads.run(`clusters/${id}/faces`, signal, (shared) => loadClusterFaces(id, shared));
+}
+
+async function loadClusterFaces(id: number, signal: AbortSignal): Promise<ClusterDetails | null> {
   const res = await apiFetch(`${API_BASE}/clusters/${id}/faces`, { signal });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error("Die Gesichter dieser Gruppe konnten nicht geladen werden.");
@@ -1082,7 +1144,11 @@ export async function fetchClusterFaces(id: number, signal?: AbortSignal): Promi
   };
 }
 
-export async function fetchFaceReviewGroups(signal?: AbortSignal): Promise<FaceReviewGroupSummary[]> {
+export function fetchFaceReviewGroups(signal?: AbortSignal): Promise<FaceReviewGroupSummary[]> {
+  return sharedReads.run("face-review-groups", signal, loadFaceReviewGroups);
+}
+
+async function loadFaceReviewGroups(signal: AbortSignal): Promise<FaceReviewGroupSummary[]> {
   const res = await apiFetch(`${API_BASE}/face-review-groups`, { signal });
   if (!res.ok) throw new Error("Die Archivübersicht konnte nicht geladen werden.");
   const payload = await res.json();
@@ -1143,13 +1209,18 @@ export async function assignClusterToPerson(
   invalidatePersonsCache();
 }
 
-export async function fetchPersonSuggestions(signal?: AbortSignal, scope?: { personId: number; limit?: number }) {
+export function fetchPersonSuggestions(signal?: AbortSignal, scope?: { personId: number; limit?: number }) {
   const params = new URLSearchParams();
   if (scope) {
     params.set("person_id", String(scope.personId));
     if (scope.limit !== undefined) params.set("limit", String(scope.limit));
   }
-  const res = await apiFetch(`${API_BASE}/person-suggestions${scope ? "?" + params : ""}`, { signal });
+  const query = scope ? "?" + params : "";
+  return sharedReads.run(`person-suggestions${query}`, signal, (shared) => loadPersonSuggestions(query, shared));
+}
+
+async function loadPersonSuggestions(query: string, signal: AbortSignal) {
+  const res = await apiFetch(`${API_BASE}/person-suggestions${query}`, { signal });
   if (!res.ok) {
     throw new Error("Die Personenvorschläge konnten nicht geladen werden.");
   }
@@ -1212,7 +1283,11 @@ export async function dismissPersonSuggestion(item: PersonSuggestion): Promise<v
   }, "Der Vorschlag konnte nicht verworfen werden.");
 }
 
-export async function fetchReviewSuggestions(signal?: AbortSignal): Promise<ReviewSuggestion[]> {
+export function fetchReviewSuggestions(signal?: AbortSignal): Promise<ReviewSuggestion[]> {
+  return sharedReads.run("review-suggestions", signal, loadReviewSuggestions);
+}
+
+async function loadReviewSuggestions(signal: AbortSignal): Promise<ReviewSuggestion[]> {
   const res = await apiFetch(`${API_BASE}/review-suggestions`, { signal });
   if (!res.ok) {
     throw new Error("Die Vorschläge für aussortierte Gesichter konnten nicht geladen werden.");
@@ -1261,11 +1336,175 @@ export async function dismissReviewSuggestion(item: ReviewSuggestion): Promise<v
   }, "Der Vorschlag konnte nicht verworfen werden.");
 }
 
+export interface PersonBatchGroup {
+  cluster_id: number | null;
+  face_ids: number[];
+  face_confidences: number[];
+  preview_face_ids: number[];
+  face_count: number;
+  confidence: number;
+  min_confidence: number;
+  best_distance: number;
+  min_votes: number;
+  min_margin: number;
+}
+
+export interface PersonBatchEntry {
+  person_id: number;
+  person_name: string;
+  /** All proposed faces of this person, independent of paging. */
+  face_count: number;
+  group_count: number;
+  token: string;
+  group_offset: number;
+  groups: PersonBatchGroup[];
+}
+
+export interface PersonBatchSuggestions {
+  library_id: string | null;
+  generation: number | null;
+  pending: boolean;
+  reviewable: boolean;
+  total: number;
+  offset: number;
+  limit: number;
+  items: PersonBatchEntry[];
+}
+
+export interface PersonBatchQuery {
+  personId?: number;
+  limit?: number;
+  offset?: number;
+  groupLimit?: number;
+  groupOffset?: number;
+}
+
+function normalizeBatchGroup(raw: any): PersonBatchGroup | null {
+  const faceIds = Array.isArray(raw?.face_ids) ? raw.face_ids.filter((id: unknown) => Number.isSafeInteger(id) && (id as number) > 0) : [];
+  if (!faceIds.length) return null;
+  const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+  return {
+    cluster_id: Number.isSafeInteger(raw?.cluster_id) && raw.cluster_id > 0 ? raw.cluster_id : null,
+    face_ids: faceIds,
+    face_confidences: Array.isArray(raw?.face_confidences) ? raw.face_confidences.map(number) : [],
+    preview_face_ids: Array.isArray(raw?.preview_face_ids) ? raw.preview_face_ids : faceIds.slice(0, 6),
+    face_count: Number(raw?.face_count ?? faceIds.length) || faceIds.length,
+    confidence: number(raw?.confidence),
+    min_confidence: number(raw?.min_confidence),
+    best_distance: number(raw?.best_distance),
+    min_votes: number(raw?.min_votes),
+    min_margin: number(raw?.min_margin),
+  };
+}
+
+function normalizeBatchEntry(raw: any): PersonBatchEntry | null {
+  if (!Number.isSafeInteger(raw?.person_id) || typeof raw?.token !== "string" || !raw.token) return null;
+  const groups = (Array.isArray(raw.groups) ? raw.groups : []).map(normalizeBatchGroup)
+    .filter((group: PersonBatchGroup | null): group is PersonBatchGroup => group !== null);
+  return {
+    person_id: raw.person_id,
+    person_name: typeof raw.person_name === "string" ? raw.person_name : "",
+    face_count: Number(raw.face_count) || 0,
+    group_count: Number(raw.group_count) || groups.length,
+    token: raw.token,
+    group_offset: Number(raw.group_offset) || 0,
+    groups,
+  };
+}
+
+/** Proposed unnamed faces per person, grouped by their current group. */
+export function fetchPersonBatchSuggestions(query: PersonBatchQuery = {}, signal?: AbortSignal): Promise<PersonBatchSuggestions> {
+  const params = new URLSearchParams();
+  if (query.personId !== undefined) params.set("person_id", String(query.personId));
+  if (query.limit !== undefined) params.set("limit", String(query.limit));
+  if (query.offset) params.set("offset", String(query.offset));
+  if (query.groupLimit !== undefined) params.set("group_limit", String(query.groupLimit));
+  if (query.groupOffset) params.set("group_offset", String(query.groupOffset));
+  const search = params.toString() ? `?${params}` : "";
+  return sharedReads.run(`person-batch-suggestions${search}`, signal, async (shared) => {
+    const res = await apiFetch(`${API_BASE}/person-batch-suggestions${search}`, { signal: shared });
+    if (!res.ok) throw new Error(await readApiError(res, "Die Sammelvorschläge konnten nicht geladen werden."));
+    const payload = await res.json();
+    const items = (Array.isArray(payload?.items) ? payload.items : []).map(normalizeBatchEntry)
+      .filter((item: PersonBatchEntry | null): item is PersonBatchEntry => item !== null);
+    return {
+      library_id: typeof payload?.library_id === "string" ? payload.library_id : res.headers.get("X-Assignment-Library-Id"),
+      generation: Number.isSafeInteger(payload?.generation) ? payload.generation : null,
+      pending: payload?.pending === true || res.headers.get("X-Person-Batch-Suggestions-Pending") === "1",
+      reviewable: payload?.reviewable === true,
+      total: Number(payload?.total) || 0,
+      offset: Number(payload?.offset) || 0,
+      limit: Number(payload?.limit) || items.length,
+      items,
+    };
+  });
+}
+
+/** The batch no longer matches the published proposals; reload it and review again. */
+export class StalePersonBatch extends Error {}
+
+export interface AcceptedPersonBatch {
+  accepted_count: number;
+  cluster_ids: number[];
+  history_action: FaceHistoryAction | null;
+}
+
+export async function acceptPersonBatchSuggestions(
+  decision: { person_id: number; token: string; face_ids: number[] },
+): Promise<AcceptedPersonBatch> {
+  const res = await apiFetch(`${API_BASE}/person-batch-suggestions/accept`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...decision, record_history: true }),
+  });
+  if (!res.ok) {
+    const fallback = "Die Gesichter konnten nicht zugeordnet werden.";
+    if (res.status === 409) {
+      const payload = await res.clone().json().catch(() => null);
+      if (payload?.code === PERSON_SUGGESTION_PHOTO_CONFLICT && Array.isArray(payload.conflicts)) {
+        const conflicts = payload.conflicts.filter((ids: unknown): ids is number[] =>
+          Array.isArray(ids) && ids.length > 0 && ids.every((id) => typeof id === "number"));
+        if (conflicts.length) {
+          throw new PersonSuggestionPhotoConflict(typeof payload.detail === "string" ? payload.detail : fallback, conflicts);
+        }
+      }
+      throw new StalePersonBatch(await readApiError(res, "Die Vorschläge haben sich geändert. Prüfe die aktualisierte Auswahl."));
+    }
+    throw Object.assign(new Error(await readApiError(res, fallback)), { status: res.status });
+  }
+  invalidatePersonsCache();
+  const payload = await res.json();
+  return {
+    accepted_count: Number(payload?.accepted_count) || decision.face_ids.length,
+    cluster_ids: Array.isArray(payload?.cluster_ids) ? payload.cluster_ids : [],
+    history_action: payload?.history_action ?? null,
+  };
+}
+
+/** Stop proposing these faces for the person, also after regrouping. Not undoable. */
+export async function dismissPersonBatchSuggestions(personId: number, faceIds: number[]): Promise<number> {
+  const payload = await requestJson<{ dismissed_count?: number }>(`${API_BASE}/person-batch-suggestions/dismiss`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ person_id: personId, face_ids: faceIds }),
+  }, "Die Gesichter konnten nicht abgelehnt werden.");
+  return Number(payload?.dismissed_count) || 0;
+}
+
+/** Current group of one face; null when the face is gone or not in a group. */
+export async function lookupFaceGroup(faceId: number, signal?: AbortSignal): Promise<number | null> {
+  const res = await apiFetch(`${API_BASE}/faces/${faceId}/image`, { signal });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error("Die Gesichtsgruppe konnte nicht ermittelt werden.");
+  const image = await res.json() as FaceImage;
+  return image.faces?.find((face) => face.id === faceId)?.cluster_id ?? null;
+}
+
 export interface FaceHistoryAction {
   id: string;
   action: "assign_person" | "mark_unknown_person" | "mark_not_face" | "move_to_unnamed"
     | "restore_to_review" | "trust_example" | "untrust_example" | "reject_person" | "accept_person_suggestions" | "accept_review_suggestions"
-    | "split_weak_pair" | "confirm_weak_pair" | "rename_person" | "merge_persons";
+    | "split_weak_pair" | "confirm_weak_pair" | "rename_person" | "merge_persons" | "accept_person_batch";
   face_count: number;
   person_name: string | null;
   /** The earlier full name of a renamed person or of the person merged into `person_name`. */
@@ -1283,8 +1522,9 @@ export interface FaceActionHistory {
   blocked_reason?: string;
 }
 
-export async function fetchFaceActionHistory(signal?: AbortSignal): Promise<FaceActionHistory> {
-  return requestJson(`${API_BASE}/faces/action-history`, { signal }, "Änderungen konnten nicht geladen werden.");
+export function fetchFaceActionHistory(signal?: AbortSignal): Promise<FaceActionHistory> {
+  return sharedReads.run("faces/action-history", signal, (shared) =>
+    requestJson(`${API_BASE}/faces/action-history`, { signal: shared }, "Änderungen konnten nicht geladen werden."));
 }
 
 export async function replayFaceAction(
