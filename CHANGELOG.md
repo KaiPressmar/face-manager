@@ -9,6 +9,14 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+### Verbessert
+
+### Behoben
+
+## [0.29.0] - 2026-12-11
+
+### Neu
+
 - Im Personenprofil siehst du direkt passende unbenannte Gesichter und Hinweise auf bestehende Zuordnungen, die sich zu prüfen lohnen.
 - In den Gesamtlisten für Vorschläge und Prüfhinweise kannst du Personen nach Namen suchen und die Einträge alphabetisch sortieren.
 - Sammelvorschläge pro Person: Unter „Vorschläge“ zeigt Face Manager für jede Person alle passenden unbenannten Gesichter auf einer Karte, auch einzelne Gesichter und Kleinstgruppen, etwa „120 Gesichter in 40 Gruppen sehen aus wie Anna“. Alles ist vorausgewählt: Du wählst nur Unpassendes ab, per Klick, Leertaste oder mit X für eine ganze Gruppe, und ordnest dann alle übrigen mit einem Klick oder Enter zu, auch in Gruppen, die du noch nicht angesehen hast. „Nicht diese Person“ schlägt die abgewählten Gesichter nicht erneut vor, auch nach einer Neugruppierung. Die bisherige Ansicht findest du unter „Einzelne Gruppen“.
@@ -22,7 +30,7 @@ Requests, nicht in diese Versionshinweise.
 - Face Manager fasst ähnliche Gesichter zu weniger, dafür größeren Gruppen zusammen. Unter „Ohne Namen“ findest du dadurch weniger Kleinstgruppen, und die Gesichter einer Person verteilen sich auf weniger Teilgruppen. Gesichter verschiedener Personen, getrennte Gesichter und abgelehnte Vorschläge bleiben weiterhin getrennt.
 - Nach dem Update gruppiert Face Manager die Gesichter einmalig automatisch im Hintergrund neu. Zuordnungen zu Personen bleiben erhalten, und selbst gewählte Einstellungen für die Gruppierung werden nicht überschrieben.
 - Ist die Bibliothek kurz beschäftigt, wiederholt Face Manager Zuordnungen und andere Änderungen in der Prüfansicht automatisch und zeigt dabei „Bibliothek ist kurz beschäftigt – wird wiederholt …“.
-- Die Prüfansicht lädt nach Änderungen nichts mehr doppelt nach und reagiert dadurch schneller. Neue Vorschläge erscheinen über die Live-Verbindung, ohne dass die Seite ständig nachfragen muss.
+- Die Prüfansicht lädt nach Änderungen nichts mehr doppelt nach und reagiert dadurch schneller. Neue Vorschläge erscheinen von selbst, sobald sie fertig berechnet sind.
 
 ### Behoben
 
