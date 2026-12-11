@@ -1209,6 +1209,8 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
       onClose={() => setConfirmation(undefined)} onConfirm={confirmArchive} />}
     {profile && <PersonManagement person={profile.person} reviewScope={profile} onClose={() => setProfile(undefined)} onChanged={(nextId) => {
       setProfile(undefined);
+      // The merge or rename is a new history entry; without a reload the first undo sends a stale revision.
+      setHistoryRevision((value) => value + 1);
       if (personId !== undefined && nextId !== personId) {
         onNavigateReview({ reviewView: "assignments", personId: nextId });
       } else void load();

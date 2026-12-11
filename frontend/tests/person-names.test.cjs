@@ -79,3 +79,21 @@ test('accessible names and initials', () => {
   assert.equal(personInitials({ name: 'Familie Meier', nickname: 'Familie Meier' }), 'FA');
   assert.equal(personKey(' Anna '), 'anna');
 });
+
+test('assignment target: matches without an exact person never default to creating a new one', () => {
+  const { resolveAssignmentTarget } = load('src/utils/personNameCore.ts');
+  const andreasK = toPersonRecord({ id: 1, name: 'Andreas Kurtz', first_name: 'Andreas', last_name: 'Kurtz', label: 'Andreas K.' });
+  const andreasL = toPersonRecord({ id: 2, name: 'Andreas Lemberger', first_name: 'Andreas', last_name: 'Lemberger', label: 'Andreas L.' });
+  const anna = toPersonRecord({ id: 3, name: 'Anna Müller', first_name: 'Anna', last_name: 'Müller', label: 'Anna' });
+  const people = [andreasK, andreasL, anna];
+  // A first name shared by two people: no exact target, both are offered.
+  const shared = resolveAssignmentTarget(people, ' andreas ');
+  assert.equal(shared.exact, undefined);
+  assert.deepEqual(shared.candidates.map(({ id }) => id), [1, 2]);
+  // Full name and unique short name resolve to one person.
+  assert.equal(resolveAssignmentTarget(people, 'Andreas Kurtz').exact.id, 1);
+  assert.equal(resolveAssignmentTarget(people, 'anna').exact.id, 3);
+  // Nothing matches: creating is the only sensible target.
+  assert.deepEqual(resolveAssignmentTarget(people, 'Neue Person'), { exact: undefined, candidates: [] });
+  assert.deepEqual(resolveAssignmentTarget(people, '   '), { exact: undefined, candidates: [] });
+});

@@ -126,6 +126,8 @@ const ClusterList: React.FC<ClusterListProps> = ({
     return groups;
   }, {} as Record<string, ClusterSummary[]>);
 
+  // The group shown in the detail pane stays listed even when the search filter does not match it
+  // (for example the next group that opens after an assignment), so list and pane never disagree.
   const personEntries = Object.keys(personClusterMap)
     .sort((a, b) => comparePersons(personInfo(a), personInfo(b)))
     .map((personName) => ({
@@ -138,6 +140,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
         const clusterLabel = `Gruppe ${cluster.cluster_id}`;
         const customClusterLabel = cluster.cluster_label?.trim() || "";
         return (
+          cluster.cluster_id === selected ||
           matchesPersonSearch(personName) ||
           matchesSearch(clusterLabel) ||
           matchesSearch(String(cluster.cluster_id)) ||
@@ -154,6 +157,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
     const clusterLabel = `Gruppe ${cluster.cluster_id}`;
     const customClusterLabel = cluster.cluster_label?.trim() || "";
     return (
+      cluster.cluster_id === selected ||
       matchesSearch(UNKNOWN_PERSON_LABEL) ||
       matchesSearch(clusterLabel) ||
       matchesSearch(String(cluster.cluster_id)) ||

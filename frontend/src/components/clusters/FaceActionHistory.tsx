@@ -35,8 +35,13 @@ export function describeFaceAction(action: FaceHistoryAction): string {
     : `${count} als „Kein Gesicht“ aussortiert`;
 }
 
-export default function FaceActionHistory({ active, busy, compact = false, revision, recentActionId, recentActionDescription, onBusy, onChanged }: {
+/** Success notices go stale quickly; they should not outlive the moment they describe. */
+const FEEDBACK_LIFETIME_MS = 60_000;
+
+export default function FaceActionHistory({ active, busy, compact = false, revision, scope, recentActionId, recentActionDescription, onBusy, onChanged }: {
   active: boolean;
+  /** A change of scope (for example the review view) dismisses the notice of the previous one. */
+  scope?: string;
   busy: boolean;
   compact?: boolean;
   revision: number;
@@ -54,6 +59,13 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
   const [history, setHistory] = useState<History>();
   const [loadError, setLoadError] = useState("");
   const [feedback, setFeedback] = useState<{ message: string; error?: boolean }>();
+  useEffect(() => { if (!active) setFeedback(undefined); }, [active]);
+  useEffect(() => { setFeedback(undefined); }, [scope]);
+  useEffect(() => {
+    if (!feedback || feedback.error) return;
+    const timer = window.setTimeout(() => setFeedback(undefined), FEEDBACK_LIFETIME_MS);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
   const requestRef = useRef<AbortController>();
   const replaying = useRef(false);
   const undoButton = useRef<HTMLButtonElement>(null);

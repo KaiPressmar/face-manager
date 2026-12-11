@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { personKey, searchPersons } from "../../utils/personNameCore";
+import { isExactPersonMatch, personKey, searchPersons } from "../../utils/personNameCore";
 
 /** A selectable person. `name` is the unique full name and the identity key. */
 export interface PersonOption {
@@ -27,10 +27,7 @@ export function personSecondLine(person: PersonOption): string {
   return parts.join(" · ");
 }
 
-export function isExactMatch(person: PersonOption, search: string) {
-  return personKey(person.name) === search || personKey(person.label ?? person.name) === search ||
-    (person.nickname ? personKey(person.nickname) === search : false);
-}
+export const isExactMatch = (person: PersonOption, search: string) => isExactPersonMatch(person, search);
 
 interface Props {
   people: readonly PersonOption[];

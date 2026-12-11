@@ -21,6 +21,12 @@ Requests, nicht in diese Versionshinweise.
 - Bei widersprüchlichen Gesichtern markiert Face Manager auch in der Einzelansicht die betroffenen Ausschnitte. Du kannst die Auswahl direkt korrigieren.
 - Personen lassen sich wieder entfernen, wenn ihre Gesichter zurück zu „Ohne Namen“ wechseln sollen.
 - Umbenennen, Zusammenführen und Entfernen von Personen bleiben nicht mehr minutenlang hängen, während im Hintergrund gearbeitet wird. Ist die Bibliothek kurz beschäftigt, kannst du es direkt erneut versuchen.
+- „Rückgängig“ nimmt ein Zusammenführen oder Umbenennen von Personen in der Prüfansicht jetzt schon beim ersten Klick zurück.
+- Nach dem Umbenennen oder Zusammenführen einer Person zeigt die Namensauswahl sofort die aktuellen Namen, ohne die Seite neu zu laden.
+- Passt ein eingegebener Name auf mehrere vorhandene Personen, legt Face Manager nicht mehr versehentlich eine doppelte Person an. Du wählst zuerst eine Person aus; „neu anlegen“ bleibt als eigener Schritt möglich.
+- „Aussortiert“ öffnet auf einer Kategorie mit Gesichtern statt auf einer leeren. Nach einer Zuordnung bei aktiver Suche zeigt die Liste nicht mehr „Keine Treffer“, während rechts schon die nächste Gruppe erscheint.
+- Hinweise wie „Rückgängig gemacht …“ verschwinden beim Wechsel der Ansicht oder nach kurzer Zeit.
+- Die Karte „Mehrfach auf demselben Foto“ im Personenprofil bricht nicht mehr Wort für Wort um, und „Pfad“ und „Ordner“ in der Bilderübersicht verdecken die Namen an den Gesichtern nicht mehr.
 
 ## [0.28.0] - 2026-12-10
 

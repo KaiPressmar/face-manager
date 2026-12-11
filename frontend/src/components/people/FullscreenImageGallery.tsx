@@ -34,6 +34,9 @@ import FavoriteToggle from "../shared/FavoriteToggle";
 import { toggleFavorite } from "../../utils/favorites";
 import "./FullscreenImageGallery.css";
 
+// React 18.2 warns about the camelCase `fetchPriority` prop; the lowercase attribute is passed to the DOM unchanged.
+const HIGH_FETCH_PRIORITY = { fetchpriority: "high" } as React.ImgHTMLAttributes<HTMLImageElement>;
+
 const VisualSearchDialog = lazy(() => import("../visual-search/VisualSearchDialog"));
 
 interface GalleryFace {
@@ -612,7 +615,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
               hidden={!previewSize}
               alt={`Vorschau von ${photoLabel}`}
               draggable={false}
-              fetchPriority="high"
+              {...HIGH_FETCH_PRIORITY}
               onLoad={(event) => {
                 const element = event.currentTarget;
                 if (element !== previewRef.current) return;
