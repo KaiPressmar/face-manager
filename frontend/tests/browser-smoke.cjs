@@ -216,7 +216,14 @@ async function previewFlow(browser, errors) {
     assert.equal(await page.evaluate(displayedOriginal), currentOriginal, 'A late decode replaced the current photo');
     await page.keyboard.press('Escape');
     await page.getByRole('dialog', { name: 'Bildansicht' }).waitFor({ state: 'hidden' });
-    await opener.and(page.locator(':focus')).waitFor();
+    // Focus returns to the photo shown last (two steps further), not to the one that opened the gallery.
+    const lastShown = page.locator('[data-image-id] .image-gallery-card__open:focus');
+    await lastShown.waitFor();
+    assert.notEqual(
+      await page.evaluate(() => document.activeElement?.closest('[data-image-id]')?.getAttribute('data-image-id')),
+      photoId,
+      'Closing the gallery returned focus to the opener instead of the last shown photo',
+    );
     await opener.press('Enter');
     await dialog.waitFor();
     const touchPage = await newPage(browser, 390, 844, errors, { hasTouch: true, isMobile: true });
@@ -302,8 +309,8 @@ async function returningPhotoSourceFlow(browser, errors) {
     job = await queued.json();
     assert.equal((await post('/photo-sources/recheck')).status(), 202);
     await page.goto(`${webBase}/#/bilder`);
-    await page.getByRole('button', { name: /Aktivitäten \(Speicher nicht erreichbar\)/ }).click();
-    const warning = page.getByRole('region', { name: 'Foto-Speicherorte nicht erreichbar' });
+    await page.getByRole('button', { name: /Aktivitäten \(Ordner nicht erreichbar\)/ }).click();
+    const warning = page.getByRole('region', { name: 'Bilderordner nicht erreichbar' });
     await warning.getByText(root, { exact: true }).waitFor();
     await warning.getByText('Der Bilderordner ist nicht erreichbar', { exact: true }).waitFor();
     await page.getByText('Der Import wird fortgesetzt, sobald der Ordner wieder erreichbar ist.', { exact: true }).waitFor();
@@ -1013,7 +1020,7 @@ async function onlineMapDetailsFlow(browser, errors) {
     const retry = page.getByRole('button', { name: 'Kartendetails erneut laden' });
     await retry.waitFor();
     await roads.waitFor({ state: "attached" });
-    await maps.locator('.gps-map__satellite[visibility="visible"]').waitFor({ state: 'attached' });
+    await maps.locator('.gps-map__satellite:not([visibility="hidden"])').waitFor({ state: 'attached' });
     satelliteAvailable = true;
     await retry.click();
     await maps.locator('[data-map-raster-detail="satellite"] image').first().waitFor();
@@ -1117,7 +1124,7 @@ async function mapSelectionAndJourneyFlow(browser, errors) {
     const satelliteLoaded = page.waitForResponse((response) => response.url().endsWith('/map/world-satellite.webp') && response.ok());
     await page.getByLabel('Kartenstil').selectOption('satellite');
     await satelliteLoaded;
-    await page.locator('.gps-map__satellite[visibility="visible"]').waitFor({ state: 'attached' });
+    await page.locator('.gps-map__satellite:not([visibility="hidden"])').waitFor({ state: 'attached' });
     await page.getByRole('link', { name: /NASA Earth Observatory/ }).waitFor();
     // Leaving the map with the satellite image shown must not leave it visible through other pages.
     await page.evaluate(() => { location.hash = '#/bilder'; });

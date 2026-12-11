@@ -781,7 +781,7 @@ const WorldMap: React.FC<Props> = ({
         </g>}
         {satellite && satelliteState !== "failed" && <image aria-hidden="true" className="gps-map__satellite"
           href={`./${satelliteSource.path}`} width={WIDTH} height={HEIGHT} preserveAspectRatio="none"
-          visibility={satelliteVisible ? "visible" : "hidden"}
+          visibility={satelliteVisible ? "inherit" : "hidden"}
           opacity={satelliteOpacity}
           onLoad={() => setSatelliteState("ready")} onError={() => setSatelliteState("failed")} />}
         {!satelliteVisible && <g aria-hidden="true" className="gps-map__water">

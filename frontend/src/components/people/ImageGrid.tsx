@@ -57,6 +57,8 @@ interface ImageGridProps {
   onManualFaceSaved: (detail: FaceImage, faceId: number) => void;
   photoSelection?: ReadonlySet<number>;
   onToggleSelection: (id: number, extend: boolean) => void;
+  /** Offered in the context menu for the selection (or the clicked photo) while an album is open. */
+  onRemoveFromAlbum?: (ids: number[]) => void;
   onSelectLoaded: () => void;
   onEndSelection: () => void;
   onAddToAlbum: (ids: number[]) => void;
@@ -336,6 +338,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   onManualFaceSaved,
   photoSelection,
   onToggleSelection,
+  onRemoveFromAlbum,
   onSelectLoaded,
   onEndSelection,
   onAddToAlbum,
@@ -408,7 +411,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     const block = (y ?? bounds.bottom) / scale;
     const id = Number(card.dataset.imageId);
     // Items are 36px high; the multi-selection entries add a row and may wrap.
-    const menuHeight = photoSelection?.has(id) && photoSelection.size > 1 ? 290 : 225;
+    const menuHeight = photoSelection?.has(id) && photoSelection.size > 1 ? 330 : 265;
     setPhotoMenu({ id, opener,
       x: Math.max(4, Math.min(inline, window.innerWidth / scale - 226)),
       y: Math.max(4, Math.min(block, window.innerHeight / scale - menuHeight)),
@@ -444,17 +447,33 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     });
     return visible.sort((left, right) => left.index - right.index);
   }, [closingGalleryOpener, focusedPhotoId, galleryImageId, positioned, viewport.height, viewport.bandTop]);
+  const galleryOpenedFromPhoto = useRef(false);
   const openGallery = useCallback((id: number) => {
     const index = currentImagesRef.current.findIndex((image) => image.id === id);
     if (index < 0) return;
     galleryOpenerId.current = id;
+    // Only a gallery opened from a focused photo hands focus back to a photo; otherwise the modal
+    // restores focus to whatever had it before (for example a heading action).
+    galleryOpenedFromPhoto.current = document.activeElement instanceof HTMLElement
+      && document.activeElement.closest(`[data-image-id="${id}"]`) !== null;
     setGallerySelection({ photo: currentImagesRef.current[index], index });
   }, []);
+  const galleryFocusPhoto = useRef<number | null>(null);
   const closeGallery = () => {
-    // The modal restores focus after unmounting. Keep its opener mounted if it is outside the window.
-    if (windowed) setClosingGalleryOpener(galleryOpenerId.current);
+    // Focus returns to the photo shown last, not to the one that opened the gallery.
+    // Keep that card mounted if it is outside the window.
+    const focusPhoto = galleryOpenedFromPhoto.current ? galleryImageId : null;
+    galleryFocusPhoto.current = focusPhoto;
+    if (windowed) setClosingGalleryOpener(focusPhoto ?? galleryOpenerId.current);
     setGallerySelection(null);
   };
+  useEffect(() => {
+    const id = galleryFocusPhoto.current;
+    if (galleryOpen || id === null) return;
+    galleryFocusPhoto.current = null;
+    // Runs after the modal's own cleanup, which focused the opener.
+    gridRef.current?.querySelector<HTMLElement>(`[data-image-id="${id}"] .image-gallery-card__open`)?.focus();
+  }, [galleryOpen]);
   useEffect(() => {
     if (closingGalleryOpener !== null) setClosingGalleryOpener(null);
   }, [closingGalleryOpener]);
@@ -795,6 +814,11 @@ const ImageGrid: React.FC<ImageGridProps> = ({
             dismissPhotoMenu(true);
             void changeFavorites([menuImage.id], favorite);
           }} />}
+          {onRemoveFromAlbum && <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
+            dismissPhotoMenu(true);
+            onRemoveFromAlbum(photoSelection?.has(menuImage.id) ? [...photoSelection] : [menuImage.id]);
+          }}>{photoSelection?.has(menuImage.id) && photoSelection.size > 1
+              ? `${photoSelection.size.toLocaleString("de-DE")} Fotos aus Album entfernen` : "Aus Album entfernen"}</button>}
           <button type="button" role="menuitem" tabIndex={-1} onClick={(event) => {
             dismissPhotoMenu(true);
             void copyImagePath(event, menuImage);

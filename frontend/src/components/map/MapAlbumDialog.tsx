@@ -83,6 +83,9 @@ type NativeSaveResult = { status: "saved" | "cancelled" | "error"; message?: str
 type NativeAlbumSave = { save_album_png?: (name: string, data: string) => Promise<NativeSaveResult>;
   save_album_zip?: (name: string, pages: string[]) => Promise<NativeSaveResult> };
 const dateFormatter = new Intl.DateTimeFormat("de-DE", { dateStyle: "long", timeZone: "UTC" });
+const nominalPrintSizes: Record<string, readonly [number, number]> = {
+  a4: [297, 210], portrait: [210, 297], square: [254, 254], "square-210": [210, 210], "square-300": [300, 300],
+};
 const millimeters = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
 const MM_PER_INCH = 25.4;
 const formatOptions = [
@@ -416,7 +419,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const canExport = Boolean(page);
   const printSize = format === "book-landscape" || format === "book-portrait" || format === "book-spread"
     ? albumBookDimensions[format]
-    : size && [size.width / dpi * MM_PER_INCH, size.height / dpi * MM_PER_INCH];
+    : size && (nominalPrintSizes[format as string] ?? [Math.round(size.width / dpi * MM_PER_INCH * 10) / 10, Math.round(size.height / dpi * MM_PER_INCH * 10) / 10]);
   const selectedOverride = stopToName && overrideFor(stopToName.id);
   const visibleStopCount = printRoute.stops?.length ?? 0;
   const canReanchor = (id: string, { exceptName, exceptLeg, exceptOverride }: { exceptName?: string; exceptLeg?: string; exceptOverride?: string } = {}) =>
@@ -827,7 +830,9 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
           {page.onlineDetail === "partial" ? "Einige Online-Kartendetails fehlen. Lücken zeigt die Offline-Karte." : "Online-Kartendetails sind gerade nicht verfügbar. Die Vorschau zeigt die Offline-Karte."}{" "}
           <button type="button" disabled={busy} onClick={() => { previewArea.current?.focus({ preventScroll: true }); setDetailRetry((value) => value + 1); }}>Online-Kartendetails erneut laden</button>
         </p>}
-        {!size && <p className="gps-album-dialog__feedback">Prüfe die Bildgröße.</p>}
+        {!size && <p className="gps-album-dialog__feedback">{format === "custom"
+          ? "Prüfe die Bildgröße. Jede Kante braucht 1200 bis 4800 Pixel, das Bild höchstens 16 Millionen Pixel."
+          : `Bei ${dpi} dpi wäre das Bild zu groß. Es darf höchstens ${format === "book-spread" ? "18" : "16"} Millionen Pixel haben. Wähle eine niedrigere Auflösung, zum Beispiel 300 dpi.`}</p>}
         {invalidColor && <p className="gps-album-dialog__feedback">Prüfe die Hexcodes unter „Eigene Farben“.</p>}
         {page && <div className="gps-album-dialog__coverage">
           <p className="gps-album-dialog__feedback" role="status">{page.visibleStopCount !== undefined && stops

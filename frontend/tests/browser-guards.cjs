@@ -7,14 +7,6 @@ const assert = require('node:assert/strict');
 // Remove an entry as soon as its issue is fixed; the suite then guards against regressions.
 // `page` optionally limits an entry to page URLs matching the regex.
 const KNOWN_CONSOLE_MESSAGES = [
-  {
-    pattern: /Encountered two children with the same key/, page: /#\/einstellungen/, issue: 298,
-    reason: 'Settings page renders duplicate React keys (open since v0.29.0).',
-  },
-  {
-    pattern: /Maximum update depth exceeded[\s\S]*ClusterList/, page: /#\/gesichter-pruefen\/person\/\d+\/korrigieren/, issue: 'unfiled',
-    reason: 'ClusterList triggers a setState loop on the person correction page; found by this gate, no issue filed yet.',
-  },
   // Messages the app itself logs for failures a flow provokes on purpose (mocked rejections).
   {
     pattern: /konnten nicht geladen werden: Error: (?:Testfehler|Test:)/, issue: 'n/a',
@@ -49,10 +41,6 @@ function attachConsoleGuard(page, errors) {
 
 // Known layout defects that stay out of the failing set until fixed (same contract as above).
 const KNOWN_LAYOUT_ISSUES = [
-  {
-    guard: 'hiddenPaneBleed', pattern: /^map: image\.gps-map__satellite /, issue: 295,
-    reason: 'Satellite map <image> keeps visibility="visible" inside the hidden map pane and shows through other pages.',
-  },
 ];
 
 function knownLayoutIssue(guard, description) {

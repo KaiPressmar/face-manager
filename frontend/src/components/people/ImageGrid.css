@@ -132,6 +132,7 @@
 .app-shell--photos .filter-bar--photos > .filter-bar__panel:has([aria-modal="true"]) { z-index: 10000; }
 
 .photo-library-search__modes-panel {
+  z-index: 6;
   inline-size: max-content;
   max-inline-size: 15rem;
   gap: .25rem;

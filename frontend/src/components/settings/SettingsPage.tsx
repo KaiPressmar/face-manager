@@ -1517,8 +1517,8 @@ const SettingsPage: React.FC<{
             </div>
 
             {active && <>
-              <VisualSearchSettings key={settings?.library_id} />
-              <SemanticSearchSettings key={settings?.library_id} />
+              <VisualSearchSettings key={`${settings?.library_id}-visual`} />
+              <SemanticSearchSettings key={`${settings?.library_id}-semantic`} />
             </>}
 
             <ArchiveRepair active={active} />

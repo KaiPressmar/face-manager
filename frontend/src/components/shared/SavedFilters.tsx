@@ -186,9 +186,12 @@ export function SavedPhotoFilters({ value, canSave = true, onApply }: FilterProp
     && isOptionalIsoDay(value.fromDate) && isOptionalIsoDay(value.toDate)
     && (!value.fromDate || !value.toDate || value.fromDate <= value.toDate)
     && (value.favoritesOnly === undefined || typeof value.favoritesOnly === "boolean");
+  const hasConditions = Boolean(value.search || value.folders.length || value.persons.length || value.statuses.length ||
+    value.fromDate || value.toDate || value.favoritesOnly);
   const reason = !canSave ? "In Alben und Sonderauswahlen kannst du gespeicherte Filter öffnen. Zum Speichern öffne zuerst die Bilderübersicht."
+    : !hasConditions ? "Wähle zuerst Suche, Ordner, Personen, Status oder Zeitraum, um einen Filter zu speichern."
     : "Verkleinere die aktuelle Filterauswahl, um sie zu speichern.";
-  return <FilterButton kind="photos" value={value} onApply={onApply} canSave={canSave && fits} unavailableReason={reason} />;
+  return <FilterButton kind="photos" value={value} onApply={onApply} canSave={canSave && fits && hasConditions} unavailableReason={reason} />;
 }
 
 export function SavedReviewFilters({ canSave = true, value, onApply, compact }: FilterProps<ReviewFilter>) {
