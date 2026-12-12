@@ -447,22 +447,25 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     });
     return visible.sort((left, right) => left.index - right.index);
   }, [closingGalleryOpener, focusedPhotoId, galleryImageId, positioned, viewport.height, viewport.bandTop]);
-  const galleryOpenedFromPhoto = useRef(false);
+  /** Class of the focused photo control that opened the gallery, or null when focus was elsewhere. */
+  const galleryOpenedFromPhoto = useRef<string | null>(null);
   const openGallery = useCallback((id: number) => {
     const index = currentImagesRef.current.findIndex((image) => image.id === id);
     if (index < 0) return;
     galleryOpenerId.current = id;
     // Only a gallery opened from a focused photo hands focus back to a photo; otherwise the modal
     // restores focus to whatever had it before (for example a heading action).
-    galleryOpenedFromPhoto.current = document.activeElement instanceof HTMLElement
-      && document.activeElement.closest(`[data-image-id="${id}"]`) !== null;
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    galleryOpenedFromPhoto.current = active?.closest(`[data-image-id="${id}"]`) ? active.classList[0] ?? null : null;
     setGallerySelection({ photo: currentImagesRef.current[index], index });
   }, []);
   const galleryFocusPhoto = useRef<number | null>(null);
   const closeGallery = () => {
     // Focus returns to the photo shown last, not to the one that opened the gallery.
     // Keep that card mounted if it is outside the window.
-    const focusPhoto = galleryOpenedFromPhoto.current ? galleryImageId : null;
+    // When the gallery still shows the opener, the modal's own focus return is already right.
+    const focusPhoto = galleryOpenedFromPhoto.current && galleryImageId !== galleryOpenerId.current
+      ? galleryImageId : null;
     galleryFocusPhoto.current = focusPhoto;
     if (windowed) setClosingGalleryOpener(focusPhoto ?? galleryOpenerId.current);
     setGallerySelection(null);
@@ -472,7 +475,10 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     if (galleryOpen || id === null) return;
     galleryFocusPhoto.current = null;
     // Runs after the modal's own cleanup, which focused the opener.
-    gridRef.current?.querySelector<HTMLElement>(`[data-image-id="${id}"] .image-gallery-card__open`)?.focus();
+    const card = gridRef.current?.querySelector<HTMLElement>(`[data-image-id="${id}"]`);
+    const control = galleryOpenedFromPhoto.current;
+    (card?.querySelector<HTMLElement>(`.${CSS.escape(control ?? "image-gallery-card__open")}`)
+      ?? card?.querySelector<HTMLElement>(".image-gallery-card__open"))?.focus();
   }, [galleryOpen]);
   useEffect(() => {
     if (closingGalleryOpener !== null) setClosingGalleryOpener(null);

@@ -13,12 +13,18 @@ interface Props {
   wholeGroup: boolean;
   currentPersonName?: string;
   explicitScope?: boolean;
+  /**
+   * Person the app proposes for exactly these faces. Accepting goes through the suggestion API, so
+   * it is recorded as an accepted suggestion and not as a manual assignment. The parent offers it
+   * only while the selection is the suggested group; Enter in an empty field accepts it.
+   */
+  suggestion?: { personName: string; onAccept: () => void };
   onRetry: () => void;
   onAssign: (name: string) => void;
 }
 
 export default function PersonAssignment({
-  people, peopleStatus, busy, faceCount, wholeGroup, currentPersonName, explicitScope, onRetry, onAssign,
+  people, peopleStatus, busy, faceCount, wholeGroup, currentPersonName, explicitScope, suggestion, onRetry, onAssign,
 }: Props) {
   const scopeId = useId();
   const [query, setQuery] = useState("");
@@ -40,6 +46,10 @@ export default function PersonAssignment({
   const submit = () => {
     if (canAssign) onAssign(exact?.name ?? name);
   };
+  const acceptSuggestion = !busy && !disabled && suggestion && !name ? suggestion.onAccept : undefined;
+  // Enter confirms an existing person or the proposed one, and never creates a person: a typo
+  // would add a duplicate (#277). A new person is only created with the explicit button.
+  const confirm = exact ? submit : acceptSuggestion;
 
   const count = faceCount === 1 ? "1 Gesicht" : `${faceCount} Gesichter`;
   const actionLabel = ambiguous && !alreadyAssigned ? "Person auswählen"
@@ -57,7 +67,7 @@ export default function PersonAssignment({
         <PersonCombobox people={people} label="Person suchen oder neuen Namen eingeben"
           placeholder="Person suchen oder neu anlegen…" describedBy={targetDescription ? `${scopeId} ${scopeId}-target` : scopeId} value={query}
           disabled={disabled} onChange={setQuery} onSelect={(person) => setQuery(person.name)}
-          onConfirm={exact ? submit : undefined} />
+          onConfirm={confirm} />
         <button className="cluster-action-button cluster-action-button--primary" type="button" disabled={!canAssign} onClick={submit}>
           {actionLabel}
         </button>
@@ -65,6 +75,11 @@ export default function PersonAssignment({
           „{name}“ trotzdem neu anlegen
         </button>}
       </div>
+      {suggestion && !name && <p className="cluster-assignment-workflow__scope cluster-assignment-workflow__suggestion">
+        <button type="button" className="secondary-button" disabled={!acceptSuggestion} onClick={acceptSuggestion}>
+          Vermutlich: {suggestion.personName} – Enter übernimmt
+        </button>
+      </p>}
       <p id={scopeId} className="cluster-assignment-workflow__scope">
         {explicitScope && faceCount === 0 ? "Keine Gesichter ausgewählt"
           : `${wholeGroup ? "Ganze Gruppe" : "Auswahl"} · ${count}`}

@@ -274,9 +274,9 @@ const PersonBatchCard: React.FC<{
         </button>
         {moreGroups && <button type="button" className="secondary-button" disabled={!canAcceptViewed}
           title="Ordnet nur die Gruppen zu, die bereits geladen sind. Die übrigen bleiben Vorschläge."
-          aria-label={`Nur angesehene Gruppen zuordnen (${facesLabel(selected.length)})`} onClick={() => accept("viewed")}>
-          <span className="person-batch-card__long">Nur angesehene Gruppen zuordnen ({facesLabel(selected.length)})</span>
-          <span className="person-batch-card__short" aria-hidden="true">Nur angesehene ({number(selected.length)})</span>
+          aria-label={`Nur geladene Gruppen zuordnen (${facesLabel(selected.length)})`} onClick={() => accept("viewed")}>
+          <span className="person-batch-card__long">Nur geladene Gruppen zuordnen ({facesLabel(selected.length)})</span>
+          <span className="person-batch-card__short" aria-hidden="true">Nur geladene ({number(selected.length)})</span>
         </button>}
         <button type="button" className="secondary-button" disabled={disabled || excludedFaces.length === 0}
           title="Die abgewählten Gesichter werden dieser Person nicht mehr vorgeschlagen."
@@ -296,11 +296,11 @@ const PersonBatchCard: React.FC<{
           {moreGroups ? <>
             <span className="person-batch-card__long">
               {number(total)} von {number(person.face_count)} Gesichtern ausgewählt, davon {number(unseenFaces)} in Gruppen,
-              die du noch nicht angesehen hast
+              die noch nicht geladen sind
               {unavailableCount > 0 && ` · ${number(unavailableCount)} ohne Vorschau`}
-              {` · ${number(person.groups.length)} von ${number(person.group_count)} Gruppen angesehen`}</span>
+              {` · ${number(person.groups.length)} von ${number(person.group_count)} Gruppen geladen`}</span>
             <span className="person-batch-card__short">
-              {number(total)} ausgewählt · {number(unseenFaces)} noch nicht angesehen</span>
+              {number(total)} ausgewählt · {number(unseenFaces)} noch nicht geladen</span>
           </> : <span>{number(selected.length)} {ofLoadedFaces(loadedFaces)} ausgewählt
             {unavailableCount > 0 && ` · ${number(unavailableCount)} ohne Vorschau`}</span>}
           {reason && <span id={reasonId} className="review-action-reason">{reason}</span>}

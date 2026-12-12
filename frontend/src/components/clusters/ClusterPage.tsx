@@ -1887,6 +1887,15 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     setClusterDetailsMap(details);
   };
 
+  // A suggestion for the open group is offered in the name field only when it covers exactly the
+  // checked faces, so Enter never assigns faces the person did not select.
+  const matchingSuggestion = useMemo(() => {
+    if (profileCorrection || personSuggestionsBlocked || selectedClusterId === null) return undefined;
+    const checked = new Set(checkedFaceIds);
+    return personSuggestions.find((item) => item.cluster_id === selectedClusterId
+      && item.face_ids.length === checked.size && item.face_ids.every((id) => checked.has(id)));
+  }, [checkedFaceIds, personSuggestions, personSuggestionsBlocked, profileCorrection, selectedClusterId]);
+
   const handleAcceptSelectedPeople = (assignments: PersonSuggestionDecision[],
     onPhotoConflict?: (conflict: PersonSuggestionPhotoConflict) => void) => {
     if (personSuggestionsBlocked) return Promise.resolve(false);
@@ -2999,6 +3008,15 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
                 wholeGroup={wholeGroupSelected}
                 currentPersonName={profileCorrection ? profileName : undefined}
                 explicitScope
+                suggestion={matchingSuggestion ? {
+                  personName: matchingSuggestion.person_name,
+                  // Accepting records a suggestion acceptance, not a manual assignment.
+                  onAccept: () => void handleAcceptSelectedPeople([{
+                    cluster_id: matchingSuggestion.cluster_id, person_id: matchingSuggestion.person_id,
+                    proposal_token: matchingSuggestion.proposal_token, face_ids: matchingSuggestion.face_ids,
+                    scope: "detail",
+                  }]),
+                } : undefined}
                 onRetry={() => ensurePersonsLoaded(true)}
                 onAssign={(name) => void handleBatchAction("assign_person", checkedFaceIds, name)}
               />}

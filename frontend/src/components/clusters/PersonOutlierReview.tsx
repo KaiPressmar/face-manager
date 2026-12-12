@@ -92,9 +92,18 @@ export default function PersonOutlierReview({ personId, onNavigateReview, onNavi
   const person = useMemo(() => data ? { id: personId, name: data.person_name } : undefined, [data, personId]);
   const groups = useMemo(() => visibleGroups(groupResource.data?.items ?? [], removed), [groupResource.data, removed]);
   const groupFaceIds = useMemo(() => new Set((groupResource.data?.items ?? []).flatMap((group) => group.face_ids)), [groupResource.data]);
-  const items = useMemo(
-    () => withoutGroupFaces((data?.items ?? []).filter((item) => !removed.has(item.face_id)), groupResource.data?.items ?? []),
-    [data, removed, groupResource.data]);
+  const items = useMemo(() => {
+    // A face you assigned yourself has no proposal, but the card still says "Liegt nah an <Person>".
+    // That person is then the target of M, so the key and the card never contradict each other.
+    const named = new Map(people.map((candidate) => [candidate.id, candidate.name]));
+    const withTarget = (data?.items ?? []).filter((item) => !removed.has(item.face_id)).map((item) => {
+      const related = item.reason_code === "closer_to_other" && item.suggested_person_id === null
+        && item.related_person_id !== null && item.related_person_id !== personId
+        ? named.get(item.related_person_id) : undefined;
+      return related ? { ...item, suggested_person_id: item.related_person_id, suggested_person_name: related } : item;
+    });
+    return withoutGroupFaces(withTarget, groupResource.data?.items ?? []);
+  }, [data, removed, groupResource.data, people, personId]);
   const removedOutsideGroups = [...removed].filter((id) => !groupFaceIds.has(id)).length;
   const total = Math.max(0, (data?.total ?? 0) - groupFaceIds.size - removedOutsideGroups);
   const hasMore = !!data && data.items.length > 0 && data.total > data.items.length;
