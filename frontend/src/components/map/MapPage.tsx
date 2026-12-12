@@ -1070,7 +1070,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
   </div>;
 
   const photoActions = images.length > 0 && <div className="gps-results-actions" role="group" aria-label="Aktionen für Fototreffer">
-    <button type="button" className="primary-button" onClick={(event) => openGallery(event.currentTarget, null)}>Galerie öffnen</button>
+    <button type="button" className="primary-button" onClick={(event) => openGallery(event.currentTarget, null)}>Fotos ansehen</button>
     {onOpenImages && <button type="button" onClick={() => openInImages(selection)}>In Bilder öffnen</button>}
     <button type="button" onClick={(event) => openAlbumPicker(event.currentTarget, selection, imageTotal)}>Zum Album hinzufügen</button>
     {!isJourney && region && <button type="button" onClick={() => {

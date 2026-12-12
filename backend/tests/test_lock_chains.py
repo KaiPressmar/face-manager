@@ -18,7 +18,7 @@ from backend.api import library
 from backend.db import schema
 from backend.services import face_calibration as calibration
 from backend.services import person_face_scoring as scoring
-from backend.services import person_suggestions
+from backend.services import person_suggestions, storage
 from backend.services.assignment_review_metadata import set_trusted_person
 from backend.services.autocluster_queue import AutoClusterQueue
 from backend.services.cache import app_cache
@@ -179,6 +179,43 @@ class ClusterEventLockTest(LibraryTestCase):
                 self.assertLess(result["value"].status_code, 500)
             notifier.join(10)
             reader.join(10)
+
+
+class PersonSuggestionReadLockTest(LibraryTestCase):
+    def test_person_suggestions_do_not_wait_for_the_library_writer(self):
+        embedding = np.zeros(512, dtype=np.float32)
+        embedding[0] = 1
+        self.sql("INSERT INTO person(id, name) VALUES (1, 'Anna')")
+        self.sql("INSERT INTO cluster(id, person_id) VALUES (1, 1), (2, NULL)")
+        for face_id, cluster_id in enumerate((1, 1, 2, 2, 2), start=1):
+            self.sql("INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '/p', ?)",
+                     (face_id, f"/p/{face_id}.jpg", f"{face_id}.jpg"))
+            self.sql("INSERT INTO face(id, image_id, cluster_id, embedding) VALUES (?, ?, ?, ?)",
+                     (face_id, face_id, cluster_id, embedding.tobytes()))
+        storage.set_trusted_assignment_examples([2], 1, record_history=False)
+        self.assertTrue(person_suggestions.refresh_pending_person_suggestions())
+        headers = ("X-Person-Suggestions-Pending", "X-Person-Suggestions-Reviewable",
+                   "X-Assignment-Library-Id", "Cache-Control")
+        with closing(TestClient(app.app)) as client:
+            unlocked = client.get("/api/person-suggestions")
+            self.assertEqual(unlocked.status_code, 200, unlocked.text)
+            self.assertEqual(len(unlocked.json()), 1)
+            with held_in_thread(library.write_lock):
+                started = monotonic()
+                reader, result = run_in_thread(lambda: client.get("/api/person-suggestions"))
+                reader.join(1.0)
+                self.assertFalse(reader.is_alive(), "person suggestions waited for the library writer")
+                self.assertLess(monotonic() - started, 1.0)
+            reader.join(10)
+        response = result["value"]
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), unlocked.json())
+        self.assertEqual({name: response.headers[name] for name in headers}, {
+            "X-Person-Suggestions-Pending": "0",
+            "X-Person-Suggestions-Reviewable": "1",
+            "X-Assignment-Library-Id": app.get_person_suggestion_epoch(),
+            "Cache-Control": "no-store",
+        })
 
 
 class BackgroundReadinessOutsideLocksTest(LibraryTestCase):

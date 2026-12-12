@@ -101,6 +101,8 @@ interface FullscreenImageGalleryProps {
   images: GalleryImage[];
   activeIndex: number;
   hasMorePhotos?: boolean;
+  /** Total number of photos in the result when known (may exceed the loaded images). */
+  totalPhotos?: number;
   onNavigateToCluster: NavigateToFaceGroup;
   onChange: (index: number) => void;
   onClose: () => void;
@@ -154,6 +156,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   images,
   activeIndex,
   hasMorePhotos = false,
+  totalPhotos,
   onNavigateToCluster,
   onChange,
   onClose,
@@ -446,7 +449,9 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             {sequence
               ? `${sequence.itemLabel || "Eintrag"} ${navigationIndex + 1} von ${navigationLength}`
               : hasMorePhotos
-                ? `Foto ${navigationIndex + 1} von ${navigationLength} geladenen Fotos`
+                ? totalPhotos && totalPhotos > navigationLength
+                  ? `Foto ${(navigationIndex + 1).toLocaleString("de-DE")} von ${totalPhotos.toLocaleString("de-DE")}`
+                  : `Foto ${(navigationIndex + 1).toLocaleString("de-DE")} von mehr als ${navigationLength.toLocaleString("de-DE")}`
                 : `Foto ${navigationIndex + 1} von ${navigationLength}`}
             {image.location_count > 1 && ` · ${image.location_count} Speicherorte`}
           </span>

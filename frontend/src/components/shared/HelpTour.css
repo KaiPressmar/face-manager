@@ -99,8 +99,12 @@
 .help-tour .help-tour__primary:not(:disabled):focus-visible { box-shadow: 0 0 0 3px var(--theme-focus-on-action); }
 .help-tour .help-tour__action { margin-top: 12px; }
 .help-tour .help-tour__topics, .help-tour .help-tour__close { background: transparent; border-color: transparent; }
-.help-tour__footer { flex-wrap: wrap; border-top: 1px solid var(--border); }
-.help-tour__navigation { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
+.help-tour__footer { display: grid; grid-template-columns: auto 1fr; gap: 8px; border-top: 1px solid var(--border); }
+.help-tour__navigation { display: contents; }
+.help-tour__navigation > button { justify-self: end; }
+.help-tour__navigation > button:first-child:not(:nth-last-child(2)) { grid-column: 2; grid-row: 1; }
+.help-tour__navigation > button:nth-last-child(2) { grid-column: 1 / 2; grid-row: 2; justify-self: start; }
+.help-tour__navigation > .help-tour__primary { grid-column: 2; grid-row: 2; }
 
 @media (forced-colors: active) {
   .help-tour__spotlight { border-color: Highlight; }

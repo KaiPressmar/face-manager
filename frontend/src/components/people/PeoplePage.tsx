@@ -1481,9 +1481,15 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
           <button type="button" className="secondary-button" title="Alle ausgewählten Fotos aus den Favoriten entfernen"
             disabled={albumPending || staleResults || isLoading || loadError || selectedCount === 0}
             onClick={() => void updateSelectedFavorites(false)}>Aus Favoriten</button>
-          {selectedCount === 2 && <button type="button" className="secondary-button"
-            disabled={selectionBlocked || comparisonPhotos.length !== 2}
-            onClick={() => setComparison([comparisonPhotos[0], comparisonPhotos[1]])}>Fotos vergleichen</button>}
+          <button type="button" className="secondary-button"
+            aria-disabled={selectedCount !== 2 || undefined}
+            aria-describedby={selectedCount !== 2 ? "compare-photos-hint" : undefined}
+            title={selectedCount !== 2 ? "Genau 2 Fotos auswählen" : undefined}
+            disabled={selectedCount === 2 && (selectionBlocked || comparisonPhotos.length !== 2)}
+            onClick={() => {
+              if (selectedCount === 2 && comparisonPhotos.length === 2) setComparison([comparisonPhotos[0], comparisonPhotos[1]]);
+            }}>Fotos vergleichen</button>
+          {selectedCount !== 2 && <span id="compare-photos-hint" className="photo-selection-toolbar__hint">Genau 2 Fotos auswählen</span>}
           <button ref={selectLoadedPhotosButton} type="button" className="secondary-button"
             disabled={albumPending || staleResults || isLoading || loadError}
             aria-label={`Geladene Fotos auswählen (${images.length.toLocaleString("de-DE")})`}
@@ -1547,6 +1553,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         isUpdating={isLoading}
         hasMore={hasMore && !staleResults && !loadMoreError && !loadError}
         hasUnloadedPhotos={totalImages > images.length}
+        totalPhotos={totalImages}
         isLoadingMore={isLoadingMore}
         faceOverlayMode={faceOverlayMode}
         gridSize={imageGridSize}

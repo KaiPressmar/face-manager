@@ -965,6 +965,11 @@ const ImageRenamePage: React.FC<{
         </button>
       </div>
 
+      <a className="rename-skip-link" href="#rename-file-list" onClick={(event) => {
+        event.preventDefault();
+        document.getElementById("rename-file-list")?.focus();
+      }}>Zur Dateiliste</a>
+
       <LibraryFilterBar
         persons={availablePersons}
         selectedPersons={selectedPersons}
@@ -1057,9 +1062,12 @@ const ImageRenamePage: React.FC<{
             data-help-anchor="rename-review"
             onClick={openRenameReview}
             disabled={!canReview}
+            aria-describedby={selectedCount === 0 && !isLoading && !loadError && !isSubmitting ? "rename-apply-hint" : undefined}
           >
             {isSubmitting ? "Dateien werden umbenannt …" : "Umbenennung prüfen"}
           </button>
+          {selectedCount === 0 && !isLoading && !loadError && !isSubmitting &&
+            <span id="rename-apply-hint" className="rename-toolbar__hint">Wähle mindestens eine Datei aus</span>}
         </div>
       </section>
       {selectionReset && <p className="rename-selection-notice" role="status">Die Dateiauswahl wurde durch den Filterwechsel aufgehoben.</p>}
@@ -1071,7 +1079,13 @@ const ImageRenamePage: React.FC<{
         </div>
       )}
 
-      <section className={`settings-card rename-list-card${!isLoading && items.length === 0 ? " rename-list-card--empty" : ""}`}>
+      <section id="rename-file-list" tabIndex={-1} aria-label="Dateiliste" className={`settings-card rename-list-card${!isLoading && items.length === 0 ? " rename-list-card--empty" : ""}`}>
+        {showSkeletonRows && !loadError && (
+          <div className="rename-list-status__loading" role="status">
+            <span className="rename-spinner" aria-hidden="true" />
+            Dateien werden geladen …
+          </div>
+        )}
         {showLoadingOverlay && (
             <div className="rename-list-status__loading" role="status">
               <span className="rename-spinner" aria-hidden="true" />

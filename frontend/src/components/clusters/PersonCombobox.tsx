@@ -131,6 +131,8 @@ export default function PersonCombobox({
             closeOptions();
           } else if (event.key === "Enter") {
             event.preventDefault();
+            // A held Enter must not fill in a name and then assign with the key repeat.
+            if (event.repeat) return;
             if (highlighted) choosePerson(highlighted);
             else if (onConfirm) {
               closeOptions();

@@ -17,6 +17,37 @@
   background: var(--theme-warning-surface);
 }
 
+.review-workflow-feedback__undo kbd {
+  margin-inline-start: 4px;
+  padding: 0 4px;
+  border: 1px solid var(--theme-control-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: .85em;
+}
+
+.review-workflow-feedback__hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 0 0 10px;
+  color: var(--text-muted);
+  font-size: var(--font-control);
+}
+
+.review-nav-busy {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .cluster-assignment-workflow {
   display: grid;
   gap: 7px;

@@ -129,15 +129,15 @@ export default function MapGallery({ opening, onClose, onOpenImages, onAddToAlbu
 
   return <>
     {openGrid && <section ref={gridRef} hidden={index !== null} className="gps-selection-gallery"
-      role="dialog" aria-modal="true" aria-label="Galerie der Kartenauswahl">
+      role="dialog" aria-modal="true" aria-label="Fotos der Kartenauswahl">
       <header className="gps-selection-gallery__header">
-        <div><h2>Galerie der Kartenauswahl</h2><p>{opening.label} · {countWithLabel(total, "Foto", "Fotos")}</p>
+        <div><h2>Fotos der Kartenauswahl</h2><p>{opening.label} · {countWithLabel(total, "Foto", "Fotos")}</p>
           {!!opening.inferredImageIds?.length && <p>Fotos ohne gespeicherten Standort sind nach Aufnahmezeit zugeordnet.</p>}
         </div>
         <div className="gps-selection-gallery__actions">
           {onOpenImages && <button type="button" onClick={() => onOpenImages(opening.selection)}>In Bilder öffnen</button>}
           {onAddToAlbum && total > 0 && <button type="button" onClick={(event) => onAddToAlbum(event.currentTarget, opening.selection, total)}>Zum Album hinzufügen</button>}
-          <button type="button" data-initial-focus onClick={onClose}>Galerie schließen</button>
+          <button type="button" data-initial-focus onClick={onClose}>Zurück zur Karte</button>
         </div>
       </header>
       <div className="gps-selection-gallery__content">
@@ -154,7 +154,7 @@ export default function MapGallery({ opening, onClose, onOpenImages, onAddToAlbu
     </section>}
     {index !== null && detail && <FullscreenImageGallery images={[detail.image]} activeIndex={0}
       onNavigateToCluster={onNavigateToCluster} onChange={() => {}} onClose={closePhoto}
-      closeLabel={openGrid ? "Zurück zur Galerie" : undefined}
+      closeLabel={openGrid ? "Zurück zur Fotoübersicht" : undefined}
       sequence={{
         activeIndex: detail.index, length: total, wrap: false, itemLabel: "Foto",
         onChange: openPhoto, loading: detail.index !== index && !error, error,

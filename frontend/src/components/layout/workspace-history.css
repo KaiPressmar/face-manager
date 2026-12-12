@@ -83,9 +83,12 @@
 }
 
 .topbar-theme__icon {
-  font-size: 16px;
+  display: inline-flex;
   line-height: 1;
 }
+
+.topbar-theme__icon svg,
+.topbar-theme__menu button > span:first-child svg { display: block; }
 
 .topbar-theme__menu {
   position: absolute;

@@ -556,3 +556,41 @@
   text-decoration: underline;
   cursor: pointer;
 }
+
+.rename-page .rename-skip-link {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.rename-page .rename-skip-link:focus {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+  align-self: flex-start;
+  padding: 6px 10px;
+}
+
+.rename-page .rename-toolbar__hint {
+  color: var(--text-muted);
+  font-size: .9em;
+}
+
+.rename-page #rename-file-list:focus { outline: none; }
+
+/* Keep confirm/cancel reachable while the review dialog scrolls (zoomed or short windows). */
+.rename-review .cluster-action-modal__footer {
+  position: sticky;
+  bottom: -22px;
+  z-index: 1;
+  width: auto;
+  margin: 22px -22px -22px;
+  padding: 12px 22px;
+  border-top: 1px solid var(--border);
+  background: var(--panel-solid);
+}

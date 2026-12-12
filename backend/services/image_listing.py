@@ -286,12 +286,53 @@ def _image_order_by(prefix: str, sort_by: str, sort_direction: str):
     )
 
 
+def _list_library_persons():
+    """List the names on active faces of listed photos in the whole library.
+
+    Same result as the folder query without a folder filter, but driven from the
+    small person table: one indexed EXISTS probe per person (cluster -> face ->
+    location) instead of a DISTINCT over every face. ``CROSS JOIN`` and
+    ``+f.review_status`` keep SQLite on that index path. Faces without a named
+    person are reported once as the unknown-person label.
+    """
+    with closing(get_conn()) as conn:
+        rows = conn.execute(
+            """
+            SELECT p.name AS person_name
+            FROM person p
+            WHERE EXISTS (
+                SELECT 1
+                FROM cluster c
+                CROSS JOIN face f ON f.cluster_id = c.id
+                WHERE c.person_id = p.id
+                  AND +f.review_status = ?
+                  AND EXISTS (SELECT 1 FROM image_location location WHERE location.image_id = f.image_id)
+            )
+            UNION
+            SELECT ? WHERE EXISTS (
+                SELECT 1
+                FROM face f
+                LEFT JOIN cluster c ON c.id = f.cluster_id
+                LEFT JOIN person p ON p.id = c.person_id
+                WHERE f.review_status = ?
+                  AND p.id IS NULL
+                  AND EXISTS (SELECT 1 FROM image_location location WHERE location.image_id = f.image_id)
+            )
+            ORDER BY person_name COLLATE NOCASE
+            """,
+            [FACE_REVIEW_STATUS_ACTIVE, UNKNOWN_PERSON_LABEL, FACE_REVIEW_STATUS_ACTIVE],
+        ).fetchall()
+    return [row["person_name"] for row in rows]
+
+
 def list_available_image_persons(folders=None, *, import_job_id=None):
     """List person names available within the current folder selection."""
     folders = folders or []
     cache_key = ("available_persons", tuple(folders))
 
     def load_people():
+        if not folders and import_job_id is None:
+            return _list_library_persons()
         cte, params = _matching_images_cte(folders=folders, import_job_id=import_job_id)
         conn = get_conn()
         rows = conn.execute(

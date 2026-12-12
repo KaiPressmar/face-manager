@@ -44,8 +44,11 @@ def create_suggestions_router(
     ):
         """List conservative, reviewable matches for existing people."""
         generation = library.get_generation()
-        with library.write_lock:
-            suggestions, pending, library_id, reviewable = get_person_suggestion_snapshot(person_id=person_id, limit=limit)
+        # No library writer lock: the snapshot reads in its own transaction and
+        # takes the epoch under the suggestion lock, and the generation check
+        # rejects a library swap. Holding the writer lock here made quick accepts
+        # and undos after a refresh report a busy library.
+        suggestions, pending, library_id, reviewable = get_person_suggestion_snapshot(person_id=person_id, limit=limit)
         library.get_generation(generation)
         response.headers[PERSON_SUGGESTIONS_PENDING_HEADER] = "1" if pending else "0"
         response.headers[PERSON_SUGGESTIONS_REVIEWABLE_HEADER] = "1" if reviewable else "0"

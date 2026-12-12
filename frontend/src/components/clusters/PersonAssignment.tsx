@@ -40,6 +40,7 @@ export default function PersonAssignment({
   const canAssign = ready && !ambiguous;
   const targetDescription = !name || peopleStatus !== "ready" || alreadyAssigned ? undefined : exact
     ? `Vorhandenes Profil „${exact.name}“ verwenden.`
+    : candidates.length === 1 ? "1 passende Person – Enter übernimmt sie."
     : ambiguous ? `${countWithLabel(candidates.length, "passende Person", "passende Personen")} – bitte auswählen.`
     : "Kein vorhandenes Profil mit diesem Namen gefunden.";
 
@@ -49,9 +50,12 @@ export default function PersonAssignment({
   const acceptSuggestion = !busy && !disabled && suggestion && !name ? suggestion.onAccept : undefined;
   // Enter confirms an existing person or the proposed one, and never creates a person: a typo
   // would add a duplicate (#277). A new person is only created with the explicit button.
-  const confirm = exact ? submit : acceptSuggestion;
+  // A partial name that fits exactly one person takes that person into the field, as choosing it from
+  // the list would; the next Enter assigns, after the full name was visible.
+  const onlyCandidate = candidates.length === 1 && !disabled ? candidates[0] : undefined;
+  const confirm = exact ? submit : onlyCandidate ? () => setQuery(onlyCandidate.name) : acceptSuggestion;
 
-  const count = faceCount === 1 ? "1 Gesicht" : `${faceCount} Gesichter`;
+  const count = countWithLabel(faceCount, "Gesicht", "Gesichter");
   const actionLabel = ambiguous && !alreadyAssigned ? "Person auswählen"
     : explicitScope && name && !alreadyAssigned
     ? exact ? `${count} „${exact.name}“ zuordnen` : `„${name}“ anlegen und ${count} zuordnen`

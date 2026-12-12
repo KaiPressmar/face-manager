@@ -21,7 +21,9 @@ export function describeFaceAction(action: FaceHistoryAction): string {
 /** Success notices go stale quickly; they should not outlive the moment they describe. */
 const FEEDBACK_LIFETIME_MS = 60_000;
 
-export default function FaceActionHistory({ active, busy, compact = false, revision, scope, recentActionId, recentActionDescription, onBusy, onChanged }: {
+export default function FaceActionHistory({
+  active, busy, compact = false, revision, scope, recentActionId, recentActionDescription, onRecentUndo, onBusy, onChanged,
+}: {
   active: boolean;
   /** A change of scope (for example the review view) dismisses the notice of the previous one. */
   scope?: string;
@@ -30,6 +32,11 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
   revision: number;
   recentActionId?: string;
   recentActionDescription?: string;
+  /**
+   * Receives a function that undoes `recentActionId` while it is the latest undoable change, or undefined.
+   * Lets a success notice offer the same undo as this history (with its revision check).
+   */
+  onRecentUndo?: (undo: (() => void) | undefined) => void;
   onBusy: (busy: boolean) => void;
   onChanged: () => Promise<void>;
 }) {
@@ -95,12 +102,13 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
     };
   }, [active, reload, revision, entryLimit]);
 
-  const replay = async (mode: "undo" | "redo") => {
+  const replay = async (mode: "undo" | "redo", expectedId?: string) => {
     const action = history?.[mode];
-    if (!history || !action || busy || replaying.current) return;
+    if (!history || !action || busy || replaying.current || (expectedId !== undefined && action.id !== expectedId)) return;
     replaying.current = true;
     const triggeredBy = mode === "undo" ? undoButton.current : redoButton.current;
-    const hadFocus = document.activeElement === triggeredBy;
+    // An undo from elsewhere (the success notice) loses its button with the notice; focus continues here.
+    const hadFocus = expectedId !== undefined || document.activeElement === triggeredBy;
     onBusy(true);
     setFeedback(undefined);
     try {
@@ -124,6 +132,15 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
       onBusy(false);
     }
   };
+
+  const replayRef = useRef(replay);
+  replayRef.current = replay;
+  const recentUndoId = history?.undo && history.undo.id === recentActionId ? recentActionId : undefined;
+  useEffect(() => {
+    if (!onRecentUndo) return;
+    onRecentUndo(recentUndoId && active ? () => void replayRef.current("undo", recentUndoId) : undefined);
+    return () => onRecentUndo(undefined);
+  }, [active, onRecentUndo, recentUndoId]);
 
   if (!history && !loadError && !feedback) return null;
   const recentUndo = history?.undo && history.undo.id === recentActionId ? history.undo : null;

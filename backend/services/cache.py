@@ -60,6 +60,24 @@ class CacheStats:
     rejected_entries: int
 
 
+@dataclass(eq=False, slots=True)
+class _Flight:
+    """One in-progress load that concurrent callers of the same key can join."""
+
+    generation: int
+    done: threading.Event = field(default_factory=threading.Event)
+    value: Any = None
+    error: BaseException | None = None
+
+
+_LOADING = threading.local()
+
+
+def _thread_loading_depth() -> int:
+    """Return how many cache loaders the current thread is running."""
+    return getattr(_LOADING, "depth", 0)
+
+
 class AppCache:
     """Bounded in-memory cache with TTL, tag invalidation, and byte budgets."""
 
@@ -75,6 +93,7 @@ class AppCache:
         self.max_entries = max(1, int(max_entries))
         self.max_entry_bytes = max(1, int(max_entry_bytes))
         self._entries: dict[Hashable, CacheEntry] = {}
+        self._inflight: dict[Hashable, _Flight] = {}
         self._lock = threading.RLock()
         self._generation = 0
         self._total_bytes = 0
@@ -147,21 +166,75 @@ class AppCache:
         tags: set[str] | tuple[str, ...] | None = None,
         size_bytes: int | None = None,
     ) -> Any:
-        """Load and cache a value when absent."""
-        with self._lock:
-            generation = self._generation
-            cached = self.get(key)
-        if cached is not None:
-            return cached
-        value = loader()
-        return self.set(
-            key,
-            value,
-            ttl_seconds=ttl_seconds,
-            tags=tags,
-            size_bytes=size_bytes,
-            _generation=generation,
-        )
+        """Load and cache a value when absent, sharing one load per key.
+
+        Concurrent callers for the same key wait for the load already in flight
+        instead of repeating it. A flight is joinable only within the cache
+        generation it started in, so a caller arriving after an invalidation
+        loads again, and a value loaded across an invalidation is handed to the
+        callers that joined before it but never stored. A loader error reaches
+        every waiter of that flight and is never cached.
+
+        Loaders and waits run outside the cache lock. A thread that is running a
+        loader never waits for another flight (it loads nested keys itself), so
+        nested cached calls cannot deadlock. Loaders must not wait for the
+        request threadpool or the event loop, and callers must not mutate the
+        returned value: concurrent callers share the same object.
+        """
+        loading = _thread_loading_depth()
+        while True:
+            with self._lock:
+                cached = self.get(key)
+                if cached is not None:
+                    return cached
+                generation = self._generation
+                flight = self._inflight.get(key)
+                join = flight is not None and flight.generation == generation and not loading
+                if not join:
+                    flight = _Flight(generation)
+                    # A nested load never displaces the flight of an outer load.
+                    if not loading or key not in self._inflight:
+                        self._inflight[key] = flight
+            if join:
+                flight.done.wait()
+                if flight.error is None:
+                    return flight.value
+                if isinstance(flight.error, Exception):
+                    raise flight.error
+                # The leader was interrupted (for example by SystemExit): load anew.
+                continue
+            return self._lead_flight(key, flight, loader, ttl_seconds, tags, size_bytes)
+
+    def _lead_flight(
+        self,
+        key: Hashable,
+        flight: "_Flight",
+        loader: Callable[[], Any],
+        ttl_seconds: float | None,
+        tags: set[str] | tuple[str, ...] | None,
+        size_bytes: int | None,
+    ) -> Any:
+        _LOADING.depth = _thread_loading_depth() + 1
+        try:
+            value = loader()
+            flight.value = value
+            return self.set(
+                key,
+                value,
+                ttl_seconds=ttl_seconds,
+                tags=tags,
+                size_bytes=size_bytes,
+                _generation=flight.generation,
+            )
+        except BaseException as error:
+            flight.error = error
+            raise
+        finally:
+            _LOADING.depth -= 1
+            with self._lock:
+                if self._inflight.get(key) is flight:
+                    del self._inflight[key]
+            flight.done.set()
 
     def invalidate_key(self, key: Hashable) -> None:
         """Remove one cached entry if it exists."""

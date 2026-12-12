@@ -81,7 +81,7 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     const locationResponse = page.waitForResponse('**/api/map/images/selection?limit=1');
     await first.click();
     const gallery = page.getByRole('dialog', { name: 'Bildansicht' });
-    await gallery.getByText(/^Foto 1 von \d+ geladenen Fotos$/).waitFor();
+    await gallery.getByText(/^Foto 1 von [\d.]+$/).waitFor();
     await (await locationResponse).finished();
     await assertPhotoFits(gallery, 3200, 1000);
     await page.setViewportSize({ width: 1680, height: 900 });
