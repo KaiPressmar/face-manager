@@ -74,6 +74,22 @@ class TextSearchCacheTest(unittest.TestCase):
         self.assertEqual(self.service.status()["state"], "ready")
         self.service.set_paused(True)
 
+    def test_cache_hit_keeps_truncated_and_candidates(self):
+        for index in range(3):
+            self.photo(f"p{index}", (200 - index * 50, 10, 10))
+        self.service.set_enabled(True)
+        self.index_all()
+        with patch.object(self.service, "_rank", wraps=self.service._rank) as rank:
+            first = self.service.search_text("Rot", limit=2)
+            again = self.service.search_text("Rot", limit=2)
+            self.assertEqual(rank.call_count, 1)
+        self.assertEqual((len(first["items"]), first["truncated"], first["candidates"]), (2, True, 3))
+        self.assertEqual(again, first)
+        whole = self.service.search_text("Rot", limit=3)
+        self.assertEqual((whole["truncated"], whole["candidates"]), (False, 3))
+        empty = self.service.search_text("Rot", eligible_ids=[])
+        self.assertEqual((empty["items"], empty["truncated"], empty["candidates"]), ([], False, 0))
+
     def test_repeated_query_neither_encodes_nor_ranks_again_until_the_index_changes(self):
         first = self.photo("one", (200, 10, 10))
         self.photo("two", (20, 10, 10))

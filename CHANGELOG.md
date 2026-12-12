@@ -20,6 +20,7 @@ Requests, nicht in diese Versionshinweise.
 - Auf der Karte heißt die Übersicht der ausgewählten Fotos jetzt „Fotos ansehen“, und in niedrigen Fenstern bleibt mehr Platz für die Karte.
 - „Dateinamen“ zeigt beim ersten Laden einen Hinweis und nennt, warum „Umbenennung prüfen“ noch nicht verfügbar ist. Die Bestätigung zum Umbenennen behält ihre Schaltflächen auch bei starker Vergrößerung im Blick.
 - Die Rundtour ordnet ihre Schaltflächen übersichtlich an, und unter „Aktivitäten“ zeigen pausierte Aufgaben keine widersprüchliche Restzeit mehr.
+- Die Suche nach Inhalt und nach ähnlichen Fotos zeigt jetzt bis zu 200 statt 24 Treffer. Mit „Weitere Treffer anzeigen“ blendest du sie schrittweise ein, und „In Bilder öffnen“ übernimmt alle gefundenen Treffer.
 
 ### Behoben
 

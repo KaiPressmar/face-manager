@@ -127,3 +127,16 @@ test('the outlier view is a person-scoped assignment route', () => {
   assert.equal(navigationHash({ page: 'review', reviewView: 'assignments', assignmentMode: 'outliers' }), '#/gesichter-pruefen/zuordnungen');
   assert.deepEqual(parseNavigationHash('#/gesichter-pruefen/zuordnungen/auffaelligste'), { page: 'review', reviewView: 'assignments' });
 });
+
+test('a full search result of 200 photos stays durable in history, one more is limited', () => {
+  const marker = { id: 's', position: 1, generation: 4 };
+  const ids = (count) => Array.from({ length: count }, (_, index) => index + 1);
+  const full = { page: 'people', geoSelection: { image_ids: ids(200), visual_search: true } };
+  const state = workspaceHistoryState(full, marker);
+  assert.equal(MAX_HISTORY_PHOTO_IDS, 200);
+  assert.equal(workspaceSelectionLimited(state), false);
+  assert.deepEqual(state.geoSelection.image_ids, ids(200));
+  const over = workspaceHistoryState({ page: 'people', geoSelection: { image_ids: ids(201), visual_search: true } }, marker);
+  assert.equal(workspaceSelectionLimited(over), true);
+  assert.equal('image_ids' in over.geoSelection, false);
+});

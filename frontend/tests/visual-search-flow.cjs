@@ -13,6 +13,7 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
   let storageLimited = false;
   let priorityMode = false;
   let priorityRequests = 0;
+  let response;
   const status = () => ({
     enabled, paused, state: !enabled ? 'disabled' : paused ? 'paused' : prepare ? 'indexing' : 'pending',
     indexed: prepare && !indexCleared && (!priorityMode || priorityRequests > 1) ? 12 : 0,
@@ -38,6 +39,13 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
       { id: first.id, filename: first.filename, score: 0.45, is_variant: true },
       { id: second.id, filename: second.filename, score: 0.85 },
     ];
+    response = { items };
+    // Long result lists use made-up IDs; their thumbnails reuse one real preview.
+    const preview = await (await page.request.get(`${webBase}/api/images/${first.id}/thumbnail`)).body();
+    await page.route(/\/api\/images\/9\d{5}\/thumbnail/, (route) => route.fulfill({ body: preview, contentType: 'image/jpeg' }));
+    const generated = (count, base, label, score) => Array.from({ length: count }, (_, index) => ({
+      id: base + index, filename: `${label} ${String(index + 1).padStart(3, '0')}.jpg`, score: score(index),
+    }));
     await page.addInitScript(() => {
       window.unrelatedVisualSearchNotices = 0;
       window.addEventListener('face-manager:operation-blocked', () => { window.unrelatedVisualSearchNotices += 1; });
@@ -73,7 +81,7 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
           return route.fulfill({ status: 409, json: { detail: 'Eine Bildsuche läuft bereits.' } });
         }
       }
-      return route.fulfill({ json: { items, status: status() } });
+      return route.fulfill({ json: { ...response, status: status() } });
     });
 
     await page.goto(`${webBase}/#/bilder`);
@@ -113,12 +121,108 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
     await page.setViewportSize({ width: 320, height: 630 });
     assert.equal(await dialog.evaluate((element) => element.scrollWidth === element.clientWidth), true);
 
-    await dialog.getByRole('button', { name: 'Treffer in Bilder öffnen' }).click();
+    // A short list needs no reveal button; opening all matches names their exact count.
+    assert.equal(await dialog.getByRole('button', { name: 'Weitere Treffer anzeigen', exact: true }).count(), 0);
+    await dialog.getByRole('button', { name: 'Alle 2 Treffer in Bilder öffnen', exact: true }).waitFor();
+    assert.equal(await dialog.getByText('Angezeigt werden die', { exact: false }).count(), 0);
+
+    const matchButton = (label, number) => dialog.getByRole('button', {
+      name: `${label} ${String(number).padStart(3, '0')}.jpg Vergleichen`, exact: true });
+    const more = dialog.getByRole('button', { name: 'Weitere Treffer anzeigen', exact: true });
+    const weaker = dialog.getByRole('button', { name: 'Auch schwächere Ergebnisse zeigen', exact: true });
+    const statusText = (text) => dialog.getByRole('status').filter({ hasText: text });
+    const shown = () => dialog.locator('.visual-search-dialog__match').count();
+    const capHint = dialog.getByText('Angezeigt werden die 200 ähnlichsten Fotos.', { exact: false });
+    const searchAgain = async (next) => {
+      response = next;
+      await dialog.getByRole('button', { name: 'Anderes Beispielbild wählen', exact: true }).waitFor();
+      await dialog.locator('input[type="file"]').setInputFiles({ name: 'Beispiel.png', mimeType: 'image/png', buffer: exampleBytes });
+    };
+    const strong = (count) => generated(count, 940000, 'Treffer', (index) => 0.9 - index / 1000);
+    const weak = (count) => generated(count, 950000, 'Schwach', (index) => 0.5 - index / 1000);
+    const examples = () => requests.filter((request) => request === 'POST example').length;
+
+    // 60 strong matches reveal step by step; the weaker ones wait until all strong ones are visible.
+    const before = examples();
+    await searchAgain({ items: [...strong(60), ...weak(30)] });
+    await statusText('24 von 60 Treffern angezeigt').waitFor();
+    assert.equal(examples(), before + 1);
+    assert.equal(await shown(), 24);
+    assert.equal(await weaker.count(), 0);
+    await dialog.getByRole('button', { name: 'Alle 60 Treffer in Bilder öffnen', exact: true }).waitFor();
+    assert.equal(await dialog.locator('ol.visual-search-dialog__matches-grid + button', { hasText: 'Weitere Treffer anzeigen' }).count(), 1);
+    await more.click();
+    await matchButton('Treffer', 25).and(page.locator(':focus')).waitFor();
+    await statusText('48 von 60 Treffern angezeigt').waitFor();
+    await more.click();
+    await matchButton('Treffer', 49).and(page.locator(':focus')).waitFor();
+    await statusText(/^60 Treffer$/).waitFor();
+    assert.equal(await shown(), 60);
+    assert.equal(await more.count(), 0);
+    assert.equal(await capHint.count(), 0, 'Only a truncated result gets the cap hint');
+    await weaker.waitFor();
+    assert.equal(await examples(), before + 1, 'Revealing matches must not search again');
+    // Weaker matches continue the list: the revealed ones stay, the first new one gets the focus.
+    await weaker.click();
+    await matchButton('Schwach', 1).and(page.locator(':focus')).waitFor();
+    await statusText('84 von 90 Treffern angezeigt').waitFor();
+    assert.equal(await weaker.count(), 0);
+    assert.equal(await shown(), 84);
+    assert.equal(await matchButton('Treffer', 60).count(), 1);
+    await dialog.getByRole('button', { name: 'Alle 90 Treffer in Bilder öffnen', exact: true }).waitFor();
+    await more.click();
+    await matchButton('Schwach', 25).and(page.locator(':focus')).waitFor();
+    await statusText(/^90 Treffer$/).waitFor();
+    assert.equal(await more.count(), 0);
+    // A new search starts over, also for the weaker matches.
+    await searchAgain({ items: [...strong(60), ...weak(30)] });
+    await statusText('24 von 60 Treffern angezeigt').waitFor();
+    assert.equal(await shown(), 24);
+    assert.equal(await weaker.count(), 0);
+
+    // At the server cap the hint appears only for a last match that is shown at all.
+    await searchAgain({ items: [...strong(30), ...weak(170)], truncated: true, candidates: 512 });
+    await statusText('24 von 30 Treffern angezeigt').waitFor();
+    await more.click();
+    await statusText(/^30 Treffer$/).waitFor();
+    await weaker.waitFor();
+    assert.equal(await capHint.count(), 0, 'The last match is weak and hidden');
+    await weaker.click();
+    await matchButton('Schwach', 1).and(page.locator(':focus')).waitFor();
+    await statusText('54 von 200 Treffern angezeigt').waitFor();
+    while (await more.count()) {
+      assert.equal(await capHint.count(), 0, 'The hint waits for the last match');
+      await more.click();
+    }
+    await statusText(/^200 Treffer$/).waitFor();
+    await capHint.waitFor();
+    assert.equal(await dialog.getByRole('status').filter({ hasText: 'Angezeigt werden' }).count(), 0, 'The cap hint is not a live announcement');
+    await searchAgain({ items: strong(200), truncated: true, candidates: 431 });
+    await statusText('24 von 200 Treffern angezeigt').waitFor();
+    assert.equal(await capHint.count(), 0);
+    assert.equal(await weaker.count(), 0);
+    for (let revealed = 24; revealed < 192; revealed += 24) {
+      await more.click();
+      await matchButton('Treffer', revealed + 1).and(page.locator(':focus')).waitFor();
+    }
+    await statusText('192 von 200 Treffern angezeigt').waitFor();
+    assert.equal(await capHint.count(), 0);
+    await more.click();
+    await matchButton('Treffer', 193).and(page.locator(':focus')).waitFor();
+    await statusText(/^200 Treffer$/).waitFor();
+    await capHint.waitFor();
+    assert.equal(await weaker.count(), 0);
+
+    const openedAll = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/images/search');
+    await dialog.getByRole('button', { name: 'Alle 200 Treffer in Bilder öffnen', exact: true }).click();
+    assert.deepEqual((await openedAll).postDataJSON().selection.image_ids, strong(200).map((item) => item.id),
+      'All matches open, not only the revealed ones');
     await dialog.waitFor({ state: 'hidden' });
     await gallery.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Filter für ähnliche Fotos entfernen' }).waitFor();
 
     await page.setViewportSize({ width: 1240, height: 780 });
+    response = { items };
     priorityMode = true;
     paused = false;
     await page.goto(`${webBase}/#/bilder`);

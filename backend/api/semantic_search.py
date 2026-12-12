@@ -23,7 +23,7 @@ from ..models.semantic_model import (
     semantic_model_health,
 )
 from ..services.geo_query import GeoPhotoSelection, validate_photo_selection
-from ..services.visual_search import PhotoSearchScope, VisualSearchError, VisualSearchService
+from ..services.visual_search import RESULT_DEPTH, PhotoSearchScope, VisualSearchError, VisualSearchService
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +102,7 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
         try:
             eligible = _scope(body)
             library.get_generation(generation)
-            result = service.search_text(text, eligible_ids=eligible)
+            result = service.search_text(text, limit=RESULT_DEPTH, eligible_ids=eligible)
             result = _with_photo_names(service, result, generation)
             result["status"] = with_model_status(result["status"])
             return result

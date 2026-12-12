@@ -99,8 +99,8 @@ export const helpTopics: Record<HelpTopic, Topic> = {
         anchors: ["lan-access"],
       },
       {
-        title: "Mit einem Beispielbild suchen",
-        text: "Wähle unter „Sucharten“ die Option „Mit Bild suchen“, um zum Beispiel für einen Ausschnitt ähnliche Fotos zu finden. In der Galerie kannst du mit „Ähnliche Fotos“ vom geöffneten Bild ausgehen.",
+        title: "Mit Bild oder nach Inhalt suchen",
+        text: "Wähle unter „Sucharten“ die Option „Mit Bild suchen“, um zum Beispiel für einen Ausschnitt ähnliche Fotos zu finden, oder „Fotos nach Inhalt suchen“, um Fotos mit Begriffen zu finden. In der Galerie kannst du mit „Ähnliche Fotos“ vom geöffneten Bild ausgehen. Mit „Weitere Treffer anzeigen“ siehst du bis zu 200 Treffer.",
         note: "Nach dem Einschalten erfasst Face Manager deine Fotos im Hintergrund. Bereits erfasste Fotos sind sofort durchsuchbar.",
         anchors: ["visual-photo-search", "photo-search"],
       },

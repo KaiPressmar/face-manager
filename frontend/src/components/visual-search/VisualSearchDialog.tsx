@@ -6,10 +6,11 @@ import { countWithLabel } from "../../utils/germanFormatting";
 import FavoriteToggle from "../shared/FavoriteToggle";
 import { VisualSearchNavigationContext, type VisualSearchOpenOptions } from "./VisualSearchNavigation";
 import {
-  clearVisualSearchIndex, fetchVisualSearchStatus, MAX_VISUAL_EXAMPLE_BYTES, searchSimilarPhotos,
+  clearVisualSearchIndex, fetchVisualSearchStatus, MAX_SEARCH_MATCHES, MAX_VISUAL_EXAMPLE_BYTES, searchSimilarPhotos,
   updateVisualSearchSettings, VisualReferencePendingError, visualSearchStatusLabel,
   type VisualSearchMatch, type VisualSearchResult, type VisualSearchStatus,
 } from "./visualSearchApi";
+import { focusRevealedMatch, revealedCountLabel, useRevealedMatches } from "./useRevealedMatches";
 import "./visual-search.css";
 
 type LibraryPhoto = { id: number; filename: string };
@@ -40,6 +41,7 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
   const fileInput = useRef<HTMLInputElement>(null);
   const comparisonHeading = useRef<HTMLHeadingElement>(null);
   const comparisonOpener = useRef<HTMLButtonElement>();
+  const matchesHeading = useRef<HTMLHeadingElement>(null);
   const settingsRequest = useRef<AbortController>();
   const headingId = useId();
   const scopeId = useId();
@@ -213,10 +215,22 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
   const sourceName = example?.name || sourcePhoto?.filename || "Ausgangsfoto";
   const sourceUrl = sourcePhoto ? imageThumbnailUrl(sourcePhoto.id) : preview?.file === example ? preview?.url : undefined;
   const allItems = canQuery ? result?.items : undefined;
-  const items = showOtherResults ? allItems : allItems?.filter((item) => item.is_variant || item.score >= MIN_VISIBLE_SIMILARITY);
-  const hasOtherResults = Boolean(allItems && items && allItems.length > items.length);
+  const isStrongMatch = (item: VisualSearchMatch) => item.is_variant || item.score >= MIN_VISIBLE_SIMILARITY;
+  const strongItems = allItems?.filter(isStrongMatch);
+  // Weaker matches follow the strong ones, so revealing them never reshuffles what is already shown.
+  const items = showOtherResults && allItems && strongItems
+    ? [...strongItems, ...allItems.filter((item) => !isStrongMatch(item))] : strongItems;
+  const hasOtherResults = Boolean(!showOtherResults && allItems && strongItems && allItems.length > strongItems.length);
   const comparison = items?.find((item) => item.id === comparedPhotoId) ?? items?.[0];
   const partialResult = result && result.status.indexed < result.status.total;
+  // The reveal state follows the server result, never the re-filtered list above.
+  const { visible, hasMore, showMore, firstNewId } = useRevealedMatches(items, result);
+  const lastMatch = allItems?.[allItems.length - 1];
+  const showCapHint = Boolean(result?.truncated && items && !hasMore && lastMatch &&
+    (showOtherResults || isStrongMatch(lastMatch)));
+  useEffect(() => {
+    if (firstNewId !== undefined) focusRevealedMatch(dialog.current, firstNewId, matchesHeading.current);
+  }, [firstNewId]);
   const photoName = (item: VisualSearchMatch) => item.filename || `Foto ${item.id}`;
 
   return <div className="visual-search-overlay">
@@ -313,13 +327,17 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
         </section>}
 
         {items && <section aria-labelledby={`${headingId}-matches`} className="visual-search-dialog__matches">
-          <h3 id={`${headingId}-matches`}>Ähnliche Fotos</h3>
-          <p role="status">{items.length ? countWithLabel(items.length, "Treffer", "Treffer") : "Keine deutliche Bildähnlichkeit gefunden."}
-            {partialResult && ". Durchsucht wurden die bereits vorbereiteten Fotos."}
-          </p>
+          <h3 ref={matchesHeading} id={`${headingId}-matches`} tabIndex={-1}>Ähnliche Fotos</h3>
+          <p role="status">{hasMore ? revealedCountLabel(visible.length, items.length)
+            : items.length ? countWithLabel(items.length, "Treffer", "Treffer") : "Keine deutliche Bildähnlichkeit gefunden."}</p>
+          {(partialResult || showCapHint) && <p>
+            {partialResult && "Durchsucht wurden die bereits vorbereiteten Fotos."}
+            {partialResult && showCapHint && " "}
+            {showCapHint && `Angezeigt werden die ${MAX_SEARCH_MATCHES} ähnlichsten Fotos.`}
+          </p>}
           {!!items.length && <ol className="visual-search-dialog__matches-grid">
-            {items.map((item) => <li key={item.id} className="visual-search-dialog__match-item">
-              <button type="button" aria-pressed={comparison?.id === item.id} className="visual-search-dialog__match"
+            {visible.map((item) => <li key={item.id} className="visual-search-dialog__match-item">
+              <button type="button" aria-pressed={comparison?.id === item.id} className="visual-search-dialog__match" data-match-id={item.id}
                 onClick={(event) => {
                   comparisonOpener.current = event.currentTarget;
                   setComparedPhotoId(item.id);
@@ -334,15 +352,20 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
               </span>
             </li>)}
           </ol>}
+          {hasMore && <button type="button" className="secondary-button" onClick={() => showMore()}>Weitere Treffer anzeigen</button>}
           <div className="visual-search-dialog__tools">
             {openPhotos && items.length > 0 && <button type="button" className="neon-button" onClick={() => {
               onClose();
               openPhotos(items.map((item) => item.id));
-            }}>Treffer in Bilder öffnen</button>}
+            }}>{items.length === 1 ? "1 Treffer in Bilder öffnen" : `Alle ${countWithLabel(items.length, "Treffer", "Treffer")} in Bilder öffnen`}</button>}
             {result && status.indexed > result.status.indexed &&
               <button type="button" className="secondary-button" onClick={retrySearch}>Neue Treffer suchen</button>}
-            {hasOtherResults && <button type="button" className="secondary-button"
-              onClick={() => setShowOtherResults(true)}>Auch schwächere Ergebnisse zeigen</button>}
+            {hasOtherResults && !hasMore && <button type="button" className="secondary-button"
+              onClick={() => {
+                // Keep the revealed count; the weaker matches continue the same list.
+                setShowOtherResults(true);
+                showMore(allItems?.length);
+              }}>Auch schwächere Ergebnisse zeigen</button>}
           </div>
         </section>}
 
