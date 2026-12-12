@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ClusterSummary, FaceReviewGroupSummary, faceCropUrl } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { comparePersons, matchesPerson, personAccessibleName } from "../../utils/personNameCore";
 import { usePersonStore } from "../../utils/personNames";
+import { initialPersonClusterRange, personRangeAroundActive } from "../../utils/personClusterWindow";
+import { extendRangeDown, extendRangeUp, type SectionRange } from "../../utils/sectionWindow";
 import { OPEN_GROUP_SIZES, OPEN_GROUP_SORTS, type OpenGroupSize, type OpenGroupSort } from "./openGroupFilters";
 import "./cluster-list.css";
 
@@ -65,6 +67,85 @@ interface ClusterListProps {
 
 /** True while the background pass is still placing a temporary group. */
 export const isPlacementPending = (cluster: ClusterSummary) => cluster.placement_pending === true;
+
+const scrollParent = (node: HTMLElement | null): HTMLElement | null => {
+  for (let el = node?.parentElement ?? null; el; el = el.parentElement) {
+    const overflow = getComputedStyle(el).overflowY;
+    if (overflow === "auto" || overflow === "scroll") return el;
+  }
+  return null;
+};
+
+interface PersonClusterWindowProps {
+  clusters: ClusterSummary[];
+  selected: number | null;
+  renderCard: (cluster: ClusterSummary) => React.ReactNode;
+}
+
+/** Renders only a bounded window of a person's subgroups, around the selected one. */
+const PersonClusterWindow: React.FC<PersonClusterWindowProps> = ({ clusters, selected, renderCard }) => {
+  const total = clusters.length;
+  const [stored, setStored] = useState<SectionRange>(() => initialPersonClusterRange(total));
+  const activeIndex = selected === null ? -1 : clusters.findIndex((cluster) => cluster.cluster_id === selected);
+  // Derived during render so the selected card is never missing, even for one frame.
+  const range = useMemo(() => personRangeAroundActive(stored, total, activeIndex), [stored, total, activeIndex]);
+  useEffect(() => {
+    if (range.start !== stored.start || range.end !== stored.end) setStored(range);
+  }, [range, stored]);
+
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const anchor = useRef<{ id: number; top: number } | null>(null);
+  const topRef = useRef<HTMLButtonElement | null>(null);
+  const bottomRef = useRef<HTMLButtonElement | null>(null);
+  const extendUp = () => {
+    const first = rootRef.current?.querySelector<HTMLElement>("[data-cluster-id]");
+    anchor.current = first ? { id: Number(first.dataset.clusterId), top: first.getBoundingClientRect().top } : null;
+    setStored(extendRangeUp(range, total));
+  };
+  const extendDown = () => setStored(extendRangeDown(range, total));
+  // Keep the card under the pointer in place when cards appear above it.
+  useLayoutEffect(() => {
+    const saved = anchor.current;
+    anchor.current = null;
+    if (!saved) return;
+    const node = rootRef.current?.querySelector<HTMLElement>(`[data-cluster-id="${saved.id}"]`);
+    const scroller = scrollParent(node ?? null);
+    if (node && scroller) scroller.scrollTop += node.getBoundingClientRect().top - saved.top;
+  }, [range.start]);
+
+  const upVisible = range.start > 0;
+  const downVisible = range.end < total;
+  useEffect(() => {
+    if (typeof IntersectionObserver !== "function") return;
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        if (entry.target === topRef.current) extendUp();
+        else if (entry.target === bottomRef.current) extendDown();
+      }
+    }, { rootMargin: "200px 0px" });
+    if (topRef.current) observer.observe(topRef.current);
+    if (bottomRef.current) observer.observe(bottomRef.current);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [range.start, range.end, total, upVisible, downVisible]);
+
+  return (
+    <div className="cluster-person-tree__clusters" role="group" ref={rootRef}>
+      {upVisible && (
+        <button className="cluster-nav-load-more" type="button" ref={topRef} onClick={extendUp}>
+          Frühere Gruppen anzeigen
+        </button>
+      )}
+      {clusters.slice(range.start, range.end).map((cluster) => renderCard(cluster))}
+      {downVisible && (
+        <button className="cluster-nav-load-more" type="button" ref={bottomRef} onClick={extendDown}>
+          Weitere {Math.min(total - range.end, 25)} Gruppen anzeigen
+        </button>
+      )}
+    </div>
+  );
+};
 
 const ClusterList: React.FC<ClusterListProps> = ({
   mode,
@@ -317,6 +398,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
       <button
         key={cluster.cluster_id}
         type="button"
+        data-cluster-id={cluster.cluster_id}
         className={`cluster-person-browser__cluster-card${portrait ? " cluster-list-row--with-portrait" : ""}`}
         ref={(node) => {
           clusterRefs.current[cluster.cluster_id] = node;
@@ -491,9 +573,12 @@ const ClusterList: React.FC<ClusterListProps> = ({
                           </span>
                         </button>
                         {isExpanded && (
-                          <div className="cluster-person-tree__clusters" role="group">
-                            {clusters.map((cluster) => renderClusterCard(cluster))}
-                          </div>
+                          <PersonClusterWindow
+                            key={`${personName}\u0000${normalizedSearch}`}
+                            clusters={clusters}
+                            selected={selected}
+                            renderCard={renderClusterCard}
+                          />
                         )}
                       </div>
                     );
