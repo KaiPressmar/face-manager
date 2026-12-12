@@ -200,7 +200,7 @@ from .services.person_suggestions import (
     is_person_suggestion_epoch_current,
     refresh_person_suggestions_in_background,
 )
-from .services.person_face_scoring import refresh_person_face_scores_in_background
+from .services.person_face_scoring import person_face_scores_published, refresh_person_face_scores_in_background
 from .services.storage import (
     CLUSTERING_RECIPE_VERSION,
     DEFAULT_AUTOMATIC_UPDATE_CHECKS,
@@ -1001,12 +1001,14 @@ def _review_work_may_continue(worker) -> bool:
 
 def _refresh_person_suggestion_work() -> bool:
     worker = person_suggestion_worker
-    published = refresh_person_suggestions_in_background(
-        _person_suggestion_work_ready, lambda: _review_work_may_continue(worker))
-    # Face scores stay reviewable across changes: writes only pause this pass.
-    return refresh_person_face_scores_in_background(
-        _person_suggestion_work_ready, lambda: not worker.stopping and photo_work.accepting_background(),
-        photo_work.writes_idle) or published
+    groups = partial(refresh_person_suggestions_in_background,
+                     _person_suggestion_work_ready, lambda: _review_work_may_continue(worker))
+    # Face scores stay reviewable across changes: writes only pause this pass. Unlike group
+    # suggestions they are not stored, so after a start they come first.
+    faces = partial(refresh_person_face_scores_in_background, _person_suggestion_work_ready,
+                    lambda: not worker.stopping and photo_work.accepting_background(), photo_work.writes_idle)
+    first, second = (groups, faces) if person_face_scores_published() else (faces, groups)
+    return first() | second()
 
 
 person_suggestion_worker = PersonSuggestionWorker(

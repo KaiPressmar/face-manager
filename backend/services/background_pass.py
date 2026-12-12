@@ -24,6 +24,8 @@ class YieldingPass:
     stream of reads slows it down but cannot starve it. ``may_progress`` false,
     for example during a foreground write, pauses the pass completely. Once the
     pass has paused for ``max_pause_seconds`` in total it stops yielding to reads.
+    ``wait_until_publishable()`` without ``strict=False`` is the strict gate
+    before a write: it waits for ``may_publish`` and stops after the budget.
     """
 
     def __init__(
@@ -49,15 +51,20 @@ class YieldingPass:
         self._next_check = float("-inf")
         self._granted_at: float | None = None
         self._owed_pause = 0.0
+        self._yield_to_reads = True
         self.paused_seconds = 0.0
-        # Why the pass stopped, for diagnostics: obsolete, write or blocked.
+        # Why the pass stopped, for diagnostics: obsolete, write, blocked or pause_budget.
         self.stop_reason: str | None = None
 
     def __call__(self) -> bool:
-        """Cheap cancellation check for tight loops; consults the gates periodically."""
+        """Cheap check for tight loops: consults the gates periodically and yields to reads."""
         if self._clock() < self._next_check:
             return True
-        return self.wait_until_publishable()
+        return self.wait_until_publishable(strict=False)
+
+    def stop_yielding_to_reads(self) -> None:
+        """Run at full speed while only reads block: someone is waiting for this result."""
+        self._yield_to_reads = False
 
     def _grant(self) -> bool:
         now = self._clock()
@@ -65,8 +72,12 @@ class YieldingPass:
         self._next_check = now + self._check_seconds
         return True
 
-    def wait_until_publishable(self) -> bool:
-        """Return True once the pass may go on (or publish), False if it must stop."""
+    def wait_until_publishable(self, *, strict: bool = True) -> bool:
+        """Return True once the pass may go on, False if it must stop.
+
+        Strictly, only ``may_publish`` lets it go on, and a pass that has paused
+        for the whole budget stops. Otherwise reads only slow it down (see above).
+        """
         if self._granted_at is not None:
             # Should reads block the pass now, it owes a pause as long as its last quantum of work.
             ran = max(0.0, self._clock() - self._granted_at)
@@ -82,11 +93,15 @@ class YieldingPass:
             if self._may_continue is None:
                 self.stop_reason = "blocked"
                 return False
+            if strict and self.paused_seconds >= self._max_pause:
+                self.stop_reason = "pause_budget"
+                return False
             if not self._may_continue():
                 self.stop_reason = "write"
                 return False
-            if self._may_progress is None or self._may_progress():
-                if paused + 1e-9 >= self._owed_pause or self.paused_seconds >= self._max_pause:
+            if not strict and (self._may_progress is None or self._may_progress()):
+                if (not self._yield_to_reads or paused + 1e-9 >= self._owed_pause
+                        or self.paused_seconds >= self._max_pause):
                     return self._grant()
             started = self._clock()
             self._wait(self._check_seconds)

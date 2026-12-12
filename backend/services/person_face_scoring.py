@@ -24,7 +24,7 @@ import sqlite3
 import threading
 from collections import defaultdict
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from time import monotonic
 
@@ -47,6 +47,7 @@ from .person_suggestions import (
     get_person_suggestion_epoch,
     person_suggestion_epoch_guard,
 )
+from .suggestion_inputs import read_suggestion_inputs
 from .storage import (
     _create_cluster_for_faces,
     _proposal_box,
@@ -364,6 +365,8 @@ class _Snapshot:
     foreign_groups: dict[int, list[_ForeignGroup]] = field(default_factory=dict)
     # Every voting named face as scored: face id -> (person, reference, box, vector space).
     named: dict[int, tuple] = field(default_factory=dict)
+    # Digest of the inputs it was scored from (see suggestion_inputs).
+    inputs: int | None = None
 
     def proposal(self, person_id, face_id):
         return self._index.get((person_id, face_id))
@@ -384,6 +387,11 @@ def _current_snapshot(epoch=None) -> _Snapshot | None:
     with _state_lock:
         snapshot = _snapshot
     return snapshot if snapshot is not None and snapshot.epoch == epoch else None
+
+
+def person_face_scores_published() -> bool:
+    """Whether scores for the current library exist, even if they are older than its last change."""
+    return _current_snapshot() is not None
 
 
 def reset_person_face_scores() -> None:
@@ -847,7 +855,16 @@ def refresh_person_face_scores(can_publish=None, *, may_continue=None, may_progr
         current = _current_snapshot(epoch)
         if current is not None and current.generation >= generation:
             return False
-        snapshot = _compute(read, can_continue, generation, epoch, clock)
+        if current is None:
+            can_continue.stop_yielding_to_reads()  # Nothing to review until this pass publishes.
+        inputs = read_suggestion_inputs(read, epoch, generation, can_continue)
+        if inputs is None:
+            snapshot = None
+        elif current is not None and current.epoch == epoch and current.inputs == inputs.digest:
+            snapshot = replace(current, generation=generation)  # Only irrelevant changes since then.
+        else:
+            snapshot = _compute(read, can_continue, generation, epoch, clock)
+            snapshot = snapshot and replace(snapshot, inputs=inputs.digest)
     published = snapshot is not None and _publish(snapshot, can_continue, epoch)
     logger.info(
         "Face score pass for generation %s %s after %.1f s (paused %.1f s%s)",
@@ -860,7 +877,7 @@ def refresh_person_face_scores(can_publish=None, *, may_continue=None, may_progr
 def _publish(snapshot, can_continue, epoch) -> bool:
     global _snapshot
     # Readiness takes scheduler and queue locks: check it before the epoch lock.
-    if not can_continue.wait_until_publishable():
+    if not can_continue.wait_until_publishable(strict=False):
         return False
     with person_suggestion_epoch_guard() as current_epoch:
         if current_epoch != epoch:
@@ -1028,12 +1045,15 @@ def _normalize_selection(person_id, face_ids):
 
 
 def _current_named(cur) -> dict[int, tuple]:
-    """Fingerprints of the named faces that could vote now, keyed by face id."""
+    """Fingerprints of the named faces that could vote now, keyed by face id.
+
+    Driven from the named groups: scanning all active faces takes three times as long.
+    """
     return {int(row["id"]): _fingerprint(row) for row in cur.execute(f"""
         SELECT f.id, c.person_id, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h, f.embedding_space,
                {_rejects_label(cur)} AS rejects_label
-        FROM face f JOIN cluster c ON c.id = f.cluster_id
-        WHERE f.review_status = ? AND c.person_id IS NOT NULL AND {comparable_embedding_condition()}
+        FROM cluster c CROSS JOIN face f ON f.cluster_id = c.id
+        WHERE c.person_id IS NOT NULL AND f.review_status = ? AND {comparable_embedding_condition()}
           AND length(f.embedding) = 2048
     """, (FACE_REVIEW_STATUS_ACTIVE,))}
 

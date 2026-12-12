@@ -16,6 +16,8 @@ Requests, nicht in diese Versionshinweise.
 - „Aus Person entfernen“ und „Erneut prüfen“ reagieren auch in großen Bibliotheken sofort, statt die Bibliothek minutenlang zu blockieren. Face Manager sortiert die Gesichter danach im Hintergrund in passende Gruppen ein und zeigt dabei „Wird einsortiert …“.
 - „Auffällige Zuordnungen“, die Übersicht der Gesichtsgruppen und „Ohne Namen“ öffnen in großen Bibliotheken deutlich schneller und bleiben auch mit zehntausenden Gruppen flüssig bedienbar.
 - Unter „Dateinamen“ laden auch die letzten Seiten sofort, und die Gesamtzahl bleibt beim Blättern gleich. Wiederholte Suchen nach Bildinhalten antworten schneller.
+- Personenvorschläge bleiben nach dem Annehmen sichtbar und prüfbar, während Face Manager im Hintergrund weiterrechnet oder neu gruppiert. Änderungen, die keinen Vorschlag betreffen, lösen keine Neuberechnung mehr aus. Sammelvorschläge annehmen geht auch in großen Bibliotheken in rund einer Sekunde, und „Pro Person“ zeigt die ersten Vorschläge nach wenigen Sekunden.
+- „Gesichter korrigieren“ bleibt auch bei Personen mit hunderten Untergruppen flüssig, weil zunächst nur die nächsten Gruppen angezeigt werden.
 - Enter legt im Namensfeld keine neue Person mehr an, damit ein Tippfehler keine doppelte Person erzeugt. Neue Personen legst du weiter über die eigene Schaltfläche an.
 
 ### Behoben

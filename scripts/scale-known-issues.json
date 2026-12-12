@@ -1,15 +1,10 @@
 [
-  {"check": "read:assignment-review*", "issue": 302, "note": "GET /api/assignment-review takes seconds on every call (6.2 s at 125k faces)"},
-  {"check": "read:image-renames-middle:*", "issue": 296, "sizes": ["large"], "note": "filename rename pages cost O(offset); late pages take tens of seconds"},
-  {"check": "read:image-renames-last:*", "issue": 296, "sizes": ["large"], "note": "filename rename pages cost O(offset); late pages take tens of seconds"},
-  {"check": "consistency:image-renames-count", "issue": 296, "sizes": ["large"], "note": "rename candidate total changes after visiting the last page"},
-  {"check": "read:folders:cold", "issue": 299, "sizes": ["large"], "note": "cold first call /api/folders 1.7 s"},
-  {"check": "read:image-renames-count:cold", "issue": 299, "sizes": ["large"], "note": "cold first call /api/image-renames/count 1.3 s"},
-  {"check": "*clusters-overview*", "issue": 304, "note": "/api/clusters-overview 1.3-2 s per page view"},
-  {"check": "write:restore-to-review", "issue": 300, "note": "restore_to_manual_review rebuilds the unnamed index (FaceClustering.load_existing) inside the write transaction"},
-  {"check": "write:move-to-unnamed", "issue": 300, "note": "move_to_unnamed rebuilds the unnamed index inside the write transaction"},
-  {"check": "write:remove-from-person", "issue": 300, "note": "remove_from_cluster takes the same _recluster_active_faces_into_inbox path (storage.py remove_faces_from_cluster)"},
-  {"check": "write:delete-person:unassigned", "issue": 300, "note": "delete person to 'Ohne Namen' takes the same _recluster_active_faces_into_inbox path (person_directory.py delete_person)"},
-  {"check": "lock-wait:library.write_lock", "issue": 300, "note": "holder stack: _recluster_active_faces_into_inbox -> FaceClustering.load_existing"},
-  {"check": "poll:person-suggestions", "issue": 300, "note": "GET /api/person-suggestions takes library.write_lock and waits behind the #300 writes"}
+  {
+    "check": "read:image-renames-count:cold",
+    "issue": 299,
+    "sizes": [
+      "large"
+    ],
+    "note": "cold first call /api/image-renames/count builds the full candidate list once (1.6 s at 71k photos); later pages are cached"
+  }
 ]

@@ -143,6 +143,39 @@ class SchemaVersioningTest(unittest.TestCase):
             "face_inbox_placement", "face_action_created_person",
             "idx_face_person_rejection_person", "idx_face_assignment_metadata_trusted_person",
         } <= names)
+
+    def test_version_six_library_ignores_relabelled_missing_capture_times(self):
+        schema.init_db(scan_sources=False)
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            # The trigger as version 6 shipped it fired on every source change.
+            conn.execute("DROP TRIGGER person_suggestion_image_capture_evidence")
+            conn.execute(
+                """CREATE TRIGGER person_suggestion_image_capture_evidence
+                   AFTER UPDATE OF capture_time_source ON image
+                   WHEN OLD.capture_time_source IS NOT NEW.capture_time_source
+                   BEGIN UPDATE person_suggestion_state SET generation = generation + 1 WHERE id = 1; END"""
+            )
+            conn.execute("PRAGMA user_version = 6")
+        schema.init_db(scan_sources=False)
+        self.assertEqual(_version(self.db_path), SCHEMA_VERSION)
+
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            image_id = conn.execute(
+                """INSERT INTO image (path, filename, directory, capture_time_source)
+                   VALUES ('/p/a.jpg', 'a.jpg', '/p', 'unavailable')"""
+            ).lastrowid
+            generation = lambda: conn.execute("SELECT generation FROM person_suggestion_state").fetchone()[0]
+            before = generation()
+            conn.execute("UPDATE image SET capture_time_source = 'missing' WHERE id = ?", (image_id,))
+            conn.execute("UPDATE image SET capture_time_source = NULL WHERE id = ?", (image_id,))
+            self.assertEqual(generation(), before)
+            conn.execute(
+                "UPDATE image SET captured_at = '2020-01-01 10:00:00', capture_time_source = 'exif' WHERE id = ?",
+                (image_id,),
+            )
+            self.assertEqual(generation(), before + 1)
+            conn.execute("UPDATE image SET capture_time_source = 'unavailable' WHERE id = ?", (image_id,))
+            self.assertEqual(generation(), before + 2)
         self.assertEqual(_columns(self.db_path, "face_inbox_placement"),
                          {"face_id", "excluded_cluster_id", "queued_at"})
 

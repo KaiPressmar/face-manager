@@ -17,14 +17,7 @@ try {
 // Known open-issue violations. `check` is the violation id, `view` optionally limits it to a view name.
 // A listed violation is reported KNOWN and does not fail the run; a listed entry that no longer
 // occurs prints FIXED (remove it). Everything else is NEW and fails the run.
-const KNOWN = [
-  { check: 'cards', view: /^ohne-namen/, issue: 301, reason: 'Ohne Namen renders every group card (~243k DOM nodes at 30k groups).' },
-  { check: 'dom-nodes', view: /^ohne-namen/, issue: 301, reason: 'Ohne Namen renders every group card (~243k DOM nodes at 30k groups).' },
-  { check: 'longtask', view: /^ohne-namen/, issue: 301, reason: 'Rendering all group cards blocks the page for seconds.' },
-  { check: 'stale-after-undo', issue: 303, reason: 'UI stays stale after undo (group keeps a 404 error card, person missing in Pro Person).' },
-  { check: 'dialog-position', issue: 304, reason: 'Dialogs open too low.' },
-  { check: 'ttfc', view: /overview|ohne-namen|vorschlaege/, issue: 304, reason: 'Slow /api/clusters-overview on every page view.' },
-];
+const KNOWN = [];
 
 const SIZE = process.env.UI_SCALE_SIZE || 'large';
 const apiBase = process.env.UI_SCALE_API_BASE;

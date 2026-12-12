@@ -40,6 +40,19 @@ class YieldingPassTest(unittest.TestCase):
         self.assertAlmostEqual(gate.paused_seconds, work, delta=.3)
         self.assertIsNone(gate.stop_reason)
 
+    def test_an_awaited_pass_ignores_reads_but_not_writes(self):
+        writing = [False]
+        gate = self._gate(lambda: False, lambda: True, may_progress=lambda: not writing[0])
+        gate.stop_yielding_to_reads()
+        for _ in range(10):
+            self.assertTrue(gate.wait_until_publishable(strict=False))
+            self.now += .2
+        self.assertEqual(gate.paused_seconds, 0)
+        writing[0] = True
+        gate._wait = lambda seconds: (setattr(self, "now", self.now + seconds), writing.__setitem__(0, False))
+        self.assertTrue(gate.wait_until_publishable(strict=False))
+        self.assertGreater(gate.paused_seconds, 0)
+
     def test_writes_pause_completely_and_the_pause_budget_ends_yielding_to_reads(self):
         writing = [True]
         gate = self._gate(lambda: False, lambda: True, may_progress=lambda: not writing[0], max_pause_seconds=1)
@@ -50,12 +63,21 @@ class YieldingPassTest(unittest.TestCase):
                 writing[0] = False
 
         gate._wait = finish_write
-        self.assertTrue(gate.wait_until_publishable())
+        self.assertTrue(gate.wait_until_publishable(strict=False))
         self.assertGreaterEqual(self.now, 2)  # Waited for the write although the budget was spent.
         self.now += 5
         started = self.now
-        self.assertTrue(gate.wait_until_publishable())  # Budget spent: no more pauses for reads.
+        self.assertTrue(gate.wait_until_publishable(strict=False))  # Budget spent: no more pauses for reads.
         self.assertEqual(self.now, started)
+
+    def test_the_strict_gate_waits_for_quiet_and_stops_after_the_pause_budget(self):
+        publish = Mock(side_effect=[False, False, True])
+        gate = self._gate(publish, lambda: True)
+        self.assertTrue(gate.wait_until_publishable())
+        self.assertAlmostEqual(gate.paused_seconds, .1)
+        gate = self._gate(lambda: False, lambda: True, max_pause_seconds=1)
+        self.assertFalse(gate.wait_until_publishable())
+        self.assertEqual(gate.stop_reason, "pause_budget")
 
     def test_stops_for_writes_obsolete_results_or_without_a_continue_gate(self):
         gate = self._gate(lambda: False, lambda: False)

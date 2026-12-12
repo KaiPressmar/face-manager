@@ -526,6 +526,8 @@ class SequenceRun:
             face for face, row in after.faces.items()
             if before.faces.get(face) is None or row != before.faces[face]
         }
+        # Deleting a person also drops the rejections other faces recorded for them.
+        changed |= {face for face, _ in before.rejections ^ after.rejections}
         persons = {after.faces[face].person_id for face in changed} | {before.faces[face].person_id for face in changed if face in before.faces}
         persons |= set(before.persons) ^ set(after.persons)
         persons |= {pid for pid in before.persons if pid in after.persons and before.persons[pid] != after.persons[pid]}
