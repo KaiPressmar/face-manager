@@ -294,7 +294,8 @@ def error_signature(record: dict) -> str:
     logger = record["logger"].removeprefix("face_manager.")
     lines = [line.strip() for line in record["lines"] if line.strip()]
     tail = lines[-1] if len(lines) > 1 and "Traceback" in "\n".join(lines) else lines[0] if lines else ""
-    return f"server:error:{logger}:{re.sub(r'[^\w .:-]+', '', tail)[:60]}"
+    cleaned = re.sub(r"[^\w .:-]+", "", tail)[:60]
+    return f"server:error:{logger}:{cleaned}"
 
 
 def error_samples(records: list[dict]) -> dict[str, list[dict]]:
