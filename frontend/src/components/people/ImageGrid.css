@@ -658,3 +658,12 @@
 @container (max-width: 220px) {
   .image-open-cue > span:not(.image-open-cue__icon) { display: none; }
 }
+
+.photo-selection-toolbar__hint {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

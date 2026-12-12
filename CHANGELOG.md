@@ -11,7 +11,19 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
+- „Pro Person“ fragt vor dem Zuordnen nach, wenn viele der ausgewählten Gesichter in Gruppen liegen, die du noch nicht gesehen hast, und bietet an, nur die geladenen zuzuordnen. Mit „Zu den Gesichtern“ springst du per Tastatur direkt zur ersten Gruppe, und die Aktionsleiste verdeckt in niedrigen Fenstern oder bei starker Vergrößerung keine Gesichter mehr.
+- Nach einer Zuordnung nimmst du sie direkt in der Erfolgsmeldung mit „Zuordnung rückgängig“ zurück. Unter „Ohne Namen“ ist danach „Ganze Gruppe auswählen“ der nächsten Gruppe sofort bereit, und passt beim Tippen genau eine Person, übernimmt Enter ihren Namen.
+- Unter „Vorschläge“ springt die Ansicht nicht mehr von „Einzelne Gruppen“ zu „Pro Person“, während du dort arbeitest. Ein Hinweis bietet den Wechsel an.
+- In großen Bibliotheken laden „Bilder“ und „Dateinamen“ spürbar schneller, und Zuordnen oder Rückgängigmachen direkt nach dem Aktualisieren der Vorschläge meldet seltener „Bibliothek ist kurz beschäftigt“.
+- Zahlen erscheinen überall einheitlich, zum Beispiel „30.000“ statt „30,000“. Die Galerie zeigt die Gesamtzahl der Fotos, etwa „Foto 269 von 71.183“.
+- Die Schaltfläche für das Farbschema hat ein gut erkennbares Symbol. „Fotos vergleichen“ ist bei der Fotoauswahl immer sichtbar und nennt, dass dafür genau zwei Fotos nötig sind.
+- Auf der Karte heißt die Übersicht der ausgewählten Fotos jetzt „Fotos ansehen“, und in niedrigen Fenstern bleibt mehr Platz für die Karte.
+- „Dateinamen“ zeigt beim ersten Laden einen Hinweis und nennt, warum „Umbenennung prüfen“ noch nicht verfügbar ist. Die Bestätigung zum Umbenennen behält ihre Schaltflächen auch bei starker Vergrößerung im Blick.
+- Die Rundtour ordnet ihre Schaltflächen übersichtlich an, und unter „Aktivitäten“ zeigen pausierte Aufgaben keine widersprüchliche Restzeit mehr.
+
 ### Behoben
+
+- Unter „Ohne Namen“ zeigen Überschrift, Gesichter und Aktionen nach einer Zuordnung oder nach dem Umsortieren der Liste wieder dieselbe Gruppe.
 
 ## [0.30.0] - 2026-12-12
 

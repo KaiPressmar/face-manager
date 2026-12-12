@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo } from "react";
 
 import type { ClusterFace } from "../../utils/api";
-import { countWithLabel } from "../../utils/germanFormatting";
+import { countWithLabel, formatCount } from "../../utils/germanFormatting";
 import ClusterFacesGrid from "./ClusterFacesGrid";
 
 /** Callbacks of a card. They must keep their identity, or every card re-renders on each change. */
@@ -53,7 +53,7 @@ function GroupSectionCardView({
   );
   const sectionTitle = <>
     <strong>{label}</strong>
-    <span>{countWithLabel(faceCount, "Gesicht", "Gesichter")}{newCount > 0 && ` · ${newCount} neu`}{placementPending && " · Wird einsortiert …"}</span>
+    <span>{countWithLabel(faceCount, "Gesicht", "Gesichter")}{newCount > 0 && ` · ${formatCount(newCount)} neu`}{placementPending && " · Wird einsortiert …"}</span>
   </>;
   return (
     <section

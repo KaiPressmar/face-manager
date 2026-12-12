@@ -429,7 +429,7 @@ function thumbnailTask(task: ThumbnailWarmupTask): BackgroundTaskView {
       : completed
         ? "Abgeschlossen"
         : task.status === "paused"
-          ? task.user_paused ? "Pausiert" : "Wartet kurz"
+          ? "Pausiert"
           : "In Arbeit",
     summary: failed
       ? "Vorschauen werden bei Bedarf weiterhin direkt erstellt"
@@ -440,13 +440,13 @@ function thumbnailTask(task: ThumbnailWarmupTask): BackgroundTaskView {
         : task.status === "paused"
           ? task.user_paused
             ? "Pausiert und kann jederzeit fortgesetzt werden"
-            : "Andere Aufgaben haben gerade Vorrang"
+            : "Pausiert, weil andere Aufgaben Vorrang haben. Es geht danach automatisch weiter"
           : task.total_faces > 0
             ? `${task.cycle_scanned_faces} von ${task.total_faces} Vorschauen geprüft`
             : "Bildvorschauen werden vorbereitet",
     tone: failed ? "failed" : cancelled ? "cancelled" : completed ? "completed" : task.status === "paused" ? "waiting" : "active",
     progress: completed ? 100 : boundedProgress(task.cycle_scanned_faces, task.total_faces),
-    etaSeconds: completed || failed || cancelled ? null : finiteDuration(task.eta_seconds),
+    etaSeconds: completed || failed || cancelled || task.status === "paused" ? null : finiteDuration(task.eta_seconds),
     elapsedSeconds: null,
     finishedAt: completed || failed || cancelled ? task.last_run_at : null,
   };
@@ -581,6 +581,13 @@ const BackgroundTasksStatus: React.FC<{
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const focusPanelOnOpen = useRef(false);
+  useEffect(() => {
+    if (!open) { focusPanelOnOpen.current = false; return; }
+    if (!focusPanelOnOpen.current) return;
+    focusPanelOnOpen.current = false;
+    closeRef.current?.focus({ preventScroll: true });
+  }, [open]);
   useBoundedPanel(open, triggerRef, panelRef);
   const knownImportTerminalIds = useRef<Set<string> | null>(null);
   const previousClusterState = useRef<string | null>(null);
@@ -1021,7 +1028,10 @@ const BackgroundTasksStatus: React.FC<{
         aria-expanded={open}
         aria-controls="activity-center-popover"
         aria-label={activeTasks.length || showSourceWarning ? `Aktivitäten (${compactLabel})` : "Aktivitäten"}
-        onClick={() => onOpenChange(!open)}
+        onClick={() => {
+          if (!open) focusPanelOnOpen.current = true;
+          onOpenChange(!open);
+        }}
         title={compactLabel === "Aktivitäten" ? "Aktivitäten öffnen" : `Aktivitäten öffnen · ${compactLabel}`}
       >
         <span className="activity-center__trigger-icon" aria-hidden="true">{showSourceWarning ? "!" : "≡"}</span>

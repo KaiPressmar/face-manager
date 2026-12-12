@@ -127,20 +127,44 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     await card.getByRole('button', { name: 'Nur geladene Gruppen zuordnen (40 Gesichter)' }).waitFor();
     await card.getByText(/45 von 48 Gesichtern ausgewählt, davon 5 in Gruppen, die noch nicht geladen sind/).waitFor();
     await card.getByRole('button', { name: 'Nicht diese Person (3 Gesichter)' }).waitFor();
+    // Enter goes through the confirmation: 5 of 45 faces are unseen (>= 10 %).
     await page.keyboard.press('Enter');
-
+    const confirm = card.getByRole('group', { name: 'Zuordnung bestätigen' });
+    await confirm.getByText('5 von 45 Gesichtern hast du noch nicht gesehen.').waitFor();
+    const safe = confirm.getByRole('button', { name: 'Nur 40 geladene zuordnen' });
+    await safe.and(page.locator(':focus')).waitFor();
+    assert.equal(accepts.length, 0, 'Enter assigned before the confirmation');
+    // Esc cancels and returns to the main action.
+    await page.keyboard.press('Escape');
+    await confirm.waitFor({ state: 'detached' });
+    await acceptAnna.and(page.locator(':focus')).waitFor();
+    assert.equal(accepts.length, 0);
+    // J/K/X work from the action bar too, and Enter on another button is not intercepted.
+    await card.getByRole('button', { name: 'Zu den Gesichtern' }).click();
+    await page.locator('[data-batch-face]:focus').first().waitFor();
+    await card.getByRole('button', { name: 'Überspringen' }).focus();
+    await page.keyboard.press('j');
+    await page.locator('[data-batch-face]:focus').first().waitFor();
+    await tile(2004).focus();
+    await page.keyboard.press('Enter');
+    await confirm.waitFor();
+    await safe.and(page.locator(':focus')).waitFor();
+    await page.keyboard.press('Enter');
+    // A double Enter assigns only the loaded faces (the stale token answers 409 here).
     // The stale batch reloads; the exclusions stay.
     await card.getByText(/Deine Abwahl bleibt erhalten\./).waitFor();
-    const annaSelection = [2002, 2003, 2006, ...range(2100, 42)];
-    assert.deepEqual(accepts[0], { person_id: 1, token: '1.1.first', face_ids: annaSelection, record_history: true });
-    assert.ok(reads.some((read) => read.personId === 1 && read.groupOffset === 40 && read.groupLimit === 200),
-      'The groups not seen yet were not loaded before accepting');
+    const loadedSelection = [2002, 2003, 2006, ...range(2100, 37)];
+    assert.deepEqual(accepts[0], { person_id: 1, token: '1.1.first', face_ids: loadedSelection, record_history: true });
     assert.equal(await checked(2001), false);
     assert.equal(await checked(2004), false, 'Enter toggled the focused face');
     assert.equal(await checked(2005), false);
+    // The main action asks again; "Alle 45 zuordnen" loads the unseen groups and covers everything.
     await acceptAnna.click();
-
+    await card.getByRole('group', { name: 'Zuordnung bestätigen' }).getByRole('button', { name: 'Alle 45 zuordnen' }).click();
     await page.getByText('45 Gesichter „Anna Beispiel“ zugeordnet.').waitFor();
+    const annaSelection = [2002, 2003, 2006, ...range(2100, 42)];
+    assert.ok(reads.some((read) => read.personId === 1 && read.groupOffset === 40 && read.groupLimit === 200),
+      'The groups not seen yet were not loaded before accepting');
     assert.equal(accepts.length, 2);
     assert.equal(accepts[1].token, '1.1.second');
     assert.deepEqual(accepts[1].face_ids, annaSelection);
@@ -175,6 +199,8 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     const carlaCard = page.locator('[data-person-batch="3"]');
     await carlaCard.getByRole('heading', { name: '5.100 Gesichter in 51 Gruppen sehen aus wie Carla Test' }).waitFor();
     await carlaCard.getByRole('button', { name: 'Alle 5.100 Gesichter „Carla Test“ zuordnen' }).click();
+    await carlaCard.getByText(/Gesichtern hast du noch nicht gesehen\./).waitFor();
+    await carlaCard.getByRole('button', { name: 'Alle 5.100 zuordnen' }).click();
     await page.locator('.person-batch-progress').getByText('0 von 5.100 Gesichtern „Carla Test“ zugeordnet …').waitFor();
     await page.getByRole('progressbar', { name: 'Fortschritt für „Carla Test“' }).waitFor();
     releaseFirstChunk();

@@ -1197,9 +1197,9 @@ async function mapSelectionAndJourneyFlow(browser, errors) {
     assert.ok(await exportButton.evaluate((element) => element === document.activeElement));
     assert.equal(await page.getByLabel('Kartenstil').inputValue(), 'landscape');
 
-    const opener = results.getByRole('button', { name: 'Galerie öffnen' });
+    const opener = results.getByRole('button', { name: 'Fotos ansehen' });
     await opener.click();
-    const grid = page.getByRole('dialog', { name: 'Galerie der Kartenauswahl' });
+    const grid = page.getByRole('dialog', { name: 'Fotos der Kartenauswahl' });
     await grid.waitFor();
     await assertTabTrap(page, grid);
     const lastTile = grid.locator('[data-gallery-index="35"]');
@@ -1208,7 +1208,7 @@ async function mapSelectionAndJourneyFlow(browser, errors) {
     await viewer.getByText('Foto 36 von 85', { exact: true }).waitFor();
     await viewer.getByRole('button', { name: 'Nächstes Bild', exact: true }).click();
     await viewer.getByText('Foto 37 von 85', { exact: true }).waitFor();
-    await viewer.getByRole('button', { name: 'Zurück zur Galerie' }).click();
+    await viewer.getByRole('button', { name: 'Zurück zur Fotoübersicht' }).click();
     await grid.waitFor();
     await page.waitForFunction(() => document.activeElement?.getAttribute('data-gallery-index') === '36');
     const filtered = page.waitForResponse((response) => {

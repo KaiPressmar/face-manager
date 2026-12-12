@@ -40,7 +40,7 @@ import {
   SECTION_BATCH_SIZE, type SectionRange,
 } from "../../utils/sectionWindow";
 import { findPerson, listPersons, personLabel, usePersonLabeler, usePersonStore } from "../../utils/personNames";
-import { countWithLabel } from "../../utils/germanFormatting";
+import { countWithLabel, formatCount } from "../../utils/germanFormatting";
 import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import GroupSectionCard, { type GroupSectionActions } from "./GroupSectionCard";
 import FaceGroupGallery from "./FaceGroupGallery";
@@ -101,6 +101,8 @@ interface ReviewFeedback {
   kind: "error" | "success";
   message: string;
   undoActionId?: string;
+  /** Label of the notice's own undo button; only for a change that one undo takes back completely. */
+  undoLabel?: string;
   openUnnamed?: boolean;
   openSuggestions?: boolean;
 }
@@ -262,6 +264,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const autoReviewToken = useRef<number>();
   const [workflowFeedback, setWorkflowFeedback] = useState<ReviewFeedback | null>(null);
   const workflowFeedbackId = useId();
+  /** Undo of the change the success notice describes, offered by the change history while it is the latest. */
+  const [noticeUndo, setNoticeUndo] = useState<() => void>();
+  const handleRecentUndo = React.useCallback((undo: (() => void) | undefined) => setNoticeUndo(() => undo), []);
   // Success notices must not follow the user to other pages or linger for minutes.
   useEffect(() => { if (!active) setWorkflowFeedback(null); }, [active]);
   useEffect(() => {
@@ -307,6 +312,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     onAccepted: ({ personName, count, historyAction, parts }) => {
       // Several saved steps have no single undo; the change history lists each of them.
       setWorkflowFeedback({ kind: "success", undoActionId: historyAction?.id,
+        undoLabel: parts > 1 ? undefined : "Zuordnung rückgängig",
         message: `${countWithLabel(count, "Gesicht", "Gesichter")} „${labelOf(personName)}“ zugeordnet.`
           + (parts > 1 ? ` Rückgängig machen kannst du das im Änderungsverlauf in ${parts} Schritten.` : "") });
       setAssignmentRevision((revision) => revision + 1);
@@ -315,8 +321,17 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   });
   const batchHasItems = batch.state.reviewable && (batch.state.persons.length > 0 || batch.state.total > 0);
   const batchWaiting = batchEnabled && (!batch.state.loaded || (batch.state.pending && !batch.state.reviewable));
+  // While Pro Person is still computing, „Einzelne Gruppen“ is shown. Once the person works with that list, it
+  // stays: Pro Person then only offers itself instead of replacing the content under the pointer (P1-02).
+  const [groupsInUse, setGroupsInUse] = useState(false);
+  const autoSuggestionMode = batchHasItems || (batchWaiting && perGroupCount === 0 && !suggestionsLoading && batch.state.loaded)
+    ? "person" : "groups";
   const suggestionMode: "person" | "groups" = proposalDetail ? "groups" : suggestionModeChoice
-    ?? (batchHasItems || (batchWaiting && perGroupCount === 0 && !suggestionsLoading && batch.state.loaded) ? "person" : "groups");
+    ?? (groupsInUse ? "groups" : autoSuggestionMode);
+  const offerPersonMode = !proposalDetail && suggestionModeChoice === undefined && groupsInUse && batchHasItems;
+  const noteGroupsInUse = () => {
+    if (!groupsInUse && suggestionModeChoice === undefined && suggestionMode === "groups" && !batchHasItems) setGroupsInUse(true);
+  };
   const nextBatchVisible = batchEnabled && workspaceView === "suggestions" && !proposalDetail && suggestionMode === "person";
   useEffect(() => setBatchVisible(nextBatchVisible), [nextBatchVisible]);
   const showSuggestionModes = !proposalDetail && batchEnabled && (batchHasItems || (batch.state.loaded && batch.state.pending && !batch.state.reviewable));
@@ -336,6 +351,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const pendingWindowAnchor = useRef<{ key: string; offset: number } | null>(null);
   // Groups to continue with when the current one disappears after a mutation.
   const workflowFallbackRef = useRef<number[]>([]);
+  /** Until when focus goes to the next group's „Ganze Gruppe auswählen“ once an action from the review area is done. */
+  const focusNextGroupUntil = useRef<number>();
   // Full picture behind a face crop, so a crop can be judged in its context.
   const [faceGallery, setFaceGallery] = useState<FaceGalleryContext | null>(null);
   const suggestionPhotoRequest = useRef<AbortController | null>(null);
@@ -1049,7 +1066,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       setReviewGroups(mergedGroups);
       setListReady(true);
       setListError("");
-      setSelectedTarget((current) => remapRef.current !== null && current?.type === "cluster" && current.clusterId === remapRef.current
+      // A group emptied by an own action is replaced by the view's continuation (next group in the list),
+      // not by the first group of the raw list.
+      setSelectedTarget((current) => current?.type === "cluster" && (current.clusterId === remapRef.current
+        || (workflowFallbackRef.current.length > 0 && pendingNavigationClusterIdRef.current === null))
         ? current
         : resolveSelectedTarget(current, nextClusters, mergedGroups, pendingNavigationClusterIdRef.current));
     } catch (error) {
@@ -1658,6 +1678,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         listedOpenClusters.some((cluster) => cluster.cluster_id === selectedTarget.clusterId);
       if (!selectedIsOpen && (!importJobId || importReview?.review_ready)) {
         const next = pickContinuation(listedOpenClusters) ?? listedOpenClusters[0]?.cluster_id ?? null;
+        // The header acts on the selected group, so the stack must show it as well (P2-01).
+        if (next !== null && !enteringWorkspaceView) pendingMainScrollClusterIdRef.current = next;
         if (next !== null || selectedTarget !== null) setSelectedTarget(next !== null ? { type: "cluster", clusterId: next } : null);
       } else {
         // Selection survived, so the continuation hint is stale.
@@ -1683,6 +1705,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         const currentClusterId =
           selectedTarget?.type === "cluster" ? selectedTarget.clusterId : null;
         if (nextClusterId !== currentClusterId) {
+          if (nextClusterId !== null && !enteringWorkspaceView) pendingMainScrollClusterIdRef.current = nextClusterId;
           setSelectedTarget(
             nextClusterId !== null ? { type: "cluster", clusterId: nextClusterId } : null,
           );
@@ -1716,6 +1739,11 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     if (selectedTarget.clusterId !== pendingClusterId) {
       return;
     }
+    // A group that cannot be loaded is never scrolled to; keep the scroll anchors working.
+    if (clusterErrors[pendingClusterId]) {
+      pendingMainScrollClusterIdRef.current = null;
+      return;
+    }
     // Wait until the target's real face grid has replaced its placeholder, then
     // wait two frames for masonry/layout measurements. Scrolling earlier can
     // land on a neighbouring group when the first navigation causes the detail
@@ -1736,7 +1764,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       window.cancelAnimationFrame(firstFrame);
       if (secondFrame) window.cancelAnimationFrame(secondFrame);
     };
-  }, [selectedTarget, clusterDetailsMap, scopedClusterIds, scrollToSection]);
+  }, [selectedTarget, clusterDetailsMap, clusterErrors, scopedClusterIds, scrollToSection]);
 
   useEffect(() => {
     const pendingClusterId = pendingNavigationClusterIdRef.current;
@@ -1905,8 +1933,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       if (signal.aborted) return { message: "" };
       removeAcceptedSuggestions(assignments.map((item) => item.cluster_id));
       const count = assignments.reduce((total, item) => total + item.face_ids.length, 0);
-      return { message: count === 1 ? "Ein Gesicht wurde zugeordnet." : `${count} Gesichter wurden zugeordnet.`,
-        undoActionId: result.history_action?.id };
+      return { message: count === 1 ? "Ein Gesicht wurde zugeordnet." : `${countWithLabel(count, "Gesicht", "Gesichter")} wurden zugeordnet.`,
+        undoActionId: result.history_action?.id, undoLabel: "Zuordnung rückgängig" };
     }, onPhotoConflict);
   };
 
@@ -1930,8 +1958,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       if (accepted === suggestions.length) {
         removeAcceptedSuggestions(suggestions.map((item) => item.cluster_id));
       }
-      return { message: accepted === 1 ? "Eine Gruppe wurde aussortiert." : accepted + " Gruppen wurden aussortiert.",
-        undoActionId: history_action?.id };
+      return { message: accepted === 1 ? "Eine Gruppe wurde aussortiert." : `${countWithLabel(accepted, "Gruppe", "Gruppen")} wurden aussortiert.`,
+        undoActionId: history_action?.id, undoLabel: "Änderung rückgängig" };
     });
   };
 
@@ -1952,6 +1980,13 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         ? current.filter((id) => id !== faceId)
         : [...current, faceId],
     );
+  };
+
+  /** Remember to continue keyboard work in the next group if focus is in the review area now. */
+  const noteReviewFocus = () => {
+    const focused = document.activeElement;
+    focusNextGroupUntil.current = focused && focused !== document.body && reviewPageRef.current?.contains(focused)
+      ? Date.now() + 15_000 : undefined;
   };
 
   /** Groups to fall back to, nearest first, if the current one disappears. */
@@ -2119,6 +2154,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     [payload.expected_library_id] = libraryIds;
 
     const { signal } = libraryRequests.current;
+    noteReviewFocus();
     setIsMutating(true);
     setWorkflowFeedback(null);
     const write = echo.begin(`faces_batch:${action}`);
@@ -2136,6 +2172,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       if (result.history_action) {
         setWorkflowFeedback({ kind: "success", message: `${describeFaceAction(result.history_action)}.`,
           undoActionId: result.history_action.id, openSuggestions: action === "assign_person" && workspaceView === "open",
+          undoLabel: action === "assign_person" ? "Zuordnung rückgängig" : "Änderung rückgängig",
           openUnnamed: action === "restore_to_manual_review" });
       } else if (action === "assign_person") {
         setWorkflowFeedback({ kind: "success", openSuggestions: workspaceView === "open", message: faceIds.length === 1
@@ -2159,6 +2196,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     } catch (error) {
       if (signal.aborted) return;
       workflowFallbackRef.current = [];
+      focusNextGroupUntil.current = undefined;
       if ((error as { status?: number }).status === 409) {
         // The faces changed meanwhile, usually through a background regrouping.
         // Keep the marks and show them where they are now.
@@ -2285,6 +2323,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     const name = personName?.trim();
     if (!ids.length || isMutating || (action === "assign_person" && !name)) return;
     const { signal } = libraryRequests.current;
+    noteReviewFocus();
     setIsMutating(true);
     setWorkflowFeedback(null);
     const write = echo.begin(`faces_batch:${action}`);
@@ -2295,14 +2334,14 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       if (changed.length) {
         setWorkflowFeedback({ kind: "error", message: changed.length === 1
           ? "Eine ausgewählte Gruppe wurde inzwischen geändert. Prüfe die Auswahl und versuche es erneut."
-          : `${changed.length} ausgewählte Gruppen wurden inzwischen geändert. Prüfe die Auswahl und versuche es erneut.` });
+          : `${formatCount(changed.length)} ausgewählte Gruppen wurden inzwischen geändert. Prüfe die Auswahl und versuche es erneut.` });
         await loadSidebarData(true);
         return;
       }
       const faces = ids.flatMap((id) => details.get(id)!.faces);
       if (faces.length > MAX_GROUP_ACTION_FACES) {
         setWorkflowFeedback({ kind: "error",
-          message: `Wähle Gruppen mit höchstens ${MAX_GROUP_ACTION_FACES.toLocaleString()} Gesichtern auf einmal aus.` });
+          message: `Wähle Gruppen mit höchstens ${formatCount(MAX_GROUP_ACTION_FACES)} Gesichtern auf einmal aus.` });
         return;
       }
       const libraryIds = new Set(faces.map((face) => face.assignment_library_id));
@@ -2324,6 +2363,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       setAssignmentRevision((value) => value + 1);
       const groups = countWithLabel(ids.length, "Gruppe", "Gruppen");
       setWorkflowFeedback({ kind: "success", undoActionId: result.history_action?.id,
+        undoLabel: action === "assign_person" ? "Zuordnung rückgängig" : "Änderung rückgängig",
         openSuggestions: action === "assign_person",
         message: result.history_action ? `${describeFaceAction(result.history_action)} (${groups}).`
           : action === "assign_person"
@@ -2338,6 +2378,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     } catch (error) {
       if (signal.aborted) return;
       workflowFallbackRef.current = [];
+      focusNextGroupUntil.current = undefined;
       if ((error as { status?: number }).status === 409) {
         setWorkflowFeedback({ kind: "error", message:
           "Die ausgewählten Gruppen wurden inzwischen geändert. Deine Auswahl bleibt erhalten – prüfe sie und bestätige erneut." });
@@ -2360,6 +2401,27 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const removableFaceIds = actionSectionFaceIds.filter((id) => selectedFaceIdSet.has(id));
   const wholeGroupSelected = canSelectWholeGroup && checkedFaceIds.length === actionSectionFaceIds.length &&
     removableFaceIds.length === actionSectionFaceIds.length;
+  // After an action the marked faces and with them the name field are gone. Keyboard work continues on
+  // „Ganze Gruppe auswählen“ of the group that is open now instead of on the page start (P2-02).
+  useEffect(() => {
+    const until = focusNextGroupUntil.current;
+    if (until !== undefined && !active) { focusNextGroupUntil.current = undefined; return; }
+    if (until === undefined || isMutating || hasFaceSelection || workflowFallbackRef.current.length > 0) return;
+    const focused = document.activeElement;
+    if (Date.now() > until || (focused && focused !== document.body && focused.isConnected)) {
+      focusNextGroupUntil.current = undefined;
+      return;
+    }
+    const header = headerRef.current;
+    const wholeGroupButton = header?.querySelector<HTMLButtonElement>("[data-select-whole-group]:enabled");
+    // The next group may still be chosen or its faces may still be loading; the effect runs again then.
+    const failed = actionSection?.clusterId != null && Boolean(clusterErrors[actionSection.clusterId]);
+    if (!wholeGroupButton && selectedTarget?.type === "cluster" && (!actionSection || (!actionSection.loaded && !failed))) return;
+    focusNextGroupUntil.current = undefined;
+    const target = wholeGroupButton ?? header?.querySelector<HTMLElement>(".cluster-selection-status__count") ?? sidebarRef.current;
+    target?.focus({ preventScroll: true });
+  }, [actionSection, active, clusterErrors, hasFaceSelection, isMutating, selectedTarget]);
+
   const runQuickAction = (action: BatchActionType) => {
     void handleBatchAction(action, action === "remove_from_cluster" ? removableFaceIds : checkedFaceIds);
   };
@@ -2488,6 +2550,11 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     setSelectedTarget({ type: "cluster", clusterId });
   };
 
+  /** A new order or size filter moves the open group in the stack; scroll the stack along with it. */
+  const keepSelectedGroupInView = () => {
+    if (selectedClusterId !== null) pendingMainScrollClusterIdRef.current = selectedClusterId;
+  };
+
   const selectReviewGroup = (groupKey: FaceReviewGroupKey) => {
     if (onNavigateReview) {
       onNavigateReview({ groupKey });
@@ -2610,7 +2677,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           onClick={clearGroupSelection}>Auswahl aufheben</button>
       </div>
       {groupProgress && <p className="cluster-assignment-workflow__scope" role="status">
-        Gesichter werden geladen … {groupProgress.done} von {groupProgress.total} Gruppen</p>}
+        Gesichter werden geladen … {formatCount(groupProgress.done)} von {formatCount(groupProgress.total)} Gruppen</p>}
     </section>
   );
 
@@ -2649,12 +2716,15 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     return () => observer.disconnect();
   }, []);
 
+  /** Count placeholder while loading: screen readers hear „wird geladen“, not the glyph (it stays out of the tab name). */
+  const loadingCount = <><b aria-hidden="true">…</b><span className="review-nav-busy">wird geladen</span></>;
   const secondaryReviewNavigation = <div className="person-review-navigation__secondary">
     <button type="button" onClick={() => onNavigateReview?.({ reviewView: "assignments" })}>Auffällige Zuordnungen</button>
     <button type="button" aria-current={!sharedReviewActive && workspaceView === "people" ? "page" : undefined}
       onClick={() => selectWorkspaceView("people")}>Alle Zuordnungen</button>
     <button type="button" aria-current={!sharedReviewActive && workspaceView === "archive" ? "page" : undefined}
-      onClick={() => selectWorkspaceView("archive")}>Aussortiert <b>{listReady ? archivedFaceCount.toLocaleString() : "–"}</b></button>
+      aria-busy={!listReady || undefined} onClick={() => selectWorkspaceView("archive")}>
+      Aussortiert {listReady ? <b>{formatCount(archivedFaceCount)}</b> : loadingCount}</button>
     {sharedLibrary.configured && <a aria-current={sharedReviewActive ? "page" : undefined}
       href={navigationHash({ page: "review", reviewView: "shared" })}>Abgleich prüfen</a>}
     {!hasCompactList && savedReviewFilters}
@@ -2712,6 +2782,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           <FaceActionHistory active={active} busy={isMutating} compact={compact} revision={assignmentRevision} scope={workspaceView}
             recentActionId={workflowFeedback?.undoActionId}
             recentActionDescription={workflowFeedbackId}
+            onRecentUndo={handleRecentUndo}
             onBusy={setIsMutating} onChanged={async () => {
               // Undo and redo invalidate what earlier accepts hid, and any hint where to continue.
               batch.forgetSettled();
@@ -2740,13 +2811,14 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         data-narrow={narrowReviewNav || undefined} aria-label="Prüfbereiche">
         <div className="person-review-navigation__primary">
           <button type="button" onClick={() => onNavigateReview?.({ reviewView: "directory" })}>Personenverzeichnis</button>
-          {([["suggestions", "Vorschläge", suggestionCount], ["open", "Ohne Namen", allOpenClusters.length]] as const).map(([view, label, count]) => (
-            <button type="button" key={view} data-help-anchor={view === "suggestions" ? "suggestions" : "unnamed"} aria-current={!sharedReviewActive && workspaceView === view ? "page" : undefined}
-              onClick={() => selectWorkspaceView(view)}>
-              {label} <b>{view === "open" && !listReady ? "–" : view === "suggestions" && count === 0 &&
-                (suggestionsLoading || suggestionsPending || suggestionsError || batchWaiting) ? "…" : count.toLocaleString()}</b>
-            </button>
-          ))}
+          {([["suggestions", "Vorschläge", suggestionCount], ["open", "Ohne Namen", allOpenClusters.length]] as const).map(([view, label, count]) => {
+            const loading = view === "open" ? !listReady : count === 0 &&
+              Boolean(suggestionsLoading || suggestionsPending || suggestionsError || batchWaiting);
+            return <button type="button" key={view} data-help-anchor={view === "suggestions" ? "suggestions" : "unnamed"} aria-current={!sharedReviewActive && workspaceView === view ? "page" : undefined}
+              aria-busy={loading || undefined} onClick={() => selectWorkspaceView(view)}>
+              {label} {loading ? loadingCount : <b>{formatCount(count)}</b>}
+            </button>;
+          })}
         </div>
         {narrowReviewNav ? <details className="person-review-navigation__more">
           <summary>{additionalReviewSection ?? "Weitere Prüfbereiche"}</summary>
@@ -2758,6 +2830,11 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       {!sharedReviewActive && workflowFeedback && (
         <div className="review-workflow-feedback">
           <span id={workflowFeedbackId} role={workflowFeedback.kind === "error" ? "alert" : "status"}>{workflowFeedback.message}</span>
+          {workflowFeedback.kind === "success" && workflowFeedback.undoLabel && workflowFeedback.undoActionId && noticeUndo &&
+            <button type="button" className="secondary-button review-workflow-feedback__undo" disabled={isMutating}
+              aria-keyshortcuts="Control+Z" title="Strg+Z macht die letzte Änderung rückgängig." onClick={noticeUndo}>
+              {workflowFeedback.undoLabel} <kbd aria-hidden="true">Strg+Z</kbd>
+            </button>}
           {workflowFeedback.openUnnamed && workspaceView === "archive" &&
             <button type="button" className="secondary-button" disabled={isMutating}
               onClick={() => selectWorkspaceView("open")}>Ohne Namen öffnen</button>}
@@ -2777,11 +2854,11 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       <div ref={suggestionPane} hidden={workspaceView !== "suggestions" || sharedReviewActive || profileCorrection}>
         {showSuggestionModes && <div className="person-batch-mode" role="group" aria-label="Vorschläge anzeigen">
           <button type="button" aria-pressed={suggestionMode === "person"} onClick={() => setSuggestionModeChoice("person")}>
-            Pro Person {batchHasItems ? <b>{batch.state.total.toLocaleString()}</b>
+            Pro Person {batchHasItems ? <b>{formatCount(batch.state.total)}</b>
               : <span className="person-batch-mode__status">wird berechnet …</span>}
           </button>
           <button type="button" aria-pressed={suggestionMode === "groups"} onClick={() => setSuggestionModeChoice("groups")}>
-            Einzelne Gruppen <b>{suggestionsLoading && !perGroupCount ? "…" : perGroupCount.toLocaleString()}</b>
+            Einzelne Gruppen {suggestionsLoading && !perGroupCount ? loadingCount : <b>{formatCount(perGroupCount)}</b>}
           </button>
         </div>}
         {suggestionMode === "person" && !proposalDetail && <PersonBatchReview
@@ -2792,7 +2869,16 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           onShowGroups={() => setSuggestionModeChoice("groups")}
           onOpenUnnamed={() => selectWorkspaceView("open")}
         />}
-        <div hidden={suggestionMode === "person" && !proposalDetail}>
+        {offerPersonMode && <p className="review-workflow-feedback__hint" role="status">
+          <span>Pro Person ist jetzt bereit ({formatCount(batch.state.total)}).</span>
+          <button type="button" className="secondary-button" onClick={() => setSuggestionModeChoice("person")}>Anzeigen</button>
+        </p>}
+        {!proposalDetail && suggestionMode === "groups" && showSuggestionModes && !batchHasItems &&
+          <p className="review-workflow-feedback__hint" role="status">
+            Pro Person wird noch berechnet. Bis dahin kannst du hier unter „Einzelne Gruppen“ schon Vorschläge prüfen.
+          </p>}
+        <div hidden={suggestionMode === "person" && !proposalDetail}
+          onPointerDown={noteGroupsInUse} onKeyDown={noteGroupsInUse} onWheel={noteGroupsInUse}>
         <ReviewInbox
           key={suggestionPersonId ?? "all"}
           openProposal={proposalDetail}
@@ -2856,9 +2942,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           mode={workspaceView}
           clusters={workspaceView === "open" ? listedOpenClusters : clusters}
           openSort={openSort}
-          onOpenSort={setOpenSort}
+          onOpenSort={(sort) => { keepSelectedGroupInView(); setOpenSort(sort); }}
           openSize={openSize}
-          onOpenSize={setOpenSize}
+          onOpenSize={(size) => { keepSelectedGroupInView(); setOpenSize(size); }}
           openTotal={openClusters.length}
           suggestedNames={suggestedNames}
           groupSelection={profileCorrection ? undefined : groupSelection}
@@ -3011,11 +3097,21 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
                 suggestion={matchingSuggestion ? {
                   personName: matchingSuggestion.person_name,
                   // Accepting records a suggestion acceptance, not a manual assignment.
-                  onAccept: () => void handleAcceptSelectedPeople([{
-                    cluster_id: matchingSuggestion.cluster_id, person_id: matchingSuggestion.person_id,
-                    proposal_token: matchingSuggestion.proposal_token, face_ids: matchingSuggestion.face_ids,
-                    scope: "detail",
-                  }]),
+                  onAccept: () => {
+                    if (isMutating) return;
+                    // The accepted group leaves the list: continue with the next one, like after an assignment.
+                    workflowFallbackRef.current = remainingScopeAfterSelection();
+                    noteReviewFocus();
+                    void handleAcceptSelectedPeople([{
+                      cluster_id: matchingSuggestion.cluster_id, person_id: matchingSuggestion.person_id,
+                      proposal_token: matchingSuggestion.proposal_token, face_ids: matchingSuggestion.face_ids,
+                      scope: "detail",
+                    }]).then((accepted) => {
+                      if (accepted) return;
+                      workflowFallbackRef.current = [];
+                      focusNextGroupUntil.current = undefined;
+                    });
+                  },
                 } : undefined}
                 onRetry={() => ensurePersonsLoaded(true)}
                 onAssign={(name) => void handleBatchAction("assign_person", checkedFaceIds, name)}

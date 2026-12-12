@@ -11,10 +11,17 @@ import LanAccessButton from "./LanAccessButton";
 import RuntimeStatus, { type RuntimeStatusInfo } from "./RuntimeStatus";
 import { useBoundedPanel } from "./useBoundedPanel";
 
-const THEME_META: Record<ThemeMode, { icon: string; label: string }> = {
-  system: { icon: "◐", label: "System" },
-  light: { icon: "☀", label: "Hell" },
-  dark: { icon: "☾", label: "Dunkel" },
+const svgProps = { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2,
+  strokeLinecap: "round", strokeLinejoin: "round", focusable: false } as const;
+const ThemeIcon: Record<ThemeMode, React.ReactElement> = {
+  system: <svg {...svgProps}><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" /></svg>,
+  light: <svg {...svgProps}><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>,
+  dark: <svg {...svgProps}><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" /></svg>,
+};
+const THEME_META: Record<ThemeMode, { icon: React.ReactElement; label: string }> = {
+  system: { icon: ThemeIcon.system, label: "System" },
+  light: { icon: ThemeIcon.light, label: "Hell" },
+  dark: { icon: ThemeIcon.dark, label: "Dunkel" },
 };
 
 function ThemeMenu() {

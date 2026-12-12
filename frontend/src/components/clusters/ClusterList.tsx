@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ClusterSummary, FaceReviewGroupSummary, faceCropUrl } from "../../utils/api";
-import { countWithLabel } from "../../utils/germanFormatting";
+import { countWithLabel, formatCount } from "../../utils/germanFormatting";
 import { comparePersons, matchesPerson, personAccessibleName } from "../../utils/personNameCore";
 import { usePersonStore } from "../../utils/personNames";
 import { initialPersonClusterRange, personRangeAroundActive } from "../../utils/personClusterWindow";
@@ -422,7 +422,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
             {displayLabel}
           </strong>
           <small>
-            {countWithLabel(cluster.face_count, "Gesicht", "Gesichter")}{Boolean(newFaceCounts?.[cluster.cluster_id]) && ` · ${newFaceCounts?.[cluster.cluster_id]} neu`}
+            {countWithLabel(cluster.face_count, "Gesicht", "Gesichter")}{Boolean(newFaceCounts?.[cluster.cluster_id]) && ` · ${formatCount(newFaceCounts?.[cluster.cluster_id] ?? 0)} neu`}
             {suggested && ` · Vorschlag: ${personInfo(suggested).label ?? suggested}`}
             {isPlacementPending(cluster) && " · Wird einsortiert …"}
           </small>
@@ -490,7 +490,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
 
         <div className="cluster-nav-search__meta">
           {mode === "open" && <span>{countWithLabel(unknownClusters.length, "offene Gesichtsgruppe", "offene Gesichtsgruppen")}
-            {openTotal !== undefined && openTotal > safeClusters.length && ` von ${openTotal.toLocaleString()}`}</span>}
+            {openTotal !== undefined && openTotal > safeClusters.length && ` von ${formatCount(openTotal)}`}</span>}
           {mode === "open" && onSelectGroups && unknownClusters.length > 0 && (() => {
             const visibleIds = unknownClusters.map((cluster) => cluster.cluster_id);
             const allChosen = visibleIds.every((id) => groupSelection?.has(id));
@@ -498,7 +498,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
             return <button type="button" className="cluster-selection-status__link"
               onClick={() => onSelectGroups(allChosen ? visibleIds : limited, !allChosen)}>
               {allChosen ? "Sichtbare abwählen" : visibleIds.length > MAX_GROUP_SELECTION
-                ? `Erste ${MAX_GROUP_SELECTION} sichtbaren auswählen` : `Alle ${visibleIds.length.toLocaleString()} sichtbaren auswählen`}
+                ? `Erste ${formatCount(MAX_GROUP_SELECTION)} sichtbaren auswählen` : `Alle ${formatCount(visibleIds.length)} sichtbaren auswählen`}
             </button>;
           })()}
           {mode === "people" && <span>{countWithLabel(personEntries.length, "Person", "Personen")}</span>}

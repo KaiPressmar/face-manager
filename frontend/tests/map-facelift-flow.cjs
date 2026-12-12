@@ -128,10 +128,10 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     };
     await provenance(results).waitFor();
     assert.ok(await provenance(results).evaluate(sourceFitsTile), 'Inferred photo provenance is clipped in results');
-    await results.getByRole('button', { name: 'Galerie öffnen', exact: true }).click();
-    const gallery = page.getByRole('dialog', { name: 'Galerie der Kartenauswahl' });
+    await results.getByRole('button', { name: 'Fotos ansehen', exact: true }).click();
+    const gallery = page.getByRole('dialog', { name: 'Fotos der Kartenauswahl' });
     assert.ok(await provenance(gallery).evaluate(sourceFitsTile), 'Inferred photo provenance is clipped in map gallery');
-    await gallery.getByRole('button', { name: 'Galerie schließen', exact: true }).click();
+    await gallery.getByRole('button', { name: 'Zurück zur Karte', exact: true }).click();
 
     await page.setViewportSize({ width: 768, height: 680 });
     const compactPanes = page.getByRole('group', { name: 'Kartenansicht' });

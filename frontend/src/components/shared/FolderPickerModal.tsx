@@ -175,7 +175,7 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose, droppedF
                     type="text"
                     value={draftPath}
                     onChange={(event) => { setDraftPath(event.target.value); setError(null); }}
-                    placeholder={IS_DEVELOPMENT ? "/mnt/c/Users/Name/Pictures" : "/mnt/fotos"}
+                    placeholder={IS_DEVELOPMENT ? "C:\\Users\\Name\\Bilder oder /home/name/Bilder" : "/mnt/fotos"}
                     disabled={busy}
                     data-initial-focus={IS_DEVELOPMENT || undefined}
                     autoComplete="off"
@@ -184,7 +184,7 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose, droppedF
                   <button type="submit" className="secondary-button" disabled={!hasDraft || busy}>Zur Liste hinzufügen</button>
                 </div>
                 <p>{IS_DEVELOPMENT
-                  ? "Verwende einen Pfad, auf den der Entwicklungsserver zugreifen kann."
+                  ? "Gib einen Pfad an, auf den Face Manager zugreifen kann."
                   : "Du kannst auch den Pfad zu einem Ordner oder einem eingebundenen Netzlaufwerk eingeben."}</p>
               </div>
             )}
