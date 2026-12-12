@@ -1,10 +1,12 @@
 """Conservative proposals that match unassigned groups to known people."""
 
 import json
+import logging
 import sqlite3
 from collections import defaultdict
 from contextlib import closing, contextmanager
 from itertools import groupby, islice
+from time import monotonic
 from uuid import uuid4
 
 import numpy as np
@@ -36,6 +38,7 @@ from .storage import (
 # readiness callbacks under it: they take scheduler and queue locks.
 _person_suggestion_epoch_lock = MonitoredLock("person_suggestion_epoch_lock")
 _person_suggestion_epoch = uuid4().hex
+logger = logging.getLogger("face_manager.person_suggestions")
 _PERSON_SUGGESTION_PREVIEW_LIMIT = 6
 _PERSON_SUGGESTION_REVIEW_FACE_LIMIT = 1024
 _PROPOSAL_SCORE_FACE_BATCH = 512
@@ -450,15 +453,28 @@ def refresh_pending_person_suggestions(can_publish=None, *, may_continue=None) -
     such a pass is discarded and the next pass scores the new generation.
     """
     # Readiness takes scheduler and queue locks: never evaluate it under the epoch lock.
-    if can_publish is not None and not can_publish():
+    if may_continue is None and can_publish is not None and not can_publish():
         return False
     epoch = _person_suggestion_epoch
     can_continue = YieldingPass(can_publish, may_continue, obsolete=lambda: epoch != _person_suggestion_epoch)
+    started = monotonic()
+    published = _refresh_pending_person_suggestions(can_continue, epoch)
+    if published is not None:
+        logger.info(
+            "Group suggestion pass %s after %.1f s (paused %.1f s%s)",
+            "published" if published else "discarded", monotonic() - started, can_continue.paused_seconds,
+            f", {can_continue.stop_reason}" if can_continue.stop_reason else "",
+        )
+    return bool(published)
+
+
+def _refresh_pending_person_suggestions(can_continue, epoch) -> bool | None:
+    """Return None when nothing was pending, otherwise whether a generation was published."""
     with closing(get_conn()) as read:
         read.execute("BEGIN")
         state = _person_suggestion_generation(read)
         if state is None or not state["pending"]:
-            return False
+            return None
         generation = int(state["generation"])
         proposals = _collect_person_proposals(read, can_continue)
         if proposals is None:

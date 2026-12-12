@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 import threading
 from collections import defaultdict
@@ -34,7 +35,7 @@ from ..db.schema import FACE_REVIEW_STATUS_ACTIVE, get_conn, sqlite_busy_timeout
 from .assignment_review_metadata import assignment_metadata_available, record_assignment_provenance
 from .background_pass import YieldingPass
 from .capture_evidence import capture_evidence
-from .comparable_embeddings import comparable_embedding
+from .comparable_embeddings import comparable_embedding, comparable_embedding_condition
 from .face_action_history import record_face_action
 from . import person_suggestions
 from .face_geometry import face_boxes_overlap
@@ -319,6 +320,8 @@ class _Proposal:
     neighbours: int
     margin: float
     kth_similarity: float
+    # The crop the vote was computed for; a changed box means a changed vector.
+    box: tuple = ()
 
 
 @dataclass
@@ -359,8 +362,8 @@ class _Snapshot:
     outliers: dict[int, list[_Outlier]]
     stats: dict
     foreign_groups: dict[int, list[_ForeignGroup]] = field(default_factory=dict)
-    continued_generation: int | None = None
-    newly_named: list[tuple[int, np.ndarray]] = field(default_factory=list)
+    # Every voting named face as scored: face id -> (person, reference, box, vector space).
+    named: dict[int, tuple] = field(default_factory=dict)
 
     def proposal(self, person_id, face_id):
         return self._index.get((person_id, face_id))
@@ -373,6 +376,7 @@ class _Snapshot:
 
 _state_lock = threading.Lock()
 _snapshot: _Snapshot | None = None
+logger = logging.getLogger("face_manager.person_face_scoring")
 
 
 def _current_snapshot(epoch=None) -> _Snapshot | None:
@@ -419,9 +423,24 @@ class _Named:
     rejections: set
     photo_boxes: dict
     trusted: np.ndarray
+    fingerprints: dict = field(default_factory=dict)
     core: np.ndarray = None
     group_ids: np.ndarray = None
     group_distances: dict = field(default_factory=dict)
+
+
+def _rejects_label(conn) -> str:
+    """SQL for a named face whose person a reviewer ruled out for it; such a face does not vote."""
+    if not assignment_metadata_available(conn):
+        return "0"
+    return """EXISTS(SELECT 1 FROM face_person_rejection r
+                     WHERE r.face_id = f.id AND r.person_id = c.person_id)"""
+
+
+def _fingerprint(row) -> tuple:
+    """What decides how a named face votes, apart from its vector, which follows its box and space."""
+    return (int(row["person_id"]), not row["rejects_label"], row["bbox_x"], row["bbox_y"], row["bbox_w"],
+            row["bbox_h"], row["embedding_space"])
 
 
 def _load_named(conn, can_continue):
@@ -429,13 +448,11 @@ def _load_named(conn, can_continue):
     with_metadata = assignment_metadata_available(conn)
     trust = "m.trusted_person_id" if with_metadata else "NULL"
     join = "LEFT JOIN face_assignment_metadata m ON m.face_id = f.id" if with_metadata else ""
-    rejects = """EXISTS(SELECT 1 FROM face_person_rejection r
-                        WHERE r.face_id = f.id AND r.person_id = c.person_id)""" if with_metadata else "0"
     cursor = conn.execute(f"""
         SELECT f.id, f.image_id, f.cluster_id, c.person_id, {comparable_embedding()} AS embedding,
                i.content_hash, i.visual_hash, i.directory, i.captured_at, i.captured_at_utc,
-               i.capture_time_source, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h,
-               {trust} AS trusted_person_id, {rejects} AS rejects_label
+               i.capture_time_source, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h, f.embedding_space,
+               {trust} AS trusted_person_id, {_rejects_label(conn)} AS rejects_label
         FROM face f JOIN cluster c ON c.id = f.cluster_id JOIN image i ON i.id = f.image_id
         {join}
         WHERE f.review_status = ? AND c.person_id IS NOT NULL
@@ -474,6 +491,7 @@ def _load_named(conn, can_continue):
         rejections=set(),
         photo_boxes=photo_boxes,
         trusted=np.asarray([row["trusted_person_id"] == row["person_id"] for row in rows], dtype=bool),
+        fingerprints={int(row["id"]): _fingerprint(row) for row in rows},
     )
 
 
@@ -543,8 +561,12 @@ def _score_unnamed(conn, refs, can_continue):
                 person_id=int(refs.persons[best[local]]), confidence=float(confidence[local]),
                 distance=round(float(distance[local]), 4), votes=int(votes[local]),
                 neighbours=int(result.counted[local]), margin=round(float(margin[local]), 4),
-                kth_similarity=float(result.kth_similarity[local]),
+                kth_similarity=float(result.kth_similarity[local]), box=_box(row),
             )))
+
+
+def _box(row) -> tuple:
+    return row["bbox_x"], row["bbox_y"], row["bbox_w"], row["bbox_h"]
 
 
 def _respect_decisions(candidates, named, excluded, separations):
@@ -799,45 +821,62 @@ def _compute(conn, can_continue, generation, epoch, clock):
     }
     stats["foreign_groups"] = sum(map(len, foreign_groups.values()))
     stats["foreign_faces"] = sum(len(group.faces) for items in foreign_groups.values() for group in items)
-    return _Snapshot(epoch, generation, dict(proposals), digests, outliers, stats, foreign_groups=foreign_groups)
+    return _Snapshot(epoch, generation, dict(proposals), digests, outliers, stats, foreign_groups=foreign_groups,
+                     named=named.fingerprints)
 
 
-def refresh_person_face_scores(can_publish=None, *, may_continue=None, clock=None) -> bool:
-    """Score the current generation once and publish it if nothing changed meanwhile."""
-    global _snapshot
+def refresh_person_face_scores(can_publish=None, *, may_continue=None, may_progress=None, clock=None) -> bool:
+    """Score the current generation once and publish the result unless a newer one is out.
+
+    Changes made while the pass runs do not discard it: a published snapshot of
+    an older generation stays reviewable (see ``accept_person_batch``) and the
+    next pass scores the newer generation. Only a replaced library stops it.
+    With ``may_continue`` the pass yields to foreground work as described in
+    ``YieldingPass``; without it the pass only runs while ``can_publish`` holds.
+    """
     clock = clock or monotonic
-    if can_publish is not None and not can_publish():
+    if may_continue is None and can_publish is not None and not can_publish():
         return False
     epoch = get_person_suggestion_epoch()
-    can_continue = YieldingPass(can_publish, may_continue, obsolete=lambda: epoch != get_person_suggestion_epoch())
+    can_continue = YieldingPass(can_publish, may_continue, may_progress=may_progress,
+                                obsolete=lambda: epoch != get_person_suggestion_epoch())
+    started = monotonic()
     with closing(get_conn()) as read:
         read.execute("BEGIN")
         generation = _generation(read)
         current = _current_snapshot(epoch)
-        if current is not None and current.generation == generation:
+        if current is not None and current.generation >= generation:
             return False
         snapshot = _compute(read, can_continue, generation, epoch, clock)
-    if snapshot is None:
-        return False
+    published = snapshot is not None and _publish(snapshot, can_continue, epoch)
+    logger.info(
+        "Face score pass for generation %s %s after %.1f s (paused %.1f s%s)",
+        generation, "published" if published else "discarded", monotonic() - started, can_continue.paused_seconds,
+        f", {can_continue.stop_reason}" if can_continue.stop_reason else "",
+    )
+    return published
+
+
+def _publish(snapshot, can_continue, epoch) -> bool:
+    global _snapshot
     # Readiness takes scheduler and queue locks: check it before the epoch lock.
     if not can_continue.wait_until_publishable():
         return False
     with person_suggestion_epoch_guard() as current_epoch:
         if current_epoch != epoch:
             return False
-        with closing(get_conn()) as conn:
-            if _generation(conn) != generation:
-                return False
         with _state_lock:
+            if _snapshot is not None and _snapshot.epoch == epoch and _snapshot.generation >= snapshot.generation:
+                return False
             _snapshot = snapshot
         return True
 
 
-def refresh_person_face_scores_in_background(can_publish, may_continue) -> bool:
+def refresh_person_face_scores_in_background(can_publish, may_continue, may_progress=None) -> bool:
     """Run one background pass; a busy library is retried on the worker's next wake."""
     with sqlite_busy_timeout(100):
         try:
-            return refresh_person_face_scores(can_publish, may_continue=may_continue)
+            return refresh_person_face_scores(can_publish, may_continue=may_continue, may_progress=may_progress)
         except sqlite3.OperationalError as error:
             if not sqlite_is_busy(error):
                 raise
@@ -845,29 +884,35 @@ def refresh_person_face_scores_in_background(can_publish, may_continue) -> bool:
 
 
 def _review_state(conn, snapshot):
-    """Return (pending, reviewable) for the published snapshot and current generation."""
+    """Return (pending, reviewable) for the published snapshot and current generation.
+
+    An older snapshot stays reviewable while the next pass runs: listings drop
+    faces that were decided meanwhile and an accept checks the remaining votes.
+    """
     if snapshot is None:
         return True, False
-    generation = _generation(conn)
-    if generation == snapshot.generation:
-        return False, True
-    return True, generation == snapshot.continued_generation
+    return _generation(conn) != snapshot.generation, True
 
 
 def _json_ids(values) -> str:
     return json.dumps([int(value) for value in values])
 
 
-def _still_proposable(conn, pairs):
-    """Keep (face, person) pairs that are still active, unnamed and not ruled out."""
+def _still_proposable(conn, pairs, clusters=None):
+    """Keep (face, person) pairs that are still active, unnamed and not ruled out.
+
+    ``clusters``, if given, receives the current group of each open face.
+    """
     if not pairs:
         return set()
     face_ids = _json_ids({face_id for face_id, _ in pairs})
-    open_faces = {row[0] for row in conn.execute("""
-        SELECT f.id FROM json_each(?) j CROSS JOIN face f ON f.id = j.value
+    open_faces = dict(conn.execute("""
+        SELECT f.id, f.cluster_id FROM json_each(?) j CROSS JOIN face f ON f.id = j.value
         LEFT JOIN cluster c ON c.id = f.cluster_id
         WHERE f.review_status = ? AND c.person_id IS NULL
-    """, (face_ids, FACE_REVIEW_STATUS_ACTIVE))}
+    """, (face_ids, FACE_REVIEW_STATUS_ACTIVE)).fetchall())
+    if clusters is not None:
+        clusters.update(open_faces)
     ruled_out = set()
     if _table_exists(conn, "person_batch_dismissal"):
         ruled_out.update(map(tuple, conn.execute(
@@ -934,7 +979,8 @@ def get_person_batch_suggestions(
             return result
         selected = {person_id: snapshot.proposals.get(person_id, [])} if person_id is not None else snapshot.proposals
         pairs = {(item.face_id, pid) for pid, items in selected.items() for item in items}
-        valid = _still_proposable(conn, pairs)
+        clusters = {}
+        valid = _still_proposable(conn, pairs, clusters)
         names = dict(conn.execute("SELECT id, name FROM person").fetchall())
     entries = []
     for pid, items in selected.items():
@@ -943,7 +989,8 @@ def get_person_batch_suggestions(
             continue
         groups = defaultdict(list)
         for item in open_items:
-            groups[item.cluster_id].append(item)
+            # Group by the current group: regrouping may have changed it since scoring.
+            groups[clusters.get(item.face_id, item.cluster_id)].append(item)
         ordered = sorted(
             (_group_payload(cluster_id, members) for cluster_id, members in groups.items()),
             key=lambda group: (-group["confidence"], -group["face_count"], group["face_ids"][0]),
@@ -980,29 +1027,74 @@ def _normalize_selection(person_id, face_ids):
     return sorted(face_ids)
 
 
-def _check_continuation(cur, snapshot, person_id, face_ids, generation):
-    """After batch accepts since publication, make sure no new face could change a vote."""
-    if generation == snapshot.generation:
-        return
-    others = [vectors for other_id, vectors in snapshot.newly_named if other_id != person_id]
-    if not others:
-        return
+def _current_named(cur) -> dict[int, tuple]:
+    """Fingerprints of the named faces that could vote now, keyed by face id."""
+    return {int(row["id"]): _fingerprint(row) for row in cur.execute(f"""
+        SELECT f.id, c.person_id, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h, f.embedding_space,
+               {_rejects_label(cur)} AS rejects_label
+        FROM face f JOIN cluster c ON c.id = f.cluster_id
+        WHERE f.review_status = ? AND c.person_id IS NOT NULL AND {comparable_embedding_condition()}
+          AND length(f.embedding) = 2048
+    """, (FACE_REVIEW_STATUS_ACTIVE,))}
+
+
+def _comparable_vectors(cur, face_ids) -> dict[int, np.ndarray]:
     rows = cur.execute(
-        f"SELECT id, {comparable_embedding(None)} AS embedding FROM face WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
+        f"SELECT id, {comparable_embedding(None)} AS embedding FROM face WHERE id IN (SELECT value FROM json_each(?))",
         (_json_ids(face_ids),),
     ).fetchall()
     positions, vectors = _parse_vectors([row["embedding"] for row in rows])
-    if len(positions) != len(face_ids):
+    return {int(rows[index]["id"]): vector for index, vector in zip(positions, vectors)}
+
+
+def _check_continuation(cur, snapshot, person_id, face_ids, generation):
+    """After changes since publication, make sure none of them could change the vote for the selection.
+
+    The votes depend only on the named faces (person, reference flag and
+    vector) and on the selected faces' own vectors. Decisions about the selected
+    faces themselves are checked separately with ``_still_proposable``.
+    """
+    if generation == snapshot.generation:
+        return
+    selected = _comparable_vectors(cur, face_ids)
+    boxes = dict((int(row[0]), tuple(row[1:])) for row in cur.execute(
+        "SELECT id, bbox_x, bbox_y, bbox_w, bbox_h FROM face WHERE id IN (SELECT value FROM json_each(?))",
+        (_json_ids(face_ids),),
+    ))
+    proposals = [snapshot.proposal(person_id, face_id) for face_id in face_ids]
+    if len(selected) != len(face_ids) or any(boxes.get(item.face_id) != item.box for item in proposals):
         raise StalePersonBatchError(OUTDATED_MESSAGE)
-    # A new face of another person matters once it could enter the ten counted
-    # neighbours or shrink the margin to the proposed person below the minimum.
-    proposals = [snapshot.proposal(person_id, rows[index]["id"]) for index in positions]
-    threshold = np.asarray([
-        min(item.kth_similarity, 1.0 - item.distance - MIN_MARGIN) - 1e-3 for item in proposals
-    ])
-    newest = np.vstack(others)
+    current = _current_named(cur)
+    before = snapshot.named
+    # A face named after scoring votes now. Faces accepted from this snapshot for
+    # the same person only add votes for that person and are left out.
+    added = [face_id for face_id, key in current.items() if before.get(face_id) != key and not (
+        key[0] == person_id and snapshot.proposal(person_id, face_id) is not None
+    )]
+    # A face of the proposed person that stopped voting may have carried the vote.
+    # Losing a voter of another person only widens the margin.
+    lost = [face_id for face_id, key in before.items() if key[0] == person_id and current.get(face_id) != key]
+    if not added and not lost:
+        return
+    for face_id in lost:
+        # The stored vector is the one that voted as long as box and vector space are unchanged.
+        if face_id in current and current[face_id][2:] == before[face_id][2:]:
+            continue
+        row = cur.execute(
+            "SELECT bbox_x, bbox_y, bbox_w, bbox_h, embedding_space FROM face WHERE id = ?", (face_id,),
+        ).fetchone()
+        if row is None or tuple(row) != before[face_id][2:]:
+            raise StalePersonBatchError(OUTDATED_MESSAGE)
+    others = _comparable_vectors(cur, added + lost)
+    if not others:
+        return
+    # A changed voter matters once it could be one of the ten counted neighbours
+    # or could shrink the margin to the proposed person below the minimum.
+    vectors = np.vstack([selected[face_id] for face_id in face_ids])
+    threshold = np.asarray([min(item.kth_similarity, 1.0 - item.distance - MIN_MARGIN) - 1e-3 for item in proposals])
+    changed = np.vstack(list(others.values()))
     for start in range(0, len(vectors), 512):
-        closest = (vectors[start:start + 512] @ newest.T).max(axis=1)
+        closest = (vectors[start:start + 512] @ changed.T).max(axis=1)
         if np.any(closest >= threshold[start:start + 512]):
             raise StalePersonBatchError(OUTDATED_MESSAGE)
 
@@ -1028,8 +1120,6 @@ def accept_person_batch(person_id, token, face_ids, *, record_history: bool = Fa
             cur = conn.cursor()
             cur.execute("BEGIN IMMEDIATE")
             generation = _generation(cur)
-            if generation not in (snapshot.generation, snapshot.continued_generation):
-                raise StalePersonBatchError(OUTDATED_MESSAGE)
             if cur.execute("SELECT 1 FROM person WHERE id = ?", (person_id,)).fetchone() is None:
                 raise StalePersonBatchError("Die Person wurde inzwischen geändert oder gelöscht.")
             if _still_proposable(cur, {(face_id, person_id) for face_id in face_ids}) != {
@@ -1066,17 +1156,7 @@ def accept_person_batch(person_id, token, face_ids, *, record_history: bool = Fa
                 created, entry = record_face_action(cur, face_ids, HISTORY_ACTION, mutate)
             else:
                 created, entry = mutate(), None
-            new_generation = _generation(cur)
-            accepted = cur.execute(
-                f"SELECT {comparable_embedding(None)} AS embedding FROM face WHERE id IN (SELECT value FROM json_each(?))",
-                (_json_ids(face_ids),),
-            ).fetchall()
-        # Committed: later accepts from the same review may continue on this snapshot.
-        _, vectors = _parse_vectors([row["embedding"] for row in accepted])
-        with _state_lock:
-            if _snapshot is snapshot:
-                snapshot.continued_generation = new_generation
-                snapshot.newly_named.append((person_id, vectors))
+        # Later accepts may continue on this snapshot; _check_continuation weighs this one.
     invalidate_image_query_cache()
     return len(face_ids), created, entry
 

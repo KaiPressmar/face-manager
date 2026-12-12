@@ -785,7 +785,7 @@ class PersonSuggestionTest(unittest.TestCase):
         self.assertEqual(processed, generation)
         self.assertEqual(len(person_suggestions.list_person_suggestions()), 8)
 
-    def test_writes_or_an_exhausted_pause_budget_stop_scoring(self):
+    def test_writes_stop_scoring_but_endless_reads_only_slow_it_down(self):
         _, confirmed = self._group("Anna")
         _, open_group = self._group()
         self._faces(confirmed, [(1, 0)] * 2)
@@ -795,13 +795,13 @@ class PersonSuggestionTest(unittest.TestCase):
             self.assertFalse(person_suggestions.refresh_pending_person_suggestions(
                 lambda: next(readiness, False), may_continue=lambda: False,
             ))
-            readiness = iter([True])
+            self.assertEqual(self._state()[1], 0)
+            # A library that is never quiet must not starve the pass (#273).
             with patch.object(background_pass, "MAX_PAUSE_SECONDS", 0):
-                self.assertFalse(person_suggestions.refresh_pending_person_suggestions(
-                    lambda: next(readiness, False), may_continue=lambda: True,
+                self.assertTrue(person_suggestions.refresh_pending_person_suggestions(
+                    lambda: False, may_continue=lambda: True,
                 ))
-        self.assertEqual(self._state()[1], 0)
-        self.assertEqual(len(self._refresh()), 1)
+        self.assertEqual(len(person_suggestions.list_person_suggestions()), 1)
 
     def test_worker_only_publishes_the_generation_it_scored(self):
         _, confirmed = self._group("Anna")

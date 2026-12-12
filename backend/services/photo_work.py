@@ -147,6 +147,7 @@ class _WorkRequest:
     prepare_index: bool
     sharing_import: bool
     yield_to_foreground: bool
+    read_patience: float | None = None
 
 
 class _Durations:
@@ -203,6 +204,7 @@ class PhotoWork:
         self._waiting_turns: dict[object, tuple[float, _WorkRequest]] = {}
         self._active_workers: dict[str, int] = defaultdict(int)
         self._worker_denials: dict[str, tuple[float, str]] = {}
+        self._read_waits: dict[str, float] = {}
         self._last_foreground = float("-inf")
         self._idle_seconds = idle_seconds
         self._idle_acceleration = False
@@ -244,6 +246,7 @@ class PhotoWork:
             self._waiting_turns.clear()
             self._waiting_since.clear()
             self._worker_denials.clear()
+            self._read_waits.clear()
             self._notify_change_locked()
 
     def close(self) -> None:
@@ -282,6 +285,27 @@ class PhotoWork:
     def may_start(self) -> bool:
         with self._lock:
             return self._may_start_locked(self._clock())
+
+    def may_start_background(self, name: str, patience: float) -> bool:
+        """Like ``may_start``, but work kept waiting by reads alone for ``patience`` seconds may start.
+
+        Such work must yield to the reads while it runs (see ``YieldingPass``).
+        """
+        with self._lock:
+            return self._read_patience_spent_locked(name, patience, self._clock())
+
+    def _read_patience_spent_locked(self, name: str, patience: float, now: float) -> bool:
+        if self._may_start_locked(now):
+            self._read_waits.pop(name, None)
+            return True
+        if self._installing or self._closing or self._mutations:
+            return False
+        return now - self._read_waits.setdefault(name, now) >= patience
+
+    def accepting_background(self) -> bool:
+        """Report whether background work may run at all (no update install or shutdown)."""
+        with self._lock:
+            return not (self._installing or self._closing)
 
     def writes_idle(self) -> bool:
         """Report whether started background reads may continue; foreground reads only pause them."""
@@ -413,7 +437,10 @@ class PhotoWork:
                 return "foreground_read"
             if self._indexes >= self._index_capacity_locked(now, request.sharing_import):
                 return "worker_capacity"
-        elif not request.foreground_job and not self._may_start_locked(now):
+        elif not request.foreground_job and not self._may_start_locked(now) and not (
+            request.read_patience is not None
+            and self._read_patience_spent_locked(request.name, request.read_patience, now)
+        ):
             return "foreground_write" if self._mutations else "foreground_read"
         if not request.foreground_job:
             room = (self._automatic < self._boost_workers if accelerated
@@ -450,6 +477,7 @@ class PhotoWork:
 
     def _start_worker_locked(self, name: str, now: float) -> None:
         self._active_workers[name] += 1
+        self._read_waits.pop(name, None)
         previous = self._worker_denials.pop(name, None)
         since = self._waiting_since.pop(name, now)
         if previous is not None and now - previous[0] >= _WORKER_STATUS_SECONDS:
@@ -468,8 +496,12 @@ class PhotoWork:
              cost: WorkCost = WorkCost(), foreground_job: bool = False,
              index: bool = False, prepare_index: bool = False,
              sharing_import: Callable[[], bool] = lambda: False,
-             yield_to_foreground: bool = False) -> Iterator[bool]:
-        """Reserve one quantum, leaving a queue entry only during an actual wait."""
+             yield_to_foreground: bool = False, read_patience: float | None = None) -> Iterator[bool]:
+        """Reserve one quantum, leaving a queue entry only during an actual wait.
+
+        With ``read_patience``, background work that only foreground reads kept
+        waiting for that many seconds starts anyway and must yield to them.
+        """
         started = None
         units = cost.units()
         reclustering = name == "recluster" and not foreground_job
@@ -481,7 +513,7 @@ class PhotoWork:
                 # Domain checks can take their own locks, never the scheduler lock.
                 external_gate_open = eligible()
                 request = _WorkRequest(name, units, foreground_job, index, prepare_index,
-                                       index and sharing_import(), yield_to_foreground)
+                                       index and sharing_import(), yield_to_foreground, read_patience)
                 with self._lock:
                     now = self._clock()
                     real_now = monotonic()

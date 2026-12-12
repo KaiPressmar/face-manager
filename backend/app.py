@@ -984,23 +984,35 @@ def _person_suggestion_work_ready() -> bool:
     )
 
 
+# A started suggestion pass yields to reads, so steady browsing only delays its start.
+SUGGESTION_READ_PATIENCE_SECONDS = 10.0
+
+
+def _person_suggestion_work_due() -> bool:
+    return (_review_changes_settled() and is_backend_idle_for_reclustering() and photo_work.may_start_background(
+        "person-suggestions", SUGGESTION_READ_PATIENCE_SECONDS))
+
+
 def _review_work_may_continue(worker) -> bool:
-    """Foreground reads pause a started pass; writes, stopping or clustering end it."""
+    """Foreground reads slow a started pass down; writes, stopping or clustering end it."""
     return (not worker.stopping and _review_changes_settled() and photo_work.writes_idle()
             and is_backend_idle_for_reclustering())
 
 
 def _refresh_person_suggestion_work() -> bool:
-    may_continue = lambda: _review_work_may_continue(person_suggestion_worker)  # noqa: E731
-    published = refresh_person_suggestions_in_background(_person_suggestion_work_ready, may_continue)
-    return refresh_person_face_scores_in_background(_person_suggestion_work_ready, may_continue) or published
+    worker = person_suggestion_worker
+    published = refresh_person_suggestions_in_background(
+        _person_suggestion_work_ready, lambda: _review_work_may_continue(worker))
+    # Face scores stay reviewable across changes: writes only pause this pass.
+    return refresh_person_face_scores_in_background(
+        _person_suggestion_work_ready, lambda: not worker.stopping and photo_work.accepting_background(),
+        photo_work.writes_idle) or published
 
 
 person_suggestion_worker = PersonSuggestionWorker(
-    _person_suggestion_work_ready,
-    _refresh_person_suggestion_work,
-    lambda: event_hub.publish("person-suggestions", {}),
-    work_slot=lambda: photo_work.slot("person-suggestions", _person_suggestion_work_ready),
+    _person_suggestion_work_due, _refresh_person_suggestion_work, lambda: event_hub.publish("person-suggestions", {}),
+    work_slot=lambda: photo_work.slot("person-suggestions", _person_suggestion_work_due,
+                                      read_patience=SUGGESTION_READ_PATIENCE_SECONDS),
 )
 _next_face_calibration_check = 0.0
 
