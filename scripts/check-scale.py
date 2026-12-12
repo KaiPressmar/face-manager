@@ -100,6 +100,8 @@ BUDGETS: list[tuple[str, Budget]] = [
     ("redo:*", INTERACTIVE_WRITE),
     ("undo-chain:*", Budget(hard_max=None, describe="history head = write")),
     ("liveness:*", Budget(max=120.0, hard_max=None)),
+    # Background recomputation may continue while published suggestions stay reviewable.
+    ("settle:*", Budget(max=600.0, hard_max=None)),
     ("*lock-wait:*", Budget(max=5.0, hard_max=None)),
     ("upgrade:regroup", Budget(max=600.0, hard_max=None)),
     ("*startup:*", Budget(max=60.0, hard_max=None)),
@@ -610,6 +612,8 @@ class Driver:
         self.recorder.note(f"accept-quiet: accepted {len(decision['face_ids'])} faces for person {item['person_id']}; polling")
         first_reviewable = None
         stable_since = None
+        settled = None
+        settled_since = None
         last_task = None
         deadline = accepted + self.deadline_seconds
         while time.time() < deadline:
@@ -622,9 +626,10 @@ class Driver:
             if label != last_task:
                 self.recorder.note(f"accept-quiet: {label} at +{time.time() - accepted:.0f}s")
                 last_task = label
-            # What the user sees: suggestions not pending and reviewable (single and batch).
-            good = (state.get("pending") == "0" and state.get("reviewable") == "1"
-                    and state.get("batch_pending") is not True)
+            # What the user sees: suggestions listed and reviewable (single and batch). A
+            # background pass may still refresh them; that is measured as settling.
+            good = state.get("reviewable") == "1" and state.get("batch_reviewable") is not False
+            quiet = good and state.get("pending") == "0" and state.get("batch_pending") is not True
             now = time.time()
             if good:
                 if first_reviewable is None:
@@ -632,10 +637,17 @@ class Driver:
                     self.recorder.note(f"accept-quiet: reviewable at +{first_reviewable:.0f}s")
                 if stable_since is None:
                     stable_since = now
-                if now - stable_since >= SETTLE_SECONDS:
-                    break
             else:
                 stable_since = None
+            if quiet:
+                if settled_since is None:
+                    settled_since = now
+                if now - settled_since >= SETTLE_SECONDS:
+                    settled = settled_since - accepted
+                    if stable_since is not None and now - stable_since >= SETTLE_SECONDS:
+                        break
+            else:
+                settled_since = None
             time.sleep(max(0.0, self.poll_seconds - (time.monotonic() - started)))
         if first_reviewable is None:
             fail(self.recorder, "liveness:first-reviewable", f"not reviewable within {self.deadline_seconds:.0f}s",
@@ -648,6 +660,12 @@ class Driver:
                  seconds=time.time() - accepted)
         else:
             measure(self.recorder, "liveness:stable-reviewable", stable_since - accepted, t=accepted)
+        if settled is None:
+            fail(self.recorder, "settle:suggestions-quiet",
+                 f"suggestions still recomputing after {self.deadline_seconds:.0f}s",
+                 seconds=time.time() - accepted)
+        else:
+            measure(self.recorder, "settle:suggestions-quiet", settled, t=accepted)
 
     # -- scenario: writes while a recluster runs, with undo/redo --------
 

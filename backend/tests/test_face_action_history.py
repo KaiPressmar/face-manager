@@ -14,6 +14,7 @@ from backend.db import schema
 from backend.services import reclustering
 from backend.services import face_action_history, storage
 from backend.services.shared_libraries import SharedLibraries
+from backend.tests.background_support import stop_background_tasks
 from backend.tests.router_endpoints import person_endpoints
 
 
@@ -25,6 +26,8 @@ class FaceActionHistoryTest(unittest.TestCase):
         database_override = patch.object(schema, "DB_PATH", str(db_path))
         database_override.start()
         self.addCleanup(database_override.stop)
+        # Runs first: undo can queue placement work that writes into the folder.
+        self.addCleanup(stop_background_tasks)
         schema.init_db(scan_sources=False)
         self.execute("""
             INSERT INTO image(id, path, directory, filename)

@@ -31,6 +31,8 @@ class BudgetTests(unittest.TestCase):
         self.assertTrue(check_scale.budget_for("write:rename-person").allow_busy)
         self.assertEqual(check_scale.budget_for("upgrade:lock-wait:library.write_lock").max, 5.0)
         self.assertIsNone(check_scale.budget_for("liveness:first-reviewable").hard_max)
+        self.assertEqual(check_scale.budget_for("liveness:stable-reviewable").max, 120.0)
+        self.assertEqual(check_scale.budget_for("settle:suggestions-quiet").max, 600.0)
 
     def test_percentile_is_nearest_rank(self):
         values = [float(value) for value in range(1, 21)]

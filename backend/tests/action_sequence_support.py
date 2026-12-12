@@ -20,7 +20,6 @@ from __future__ import annotations
 import json
 import random
 import tempfile
-import time
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +30,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 
 from backend import app
+from backend.tests.background_support import stop_background_tasks
 from backend.db import schema
 from backend.services import person_face_scoring, person_suggestions
 from backend.services.cache import app_cache
@@ -258,12 +258,7 @@ class SequenceRun:
     def __exit__(self, *exc_info):
         # Background placement or recluster tasks started by this run must finish before the
         # library folder disappears; otherwise the next run sees them fail on a missing file.
-        deadline = time.monotonic() + 120
-        while time.monotonic() < deadline:
-            task = app.auto_cluster_queue.snapshot().get("task")
-            if task is None or task.get("status") not in ("queued", "running", "paused", "cancelling"):
-                break
-            time.sleep(0.01)
+        stop_background_tasks()
         while self._stack:
             self._stack.pop()()
         return False
