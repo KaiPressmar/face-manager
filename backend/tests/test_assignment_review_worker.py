@@ -55,8 +55,16 @@ class AssignmentReviewWorkerTest(unittest.TestCase):
         self.assertEqual(worker.cached_assignment_review()[0]["items"], [])
         self.assertEqual(worker.assignment_review_status()["suggestions"], 0)
         with closing(schema.get_conn()) as conn, conn:
+            conn.execute("DELETE FROM assignment_review_dismissal")
+        finished, _ = worker.cached_assignment_review()
+        self.assertEqual(finished["items"], [hint])
+        with closing(schema.get_conn()) as conn, conn:
             conn.execute("UPDATE face SET cluster_id = 2 WHERE id = 2")
-        self.assertIsNone(worker.cached_assignment_review()[0])
+        # The finished result keeps serving while the next scan is pending,
+        # without the case whose face moved to another person.
+        stale, status = worker.cached_assignment_review()
+        self.assertTrue(status["pending"])
+        self.assertEqual((stale["items"], stale["set_id"]), ([], finished["set_id"]))
         self.assertTrue(worker.refresh_assignment_review(lambda: True))
         self.assertEqual(worker.cached_assignment_review()[0]["items"], [])
         with closing(schema.get_conn()) as conn, conn:
@@ -64,6 +72,10 @@ class AssignmentReviewWorkerTest(unittest.TestCase):
                 INSERT INTO app_settings(key, value) VALUES ('cluster_outlier_threshold', '0.65')
                 ON CONFLICT(key) DO UPDATE SET value = excluded.value
             """)
+        self.assertTrue(worker.cached_assignment_review()[1]["pending"])
+        self.assertEqual(worker.cached_assignment_review()[0]["items"], [])
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("DELETE FROM assignment_review_scan")
         self.assertIsNone(worker.cached_assignment_review()[0])
 
     def test_refuses_publication_if_work_or_data_changes_during_scan(self):
@@ -104,7 +116,11 @@ class AssignmentReviewWorkerTest(unittest.TestCase):
             result, status = worker.cached_assignment_review()
             self.assertTrue(result["comparison_limited"])
             self.assertFalse(status["complete"])
-            self.assertIsNone(worker.cached_assignment_review(person_id=2)[0])
+            # A library-wide limit still serves the finished per-person result
+            # and reports the limit; a scoped live scan can show full coverage.
+            person, _ = worker.cached_assignment_review(person_id=2)
+            self.assertEqual(person["items"], [])
+            self.assertTrue(person["comparison_limited"])
             scoped = review.list_assignment_review(person_id=2)
             self.assertFalse(scoped["comparison_limited"])
             self.assertTrue(scoped["complete"])
@@ -136,4 +152,6 @@ class AssignmentReviewWorkerTest(unittest.TestCase):
         self.assertEqual(worker.cached_assignment_review()[0]["items"], [regular])
         with closing(schema.get_conn()) as conn, conn:
             conn.execute("UPDATE face SET embedding = ? WHERE id = 2", (vectors[0].tobytes(),))
-        self.assertIsNone(worker.cached_assignment_review(profile_comparisons=True)[0])
+        self.assertTrue(worker.cached_assignment_review(profile_comparisons=True)[1]["pending"])
+        self.assertTrue(worker.refresh_assignment_review(lambda: True, profile_comparisons=True))
+        self.assertEqual(worker.cached_assignment_review(profile_comparisons=True)[0]["items"], [])

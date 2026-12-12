@@ -10,6 +10,8 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from backend import app
+from backend.api import assignment_review as assignment_review_api
+from backend.tests.router_endpoints import api_assignment_review
 from backend.db import schema
 from backend.services import person_directory
 from backend.services import assignment_review
@@ -55,13 +57,13 @@ class AssignmentReviewApiTest(unittest.TestCase):
             conn.execute(sql)
 
     def test_profile_comparison_scope_does_not_run_the_archive_scan(self):
-        with patch.object(app, "preview_archive_repair", side_effect=AssertionError("unexpected archive scan")):
-            result = app.api_assignment_review(person_id=1, include_profile_comparisons=True)
+        with patch.object(assignment_review_api, "preview_archive_repair", side_effect=AssertionError("unexpected archive scan")):
+            result = api_assignment_review(person_id=1, include_profile_comparisons=True)
         self.assertEqual(result["person"], {"id": 1, "name": "Andrea"})
         self.assertNotIn("background_status", result)
         self.assertEqual(result["archive"]["items"], [])
         with self.assertRaises(HTTPException) as ambiguous:
-            app.api_assignment_review(include_weak_pairs=True, include_profile_comparisons=True)
+            api_assignment_review(include_weak_pairs=True, include_profile_comparisons=True)
         self.assertEqual(ambiguous.exception.status_code, 422)
 
     def test_profile_preview_limits_current_findings_without_scanning_backups(self):
@@ -70,7 +72,7 @@ class AssignmentReviewApiTest(unittest.TestCase):
             record_person_rejection(conn, [3], 2)
 
         with (
-            patch.object(app, "preview_archive_repair", side_effect=AssertionError("unexpected archive scan")),
+            patch.object(assignment_review_api, "preview_archive_repair", side_effect=AssertionError("unexpected archive scan")),
             closing(TestClient(app.app)) as client,
         ):
             response = client.get("/api/assignment-review?person_id=1&include_archive=false&limit=1")
@@ -105,31 +107,31 @@ class AssignmentReviewApiTest(unittest.TestCase):
                 VALUES (4, 1, 1, 245, 30, 80, 80), (5, 2, 1, 15, 30, 80, 80), (6, 3, 1, 220, 30, 80, 80);
             """)
             record_person_rejection(conn, [6], 1)
-        with (patch.object(assignment_review, "_MAX_SCAN", 4), patch.object(app, "_ASSIGNMENT_REVIEW_PAGE", 1)):
-            first = app.api_assignment_review(person_id=1)
+        with (patch.object(assignment_review, "_MAX_SCAN", 4), patch.object(assignment_review_api, "ASSIGNMENT_REVIEW_PAGE", 1)):
+            first = api_assignment_review(person_id=1)
             self.assertEqual((first["page_source"], first["next_scan_after"]), ("window", 5))
             self.assertEqual(first["items"][0]["kind"], "same_photo")
             while refresh_assignment_review(lambda: True):
                 pass
             pinned = dict(page_source=first["page_source"], page_generation=first["page_generation"])
-            second = app.api_assignment_review(person_id=1, offset=1, **pinned)
+            second = api_assignment_review(person_id=1, offset=1, **pinned)
             self.assertEqual(second["page_source"], "window")
             self.assertEqual(second["items"][0]["kind"], "same_photo")
             self.assertNotEqual(first["items"][0]["id"], second["items"][0]["id"])
-            last = app.api_assignment_review(person_id=1, scan_after=5, **pinned)
+            last = api_assignment_review(person_id=1, scan_after=5, **pinned)
             self.assertEqual(last["items"][0]["kind"], "recurrence")
-            automatic = app.api_assignment_review(person_id=1)
+            automatic = api_assignment_review(person_id=1)
             self.assertEqual(automatic["page_source"], "cache")
             self.assertEqual(automatic["items"][0]["kind"], "recurrence")
 
             self.assertTrue(dismiss_evidence(second["items"][0]["id"]))
             with self.assertRaises(HTTPException) as stale:
-                app.api_assignment_review(person_id=1, offset=1, **pinned)
+                api_assignment_review(person_id=1, offset=1, **pinned)
             self.assertEqual(stale.exception.status_code, 409)
-            refreshed = app.api_assignment_review(person_id=1)
+            refreshed = api_assignment_review(person_id=1)
             self.change("DELETE FROM assignment_review_scan")
             with self.assertRaises(HTTPException) as reset:
-                app.api_assignment_review(
+                api_assignment_review(
                     person_id=1, offset=1, page_source="cache", page_generation=refreshed["page_generation"],
                 )
             self.assertEqual(reset.exception.status_code, 409)
@@ -147,12 +149,12 @@ class AssignmentReviewApiTest(unittest.TestCase):
                     while refresh_assignment_review(lambda: True):
                         pass
                 defaults = {"page_source": source, "include_archive": False}
-                priority = app.api_assignment_review(**defaults)
+                priority = api_assignment_review(**defaults)
                 self.assertEqual([item["faces"][0]["face_id"] for item in priority["items"]], [1, 2, 3])
                 for direction, face_ids in (("asc", [3, 1, 2]), ("desc", [1, 2, 3])):
                     page_ids = []
                     for offset in range(3):
-                        page = app.api_assignment_review(
+                        page = api_assignment_review(
                             person_sort=direction, offset=offset, limit=1, **defaults,
                         )
                         self.assertEqual(page["total"], 3)
@@ -171,7 +173,7 @@ class AssignmentReviewApiTest(unittest.TestCase):
     def test_exact_photo_conflict_keeps_both_crops_but_resolution_stays_face_scoped(self):
         self.change("UPDATE face SET cluster_id = 3 WHERE id = 3")
         self.change("UPDATE image SET visual_hash = 'same-pixels' WHERE id IN (1, 2)")
-        result = app.api_assignment_review(face_id=1)
+        result = api_assignment_review(face_id=1)
         case = next(item for item in result["items"] if item["kind"] == "same_photo")
         self.assertEqual([face["face_id"] for face in case["faces"]], [1, 2])
         with self.assertRaises(HTTPException) as outside:
@@ -194,10 +196,10 @@ class AssignmentReviewApiTest(unittest.TestCase):
             self.assertEqual(shared.exception.status_code, 409)
         self.assertEqual(self.assignments(), [(1, 1, 'active'), (2, 1, 'active'), (3, 2, 'active')])
         saved = self.resolve(case, [1], "confirm_references", face_id=1)
-        self.assertTrue(app.api_assignment_review(face_id=1)["face"]["is_trusted"])
+        self.assertTrue(api_assignment_review(face_id=1)["face"]["is_trusted"])
         self.assertIsNotNone(saved["history_action"])
         replay_face_action(saved["history_action"]["id"], face_action_history(self.library_id)["revision"], self.library_id)
-        self.assertFalse(app.api_assignment_review(face_id=1)["face"]["is_trusted"])
+        self.assertFalse(api_assignment_review(face_id=1)["face"]["is_trusted"])
 
     def test_neutral_resolution_rechecks_whole_cohort_and_assigns_only_selected_face(self):
         vectors = np.eye(2, 512, dtype=np.float32)
@@ -213,36 +215,39 @@ class AssignmentReviewApiTest(unittest.TestCase):
                     INSERT INTO face(id, image_id, cluster_id, embedding, bbox_x, bbox_y, bbox_w, bbox_h)
                     VALUES (?, ?, 1, ?, 0, 0, 60, 60)
                 """, (number, number, vectors[0].tobytes()))
-        [case] = app.api_assignment_review(face_id=2, include_profile_comparisons=True)["items"]
+        [case] = api_assignment_review(face_id=2, include_profile_comparisons=True)["items"]
         self.assertEqual(case["comparison_face_count"], 3)
         self.change("UPDATE face SET bbox_x = 10 WHERE id = 5")
         with self.assertRaises(HTTPException) as stale:
             self.resolve(case, [2], "assign_person", face_id=2, target_person_id=2, target_person_name="Ben")
         self.assertEqual(stale.exception.status_code, 409)
 
-        [case] = app.api_assignment_review(face_id=2, include_profile_comparisons=True)["items"]
+        [case] = api_assignment_review(face_id=2, include_profile_comparisons=True)["items"]
         confirmed = self.resolve(case, [2], "confirm_references", face_id=2)
         replay_face_action(confirmed["history_action"]["id"], face_action_history(self.library_id)["revision"], self.library_id)
         self.assertTrue(refresh_assignment_review(lambda: True, profile_comparisons=True))
-        comparison = app.api_assignment_review(person_id=1, include_profile_comparisons=True)
+        comparison = api_assignment_review(person_id=1, include_profile_comparisons=True)
         self.assertEqual(comparison["page_source"], "cache")
         [case] = comparison["items"]
         original_preview = self.reviewed_face(2)
 
         recluster_all_active_faces()
-        with self.assertRaises(HTTPException) as obsolete_cache:
-            app.api_assignment_review(person_id=1, include_profile_comparisons=True, page_source="cache",
-                                      page_generation=comparison["page_generation"])
-        self.assertEqual(obsolete_cache.exception.status_code, 409)
-        fresh = app.api_assignment_review(person_id=1, include_profile_comparisons=True)
-        self.assertEqual(fresh["page_source"], "window")
+        # The finished result stays pinned while regrouping is rescanned; it shows the current groups.
+        pinned = api_assignment_review(person_id=1, include_profile_comparisons=True, page_source="cache",
+                                       page_generation=comparison["page_generation"])
+        fresh = api_assignment_review(person_id=1, include_profile_comparisons=True)
+        self.assertEqual(fresh["page_source"], "cache")
+        self.assertEqual(fresh["page_generation"], comparison["page_generation"])
+        self.assertEqual(pinned["items"], fresh["items"])
         self.assertEqual(fresh["items"][0]["id"], case["id"])
         self.assertNotEqual(fresh["items"][0]["faces"][0]["cluster_id"], original_preview["cluster_id"])
+        window = api_assignment_review(person_id=1, include_profile_comparisons=True, page_source="window")
+        self.assertEqual(window["items"], fresh["items"])
         self.assertTrue(refresh_pending_person_suggestions())
         self.assertTrue(refresh_assignment_review(lambda: True, profile_comparisons=True))
-        cache = app.api_assignment_review(person_id=1, include_profile_comparisons=True)
+        cache = api_assignment_review(person_id=1, include_profile_comparisons=True)
         self.assertEqual(cache["page_source"], "cache")
-        self.assertEqual(cache["page_generation"], fresh["page_generation"])
+        self.assertNotEqual(cache["page_generation"], fresh["page_generation"])
         self.assertEqual(cache["items"], fresh["items"])
 
         moved = self.resolve(case, [2], "move_to_unnamed", face_id=2, expected_faces=[original_preview])
@@ -264,7 +269,7 @@ class AssignmentReviewApiTest(unittest.TestCase):
             """)]
 
     def reviewed_face(self, face_id):
-        face = app.api_assignment_review(face_id=face_id)["face"]
+        face = api_assignment_review(face_id=face_id)["face"]
         keys = ("cluster_id", "review_status", "person_name", "assignment_origin", "is_trusted")
         return {"id": face["face_id"], **{key: face[key] for key in keys}}
 
@@ -280,18 +285,18 @@ class AssignmentReviewApiTest(unittest.TestCase):
         self.backup("database-before.sqlite")
         self.change("UPDATE face SET cluster_id=CASE id WHEN 2 THEN 1 ELSE 2 END, review_status='active' WHERE id IN (2, 3)")
 
-        scoped = app.api_assignment_review(person_id=1)
+        scoped = api_assignment_review(person_id=1)
         self.assertEqual(scoped["person"], {"id": 1, "name": "Andrea"})
         self.assertEqual(scoped["archive"]["total"], 2)
         case = scoped["archive"]["items"][0]
         self.assertEqual([face["face_id"] for face in case["faces"]], [2])
-        self.assertEqual(app.api_assignment_review(person_id=2)["archive"]["total"], 0)
-        self.assertEqual(app.api_assignment_review(face_id=2)["archive"]["items"][0]["id"], case["id"])
+        self.assertEqual(api_assignment_review(person_id=2)["archive"]["total"], 0)
+        self.assertEqual(api_assignment_review(face_id=2)["archive"]["items"][0]["id"], case["id"])
         batch = app.api_apply_assignment_review_archive(app._AssignmentReviewArchive(
             library_id=self.library_id, person_id=1, tokens=[case["archive_token"]],
         ))
         self.assertEqual(self.assignments(), [(1, 1, "active"), (2, None, "unknown_person"), (3, 1, "active")])
-        archived_face = app.api_assignment_review(face_id=2)
+        archived_face = api_assignment_review(face_id=2)
         self.assertIsNone(archived_face["face"])
         self.assertEqual(archived_face["archive"]["latest_batch"], batch)
         app.api_undo_assignment_review_archive(app._AssignmentReviewArchiveUndo(
@@ -304,7 +309,7 @@ class AssignmentReviewApiTest(unittest.TestCase):
         self.backup("database-archived.sqlite")
         self.change("UPDATE face SET cluster_id=1, review_status='active' WHERE id=2")
         self.backup("database-named.sqlite")
-        [case] = app.api_assignment_review(person_id=1)["archive"]["items"]
+        [case] = api_assignment_review(person_id=1)["archive"]["items"]
         self.assertEqual(case["reason_code"], "conflicting_backup_evidence")
         self.assertEqual(case["faces"][0]["face_id"], 2)
         self.assertNotIn("archive_token", case)
@@ -323,15 +328,15 @@ class AssignmentReviewApiTest(unittest.TestCase):
         self.backup("database-disagreeing.sqlite")
         self.change("UPDATE face SET cluster_id=CASE id WHEN 3 THEN 3 ELSE 1 END, review_status='active'")
 
-        default = app.api_assignment_review()["archive"]
+        default = api_assignment_review()["archive"]
         self.assertEqual([item["faces"][0]["face_id"] for item in default["items"]], [1, 2, 3])
         candidate, _, conflict = default["items"]
         self.assertIn("archive_token", candidate)
         self.assertNotIn("archive_token", conflict)
-        with patch.object(app, "_ASSIGNMENT_REVIEW_PAGE", 2):
-            first = app.api_assignment_review(person_sort="asc")["archive"]
-            second = app.api_assignment_review(person_sort="asc", archive_offset=2)["archive"]
-            descending = app.api_assignment_review(person_sort="desc")["archive"]
+        with patch.object(assignment_review_api, "ASSIGNMENT_REVIEW_PAGE", 2):
+            first = api_assignment_review(person_sort="asc")["archive"]
+            second = api_assignment_review(person_sort="asc", archive_offset=2)["archive"]
+            descending = api_assignment_review(person_sort="desc")["archive"]
         self.assertEqual(first["items"], [conflict, candidate])
         self.assertEqual(second["items"], default["items"][1:2])
         self.assertEqual(descending["items"], default["items"][:2])

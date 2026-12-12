@@ -20,7 +20,6 @@ from uuid import uuid4
 from typing import Annotated, Literal
 
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request
-from fastapi import Path as ApiPath
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
     FileResponse,
@@ -36,6 +35,8 @@ from starlette.concurrency import run_in_threadpool
 from .api import library
 from .api.albums import router as albums_router
 from .api.favorites import router as favorites_router
+from .api.assignment_review import create_assignment_review_router
+from .api.clusters_overview import create_clusters_overview_router
 from .api.image_renames import create_image_renames_router
 from .api.images import create_images_router
 from .api.person_batch import create_person_batch_router
@@ -82,19 +83,11 @@ from .services.archive_repair import (
 )
 from .services.assignment_review import (
     confirm_weak_pair,
-    get_assignment_review_face,
-    list_assignment_review,
-    list_assignment_review_references,
-    list_profile_comparisons,
-    list_weak_pair_review,
     require_named_review_selection,
     split_weak_pair,
 )
 from .services.assignment_review_metadata import dismiss_evidence
-from .services.assignment_review_worker import (
-    assignment_review_page_generation, assignment_review_status, cached_assignment_review,
-    refresh_assignment_review, reset_assignment_review_cache,
-)
+from .services.assignment_review_worker import refresh_assignment_review, reset_assignment_review_cache
 from .services.face_calibration import refresh_face_calibration
 from .services.desktop import (
     is_windows_host,
@@ -229,7 +222,6 @@ from .services.storage import (
     get_available_image_path,
     get_cluster_distance_threshold,
     get_cluster_faces,
-    get_cluster_overview,
     get_cluster_summary,
     get_clustering_profile,
     get_clustering_recipe_state,
@@ -246,7 +238,6 @@ from .services.storage import (
     get_skipped_update_version,
     get_ui_appearance,
     invalidate_image_query_cache,
-    list_cluster_summaries,
     list_face_review_groups,
     list_image_locations,
     mark_faces_with_review_status,
@@ -272,10 +263,7 @@ from .services.storage import (
     set_ui_accent,
     set_ui_theme,
 )
-from .services.person_directory import (
-    StalePersonRenameTargetError,
-    get_person_directory_entry,
-)
+from .services.person_directory import StalePersonRenameTargetError
 from .services.clustering_profile import auto_tune_cluster_distance_threshold
 from .services.reclustering import (
     count_reclusterable_faces,
@@ -599,7 +587,7 @@ def notify_clusters_changed(reason: str, *, source: str | None = None) -> None:
 
 def _publish_background_cluster_progress(source: str) -> None:
     """Invalidate and broadcast a committed background-work checkpoint."""
-    app_cache.clear()
+    invalidate_image_query_cache()
     notify_clusters_changed("background_progress", source=source)
 
 
@@ -717,6 +705,7 @@ def _handle_autocluster_success(_repaired_faces: int) -> None:
     face_thumbnail_warmup_queue.wake()
     if _version_clustering_pending:
         schedule_version_clustering_upgrade()
+    schedule_inbox_placement("autocluster")
 
 
 def _reclustering_writer_available() -> bool:
@@ -1278,9 +1267,15 @@ async def _watch_photo_work() -> None:
             continue
 
 
+def schedule_inbox_placement(reason: str) -> dict | None:
+    """Place faces a review write moved to the unnamed pool (#300)."""
+    return auto_cluster_queue.start(f"inbox_placement:{reason}", priority=PRIORITY_STARTUP_REPAIR)
+
+
 def mark_cluster_assignments_dirty(reason: str) -> None:
     """Request one debounced reclustering run after assignment mutations."""
     idle_recluster_scheduler.mark_dirty(reason)
+    schedule_inbox_placement(reason)
     person_suggestion_worker.wake()
     assignment_review_worker.wake()
 
@@ -3047,16 +3042,7 @@ def api_cancel_or_remove_import(job_id: str):
 # -----------------------------
 
 
-@app.get("/api/clusters")
-def api_clusters():
-    """List compact cluster summaries for the sidebar."""
-    return list_cluster_summaries()
-
-
-@app.get("/api/clusters-overview")
-def api_clusters_overview():
-    """Return the cluster-page bootstrap payload in a single round trip."""
-    return _assignment_snapshot(get_cluster_overview)
+app.include_router(create_clusters_overview_router())
 
 
 def _assignment_snapshot(read):
@@ -3382,17 +3368,11 @@ def api_batch_update_faces(data: dict = Body(...)):
     return response
 
 
-_ASSIGNMENT_REVIEW_PAGE = 24
 _AssignmentReviewId = Annotated[int, Field(gt=0, le=2**63 - 1)]
 _AssignmentReviewFingerprint = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 
-@app.get("/api/assignment-review/status")
-def api_assignment_review_status():
-    generation = library.get_generation()
-    status = assignment_review_status()
-    library.get_generation(generation)
-    return status
+app.include_router(create_assignment_review_router(shared_library_preview, _SHARED_FACE_HISTORY_BLOCK))
 
 
 class _AssignmentReviewScope(BaseModel):
@@ -3442,139 +3422,6 @@ class _AssignmentReviewReferences(BaseModel):
 def _require_assignment_review_library(library_id: str) -> None:
     if library_id != get_person_suggestion_epoch():
         raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Zuordnungsprüfung neu.")
-
-
-def _archive_assignment_review_item(candidate: dict) -> dict:
-    person_id = candidate["person_id"]
-    person_name = candidate["person_name"]
-    token = candidate.get("token")
-    item = {
-        "id": token or candidate["id"], "kind": "archive", "person_id": person_id, "person_name": person_name,
-        "reference_face_ids": [],
-        "faces": [{
-            "face_id": candidate["face_id"], "image_id": candidate["image_id"],
-            "person_id": person_id, "person_name": person_name, "cluster_id": candidate["cluster_id"],
-            "review_status": "active", "assignment_origin": candidate.get("assignment_origin", "unknown"),
-            "filename": candidate["photo_filename"], "is_trusted": candidate.get("is_trusted", False),
-        }],
-    }
-    if token:
-        item.update(archive_token=token, restore_status=candidate["restore_status"],
-                    source_name=candidate["source_name"], source_date=candidate["source_date"])
-    else:
-        item["reason_code"] = candidate["reason"]
-    return item
-
-
-def _assignment_review_page(person_id, face_id, offset, scan_after, include_weak_pairs, include_profile_comparisons,
-                            page_source, page_generation, limit, person_sort):
-    with closing(get_conn()) as conn:
-        conn.execute("BEGIN")
-        generation = assignment_review_page_generation(conn)
-        if page_generation is not None and page_generation != generation:
-            raise HTTPException(status_code=409, detail="Die Prüfung hat sich geändert. Lade die Hinweise ab Seite eins.")
-        can_use_cache = scan_after is None and face_id is None and not include_weak_pairs
-        hints, status = None, None
-        if page_source != "window" and can_use_cache:
-            hints, status = cached_assignment_review(
-                person_id=person_id, offset=offset, limit=limit,
-                profile_comparisons=include_profile_comparisons, connection=conn, person_sort=person_sort,
-            )
-        if page_source == "cache" and hints is None:
-            raise HTTPException(status_code=409, detail="Die Prüfung hat sich geändert. Lade die Hinweise ab Seite eins.")
-        source = "cache" if hints is not None else "window"
-        if hints is None:
-            parameters = dict(offset=offset, limit=limit, scan_after=scan_after, connection=conn)
-            if include_weak_pairs:
-                hints = list_weak_pair_review(**parameters)
-            elif include_profile_comparisons:
-                hints = list_profile_comparisons(person_id=person_id, face_id=face_id, person_sort=person_sort, **parameters)
-            else:
-                hints = list_assignment_review(person_id=person_id, face_id=face_id, person_sort=person_sort, **parameters)
-                if status is None:
-                    status = assignment_review_status(connection=conn)
-        if include_weak_pairs or include_profile_comparisons:
-            status = None
-        return {**hints, "page_source": source, "page_generation": generation}, status
-
-
-@app.get("/api/assignment-review")
-def api_assignment_review(
-    person_id: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
-    face_id: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
-    offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
-    archive_offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
-    scan_after: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
-    include_weak_pairs: bool = False,
-    include_profile_comparisons: bool = False,
-    page_source: Literal["window", "cache"] | None = None,
-    page_generation: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
-    include_archive: bool = True,
-    limit: Annotated[int | None, Query(ge=1, le=_ASSIGNMENT_REVIEW_PAGE)] = None,
-    person_sort: Literal["asc", "desc"] | None = None,
-):
-    generation = library.get_generation()
-    library_id = get_person_suggestion_epoch()
-    if include_weak_pairs and (person_id is not None or face_id is not None):
-        raise HTTPException(status_code=422, detail="Zweiergruppen können in der allgemeinen Prüfung geöffnet werden.")
-    if include_weak_pairs and include_profile_comparisons:
-        raise HTTPException(status_code=422, detail="Wähle nur eine Vergleichsansicht aus.")
-    face = get_assignment_review_face(face_id) if face_id is not None else None
-    if face is not None and person_id is not None and face["person_id"] != person_id:
-        library.get_generation(generation)
-        raise HTTPException(status_code=404, detail="Das Gesicht hat keine aktuelle Personenzuordnung.")
-    if face is not None:
-        person_id = face["person_id"]
-    person = get_person_directory_entry(person_id) if person_id is not None else None
-    if person_id is not None and person is None:
-        library.get_generation(generation)
-        raise HTTPException(status_code=404, detail="Diese Person wurde nicht gefunden.")
-    hints, review_status = _assignment_review_page(
-        person_id, face_id, offset, scan_after, include_weak_pairs, include_profile_comparisons, page_source, page_generation,
-        _ASSIGNMENT_REVIEW_PAGE if limit is None else limit, person_sort,
-    )
-    backups = {
-        "candidates": [], "conflicts": [], "review_count": 0, "has_more": False,
-        "checked_backups": 0, "skipped_conflicts": 0, "dismissed_count": 0, "latest_batch": None,
-    } if not include_archive or include_weak_pairs or include_profile_comparisons else preview_archive_repair(
-        person_id=person_id, face_id=face_id, offset=archive_offset, limit=_ASSIGNMENT_REVIEW_PAGE, include_conflicts=True,
-        person_sort=person_sort,
-    )
-    archive_items = backups.get("ordered_items", backups["candidates"] + backups["conflicts"])
-    with shared_library_preview.local_face_history_allowed() as history_available:
-        result = {
-            **hints, "library_id": library_id, "face": face,
-            "person": {"id": person["id"], "name": person["name"]} if person else None,
-            "history_available": history_available,
-            "history_blocked_reason": None if history_available else _SHARED_FACE_HISTORY_BLOCK,
-            "archive": {
-                "items": [_archive_assignment_review_item(item) for item in archive_items],
-                "total": backups["review_count"], "has_more": backups["has_more"],
-                "checked_backups": backups["checked_backups"], "skipped_conflicts": backups["skipped_conflicts"],
-                "dismissed_count": backups["dismissed_count"], "latest_batch": backups["latest_batch"],
-                "diagnostics": {
-                    "available_backups": backups.get("available_backups", 0),
-                    "skipped_backups": backups.get("skipped_backups", 0),
-                    "scan_limited": backups.get("scan_limited", False),
-                    "backup_sources": backups.get("backup_sources", []),
-                },
-            },
-        }
-        if review_status is not None:
-            result["background_status"] = review_status
-    library.get_generation(generation)
-    return result
-
-
-@app.get("/api/assignment-review/references/{person_id}")
-def api_assignment_review_references(
-    person_id: Annotated[int, ApiPath(gt=0, le=2**63 - 1)],
-    offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
-):
-    generation = library.get_generation()
-    result = list_assignment_review_references(person_id=person_id, offset=offset, limit=_ASSIGNMENT_REVIEW_PAGE)
-    library.get_generation(generation)
-    return result
 
 
 @app.post("/api/assignment-review/references")

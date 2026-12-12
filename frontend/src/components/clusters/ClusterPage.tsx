@@ -1028,7 +1028,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       if (signal.aborted || listRequestIdRef.current !== requestId) return;
       const [nextClusters, nextReviewGroups] = overview
         ? [overview.clusters, overview.review_groups]
-        : await Promise.all([fetchClusters(signal), fetchFaceReviewGroups(signal)]);
+        : await Promise.all([fetchClusters(signal, { prefetch: background }), fetchFaceReviewGroups(signal, { prefetch: background })]);
       if (signal.aborted || listRequestIdRef.current !== requestId) return;
 
       const mergedGroups = mergeReviewGroups(nextReviewGroups);

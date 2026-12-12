@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from backend import app
 from backend.db import schema
 from backend.services import person_directory, person_suggestions, storage
+from backend.services.assignment_review import list_assignment_review_references
 
 
 class InteractiveWriteContentionTest(unittest.TestCase):
@@ -51,7 +52,7 @@ class InteractiveWriteContentionTest(unittest.TestCase):
             ("POST", "/api/changelog/current/acknowledge", None),
         ]
         across_batch = ("POST", "/api/faces/batch", {"action": "remove_from_cluster", "cluster_id": 3, "face_ids": [6]})
-        review_faces = {face["face_id"]: face for face in app.list_assignment_review_references(
+        review_faces = {face["face_id"]: face for face in list_assignment_review_references(
             person_id=1, offset=0, limit=2,
         )["items"]}
         reference_path = "/api/assignment-review/references"

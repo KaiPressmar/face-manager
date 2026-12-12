@@ -67,3 +67,13 @@ def person_batch_endpoints():
         mark_cluster_assignments_dirty=app.mark_cluster_assignments_dirty,
         reset_import_resources=app.reset_import_resources,
     ))
+
+
+def assignment_review_endpoints():
+    from backend.api.assignment_review import create_assignment_review_router
+
+    return _endpoints(create_assignment_review_router(app.shared_library_preview, app._SHARED_FACE_HISTORY_BLOCK))
+
+
+def api_assignment_review(**query):
+    return assignment_review_endpoints()["api_assignment_review"](**query)
