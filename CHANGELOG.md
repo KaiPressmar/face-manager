@@ -9,6 +9,14 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+### Verbessert
+
+### Behoben
+
+## [0.30.0] - 2026-12-12
+
+### Neu
+
 - Gesichter lassen sich in der Prüfansicht mit der Tastatur zuordnen: J und K springen zur nächsten oder vorigen Gruppe, Leertaste oder X wählt die ganze Gruppe aus, Strg+Z und Strg+Umschalt+Z machen Änderungen rückgängig oder wiederholen sie. Schlägt Face Manager für die ausgewählten Gesichter eine Person vor, übernimmst du sie mit Enter.
 
 ### Verbessert
@@ -26,7 +34,7 @@ Requests, nicht in diese Versionshinweise.
 - Nach „Rückgängig“ erscheinen Personen bei den Sammelvorschlägen und Gruppen unter „Ohne Namen“ wieder, ohne die Seite neu zu laden. „Pro Person wird berechnet …“ bleibt nicht mehr stehen.
 - „Gesichter korrigieren“ im Personenprofil reagiert wieder zuverlässig. Die Dialoge „Andere Person …“ und „Zusammenführen“ zeigen ihre Vorschlagsliste und die Bestätigung vollständig. „Nur geladene Gruppen zuordnen“ beschreibt jetzt, welche Gruppen gemeint sind.
 - Das Satellitenbild der Karte scheint nach einem Seitenwechsel nicht mehr durch andere Seiten.
-- Fotos, die auch über einen verknüpften Pfad wie „/var/run“ erfasst wurden, erscheinen im Ordnerbaum und unter „Dateinamen“ nicht mehr doppelt. „Bilderordner hinzufügen“ meldet Ordner, die es nicht gibt.
+- Fotos, die über eine Ordnerverknüpfung ein zweites Mal erfasst wurden, erscheinen im Ordnerbaum und unter „Dateinamen“ nicht mehr doppelt. „Bilderordner hinzufügen“ meldet Ordner, die es nicht gibt.
 - Kleinere Korrekturen in Fotos, Alben und Suche: Bilddetails zeigen Aufnahmedatum und Bildgröße, nach dem Schließen der Vollansicht steht der Fokus auf dem zuletzt gezeigten Foto, „Aus Album entfernen“ wirkt auch auf eine Auswahl, leere Filter lassen sich nicht mehr speichern, das Menü „Sucharten“ wird nicht mehr verdeckt, und Hinweise zu Fotobuchgrößen, leeren Alben und fehlenden Ordnern sind klarer.
 
 ## [0.29.0] - 2026-12-11
