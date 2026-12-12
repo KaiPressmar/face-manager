@@ -151,8 +151,16 @@ class FaceActionHistoryTest(unittest.TestCase):
                 return conflict.status_code
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            results = [pool.submit(attempt) for _ in range(2)]
-            self.assertCountEqual([result.result(timeout=5) for result in results], ["ok", 409])
+            results = sorted((result.result(timeout=5) for result in [pool.submit(attempt) for _ in range(2)]), key=str)
+        # The loser either sees the consumed revision (409) or, on a slow machine, gives up
+        # waiting for the winner's write (503 with Retry-After). A retry, as the UI does,
+        # must then see the consumed revision.
+        self.assertEqual(results[1], "ok")
+        self.assertIn(results[0], (409, 503))
+        if results[0] == 503:
+            with self.assertRaises(HTTPException) as retried:
+                self.replay(history=history)
+            self.assertEqual(retried.exception.status_code, 409)
         self.assertEqual(self.faces()[2][2], "unknown_person")
 
     def test_background_regrouping_keeps_assignments_reversible(self):
