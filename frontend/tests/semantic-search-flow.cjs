@@ -12,6 +12,8 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
   let failNextStatus = false;
   let albumId;
   let query;
+  let queries = 0;
+  let response;
   let releaseBoost;
   const boostResponse = new Promise((resolve) => { releaseBoost = resolve; });
   const zip = Buffer.from('mock pack for the upload contract');
@@ -33,6 +35,13 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     assert.ok(album.ok(), await album.text());
     albumId = (await album.json()).id;
     const items = [first, second].map(({ id, filename }) => ({ id, filename, score: 0.23 }));
+    // Long result lists use made-up IDs: the dialog never loads anything but thumbnails for them.
+    const generated = (count, base) => Array.from({ length: count }, (_, index) => ({
+      id: base + index, filename: `Treffer ${String(index + 1).padStart(3, '0')}.jpg`, score: 0.4 - index / 1000,
+    }));
+    response = { items, coverage: { indexed: 2, total: 2 } };
+    const thumbnail = await (await page.request.get(`${webBase}/api/images/${first.id}/thumbnail`)).body();
+    await page.route(/\/api\/images\/9\d{5}\/thumbnail/, (route) => route.fulfill({ body: thumbnail, contentType: 'image/jpeg' }));
 
     await page.route('**/api/semantic-search/**', (route) => {
       const request = route.request();
@@ -55,7 +64,8 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
         installed = true;
       } else if (endpoint === 'query') {
         query = request.postDataJSON();
-        return route.fulfill({ json: { items, status: status(), coverage: { indexed: 2, total: 2 } } });
+        queries += 1;
+        return route.fulfill({ json: { ...response, status: status() } });
       } else if (request.method() === 'PATCH') {
         const change = request.postDataJSON();
         if ('enabled' in change) enabled = change.enabled;
@@ -115,7 +125,79 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     assert.deepEqual(query, { text: 'Hund am Strand', album_id: albumId, from_date: '2000-01-01', to_date: '2090-12-31' });
     assert.equal(await dialog.getByText('Durchsucht wurden die bereits vorbereiteten Fotos.', { exact: false }).count(), 0);
     assert.ok(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
-    await dialog.getByRole('button', { name: 'Treffer in Bilder öffnen', exact: true }).click();
+    // A short list needs no reveal button and offers the exact count when opening all matches.
+    assert.equal(await dialog.getByRole('button', { name: 'Weitere Treffer anzeigen', exact: true }).count(), 0);
+    await dialog.getByRole('status').filter({ hasText: /^2 Treffer$/ }).waitFor();
+    await dialog.getByRole('button', { name: 'Alle 2 Treffer in Bilder öffnen', exact: true }).waitFor();
+
+    const search = async (text) => {
+      await dialog.getByRole('searchbox', { name: 'Fotoinhalt beschreiben' }).fill(text);
+      await dialog.getByRole('button', { name: 'Nach Inhalt suchen', exact: true }).click();
+    };
+    const matchButton = (number) => dialog.getByRole('button', { name: `Treffer ${String(number).padStart(3, '0')}.jpg`, exact: true });
+    const more = dialog.getByRole('button', { name: 'Weitere Treffer anzeigen', exact: true });
+    const statusText = (text) => dialog.getByRole('status').filter({ hasText: text });
+    const capHint = 'Angezeigt werden die 200 passendsten Fotos. Mit einem genaueren Suchbegriff oder einem kleineren Zeitraum findest du gezielter.';
+    const field = dialog.getByRole('searchbox', { name: 'Fotoinhalt beschreiben' });
+    const shown = () => dialog.locator('.visual-search-dialog__match').count();
+
+    response = { items: generated(60, 910000), coverage: { indexed: 85, total: 85 } };
+    await search('Katze');
+    await matchButton(24).waitFor();
+    assert.equal(await shown(), 24);
+    await statusText('24 von 60 Treffern angezeigt').waitFor();
+    await dialog.getByRole('button', { name: 'Alle 60 Treffer in Bilder öffnen', exact: true }).waitFor();
+    assert.equal(await matchButton(25).count(), 0);
+    // The reveal button follows the grid directly and never leaves the live status region.
+    assert.equal(await dialog.locator('ol.visual-search-dialog__matches-grid + button', { hasText: 'Weitere Treffer anzeigen' }).count(), 1);
+    assert.equal(await dialog.getByText('Angezeigt werden die', { exact: false }).count(), 0);
+    const queriesBeforeReveal = queries;
+    await more.click();
+    await matchButton(25).and(page.locator(':focus')).waitFor();
+    await statusText('48 von 60 Treffern angezeigt').waitFor();
+    assert.equal(await shown(), 48);
+    assert.equal(await field.isEnabled(), true);
+    await more.click();
+    await matchButton(49).and(page.locator(':focus')).waitFor();
+    await statusText(/^60 Treffer$/).waitFor();
+    assert.equal(await shown(), 60);
+    assert.equal(await more.count(), 0);
+    assert.equal(await dialog.getByText('Angezeigt werden die', { exact: false }).count(), 0, 'Only a truncated result gets the cap hint');
+    assert.equal(queries, queriesBeforeReveal, 'Revealing matches must not search again');
+    // Revealing does not survive a new search.
+    await field.fill('Katze im Garten');
+    await dialog.getByRole('button', { name: 'Nach Inhalt suchen', exact: true }).click();
+    await statusText('24 von 60 Treffern angezeigt').waitFor();
+    assert.equal(await shown(), 24);
+
+    // Exactly 24 matches fit in one step.
+    response = { items: generated(24, 920000), coverage: { indexed: 85, total: 85 } };
+    await search('Wiese');
+    await statusText(/^24 Treffer$/).waitFor();
+    assert.equal(await shown(), 24);
+    assert.equal(await more.count(), 0);
+
+    // A truncated result names the cap only after the last match has been revealed.
+    response = { items: generated(200, 930000), truncated: true, candidates: 431, coverage: { indexed: 85, total: 85 } };
+    await search('Strand');
+    await statusText('24 von 200 Treffern angezeigt').waitFor();
+    for (let revealed = 24; revealed < 192; revealed += 24) {
+      await more.click();
+      await matchButton(revealed + 1).and(page.locator(':focus')).waitFor();
+    }
+    await statusText('192 von 200 Treffern angezeigt').waitFor();
+    assert.equal(await dialog.getByText('Angezeigt werden die', { exact: false }).count(), 0);
+    await more.click();
+    await matchButton(193).and(page.locator(':focus')).waitFor();
+    await statusText(/^200 Treffer$/).waitFor();
+    assert.equal(await more.count(), 0);
+    await dialog.getByText(capHint, { exact: true }).waitFor();
+    assert.equal(await dialog.getByRole('status').filter({ hasText: 'Angezeigt werden' }).count(), 0, 'The cap hint is not a live announcement');
+    assert.equal(await shown(), 200);
+    const openedAll = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/images/search');
+    await dialog.getByRole('button', { name: 'Alle 200 Treffer in Bilder öffnen', exact: true }).click();
+    const selected = (await openedAll).postDataJSON().selection.image_ids;
+    assert.deepEqual(selected, generated(200, 930000).map((item) => item.id), 'All matches open, not only the revealed ones');
     await page.getByRole('button', { name: 'Treffer der Inhaltssuche entfernen' }).waitFor();
 
     await page.route('**/api/imports', (route) => route.request().method() === 'POST'
