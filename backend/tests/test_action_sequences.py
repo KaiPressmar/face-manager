@@ -22,9 +22,12 @@ from __future__ import annotations
 import os
 import time
 import unittest
+from contextlib import closing
 
 from backend import app
+from backend.db import schema
 from backend.services import person_face_scoring, person_suggestions
+from backend.services.inbox_placement import count_pending_inbox_placements
 from backend.tests.action_sequence_support import (
     ISSUE_EMPTY_PERSON,
     OPEN_ISSUES,
@@ -280,14 +283,38 @@ def do_roundtrip(run):
     return f"{label}, then {redo_label}"
 
 
+_QUEUE_SETTLE_SECONDS = 0.2
+
+
+def _queue_settled(task) -> bool:
+    if task is not None and task.get("status") not in ("completed", "failed", "cancelled", "error", "idle"):
+        return False
+    with closing(schema.get_conn()) as conn:
+        return count_pending_inbox_placements(conn) == 0
+
+
 def _wait_for_queue(run):
+    """Wait until the queue and its follow-up work are done.
+
+    A finished regroup queues face placement from its success handler, a moment
+    after the task reports completion; reading in that gap sees groups that are
+    still moving. Settled means: no active task and no queued placement, for the
+    same task, over a short quiet window.
+    """
     deadline = time.monotonic() + 120
+    quiet_since, quiet_task = None, None
     while time.monotonic() < deadline:
         task = app.auto_cluster_queue.snapshot().get("task")
-        if task is None or task.get("status") in ("completed", "failed", "cancelled", "error", "idle"):
-            if task is not None and task.get("status") in ("failed", "error"):
-                run.violation(f"background recluster failed: {task.get('last_error')}")
-            return
+        if task is not None and task.get("status") in ("failed", "error"):
+            run.violation(f"background recluster failed: {task.get('last_error')}")
+        task_id = task.get("id") if task else None
+        if _queue_settled(task):
+            if quiet_since is None or quiet_task != task_id:
+                quiet_since, quiet_task = time.monotonic(), task_id
+            elif time.monotonic() - quiet_since >= _QUEUE_SETTLE_SECONDS:
+                return
+        else:
+            quiet_since = None
         time.sleep(0.01)
     run.violation("background recluster did not finish within 120 s")
 

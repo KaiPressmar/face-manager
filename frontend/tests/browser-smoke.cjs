@@ -105,6 +105,15 @@ async function assertFocusInDialog(page, dialog) {
 
 async function assertTabTrap(page, dialog) {
   const focusable = dialog.locator(':is(a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])):visible');
+  // A dialog can still add or enable controls while its content loads; test the trap on the settled set.
+  const controls = () => focusable.evaluateAll((elements) => elements.map((element) => element.outerHTML.length).join(','));
+  let previous = await controls();
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    await page.waitForTimeout(100);
+    const current = await controls();
+    if (current === previous) break;
+    previous = current;
+  }
   const first = focusable.first();
   const last = focusable.last();
   await first.focus();
