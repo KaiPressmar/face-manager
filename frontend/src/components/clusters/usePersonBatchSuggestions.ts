@@ -202,8 +202,13 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
     }
   }, [hidden, merge, scope, update]);
 
-  const scheduleReload = useCallback((delay = RELOAD_DELAY_MS) => {
-    if (!visibleRef.current) {
+  const scheduleReload = useCallback((delay = RELOAD_DELAY_MS, force = false) => {
+    // Out of sight a settled list only becomes outdated. A list that still waits for the
+    // computation (or failed) is reloaded, or its tab keeps saying „wird berechnet …“ after the
+    // result is ready.
+    const current = stateRef.current;
+    const needsAnswer = !current.loaded || current.pending || Boolean(current.error);
+    if (!visibleRef.current && !force && !needsAnswer) {
       stale.current = true;
       return;
     }
@@ -287,6 +292,9 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
       callbacks.current.onMessage("error", error instanceof Error ? error.message : "Weitere Personen konnten nicht geladen werden.");
     }
   }, [hidden, scope, update]);
+
+  /** Undo and redo change what an earlier accept settled; listed persons must not stay hidden. */
+  const forgetSettled = useCallback(() => { settled.current.clear(); }, []);
 
   const setActive = useCallback((id: number) => update((current) => ({ ...current, activeId: id })), [update]);
 
@@ -443,7 +451,8 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
         inFlight.current.delete(id);
         setProgress(id, null);
         echo.settle(write, ["batch"]);
-        scheduleReload();
+        // The caller usually leaves this view after accepting; learn the new state either way.
+        scheduleReload(RELOAD_DELAY_MS, true);
       }
     });
     return true;
@@ -496,6 +505,8 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
       const reason = event?.reason;
       echo.note(reason);
       if (reason === "background_progress" || reason === "library_identity") return;
+      // An undone accept brings the person back with the same token; nothing may stay hidden.
+      if (reason === "undo_face_action" || reason === "redo_face_action") settled.current.clear();
       if (reason === "database_import") {
         request.current?.abort();
         request.current = undefined;
@@ -565,7 +576,7 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
 
   return {
     state, active, reload, loadMoreGroups, loadMorePersons, setActive, toggleFace, toggleGroup, markUnavailable,
-    retryUnavailable, skip, accept, dismissExcluded, loadedFaceCount,
+    retryUnavailable, skip, accept, dismissExcluded, loadedFaceCount, forgetSettled,
   };
 }
 

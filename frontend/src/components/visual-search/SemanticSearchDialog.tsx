@@ -110,7 +110,7 @@ export default function SemanticSearchDialog({ scope, onClose }: {
       {canSearch && result && <section className="visual-search-dialog__matches">
         <h3>Treffer</h3>
         <p role="status">{result.items.length ? countWithLabel(result.items.length, "Treffer", "Treffer") : "Keine Treffer im gewählten Bereich."}
-          {partialResult && " Durchsucht wurden die bereits vorbereiteten Fotos."}
+          {partialResult && ". Durchsucht wurden die bereits vorbereiteten Fotos."}
         </p>
         <ol className="visual-search-dialog__matches-grid">
           {result.items.map((item) => <li key={item.id} className="visual-search-dialog__match-item">

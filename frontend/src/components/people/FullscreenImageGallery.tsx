@@ -88,6 +88,8 @@ export interface GalleryImage {
   directory?: string;
   image_width?: number | null;
   image_height?: number | null;
+  /** Capture date as stored in the library. */
+  created_at?: string | null;
   location_count: number;
   locations: GalleryLocation[];
   faces: GalleryFace[];
@@ -205,6 +207,9 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const locationPaths = image.locations.length > 0
     ? image.locations.map((location) => location.path) : [image.image_path].filter(Boolean);
   const { image_width: imageWidth, image_height: imageHeight } = image;
+  const capturedAt = image.created_at ? new Date(image.created_at) : undefined;
+  const capturedLabel = capturedAt && Number.isFinite(capturedAt.getTime())
+    ? capturedAt.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" }) : undefined;
   const originalUrl = imageFileUrl(image.id);
   // A return to a photo starts a new visit even if the intervening photo
   // had not finished loading before the user navigated back.
@@ -499,6 +504,11 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             <option value="wide">Breit</option>
           </select>
         </label>
+        {(capturedLabel || (imageWidth && imageHeight)) && <dl className="gallery-facts">
+          {capturedLabel && <div><dt>Aufnahmedatum</dt><dd>{capturedLabel}</dd></div>}
+          {imageWidth && imageHeight && <div><dt>Bildgröße</dt>
+            <dd>{imageWidth.toLocaleString("de-DE")} × {imageHeight.toLocaleString("de-DE")} Pixel</dd></div>}
+        </dl>}
         <div className="gallery-actions">
           <button type="button" className={showFaces ? "gallery-action--active" : ""}
             aria-pressed={showFaces} onClick={() => setShowFaces((current) => !current)}>

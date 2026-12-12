@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ClusterSummary, FaceReviewGroupSummary, faceCropUrl } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { comparePersons, matchesPerson, personAccessibleName } from "../../utils/personNameCore";
 import { usePersonStore } from "../../utils/personNames";
+import { initialPersonClusterRange, personRangeAroundActive } from "../../utils/personClusterWindow";
+import { extendRangeDown, extendRangeUp, type SectionRange } from "../../utils/sectionWindow";
 import { OPEN_GROUP_SIZES, OPEN_GROUP_SORTS, type OpenGroupSize, type OpenGroupSort } from "./openGroupFilters";
 import "./cluster-list.css";
 
@@ -59,7 +61,91 @@ interface ClusterListProps {
   onToggleGroup?: (clusterId: number) => void;
   onSelectGroups?: (clusterIds: number[], selected: boolean) => void;
   selectionPanel?: React.ReactNode;
+  /** Reports whether a search in "Ohne Namen" matches no group at all. */
+  onOpenSearchEmpty?: (empty: boolean) => void;
 }
+
+/** True while the background pass is still placing a temporary group. */
+export const isPlacementPending = (cluster: ClusterSummary) => cluster.placement_pending === true;
+
+const scrollParent = (node: HTMLElement | null): HTMLElement | null => {
+  for (let el = node?.parentElement ?? null; el; el = el.parentElement) {
+    const overflow = getComputedStyle(el).overflowY;
+    if (overflow === "auto" || overflow === "scroll") return el;
+  }
+  return null;
+};
+
+interface PersonClusterWindowProps {
+  clusters: ClusterSummary[];
+  selected: number | null;
+  renderCard: (cluster: ClusterSummary) => React.ReactNode;
+}
+
+/** Renders only a bounded window of a person's subgroups, around the selected one. */
+const PersonClusterWindow: React.FC<PersonClusterWindowProps> = ({ clusters, selected, renderCard }) => {
+  const total = clusters.length;
+  const [stored, setStored] = useState<SectionRange>(() => initialPersonClusterRange(total));
+  const activeIndex = selected === null ? -1 : clusters.findIndex((cluster) => cluster.cluster_id === selected);
+  // Derived during render so the selected card is never missing, even for one frame.
+  const range = useMemo(() => personRangeAroundActive(stored, total, activeIndex), [stored, total, activeIndex]);
+  useEffect(() => {
+    if (range.start !== stored.start || range.end !== stored.end) setStored(range);
+  }, [range, stored]);
+
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const anchor = useRef<{ id: number; top: number } | null>(null);
+  const topRef = useRef<HTMLButtonElement | null>(null);
+  const bottomRef = useRef<HTMLButtonElement | null>(null);
+  const extendUp = () => {
+    const first = rootRef.current?.querySelector<HTMLElement>("[data-cluster-id]");
+    anchor.current = first ? { id: Number(first.dataset.clusterId), top: first.getBoundingClientRect().top } : null;
+    setStored(extendRangeUp(range, total));
+  };
+  const extendDown = () => setStored(extendRangeDown(range, total));
+  // Keep the card under the pointer in place when cards appear above it.
+  useLayoutEffect(() => {
+    const saved = anchor.current;
+    anchor.current = null;
+    if (!saved) return;
+    const node = rootRef.current?.querySelector<HTMLElement>(`[data-cluster-id="${saved.id}"]`);
+    const scroller = scrollParent(node ?? null);
+    if (node && scroller) scroller.scrollTop += node.getBoundingClientRect().top - saved.top;
+  }, [range.start]);
+
+  const upVisible = range.start > 0;
+  const downVisible = range.end < total;
+  useEffect(() => {
+    if (typeof IntersectionObserver !== "function") return;
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        if (entry.target === topRef.current) extendUp();
+        else if (entry.target === bottomRef.current) extendDown();
+      }
+    }, { rootMargin: "200px 0px" });
+    if (topRef.current) observer.observe(topRef.current);
+    if (bottomRef.current) observer.observe(bottomRef.current);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [range.start, range.end, total, upVisible, downVisible]);
+
+  return (
+    <div className="cluster-person-tree__clusters" role="group" ref={rootRef}>
+      {upVisible && (
+        <button className="cluster-nav-load-more" type="button" ref={topRef} onClick={extendUp}>
+          Frühere Gruppen anzeigen
+        </button>
+      )}
+      {clusters.slice(range.start, range.end).map((cluster) => renderCard(cluster))}
+      {downVisible && (
+        <button className="cluster-nav-load-more" type="button" ref={bottomRef} onClick={extendDown}>
+          Weitere {Math.min(total - range.end, 25)} Gruppen anzeigen
+        </button>
+      )}
+    </div>
+  );
+};
 
 const ClusterList: React.FC<ClusterListProps> = ({
   mode,
@@ -93,6 +179,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
   onToggleGroup,
   onSelectGroups,
   selectionPanel,
+  onOpenSearchEmpty,
 }) => {
   const safeClusters = Array.isArray(clusters) ? clusters : [];
   const clusterRefs = useRef<Record<number, HTMLButtonElement | null>>({});
@@ -177,7 +264,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
     }))
     .filter((entry) => entry.clusters.length > 0);
 
-  const unknownClusters = safeClusters.filter((cluster) => {
+  const matchesUnknown = (cluster: ClusterSummary) => {
     if ((cluster.person_name || "").trim()) {
       return false;
     }
@@ -185,14 +272,20 @@ const ClusterList: React.FC<ClusterListProps> = ({
     const customClusterLabel = cluster.cluster_label?.trim() || "";
     const suggested = suggestedNames?.get(cluster.cluster_id);
     return (
-      cluster.cluster_id === selected ||
       (suggested ? matchesPersonSearch(suggested) : false) ||
       matchesSearch(UNKNOWN_PERSON_LABEL) ||
       matchesSearch(clusterLabel) ||
       matchesSearch(String(cluster.cluster_id)) ||
       (customClusterLabel ? matchesSearch(customClusterLabel) : false)
     );
-  });
+  };
+  // A search without any hit shows the empty state, not the group that happens to be open.
+  const unknownHits = safeClusters.filter(matchesUnknown);
+  const openSearchEmpty = mode === "open" && normalizedSearch !== "" && unknownHits.length === 0;
+  const unknownClusters = openSearchEmpty ? [] : safeClusters.filter(
+    (cluster) => !(cluster.person_name || "").trim() && (cluster.cluster_id === selected || matchesUnknown(cluster)),
+  );
+  useEffect(() => { onOpenSearchEmpty?.(openSearchEmpty); }, [onOpenSearchEmpty, openSearchEmpty]);
 
   const allReviewEntries = reviewGroups
     .filter((group) => group.group_key !== "unassigned")
@@ -251,17 +344,21 @@ const ClusterList: React.FC<ClusterListProps> = ({
     }
   }, [selectedGroupName]);
 
+  const personEntryKey = personEntries.map((entry) => entry.personName).join("\u0000");
+  const personEntryNames = useMemo(() => (personEntryKey ? personEntryKey.split("\u0000") : []), [personEntryKey]);
   useEffect(() => {
     if (openSectionKey !== "persons") {
       return;
     }
-    if (personEntries.length === 0) {
-      setExpandedPersonNames({});
+    // `personEntries` is a new array on every render; a state update must keep its
+    // identity when nothing changes, or this effect re-triggers itself endlessly.
+    if (personEntryNames.length === 0) {
+      setExpandedPersonNames((current) => (Object.keys(current).length ? {} : current));
       return;
     }
 
     setExpandedPersonNames((current) => {
-      const visiblePersonNames = new Set(personEntries.map((entry) => entry.personName));
+      const visiblePersonNames = new Set(personEntryNames);
       const keptEntries = Object.entries(current).filter(([personName]) =>
         visiblePersonNames.has(personName),
       );
@@ -269,9 +366,9 @@ const ClusterList: React.FC<ClusterListProps> = ({
       if (keptEntries.some(([, isExpanded]) => isExpanded)) {
         return removedHiddenPerson ? Object.fromEntries(keptEntries) : current;
       }
-      return { ...Object.fromEntries(keptEntries), [personEntries[0].personName]: true };
+      return { ...Object.fromEntries(keptEntries), [personEntryNames[0]]: true };
     });
-  }, [openSectionKey, personEntries]);
+  }, [openSectionKey, personEntryNames]);
 
   if (isLoading) {
     return (
@@ -301,6 +398,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
       <button
         key={cluster.cluster_id}
         type="button"
+        data-cluster-id={cluster.cluster_id}
         className={`cluster-person-browser__cluster-card${portrait ? " cluster-list-row--with-portrait" : ""}`}
         ref={(node) => {
           clusterRefs.current[cluster.cluster_id] = node;
@@ -326,6 +424,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
           <small>
             {countWithLabel(cluster.face_count, "Gesicht", "Gesichter")}{Boolean(newFaceCounts?.[cluster.cluster_id]) && ` · ${newFaceCounts?.[cluster.cluster_id]} neu`}
             {suggested && ` · Vorschlag: ${personInfo(suggested).label ?? suggested}`}
+            {isPlacementPending(cluster) && " · Wird einsortiert …"}
           </small>
         </span>
       </button>
@@ -474,9 +573,12 @@ const ClusterList: React.FC<ClusterListProps> = ({
                           </span>
                         </button>
                         {isExpanded && (
-                          <div className="cluster-person-tree__clusters" role="group">
-                            {clusters.map((cluster) => renderClusterCard(cluster))}
-                          </div>
+                          <PersonClusterWindow
+                            key={`${personName}\u0000${normalizedSearch}`}
+                            clusters={clusters}
+                            selected={selected}
+                            renderCard={renderClusterCard}
+                          />
                         )}
                       </div>
                     );

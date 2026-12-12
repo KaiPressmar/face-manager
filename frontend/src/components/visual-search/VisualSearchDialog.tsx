@@ -315,7 +315,7 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
         {items && <section aria-labelledby={`${headingId}-matches`} className="visual-search-dialog__matches">
           <h3 id={`${headingId}-matches`}>Ähnliche Fotos</h3>
           <p role="status">{items.length ? countWithLabel(items.length, "Treffer", "Treffer") : "Keine deutliche Bildähnlichkeit gefunden."}
-            {partialResult && " Durchsucht wurden die bereits vorbereiteten Fotos."}
+            {partialResult && ". Durchsucht wurden die bereits vorbereiteten Fotos."}
           </p>
           {!!items.length && <ol className="visual-search-dialog__matches-grid">
             {items.map((item) => <li key={item.id} className="visual-search-dialog__match-item">

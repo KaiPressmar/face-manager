@@ -23,6 +23,20 @@ from ..services.search_keys import location_search_keys
 
 logger = logging.getLogger("face_manager.db.migrations")
 
+# Photo changes that person suggestions depend on. As in capture_evidence, a
+# capture time marked conflicting or unavailable counts as none, so a metadata
+# retry that only relabels a missing time does not start a new suggestion pass.
+_EFFECTIVE_CAPTURE = "CASE WHEN {row}.capture_time_source IN ('conflict', 'unavailable') THEN NULL ELSE {row}.{column} END"
+IMAGE_CAPTURE_EVIDENCE_TRIGGER = f"""AFTER UPDATE OF content_hash, visual_hash, captured_at,
+                                      captured_at_utc, capture_time_source, directory ON image
+                                      WHEN OLD.content_hash IS NOT NEW.content_hash
+                                        OR OLD.visual_hash IS NOT NEW.visual_hash
+                                        OR OLD.directory IS NOT NEW.directory
+                                        OR ({_EFFECTIVE_CAPTURE.format(row="OLD", column="captured_at")})
+                                           IS NOT ({_EFFECTIVE_CAPTURE.format(row="NEW", column="captured_at")})
+                                        OR ({_EFFECTIVE_CAPTURE.format(row="OLD", column="captured_at_utc")})
+                                           IS NOT ({_EFFECTIVE_CAPTURE.format(row="NEW", column="captured_at_utc")})"""
+
 BASELINE_SCHEMA_VERSION = 1
 LIBRARY_NEWER_THAN_APP = "library_newer_than_app"
 PRE_MIGRATION_BACKUP_DIR = "pre-migration-backups"
@@ -157,11 +171,66 @@ def _add_person_batch_dismissals(conn: sqlite3.Connection) -> None:
     )
 
 
+def _add_deferred_review_state(conn: sqlite3.Connection) -> None:
+    """Support short review writes and an exact undo of newly created persons.
+
+    ``face_inbox_placement`` lists unnamed faces whose placement into an
+    existing group runs after the write, outside the library lock. The
+    excluded group is the one the person just took the face out of; it has no
+    foreign key because groups come and go during regrouping.
+
+    ``face_action_created_person`` remembers which person an undoable action
+    created, so undoing it can remove the person again instead of leaving an
+    empty profile.
+    """
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS face_inbox_placement (
+            face_id INTEGER PRIMARY KEY REFERENCES face(id) ON DELETE CASCADE,
+            excluded_cluster_id INTEGER,
+            queued_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS face_action_created_person (
+            action_id TEXT NOT NULL REFERENCES face_action_history(id) ON DELETE CASCADE,
+            person_id INTEGER NOT NULL,
+            person_name TEXT NOT NULL,
+            PRIMARY KEY (action_id, person_id)
+        ) WITHOUT ROWID
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_face_person_rejection_person ON face_person_rejection(person_id)"
+    )
+    conn.execute(
+        """CREATE INDEX IF NOT EXISTS idx_face_assignment_metadata_trusted_person
+           ON face_assignment_metadata(trusted_person_id)"""
+    )
+
+
+def _ignore_relabelled_missing_capture_times(conn: sqlite3.Connection) -> None:
+    """Start a suggestion pass only when a photo's effective capture time changes."""
+    conn.execute("DROP TRIGGER IF EXISTS person_suggestion_image_capture_evidence")
+    conn.execute(
+        f"""CREATE TRIGGER person_suggestion_image_capture_evidence {IMAGE_CAPTURE_EVIDENCE_TRIGGER}
+            BEGIN UPDATE person_suggestion_state
+                SET generation = generation + 1 WHERE id = 1;
+            END"""
+    )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(2, "Record the embedding space of stored faces", _add_face_embedding_space),
     Migration(3, "Track photos whose analysis ended the app", _add_import_crash_tracking),
     Migration(4, "Precompute photo search keys for filenames and folders", _add_photo_search_keys),
     Migration(5, "Remember declined per-face person batch suggestions", _add_person_batch_dismissals),
+    Migration(6, "Defer unnamed face placement and remember persons created by an action",
+              _add_deferred_review_state),
+    Migration(7, "Ignore metadata retries that only relabel a missing capture time",
+              _ignore_relabelled_missing_capture_times),
 )
 SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else BASELINE_SCHEMA_VERSION
 

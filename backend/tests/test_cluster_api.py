@@ -1,7 +1,9 @@
 import unittest
+from contextlib import closing
 from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 from backend import app
 from backend.services.cache import app_cache
@@ -31,15 +33,17 @@ class ClusterApiTest(unittest.TestCase):
         self.assertEqual(app.api_cancel_autocluster_task("task-1")["task"]["status"], "cancelling")
         self.assertEqual(app.api_delete_autocluster_task("task-1"), {"status": "removed"})
 
-    @patch("backend.app.list_cluster_summaries")
-    def test_clusters_returns_compact_summaries(self, list_cluster_summaries):
-        list_cluster_summaries.return_value = [
+    @patch("backend.services.cluster_overview._library_generation", return_value=1)
+    @patch("backend.services.cluster_overview.load_cluster_summaries")
+    def test_clusters_returns_compact_summaries(self, load_cluster_summaries, _generation):
+        load_cluster_summaries.return_value = [
             {"cluster_id": 7, "person_name": "Anna", "face_count": 12}
         ]
 
-        result = app.api_clusters()
+        with closing(TestClient(app.app)) as client:
+            result = client.get("/api/clusters").json()
 
-        list_cluster_summaries.assert_called_once_with()
+        load_cluster_summaries.assert_called_once()
         self.assertEqual(result[0]["cluster_id"], 7)
         self.assertEqual(result[0]["face_count"], 12)
 

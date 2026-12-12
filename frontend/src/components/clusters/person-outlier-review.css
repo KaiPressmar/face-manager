@@ -238,6 +238,17 @@
   font-size: 1.2rem;
 }
 
+/* The dialog scrolls, so a floating list would be cut off after a line or two and hide the confirm button. */
+.person-outliers__dialog .cluster-assign-bar {
+  align-items: flex-start;
+}
+
+.person-outliers__dialog .cluster-person-combobox__menu {
+  position: static;
+  margin-block-start: 4px;
+  max-block-size: min(240px, calc(35dvh / var(--app-view-scale, 1)));
+}
+
 @media (max-width: 600px) {
   .person-outliers__grid {
     grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 1fr));

@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from backend import app
+from backend.tests.router_endpoints import api_assignment_review
 from backend.db import schema
 from backend.services import assignment_review as review
 from backend.services.assignment_review_metadata import dismiss_evidence
@@ -76,8 +77,8 @@ class WeakPairReviewTest(unittest.TestCase):
         self.pair(5, .4)
         self.pair(7, duplicate=True)
         second_cluster, second_ids = self.pair(9)
-        self.assertEqual(app.api_assignment_review()["items"], [])
-        result = app.api_assignment_review(include_weak_pairs=True)
+        self.assertEqual(api_assignment_review()["items"], [])
+        result = api_assignment_review(include_weak_pairs=True)
         self.assertNotIn("background_status", result)
         self.assertEqual([[face["face_id"] for face in item["faces"]] for item in result["items"]], [ids, second_ids])
         self.assertIsNone(result["items"][0]["person_id"])
@@ -98,8 +99,8 @@ class WeakPairReviewTest(unittest.TestCase):
         self.conn.execute("UPDATE face SET bbox_x = 100 WHERE id = ?", (ids[1],))
         self.face(group, 3, 1)
         self.conn.commit()
-        self.assertEqual(app.api_assignment_review()["items"], [])
-        [hint] = app.api_assignment_review(include_weak_pairs=True)["items"]
+        self.assertEqual(api_assignment_review()["items"], [])
+        [hint] = api_assignment_review(include_weak_pairs=True)["items"]
         self.assertEqual(hint["kind"], "unnamed_copy_conflict")
         self.assertEqual(hint["reason_code"], "distinct_faces_unnamed_exact_copies")
         self.assertEqual([face["face_id"] for face in hint["faces"]], ids)

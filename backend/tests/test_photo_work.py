@@ -37,6 +37,31 @@ class PhotoWorkTest(unittest.TestCase):
         self.work.close()
         self.assertFalse(self.work.writes_idle())
 
+    def test_steady_reads_only_delay_patient_background_work(self):
+        self.assertTrue(self.work.begin_request(foreground=True, mutation=False))
+        self.assertFalse(self.work.may_start_background("person-suggestions", 10))
+        with self.work.slot("person-suggestions", read_patience=10) as admitted:
+            self.assertFalse(admitted)
+        self.now += 10
+        with self.work.slot("other") as admitted:
+            self.assertFalse(admitted)  # Without patience reads still hold work back.
+        self.assertTrue(self.work.may_start_background("person-suggestions", 10))
+        with self.work.slot("person-suggestions", read_patience=10) as admitted:
+            self.assertTrue(admitted)
+        # Admission restarts the wait; a write blocks it in any case.
+        self.assertFalse(self.work.may_start_background("person-suggestions", 10))
+        self.assertTrue(self.work.begin_request(foreground=True, mutation=True))
+        self.now += 20
+        self.assertFalse(self.work.may_start_background("person-suggestions", 10))
+        self.assertTrue(self.work.accepting_background())
+        self.work.end_request(foreground=True, mutation=True)
+        self.assertTrue(self.work.may_start_background("person-suggestions", 10))
+        self.work.end_request(foreground=True, mutation=False)
+        self.now += 1
+        self.assertTrue(self.work.may_start_background("person-suggestions", 10))
+        self.work.close()
+        self.assertFalse(self.work.accepting_background())
+
     def test_boost_has_one_bounded_lane_during_visible_reads_and_expires(self):
         self.work.boost()
         status = self.work.status()

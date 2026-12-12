@@ -17,6 +17,7 @@ import { WorkspaceNavigationContext } from "./hooks/useWorkspaceNavigation";
 import { startPersonStore } from "./utils/personNames";
 import ErrorBoundary from "./components/shared/ErrorBoundary";
 import { hasGeoPhotoSelection, type GeoPhotoSelection } from "./utils/geoPhotoSelection";
+import { useReviewShortcuts } from "./utils/reviewShortcuts";
 import WhatsNewModal from "./components/shared/WhatsNewModal";
 import UpdateAvailableModal from "./components/shared/UpdateAvailableModal";
 import {
@@ -565,6 +566,7 @@ const App: React.FC = () => {
                   navigationTarget={clusterNavigationTarget}
                   active={active && !directory && !assignments}
                   sharedLibrary={sharedLibrary}
+                  useShortcuts={useReviewShortcuts}
                   onNavigateReview={handleNavigateReview}
                   onLeaveSharedReview={handleLeaveSharedReview}
                 />

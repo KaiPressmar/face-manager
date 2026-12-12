@@ -28,6 +28,7 @@ from .face_image_quality import face_comparison_quality
 from .face_thumbnails import delete_face_thumbnail, write_face_thumbnails
 from .image_thumbnails import write_image_thumbnail
 from .photo_work import PhotoWork
+from .location_aliases import rebase_paths
 from .search_keys import location_search_keys
 from .comparable_embeddings import comparable_embedding_condition
 from .photo_identity import (
@@ -679,6 +680,9 @@ class ImportProcessor:
                 "complete": scan_finished and not scan_failed,
             }
             progress_callback({"unsupported_format_scan": format_scan})
+        # A folder opened through a symlink alias must not register a second
+        # location for files that already live under the real folder.
+        image_paths = rebase_paths(folder, image_paths)
         if not image_paths and scan_failed:
             check_import_source(folder)
             raise ImportFailed("Es konnten keine Bilder aus den nicht erreichbaren Pfaden gelesen werden.")

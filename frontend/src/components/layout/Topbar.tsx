@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { AppPage } from "../../App";
 import { fetchRuntimeInfo, type ImportQueueState, type SharedLibraryState } from "../../utils/api";
 import { useTheme } from "../../theme/ThemeContext";
@@ -129,12 +129,16 @@ const Topbar: React.FC<{
     }
   }, [action, onImportStateChange]);
 
+  // Read at drop time: the dialog can be visible before an effect would re-subscribe.
+  const showImportRef = useRef(showImport);
+  useLayoutEffect(() => { showImportRef.current = showImport; }, [showImport]);
+
   useEffect(() => {
     const receiveFolders = (event: Event) => {
       const dropped = (event as CustomEvent<{ paths: string[]; ignored: number }>).detail;
       if (!dropped || !Array.isArray(dropped.paths)) return;
       const modal = topNavigationDialog();
-      if (modal && (!showImport || !modal.classList.contains("folder-picker-modal"))) return;
+      if (modal && (!showImportRef.current || !modal.classList.contains("folder-picker-modal"))) return;
       if (!modal) importButton.current?.focus();
       setDroppedFolders((previous) => ({
         paths: [...new Set([...(previous?.paths ?? []), ...dropped.paths])],
@@ -145,7 +149,7 @@ const Topbar: React.FC<{
     };
     window.addEventListener("face-manager:folder-drop", receiveFolders);
     return () => window.removeEventListener("face-manager:folder-drop", receiveFolders);
-  }, [onImportStateChange, showImport]);
+  }, [onImportStateChange]);
 
   useEffect(() => {
     let cancelled = false;

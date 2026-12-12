@@ -103,11 +103,11 @@ Mit **Bei Inaktivität automatisch beschleunigen** gibst du Hintergrundaufgaben 
 
 ![Importdialog mit ausgewählten Bilderordnern](docs/screenshots/import-sources.webp)
 
-![Blick durch North Window auf Turret Arch in der Vollbildgalerie mit geöffneten Bilddetails und der Aktion Ähnliche Fotos](docs/screenshots/photo-gallery.webp)
+![Blick durch North Window auf Turret Arch in der Vollbildgalerie mit geöffneten Bilddetails zu Aufnahmedatum, Bildgröße und Speicherort sowie den Aktionen Favorit und Ähnliche Fotos](docs/screenshots/photo-gallery.webp)
 
 Unter **Bilder → Ordner verwalten** findest du deine Bilderordner auch nach dem Löschen der Importhistorie. In der Desktop-Anwendung zeigt **Ordner öffnen** den Speicherort im Dateimanager. Mit **Jetzt prüfen** suchst du nach neuen Fotos und Unterordnern. Anschließend kannst du **Neue Fotos importieren** wählen oder den automatischen Import für diesen Ordner aktivieren. Für Ordner, die aus einer älteren Importhistorie übernommen wurden, kannst du **Automatisch prüfen** einschalten.
 
-Wenn eine zweite oder externe Festplatte beim Start fehlt, erscheint der Speicherort unter **Aktivitäten**. Binde den Datenträger über den Dateimanager wieder ein. Face Manager prüft die Verbindung automatisch. Mit **Jetzt erneut prüfen** kannst du die Prüfung sofort anstoßen. Sobald die Quelle bestätigt ist, verschwindet ihre Warnung. Die offene Galerie lädt fehlgeschlagene Vorschauen von dort erneut. Falls du den Ordner verschoben hast, verwende **Speicherort ändern** unter **Bilder → Ordner verwalten**.
+Wenn eine zweite oder externe Festplatte beim Start fehlt, erscheint der Speicherort unter **Aktivitäten**. Binde den Datenträger über den Dateimanager wieder ein. Face Manager prüft die Verbindung automatisch. Fehlt nur der Ordner und ist der Datenträger verbunden, lautet die Meldung **Bilderordner nicht erreichbar**. Mit **Jetzt erneut prüfen** kannst du die Prüfung sofort anstoßen. Sobald die Quelle bestätigt ist, verschwindet ihre Warnung. Die offene Galerie lädt fehlgeschlagene Vorschauen von dort erneut. Falls du den Ordner verschoben hast, verwende **Speicherort ändern** unter **Bilder → Ordner verwalten**.
 
 Bleibt ein Datenträger absichtlich getrennt, wähle unter **Aktivitäten** die Aktion **Warnung ausblenden**. Face Manager prüft den Speicherort weiter. Mit **Speicherwarnungen wieder anzeigen** holst du die Warnung zurück.
 
@@ -148,7 +148,7 @@ Face Manager zeigt überall einen kurzen Namen: den Spitznamen, sonst den ersten
 <details>
 <summary>Vorschläge</summary>
 
-**Pro Person** fasst alle passenden unbenannten Gesichter einer Person auf einer Karte zusammen, auch einzelne Gesichter und Kleinstgruppen, etwa „120 Gesichter in 40 Gruppen sehen aus wie Anna“. Alles ist vorausgewählt. Wähle Unpassendes per Klick oder Leertaste ab; **X** wählt die ganze Gruppe ab, **J** und **K** springen zur nächsten oder vorigen Gruppe. Mit **Enter** oder der Hauptschaltfläche, etwa **Alle 120 Gesichter „Anna“ zuordnen**, ordnest du alle vorgeschlagenen Gesichter in einem Schritt zu, auch in Gruppen, die du noch nicht angesehen hast. Abgewählte Gesichter bleiben außen vor. Danach erscheint die nächste Person. **Nur angesehene Gruppen zuordnen** beschränkt sich auf die bereits geladenen Gruppen; weitere laden beim Scrollen. **Nicht diese Person** sorgt dafür, dass die abgewählten Gesichter dieser Person nicht erneut vorgeschlagen werden. Solange Face Manager die Vorschläge noch berechnet, kannst du unter **Einzelne Gruppen** weiterarbeiten.
+**Pro Person** fasst alle passenden unbenannten Gesichter einer Person auf einer Karte zusammen, auch einzelne Gesichter und Kleinstgruppen, etwa „120 Gesichter in 40 Gruppen sehen aus wie Anna“. Alles ist vorausgewählt. Wähle Unpassendes per Klick oder Leertaste ab; **X** wählt die ganze Gruppe ab, **J** und **K** springen zur nächsten oder vorigen Gruppe. Mit **Enter** oder der Hauptschaltfläche, etwa **Alle 120 Gesichter „Anna“ zuordnen**, ordnest du alle vorgeschlagenen Gesichter in einem Schritt zu, auch in Gruppen, die noch nicht geladen sind. Abgewählte Gesichter bleiben außen vor. Danach erscheint die nächste Person. **Nur geladene Gruppen zuordnen** beschränkt sich auf die bereits geladenen Gruppen; weitere laden beim Scrollen. **Nicht diese Person** sorgt dafür, dass die abgewählten Gesichter dieser Person nicht erneut vorgeschlagen werden. Solange Face Manager die Vorschläge noch berechnet, kannst du unter **Einzelne Gruppen** weiterarbeiten.
 
 Unter **Einzelne Gruppen** findest du mit **Person suchen** Vorschläge nach Vor-, Nach- oder Spitzname. Über **Sortierung** ordnest du die Personen von **A–Z** oder **Z–A**. Die Suche erfasst auch Vorschläge, die weiter unten in der Liste stehen.
 
@@ -175,13 +175,13 @@ Ein laufender Import lässt gültige Vorschläge bedienbar. Nach einer Bestätig
 
 Öffne eine Gruppe und markiere die passenden Gesichter. Gehören alle Gesichter zur selben Person, wähle **Ganze Gruppe auswählen**. Über **Aussortieren oder lösen** findest du weitere Aktionen für die Auswahl. In schmalen Fenstern kehrst du mit **Zur Gruppenliste** zur Auswahl zurück.
 
-Über **Reihenfolge** und **Größe** ordnest du die Liste nach der Anzahl der Gesichter oder zeigst nur Gruppen einer bestimmten Größe, etwa einzelne Gesichter. Mit den Häkchen vor den Gruppen oder per Schaltfläche für alle sichtbaren Gruppen wählst du mehrere Gruppen aus und ordnest sie gemeinsam einer Person zu oder sortierst sie als **Unbekannt** oder **Fehlerkennung** aus. Die Suche findet auch Gruppen, für die eine Person vorgeschlagen wird.
+Über **Reihenfolge** und **Größe** ordnest du die Liste nach der Anzahl der Gesichter oder zeigst nur Gruppen einer bestimmten Größe, etwa einzelne Gesichter. Mit den Häkchen vor den Gruppen oder per Schaltfläche für alle sichtbaren Gruppen wählst du mehrere Gruppen aus und ordnest sie gemeinsam einer Person zu oder sortierst sie als **Unbekannt** oder **Fehlerkennung** aus. Die Suche findet auch Gruppen, für die eine Person vorgeschlagen wird. Gilt der Vorschlag für genau die markierten Gesichter einer geöffneten Gruppe, zeigt das Namensfeld „Vermutlich: Name – Enter übernimmt“. Enter legt im Namensfeld nie eine neue Person an; dafür gibt es die eigene Schaltfläche.
 
 ![Gesichtsprüfung im Bereich Ohne Namen mit Reihenfolge, Größenfilter und zwei angehakten Gruppen zur gemeinsamen Zuordnung](docs/screenshots/people-unnamed.webp)
 
 ![Nach Größe sortierte und auf 4 bis 10 Gesichter gefilterte Gruppenliste mit Häkchen im schmalen Fenster](docs/screenshots/people-unnamed-list-compact.webp)
 
-![Geöffnete Gesichtsgruppe im schmalen Fenster mit markierten Gesichtern, Personensuche und Rückkehr zur Gruppenliste](docs/screenshots/people-review-compact.webp)
+![Geöffnete Gesichtsgruppe im schmalen Fenster mit markierten Gesichtern, Personensuche, dem Hinweis „Vermutlich: Eileen Collins – Enter übernimmt“ und Rückkehr zur Gruppenliste](docs/screenshots/people-review-compact.webp)
 
 ![Gesichtsprüfung eines Imports mit zwei markierten neuen und zwei älteren Gesichtern in derselben Gruppe](docs/screenshots/people-import-review.webp)
 
@@ -413,9 +413,9 @@ Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit 
 
 [Fotoindizes im schmalen Fenster](docs/screenshots/photo-index-activities-compact.webp)
 
-![Aktivitäten mit dem Grund für einen nicht erreichbaren Fotospeicher und einem wartenden Import](docs/screenshots/photo-source-unavailable.webp)
+![Aktivitäten mit der Warnung „Bilderordner nicht erreichbar“, dem Grund für den fehlenden Ordner und einem wartenden Import](docs/screenshots/photo-source-unavailable.webp)
 
-![Speicherwarnung im kompakten Aktivitätenmenü mit den Aktionen „Jetzt erneut prüfen“ und „Warnung ausblenden“](docs/screenshots/photo-source-unavailable-compact.webp)
+![Warnung „Bilderordner nicht erreichbar“ im kompakten Aktivitätenmenü mit den Aktionen „Jetzt erneut prüfen“ und „Warnung ausblenden“](docs/screenshots/photo-source-unavailable-compact.webp)
 
 ![Hardwarestatus der Gesichtserkennung unter Aktivitäten](docs/screenshots/hardware.webp)
 

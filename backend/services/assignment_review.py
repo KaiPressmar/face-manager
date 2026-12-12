@@ -66,6 +66,15 @@ def _table_names(conn):
     )}
 
 
+# Without this redundant cluster lookup SQLite walks every active face to find
+# one person's faces (several hundred milliseconds per person in large libraries).
+_PERSON_SCOPE = " AND p.id = ? AND f.cluster_id IN (SELECT id FROM cluster WHERE person_id = ?)"
+
+
+def _person_scope(person_id):
+    return _PERSON_SCOPE, (person_id, person_id)
+
+
 def _face_query(tables, *, unnamed=False):
     person_join = "LEFT JOIN" if unnamed else "JOIN"
     if _TABLES[0] in tables:
@@ -73,6 +82,10 @@ def _face_query(tables, *, unnamed=False):
                              metadata="LEFT JOIN face_assignment_metadata m ON m.face_id = f.id",
                              embedding=comparable_embedding())
     return _FACES.format(person_join=person_join, origin="NULL", trusted="0", metadata="", embedding=comparable_embedding())
+
+
+def assignment_origin(provenance):
+    return _ORIGIN.get(provenance, "unknown")
 
 
 def _box(row):
@@ -120,7 +133,7 @@ class _Face:
     def public(self):
         fields = ("face_id", "image_id", "cluster_id", "person_id", "person_name", "review_status", "filename")
         return {**{key: self.row[key] for key in fields},
-                "assignment_origin": _ORIGIN.get(self.row["provenance"], "unknown"), "is_trusted": self.trusted}
+                "assignment_origin": assignment_origin(self.row["provenance"]), "is_trusted": self.trusted}
 
     def evidence(self, *, uses_embedding):
         # Cluster IDs can change when faces are regrouped under the same person.
@@ -362,9 +375,13 @@ def _cap(limit):
 
 
 def _named_face_rows(conn, query, person_id, face_id, scan_after, scan_size):
-    filters = [("p.id =", person_id), ("f.id =", face_id), ("f.id >", scan_after)]
+    filters = [("f.id =", face_id), ("f.id >", scan_after)]
     values = [value for _, value in filters if value is not None]
     where = "".join(f" AND {operator} ?" for operator, value in filters if value is not None)
+    if person_id is not None:
+        scope, scope_values = _person_scope(person_id)
+        where += scope
+        values.extend(scope_values)
     return conn.execute(query + where + " ORDER BY f.id LIMIT ?", (*values, scan_size + 1)).fetchall()
 
 
@@ -379,10 +396,11 @@ def list_assignment_review_references(*, person_id, offset=0, limit=40, connecti
     """Return current named faces, preferring explicitly trusted examples."""
     offset, limit = max(0, offset), _cap(limit)
     with _snapshot(connection) as conn:
-        query = _face_query(_table_names(conn)) + " AND p.id = ?"
-        total = conn.execute(f"SELECT COUNT(*) FROM ({query})", (person_id,)).fetchone()[0]
+        scope, scope_values = _person_scope(person_id)
+        query = _face_query(_table_names(conn)) + scope
+        total = conn.execute(f"SELECT COUNT(*) FROM ({query})", scope_values).fetchone()[0]
         rows = conn.execute(query + " ORDER BY is_trusted DESC, f.id LIMIT ? OFFSET ?",
-                            (person_id, limit, offset)).fetchall()
+                            (*scope_values, limit, offset)).fetchall()
         return {"items": [_Face(row).public() for row in rows], "total": total, "has_more": offset + limit < total}
 
 
@@ -458,12 +476,12 @@ def _embedding_items(conn, query, targets, exclusions, rejected, reject_refs):
     complete = names_complete
     no_rejected_refs = """ AND NOT EXISTS (SELECT 1 FROM face_person_rejection r
                                             WHERE r.face_id = f.id AND r.person_id = p.id)""" if reject_refs else ""
-    reference_query = query + f" AND p.id = ? AND length({comparable_embedding()}) = ?" + no_rejected_refs
+    reference_query = query + _PERSON_SCOPE + f" AND length({comparable_embedding()}) = ?" + no_rejected_refs
     reference_query += " ORDER BY is_trusted DESC, f.id LIMIT ? OFFSET ?"
 
     @lru_cache(maxsize=64)
     def ref_pool(person_id):
-        rows = conn.execute(reference_query, (person_id, _EMBEDDING_BYTES, _MAX_REFS + 1, 0)).fetchall()
+        rows = conn.execute(reference_query, (person_id, person_id, _EMBEDDING_BYTES, _MAX_REFS + 1, 0)).fetchall()
         return _valid_references(rows[:_MAX_REFS]), len(rows) <= _MAX_REFS
 
     @lru_cache(maxsize=24)
@@ -475,7 +493,7 @@ def _embedding_items(conn, query, targets, exclusions, rejected, reject_refs):
         if short_list_complete:
             return examples
         remaining = _MAX_PROFILE_REFS - _MAX_REFS
-        rows = conn.execute(reference_query, (person_id, _EMBEDDING_BYTES, remaining + 1, _MAX_REFS)).fetchall()
+        rows = conn.execute(reference_query, (person_id, person_id, _EMBEDDING_BYTES, remaining + 1, _MAX_REFS)).fetchall()
         if len(rows) > remaining:
             complete = False
             return None
@@ -605,10 +623,10 @@ def _sort_review_items_by_person(items, person_sort):
 
 
 def list_assignment_review(*, person_id=None, face_id=None, offset=0, limit=40, scan_after=None,
-                           include_dismissed=False, connection=None, person_sort=None):
+                           include_dismissed=False, connection=None, person_sort=None, scan_size=None):
     """Return a deterministic page of findings from a bounded scan window."""
     offset, limit = max(0, offset), _cap(limit)
-    window = assignment_review_window(person_id=person_id, face_id=face_id, scan_after=scan_after,
+    window = assignment_review_window(person_id=person_id, face_id=face_id, scan_after=scan_after, scan_size=scan_size,
                                       include_dismissed=include_dismissed, connection=connection)
     items = window["items"]
     _sort_review_items_by_person(items, person_sort)
@@ -709,10 +727,10 @@ def profile_comparison_window(*, person_id=None, face_id=None, scan_after=None, 
         items = []
         checked, limited = 0, False
         for person in people[:_PROFILE_COMPARISON_SCAN]:
-            rows = conn.execute(query + f"""
-                AND p.id = ? AND length({comparable_embedding()}) = ?
+            rows = conn.execute(query + _PERSON_SCOPE + f"""
+                AND length({comparable_embedding()}) = ?
                 ORDER BY is_trusted DESC, f.id LIMIT ?
-            """, (person, _EMBEDDING_BYTES, _MAX_COMPARISON_REFS + 1)).fetchall()
+            """, (person, person, _EMBEDDING_BYTES, _MAX_COMPARISON_REFS + 1)).fetchall()
             if len(rows) > _MAX_COMPARISON_REFS:
                 limited = True
                 continue

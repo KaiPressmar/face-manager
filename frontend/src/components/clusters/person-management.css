@@ -50,6 +50,14 @@
   min-block-size: 44px;
 }
 
+/* The suggestions take their own room instead of floating over the dialog, which clips them:
+   the list scrolls on its own and the confirm button stays reachable below it. */
+.person-management .cluster-person-combobox__menu {
+  position: static;
+  margin-block-start: 4px;
+  max-block-size: min(240px, calc(35dvh / var(--app-view-scale, 1)));
+}
+
 .person-management__confirmation p,
 .person-management__form > p {
   margin: 0;

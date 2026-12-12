@@ -590,6 +590,9 @@ const BackgroundTasksStatus: React.FC<{
   const photoSourcesOffline = photoSourceStatus.unavailable.length > 0;
   const visibleSourceWarnings = photoSourceStatus.unavailable.filter((source) => !hiddenPaths.has(source.path));
   const showSourceWarning = visibleSourceWarnings.length > 0;
+  // Only a missing folder (drive itself is mounted) must not blame the drive.
+  const onlyFoldersMissing = showSourceWarning && visibleSourceWarnings.every((source) =>
+    source.reasons?.length && source.reasons.every((reason) => /^Der Bilderordner ist nicht erreichbar\.?$/.test(reason)));
   const photoSourcesRechecking = checkingPhotoSources || Boolean(photoSourceStatus.rechecking);
 
   const applyPhotoSourceStatus = useCallback((status: PhotoSourceAvailability) => {
@@ -985,7 +988,7 @@ const BackgroundTasksStatus: React.FC<{
     : sharedCount === 1 ? SHARED_ACTIVITY_STATUS[sharedFolders[0].status] : `${sharedCount} gemeinsame Ordner`;
   const sharedConflicts = sharedLibrary?.conflict_count ?? sharedLibrary?.conflicts?.length ?? 0;
   const compactLabel =
-    showSourceWarning ? "Speicher nicht erreichbar"
+    showSourceWarning ? (onlyFoldersMissing ? "Ordner nicht erreichbar" : "Speicher nicht erreichbar")
       : activeTasks.length > 0
       ? `${activeTasks.length} ${activeTasks.length === 1 ? "Aufgabe" : "Aufgaben"}`
       : unseenFinished > 0
@@ -1061,8 +1064,9 @@ const BackgroundTasksStatus: React.FC<{
 
           {showSourceWarning && (
             <section className="activity-center__section activity-center__sources" aria-labelledby="activity-photo-sources">
-              <h3 id="activity-photo-sources">Foto-Speicherorte nicht erreichbar</h3>
-              <p>Verbinde den Datenträger erneut. Wurde ein Ordner verschoben, wähle seinen neuen Speicherort unter Bilder → Ordner verwalten.</p>
+              <h3 id="activity-photo-sources">{onlyFoldersMissing ? "Bilderordner nicht erreichbar" : "Foto-Speicherorte nicht erreichbar"}</h3>
+              <p>{onlyFoldersMissing ? "Der Ordner fehlt oder ist gerade nicht verbunden. Stelle ihn wieder her oder verbinde den Datenträger. Wurde der Ordner verschoben, wähle seinen neuen Speicherort unter Bilder → Ordner verwalten."
+                : "Verbinde den Datenträger erneut. Wurde ein Ordner verschoben, wähle seinen neuen Speicherort unter Bilder → Ordner verwalten."}</p>
               <ul>
                 {visibleSourceWarnings.map((source) => (
                   <li key={source.path}>

@@ -198,14 +198,23 @@ class PersonActionHistoryTest(unittest.TestCase):
                      " VALUES (10, 2, 12, 'active', 80, 80, 10, 10);")
         self.assert_conflict(redo=True)
 
-    def test_rename_still_bumps_the_face_watch_and_other_actions_replay(self):
+    def test_older_face_action_conflicts_while_the_rename_stands(self):
+        app.api_batch_update_faces({"action": "assign_person", "face_ids": [4], "person_name": "Tom"})
+        self.rename(1, "Tom M.", "Tom")
+        history = app.api_face_action_history()
+        self.assertEqual(history["undo"]["action"], "rename_person")
+        self.execute("DELETE FROM face_action_history WHERE action = 'rename_person';")
+        self.assertIn("Gesichter", self.assert_conflict())
+
+    def test_replayed_rename_does_not_block_older_face_actions(self):
         assigned = app.api_batch_update_faces({"action": "assign_person", "face_ids": [4], "person_name": "Tom"})
         self.assertEqual(assigned["history_action"]["action"], "assign_person")
         self.rename(1, "Tom M.", "Tom")
         self.replay()
         self.assertEqual(self.person(1)["name"], "Tom")
-        self.assertIn("Gesichter", self.assert_conflict())
-
+        # With the name restored the face state matches again, so the older assignment can be undone.
+        self.replay()
+        self.replay(redo=True)
         self.replay(redo=True)
         app.api_batch_update_faces({"action": "mark_not_face", "face_ids": [3]})
         archived = self.snapshot()
