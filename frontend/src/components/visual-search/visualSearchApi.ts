@@ -1,6 +1,8 @@
 import { API_BASE, readApiError } from "../../utils/api";
 
 export const MAX_VISUAL_EXAMPLE_BYTES = 16 * 1024 * 1024;
+/** Ranked matches a search response carries at most; mirrors the backend limit. */
+export const MAX_SEARCH_MATCHES = 200;
 
 export interface VisualSearchStatus {
   enabled: boolean;
@@ -90,6 +92,9 @@ export interface VisualSearchMatch {
 export interface VisualSearchResult {
   items: VisualSearchMatch[];
   status: VisualSearchStatus;
+  /** More than MAX_SEARCH_MATCHES candidates existed; only the best are listed. */
+  truncated?: boolean;
+  candidates?: number;
 }
 
 type SettingsChange = { enabled: boolean } | { paused: boolean };

@@ -8,7 +8,8 @@ import { VisualSearchNavigationContext } from "./VisualSearchNavigation";
 import SemanticSearchControls from "./SemanticSearchControls";
 import { searchPhotoContent, type SemanticSearchResult, type SemanticSearchScope } from "./semanticSearchApi";
 import { useSemanticSearchStatus } from "./useSemanticSearchStatus";
-import { photoIndexBlockedReasonLabel } from "./visualSearchApi";
+import { MAX_SEARCH_MATCHES, photoIndexBlockedReasonLabel } from "./visualSearchApi";
+import { focusRevealedMatch, revealedCountLabel, useRevealedMatches } from "./useRevealedMatches";
 import "./visual-search.css";
 
 export default function SemanticSearchDialog({ scope, onClose }: {
@@ -20,6 +21,7 @@ export default function SemanticSearchDialog({ scope, onClose }: {
   const dialog = useRef<HTMLElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const matchesHeading = useRef<HTMLHeadingElement>(null);
   const appliedSearchFocus = useRef(false);
   const request = useRef<AbortController>();
   const closeRef = useRef(onClose);
@@ -41,7 +43,11 @@ export default function SemanticSearchDialog({ scope, onClose }: {
   const preparationHint = photoIndexBlockedReasonLabel(control.status?.blocked_reason);
   const partialResult = result && (result.coverage?.indexed !== undefined
     ? result.coverage.indexed < result.coverage.total : result.status.indexed < result.status.total);
+  const { visible, hasMore, showMore, firstNewId } = useRevealedMatches(result?.items, result);
   useModalFocus(dialog, onClose, !control.busy);
+  useEffect(() => {
+    if (firstNewId !== undefined) focusRevealedMatch(dialog.current, firstNewId, matchesHeading.current);
+  }, [firstNewId]);
   useEffect(() => {
     if (!canSearch || appliedSearchFocus.current) return;
     appliedSearchFocus.current = true;
@@ -108,13 +114,17 @@ export default function SemanticSearchDialog({ scope, onClose }: {
       {searching && <p role="status">Fotos werden gesucht …</p>}
       {error && <p role="alert">{error}</p>}
       {canSearch && result && <section className="visual-search-dialog__matches">
-        <h3>Treffer</h3>
-        <p role="status">{result.items.length ? countWithLabel(result.items.length, "Treffer", "Treffer") : "Keine Treffer im gewählten Bereich."}
-          {partialResult && ". Durchsucht wurden die bereits vorbereiteten Fotos."}
-        </p>
+        <h3 ref={matchesHeading} tabIndex={-1}>Treffer</h3>
+        <p role="status">{hasMore ? revealedCountLabel(visible.length, result.items.length)
+          : result.items.length ? countWithLabel(result.items.length, "Treffer", "Treffer") : "Keine Treffer im gewählten Bereich."}</p>
+        {(partialResult || (result.truncated && !hasMore)) && <p>
+          {partialResult && "Durchsucht wurden die bereits vorbereiteten Fotos."}
+          {partialResult && result.truncated && !hasMore && " "}
+          {result.truncated && !hasMore && `Angezeigt werden die ${MAX_SEARCH_MATCHES} passendsten Fotos. Mit einem genaueren Suchbegriff oder einem kleineren Zeitraum findest du gezielter.`}
+        </p>}
         <ol className="visual-search-dialog__matches-grid">
-          {result.items.map((item) => <li key={item.id} className="visual-search-dialog__match-item">
-            <button type="button" className="visual-search-dialog__match" disabled={!navigation} onClick={() => {
+          {visible.map((item) => <li key={item.id} className="visual-search-dialog__match-item">
+            <button type="button" className="visual-search-dialog__match" data-match-id={item.id} disabled={!navigation} onClick={() => {
               onClose();
               navigation?.([item.id], "semantic", openOptions);
             }}>
@@ -126,10 +136,11 @@ export default function SemanticSearchDialog({ scope, onClose }: {
             </span>
           </li>)}
         </ol>
+        {hasMore && <button type="button" className="secondary-button" onClick={() => showMore()}>Weitere Treffer anzeigen</button>}
         {navigation && result.items.length > 0 && <button type="button" className="secondary-button" onClick={() => {
           onClose();
           navigation(result.items.map((item) => item.id), "semantic", openOptions);
-        }}>Treffer in Bilder öffnen</button>}
+        }}>{result.items.length === 1 ? "1 Treffer in Bilder öffnen" : `Alle ${countWithLabel(result.items.length, "Treffer", "Treffer")} in Bilder öffnen`}</button>}
       </section>}
       {control.status?.enabled && <details className="visual-search-dialog__settings">
         <summary>Inhaltssuche verwalten</summary>
