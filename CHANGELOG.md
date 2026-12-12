@@ -11,6 +11,8 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
+- Die Suche nach Inhalt und nach ähnlichen Fotos zeigt jetzt bis zu 200 statt 24 Treffer. Mit „Weitere Treffer anzeigen“ blendest du sie schrittweise ein, und „In Bilder öffnen“ übernimmt alle gefundenen Treffer.
+
 ### Behoben
 
 ## [0.30.0] - 2026-12-12

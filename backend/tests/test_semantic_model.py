@@ -80,7 +80,7 @@ class SearchService:
     def wake(self):
         pass
 
-    def search_text(self, text, *, eligible_ids):
+    def search_text(self, text, *, eligible_ids, limit=24):
         if eligible_ids is not None:
             where, params = eligible_ids.sql()
             eligible_ids = {row[0] for row in self.conn.execute(f"SELECT id FROM image WHERE {where}", params)}
