@@ -13,6 +13,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 
 from backend import app
+from backend.tests.router_endpoints import api_assignment_review
 from backend.api import library
 from backend.db import schema
 from backend.services import face_calibration as calibration
@@ -106,7 +107,7 @@ class InteractiveRequestLockTest(LibraryTestCase):
         self.addCleanup(self.client.close)
 
     def reviewed_face(self, face_id):
-        face = app.api_assignment_review(face_id=face_id)["face"]
+        face = api_assignment_review(face_id=face_id)["face"]
         keys = ("cluster_id", "review_status", "person_name", "assignment_origin", "is_trusted")
         return {"id": face["face_id"], **{key: face[key] for key in keys}}
 

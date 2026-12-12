@@ -124,8 +124,8 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     // The main action covers every proposed face but the excluded ones, also those not seen yet.
     const acceptAnna = card.getByRole('button', { name: '45 Gesichter „Anna Beispiel“ zuordnen', exact: true });
     await acceptAnna.waitFor();
-    await card.getByRole('button', { name: 'Nur angesehene Gruppen zuordnen (40 Gesichter)' }).waitFor();
-    await card.getByText(/45 von 48 Gesichtern ausgewählt, davon 5 in Gruppen, die du noch nicht angesehen hast/).waitFor();
+    await card.getByRole('button', { name: 'Nur geladene Gruppen zuordnen (40 Gesichter)' }).waitFor();
+    await card.getByText(/45 von 48 Gesichtern ausgewählt, davon 5 in Gruppen, die noch nicht geladen sind/).waitFor();
     await card.getByRole('button', { name: 'Nicht diese Person (3 Gesichter)' }).waitFor();
     await page.keyboard.press('Enter');
 

@@ -23,6 +23,7 @@ from .migrations import (
     SCHEMA_VERSION,
     LibraryNewerThanAppError,
     PreMigrationBackupError,
+    IMAGE_CAPTURE_EVIDENCE_TRIGGER,
     apply_migrations,
     backfill_search_keys,
     has_library_tables,
@@ -1003,14 +1004,7 @@ def _create_person_suggestion_generation(cur):
         ("person_delete", "AFTER DELETE ON person"),
         ("face_comparison_quality", """AFTER UPDATE OF comparison_quality ON face
                                         WHEN OLD.comparison_quality IS NOT NEW.comparison_quality"""),
-        ("image_capture_evidence", """AFTER UPDATE OF content_hash, visual_hash, captured_at,
-                                      captured_at_utc, capture_time_source, directory ON image
-                                      WHEN OLD.content_hash IS NOT NEW.content_hash
-                                        OR OLD.visual_hash IS NOT NEW.visual_hash
-                                        OR OLD.captured_at IS NOT NEW.captured_at
-                                        OR OLD.captured_at_utc IS NOT NEW.captured_at_utc
-                                        OR OLD.capture_time_source IS NOT NEW.capture_time_source
-                                        OR OLD.directory IS NOT NEW.directory"""),
+        ("image_capture_evidence", IMAGE_CAPTURE_EVIDENCE_TRIGGER),
         ("image_review_filename", """AFTER UPDATE OF filename ON image
                                       WHEN OLD.filename IS NOT NEW.filename AND EXISTS (
                                           SELECT 1 FROM face f JOIN cluster c ON c.id = f.cluster_id

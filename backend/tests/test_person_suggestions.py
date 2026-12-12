@@ -329,11 +329,15 @@ class PersonSuggestionTest(unittest.TestCase):
                     self._decision(proposal, proposal["preview_face_ids"][:1]),
                 ]), 1)
 
-        self.assertFalse(person_suggestions.get_person_suggestion_snapshot()[3])
-        with self.assertRaises(person_suggestions.StalePersonSuggestionError):
-            person_suggestions.accept_person_suggestion_assignments([self._decision(third)])
+        # Past the limit the published inputs still tell what changed: only new groups of Anna.
+        self.assertTrue(person_suggestions.get_person_suggestion_snapshot()[3])
+        with patch.object(person_suggestions, "_published_inputs", None):  # as after a restart
+            self.assertFalse(person_suggestions.get_person_suggestion_snapshot()[3])
+            with self.assertRaises(person_suggestions.StalePersonSuggestionError):
+                person_suggestions.accept_person_suggestion_assignments([self._decision(third)])
+        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([self._decision(third)]), 1)
 
-    def test_unrelated_mutation_breaks_review_continuation(self):
+    def test_unrelated_mutation_keeps_review_but_a_new_competitor_blocks_it(self):
         _, reference = self._group("Anna")
         _, first = self._group()
         _, second = self._group()
@@ -344,13 +348,69 @@ class PersonSuggestionTest(unittest.TestCase):
         self.assertEqual(person_suggestions.accept_person_suggestion_assignments([self._decision(accepted)]), 1)
         self.assertTrue(person_suggestions.get_person_suggestion_snapshot()[3])
 
-        self._group("Zoe")
+        _, zoe = self._group("Zoe")
+        self.assertEqual(person_suggestions.get_person_suggestion_snapshot()[0], [remaining])
 
-        self.assertFalse(person_suggestions.get_person_suggestion_snapshot()[3])
-        with self.assertRaises(person_suggestions.StalePersonSuggestionError):
+        self._faces(zoe, [(0.8, 0.6)] * 2)
+        self.assertEqual(person_suggestions.get_person_suggestion_snapshot()[0], [remaining])
+        with self.assertRaisesRegex(person_suggestions.StalePersonSuggestionError, "kann zu denselben Gesichtern passen"):
             person_suggestions.accept_person_suggestion_assignments([self._decision(remaining)])
+        with patch.object(person_suggestions, "_published_inputs", None):  # as after a restart
+            self.assertFalse(person_suggestions.get_person_suggestion_snapshot()[3])
         [refreshed] = self._refresh()
         self.assertNotEqual(refreshed["proposal_token"], remaining["proposal_token"])
+
+    def test_a_change_that_no_proposal_reads_only_advances_the_generation(self):
+        _, reference = self._group("Anna")
+        _, open_group = self._group()
+        references = self._faces(reference, [(1, 0)] * 2)
+        faces = self._faces(open_group, [(1, 0)] * 3)
+        [proposal] = self._refresh()
+        # A metadata retry that finds no capture time, and a renamed photo of a named face.
+        self._image_metadata(faces[0], capture_time_source="unavailable")
+        self._image_metadata(references[0], filename="renamed.jpg")
+        self.assertGreater(*self._state())
+        self.assertEqual(person_suggestions.get_person_suggestion_snapshot()[:2], ([proposal], True))
+
+        with patch.object(person_suggestions, "_collect_person_proposals", side_effect=AssertionError):
+            self.assertEqual(self._refresh(), [proposal])
+        generation, processed = self._state()
+        self.assertEqual(generation, processed)
+        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([self._decision(proposal)]), 1)
+
+    def test_after_a_restart_an_idle_pass_learns_the_published_inputs(self):
+        _, reference = self._group("Anna")
+        _, open_group = self._group()
+        self._faces(reference, [(1, 0)] * 2)
+        self._faces(open_group, [(1, 0)] * 3)
+        [proposal] = self._refresh()
+        with patch.object(person_suggestions, "_published_inputs", None):  # as after a restart
+            self.assertFalse(person_suggestions.refresh_pending_person_suggestions())
+            _, unrelated = self._group()
+            self._faces(unrelated, [(0, 1)])
+            self.assertEqual(person_suggestions.get_person_suggestion_snapshot()[:2], ([proposal], True))
+
+    def test_a_changed_person_hides_only_its_own_proposals_until_the_next_pass(self):
+        _, anna = self._group("Anna")
+        _, bob = self._group("Bob")
+        _, anna_open = self._group()
+        _, bob_open = self._group()
+        self._faces(anna, [(1, 0)] * 2)
+        bob_faces = self._faces(bob, [(0, 1)] * 3)
+        self._faces(anna_open, [(1, 0)] * 3)
+        self._faces(bob_open, [(0, 1)] * 3)
+        anna_proposal, bob_proposal = self._refresh()
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("DELETE FROM face WHERE id = ?", (bob_faces[0],))
+
+        self.assertEqual(person_suggestions.get_person_suggestion_snapshot()[:2], ([anna_proposal], True))
+        with self.assertRaises(person_suggestions.StalePersonSuggestionError):
+            person_suggestions.dismiss_person_suggestion(bob_open, bob_proposal["proposal_token"])
+        with self.assertRaises(person_suggestions.StalePersonSuggestionError):
+            person_suggestions.accept_person_suggestion_assignments([self._decision(bob_proposal)])
+        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([self._decision(anna_proposal)]), 1)
+        [refreshed] = self._refresh()
+        self.assertEqual(refreshed["cluster_id"], bob_open)
 
     def test_import_appends_leave_only_unchanged_published_suggestions_reviewable(self):
         person_id, confirmed = self._group("Anna")
@@ -416,7 +476,11 @@ class PersonSuggestionTest(unittest.TestCase):
 
         self._import_photo(canonical, unrelated, "gold")
         self._import_photo(self.photos / "new.jpg", unrelated, "green")
-        self.assertEqual(person_suggestions.get_person_suggestion_snapshot(), ([], True, library_id, False))
+        # Past the append horizon, but no named face changed: the published proposal stays.
+        unchanged = [proposal for proposal in initial if proposal["cluster_id"] != unrelated]
+        self.assertEqual(person_suggestions.get_person_suggestion_snapshot(), (unchanged, True, library_id, True))
+        with patch.object(person_suggestions, "_published_inputs", None):  # as after a restart
+            self.assertEqual(person_suggestions.get_person_suggestion_snapshot(), ([], True, library_id, False))
 
     def test_existing_pending_snapshot_remains_blocked_after_append_horizon_migration(self):
         _, confirmed = self._group("Anna")
@@ -450,9 +514,11 @@ class PersonSuggestionTest(unittest.TestCase):
             conn.execute("UPDATE person_suggestion_state SET generation = generation + 1 WHERE id = 1")
         self._import_photo(self.photos / "second-photo.jpg", unrelated, "navy")
 
-        self.assertEqual(person_suggestions.get_person_suggestion_snapshot()[3], False)
-        with self.assertRaises(person_suggestions.StalePersonSuggestionError):
-            person_suggestions.accept_person_suggestion_assignments([self._decision(proposal)])
+        self.assertEqual(person_suggestions.get_person_suggestion_snapshot()[3], True)
+        with patch.object(person_suggestions, "_published_inputs", None):  # as after a restart
+            self.assertEqual(person_suggestions.get_person_suggestion_snapshot()[3], False)
+            with self.assertRaises(person_suggestions.StalePersonSuggestionError):
+                person_suggestions.accept_person_suggestion_assignments([self._decision(proposal)])
 
     def test_proposal_needs_support_from_three_distinct_canonical_photos(self):
         _, confirmed = self._group("Anna")
@@ -679,7 +745,12 @@ class PersonSuggestionTest(unittest.TestCase):
         _, open_group = self._group()
         references = self._faces(confirmed, [(1, 0)] * 2)
         self._faces(open_group, [(1, 0)] * 3)
-        for kind in ("profile", "reference", "name", "membership"):
+        [proposal] = self._refresh()
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE person SET name = 'Anne' WHERE name = 'Anna'")
+        # A rename changes no evidence: the proposal stays as it was, under the new name.
+        self.assertEqual(person_suggestions.list_person_suggestions(), [{**proposal, "person_name": "Anne"}])
+        for kind in ("profile", "reference", "membership"):
             with self.subTest(kind=kind):
                 [proposal] = self._refresh()
                 if kind == "profile":
@@ -687,9 +758,6 @@ class PersonSuggestionTest(unittest.TestCase):
                 elif kind == "reference":
                     with closing(schema.get_conn()) as conn, conn:
                         conn.execute("DELETE FROM face WHERE id = ?", (references[0],))
-                elif kind == "name":
-                    with closing(schema.get_conn()) as conn, conn:
-                        conn.execute("UPDATE person SET name = 'Anne' WHERE name = 'Anna'")
                 else:
                     self._faces(open_group, [(-1, 0)])
                 before = self._membership()
@@ -785,7 +853,7 @@ class PersonSuggestionTest(unittest.TestCase):
         self.assertEqual(processed, generation)
         self.assertEqual(len(person_suggestions.list_person_suggestions()), 8)
 
-    def test_writes_or_an_exhausted_pause_budget_stop_scoring(self):
+    def test_writes_stop_scoring_but_endless_reads_only_slow_it_down(self):
         _, confirmed = self._group("Anna")
         _, open_group = self._group()
         self._faces(confirmed, [(1, 0)] * 2)
@@ -795,13 +863,13 @@ class PersonSuggestionTest(unittest.TestCase):
             self.assertFalse(person_suggestions.refresh_pending_person_suggestions(
                 lambda: next(readiness, False), may_continue=lambda: False,
             ))
-            readiness = iter([True])
+            self.assertEqual(self._state()[1], 0)
+            # A library that is never quiet must not starve the pass (#273).
             with patch.object(background_pass, "MAX_PAUSE_SECONDS", 0):
-                self.assertFalse(person_suggestions.refresh_pending_person_suggestions(
-                    lambda: next(readiness, False), may_continue=lambda: True,
+                self.assertTrue(person_suggestions.refresh_pending_person_suggestions(
+                    lambda: False, may_continue=lambda: True,
                 ))
-        self.assertEqual(self._state()[1], 0)
-        self.assertEqual(len(self._refresh()), 1)
+        self.assertEqual(len(person_suggestions.list_person_suggestions()), 1)
 
     def test_worker_only_publishes_the_generation_it_scored(self):
         _, confirmed = self._group("Anna")

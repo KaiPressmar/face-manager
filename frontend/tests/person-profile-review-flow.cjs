@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const guards = require('./browser-guards.cjs');
 
 const reviewRoot = '#/gesichter-pruefen/person';
 const libraryId = 'person-profile-review-browser-fixture';
@@ -95,6 +96,8 @@ module.exports = async function personProfileReviewFlow(browser, errors, newPage
     await card(negative, casePath(anna)).waitFor();
     assert.ok(await navigation.evaluate((nav) => nav.scrollWidth <= nav.clientWidth + 1),
       'Person navigation overflowed at 390 px');
+    await guards.assertNoBrokenWords(page, 'nav[aria-label="Bereiche der Person"] a', 'Person profile tabs at 390 px');
+    await guards.assertNoHorizontalOverflow(page, { widths: [320, 390], context: 'Person profile' });
     assert.equal(await suggestions.getAttribute('href'), suggestionsPath(anna));
     assert.equal(await photos.getAttribute('aria-current'), 'page');
     assert.equal(await card(positive, proposalPath(ben)).count(), 0);

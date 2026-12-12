@@ -3,6 +3,7 @@ import type { ClusterNavigationTarget } from "../../App";
 import { useApiResource } from "../../hooks/useApiResource";
 import { faceCropUrl, fetchAssignmentReview, fetchPersonSuggestions } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
+import { changesPersonReview } from "../../utils/personEvents";
 import { usePersonLabeler } from "../../utils/personNames";
 import { navigationHash } from "../../utils/navigation";
 import { countFlagged, foreignGroupSummary, isFlagged, OUTLIER_PAGE_SIZE } from "../../utils/personOutliers";
@@ -13,10 +14,15 @@ import "./person-review-overview.css";
 type Destination = Omit<ClusterNavigationTarget, "token">;
 const PREVIEW_LIMIT = 3;
 
-function refreshAfterClusterChange(_: string, event?: { reason?: string }) {
+/** Only changes that can alter this person's previews reload them; the topics of the review worker always do. */
+function refreshAfterClusterChange(topic: string, event?: { reason?: string }) {
+  if (topic !== "clusters") return true;
   if (event?.reason === "database_import") return "reset" as const;
-  return event?.reason !== "background_progress" && event?.reason !== "library_identity";
+  return changesPersonReview(event?.reason);
 }
+
+/** One burst of events (an accept, its echo, the recomputation) loads each preview once. */
+const BURST_MS = 600;
 
 function ReviewLink({ target, onNavigate, children, className }: {
   target: Destination;
@@ -41,14 +47,16 @@ function Crops({ ids }: { ids: number[] }) {
   </span>;
 }
 
-function PreviewState({ error, waiting, empty, retry }: {
+function PreviewState({ error, waiting, refreshing, empty, retry }: {
   error: string;
   waiting: boolean;
+  /** An earlier result exists and is being updated. */
+  refreshing: boolean;
   empty: string;
   retry: () => void;
 }) {
   if (error) return <p role="status">{error} <button type="button" className="secondary-button" onClick={retry}>Erneut laden</button></p>;
-  return <p role={waiting ? "status" : undefined}>{waiting ? "Wird gesucht …" : empty}</p>;
+  return <p role={waiting ? "status" : undefined}>{waiting ? (refreshing ? "Hinweise werden aktualisiert …" : "Wird gesucht …") : empty}</p>;
 }
 
 export default function PersonReviewOverview({ personId, onNavigate }: {
@@ -58,17 +66,17 @@ export default function PersonReviewOverview({ personId, onNavigate }: {
   const suggestions = useApiResource(
     `person-suggestions:${personId}`,
     (signal) => fetchPersonSuggestions(signal, { personId, limit: PREVIEW_LIMIT }),
-    { topics: ["person-suggestions", "clusters"], shouldReload: refreshAfterClusterChange, debounceMs: 200 },
+    { topics: ["person-suggestions", "clusters"], shouldReload: refreshAfterClusterChange, debounceMs: BURST_MS },
   );
   const findings = useApiResource(
     `assignment-findings:${personId}`,
     (signal) => fetchAssignmentReview({ personId, includeArchive: false, limit: PREVIEW_LIMIT, signal }),
-    { topics: ["assignment-review", "clusters"], shouldReload: refreshAfterClusterChange, debounceMs: 200 },
+    { topics: ["assignment-review", "clusters"], shouldReload: refreshAfterClusterChange, debounceMs: BURST_MS },
   );
   const outliers = useApiResource(
     `person-outliers-overview:${personId}`,
     (signal) => fetchPersonOutliers(personId, { limit: OUTLIER_PAGE_SIZE, signal }),
-    { topics: ["person-suggestions", "clusters"], shouldReload: refreshAfterClusterChange, debounceMs: 200 },
+    { topics: ["person-suggestions", "clusters"], shouldReload: refreshAfterClusterChange, debounceMs: BURST_MS },
   );
   const flaggedFaces = (outliers.data?.items ?? []).filter(isFlagged);
   const flaggedCount = countFlagged(outliers.data?.items ?? []);
@@ -97,7 +105,7 @@ export default function PersonReviewOverview({ personId, onNavigate }: {
             <span>{countWithLabel(item.face_ids.length, "ähnliches Gesicht", "ähnliche Gesichter")}</span>
           </ReviewLink>
         </li>)}
-      </ul> : <PreviewState error={suggestions.error} waiting={suggestions.loading || !!suggestions.data?.pending}
+      </ul> : <PreviewState error={suggestions.error} waiting={suggestions.loading || !!suggestions.data?.pending} refreshing={suggestions.data !== undefined}
         empty="Keine passenden Gesichter vorgeschlagen." retry={suggestions.reload} />}
     </section>
     <section aria-label="Auffällige Zuordnungen">
@@ -112,7 +120,7 @@ export default function PersonReviewOverview({ personId, onNavigate }: {
             <span>{caseTitle(item)}</span>
           </ReviewLink>
         </li>)}
-      </ul> : <PreviewState error={findings.error} waiting={findings.loading || !!findings.data?.background_status?.pending}
+      </ul> : <PreviewState error={findings.error} waiting={findings.loading || !!findings.data?.background_status?.pending} refreshing={findings.data !== undefined}
         empty={findings.data?.complete === false || findings.data?.comparison_limited
           ? "Im geprüften Teil sind keine Zuordnungen aufgefallen." : "Keine auffälligen Zuordnungen gefunden."}
         retry={findings.reload} />}
@@ -129,7 +137,7 @@ export default function PersonReviewOverview({ personId, onNavigate }: {
               : `${countWithLabel(flaggedCount, "auffälliges Gesicht", "auffällige Gesichter")} prüfen`}</span>
           </ReviewLink>
         </li>
-      </ul> : <PreviewState error={outliers.error} waiting={outliers.loading || !!outliers.data?.pending}
+      </ul> : <PreviewState error={outliers.error} waiting={outliers.loading || !!outliers.data?.pending} refreshing={outliers.data !== undefined}
         empty="Kein Gesicht fällt als falsch zugeordnet auf." retry={outliers.reload} />}
     </section>
   </div>;

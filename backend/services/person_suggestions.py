@@ -1,10 +1,12 @@
 """Conservative proposals that match unassigned groups to known people."""
 
 import json
+import logging
 import sqlite3
 from collections import defaultdict
 from contextlib import closing, contextmanager
 from itertools import groupby, islice
+from time import monotonic
 from uuid import uuid4
 
 import numpy as np
@@ -31,11 +33,22 @@ from .storage import (
     invalidate_image_query_cache,
     mark_persons_dirty_for_recluster,
 )
+from .suggestion_inputs import (
+    SuggestionInputs,
+    changed_named_faces,
+    current_named_inputs,
+    current_rejections,
+    read_suggestion_inputs,
+    suggestion_settings,
+)
 
 # Held while a snapshot is published or a library is replaced. Never evaluate
 # readiness callbacks under it: they take scheduler and queue locks.
 _person_suggestion_epoch_lock = MonitoredLock("person_suggestion_epoch_lock")
 _person_suggestion_epoch = uuid4().hex
+# Inputs of the published generation, while this process knows them (see suggestion_inputs).
+_published_inputs: SuggestionInputs | None = None
+logger = logging.getLogger("face_manager.person_suggestions")
 _PERSON_SUGGESTION_PREVIEW_LIMIT = 6
 _PERSON_SUGGESTION_REVIEW_FACE_LIMIT = 1024
 _PROPOSAL_SCORE_FACE_BATCH = 512
@@ -55,6 +68,77 @@ def _person_suggestion_generation(cur):
            JOIN person_suggestion_review_state reviewed USING (id)
            WHERE state.id = 1"""
     ).fetchone()
+
+
+def _published_basis(state, epoch: str) -> SuggestionInputs | None:
+    """The inputs of the published generation, if this process published it."""
+    inputs = _published_inputs
+    return inputs if inputs is not None and inputs.describes(epoch, state["processed_generation"]) else None
+
+
+class _NamedChanges:
+    """Named faces that changed since publication, as they bear on published proposals.
+
+    New groups of a person only add prototypes, which can only bring its proposals
+    closer. Any other change to a person's named faces may move its prototypes away,
+    and a new or withdrawn rejection for the person may change which faces it can
+    claim, so its proposals wait for the next pass. Changed groups of other people
+    are checked as competitors when a proposal is accepted.
+    """
+
+    def __init__(self, published: SuggestionInputs, current: dict, rejections: frozenset):
+        own_groups = defaultdict(set)
+        for _, person_id, group_id in published.named.values():
+            own_groups[person_id].add(group_id)
+        self.blocked = {person_id for _, person_id in published.rejections ^ rejections}
+        self.groups = set()
+        for before, after in changed_named_faces(published, current).values():
+            if before is not None:
+                self.blocked.add(before[1])
+                self.groups.add(before[2])
+            if after is not None:
+                if after[2] in own_groups[after[1]]:
+                    self.blocked.add(after[1])
+                self.groups.add(after[2])
+
+    def require_visible(self, person_id):
+        if person_id in self.blocked:
+            raise StalePersonSuggestionError(
+                "Die Prüfdaten haben sich geändert. Sobald die Vorschläge aktualisiert sind, kannst du sie erneut prüfen."
+            )
+
+    def competitors(self, cur, person_id):
+        """Current vectors of other people's changed groups."""
+        self.require_visible(person_id)
+        rows = cur.execute(
+            f"""SELECT {comparable_embedding()} AS embedding FROM cluster c CROSS JOIN face f ON f.cluster_id = c.id
+                WHERE c.id IN (SELECT value FROM json_each(?)) AND c.person_id IS NOT NULL AND c.person_id <> ?
+                  AND f.review_status = ?""",
+            (json.dumps(sorted(self.groups)), person_id, FACE_REVIEW_STATUS_ACTIVE),
+        )
+        return _valid_face_vectors(rows)[1]
+
+
+_named_changes_cache: tuple | None = None
+
+
+def _named_changes(cur, state, epoch: str) -> _NamedChanges | None:
+    """Changes since publication when published proposals stay reviewable through them.
+
+    Returns None when they do not: without the published inputs (after a
+    restart) or after a settings change, proposals wait for the next pass.
+    """
+    global _named_changes_cache
+    published = _published_basis(state, epoch)
+    if published is None or suggestion_settings(cur) != published.settings:
+        return None
+    generation = int(state["generation"])
+    cached = _named_changes_cache
+    if cached is not None and cached[0] is published and cached[1] == generation:
+        return cached[2]
+    changes = _NamedChanges(published, current_named_inputs(cur), current_rejections(cur))
+    _named_changes_cache = (published, generation, changes)
+    return changes
 
 
 class StalePersonSuggestionError(ValueError):
@@ -444,27 +528,53 @@ def _collect_person_proposals(conn, can_continue):
 def refresh_pending_person_suggestions(can_publish=None, *, may_continue=None) -> bool:
     """Publish one coherent generation when it is still current after scoring.
 
-    With ``may_continue``, scoring pauses while only ``can_publish`` is false,
-    for example during a foreground read, and stops when ``may_continue`` is
-    false. Any library write meanwhile changes the generation, so the result of
-    such a pass is discarded and the next pass scores the new generation.
+    With ``may_continue``, scoring yields while only ``can_publish`` is false,
+    for example during foreground reads (see ``YieldingPass``), and stops when
+    ``may_continue`` is false. Any library write meanwhile changes the generation, so the result of
+    such a pass is discarded and the next pass scores the new generation. When no
+    input changed since the published generation (see ``suggestion_inputs``), the
+    pass only advances the published proposals to the current generation.
     """
     # Readiness takes scheduler and queue locks: never evaluate it under the epoch lock.
-    if can_publish is not None and not can_publish():
+    if may_continue is None and can_publish is not None and not can_publish():
         return False
     epoch = _person_suggestion_epoch
     can_continue = YieldingPass(can_publish, may_continue, obsolete=lambda: epoch != _person_suggestion_epoch)
+    started = monotonic()
+    published = _refresh_pending_person_suggestions(can_continue, epoch)
+    if published is not None:
+        logger.info(
+            "Group suggestion pass %s after %.1f s (paused %.1f s%s)",
+            "published" if published else "discarded", monotonic() - started, can_continue.paused_seconds,
+            f", {can_continue.stop_reason}" if can_continue.stop_reason else "",
+        )
+    return bool(published)
+
+
+def _refresh_pending_person_suggestions(can_continue, epoch) -> bool | None:
+    """Return None when nothing was pending, otherwise whether a generation was published."""
     with closing(get_conn()) as read:
         read.execute("BEGIN")
         state = _person_suggestion_generation(read)
-        if state is None or not state["pending"]:
-            return False
+        if state is None:
+            return None
+        if not state["pending"]:
+            _remember_published_inputs(read, state, epoch, can_continue)
+            return None
         generation = int(state["generation"])
-        proposals = _collect_person_proposals(read, can_continue)
-        if proposals is None:
+        published = _published_basis(state, epoch)
+        if not (state["unchanged_references"] or state["continuing_review"] or published):
+            can_continue.stop_yielding_to_reads()  # The published list is hidden until this pass ends.
+        inputs = read_suggestion_inputs(read, epoch, generation, can_continue)
+        if inputs is None:
+            return False
+        # Equal inputs give equal proposals: only advance the generation of the published ones.
+        unchanged = published is not None and published.digest == inputs.digest
+        proposals = None if unchanged else _collect_person_proposals(read, can_continue)
+        if proposals is None and not unchanged:
             return False
         previous_tokens = {}
-        if state["unchanged_references"] or state["continuing_review"]:
+        if not unchanged and (state["unchanged_references"] or state["continuing_review"]):
             # Preserve open reviews only when all published evidence and scores
             # are identical following a change tracked by one of the writers.
             previous_tokens = {
@@ -480,8 +590,9 @@ def refresh_pending_person_suggestions(can_publish=None, *, may_continue=None) -
 
     # Check readiness outside the lock: interactive accepts take it with a
     # short timeout. Under it, the epoch and the claimed generation decide.
-    if not can_continue.wait_until_publishable():
+    if not can_continue.wait_until_publishable(strict=False):
         return False
+    global _published_inputs
     with _person_suggestion_epoch_lock:
         if epoch != _person_suggestion_epoch:
             return False
@@ -489,11 +600,21 @@ def refresh_pending_person_suggestions(can_publish=None, *, may_continue=None) -
             write.execute("BEGIN IMMEDIATE")
             claimed = write.execute(
                 """UPDATE person_suggestion_state SET processed_generation = ?
-                   WHERE id = 1 AND generation = ? AND processed_generation < ?""",
-                (generation, generation, generation),
+                   WHERE id = 1 AND generation = ? AND processed_generation < ?
+                     AND (? OR processed_generation = ?)""",
+                (generation, generation, generation, not unchanged, state["processed_generation"]),
             )
             if claimed.rowcount != 1:
                 return False
+            _published_inputs = None
+            if unchanged:
+                write.execute(
+                    "UPDATE cluster_person_suggestion SET generation = ? WHERE status = 'pending' AND generation = ?",
+                    (generation, state["processed_generation"]),
+                )
+                write.execute("DELETE FROM person_suggestion_review_cluster")
+                _published_inputs = inputs
+                return True
             dismissed = {
                 row["cluster_id"]: (row["person_id"], row["eligible_face_ids"])
                 for row in write.execute(
@@ -511,7 +632,21 @@ def refresh_pending_person_suggestions(can_publish=None, *, may_continue=None) -
                  if dismissed.get(proposal[0]) != (proposal[1], proposal[8])),
             )
             write.execute("DELETE FROM person_suggestion_review_cluster")
+        _published_inputs = inputs
         return True
+
+
+def _remember_published_inputs(read, state, epoch, can_continue) -> None:
+    """Learn the inputs of a current generation published before this process started.
+
+    With them, the published proposals stay reviewable through later changes.
+    """
+    global _published_inputs
+    if _published_basis(state, epoch) is not None:
+        return
+    inputs = read_suggestion_inputs(read, epoch, int(state["generation"]), can_continue)
+    if inputs is not None:
+        _published_inputs = inputs  # Inputs of a replaced library never describe its generation.
 
 
 def refresh_person_suggestions_in_background(can_publish, may_continue) -> bool:
@@ -542,8 +677,8 @@ _UNCHANGED_SUGGESTION_MEMBERSHIP = """
 """
 
 
-def _proposal_token(row) -> str:
-    return f"{_person_suggestion_epoch}.{row['snapshot_token']}"
+def _proposal_token(row, epoch: str | None = None) -> str:
+    return f"{epoch or _person_suggestion_epoch}.{row['snapshot_token']}"
 
 
 def list_person_suggestions() -> list[dict]:
@@ -555,17 +690,31 @@ def list_person_suggestions() -> list[dict]:
 def get_person_suggestion_snapshot(
     *, person_id: int | None = None, limit: int | None = None,
 ) -> tuple[list[dict], bool, str, bool]:
-    """Read published suggestions and whether they can still be reviewed."""
-    with _person_suggestion_epoch_lock, closing(get_conn()) as conn:
+    """Read published suggestions and whether they can still be reviewed.
+
+    Only the epoch is read under the lock: a long list must not keep accepts and
+    undos (which wait briefly for that lock) busy. A publication meanwhile is
+    atomic for this read transaction, and a replaced library invalidates its tokens.
+    After other changes the published proposals stay reviewable while the next
+    pass waits (see ``_NamedChanges``); accepting one checks those changes.
+    """
+    with _person_suggestion_epoch_lock:
+        epoch = _person_suggestion_epoch
+    with closing(get_conn()) as conn:
         conn.execute("BEGIN")
         state = _person_suggestion_generation(conn)
         pending = bool(state["pending"])
-        reviewable = state["unchanged_references"] or state["continuing_review"]
-        if not reviewable:
-            return [], pending, _person_suggestion_epoch, False
+        changes = None
+        if not (state["unchanged_references"] or state["continuing_review"]):
+            changes = _named_changes(conn, state, epoch)
+            if changes is None:
+                return [], pending, epoch, False
         unchanged = f"AND {_UNCHANGED_SUGGESTION_MEMBERSHIP}" if pending else ""
         person_filter = "AND s.person_id = ?" if person_id is not None else ""
         parameters = (person_id,) if person_id is not None else ()
+        if changes is not None and changes.blocked:
+            person_filter += " AND s.person_id NOT IN (SELECT value FROM json_each(?))"
+            parameters += (json.dumps(sorted(changes.blocked)),)
         rows = conn.execute(
             f"""{_PUBLISHED_PERSON_SUGGESTIONS} {unchanged} {person_filter}
                 ORDER BY p.name COLLATE NOCASE, s.confidence DESC, s.face_count DESC, s.cluster_id
@@ -588,15 +737,15 @@ def get_person_suggestion_snapshot(
                 "recommended": row["proposal_kind"] == "group" and float(row["confidence"]) >= 0.72,
                 "proposal_kind": row["proposal_kind"],
                 "independent_capture_count": int(row["independent_capture_count"]),
-                "proposal_token": _proposal_token(row),
+                "proposal_token": _proposal_token(row, epoch),
                 "face_ids": face_ids,
                 "preview_face_ids": face_ids[:_PERSON_SUGGESTION_PREVIEW_LIMIT],
                 "reference_face_ids": json.loads(row["reference_face_ids"]),
             })
-        return result, pending, _person_suggestion_epoch, True
+        return result, pending, epoch, True
 
 
-def _require_person_suggestion(cur, cluster_id: int, proposal_token: str, state):
+def _require_person_suggestion(cur, cluster_id: int, proposal_token: str, state, changes):
     row = cur.execute(
         f"""{_PUBLISHED_PERSON_SUGGESTIONS}
             AND s.cluster_id = ?
@@ -605,11 +754,18 @@ def _require_person_suggestion(cur, cluster_id: int, proposal_token: str, state)
     ).fetchone()
     if row is None or proposal_token != _proposal_token(row):
         raise StalePersonSuggestionError()
-    if not (state["unchanged_references"] or state["continuing_review"]):
+    if not (state["unchanged_references"] or state["continuing_review"] or changes is not None):
         raise StalePersonSuggestionError(
             "Die Prüfdaten haben sich geändert. Sobald die Vorschläge aktualisiert sind, kannst du sie erneut prüfen."
         )
     return row
+
+
+def _changes_since_publication(cur, state):
+    """None while the published generation is current or followed only by tracked accepts."""
+    if state["unchanged_references"] or state["continuing_review"]:
+        return None
+    return _named_changes(cur, state, _person_suggestion_epoch)
 
 
 def dismiss_person_suggestion(cluster_id: int, proposal_token: str | None = None) -> None:
@@ -619,7 +775,10 @@ def dismiss_person_suggestion(cluster_id: int, proposal_token: str | None = None
     with _interactive_person_suggestion_lock(), closing(get_conn()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         state = _person_suggestion_generation(conn)
-        row = _require_person_suggestion(conn, cluster_id, proposal_token, state)
+        changes = _changes_since_publication(conn, state)
+        row = _require_person_suggestion(conn, cluster_id, proposal_token, state, changes)
+        if changes is not None:
+            changes.require_visible(row["person_id"])
         if state["continuing_review"]:
             competitors = _new_person_suggestion_competitors(conn, row["person_id"])
             if len(competitors):
@@ -805,11 +964,12 @@ def accept_person_suggestion_assignments(assignments: list[dict], *, record_hist
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
         state = _person_suggestion_generation(cur)
+        changes = _changes_since_publication(cur, state)
         # Validate every selection before changing any assignment or generation.
         selections = []
         competitors_by_person = {}
         for person_id, cluster_id, token, scope, face_ids in normalized:
-            row = _require_person_suggestion(cur, cluster_id, token, state)
+            row = _require_person_suggestion(cur, cluster_id, token, state, changes)
             eligible = json.loads(row["eligible_face_ids"])
             proof_ids = set(eligible)
             if len(proof_ids) != len(eligible):
@@ -835,9 +995,12 @@ def accept_person_suggestion_assignments(assignments: list[dict], *, record_hist
             if len(active_faces) != row["face_count"] or not set(face_ids).issubset(face["id"] for face in active_faces):
                 raise StalePersonSuggestionError()
             _validate_person_proposal_proof(cur, row, active_faces, proof_ids)
-            if state["continuing_review"]:
+            if state["continuing_review"] or changes is not None:
                 if person_id not in competitors_by_person:
-                    competitors_by_person[person_id] = _new_person_suggestion_competitors(cur, person_id)
+                    competitors_by_person[person_id] = (
+                        _new_person_suggestion_competitors(cur, person_id) if changes is None
+                        else changes.competitors(cur, person_id)
+                    )
                 _validate_new_competing_evidence(cur, row, active_faces, competitors_by_person[person_id])
             selected_ids = set(face_ids)
             selections.extend((person_id, face) for face in active_faces if face["id"] in selected_ids)
@@ -858,6 +1021,8 @@ def accept_person_suggestion_assignments(assignments: list[dict], *, record_hist
 
         selected = [face_id for *_, face_ids in normalized for face_id in face_ids]
         result = record_face_action(cur, selected, "accept_person_suggestions", mutate) if record_history else mutate()
-        _continue_person_suggestion_review(cur, state, new_clusters)
+        if changes is None:
+            # Otherwise the next accept checks every change since publication again.
+            _continue_person_suggestion_review(cur, state, new_clusters)
     invalidate_image_query_cache()
     return result

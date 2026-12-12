@@ -9,9 +9,10 @@ import os
 import re
 import sqlite3
 import tempfile
+import threading
 import time
-from collections import defaultdict
-from contextlib import closing
+from collections import OrderedDict, defaultdict
+from contextlib import ExitStack, closing
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -263,6 +264,11 @@ def _candidate_backups(directory):
     return sorted(candidates, reverse=True)
 
 
+def _limit_scan_time(connection, seconds=3):
+    deadline = time.monotonic() + seconds
+    connection.set_progress_handler(lambda: int(time.monotonic() > deadline), 10_000)
+
+
 def _open_snapshot(path, *, scan_seconds=3):
     # Only managed local snapshot files, with SQLite changes and extension
     # loading disabled. Immutable opens avoid creating journals or WAL files.
@@ -272,8 +278,7 @@ def _open_snapshot(path, *, scan_seconds=3):
     connection = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True, timeout=0.15)
     try:
         connection.row_factory = sqlite3.Row
-        deadline = time.monotonic() + scan_seconds
-        connection.set_progress_handler(lambda: int(time.monotonic() > deadline), 10_000)
+        _limit_scan_time(connection, scan_seconds)
         connection.execute("PRAGMA query_only = ON")
         connection.execute("PRAGMA trusted_schema = OFF")
         required_tables = {"image", "face", "cluster", "person"}
@@ -374,7 +379,10 @@ def register_archive_repair_snapshot(payload: bytes):
 def _read_faces(connection, *, include_filename=False, hashes=None):
     grouped = defaultdict(list)
     filename_field = ", i.filename AS photo_filename" if include_filename else ""
-    hash_filter = "AND lower(i.content_hash) IN (SELECT value FROM json_each(?))" if hashes is not None else ""
+    # Look up the photos first: scanning every face row reads all embeddings.
+    hash_filter = """AND f.image_id IN (
+        SELECT id FROM image WHERE lower(content_hash) IN (SELECT value FROM json_each(?))
+    )""" if hashes is not None else ""
     parameters = (json.dumps(sorted(hashes)),) if hashes is not None else ()
     for index, row in enumerate(connection.execute(
         f"""SELECT {_FIELDS}{filename_field} {_JOIN} WHERE length(i.content_hash) = 64
@@ -388,6 +396,17 @@ def _read_faces(connection, *, include_filename=False, hashes=None):
         if isinstance(digest, str) and _HASH.fullmatch(digest):
             grouped[digest.lower()].append(dict(row))
     return grouped
+
+
+def _archived_photo_hashes(connection):
+    return {
+        row[0] for row in connection.execute(
+            f"""SELECT DISTINCT lower(i.content_hash) {_JOIN}
+                WHERE f.review_status IN ({", ".join("?" for _ in _ARCHIVED)}) AND length(i.content_hash) = 64
+                  AND i.raw_width > 0 AND i.raw_height > 0 AND i.exif_orientation BETWEEN 1 AND 8""",
+            _ARCHIVED,
+        )
+    }
 
 
 def _in_scope(row, person_id, face_id):
@@ -490,63 +509,82 @@ def _scan_archive_evidence(connection, *, person_id=None, face_id=None, include_
     scan.generation = connection.execute("SELECT generation FROM person_suggestion_state WHERE id = 1").fetchone()[0]
     scoped = person_id is not None or face_id is not None
     hashes = _scoped_photo_hashes(connection, person_id, face_id) if scoped else None
-    try:
-        live = _read_faces(connection, include_filename=True, hashes=hashes)
-    except _ArchiveEvidenceLimit:
-        scan.scan_limited = True
-        return scan
-
-    proposals = {}
-    conflicts = set()
-    archival_hints = {}
-    for stamp, path, identity in scan.sources[:_MAX_BACKUPS]:
-        diagnostic = {"name": path.name, "date": _snapshot_date(stamp), "state": "unavailable"}
-        scan.backup_sources.append(diagnostic)
-        try:
-            with closing(_open_snapshot(path)) as snapshot:
+    with ExitStack() as snapshots:
+        # Only photos with an archived face in some backup can produce a
+        # proposal or a hint, and conflicts are only reported for those faces.
+        # Reading just these photos keeps the scan small in large libraries.
+        opened = []
+        archived = set()
+        for stamp, path, identity in scan.sources[:_MAX_BACKUPS]:
+            try:
+                snapshot = snapshots.enter_context(closing(_open_snapshot(path)))
                 if not _same_library(snapshot, scan.lineage, active_anchors):
-                    diagnostic["state"] = "foreign"
+                    opened.append((stamp, path, identity, "foreign"))
                     continue
+                archived.update(_archived_photo_hashes(snapshot))
+                opened.append((stamp, path, identity, snapshot))
+            except (OSError, sqlite3.Error, ValueError):
+                logger.debug("A local backup could not be used as evidence for archive repair", exc_info=True)
+                opened.append((stamp, path, identity, None))
+        hashes = archived if hashes is None else hashes & archived
+        try:
+            live = _read_faces(connection, include_filename=True, hashes=hashes)
+        except _ArchiveEvidenceLimit:
+            scan.scan_limited = True
+            return scan
+        proposals = {}
+        conflicts = set()
+        archival_hints = {}
+        for stamp, path, identity, snapshot in opened:
+            diagnostic = {"name": path.name, "date": _snapshot_date(stamp), "state": "unavailable"}
+            scan.backup_sources.append(diagnostic)
+            if snapshot == "foreign":
+                diagnostic["state"] = "foreign"
+                continue
+            if snapshot is None:
+                continue
+            try:
+                _limit_scan_time(snapshot)
                 previous = _read_faces(snapshot, hashes=hashes)
                 if _file_identity(path) != identity:
                     diagnostic["state"] = "changed"
                     continue
-        except _ArchiveEvidenceLimit:
-            scan.scan_limited = True
-            continue
-        except (OSError, sqlite3.Error, ValueError):
-            logger.debug("A local backup could not be used as evidence for archive repair", exc_info=True)
-            continue
-        diagnostic["state"] = "checked"
-        scan.checked_backups += 1
-        for digest in live.keys() & previous.keys():
-            matches, hints = _reciprocal_matches(live[digest], previous[digest])
-            matched_ids = {current["face_id"] for current, _ in matches}
-            # Missing or ambiguous counterparts are conflicts for this scope.
-            for row in live[digest]:
-                if not _in_scope(row, person_id, face_id):
-                    continue
-                current_id = row["face_id"]
-                if current_id in hints:
-                    archival_hints[current_id] = row
-                if current_id not in matched_ids:
-                    conflicts.add(current_id)
-            for current, old in matches:
-                if not _in_scope(current, person_id, face_id):
-                    continue
-                current_id = current["face_id"]
-                status = old["review_status"]
-                if status not in _ARCHIVED:
-                    conflicts.add(current_id)
-                    continue
-                existing = proposals.get(current_id)
-                if existing is None:
-                    fields = {key: value for key, value in current.items() if key != "photo_filename"}
-                    proposals[current_id] = _ArchiveEvidence(
-                        fields, status, current["photo_filename"] or None, path.name, stamp, identity,
-                    )
-                elif existing.restore_status != status:
-                    conflicts.add(current_id)
+            except _ArchiveEvidenceLimit:
+                scan.scan_limited = True
+                continue
+            except (OSError, sqlite3.Error, ValueError):
+                logger.debug("A local backup could not be used as evidence for archive repair", exc_info=True)
+                continue
+            diagnostic["state"] = "checked"
+            scan.checked_backups += 1
+            for digest in live.keys() & previous.keys():
+                matches, hints = _reciprocal_matches(live[digest], previous[digest])
+                matched_ids = {current["face_id"] for current, _ in matches}
+                # Missing or ambiguous counterparts are conflicts for this scope.
+                for row in live[digest]:
+                    if not _in_scope(row, person_id, face_id):
+                        continue
+                    current_id = row["face_id"]
+                    if current_id in hints:
+                        archival_hints[current_id] = row
+                    if current_id not in matched_ids:
+                        conflicts.add(current_id)
+                for current, old in matches:
+                    if not _in_scope(current, person_id, face_id):
+                        continue
+                    current_id = current["face_id"]
+                    status = old["review_status"]
+                    if status not in _ARCHIVED:
+                        conflicts.add(current_id)
+                        continue
+                    existing = proposals.get(current_id)
+                    if existing is None:
+                        fields = {key: value for key, value in current.items() if key != "photo_filename"}
+                        proposals[current_id] = _ArchiveEvidence(
+                            fields, status, current["photo_filename"] or None, path.name, stamp, identity,
+                        )
+                    elif existing.restore_status != status:
+                        conflicts.add(current_id)
 
     dismissed_keys = {row[0] for row in connection.execute("SELECT evidence_key FROM archive_repair_dismissal")}
     for current_id in sorted(proposals.keys() - conflicts):
@@ -609,6 +647,55 @@ def _batch_in_scope(batch, person_id, face_id):
     )
 
 
+_SCAN_CACHE_SECONDS = 60
+_SCAN_CACHE_ENTRIES = 16
+_scan_cache: OrderedDict = OrderedDict()
+_scan_cache_lock = threading.Lock()
+
+
+def _scan_fingerprint(connection):
+    from .person_suggestions import get_person_suggestion_epoch
+
+    database = _database_file(connection)
+    if database is None:
+        return None
+    sources = tuple((str(path), identity) for _, path, identity in _candidate_backups(database.parent))
+    if not sources:
+        return None
+    state = connection.execute("""
+        SELECT (SELECT generation FROM person_suggestion_state WHERE id = 1),
+               (SELECT COUNT(*) FROM archive_repair_dismissal),
+               (SELECT COALESCE(MAX(rowid), 0) FROM archive_repair_dismissal)
+    """).fetchone()
+    return str(database), get_person_suggestion_epoch(), tuple(state), _read_lineage(connection), sources
+
+
+def _cached_scan(connection, **scope):
+    """Reuse a read-only preview scan while the library and its backups are unchanged.
+
+    Assignment, review, trust, rename and image-evidence changes raise the
+    library generation. The time limit covers the few inputs without one.
+    Applying a repair always rescans.
+    """
+    fingerprint = _scan_fingerprint(connection)
+    if fingerprint is None:
+        return _scan_archive_evidence(connection, **scope)
+    key = (fingerprint[0], tuple(sorted(scope.items())))
+    now = time.monotonic()
+    with _scan_cache_lock:
+        cached = _scan_cache.get(key)
+        if cached is not None and cached[0] == fingerprint and cached[1] > now:
+            _scan_cache.move_to_end(key)
+            return cached[2]
+    scan = _scan_archive_evidence(connection, **scope)
+    with _scan_cache_lock:
+        _scan_cache[key] = (fingerprint, now + _SCAN_CACHE_SECONDS, scan)
+        _scan_cache.move_to_end(key)
+        while len(_scan_cache) > _SCAN_CACHE_ENTRIES:
+            _scan_cache.popitem(last=False)
+    return scan
+
+
 def preview_archive_repair(
     *, person_id=None, face_id=None, offset=0, limit=None, include_dismissed=False, include_conflicts=False,
     person_sort=None,
@@ -619,7 +706,7 @@ def preview_archive_repair(
     page_size = _MAX_SELECTION if limit is None else limit
     with closing(get_conn()) as connection:
         connection.execute("BEGIN")
-        scan = _scan_archive_evidence(
+        scan = _cached_scan(
             connection, person_id=person_id, face_id=face_id, include_conflicts=include_conflicts,
         )
         automatic = connection.execute(

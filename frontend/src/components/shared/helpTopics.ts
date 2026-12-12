@@ -119,14 +119,14 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Namensvorschläge prüfen",
         text: "Unter „Vorschläge“ zeigt „Pro Person“ alle Gesichter, die zu einer Person passen, vorausgewählt auf einer Karte. Wähle Unpassendes per Klick oder Leertaste ab, mit X eine ganze Gruppe, und ordne den Rest mit Enter zu. „Nicht diese Person“ schlägt die abgewählten Gesichter nicht erneut vor. Unter „Auffällige Zuordnungen“ vergleichst und korrigierst du bestehende Zuordnungen anhand der Originalfotos.",
-        note: "J und K springen zur nächsten oder vorigen Gruppe. Enter ordnet auch Gruppen zu, die du noch nicht angesehen hast; „Nur angesehene Gruppen zuordnen“ beschränkt sich auf die geladenen. Unter „Einzelne Gruppen“ prüfst du Vorschläge Gruppe für Gruppe und nutzt „Person suchen“ oder „Sortierung“. Bei einem Widerspruch führt „Ersten Widerspruch anzeigen“ zum ersten betroffenen Ausschnitt.",
+        note: "J und K springen zur nächsten oder vorigen Gruppe. Enter ordnet auch Gruppen zu, die noch nicht geladen sind; „Nur geladene Gruppen zuordnen“ beschränkt sich auf die geladenen. Unter „Einzelne Gruppen“ prüfst du Vorschläge Gruppe für Gruppe und nutzt „Person suchen“ oder „Sortierung“. Bei einem Widerspruch führt „Ersten Widerspruch anzeigen“ zum ersten betroffenen Ausschnitt.",
         anchors: ["suggestions"],
         advance: { destination: "unnamed", label: "Ohne Namen öffnen und weiter" },
       },
       {
         title: "Gesichter zuordnen",
         text: "Öffne unter „Ohne Namen“ eine Gruppe. Markiere die passenden Gesichter, suche die Person oder lege sie neu an. Prüfe vor dem Bestätigen, wie viele Gesichter ausgewählt sind. Gib den Namen frei ein, zum Beispiel „Anna Müller“. Unter „Person verwalten“ pflegst du Vorname, Nachname und Spitzname getrennt. Überall erscheint ein kurzer Name: der Spitzname oder Vorname, bei gleichen Vornamen mit dem Anfang des Nachnamens, etwa „Anna M.“. Der vollständige Name steht im Tooltip und im Profil.",
-        note: "Mit „Größe“ und „Reihenfolge“ findest du etwa einzelne Gesichter schneller. Über die Häkchen vor den Gruppen ordnest du mehrere Gruppen auf einmal zu oder sortierst sie aus. Fehlt ein Gesicht? Öffne das Foto, wähle „Gesicht markieren“ und zeichne einen Rahmen oder tippe zwei Ecken an.",
+        note: "Mit „Größe“ und „Reihenfolge“ findest du etwa einzelne Gesichter schneller. Über die Häkchen vor den Gruppen ordnest du mehrere Gruppen auf einmal zu oder sortierst sie aus. Mit J und K springst du zur nächsten oder vorigen Gruppe, Leertaste oder X wählt die ganze Gruppe aus, Strg+Z macht die letzte Änderung rückgängig. Schlägt Face Manager für die ausgewählten Gesichter eine Person vor, übernimmst du sie mit Enter. Fehlt ein Gesicht? Öffne das Foto, wähle „Gesicht markieren“ und zeichne einen Rahmen oder tippe zwei Ecken an.",
         anchors: ["unnamed"],
       },
     ],

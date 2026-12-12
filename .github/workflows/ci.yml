@@ -130,6 +130,11 @@ jobs:
           PYTHONFAULTHANDLER: '1'
         run: ./scripts/check-backend.sh
 
+      - name: Check development launcher
+        env:
+          PYTHON_BIN: python
+        run: ./scripts/check-dev-scripts.sh
+
       - name: Check face clustering quality
         env:
           PYTHONFAULTHANDLER: '1'
@@ -181,6 +186,52 @@ jobs:
         run: |
           npm --prefix frontend run build:lan
           node frontend/tests/lan-browser-flow.cjs
+
+  backend-newest-python:
+    name: Backend (newest Python)
+    needs: release-proof
+    if: ${{ !cancelled() && needs.release-proof.outputs.reuse != 'true' }}
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - uses: ./.github/actions/apt-archive-cache
+        with:
+          mode: restore
+          name: backend-newest-python
+
+      - name: Install runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libgl1 libglib2.0-0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+          allow-prereleases: true
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        env:
+          HNSWLIB_NO_NATIVE: '1'
+        run: |
+          # Older cache entries were built with -march=native on another runner.
+          python -m pip cache remove hnswlib
+          python -m pip install -r backend/requirements.txt
+
+      - uses: ./.github/actions/apt-archive-cache
+        with:
+          mode: save
+          name: backend-newest-python
+
+      - name: Check backend
+        env:
+          PYTHON_BIN: python
+          PYTHONFAULTHANDLER: '1'
+        run: ./scripts/check-backend.sh
 
   frontend:
     name: Frontend

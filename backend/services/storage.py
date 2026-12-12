@@ -50,6 +50,10 @@ from .filename_format import (
     FILENAME_PERSON_NAME_FORMS,
     normalize_filename_person_name_form,
 )
+from .inbox_placement import (
+    annotate_placement_pending, clear_inbox_placement, count_pending_inbox_placements, group_detached_faces,
+)
+from .location_aliases import load_alias_location_ids
 from .person_names import (
     sync_person_name_parts,
 )
@@ -653,16 +657,24 @@ def _normalize_face_ids(face_ids) -> list[int]:
     return normalized
 
 
-def _delete_empty_clusters(cur) -> None:
-    """Delete cluster rows that no longer reference any face."""
-    cur.execute(
-        """
+def _delete_empty_clusters(cur, cluster_ids=None) -> None:
+    """Delete cluster rows that no longer reference any face.
+
+    Interactive writes pass the groups they emptied; background passes sweep all groups.
+    """
+    scope = "" if cluster_ids is None else "id IN (SELECT value FROM json_each(?)) AND"
+    cur.execute(f"""
         DELETE FROM cluster
-        WHERE NOT EXISTS (
-            SELECT 1 FROM face WHERE face.cluster_id = cluster.id
-        )
-        """
-    )
+        WHERE {scope} NOT EXISTS (SELECT 1 FROM face WHERE face.cluster_id = cluster.id)
+    """, () if cluster_ids is None else (json.dumps(sorted({int(value) for value in cluster_ids})),))
+
+
+def _clusters_of_faces(cur, face_ids) -> dict[int, int | None]:
+    """Map each face to its current group, captured before a mutation."""
+    return {int(row[0]): row[1] for row in cur.execute(
+        "SELECT id, cluster_id FROM face WHERE id IN (SELECT value FROM json_each(?))",
+        (json.dumps([int(face_id) for face_id in face_ids]),),
+    )}
 
 
 def _resolve_person_id(cur, person_name: str) -> int:
@@ -758,9 +770,10 @@ def count_active_inbox_faces() -> int:
             """,
             (FACE_REVIEW_STATUS_ACTIVE,),
         ).fetchone()
+        pending = count_pending_inbox_placements(conn)
     finally:
         conn.close()
-    return int(row["count"]) if row else 0
+    return (int(row["count"]) if row else 0) + pending
 
 
 def count_unassigned_cluster_faces() -> int:
@@ -1089,25 +1102,14 @@ def _apply_inbox_partition(
         enforce_unnamed_pair_separations(cur, grouped_face_ids.keys(), movable_face_ids=normalized_face_ids)
 
 
-def _recluster_active_faces_into_inbox(
-    cur,
-    face_ids: list[int],
-    excluded_cluster_ids: set[int] | None = None,
-    progress_callback=None,
-    *,
-    fresh: bool = False,
-    enforce_separations: bool = True,
-) -> int:
-    """Cluster active faces only against the inbox and unassigned clusters.
+def _recluster_active_faces_into_inbox(cur, face_ids: list[int], progress_callback=None) -> int:
+    """Group detached active faces from scratch, used by the full unnamed rebuild.
 
-    Faces already assigned to a person-owned cluster are intentionally excluded
-    from the candidate pool so manual removals do not snap back into protected
-    person clusters.
+    Interactive writes use ``inbox_placement.group_detached_faces`` instead.
     """
     if not face_ids:
         return 0
 
-    excluded_cluster_ids = excluded_cluster_ids or set()
     normalized_face_ids = sorted({int(face_id) for face_id in face_ids})
     _replace_recluster_temp_ids(
         cur,
@@ -1125,18 +1127,9 @@ def _recluster_active_faces_into_inbox(
         if progress_callback is not None and len(target_rows) > 1:
             progress_callback(min(processed, len(target_rows) - 1), len(target_rows))
 
-    if fresh:
-        partition = _plan_fresh_inbox_clusters(target_rows, profile, report_clustering_progress)
-    else:
-        candidate_rows = _load_recluster_candidates(cur, excluded_cluster_ids, capture_projection, image_join)
-        partition, existing_cluster_ids = _plan_incremental_inbox_clusters(
-            target_rows, candidate_rows, profile, report_clustering_progress,
-        )
-
-    _apply_inbox_partition(
-        cur, normalized_face_ids, partition, enforce_separations=enforce_separations,
-        existing_cluster_ids=() if fresh else existing_cluster_ids,
-    )
+    partition = _plan_fresh_inbox_clusters(target_rows, profile, report_clustering_progress)
+    _apply_inbox_partition(cur, normalized_face_ids, partition, enforce_separations=True)
+    clear_inbox_placement(cur, normalized_face_ids)
     if progress_callback is not None:
         progress_callback(len(target_rows), len(target_rows))
     return len(target_rows)
@@ -1161,7 +1154,7 @@ def _load_recluster_candidates(cur, excluded_cluster_ids, capture_projection, im
 
     return cur.execute(
         f"""
-        SELECT f.embedding, f.cluster_id, f.image_id, {_FACE_BOX_FIELDS}, {capture_projection}
+        SELECT f.id, f.embedding, f.cluster_id, f.image_id, {_FACE_BOX_FIELDS}, {capture_projection}
         FROM face f
         JOIN cluster c ON c.id = f.cluster_id
         {image_join}
@@ -1356,18 +1349,19 @@ def build_folder_tree():
         conn = get_conn()
         rows = conn.execute(
             """
-            SELECT location.image_id, location.directory
+            SELECT location.id, location.image_id, location.directory
             FROM image_location location
             JOIN image i ON i.id = location.image_id
             WHERE i.processed_at IS NOT NULL
             ORDER BY location.directory
             """
         ).fetchall()
+        ignored = load_alias_location_ids(conn)  # symlink aliases would duplicate their real folder (#297)
         conn.close()
 
         direct_images = defaultdict(set)
         all_image_ids = set()
-        for row in rows:
+        for row in (row for row in rows if row["id"] not in ignored):
             direct_images[row["directory"]].add(row["image_id"])
             all_image_ids.add(row["image_id"])
 
@@ -1429,7 +1423,7 @@ def build_folder_tree():
     return app_cache.get_or_set(
         ("folder_tree",),
         load_tree,
-        ttl_seconds=QUERY_CACHE_TTL_SECONDS,
+        ttl_seconds=300,  # tag invalidation covers every folder change
         tags={
             QUERY_CACHE_TAG_FOLDERS,
             QUERY_CACHE_TAG_IMAGES,
@@ -1684,17 +1678,17 @@ def list_cluster_summaries():
             """,
             (FACE_REVIEW_STATUS_ACTIVE, UNKNOWN_PERSON_LABEL),
         ).fetchall()
-        conn.close()
-        return [
-            {
-                "cluster_id": r["cluster_id"],
-                "cluster_label": r["cluster_label"],
-                "person_name": r["person_name"],
-                "face_count": int(r["face_count"]),
-                "representative_face_id": r["representative_face_id"],
-            }
-            for r in rows
-        ]
+        with closing(conn):
+            return annotate_placement_pending(conn, [
+                {
+                    "cluster_id": r["cluster_id"],
+                    "cluster_label": r["cluster_label"],
+                    "person_name": r["person_name"],
+                    "face_count": int(r["face_count"]),
+                    "representative_face_id": r["representative_face_id"],
+                }
+                for r in rows
+            ])
 
     return app_cache.get_or_set(
         ("cluster_summaries",),
@@ -1765,16 +1759,14 @@ def _load_cluster_summary(cluster_id: int):
         """,
         (cluster_id, FACE_REVIEW_STATUS_ACTIVE),
     ).fetchone()
-    conn.close()
-    if row is None:
-        return None
-    return {
-        "cluster_id": row["cluster_id"],
-        "cluster_label": row["cluster_label"],
-        "person_name": row["person_name"],
-        "face_count": int(row["face_count"]),
-        "representative_face_id": row["representative_face_id"],
-    }
+    with closing(conn):
+        return None if row is None else annotate_placement_pending(conn, [{
+            "cluster_id": row["cluster_id"],
+            "cluster_label": row["cluster_label"],
+            "person_name": row["person_name"],
+            "face_count": int(row["face_count"]),
+            "representative_face_id": row["representative_face_id"],
+        }])[0]
 
 
 def get_cluster_faces(cluster_id: int):
@@ -2163,42 +2155,6 @@ def rename_cluster(cluster_id: int, label: str):
     invalidate_image_query_cache()
 
 
-def remove_face_from_cluster(face_id: int):
-    """Remove one face from its cluster.
-
-    Args:
-        face_id: Face identifier to update.
-    """
-    conn = get_conn()
-    cur = conn.cursor()
-    source_row = cur.execute(
-        "SELECT cluster_id FROM face WHERE id = ?",
-        (face_id,),
-    ).fetchone()
-    excluded_cluster_ids = (
-        {int(source_row["cluster_id"])}
-        if source_row is not None and source_row["cluster_id"] is not None
-        else set()
-    )
-    cur.execute(
-        """
-        UPDATE face
-        SET cluster_id = NULL, review_status = ?
-        WHERE id = ?
-        """,
-        (FACE_REVIEW_STATUS_ACTIVE, face_id),
-    )
-    _recluster_active_faces_into_inbox(
-        cur,
-        [face_id],
-        excluded_cluster_ids=excluded_cluster_ids,
-    )
-    _delete_empty_clusters(cur)
-    conn.commit()
-    conn.close()
-    invalidate_image_query_cache()
-
-
 def list_face_review_groups():
     """List non-cluster review queues with their face and cluster counts."""
     return app_cache.get_or_set(
@@ -2347,8 +2303,8 @@ def remove_faces_from_cluster(cluster_id: int, face_ids, *, expected_faces=None)
             """,
             (FACE_REVIEW_STATUS_ACTIVE, cluster_id, *normalized_face_ids),
         )
-        _recluster_active_faces_into_inbox(cur, matching_ids, excluded_cluster_ids={cluster_id})
-        _delete_empty_clusters(cur)
+        group_detached_faces(cur, matching_ids, dict.fromkeys(matching_ids, cluster_id))
+        _delete_empty_clusters(cur, {cluster_id})
         mark_persons_dirty_for_recluster(cur, affected_person_ids)
     invalidate_image_query_cache()
     return len(matching_ids)
@@ -2363,7 +2319,8 @@ def create_cluster_from_faces(face_ids, *, expected_faces=None):
         face_rows = _face_assignment_rows(cur, normalized_face_ids, expected_faces)
         cluster_id = _create_cluster_for_faces(cur, normalized_face_ids)
         clear_unnamed_pair_separations(cur, normalized_face_ids)
-        _delete_empty_clusters(cur)
+        clear_inbox_placement(cur, normalized_face_ids)
+        _delete_empty_clusters(cur, {row["cluster_id"] for row in face_rows if row["cluster_id"] is not None})
         mark_persons_dirty_for_recluster(cur, {row["person_id"] for row in face_rows})
     invalidate_image_query_cache()
     return cluster_id
@@ -2484,12 +2441,14 @@ def assign_faces_to_person(
         if validate is not None:
             validate(cur)
         def mutate():
+            previous = _clusters_of_faces(cur, normalized_face_ids)
             cluster_id = _assign_face_selection_to_person(
                 cur, normalized_face_ids, person_name, expected_faces, expected_source_person_id=expected_source_person_id,
                 expected_target_person_id=expected_target_person_id, reject_source=reject_source,
                 expected_review_metadata=expected_review_metadata,
             )
-            _delete_empty_clusters(cur)
+            clear_inbox_placement(cur, normalized_face_ids)
+            _delete_empty_clusters(cur, {value for value in previous.values() if value is not None})
             return cluster_id
 
         result = record_face_action(cur, normalized_face_ids, "assign_person", mutate) if record_history else mutate()
@@ -2520,7 +2479,9 @@ def mark_faces_with_review_status(
                     expected_review_metadata=expected_review_metadata,
                 )
             affected_person_ids = _persons_of_faces(cur, normalized_face_ids)
+            previous = _clusters_of_faces(cur, normalized_face_ids)
             _move_faces_to_hidden_review_status(cur, normalized_face_ids, normalized_status)
+            clear_inbox_placement(cur, normalized_face_ids)
             if reject_source and expected_source_person_id is not None:
                 record_person_rejection(cur, normalized_face_ids, expected_source_person_id)
             count = cur.execute("""
@@ -2529,7 +2490,7 @@ def mark_faces_with_review_status(
             """, (json.dumps(normalized_face_ids), normalized_status)).fetchone()[0]
             if not count:
                 raise LookupError("No faces were updated")
-            _delete_empty_clusters(cur)
+            _delete_empty_clusters(cur, {value for value in previous.values() if value is not None})
             mark_persons_dirty_for_recluster(cur, affected_person_ids)
             return count
 
@@ -2558,6 +2519,7 @@ def restore_faces_to_manual_review(
                     expected_review_metadata=expected_review_metadata,
                 )
             affected_person_ids = _persons_of_faces(cur, normalized_face_ids)
+            previous = _clusters_of_faces(cur, normalized_face_ids)
             cur.execute(
                 """UPDATE face SET cluster_id = NULL, review_status = ?
                    WHERE id IN (SELECT value FROM json_each(?))""",
@@ -2568,8 +2530,8 @@ def restore_faces_to_manual_review(
                 raise LookupError("No faces were updated")
             if reject_source and expected_source_person_id is not None:
                 record_person_rejection(cur, normalized_face_ids, expected_source_person_id)
-            _recluster_active_faces_into_inbox(cur, normalized_face_ids)
-            _delete_empty_clusters(cur)
+            group_detached_faces(cur, normalized_face_ids, previous)
+            _delete_empty_clusters(cur, {value for value in previous.values() if value is not None})
             mark_persons_dirty_for_recluster(cur, affected_person_ids)
             return restored_count
 

@@ -11,6 +11,9 @@ from .cluster_identity import load_previous_clusters, reuse_cluster_ids
 from .cluster_merge import group_merge_threshold, load_merge_constraints
 from .comparable_embeddings import comparable_embedding_condition
 from .face_action_history import face_action_watch_available, pause_face_action_watch
+from .inbox_placement import (
+    apply_inbox_placement, clear_inbox_placement, placement_available, plan_inbox_placement, read_placement_inputs,
+)
 from .storage import (
     UNASSIGNED_DIRTY_SENTINEL,
     _RECLUSTER_FACE_IDS_TABLE,
@@ -73,6 +76,87 @@ def count_scoped_reclusterable_faces() -> int:
 
 
 def repair_active_inbox_faces(
+    progress_callback=None, cancel_token=None, work_slot=None, observe=lambda _phase, _seconds: None,
+    stage_callback=None,
+) -> int:
+    """Place faces queued by review writes, then recluster legacy faces without a group."""
+    options = dict(progress_callback=progress_callback, cancel_token=cancel_token, work_slot=work_slot,
+                   observe=observe, stage_callback=stage_callback)
+    placed = place_pending_inbox_faces(**options)
+    if _recluster_cancelled(cancel_token):
+        return placed
+    return placed + _repair_legacy_inbox_faces(**options)
+
+
+def place_pending_inbox_faces(
+    progress_callback=None, cancel_token=None, work_slot=None, observe=lambda _phase, _seconds: None,
+    stage_callback=None,
+) -> int:
+    """Move temporary groups of queued faces into matching unnamed groups (#300).
+
+    Planning reads one snapshot and runs outside the writer. The write then
+    checks every temporary group on its own, so a concurrent review change
+    only leaves the affected faces queued instead of discarding the plan.
+    """
+    with closing(get_conn()) as conn:
+        conn.isolation_level = None
+        cur = conn.cursor()
+        if not placement_available(cur):
+            return 0
+        filename = cur.execute("PRAGMA database_list").fetchone()["file"]
+        identity = _recluster_database_identity(filename)
+        history_watch_enabled = face_action_watch_available(cur)
+        resolved_faces = 0
+        for _ in range(3):
+            if _recluster_cancelled(cancel_token):
+                break
+            if stage_callback is not None:
+                stage_callback("processing")
+            with _recluster_snapshot(cur):
+                inputs = read_placement_inputs(cur)
+            if inputs is None or not (inputs.units or inputs.settled):
+                break
+            started = monotonic()
+            try:
+                plan = _plan_with_recluster_slot(
+                    plan_inbox_placement, inputs, lambda: _check_recluster_computation(cancel_token),
+                    work_slot=work_slot, cancel_token=cancel_token,
+                )
+            except _ReclusterInterrupted:
+                break
+            finally:
+                del inputs
+            observe("plan", monotonic() - started)
+            if _recluster_cancelled(cancel_token):
+                break
+            if stage_callback is not None:
+                stage_callback("saving")
+            waiting_since = monotonic()
+            cur.execute("BEGIN IMMEDIATE")
+            writing_since = monotonic()
+            observe("writer_wait", writing_since - waiting_since)
+            try:
+                if _recluster_database_identity(filename) != identity:
+                    raise RuntimeError("Die Bibliothek wurde während der Gruppierung gewechselt.")
+                with pause_face_action_watch(cur, enabled=history_watch_enabled):
+                    resolved, conflicts = apply_inbox_placement(cur, plan)
+                cur.execute("COMMIT")
+            except Exception:
+                cur.execute("ROLLBACK")
+                raise
+            observe("write_transaction", monotonic() - writing_since)
+            resolved_faces += resolved
+            if resolved:
+                invalidate_image_query_cache()
+            if progress_callback is not None:
+                progress_callback(resolved_faces, resolved_faces + conflicts)
+            if not conflicts:
+                break
+            logger.info("Left %s queued faces for the next placement after concurrent changes", conflicts)
+        return resolved_faces
+
+
+def _repair_legacy_inbox_faces(
     progress_callback=None, cancel_token=None, work_slot=None, observe=lambda _phase, _seconds: None,
     stage_callback=None,
 ) -> int:
@@ -191,12 +275,7 @@ def recluster_unassigned_faces(progress_callback=None) -> int:
         (FACE_REVIEW_STATUS_ACTIVE,),
     )
     _delete_empty_clusters(cur)
-    reclustered_count = _recluster_active_faces_into_inbox(
-        cur,
-        face_ids,
-        progress_callback=progress_callback,
-        fresh=True,
-    )
+    reclustered_count = _recluster_active_faces_into_inbox(cur, face_ids, progress_callback=progress_callback)
     _delete_empty_clusters(cur)
     refresh_review_suggestions(cur)
     conn.commit()
@@ -345,6 +424,9 @@ def _write_recluster_group(cur, person_id, face_ids, partition, *, history_watch
                 cur, face_ids, partition, enforce_separations=person_id is None,
                 existing_cluster_ids=existing_cluster_ids, person_id=person_id, only_unclaimed=False,
             )
+            if person_id is None:
+                # The rebuild compared these faces with the whole pool; nothing is left to place.
+                clear_inbox_placement(cur, face_ids)
     _clear_dirty_recluster_person(cur, person_id)
 
 

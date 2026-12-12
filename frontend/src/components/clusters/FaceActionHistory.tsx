@@ -127,13 +127,13 @@ export default function FaceActionHistory({ active, busy, compact = false, revis
 
   if (!history && !loadError && !feedback) return null;
   const recentUndo = history?.undo && history.undo.id === recentActionId ? history.undo : null;
-  const renderUndo = (described: boolean) => <button ref={undoButton} type="button" className="secondary-button"
+  const renderUndo = (described: boolean) => <button ref={undoButton} type="button" className="secondary-button" data-face-action="undo"
     disabled={busy || !history?.undo} aria-describedby={described ? recentActionDescription : undefined}
     title={history?.undo ? describeFaceAction(history.undo) : undefined}
     onClick={() => void replay("undo")}>Rückgängig</button>;
   const controls = (history?.undo || history?.redo) && <>
     {renderUndo(!open && Boolean(recentUndo))}
-    <button ref={redoButton} type="button" className="secondary-button" disabled={busy || !history.redo}
+    <button ref={redoButton} type="button" className="secondary-button" data-face-action="redo" disabled={busy || !history.redo}
       title={history.redo ? describeFaceAction(history.redo) : undefined} onClick={() => void replay("redo")}>Wiederholen</button>
   </>;
   return <section className="face-action-history" aria-label="Änderungsverlauf">

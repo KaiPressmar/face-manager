@@ -14,6 +14,7 @@ from backend.db import schema
 from backend.services import reclustering
 from backend.services import face_action_history, storage
 from backend.services.shared_libraries import SharedLibraries
+from backend.tests.background_support import stop_background_tasks
 from backend.tests.router_endpoints import person_endpoints
 
 
@@ -25,6 +26,8 @@ class FaceActionHistoryTest(unittest.TestCase):
         database_override = patch.object(schema, "DB_PATH", str(db_path))
         database_override.start()
         self.addCleanup(database_override.stop)
+        # Runs first: undo can queue placement work that writes into the folder.
+        self.addCleanup(stop_background_tasks)
         schema.init_db(scan_sources=False)
         self.execute("""
             INSERT INTO image(id, path, directory, filename)
@@ -329,3 +332,100 @@ class FaceActionHistoryTest(unittest.TestCase):
             self.assertNotIn("history_action", result)
         self.assertEqual(app.api_face_action_history()["undo"], initial["history_action"])
         self.assertEqual(self.faces()[3][3], "Ben")
+
+    # Undo removes a person that the action created, and redo brings it back unchanged.
+    def people(self):
+        with closing(schema.get_conn()) as connection:
+            return [tuple(row) for row in connection.execute("SELECT id, name FROM person ORDER BY id")]
+
+    def assign_new(self, face_ids=(1,), name="Neu"):
+        return app.api_batch_update_faces({"action": "assign_person", "face_ids": list(face_ids), "person_name": name})
+
+    def created_id(self, name="Neu"):
+        return next(person_id for person_id, known in self.people() if known == name)
+
+    def test_undo_removes_the_new_person_and_redo_restores_the_same_id(self):
+        known = self.people()
+        original = self.faces()
+        self.assign_new([1, 2])
+        person_id = self.created_id()
+        self.assertGreater(person_id, 2)
+        undone = self.replay()
+        self.assertEqual(undone["removed_people"], ["Neu"])
+        self.assertEqual(self.people(), known)
+        self.assertEqual(self.faces(), original)
+        self.assertNotIn("removed_people", self.replay(redo=True))
+        self.assertIn((person_id, "Neu"), self.people())
+        self.assertEqual(self.faces()[0][3], "Neu")
+        self.replay()
+        self.assertEqual(self.people(), known)
+        self.assertEqual(self.faces(), original)
+
+    def test_existing_people_are_never_removed(self):
+        self.assign_new([1], "Ben")
+        self.replay()
+        self.assertEqual(self.people(), [(1, "Anna"), (2, "Ben")])
+
+    def test_leftover_groups_do_not_block_the_removal(self):
+        self.assign_new([1])
+        person_id = self.created_id()
+        self.execute(f"INSERT INTO cluster(id, label, person_id) VALUES (40, 'leer', {person_id})")
+        self.replay()
+        self.assertNotIn("Neu", [name for _, name in self.people()])
+        with closing(schema.get_conn()) as connection:
+            self.assertIsNone(connection.execute("SELECT 1 FROM cluster WHERE id = 40").fetchone())
+
+    def test_person_stays_when_it_got_other_faces_meanwhile(self):
+        self.assign_new([1])
+        person_id = self.created_id()
+        self.execute(f"""
+            INSERT INTO cluster(id, label, person_id) VALUES (41, NULL, {person_id});
+            UPDATE face SET cluster_id = 41 WHERE id = 4;
+        """)
+        self.replay()
+        self.assertIn((person_id, "Neu"), self.people())
+        self.assertEqual(self.faces()[3][3], "Neu")
+        self.assertEqual(self.faces()[0][3], "Anna")
+
+    def test_person_stays_when_other_decisions_reference_it(self):
+        for index, reference in enumerate((
+            "INSERT INTO person_batch_dismissal(face_id, person_id) VALUES (4, {id})",
+            "INSERT INTO face_person_rejection(face_id, person_id) VALUES (4, {id})",
+            "INSERT INTO face_assignment_metadata(face_id, provenance, trusted_person_id) VALUES (4, 'manual', {id})",
+        )):
+            with self.subTest(reference=reference):
+                name = f"Neu {index}"
+                self.assign_new([1], name)
+                person_id = self.created_id(name)
+                self.execute(reference.format(id=person_id))
+                self.replay()
+                self.assertIn((person_id, name), self.people())
+
+    def test_renamed_person_is_kept(self):
+        self.assign_new([1])
+        person_id = self.created_id()
+        history = app.api_face_action_history()
+        self.execute(f"UPDATE person SET name = 'Neu umbenannt' WHERE id = {person_id}")
+        with self.assertRaises(HTTPException) as renamed:
+            self.replay(history=history)
+        self.assertEqual(renamed.exception.status_code, 409)
+        self.assertIn((person_id, "Neu umbenannt"), self.people())
+        with closing(schema.get_conn()) as connection, connection:
+            cur = connection.cursor()
+            cur.execute("BEGIN IMMEDIATE")
+            self.assertEqual(face_action_history._remove_created_people(cur, history["undo"]["id"]), {})
+
+    def test_redo_conflicts_if_the_name_was_taken_meanwhile(self):
+        self.assign_new([1])
+        self.replay()
+        self.execute("INSERT INTO person(id, name) VALUES (50, 'Neu')")
+        with self.assertRaises(HTTPException) as taken:
+            self.replay(redo=True)
+        self.assertEqual(taken.exception.status_code, 409)
+        self.assertEqual(self.faces()[0][3], "Anna")
+
+    def test_history_rows_without_created_people_still_work(self):
+        self.assign_new([1])
+        self.execute("DELETE FROM face_action_created_person")
+        self.replay()
+        self.assertIn("Neu", [name for _, name in self.people()])

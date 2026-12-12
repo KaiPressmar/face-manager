@@ -1001,6 +1001,11 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const otherFiltersActive = Boolean(photoSearchDraft.trim()) || selectedPersons.length > 0 ||
     selectedFolders.length > 0 || faceStatuses.length > 0 ||
     Boolean(geoSelection && Object.entries(geoSelection).some(([key, value]) => key !== "favorites_only" && value !== undefined));
+  // An album without further filters that shows no photo has no photos yet.
+  const emptyAlbumView = Boolean(albumId) && !favoritesOnly && !photoSearchDraft.trim() && selectedPersons.length === 0 &&
+    selectedFolders.length === 0 && faceStatuses.length === 0 &&
+    !(geoSelection && Object.entries(geoSelection).some(([key, value]) => key !== "album_id" && value !== undefined)) &&
+    !isLoading && !loadError && !staleResults && images.length === 0;
   // Only the unfiltered total can decide whether setup is still required.
   // The current result may legitimately be empty for a status/person/folder.
   const knownLibraryTotal =
@@ -1073,6 +1078,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const importSourcesDialog = active && showImportSources && <ImportSourcesDialog onClose={() => setShowImportSources(false)} />;
   const resetFilters = () => {
     pendingResume.current = undefined;
+    setAlbumStatus(undefined);
     setPhotoSearchDraft("");
     setPhotoSearch("");
     setSelectedPersons([]);
@@ -1119,7 +1125,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       {albumId && <button type="button" data-remove-filter aria-label="Albumfilter entfernen" onClick={() => setAlbumFilter()}>
         {activeAlbum?.name ?? "Album"} <b aria-hidden="true">×</b>
       </button>}
-      {activeAlbum && onOpenAlbumMap && albumId && <button type="button" className="library-active-filters__action"
+      {activeAlbum && onOpenAlbumMap && albumId && !emptyAlbumView && <button type="button" className="library-active-filters__action"
         onClick={() => onOpenAlbumMap(albumId)}>Auf Karte zeigen</button>}
       {geoSelection?.bounds && <button type="button" data-remove-filter aria-label="Kartenausschnitt entfernen"
         onClick={() => onChangeGeoSelection({ ...geoSelection, bounds: undefined })}>
@@ -1551,11 +1557,13 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         galleryReturnFocusRef={albumLibraryButton}
         onLoadMore={loadMoreImages}
         onImageGeometryNeeded={requestImageGeometry}
-        emptyState={favoritesOnly ? (otherFiltersActive
+        emptyState={emptyAlbumView ? { title: "Dieses Album ist noch leer.",
+          text: "Öffne die Bilderübersicht, wähle mit „Fotos auswählen“ Fotos aus und füge sie mit „Zum Album hinzufügen“ hinzu." } : favoritesOnly ? (otherFiltersActive
           ? { title: "Keine Favoriten für diese Filter.", text: "Ändere die aktiven Filter, um andere Bilder zu sehen." }
           : { title: "Noch keine Favoriten. Markiere Fotos mit dem Herz, um sie hier zu sammeln." }) : undefined}
         photoSelection={selectedAlbumImages ?? undefined}
         onToggleSelection={toggleAlbumPhoto}
+        onRemoveFromAlbum={albumId && !selectionBlocked ? (ids) => setAlbumRemoval({ albumId, name: activeAlbum?.name ?? "Album", ids }) : undefined}
         onSelectLoaded={selectLoaded}
         onEndSelection={endSelection}
         onAddToAlbum={(ids) => { if (!selectionBlocked) setAlbumPickerIds(ids); }}

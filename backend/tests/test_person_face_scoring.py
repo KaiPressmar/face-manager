@@ -224,20 +224,32 @@ class PersonFaceScoringTest(unittest.TestCase):
         )
         self.assertEqual({self._owner(face) for face in self.pair + self.single}, {None})
 
-    def test_unrelated_change_makes_the_batch_stale_until_rescored(self):
+    def test_unrelated_change_keeps_the_batch_reviewable_until_rescored(self):
         anna = self._entry(self._refresh(), self.anna)
         self._sql("UPDATE person SET name = 'Anna B.' WHERE id = ?", (self.anna,))
         stale = scoring.get_person_batch_suggestions()
-        self.assertEqual((stale["pending"], stale["reviewable"], stale["items"]), (True, False, []))
+        self.assertEqual((stale["pending"], stale["reviewable"]), (True, True))
+        self.assertEqual(self._entry(stale, self.anna)["person_name"], "Anna B.")
+        self.assertEqual(self._entry(stale, self.anna)["token"], anna["token"])
         with ExitStack() as stack:
             endpoints = self._endpoints(stack)
-            with self.assertRaises(HTTPException) as error:
-                self._accept(endpoints, anna, self.pair)
-            self.assertEqual(error.exception.status_code, 409)
-            self.assertIn("geändert", error.exception.detail)
-            fresh = self._entry(self._refresh(), self.anna)
-            self.assertEqual(fresh["token"], anna["token"])
-            self.assertEqual(self._accept(endpoints, fresh, self.pair)["accepted_count"], 2)
+            # Nothing that votes changed: the reviewed selection is still valid.
+            self.assertEqual(self._accept(endpoints, anna, self.pair)["accepted_count"], 2)
+        self.assertEqual({self._owner(face) for face in self.pair}, {self.anna})
+        fresh = self._refresh()
+        self.assertEqual((fresh["pending"], fresh["reviewable"]), (False, True))
+
+    def test_a_change_no_score_reads_republishes_without_rescoring(self):
+        anna = self._entry(self._refresh(), self.anna)
+        self._sql("UPDATE person SET name = 'Anna B.' WHERE id = ?", (self.anna,))
+        self._sql("UPDATE image SET capture_time_source = 'unavailable' WHERE id = 1")
+        with patch.object(scoring, "_compute", side_effect=AssertionError):
+            fresh = self._refresh()
+        self.assertEqual((fresh["pending"], fresh["reviewable"]), (False, True))
+        self.assertEqual(self._entry(fresh, self.anna)["token"], anna["token"])
+        self._sql("UPDATE face SET bbox_x = 11 WHERE id = ?", (self.anna_faces[0],))
+        with patch.object(scoring, "_compute", side_effect=AssertionError), self.assertRaises(AssertionError):
+            scoring.refresh_person_face_scores()
 
     def test_consecutive_batches_continue_on_one_snapshot(self):
         result = self._refresh()
@@ -254,22 +266,40 @@ class PersonFaceScoringTest(unittest.TestCase):
     def test_continuation_stops_when_a_new_face_could_change_the_vote(self):
         _, cluster = self._group()
         near_anna = self._faces(cluster, [_vector(0, self.rng) for _ in range(9)])
-        result = self._refresh()
-        anna = self._entry(result, self.anna)
-        snapshot = scoring._current_snapshot()
-        # Simulate an accepted batch for Ben made of faces right next to Anna's proposals.
-        self._sql("UPDATE person SET name = 'Ben B.' WHERE id = ?", (self.ben,))
-        with closing(schema.get_conn()) as conn:
-            snapshot.continued_generation = scoring._generation(conn)
-        snapshot.newly_named.append((self.ben, np.vstack([_vector(0, self.rng, 0.0)])))
+        anna = self._entry(self._refresh(), self.anna)
+        # Someone names a face right next to Anna's proposals as Ben.
+        _, loose = self._group()
+        self._faces(loose, [_vector(0, self.rng, 0.0)])
+        self._sql("UPDATE cluster SET person_id = ? WHERE id = ?", (self.ben, loose))
         with ExitStack() as stack:
             endpoints = self._endpoints(stack)
             with self.assertRaises(HTTPException) as error:
                 self._accept(endpoints, anna, near_anna[:1])
             self.assertEqual((error.exception.status_code, error.exception.detail), (409, scoring.OUTDATED_MESSAGE))
-            # Faces far from the newly named ones remain acceptable on the same snapshot.
-            snapshot.newly_named[-1] = (self.ben, np.vstack([_vector(1, self.rng, 0.0)]))
+            # Faces named far away from the selection do not matter.
+            self._sql("UPDATE cluster SET person_id = NULL WHERE id = ?", (loose,))
+            _, far = self._group("Clara")
+            self._faces(far, [_vector(5, self.rng)])
             self.assertEqual(self._accept(endpoints, anna, near_anna[:1])["accepted_count"], 1)
+
+    def test_continuation_stops_when_a_voter_of_the_person_is_lost(self):
+        _, cluster = self._group()
+        near_anna = self._faces(cluster, [_vector(0, self.rng) for _ in range(2)])
+        anna = self._entry(self._refresh(), self.anna)
+        with ExitStack() as stack:
+            endpoints = self._endpoints(stack)
+            # A reviewer rules Anna out for one of her own faces: it no longer votes for her.
+            self._sql("INSERT INTO face_person_rejection(face_id, person_id) VALUES (?, ?)",
+                      (self.anna_faces[0], self.anna))
+            with self.assertRaises(HTTPException) as error:
+                self._accept(endpoints, anna, near_anna[:1])
+            self.assertEqual(error.exception.detail, scoring.OUTDATED_MESSAGE)
+            self._sql("DELETE FROM face_person_rejection")
+            # A changed crop changes the vector of a proposed face.
+            self._sql("UPDATE face SET bbox_x = 11 WHERE id = ?", (near_anna[0],))
+            with self.assertRaises(HTTPException):
+                self._accept(endpoints, anna, near_anna[:1])
+            self.assertEqual(self._accept(endpoints, anna, near_anna[1:])["accepted_count"], 1)
 
     def test_dismissals_persist_across_a_recluster(self):
         anna = self._entry(self._refresh(), self.anna)
@@ -413,6 +443,10 @@ class PersonFaceScoringTest(unittest.TestCase):
                     Mock(side_effect=[True, False]), may_continue=lambda: False,
                 ))
                 self.assertIsNone(scoring._current_snapshot())
+                # Nothing is published yet: the first pass does not wait for reads.
+                self.assertTrue(scoring.refresh_person_face_scores(lambda: False, may_continue=lambda: True))
+                sleep.assert_not_called()
+                self._sql("UPDATE person SET name = 'Ben B.' WHERE id = ?", (self.ben,))
                 self.assertTrue(scoring.refresh_person_face_scores(busy_every_third_check, may_continue=lambda: True))
         self.assertIn(False, calls)
         sleep.assert_called()
@@ -420,7 +454,7 @@ class PersonFaceScoringTest(unittest.TestCase):
         # The same generation is not scored twice.
         self.assertFalse(scoring.refresh_person_face_scores())
 
-    def test_obsolete_pass_is_not_published(self):
+    def test_a_pass_overtaken_by_changes_is_published_and_stays_reviewable(self):
         compute = scoring._compute
 
         def write_meanwhile(*args):
@@ -429,6 +463,26 @@ class PersonFaceScoringTest(unittest.TestCase):
             return result
 
         with patch.object(scoring, "_compute", side_effect=write_meanwhile):
+            self.assertTrue(scoring.refresh_person_face_scores())
+        older = scoring._current_snapshot()
+        result = scoring.get_person_batch_suggestions()
+        self.assertEqual((result["pending"], result["reviewable"]), (True, True))
+        self.assertEqual(self._entry(result, self.anna)["face_count"], 3)
+        self.assertTrue(scoring.refresh_person_face_scores())
+        newer = scoring._current_snapshot()
+        self.assertGreater(newer.generation, older.generation)
+        self.assertFalse(scoring.get_person_batch_suggestions()["pending"])
+        # An older result never replaces a newer one.
+        self.assertFalse(scoring._publish(older, background_pass.YieldingPass(None), older.epoch))
+        self.assertIs(scoring._current_snapshot(), newer)
+
+    def test_a_replaced_library_discards_the_pass(self):
+        def replace_library(*args):
+            scoring.person_suggestions.invalidate_person_suggestion_epoch()
+            return compute(*args)
+
+        compute = scoring._compute
+        with patch.object(scoring, "_compute", side_effect=replace_library):
             self.assertFalse(scoring.refresh_person_face_scores())
         self.assertIsNone(scoring._current_snapshot())
         result = scoring.get_person_batch_suggestions()

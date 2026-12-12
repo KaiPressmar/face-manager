@@ -1,0 +1,10 @@
+[
+  {
+    "check": "read:image-renames-count:cold",
+    "issue": 299,
+    "sizes": [
+      "large"
+    ],
+    "note": "cold first call /api/image-renames/count builds the full candidate list once (1.6 s at 71k photos); later pages are cached"
+  }
+]

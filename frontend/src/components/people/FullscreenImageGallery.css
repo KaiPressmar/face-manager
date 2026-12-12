@@ -275,3 +275,24 @@
     font-size: .8125rem;
   }
 }
+
+.gallery-details .gallery-facts {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+
+.gallery-details .gallery-facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.gallery-details .gallery-facts dt {
+  font-weight: 600;
+}
+
+.gallery-details .gallery-facts dd {
+  margin: 0;
+  color: var(--muted, inherit);
+}

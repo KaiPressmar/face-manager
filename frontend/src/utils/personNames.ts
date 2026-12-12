@@ -1,13 +1,14 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { fetchPersonsRaw, onPersonsInvalidated } from "./api";
-import { getVerifiedWorkspaceLibraryId, subscribeToTopic, subscribeToVerifiedLibraryIdentity } from "./events";
+import { type ClustersEvent, getVerifiedWorkspaceLibraryId, subscribeToTopic, subscribeToVerifiedLibraryIdentity } from "./events";
+import { changesPersonList } from "./personEvents";
 import { PersonIndex, toPersonRecord, type PersonRecord } from "./personNameCore";
 
 export * from "./personNameCore";
 
 /**
  * Person store: one `GET /api/persons` per verified library, reloaded on every
- * `clusters` event, library switch and person mutation. The server computes the
+ * `clusters` event that can change persons (not progress ticks), library switch and person mutation. The server computes the
  * unique display name (`label`); this module only looks it up. Lookups use the
  * exact `name` first, then its normalised key. The "Unbekannt" placeholder
  * bypasses the store.
@@ -79,7 +80,10 @@ export function startPersonStore(): void {
   if (started) return;
   started = true;
   stops = [
-    subscribeToTopic("clusters", () => { void runLoad().catch(() => undefined); }),
+    // Progress ticks and cluster-only changes cannot change a person; skip their reloads.
+    subscribeToTopic<ClustersEvent>("clusters", (event) => {
+      if (changesPersonList(event?.reason)) void runLoad().catch(() => undefined);
+    }),
     subscribeToVerifiedLibraryIdentity((id) => {
       if (loadedLibraryId !== undefined && loadedLibraryId !== id) resetForLibrary();
       void runLoad().catch(() => undefined);

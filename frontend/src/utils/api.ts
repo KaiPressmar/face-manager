@@ -382,6 +382,8 @@ export interface ImagePage {
 
 export interface ClusterSummary {
   cluster_id: number;
+  /** The group was just formed and is being placed among existing groups in the background. */
+  placement_pending?: boolean;
   cluster_label?: string | null;
   person_name: string | null;
   face_count: number;
@@ -1014,12 +1016,15 @@ export async function fetchPersonsRaw(): Promise<ApiPerson[]> {
   });
 }
 
-export function fetchClusters(signal?: AbortSignal): Promise<ClusterSummary[]> {
-  return sharedReads.run("clusters", signal, loadClusters);
+/** Background refreshes send `prefetch`, so they do not pause the library's background work. */
+const prefetchHeaders = (prefetch?: boolean) => (prefetch ? { Purpose: "prefetch" } : undefined);
+
+export function fetchClusters(signal?: AbortSignal, { prefetch = false } = {}): Promise<ClusterSummary[]> {
+  return sharedReads.run("clusters", signal, (shared) => loadClusters(shared, prefetch));
 }
 
-async function loadClusters(signal: AbortSignal): Promise<ClusterSummary[]> {
-  const res = await apiFetch(`${API_BASE}/clusters`, { signal });
+async function loadClusters(signal: AbortSignal, prefetch = false): Promise<ClusterSummary[]> {
+  const res = await apiFetch(`${API_BASE}/clusters`, { signal, headers: prefetchHeaders(prefetch) });
   if (!res.ok) throw new Error("Die Gesichtsgruppen konnten nicht geladen werden.");
   const payload = await res.json();
   if (!Array.isArray(payload)) {
@@ -1144,12 +1149,12 @@ async function loadClusterFaces(id: number, signal: AbortSignal): Promise<Cluste
   };
 }
 
-export function fetchFaceReviewGroups(signal?: AbortSignal): Promise<FaceReviewGroupSummary[]> {
-  return sharedReads.run("face-review-groups", signal, loadFaceReviewGroups);
+export function fetchFaceReviewGroups(signal?: AbortSignal, { prefetch = false } = {}): Promise<FaceReviewGroupSummary[]> {
+  return sharedReads.run("face-review-groups", signal, (shared) => loadFaceReviewGroups(shared, prefetch));
 }
 
-async function loadFaceReviewGroups(signal: AbortSignal): Promise<FaceReviewGroupSummary[]> {
-  const res = await apiFetch(`${API_BASE}/face-review-groups`, { signal });
+async function loadFaceReviewGroups(signal: AbortSignal, prefetch = false): Promise<FaceReviewGroupSummary[]> {
+  const res = await apiFetch(`${API_BASE}/face-review-groups`, { signal, headers: prefetchHeaders(prefetch) });
   if (!res.ok) throw new Error("Die Archivübersicht konnte nicht geladen werden.");
   const payload = await res.json();
   if (!Array.isArray(payload)) {
