@@ -12,7 +12,7 @@ from starlette.requests import ClientDisconnect
 
 from . import library
 from ..services.geo_query import GeoPhotoSelection, validate_photo_selection
-from ..services.visual_search import MAX_IMAGE_PIXELS, PhotoSearchScope, VisualSearchError, VisualSearchService
+from ..services.visual_search import MAX_IMAGE_PIXELS, RESULT_DEPTH, PhotoSearchScope, VisualSearchError, VisualSearchService
 
 
 _MAX_EXAMPLE_BYTES = 16 * 1024 * 1024
@@ -98,7 +98,7 @@ def create_visual_search_router(service: VisualSearchService) -> APIRouter:
         if not service.enabled:
             raise HTTPException(409, "Aktiviere zuerst die visuelle Suche.")
         try:
-            result = service.similar(body.image_id, eligible_ids=_scope(body.album_id, body.person_id, body.favorites_only))
+            result = service.similar(body.image_id, limit=RESULT_DEPTH, eligible_ids=_scope(body.album_id, body.person_id, body.favorites_only))
             return _with_photo_names(service, result, generation)
         except VisualSearchError as error:
             headers = {"X-Face-Manager-Reference-Pending": "1"} if error.reference_pending else None
@@ -113,7 +113,7 @@ def create_visual_search_router(service: VisualSearchService) -> APIRouter:
                     raise HTTPException(422, "Das Beispielbild darf höchstens 40 Megapixel haben.")
                 if getattr(image, "n_frames", 1) != 1:
                     raise HTTPException(422, "Wähle ein Bild mit einer einzelnen Aufnahme.")
-                result = service.search_image(image, eligible_ids=_scope(album_id, person_id, favorites_only))
+                result = service.search_image(image, limit=RESULT_DEPTH, eligible_ids=_scope(album_id, person_id, favorites_only))
             return _with_photo_names(service, result, generation)
         except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
             raise HTTPException(422, "Wähle ein lesbares JPEG-, PNG- oder WebP-Bild.") from error

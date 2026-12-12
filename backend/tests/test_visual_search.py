@@ -19,6 +19,7 @@ from backend.services.geo_query import GeoPhotoSelection
 from backend.services.photo_identity import file_identity, open_registered_photo
 from backend.services.photo_index_changes import read_state
 from backend.services.photo_work import PhotoWork
+from backend.services import visual_search as visual_search_module
 from backend.services.visual_search import (
     PhotoSearchScope, RegisteredPhotoPixels, VisualSearchError, VisualSearchService,
     _photo_fingerprint, _photo_variant_scores,
@@ -278,6 +279,47 @@ class VisualSearchTest(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT vector FROM photo_vector WHERE image_id = ?", (good,)).fetchone()[0], old_vector)
             self.assertEqual(conn.execute("SELECT retry_after FROM photo_vector WHERE image_id = ?", (unrelated,)).fetchone()[0], unrelated_retry)
 
+    def indexed_service(self, *colours):
+        ids = [self.photo(f"p{index}", colour)[0] for index, colour in enumerate(colours)]
+        service = self.service(fingerprints=False)
+        service.set_enabled(True)
+        self.wait(service, lambda status: status["state"] == "ready")
+        return service, ids
+
+    def test_truncated_flag_and_candidate_count_follow_the_limit(self):
+        service, (source, a, b, c) = self.indexed_service((255, 0, 0), (240, 0, 0), (200, 0, 0), (120, 0, 0))
+        exact = service.similar(source, limit=3)
+        self.assertEqual((len(exact["items"]), exact["truncated"], exact["candidates"]), (3, False, 3))
+        more = service.similar(source, limit=2)
+        self.assertEqual((self.ids(more), more["truncated"], more["candidates"]), ([a, b], True, 3))
+        with Image.new("RGB", (22, 16), (255, 0, 0)) as example:
+            image = service.search_image(example, limit=2)
+        self.assertEqual((len(image["items"]), image["truncated"], image["candidates"]), (2, True, 4))
+        self.assertIs(type(image["truncated"]), bool)
+
+    def test_limit_is_clamped_to_the_result_depth(self):
+        service, (source, *rest) = self.indexed_service((255, 0, 0), (240, 0, 0), (200, 0, 0), (120, 0, 0), (60, 0, 0))
+        with patch.object(visual_search_module, "RESULT_DEPTH", 3):
+            clamped = service.similar(source, limit=50)
+            self.assertEqual((self.ids(clamped), clamped["truncated"], clamped["candidates"]), (rest[:3], True, 4))
+            fits = service.similar(source, limit=50, eligible_ids=rest[:3])
+            self.assertEqual((len(fits["items"]), fits["truncated"], fits["candidates"]), (3, False, 3))
+
+    def test_source_exclusion_and_scope_do_not_count_as_candidates(self):
+        service, (source, a, b) = self.indexed_service((255, 0, 0), (240, 0, 0), (200, 0, 0))
+        result = service.similar(source, limit=2, eligible_ids=[source, a, b])
+        self.assertEqual((len(result["items"]), result["truncated"], result["candidates"]), (2, False, 2))
+        empty = service.similar(source, eligible_ids=[])
+        self.assertEqual((empty["items"], empty["truncated"], empty["candidates"]), ([], False, 0))
+
+    def test_missing_index_reports_no_candidates(self):
+        service = self.service(fingerprints=False)
+        service.set_enabled(True)
+        service._index_path.unlink(missing_ok=True)
+        with Image.new("RGB", (22, 16), (255, 0, 0)) as example:
+            result = service.search_image(example)
+        self.assertEqual((result["items"], result["truncated"], result["candidates"]), ([], False, 0))
+
     def test_scoped_ranking_preserves_ties_and_excludes_the_source(self):
         source, _ = self.photo("source", (255, 0, 0))
         first, _ = self.photo("first", (240, 0, 0))
@@ -446,6 +488,8 @@ class VisualSearchTest(unittest.TestCase):
         first, second = service.similar(compressed)["items"]
         self.assertEqual(first, {"id": original, "score": 0.0, "is_variant": True})
         self.assertEqual(second, {"id": distractor, "score": 1.0})
+        limited = service.similar(compressed, limit=1)
+        self.assertEqual((limited["items"], limited["truncated"], limited["candidates"]), ([first], True, 2))
         self.assertEqual(service.similar(compressed, eligible_ids=[distractor])["items"], [second])
         with Image.open(copy_path) as example:
             self.assertEqual(service.search_image(example, eligible_ids=[original, distractor])["items"], [first, second])

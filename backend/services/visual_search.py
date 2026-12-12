@@ -21,7 +21,7 @@ from dataclasses import dataclass, replace
 from itertools import islice
 from math import log
 from pathlib import Path
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -38,7 +38,9 @@ from .photo_identity import RegisteredPhotoChanged, file_identity, matches_file_
 logger = logging.getLogger(__name__)
 MAX_IMAGE_PIXELS = 40_000_000
 _MAX_VECTOR_SIZE = 1280
-_MAX_RESULTS = 100
+# Fixed ranking depth. It must not exceed the frontend's MAX_HISTORY_PHOTO_IDS
+# (frontend/src/utils/navigation.ts) because opened matches are kept in browser history.
+RESULT_DEPTH = 200
 _IMAGE_EDGE = 768
 _BATCH_SIZE = 12
 _COMMIT_INTERVAL_SECONDS = .25
@@ -90,6 +92,12 @@ class VisualEncoder(Protocol):
     version: str
 
     def encode(self, image: Image.Image) -> np.ndarray: ...
+
+
+class _Ranking(NamedTuple):
+    items: list[dict]
+    truncated: bool
+    candidates: int
 
 
 class VisualSearchError(Exception):
@@ -1551,15 +1559,15 @@ class VisualSearchService:
 
     def _rank(self, conn: sqlite3.Connection, query: np.ndarray, version: str, limit: int,
               eligible_ids: Collection[int] | PhotoSearchScope | None, source_id: int | None = None,
-              *, fingerprint: bytes | None = None, request: tuple[int, int] | None = None) -> list[dict]:
+              *, fingerprint: bytes | None = None, request: tuple[int, int] | None = None) -> _Ranking:
         with self._ranking_budget(conn) as deadline:
             return self._rank_batches(conn, query, version, limit, eligible_ids, source_id,
                                       fingerprint=fingerprint, request=request, deadline=deadline)
 
     def _rank_batches(self, conn: sqlite3.Connection, query: np.ndarray, version: str, limit: int,
               eligible_ids: Collection[int] | PhotoSearchScope | None, source_id: int | None = None,
-              *, fingerprint: bytes | None, request: tuple[int, int] | None, deadline: float) -> list[dict]:
-        limit = max(1, min(int(limit), _MAX_RESULTS))
+              *, fingerprint: bytes | None, request: tuple[int, int] | None, deadline: float) -> _Ranking:
+        limit = max(1, min(int(limit), RESULT_DEPTH))
         sources = "visual.photo_vector entry JOIN image"
         params = [version]
         scope_filter = ""
@@ -1572,7 +1580,7 @@ class VisualSearchService:
         elif eligible_ids is not None:
             ids = sorted({int(image_id) for image_id in eligible_ids})
             if not ids:
-                return []
+                return _Ranking([], False, 0)
             # Start with the eligible IDs so SQLite looks up only their vector rows.
             sources = """
                 json_each(?) AS scope
@@ -1599,6 +1607,7 @@ class VisualSearchService:
             WHERE entry.encoder_version = ? AND entry.vector IS NOT NULL AND {_CURRENT_PHOTO} {scope_filter}
             """, params)
         top: list[tuple[float, float, int]] = []
+        counted = 0
         while batch := rows.fetchmany(256):
             if request is not None:
                 self._check_current(*request)
@@ -1624,21 +1633,25 @@ class VisualSearchService:
             for position, ((image_id, _, _), score) in enumerate(zip(matches, scores)):
                 if not valid[position] or not np.isfinite(score):
                     continue
+                counted += 1
                 candidate = (float(variants[position]) if variants is not None else 0.0, float(score), -image_id)
-                if len(top) < limit:
+                # One extra entry tells whether more matches exist than are returned.
+                if len(top) < limit + 1:
                     heapq.heappush(top, candidate)
                 elif candidate > top[0]:
                     heapq.heapreplace(top, candidate)
-        return [
+        items = [
             {"id": -image_id, "score": score, **({"is_variant": True} if variant else {})}
-            for variant, score, image_id in sorted(top, reverse=True)
+            for variant, score, image_id in sorted(top, reverse=True)[:limit]
         ]
+        return _Ranking(items, counted > limit, counted)
 
-    def _result(self, items: list[dict], generation: int, revision: int) -> dict:
+    def _result(self, items: list[dict], generation: int, revision: int,
+                truncated: bool = False, candidates: int = 0) -> dict:
         with self._lock:
             self._check_current(generation, revision)
             status = self.status()
-            return {"items": items, "status": status}
+            return {"items": items, "status": status, "truncated": truncated, "candidates": candidates}
 
     def similar(self, image_id: int, *, limit: int = 24,
                 eligible_ids: Collection[int] | PhotoSearchScope | None = None) -> dict:
@@ -1678,8 +1691,8 @@ class VisualSearchService:
             if not 0.9 <= norm * norm <= 1.1:
                 self._mark_vector_audit()
                 raise VisualSearchError(409, "Der Indexeintrag des Fotos wird erneut vorbereitet.")
-            items = self._rank(conn, query / norm, version, limit, eligible_ids, image_id, fingerprint=row[2], request=request)
-        return self._result(items, *request)
+            ranking = self._rank(conn, query / norm, version, limit, eligible_ids, image_id, fingerprint=row[2], request=request)
+        return self._result(ranking.items, *request, ranking.truncated, ranking.candidates)
 
     def _reference_waiting(self, image_id: int, request: tuple[int, int]) -> VisualSearchError:
         return VisualSearchError(409, "Dieses Foto wird noch vorbereitet. Versuche die Suche später erneut.",
@@ -1702,8 +1715,8 @@ class VisualSearchService:
             if not self._index_path.is_file():
                 return self._result([], *request)
         with self._read_index(request) as conn:
-            items = self._rank(conn, query, version, limit, eligible_ids, fingerprint=fingerprint, request=request)
-        return self._result(items, *request)
+            ranking = self._rank(conn, query, version, limit, eligible_ids, fingerprint=fingerprint, request=request)
+        return self._result(ranking.items, *request, ranking.truncated, ranking.candidates)
 
     @staticmethod
     def _coverage(conn: sqlite3.Connection, version: str | None,
@@ -1784,7 +1797,8 @@ class VisualSearchService:
                 cached = self._text_results.get(result_key)
                 if cached is not None and cached[0] == signature:
                     self._text_results.move_to_end(result_key)
-                    return {**self._result([dict(item) for item in cached[1]], *request), "coverage": dict(cached[2])}
+                    return {**self._result([dict(item) for item in cached[1]], *request, cached[3], cached[4]),
+                            "coverage": dict(cached[2])}
         query = self._text_vectors.get((text, version)) if version else None
         if query is not None:
             with self._lock:
@@ -1813,17 +1827,18 @@ class VisualSearchService:
         if has_index:
             with self._read_index(request) as conn:
                 conn.execute("BEGIN")
-                items = self._rank(conn, query, version, limit, eligible_ids, request=request)
+                ranking = self._rank(conn, query, version, limit, eligible_ids, request=request)
                 with self._ranking_budget(conn):
                     coverage = self._coverage(conn, version, eligible_ids)
             if scope_key is not None and signature is not None and version == self._known_version:
                 self._remember(
                     self._text_results, result_key,
-                    (signature, [dict(item) for item in items], dict(coverage)), 16,
+                    (signature, [dict(item) for item in ranking.items], dict(coverage),
+                     ranking.truncated, ranking.candidates), 16,
                 )
         else:
             with self.library_read(*request) as conn:
-                items = []
+                ranking = _Ranking([], False, 0)
                 with self._ranking_budget(conn):
                     coverage = self._coverage(conn, None, eligible_ids)
-        return {**self._result(items, *request), "coverage": coverage}
+        return {**self._result(ranking.items, *request, ranking.truncated, ranking.candidates), "coverage": coverage}
