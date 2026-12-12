@@ -12,6 +12,7 @@ from ..db.schema import (
 from .assignment_review_metadata import clear_person_rejection, record_assignment_provenance
 from .cache import app_cache
 from .face_action_history import face_action_watch_available, record_person_merge, record_person_rename
+from .inbox_placement import group_detached_faces
 from .person_names import compute_person_labels, search_key, sync_person_name_parts
 from .storage import (
     QUERY_CACHE_TAG_CLUSTERS,
@@ -24,7 +25,6 @@ from .storage import (
     _delete_empty_clusters,
     _face_row_to_dict,
     _move_faces_to_hidden_review_status,
-    _recluster_active_faces_into_inbox,
     _resolve_person_id,
     invalidate_image_query_cache,
     invalidate_query_cache_tags,
@@ -253,7 +253,8 @@ def delete_person(person_id: int, reassignment_group: str):
                 """,
                 (FACE_REVIEW_STATUS_ACTIVE, *cluster_ids),
             )
-            _recluster_active_faces_into_inbox(cur, face_ids)
+            # Group the faces only among themselves now; placement into the pool follows after the write (#300).
+            group_detached_faces(cur, face_ids, dict.fromkeys(face_ids))
         elif normalized_group == REVIEW_GROUP_UNKNOWN_PERSON:
             face_ids = [
                 int(row["id"])
@@ -291,7 +292,7 @@ def delete_person(person_id: int, reassignment_group: str):
 
     # Emptied clusters still reference the person; remove them before the
     # person row so the foreign key holds for every reassignment group.
-    _delete_empty_clusters(cur)
+    _delete_empty_clusters(cur, cluster_ids)
     cur.execute("UPDATE cluster SET person_id = NULL WHERE person_id = ?", (person_id,))
     cur.execute("DELETE FROM person WHERE id = ?", (person_id,))
     conn.commit()

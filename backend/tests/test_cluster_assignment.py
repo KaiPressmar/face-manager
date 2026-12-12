@@ -612,6 +612,8 @@ class ClusterAssignmentTest(unittest.TestCase):
                   patch("backend.services.reclustering.get_conn", lambda: self._make_connection(db_path))):
                 updated = storage.remove_faces_from_cluster(7, [1])
                 self.assertEqual(updated, 1)
+                # The write only queues the face; placement into the pool follows (#300).
+                self.assertEqual(reclustering.repair_active_inbox_faces(), 1)
 
                 check_conn = self._make_connection(db_path)
                 face_row = check_conn.execute(
