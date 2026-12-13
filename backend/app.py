@@ -124,6 +124,7 @@ from .services.preview_cache import (
     read_verified_preview_geometry,
 )
 from .services.preview_requests import PreviewBatch, PreviewQueueFull, PreviewRequest, PreviewRequests
+from .services.thumbnail_cache_headers import REVALIDATE, photo_thumbnail_cache_control, photo_thumbnail_version
 from .services.preview_cache_budget import (
     DEFAULT_PREVIEW_CACHE_LIMIT_MIB,
     get_preview_cache_policy,
@@ -3789,11 +3790,11 @@ async def get_image(image_id: int, request: Request = None):
         raise
 
 
-def _thumbnail_response(thumbnail_path: str | Path, request: Request) -> Response:
+def _thumbnail_response(thumbnail_path: str | Path, request: Request, cache_control: str = REVALIDATE) -> Response:
     # The cached filename includes the source version and, for crops, the box.
     digest = hashlib.sha256(Path(thumbnail_path).name.encode("utf-8")).hexdigest()
     etag = f'"{digest}"'
-    headers = {"Cache-Control": "private, no-cache", "ETag": etag}
+    headers = {"Cache-Control": cache_control, "ETag": etag}
     validators = request.headers.get("if-none-match", "").split(",")
     if any(value.strip().removeprefix("W/") in {etag, "*"} for value in validators):
         return Response(status_code=304, headers=headers)
@@ -3954,9 +3955,10 @@ async def _serve_thumbnail(preview_id: int, request: Request, *, face: bool = Fa
         _registered_preview, preview_id, face,
     )
     library.get_generation(generation)
+    cache_control = REVALIDATE if face else photo_thumbnail_cache_control(request, content_hash)
     if thumbnail is not None:
         try:
-            response = await run_in_threadpool(_thumbnail_response, thumbnail, request)
+            response = await run_in_threadpool(_thumbnail_response, thumbnail, request, cache_control)
         except OSError:
             # It may have been evicted between the cached lookup and read.
             pass
@@ -3979,7 +3981,7 @@ async def _serve_thumbnail(preview_id: int, request: Request, *, face: bool = Fa
         thumbnail = await _run_source_work(partial(_render_legacy_preview, derivative, image_id, generation))
     library.get_generation(generation)
     try:
-        response = await run_in_threadpool(_thumbnail_response, thumbnail, request)
+        response = await run_in_threadpool(_thumbnail_response, thumbnail, request, cache_control)
     except OSError as exc:
         raise HTTPException(
             status_code=503,
@@ -4158,6 +4160,7 @@ def _group_image_rows(
                 "filename": r["filename"],
                 "created_at": r["created_at"],
                 "content_hash": r["content_hash"],
+                "thumbnail_version": photo_thumbnail_version(r["content_hash"]),
                 "location_count": r["location_count"],
                 "is_favorite": bool("is_favorite" in r.keys() and r["is_favorite"]),
                 "faces": [],

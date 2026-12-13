@@ -83,6 +83,7 @@ interface GalleryManualFace {
 export interface GalleryImage {
   id: number;
   content_hash?: string | null;
+  thumbnail_version?: string | null;
   image_path: string;
   filename?: string;
   directory?: string;
@@ -237,7 +238,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const activeMedia = media?.url === originalUrl ? media : null;
   const originalUnavailable = activeMedia?.originalUnavailable ?? false;
   const originalSrc = imageFileUrl(image.id, activeMedia?.originalRetry);
-  const previewSrc = imageThumbnailUrl(image.id, activeMedia?.previewRetry);
+  const previewSrc = imageThumbnailUrl(image, activeMedia?.previewRetry);
   const originalRequestEpoch = useMemo(() => photoMediaRequestEpoch(), [originalSrc]);
   const originalSize = originalUnavailable ? undefined : activeMedia?.originalSize;
   const previewSize = activeMedia?.preview === "error" ? undefined : activeMedia?.preview;

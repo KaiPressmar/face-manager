@@ -21,6 +21,7 @@ function moveTo(view: HTMLElement, position: ReturnType<typeof scrollFraction>) 
 export interface ComparisonPhoto {
   id: number;
   filename?: string | null;
+  thumbnail_version?: string | null;
   /** Loaded favorite state; only used when the dialog offers favorites. */
   is_favorite?: boolean;
 }
@@ -77,7 +78,7 @@ function PhotoPane({ photo, index, zoom, onZoom, onScroll, viewRef, favorites }:
       onScroll();
     }}>
       {!unavailable && <img key={`${preview}/${retry}`} alt={name}
-        src={preview ? imageThumbnailUrl(photo.id, retry || undefined) : imageFileUrl(photo.id, retry || undefined)}
+        src={preview ? imageThumbnailUrl(photo, retry || undefined) : imageFileUrl(photo.id, retry || undefined)}
         style={size ? { width: size.width * fit * zoom, height: size.height * fit * zoom } : { visibility: "hidden" }}
         onLoad={(event) => setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
         onError={() => {

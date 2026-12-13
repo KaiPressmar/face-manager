@@ -140,7 +140,7 @@ const ImageCard = React.memo(function ImageCard({
   // Cards unmount when they leave the window or change columns on resize. Retain their
   // preview state across those remounts, but render thumbnail load/retry updates in each card.
   const [{ preview, retry, failureEpoch }, setCachedPreview] = useState<CachedPreview>(() => previews.get(previewUrl) ?? {});
-  const previewSrc = imageThumbnailUrl(img.id, retry);
+  const previewSrc = imageThumbnailUrl(img, retry);
   const requestEpoch = useMemo(() => photoMediaRequestEpoch(), [previewSrc]);
   const cardRef = useRef<HTMLDivElement>(null);
   const personLabelsReady = usePersonStoreReady();
@@ -709,7 +709,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   }
 
   const renderCard = (img: FaceImage) => {
-    const previewUrl = imageThumbnailUrl(img.id);
+    const previewUrl = imageThumbnailUrl(img);
     return <ImageCard
       key={previewUrl}
       img={img}

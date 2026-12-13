@@ -33,6 +33,7 @@ Requests, nicht in diese Versionshinweise.
 - In der Galerie wechselst du mit den Pfeiltasten ohne Verzögerung zwischen Fotos. Nach dem Anlegen eines Albums führt „Album anzeigen“ direkt dorthin, und weniger häufige Aktionen der Auswahlleiste liegen unter „Mehr“.
 - Die Fotoliste der Karte lädt beim Scrollen automatisch nach, und die Markierungen auf der Karte sind auch auf kleinen Bildschirmen gut zu treffen.
 - Die Suche nach Inhalt und nach ähnlichen Fotos antwortet nach der ersten Suche deutlich schneller.
+- Vorschaubilder in „Bilder“, in der Bildansicht und auf der Karte erscheinen beim erneuten Öffnen oder nach einem Neuladen sofort, ohne erneute Anfrage an den Server.
 - Die Einstellungen beginnen mit „Darstellung“, selten benötigte Optionen stehen unter „Für Fortgeschrittene“, und das vollständige Neugruppieren fragt vorher nach. Ein Link auf einen Einstellungsbereich öffnet ihn direkt.
 - Die Rundtour führt in sieben Schritten durch die App und merkt sich, wo du warst. Fokusrahmen, Beschriftungen für Bildschirmleser und Tastaturbedienung sind in Hilfe, Personenauswahl und Galerie verbessert.
 - Unter „Aktivitäten“ heißt die Leistungseinstellung „Rechenleistung“, laufende Aufgaben hältst du mit „Anhalten“ an, und abgelöste Gruppierungsläufe erscheinen als „Abgebrochen“ statt als Fehler.

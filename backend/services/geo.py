@@ -20,6 +20,7 @@ from ..db.schema import HASH_CHUNK_SIZE, get_conn
 from .background_activities import ActivityStatus, BackgroundActivities, BackgroundActivity, background_activities
 from .filesystem_paths import filesystem_path
 from .geo_query import GeoBounds, GeoPhotoSelection, photo_selection_sql
+from .thumbnail_cache_headers import photo_thumbnail_version
 
 logger = logging.getLogger("face_manager.geo")
 _GPS_TAG = 34853
@@ -565,6 +566,11 @@ def list_map_images(
     )
 
 
+def _map_image(row: dict) -> dict:
+    content_hash = row.pop("content_hash")
+    return {**row, "is_favorite": bool(row["is_favorite"]), "thumbnail_version": photo_thumbnail_version(content_hash)}
+
+
 def list_selected_map_images(selection, limit=40, offset=0, before_id=None, before_captured_at=None):
     """Return a cursor page for a map selection, including an exact stop's IDs."""
     where, params = photo_selection_sql(selection, require_coordinates=selection.image_ids is None)
@@ -584,7 +590,7 @@ def list_selected_map_images(selection, limit=40, offset=0, before_id=None, befo
         total = conn.execute(f"SELECT COUNT(*) FROM image i WHERE {where}", params).fetchone()[0]
         rows = conn.execute(
             f"""SELECT i.id, i.path AS image_path, i.latitude, i.longitude,
-                       i.captured_at, i.filename,
+                       i.captured_at, i.filename, i.content_hash,
                        (SELECT l.created_at FROM image_location l
                         WHERE l.image_id = i.id ORDER BY l.id LIMIT 1) AS created_at,
                        EXISTS (SELECT 1 FROM image_favorite fav WHERE fav.image_id = i.id) AS is_favorite
@@ -592,7 +598,7 @@ def list_selected_map_images(selection, limit=40, offset=0, before_id=None, befo
                 ORDER BY i.captured_at DESC, i.id DESC LIMIT ? OFFSET ?""",
             (*page_params, limit + 1, offset),
         ).fetchall()
-        items = [{**row, "is_favorite": bool(row["is_favorite"])} for row in map(dict, rows[:limit])]
+        items = [_map_image(row) for row in map(dict, rows[:limit])]
         next_cursor = None
         if len(rows) > limit:
             last = items[-1]

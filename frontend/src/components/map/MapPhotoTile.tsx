@@ -11,7 +11,7 @@ export default function MapPhotoTile({ image, position, inferred, onOpen }: {
   const note = useId();
   const previewNote = `${note}-preview`;
   const filename = image.filename || "Foto";
-  const source = imageThumbnailUrl(image.id);
+  const source = imageThumbnailUrl(image);
   const [failedSource, setFailedSource] = useState("");
   const broken = failedSource === source;
   const descriptions = [inferred === undefined ? "" : note, broken ? previewNote : ""].filter(Boolean).join(" ");

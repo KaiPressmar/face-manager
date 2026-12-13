@@ -171,10 +171,11 @@ export function invalidateLibraryMediaUrls() {
   libraryMediaRevision += 1;
 }
 
-function imageMediaUrl(imageId: number, endpoint: "file" | "thumbnail", retryToken?: number) {
+function imageMediaUrl(imageId: number, endpoint: "file" | "thumbnail", retryToken?: number, version?: string | null) {
   const url = `${API_BASE}/images/${imageId}/${endpoint}`;
-  if (!libraryMediaRevision && retryToken === undefined) return url;
+  if (!version && !libraryMediaRevision && retryToken === undefined) return url;
   const query = new URLSearchParams();
+  if (version) query.set("v", version);
   if (libraryMediaRevision) query.set("library", String(libraryMediaRevision));
   if (retryToken !== undefined) query.set("retry", String(retryToken));
   return `${url}?${query}`;
@@ -184,8 +185,20 @@ export function imageFileUrl(imageId: number, retryToken?: number) {
   return imageMediaUrl(imageId, "file", retryToken);
 }
 
-export function imageThumbnailUrl(imageId: number, retryToken?: number) {
-  return imageMediaUrl(imageId, "thumbnail", retryToken);
+/** A photo from a payload that names its thumbnail version. */
+export interface VersionedThumbnail {
+  id: number;
+  thumbnail_version?: string | null;
+}
+
+/**
+ * Thumbnail URL of a photo. Passing the photo payload (not just its id) adds
+ * the server's `thumbnail_version`, which lets the browser keep the preview
+ * until the photo's content changes; plain ids keep revalidating every visit.
+ */
+export function imageThumbnailUrl(image: number | VersionedThumbnail, retryToken?: number) {
+  if (typeof image === "number") return imageMediaUrl(image, "thumbnail", retryToken);
+  return imageMediaUrl(image.id, "thumbnail", retryToken, image.thumbnail_version);
 }
 
 export function faceCropUrl(faceId: number) {
@@ -357,6 +370,8 @@ export interface FaceImage {
   directory?: string;
   created_at: string | null;
   content_hash: string | null;
+  /** Version for a browser-cacheable thumbnail URL; absent without a content hash. */
+  thumbnail_version?: string | null;
   image_width?: number | null;
   image_height?: number | null;
   /** Personal favorite marker; read through utils/favorites for the live state. */
@@ -2312,6 +2327,7 @@ export interface MapImage {
   captured_at: string | null;
   created_at: string | null;
   is_favorite?: boolean;
+  thumbnail_version?: string | null;
 }
 
 export interface MapPointsResponse {

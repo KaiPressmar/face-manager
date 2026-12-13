@@ -39,7 +39,7 @@ export function positionPhotos(
   images.forEach((image, index) => {
     const column = index % columnCount;
     const top = ends[column];
-    const size = galleryDimensions(image, previews.get(imageThumbnailUrl(image.id))?.preview);
+    const size = galleryDimensions(image, previews.get(imageThumbnailUrl(image))?.preview);
     const bottom = top + Math.max(2, size ? columnWidth * size.h / size.w : columnWidth);
     const photo = { image, index, column, top, bottom };
     columns[column].push(photo);
