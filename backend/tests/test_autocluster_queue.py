@@ -568,6 +568,34 @@ class YieldingRegroupTest(unittest.TestCase):
         release.set()
         self.assertEqual(phase.get(timeout=2), "writing")
 
+    def test_a_regroup_queued_behind_other_work_still_yields_to_writes(self):
+        import queue as queue_module
+
+        phase, release = queue_module.Queue(), threading.Event()
+        repair, seen = self._regroup(phase, release)
+        blocker_release, blocker_entered = threading.Event(), threading.Event()
+
+        def blocker(progress_callback=None, cancel_token=None):
+            blocker_entered.set()
+            blocker_release.wait(2)
+            return 1
+
+        queue = self._new_queue(count_callable=lambda: 1, repair_callable=blocker)
+        queue.start("placement")
+        self.assertTrue(blocker_entered.wait(2))
+        # The regroup waits behind the running task and is promoted when it ends.
+        queue.start("idle", kind="full_recluster", repair_callable=repair,
+                    priority=PRIORITY_IDLE_RECLUSTER, yields_to_writes=True)
+        blocker_release.set()
+        self.assertEqual(phase.get(timeout=2), "planning")
+        self.assertTrue(queue.snapshot()["task"]["yields_to_writes"])
+        self.assertIsNotNone(seen["activity"])
+        self.assertFalse(queue.blocks_background_work())
+        self.assertTrue(queue.request_cancel(timeout=0.5, writes_only=True))
+        self.assertEqual(queue.snapshot()["task"]["status"], "running")
+        release.set()
+        self.assertEqual(phase.get(timeout=2), "writing")
+
     def test_shutdown_stops_a_regroup_waiting_for_a_quiet_writer(self):
         from backend.services.pool_regroup_writer import PoolSnapshot, PoolWritePlan, write_pool_plan
 

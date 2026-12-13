@@ -656,6 +656,7 @@ class AutoClusterQueue:
             status="queued",
             created_at=_utc_now(),
             stage="preparing",
+            yields_to_writes=request.yields_to_writes,
         )
         self._active_request = request
         self._thread = None

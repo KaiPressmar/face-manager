@@ -907,7 +907,12 @@ def _apply_version_clustering_upgrade(
     )
     if cancel_token is None or not cancel_token.is_set():
         if not complete_clustering_recipe():
-            raise RuntimeError("Die Bibliothek hat sich während der Gruppierung geändert. Die Aktualisierung bleibt vorgemerkt.")
+            # Review writes no longer cancel the upgrade (#294-2), so a conflict here is
+            # ordinary review activity, not a failure: the recipe stays pending and the
+            # idle scheduler resumes it once changes settle.
+            logger.info("Clustering recipe %s stays pending after concurrent changes", CLUSTERING_RECIPE_VERSION)
+            idle_recluster_scheduler.mark_dirty(f"clustering_recipe:{CLUSTERING_RECIPE_VERSION}")
+            return rebuilt_faces
         logger.info("Applied clustering recipe %s to %s remaining faces", CLUSTERING_RECIPE_VERSION, rebuilt_faces)
     return rebuilt_faces
 

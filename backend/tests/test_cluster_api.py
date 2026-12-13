@@ -463,6 +463,19 @@ class ClusterApiTest(unittest.TestCase):
         prepare_recipe.assert_called_once_with()
         complete_recipe.assert_called_once_with()
 
+    @patch.object(app, "idle_recluster_scheduler")
+    @patch("backend.app.get_clustering_recipe_state", return_value="pending")
+    @patch("backend.app.complete_clustering_recipe", return_value=False)
+    @patch("backend.app.recluster_all_active_faces", return_value=3)
+    def test_upgrade_interrupted_by_review_stays_pending_without_failing(
+        self, recluster, complete_recipe, get_state, scheduler,
+    ):
+        # Review writes do not cancel the upgrade, so a group that kept changing
+        # leaves the recipe pending; the task must end normally and resume later.
+        self.assertEqual(app._apply_version_clustering_upgrade(), 3)
+        complete_recipe.assert_called_once_with()
+        scheduler.mark_dirty.assert_called_once_with(f"clustering_recipe:{app.CLUSTERING_RECIPE_VERSION}")
+
     @patch.object(app, "auto_cluster_queue")
     @patch.object(app, "import_queue")
     @patch("backend.app.get_clustering_recipe_state", return_value="pending")
