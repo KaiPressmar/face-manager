@@ -48,39 +48,40 @@ EILEEN_BOX = (178, 66, 86, 108)
 GRACE_BOX = (165, 138, 185, 205)
 
 # NPS asset id, park, short file name, latitude, longitude, local capture time.
-# The September 2025 trip runs Joshua Tree -> Death Valley -> Zion -> Bryce -> Grand Canyon -> Arches (Moab);
-# Moab was also visited in 2023 and 2024 (three stops at the same place).
+# The September 2025 trip runs Grand Canyon -> Joshua Tree -> Death Valley -> Zion -> Bryce -> Arches near Moab;
+# Moab was also visited in 2023 and 2024 (three stops at the same place). The first and last stops lie
+# within 12 km of places in the map's bundled place index, so the trip suggestion gets a name.
 NPS = [
-    ("4b9fb924-7665-4ea3-b2e4-e6155b2db7da", "Joshua Tree", "Hidden-Valley-Campground", 34.0128, -116.1680, "2025-09-10T08:10"),
-    ("9560b49b-7079-4920-b475-ffbfa440f7e2", "Joshua Tree", "Hidden-Valley-Zeltplatz", 34.0131, -116.1683, "2025-09-10T08:40"),
-    ("adcb6564-3066-4086-b3c3-197e6458b75c", "Joshua Tree", "Cholla-Garden-Milchstrasse", 33.9253, -115.9290, "2025-09-10T21:30"),
-    ("40e8947a-e6c7-440f-83b5-a8388b2cc8e4", "Joshua Tree", "Hidden-Valley-Camping", 34.0126, -116.1678, "2025-09-10T09:05"),
-    ("d830ce89-b969-4846-982b-566ee45201e9", "Joshua Tree", "Elk-Fire", 34.0700, -116.0400, "2025-09-10T11:20"),
-    ("406cd58d-1dd8-b71b-0b1b-8f084925f832", "Death Valley", "Badwater", 36.2300, -116.7700, "2025-09-11T09:15"),
-    ("cc311a3f-fea8-4835-b3a5-f6a2b877e5f4", "Death Valley", "Nachthimmel", 36.4620, -116.8670, "2025-09-11T22:10"),
-    ("8cb57b28-1eb8-40a2-b6f6-6fc7d0f02aa1", "Death Valley", "Mesquite-Flat-Duenen", 36.6060, -117.1150, "2025-09-11T16:40"),
-    ("224a40e0-e9fa-42f2-be30-1512c2955c8d", "Death Valley", "Flutsee", 36.2290, -116.7690, "2025-09-11T10:30"),
-    ("51dea8fb-a860-41d6-ae04-81bab036eee0", "Death Valley", "Panamint-Mountains", 36.4640, -117.0850, "2025-09-11T14:00"),
-    ("80b8a417-ae4c-4380-b9d6-c9285871f190", "Zion", "Bridge-Mountain-Milchstrasse", 37.1990, -112.9870, "2025-09-12T22:30"),
-    ("ca7c87d7-2723-4639-aa45-19a0cafa08a2", "Zion", "Watchman", 37.1985, -112.9860, "2025-09-12T23:00"),
-    ("2501fa4c-155d-451f-6785-6e3144f8cb36", "Zion", "Kolob-Canyons-Road", 37.4530, -113.2250, "2025-09-12T09:30"),
-    ("a9eccfab-02de-451b-9131-3e3681af47a0", "Zion", "Temple-of-Sinawava", 37.2850, -112.9480, "2025-09-12T13:00"),
-    ("bca62c3b-155d-451f-676f-60bfd2a60e9e", "Zion", "Plateau-Regen", 37.2600, -112.9500, "2025-09-12T16:20"),
-    ("cc789c21-2bb4-4285-9de9-dbcd85f669c0", "Bryce Canyon", "Inspiration-Point", 37.6080, -112.1690, "2025-09-13T09:00"),
-    ("477e38b7-45f4-4438-8911-88245b85e81a", "Bryce Canyon", "Whiteman-Trail", 37.5580, -112.2120, "2025-09-13T11:10"),
-    ("786c0619-efe3-481a-905c-977e4523f95f", "Bryce Canyon", "Noon-Canyon-Butte", 37.5550, -112.2100, "2025-09-13T12:00"),
-    ("edd4cc77-26c1-45b2-bee8-1dbc979a4606", "Bryce Canyon", "Swamp-Canyon", 37.5950, -112.1600, "2025-09-13T14:30"),
-    ("629cc2bf-10e5-4c76-bbec-a08a6edc24c4", "Bryce Canyon", "Mud-Canyon", 37.5940, -112.1620, "2025-09-13T15:00"),
-    ("6b918358-2e2f-4adc-a41a-064076de12a5", "Grand Canyon", "Mather-Point", 36.0619, -112.1076, "2025-09-15T08:00"),
-    ("73081278-ccd9-4dc0-8be6-e15ad35ab41d", "Grand Canyon", "Cape-Royal", 36.1190, -111.9480, "2025-09-15T10:00"),
-    ("4e764f92-d17d-4d57-b809-3367f5f7c470", "Grand Canyon", "Lipan-Point", 36.0330, -111.8530, "2025-09-15T12:30"),
-    ("3053935e-1dd8-b71b-0bb9-57e4b4014c17", "Grand Canyon", "Wintersturm", 36.0570, -112.1400, "2025-09-15T15:00"),
-    ("402e69b6-8b1a-40a0-8df5-4ef99d7b6671", "Grand Canyon", "Rauch-am-Rand", 36.0600, -112.1200, "2025-09-15T17:30"),
-    ("273fe915-155d-451f-6782-2c0ac6b3ca09", "Arches", "Moab-Highway-191", 38.7300, -109.5841, "2023-09-17T11:30"),
-    ("39417b42-1dd8-b71b-0bc6-3976281a46b3", "Arches", "Balanced-Rock", 38.7320, -109.5843, "2024-09-17T12:30"),
-    ("27329a04-fa91-4cb2-be01-30fac623170d", "Arches", "Courthouse-Towers", 38.7302, -109.5840, "2025-09-17T13:30"),
-    ("20ba3976-155d-451f-677c-de4ce8418f54", "Arches", "Turret-Arch", 38.7304, -109.5844, "2025-09-17T14:30"),
-    ("1fe16d77-155d-451f-67be-aa70882ebd52", "Arches", "Double-O-Arch", 38.7306, -109.5842, "2025-09-17T15:30"),
+    ("6b918358-2e2f-4adc-a41a-064076de12a5", "Grand Canyon", "Mather-Point", 36.0619, -112.1076, "2025-09-10T08:00"),
+    ("73081278-ccd9-4dc0-8be6-e15ad35ab41d", "Grand Canyon", "Cape-Royal", 36.1190, -111.9480, "2025-09-10T10:00"),
+    ("4e764f92-d17d-4d57-b809-3367f5f7c470", "Grand Canyon", "Lipan-Point", 36.0330, -111.8530, "2025-09-10T12:30"),
+    ("3053935e-1dd8-b71b-0bb9-57e4b4014c17", "Grand Canyon", "Wintersturm", 36.0570, -112.1400, "2025-09-10T15:00"),
+    ("402e69b6-8b1a-40a0-8df5-4ef99d7b6671", "Grand Canyon", "Rauch-am-Rand", 36.0600, -112.1200, "2025-09-10T17:30"),
+    ("4b9fb924-7665-4ea3-b2e4-e6155b2db7da", "Joshua Tree", "Hidden-Valley-Campground", 34.0128, -116.1680, "2025-09-11T08:10"),
+    ("9560b49b-7079-4920-b475-ffbfa440f7e2", "Joshua Tree", "Hidden-Valley-Zeltplatz", 34.0131, -116.1683, "2025-09-11T08:40"),
+    ("adcb6564-3066-4086-b3c3-197e6458b75c", "Joshua Tree", "Cholla-Garden-Milchstrasse", 33.9253, -115.9290, "2025-09-11T21:30"),
+    ("40e8947a-e6c7-440f-83b5-a8388b2cc8e4", "Joshua Tree", "Hidden-Valley-Camping", 34.0126, -116.1678, "2025-09-11T09:05"),
+    ("d830ce89-b969-4846-982b-566ee45201e9", "Joshua Tree", "Elk-Fire", 34.0700, -116.0400, "2025-09-11T11:20"),
+    ("406cd58d-1dd8-b71b-0b1b-8f084925f832", "Death Valley", "Badwater", 36.2300, -116.7700, "2025-09-12T09:15"),
+    ("cc311a3f-fea8-4835-b3a5-f6a2b877e5f4", "Death Valley", "Nachthimmel", 36.4620, -116.8670, "2025-09-12T22:10"),
+    ("8cb57b28-1eb8-40a2-b6f6-6fc7d0f02aa1", "Death Valley", "Mesquite-Flat-Duenen", 36.6060, -117.1150, "2025-09-12T16:40"),
+    ("224a40e0-e9fa-42f2-be30-1512c2955c8d", "Death Valley", "Flutsee", 36.2290, -116.7690, "2025-09-12T10:30"),
+    ("51dea8fb-a860-41d6-ae04-81bab036eee0", "Death Valley", "Panamint-Mountains", 36.4640, -117.0850, "2025-09-12T14:00"),
+    ("80b8a417-ae4c-4380-b9d6-c9285871f190", "Zion", "Bridge-Mountain-Milchstrasse", 37.1990, -112.9870, "2025-09-13T22:30"),
+    ("ca7c87d7-2723-4639-aa45-19a0cafa08a2", "Zion", "Watchman", 37.1985, -112.9860, "2025-09-13T23:00"),
+    ("2501fa4c-155d-451f-6785-6e3144f8cb36", "Zion", "Kolob-Canyons-Road", 37.4530, -113.2250, "2025-09-13T09:30"),
+    ("a9eccfab-02de-451b-9131-3e3681af47a0", "Zion", "Temple-of-Sinawava", 37.2850, -112.9480, "2025-09-13T13:00"),
+    ("bca62c3b-155d-451f-676f-60bfd2a60e9e", "Zion", "Plateau-Regen", 37.2600, -112.9500, "2025-09-13T16:20"),
+    ("cc789c21-2bb4-4285-9de9-dbcd85f669c0", "Bryce Canyon", "Inspiration-Point", 37.6080, -112.1690, "2025-09-14T09:00"),
+    ("477e38b7-45f4-4438-8911-88245b85e81a", "Bryce Canyon", "Whiteman-Trail", 37.5580, -112.2120, "2025-09-14T11:10"),
+    ("786c0619-efe3-481a-905c-977e4523f95f", "Bryce Canyon", "Noon-Canyon-Butte", 37.5550, -112.2100, "2025-09-14T12:00"),
+    ("edd4cc77-26c1-45b2-bee8-1dbc979a4606", "Bryce Canyon", "Swamp-Canyon", 37.5950, -112.1600, "2025-09-14T14:30"),
+    ("629cc2bf-10e5-4c76-bbec-a08a6edc24c4", "Bryce Canyon", "Mud-Canyon", 37.5940, -112.1620, "2025-09-14T15:00"),
+    ("273fe915-155d-451f-6782-2c0ac6b3ca09", "Arches", "Moab-Highway-191", 38.6203, -109.6011, "2023-09-15T11:30"),
+    ("39417b42-1dd8-b71b-0bc6-3976281a46b3", "Arches", "Balanced-Rock", 38.6209, -109.6014, "2024-09-15T12:30"),
+    ("27329a04-fa91-4cb2-be01-30fac623170d", "Arches", "Courthouse-Towers", 38.6205, -109.6012, "2025-09-15T13:30"),
+    ("20ba3976-155d-451f-677c-de4ce8418f54", "Arches", "Turret-Arch", 38.6206, -109.6013, "2025-09-15T14:30"),
+    ("1fe16d77-155d-451f-67be-aa70882ebd52", "Arches", "Double-O-Arch", 38.6207, -109.6010, "2025-09-15T15:30"),
 ]
 PARK_ZONES = {"Joshua Tree": -7, "Death Valley": -7, "Zion": -6, "Bryce Canyon": -6, "Grand Canyon": -7, "Arches": -6}
 
@@ -325,7 +326,7 @@ def main() -> int:
     cur.executemany("INSERT INTO album_photo(album_id, image_id, position) VALUES (?, ?, ?)",
                     [(album_id, image, position) for position, image in enumerate(album_images)])
     cur.executemany("INSERT INTO image_favorite(image_id, favorited_at) VALUES (?, ?)",
-                    [(album_images[i], NOW_TEXT) for i in (2, 10, 15, 28)])
+                    [(album_images[i], NOW_TEXT) for i in (2, 4, 6, 10, 15, 21, 27, 28)])
     manifest["album_id"] = album_id
 
     cur.executemany("INSERT OR REPLACE INTO app_settings(key, value) VALUES (?, ?)", [

@@ -164,6 +164,21 @@ async function scrollToTop(locator, offset = 12) {
   }, offset);
 }
 
+async function setPreferences(values) {
+  await apiJson('/ui-preferences', {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values }),
+  });
+}
+
+/** Open the map history and pick the first trip under „Reisen entdecken“. */
+async function openTrips(page) {
+  await open(page, '#/weltkarte');
+  await page.getByRole('button', { name: 'Verlauf', exact: true }).first().click();
+  const trips = page.locator('summary', { hasText: 'Reisen entdecken' }).first();
+  await trips.waitFor();
+  return trips;
+}
+
 async function openPhoto(page, search, filename) {
   await open(page, '#/bilder');
   await page.getByPlaceholder('Dateiname oder Ordner').fill(search);
@@ -333,7 +348,7 @@ const scenes = {
     const page = await newPage(browser, { width: 1192, height: 947 });
     await open(page, '#/weltkarte');
     await page.getByLabel('Ort suchen').click();
-    await page.getByPlaceholder('Ortsname eingeben').fill('38,73');
+    await page.getByPlaceholder('Ortsname eingeben').fill('Moab');
     const year = page.getByRole('button', { name: /im Jahr 2025 anzeigen/ }).first();
     await year.waitFor();
     await capture(page, 'photo-map-place-years');
@@ -360,6 +375,123 @@ const scenes = {
     await page.getByRole('list', { name: 'Chronologische Stopps' }).getByRole('button').last().click();
     await page.getByRole('button', { name: 'Zur Stoppliste' }).waitFor();
     await capture(page, 'photo-map-stop-photos');
+  },
+  async 'photo-map-compact'(browser) {
+    for (const [name, viewport, tab] of [
+      ['photo-map-compact', COMPACT, 'Karte'], ['photo-map-compact-photos', { width: 454, height: 860 }, 'Fotos'],
+    ]) {
+      const page = await newPage(browser, viewport);
+      await open(page, '#/weltkarte');
+      await page.getByRole('button', { name: tab, exact: true }).first().click();
+      if (tab === 'Fotos') await page.getByText('Fotos im Kartenausschnitt').first().waitFor();
+      await capture(page, name);
+    }
+  },
+  async 'photo-map-selected-journey'(browser) {
+    for (const [name, viewport] of [
+      ['photo-map-selected-journey', { width: 1440, height: 920 }],
+      ['photo-map-selected-journey-laptop', { width: 1024, height: 768 }],
+    ]) {
+      const page = await newPage(browser, viewport);
+      const trips = await openTrips(page);
+      await trips.click();
+      await page.getByRole('group', { name: 'Reisevorschläge' }).getByRole('button').first().click();
+      await page.getByRole('button', { name: 'Zurück zu den Reisen' }).waitFor();
+      await capture(page, name);
+    }
+  },
+  async 'photo-map-selected-journey-compact'(browser) {
+    const page = await newPage(browser, { width: 420, height: 940 });
+    const trips = await openTrips(page);
+    await trips.click();
+    await page.getByRole('group', { name: 'Reisevorschläge' }).getByRole('button').first().click();
+    await page.getByRole('button', { name: 'Stopps', exact: true }).first().click();
+    await page.getByText('Reiseoptionen').first().waitFor();
+    await capture(page, 'photo-map-selected-journey-compact');
+  },
+  async 'travel-album'(browser) {
+    const page = await newPage(browser, { width: 1440, height: 1000 });
+    await open(page, `#/weltkarte/album/${fixture.album_id}`);
+    await page.getByRole('button', { name: 'Zurück zum Album' }).click();
+    await page.getByRole('button', { name: 'Auf Karte zeigen' }).first().waitFor();
+    await capture(page, 'travel-album');
+  },
+  async 'photo-favorites'(browser) {
+    for (const [name, viewport] of [['photo-favorites', DESKTOP], ['photo-favorites-compact', { width: 390, height: 740 }]]) {
+      const page = await newPage(browser, viewport);
+      await open(page, '#/bilder');
+      await page.getByRole('button', { name: /^Favoriten/ }).first().click();
+      await page.getByText(/^8 (von \d+ )?Bilder/).first().waitFor();
+      await capture(page, name);
+    }
+  },
+  async 'photo-library'(browser) {
+    for (const [name, viewport] of [['photo-library', DESKTOP], ['photo-library-compact', COMPACT]]) {
+      const page = await newPage(browser, viewport);
+      await open(page, '#/bilder');
+      await page.getByPlaceholder('Dateiname oder Ordner').fill('Porträt');
+      await page.keyboard.press('Enter');
+      await capture(page, name);
+    }
+  },
+  async settings(browser) {
+    const page = await newPage(browser, DESKTOP);
+    await open(page, '#/einstellungen/daten');
+    await page.getByText('Vorschau-Cache').first().waitFor();
+    await scrollToTop(page.locator('#settings-storage'), 24);
+    await capture(page, 'settings');
+  },
+  async 'settings-compact'(browser) {
+    // A finished export fills in „Letzter Sicherungsexport“.
+    await (await fetch(`${api}/database/export`)).arrayBuffer();
+    const page = await newPage(browser, { width: 420, height: 800 });
+    await open(page, '#/einstellungen/daten');
+    await page.locator('time').first().waitFor();
+    await capture(page, 'settings-compact');
+  },
+  async 'settings-filenames'(browser) {
+    for (const [name, viewport] of [['settings-filenames', DESKTOP], ['settings-filenames-compact', COMPACT]]) {
+      const page = await newPage(browser, viewport);
+      await open(page, '#/einstellungen/dateinamen');
+      await page.getByText('Vorname', { exact: true }).first().click();
+      await page.getByText('Sommerurlaub Anna, Tom.jpg').first().waitFor();
+      await capture(page, name);
+    }
+    const page = await newPage(browser, DESKTOP);
+    await open(page, '#/einstellungen/dateinamen');
+    await page.getByText('Vollständiger Name', { exact: true }).first().click();
+    await page.waitForTimeout(800);
+  },
+  async 'help-resume'(browser) {
+    await setPreferences({ help_introduction_v2: 'step_3' });
+    try {
+      const page = await newPage(browser, { width: 1440, height: 920 });
+      await open(page, '#/bilder');
+      await page.getByRole('button', { name: 'Hilfe', exact: true }).click();
+      await page.getByRole('button', { name: 'Einführung fortsetzen' }).waitFor();
+      await capture(page, 'help-resume');
+    } finally {
+      await setPreferences({ help_introduction_v2: 'completed' });
+    }
+  },
+  async help(browser) {
+    for (const [name, viewport] of [['help', { width: 1360, height: 900 }], ['help-compact', { width: 420, height: 940 }]]) {
+      const page = await newPage(browser, viewport);
+      await open(page, '#/weltkarte');
+      await page.getByRole('button', { name: 'Hilfe', exact: true }).click();
+      await page.getByLabel('Hilfethema').selectOption({ label: 'Eine Reise als Album sammeln' });
+      await page.getByRole('button', { name: 'Tipps anzeigen' }).click();
+      await page.getByRole('button', { name: 'Verlauf öffnen und weiter' }).click();
+      await page.getByRole('button', { name: 'Reise auswählen' }).click();
+      await page.getByRole('button', { name: 'Zurück zur Tour' }).waitFor();
+      if (name === 'help-compact') {
+        await capture(page, name);
+        continue;
+      }
+      await page.getByRole('group', { name: 'Reisevorschläge' }).getByRole('button').first().click();
+      await page.getByText('Die Reise als Album speichern').waitFor();
+      await capture(page, name);
+    }
   },
   async 'manual-face-marking'(browser) {
     const page = await newPage(browser, { width: 1440, height: 920 });
@@ -399,6 +531,30 @@ const scenes = {
     await boxes.nth(1).check();
     await boxes.nth(2).check();
     await capture(page, 'people-unnamed');
+  },
+  async 'people-history'(browser) {
+    // Three undoable changes: a Pro Person batch, a move to Grace and a face back to „Ohne Namen“.
+    const page = await newPage(browser, DESKTOP);
+    await openProPerson(page);
+    await page.getByRole('button', { name: /^Alle \d+ Gesichter „Eileen“ zuordnen/ }).first().click();
+    await page.getByRole('button', { name: 'Zuordnung rückgängig' }).first().waitFor();
+    await open(page, `#/gesichter-pruefen/person/${EILEEN}/zuordnungen/auffaelligste`);
+    await page.getByRole('button', { name: /Zu „Grace“ verschieben/ }).first().click();
+    await page.getByRole('button', { name: /rückgängig/ }).first().waitFor();
+    const item = await assignmentCase(`person_id=${EILEEN}`, 'outlier');
+    await open(page, `#/gesichter-pruefen/person/${EILEEN}/zuordnungen/hinweis/${item.id}`);
+    const faces = page.locator('label', { hasText: /^Porträt-/ });
+    await faces.first().click();
+    await page.getByRole('button', { name: /Zu „Ohne Namen“ verschieben/ }).click();
+    await page.getByRole('button', { name: /rückgängig/ }).first().waitFor();
+    for (const [name, viewport] of [['people-history', DESKTOP], ['people-history-compact', COMPACT]]) {
+      const view = await newPage(browser, viewport);
+      await open(view, '#/gesichter-pruefen/ohne-namen');
+      await view.getByRole('button', { name: 'Änderungsverlauf' }).first().click();
+      const panel = view.getByRole('dialog', { name: 'Änderungsverlauf' });
+      await panel.getByText(/Ohne Namen/).first().waitFor();
+      await capture(view, name, { element: panel });
+    }
   },
 };
 
