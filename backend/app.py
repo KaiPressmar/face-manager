@@ -592,7 +592,8 @@ def notify_clusters_changed(reason: str, *, source: str | None = None) -> None:
 
 def _publish_background_cluster_progress(source: str) -> None:
     """Invalidate and broadcast a committed background-work checkpoint."""
-    invalidate_image_query_cache()
+    # Regrouping only moves faces between groups: keep the folder tree.
+    invalidate_image_query_cache(folders=source != "recluster")
     notify_clusters_changed("background_progress", source=source)
 
 
