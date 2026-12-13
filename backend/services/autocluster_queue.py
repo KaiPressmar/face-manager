@@ -439,6 +439,13 @@ class AutoClusterQueue:
         self._notify_change()
         return True
 
+    def is_idle(self) -> bool:
+        """No task is active and no worker thread runs, not even one still notifying after its task ended."""
+        with self._lock:
+            thread = self._thread
+            active = self._task is not None and self._task.status in ACTIVE_STATUSES
+        return not active and (thread is None or not thread.is_alive() or thread is threading.current_thread())
+
     def snapshot(self) -> dict:
         with self._lock:
             task = self._task.to_dict() if self._task is not None else None

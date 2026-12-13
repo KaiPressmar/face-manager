@@ -391,6 +391,27 @@ class AutoClusterQueueTest(unittest.TestCase):
                 self.assertEqual(dismissed, [True])
                 self.assertEqual(calls, ["second"])
 
+    def test_queue_is_idle_only_once_the_worker_has_exited(self):
+        # After its task is completed the worker still notifies listeners (and may read the
+        # library); a caller removing the library folder must wait for the worker itself.
+        notifying, release = threading.Event(), threading.Event()
+        queue = None
+
+        def on_change():
+            task = queue.snapshot()["task"] if queue is not None else None
+            if task and task["status"] == "completed" and not notifying.is_set():
+                notifying.set()
+                release.wait(2)
+
+        queue = self._new_queue(count_callable=lambda: 1, repair_callable=lambda **_kwargs: 1, on_change=on_change)
+        self.assertTrue(queue.is_idle())
+        queue.start("placement")
+        self.assertTrue(notifying.wait(2))
+        self.assertEqual(queue.snapshot()["task"]["status"], "completed")
+        self.assertFalse(queue.is_idle())
+        release.set()
+        self.assertTrue(_wait_for(queue.is_idle))
+
     def test_running_task_can_pause_resume_cancel_and_be_dismissed(self):
         started = threading.Event()
 
