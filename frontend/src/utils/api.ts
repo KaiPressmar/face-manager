@@ -603,6 +603,8 @@ export interface AutoClusterTask {
   stage: "preparing" | "processing" | "refining" | "saving" | "finalizing" | "completed" | "failed" | "cancelled" | null;
   last_error: string | null;
   elapsed_seconds: number | null;
+  /** Why a cancelled task stopped: replaced by a newer pass, stopped by the user, or the app shut down. */
+  cancel_reason?: "superseded" | "user" | "shutdown" | null;
 }
 
 export interface AutoClusterTaskState {
