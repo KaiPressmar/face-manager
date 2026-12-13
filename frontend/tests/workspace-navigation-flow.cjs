@@ -225,6 +225,8 @@ async function assignmentReviewTabsFlow(browser, errors, newPage, webBase) {
       const tabs = page.getByRole('navigation', { name: 'Prüfbereiche' });
       await tabs.waitFor();
       assert.equal(await tabs.count(), 1, 'More than one tab bar is shown');
+      // The review takes the focus once it is loaded; only then is the focus the reviewer's.
+      await page.locator('[data-workspace-entry-heading]:focus').waitFor();
       // The current area behind „Mehr“ stays visible as the selected tab next to it.
       const current = tabs.getByRole('button', { name: 'Mögliche Fehler', exact: true });
       assert.equal(await current.getAttribute('aria-current'), 'page');
