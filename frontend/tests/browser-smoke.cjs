@@ -936,6 +936,9 @@ async function existingFlow(browser, errors) {
     await page.getByRole('navigation', { name: 'Hauptnavigation' }).getByRole('link', { name: 'Personen' }).click();
     await page.getByRole('button', { name: /^Gesichter prüfen/ }).click();
     await page.getByRole('button', { name: /^Ohne Namen / }).click();
+    // Face crops load in the development build too (StrictMode remounts the tiles).
+    await page.waitForFunction(() => [...document.querySelectorAll('.face-grid-tile__image')]
+      .some((image) => image.complete && image.naturalWidth > 0), null, { timeout: 15000 });
     await page.getByRole('button', { name: 'Mehr Prüfbereiche' }).click();
     await page.getByRole('button', { name: /^Alle Zuordnungen/ }).click();
     const personTree = page.getByRole('group', { name: 'Personen und Gesichtsgruppen', exact: true });
@@ -1970,7 +1973,6 @@ async function shortWindowChecks(page) {
   const firstPhoto = page.locator('[data-image-id]').first();
   await firstPhoto.waitFor();
   const firstRowTop = await firstPhoto.evaluate((element) => element.getBoundingClientRect().top);
-  if (process.env.DBG_SHOT) await page.screenshot({ path: process.env.DBG_SHOT });
   assert.ok(firstRowTop < 230, `First photo row starts at ${firstRowTop}px in a 640x360 window`);
   const nothingScrolls = await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1);
   assert.ok(nothingScrolls, 'The page itself scrolls in a 640x360 window');

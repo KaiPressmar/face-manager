@@ -41,9 +41,14 @@ const FaceTile: React.FC<{
   const requested = useRef(false);
   if (loadImage) requested.current = true;
   const imageRef = useRef<HTMLImageElement | null>(null);
-  // Dropping the source on unmount cancels a load that is still in flight.
+  const source = requested.current ? faceCropUrl(face.id) : undefined;
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
+  // Dropping the source on unmount cancels a load that is still in flight. A remount of the
+  // same element (React StrictMode in development) restores it, since React keeps the prop.
   useEffect(() => {
     const image = imageRef.current;
+    if (image && sourceRef.current && !image.hasAttribute("src")) image.setAttribute("src", sourceRef.current);
     return () => image?.removeAttribute("src");
   }, []);
   return (
@@ -52,7 +57,7 @@ const FaceTile: React.FC<{
     style={{ width: TILE_SIZE, height: TILE_SIZE }}
   >
     <label className="face-grid-tile__select" onClick={(event) => event.stopPropagation()}>
-      <img ref={imageRef} src={requested.current ? faceCropUrl(face.id) : undefined} decoding="async"
+      <img ref={imageRef} src={source} decoding="async"
         className="face-grid-tile__image" alt="" />
       {isNew && <span className="face-grid-tile__new" aria-hidden="true">Neu</span>}
       <span className="face-grid-tile__selector">
