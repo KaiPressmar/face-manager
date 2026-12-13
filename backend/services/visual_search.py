@@ -33,7 +33,7 @@ from .geo_query import GeoPhotoSelection, photo_selection_sql
 from .photo_index_changes import read_changes, read_state
 from .photo_work import MAX_PHOTO_WORKERS
 from .source_retry_scope import photo_source_scope
-from .visual_vector_cache import VisualVectorCache, build_matrix, rank_matrix
+from .visual_vector_cache import VectorMatrix, VisualVectorCache, build_matrix, rank_matrix
 from .photo_identity import RegisteredPhotoChanged, file_identity, matches_file_identity, open_registered_photo
 
 logger = logging.getLogger(__name__)
@@ -354,6 +354,8 @@ class VisualSearchService:
         # search needs it; that is the service that keeps no photo fingerprints.
         self._warm_text = (not fingerprints) if warm_text_encoder is None else warm_text_encoder
         self._vector_cache = VisualVectorCache()
+        self._warm_key: tuple | None = None
+        self._warming: threading.Thread | None = None
         self._enabled, self._paused = self._load_options()
         self._revision = 0
         self._text_vectors: OrderedDict[tuple[str, str], np.ndarray] = OrderedDict()
@@ -487,6 +489,7 @@ class VisualSearchService:
                         self._encoder = None
                         self._image_prepared = self._text_prepared = False
                         self._vector_cache.clear()
+                        self._warm_key = None
                     self._inference_condition.notify_all()
         self.wake()
         return self.status()
@@ -519,6 +522,7 @@ class VisualSearchService:
             self._last_commit_at = None
             self._state = "pending"
         self._vector_cache.clear()
+        self._warm_key = None
         self._signal.set()
         return self.status()
 
@@ -1535,6 +1539,8 @@ class VisualSearchService:
                             self._wave_active = True
                         self._warm_text_model()
                         self._index_cycle()
+                        # A wave changes the index; prime the matrix for its final state.
+                        self._warm_vectors()
                     else:
                         wait = _IDLE_RETRY_SECONDS
                 except VisualSearchError as error:
@@ -1598,6 +1604,89 @@ class VisualSearchService:
             return self._rank_batches(conn, query, version, limit, eligible_ids, source_id,
                                       fingerprint=fingerprint, request=request, deadline=deadline)
 
+    def _cached_matrix(self, conn: sqlite3.Connection, version: str, size: int,
+                       check: Callable[[], None] = lambda: None) -> VectorMatrix | None:
+        """Return the vector matrix of the current index, loading it once; ``None`` when too large.
+
+        The key holds the index and library file stamps, so any change to
+        either one makes the next call load again instead of serving old vectors.
+        """
+        def load(max_bytes: int):
+            row_bytes = size * _INDEX_DTYPE.itemsize
+            rows = conn.execute(f"""
+                SELECT image.id, CASE WHEN typeof(entry.vector) = 'blob' AND length(entry.vector) = {row_bytes}
+                                      THEN entry.vector END
+                FROM visual.photo_vector entry JOIN image
+                    ON image.id = entry.image_id AND image.content_hash = entry.content_hash
+                WHERE entry.encoder_version = ? AND entry.vector IS NOT NULL AND {_CURRENT_PHOTO}
+                """, (version,))
+            return build_matrix(
+                (row for batch in iter(lambda: rows.fetchmany(2048), []) for row in batch),
+                size, _INDEX_DTYPE, max_bytes=max_bytes, check=check,
+            )
+
+        key = (self._search_signature(), version, size)
+        matrix = self._vector_cache.matrix(key, load)
+        self._warm_key = key
+        return matrix
+
+    def _warm_vectors(self) -> None:
+        """Load the vector matrix of the current index so the first search ranks from memory.
+
+        Skipped without a description-search service, while disabled or paused,
+        without a usable index, or when the matrix would exceed the memory
+        budget (the cache then keeps answering "too large"). Never raises.
+        """
+        if not self._warm_text or not self._enabled or self._paused:
+            return
+        try:
+            version = self._known_version or (self._encoder.version if self._encoder else None)
+            size = self._vector_dimensions
+            if not version or not size or not self._index_path.is_file() or not self._indexed:
+                return
+            if self._warm_key == (self._search_signature(), version, size):
+                return
+            with self._preparation_slot() as granted:
+                if not granted:
+                    return
+                request = self._request_state()
+                with self._read_index(request) as conn:
+                    conn.execute("BEGIN")
+                    with self._ranking_budget(conn) as deadline:
+                        def check() -> None:
+                            self._check_current(*request)
+                            if time.monotonic() >= deadline:
+                                raise VisualSearchError(503, "Die Suche dauert zu lange.")
+                        self._cached_matrix(conn, version, size, check)
+        except Exception:
+            logger.debug("Could not prepare the vector matrix in the background", exc_info=True)
+
+    def warm(self) -> str:
+        """Start the search warm-up in the background; idempotent and never blocking.
+
+        Returns ``"warm"`` when nothing is left to load, ``"warming"`` while a
+        warm-up runs (or was just started) and ``"skipped"`` when the search is
+        disabled, paused or has no index to warm.
+        """
+        with self._lock:
+            if not self._warm_text or not self._enabled or self._paused:
+                return "skipped"
+            if self._warming is not None and self._warming.is_alive():
+                return "warming"
+            if self._text_prepared and self._warm_key is not None and self._warm_key == self._current_matrix_key():
+                return "warm"
+            self._warming = threading.Thread(target=self._warm_all, name=f"{self._index_name}-warm", daemon=True)
+            self._warming.start()
+            return "warming"
+
+    def _current_matrix_key(self) -> tuple | None:
+        version = self._known_version or (self._encoder.version if self._encoder else None)
+        return (self._search_signature(), version, self._vector_dimensions) if version and self._vector_dimensions else None
+
+    def _warm_all(self) -> None:
+        self._warm_text_model()
+        self._warm_vectors()
+
     def _rank_in_memory(self, conn: sqlite3.Connection, query: np.ndarray, version: str, limit: int,
                         eligible_ids: Collection[int] | PhotoSearchScope | None, source_id: int | None,
                         *, fingerprint: bytes | None, request: tuple[int, int] | None,
@@ -1630,21 +1719,7 @@ class VisualSearchService:
             if time.monotonic() >= deadline:
                 raise VisualSearchError(503, "Die Suche dauert zu lange. Grenze den Suchbereich ein.")
 
-        def load(max_bytes: int):
-            row_bytes = query.size * _INDEX_DTYPE.itemsize
-            rows = conn.execute(f"""
-                SELECT image.id, CASE WHEN typeof(entry.vector) = 'blob' AND length(entry.vector) = {row_bytes}
-                                      THEN entry.vector END
-                FROM visual.photo_vector entry JOIN image
-                    ON image.id = entry.image_id AND image.content_hash = entry.content_hash
-                WHERE entry.encoder_version = ? AND entry.vector IS NOT NULL AND {_CURRENT_PHOTO}
-                """, (version,))
-            return build_matrix(
-                (row for batch in iter(lambda: rows.fetchmany(2048), []) for row in batch),
-                query.size, _INDEX_DTYPE, max_bytes=max_bytes, check=check,
-            )
-
-        matrix = self._vector_cache.matrix((self._search_signature(), version, query.size), load)
+        matrix = self._cached_matrix(conn, version, query.size, check)
         if matrix is None:
             return None
         ranked = rank_matrix(matrix, query, limit, allowed_ids=allowed, exclude_id=source_id, check=check)

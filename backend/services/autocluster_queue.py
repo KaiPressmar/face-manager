@@ -9,6 +9,12 @@ re-checks that gate whenever the surrounding activity changes (an import
 finishes, finalization ends). Only one clustering task runs at a time; a request
 that arrives while another runs is coalesced into a single pending slot, with
 higher-priority requests superseding lower-priority ones.
+
+A request may *yield to writes* (the idle regroup and the version upgrade):
+review writes do not cancel it, and while it plans or waits for a quiet writer
+it does not count as busy for other background work (``blocks_background_work``).
+At its safe points it runs pending light work, such as placing new faces,
+inline, so that work never waits for the long plan (#294-2).
 """
 
 from __future__ import annotations
@@ -41,13 +47,15 @@ CANCEL_SHUTDOWN = "shutdown"
 _CANCEL_REASON_RANK = {CANCEL_SUPERSEDED: 0, CANCEL_USER: 1, CANCEL_SHUTDOWN: 2}
 ACTIVE_STATUSES = {"queued", "running", "paused", "cancelling"}
 TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
+# Light requests a yielding regroup runs inline at its safe points (placing new faces).
+INLINE_KIND = "auto_cluster_repair"
 
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _call_repair(repair_callable, progress_callback, cancel_event, stage_callback):
+def _call_repair(repair_callable, progress_callback, cancel_event, stage_callback, **optional):
     """Pass optional task controls only to callables that accept them."""
     try:
         parameters = inspect.signature(repair_callable).parameters
@@ -58,6 +66,7 @@ def _call_repair(repair_callable, progress_callback, cancel_event, stage_callbac
         options["cancel_token"] = cancel_event
     if "stage_callback" in parameters:
         options["stage_callback"] = stage_callback
+    options.update((name, value) for name, value in optional.items() if name in parameters)
     return repair_callable(**options)
 
 
@@ -86,6 +95,24 @@ class ReclusterRequest:
     count_callable: Callable[[], int]
     repair_callable: Callable[..., int]
     run_when_empty: bool
+    # Review writes do not cancel it; it is busy only while it holds the writer.
+    yields_to_writes: bool = False
+
+
+class RegroupActivity:
+    """What a yielding task tells the queue, and its safe points for inline work."""
+
+    def __init__(self, queue: "AutoClusterQueue", task_id: str) -> None:
+        self._queue = queue
+        self._task_id = task_id
+
+    def writing(self, active: bool) -> None:
+        """Mark a burst of short write transactions (busy) or a wait/plan (not busy)."""
+        self._queue._set_regroup_writing(self._task_id, active)
+
+    def checkpoint(self, *, holding_work_slot: bool = False) -> bool:
+        """Run pending light work now; the caller holds no transaction."""
+        return self._queue._run_inline_request(self._task_id, holding_work_slot=holding_work_slot)
 
 
 @dataclass
@@ -105,6 +132,7 @@ class AutoClusterTask:
     # Why a task was cancelled: "superseded" (a user write took priority),
     # "user" (explicit cancel) or "shutdown". None for tasks never cancelled.
     cancel_reason: Optional[str] = None
+    yields_to_writes: bool = False
 
     def to_dict(self) -> dict:
         payload = asdict(self)
@@ -144,6 +172,9 @@ class AutoClusterQueue:
         self._uncounted_task_id: Optional[str] = None
         self._replaced_terminal_task: Optional[AutoClusterTask] = None
         self._stopping = False
+        # A yielding task counts as busy only while it writes or runs inline work.
+        self._regroup_writing = False
+        self._inline_running = False
 
     def resume_after_shutdown(self) -> None:
         """Allow a new app lifespan only after the previous worker has exited."""
@@ -179,11 +210,13 @@ class AutoClusterQueue:
         repair_callable: Optional[Callable[..., int]] = None,
         priority: int = 0,
         run_when_empty: bool = False,
+        yields_to_writes: bool = False,
     ) -> Optional[dict]:
         """Accept a clustering request, queuing or starting it as appropriate.
 
         Returns the visible task (``queued`` while deferred, ``running`` once it
         starts). Returns ``None`` only when there is genuinely nothing to do.
+        ``yields_to_writes`` keeps the task running across review writes.
         """
         request = ReclusterRequest(
             reason=reason,
@@ -192,6 +225,7 @@ class AutoClusterQueue:
             count_callable=count_callable or self._count_callable,
             repair_callable=repair_callable or self._repair_callable,
             run_when_empty=run_when_empty,
+            yields_to_writes=yields_to_writes,
         )
         result = None
         promoted = False
@@ -217,6 +251,7 @@ class AutoClusterQueue:
                         self._active_request = request
                         self._task.kind = request.kind
                         self._task.reason = request.reason
+                        self._task.yields_to_writes = request.yields_to_writes
                         self._task.total_faces = total_faces
                         self._uncounted_task_id = None
                         self._replaced_terminal_task = None
@@ -233,6 +268,7 @@ class AutoClusterQueue:
                             created_at=_utc_now(),
                             total_faces=total_faces,
                             stage="preparing",
+                            yields_to_writes=request.yields_to_writes,
                         )
                         self._active_request = request
                         self._thread = None
@@ -286,6 +322,7 @@ class AutoClusterQueue:
 
         task_id = self._task.id
         self._cancel_event = BackgroundTaskControl()
+        self._regroup_writing = False
         self._task.status = "running"
         self._task.started_at = _utc_now()
         self._task.stage = "preparing" if self._uncounted_task_id == task_id else "processing"
@@ -298,7 +335,7 @@ class AutoClusterQueue:
         self._thread.start()
         return True
 
-    def request_cancel(self, timeout: float = 0.0) -> bool:
+    def request_cancel(self, timeout: float = 0.0, *, writes_only: bool = False) -> bool:
         """Ask a running pass to stop so an interactive write can proceed.
 
         Reclustering is a low-priority optimisation, so the user always wins.
@@ -307,12 +344,17 @@ class AutoClusterQueue:
 
         Args:
             timeout: How long to wait for the pass to actually step aside.
+            writes_only: The caller only writes. A task that yields to writes
+                keeps running: its chunks skip every face the write touched.
 
         Returns:
-            Whether no clustering pass is active anymore.
+            Whether no clustering pass is active anymore (or, with
+            ``writes_only``, none that the write has to wait for).
         """
         with self._lock:
             if self._task is None or self._task.status not in ACTIVE_STATUSES:
+                return True
+            if writes_only and self._task.yields_to_writes and self._task.status != "cancelling":
                 return True
             thread = self._thread
             self._request_cancel_locked(CANCEL_SUPERSEDED)
@@ -402,6 +444,68 @@ class AutoClusterQueue:
             task = self._task.to_dict() if self._task is not None else None
         return {"task": task}
 
+    def blocks_background_work(self) -> bool:
+        """Whether other background work must wait for clustering now.
+
+        A task that yields to writes counts only while it writes a burst of
+        chunks or runs inline work, not while it plans, waits or is paused.
+        """
+        with self._lock:
+            task = self._task
+            if task is None or task.status not in ACTIVE_STATUSES:
+                return False
+            if task.yields_to_writes and task.status in {"running", "paused"}:
+                return self._regroup_writing or self._inline_running
+            return True
+
+    def _set_regroup_writing(self, task_id: str, active: bool) -> None:
+        with self._lock:
+            if self._task is None or self._task.id != task_id or self._regroup_writing == active:
+                return
+            self._regroup_writing = active
+
+    def _run_inline_request(self, task_id: str, *, holding_work_slot: bool) -> bool:
+        """Run a pending light request inside a yielding task's safe point.
+
+        Returns whether a request ran. ``holding_work_slot``: the yielding task
+        already holds a compute slot, so the inline work must not ask for one.
+        """
+        with self._lock:
+            request = self._pending_request
+            if (
+                self._stopping or self._inline_running or request is None
+                or self._task is None or self._task.id != task_id or not self._task.yields_to_writes
+                or self._task.status != "running" or request.yields_to_writes or request.kind != INLINE_KIND
+            ):
+                return False
+            self._pending_request = None
+            self._inline_running = True
+            cancel_event = self._cancel_event
+        ran = False
+        try:
+            if max(0, request.count_callable()) > 0 or request.run_when_empty:
+                optional = {"work_slot": None} if holding_work_slot else {}
+                repaired = _call_repair(
+                    request.repair_callable, lambda _processed, _total: None, cancel_event, lambda _stage: None,
+                    **optional,
+                )
+                ran = True
+                if (
+                    not cancel_event.is_set() and self._on_success is not None
+                    and (repaired > 0 or request.run_when_empty)
+                ):
+                    self._on_success(repaired)
+        except Exception:  # like a failed task: reported, not retried in a loop
+            logger.exception("Inline clustering work failed")
+        finally:
+            with self._lock:
+                self._inline_running = False
+                if cancel_event.is_set() and not self._stopping:
+                    # Interrupted with the regroup: run it as its own task afterwards.
+                    self._coalesce_pending_locked(request)
+        self._notify_change()
+        return ran
+
     def _notify_change(self) -> None:
         """Notify the change subscriber, isolating it from task failures.
 
@@ -442,11 +546,13 @@ class AutoClusterQueue:
             if uncounted and request is not None and not self._count_promoted_task(task_id, request, cancel_event):
                 return
             repair_callable = request.repair_callable if request else self._repair_callable
+            optional = {"regroup_activity": RegroupActivity(self, task_id)} if request and request.yields_to_writes else {}
             repaired_faces = 0 if cancel_event.is_set() else _call_repair(
                 repair_callable,
                 progress_callback,
                 cancel_event,
                 stage_callback,
+                **optional,
             )
             if cancel_event.is_set():
                 with self._lock:
@@ -488,6 +594,7 @@ class AutoClusterQueue:
                 self._task.last_error = str(exc)
             self._notify_change()
         finally:
+            self._set_regroup_writing(task_id, False)
             self._promote_pending(task_id)
 
     def _count_promoted_task(self, task_id: str, request: ReclusterRequest, cancel_event) -> bool:

@@ -244,12 +244,12 @@ class PersonFaceScoringTest(unittest.TestCase):
         anna = self._entry(self._refresh(), self.anna)
         self._sql("UPDATE person SET name = 'Anna B.' WHERE id = ?", (self.anna,))
         self._sql("UPDATE image SET capture_time_source = 'unavailable' WHERE id = 1")
-        with patch.object(scoring, "_compute", side_effect=AssertionError):
+        with patch.object(scoring, "_score", side_effect=AssertionError):
             fresh = self._refresh()
         self.assertEqual((fresh["pending"], fresh["reviewable"]), (False, True))
         self.assertEqual(self._entry(fresh, self.anna)["token"], anna["token"])
         self._sql("UPDATE face SET bbox_x = 11 WHERE id = ?", (self.anna_faces[0],))
-        with patch.object(scoring, "_compute", side_effect=AssertionError), self.assertRaises(AssertionError):
+        with patch.object(scoring, "_score", side_effect=AssertionError), self.assertRaises(AssertionError):
             scoring.refresh_person_face_scores()
 
     def test_consecutive_batches_continue_on_one_snapshot(self):

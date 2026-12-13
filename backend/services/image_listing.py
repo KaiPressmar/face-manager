@@ -14,6 +14,7 @@ from ..db.schema import (
 from .cache import app_cache
 from .desktop import is_windows_path, translate_windows_path
 from .geo_query import GeoPhotoSelection, photo_selection_sql
+from .library_data_generation import library_data_generation
 from .search_keys import photo_search_key, register_search_key_functions
 from .storage import (
     QUERY_CACHE_TAG_IMAGES,
@@ -25,6 +26,8 @@ from .storage import (
 
 
 MAX_IMAGE_PAGE_SIZE = 200
+# Lifetime of unfiltered pages whose key holds the library data fingerprint.
+DEFAULT_PAGE_CACHE_TTL_SECONDS = 120.0
 
 
 def normalize_folder_path(folder_path: str):
@@ -353,10 +356,13 @@ def list_available_image_persons(folders=None, *, import_job_id=None):
 
     if import_job_id is not None:
         return load_people()
+    generation = library_data_generation()
+    if generation is not None:
+        cache_key = (*cache_key, generation)
     return app_cache.get_or_set(
         cache_key,
         load_people,
-        ttl_seconds=QUERY_CACHE_TTL_SECONDS,
+        ttl_seconds=QUERY_CACHE_TTL_SECONDS if generation is None else DEFAULT_PAGE_CACHE_TTL_SECONDS,
         tags={
             QUERY_CACHE_TAG_IMAGES,
             QUERY_CACHE_TAG_PERSONS,
@@ -405,6 +411,15 @@ def list_images_page(
         person_id,
         search,
     )
+
+    # Unfiltered browsing (no search, selection or import) is cached for longer,
+    # keyed on the library's data fingerprint so that every writer is seen, also
+    # those that do not clear the query cache.
+    generation = None
+    if selection is None and import_job_id is None and not search:
+        generation = library_data_generation()
+    if generation is not None:
+        cache_key = (*cache_key, generation)
 
     def load_page():
         filters = dict(
@@ -494,7 +509,7 @@ def list_images_page(
     return app_cache.get_or_set(
         cache_key,
         load_page,
-        ttl_seconds=QUERY_CACHE_TTL_SECONDS,
+        ttl_seconds=QUERY_CACHE_TTL_SECONDS if generation is None else DEFAULT_PAGE_CACHE_TTL_SECONDS,
         tags={
             QUERY_CACHE_TAG_IMAGES,
             QUERY_CACHE_TAG_PERSONS,

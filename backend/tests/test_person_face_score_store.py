@@ -67,6 +67,19 @@ class PersonFaceScoreStoreTest(unittest.TestCase):
         self.assertIsInstance(loaded.named[4], tuple)
         self.assertIs(loaded.proposal(2, 7), loaded.proposals[2][0])
 
+    def test_the_in_memory_index_is_not_stored_and_format_1_still_loads(self):
+        original = _snapshot()
+        original.index = object()  # Incremental-scoring state stays in memory (person_face_score_index).
+        self.assertTrue(store.save_snapshot(original))
+        with gzip.open(store.store_path(), "rt") as handle:
+            header = json.loads(handle.readline())
+        self.assertEqual((store.FORMAT, header["format"]), (1, 1))
+        loaded = store.load_snapshot("e", 1, original.inputs)
+        self.assertIsNone(loaded.index)
+        self.assertEqual(loaded.proposals, original.proposals)
+        # Files from before the candidate order by face id were scored with another tie rule.
+        self.assertIn("_CANDIDATE_ORDER", store.algorithm_version())
+
     def test_other_inputs_algorithm_or_library_are_not_used(self):
         original = _snapshot()
         store.save_snapshot(original)

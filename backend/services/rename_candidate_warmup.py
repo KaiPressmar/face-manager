@@ -1,4 +1,4 @@
-"""Build the filename candidate list while the backend is idle.
+"""Warm the first reads, then keep the filename candidate list built while idle.
 
 The first call after a start (or after any image, person or setting change)
 builds the whole candidate list: one SQL read plus a file check and a name
@@ -6,9 +6,13 @@ preview per photo. For a large library that is more than a second. The page
 and the count both wait for it, so the unfiltered, newest-first list is built
 ahead of time in a low-priority thread:
 
-* once, shortly after the start, and
+* once, shortly after the start (without waiting for an idle backend, so the
+  first count of a large library is a cache hit), and
 * again after an invalidation, but only while the page was used recently,
   so a library nobody renames from is not rebuilt after every change.
+
+The same thread first fills the caches of the folder list and the first photo
+page (``startup_read_warmup``).
 """
 
 from __future__ import annotations
@@ -19,7 +23,7 @@ import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 
-from . import filename_rename
+from . import filename_rename, startup_read_warmup
 
 logger = logging.getLogger("face_manager.rename_candidate_warmup")
 
@@ -33,8 +37,9 @@ class RenameCandidateWarmup:
         warm: Callable[[], object] = filename_rename.warm_default_filename_rename_candidates,
         is_cached: Callable[[], bool] = filename_rename.default_filename_rename_candidates_cached,
         last_used: Callable[[], float] = filename_rename.last_candidate_request_at,
+        startup_reads: Callable[[], object] | None = startup_read_warmup.warm_startup_reads,
         clock: Callable[[], float] = time.monotonic,
-        startup_delay_seconds: float = 20.0,
+        startup_delay_seconds: float = 1.0,
         poll_seconds: float = 15.0,
         recent_use_seconds: float = 1800.0,
     ) -> None:
@@ -43,6 +48,7 @@ class RenameCandidateWarmup:
         self._warm = warm
         self._is_cached = is_cached
         self._last_used = last_used
+        self._startup_reads = startup_reads
         self._clock = clock
         self._startup_delay = max(0.0, startup_delay_seconds)
         self._poll = max(0.01, poll_seconds)
@@ -78,8 +84,13 @@ class RenameCandidateWarmup:
         return self._clock() - self._last_used() < self._recent_use
 
     def warm_once(self) -> bool:
-        """Build the list if it is due, the backend is idle and a slot is free."""
-        if not self.due() or not self._is_idle():
+        """Build the list if it is due and a slot is free.
+
+        The first build does not wait for an idle backend: the start-up work
+        that keeps it busy is what makes the first request slow. Later
+        rebuilds (after invalidations) do.
+        """
+        if not self.due() or (self._first_warm_done and not self._is_idle()):
             return False
         with self._work_slot() as admitted:
             if not admitted or self._stop.is_set():
@@ -91,6 +102,19 @@ class RenameCandidateWarmup:
     def _run(self) -> None:
         if self._stop.wait(self._startup_delay):
             return
+        # The candidate list is the slowest first read (and the first one the
+        # scale harness asks for), so it goes before the other reads.
+        try:
+            self.warm_once()
+        except Exception:
+            logger.warning("Could not warm the filename candidate list", exc_info=True)
+        if self._startup_reads is not None:
+            try:
+                with self._work_slot() as admitted:
+                    if admitted and not self._stop.is_set():
+                        self._startup_reads()
+            except Exception:
+                logger.warning("Could not warm the first reads", exc_info=True)
         while not self._stop.is_set():
             wait = self._poll
             try:

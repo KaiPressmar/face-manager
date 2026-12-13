@@ -462,5 +462,145 @@ class AutoClusterQueueTest(unittest.TestCase):
         self.assertEqual(queue.snapshot()["task"]["processed_faces"], 0)
 
 
+class YieldingRegroupTest(unittest.TestCase):
+    """A regroup that yields to writes (#294-2, review B1/S1)."""
+
+    def _new_queue(self, **kwargs) -> AutoClusterQueue:
+        queue = AutoClusterQueue(**kwargs)
+        self.addCleanup(queue.stop, 2.0)
+        return queue
+
+    def _regroup(self, phase, release):
+        """A regroup that reports its phases: planning, waiting, writing."""
+        seen = {}
+
+        def repair(progress_callback=None, cancel_token=None, regroup_activity=None):
+            seen["activity"] = regroup_activity
+            phase.put("planning")
+            while not release.is_set() and not cancel_token.is_set():
+                regroup_activity.checkpoint(holding_work_slot=True)
+                time.sleep(0.01)
+            regroup_activity.writing(True)
+            phase.put("writing")
+            while not cancel_token.is_set():
+                cancel_token.wait_if_paused()
+                time.sleep(0.01)
+            regroup_activity.writing(False)
+            return 0
+        return repair, seen
+
+    def test_writes_do_not_cancel_a_yielding_regroup_and_planning_is_not_busy(self):
+        import queue as queue_module
+
+        phase, release = queue_module.Queue(), threading.Event()
+        repair, seen = self._regroup(phase, release)
+        queue = self._new_queue(count_callable=lambda: 1)
+        task = queue.start("idle", kind="full_recluster", repair_callable=repair,
+                           priority=PRIORITY_IDLE_RECLUSTER, yields_to_writes=True)
+        self.assertTrue(task["yields_to_writes"])
+        self.assertEqual(phase.get(timeout=2), "planning")
+        self.assertIsNotNone(seen["activity"])
+        # Planning or waiting: other background work may run, and writes need not wait.
+        self.assertFalse(queue.blocks_background_work())
+        self.assertTrue(queue.request_cancel(timeout=0.5, writes_only=True))
+        self.assertEqual(queue.snapshot()["task"]["status"], "running")
+
+        release.set()
+        self.assertEqual(phase.get(timeout=2), "writing")
+        self.assertTrue(queue.blocks_background_work())
+        self.assertEqual(queue.pause(task["id"])["status"], "paused")
+        # Paused between chunks the regroup holds nothing.
+        seen["activity"].writing(False)
+        self.assertFalse(queue.blocks_background_work())
+        queue.resume(task["id"])
+        seen["activity"].writing(True)
+        self.assertTrue(queue.blocks_background_work())
+
+        # Cancelling for an exclusive operation (restore, shutdown) still stops it.
+        self.assertTrue(queue.request_cancel(timeout=2))
+        self.assertEqual(queue.snapshot()["task"]["status"], "cancelled")
+        self.assertFalse(queue.blocks_background_work())
+
+    def test_ordinary_tasks_stay_busy_and_are_cancelled_by_writes(self):
+        entered = threading.Event()
+
+        def repair(progress_callback=None, cancel_token=None, regroup_activity=None):
+            self.assertIsNone(regroup_activity)
+            entered.set()
+            while not cancel_token.is_set():
+                time.sleep(0.01)
+            return 0
+
+        queue = self._new_queue(count_callable=lambda: 1, repair_callable=repair)
+        queue.start("manual", kind="full_recluster", priority=PRIORITY_MANUAL_RECLUSTER)
+        self.assertTrue(entered.wait(2))
+        self.assertTrue(queue.blocks_background_work())
+        self.assertTrue(queue.request_cancel(timeout=2, writes_only=True))
+        self.assertEqual(queue.snapshot()["task"]["status"], "cancelled")
+
+    def test_pending_placement_runs_inline_at_a_safe_point(self):
+        import queue as queue_module
+
+        phase, release = queue_module.Queue(), threading.Event()
+        repair, _seen = self._regroup(phase, release)
+        placed, successes, busy_inside = [], [], []
+        queue = None
+
+        def place(progress_callback=None, cancel_token=None, work_slot="default"):
+            busy_inside.append(queue.blocks_background_work())
+            placed.append(work_slot)
+            return 3
+
+        queue = self._new_queue(count_callable=lambda: 1, repair_callable=place, on_success=successes.append)
+        queue.start("idle", kind="full_recluster", repair_callable=repair,
+                    priority=PRIORITY_IDLE_RECLUSTER, yields_to_writes=True)
+        self.assertEqual(phase.get(timeout=2), "planning")
+        queue.start("inbox_placement:import")
+        self.assertTrue(_wait_for(lambda: placed == [None]))
+        self.assertEqual(successes, [3])
+        self.assertEqual(busy_inside, [True])
+        self.assertEqual(queue.snapshot()["task"]["kind"], "full_recluster")
+        # A regroup request is never run inline: it waits for the running one.
+        queue.start("idle-again", kind="full_recluster", repair_callable=repair,
+                    priority=PRIORITY_IDLE_RECLUSTER, yields_to_writes=True)
+        time.sleep(0.05)
+        self.assertEqual(placed, [None])
+        release.set()
+        self.assertEqual(phase.get(timeout=2), "writing")
+
+    def test_shutdown_stops_a_regroup_waiting_for_a_quiet_writer(self):
+        from backend.services.pool_regroup_writer import PoolSnapshot, PoolWritePlan, write_pool_plan
+
+        results, entered = [], threading.Event()
+
+        class _NoConnection:
+            def cursor(self):
+                class _Cursor:
+                    def execute(self, *_args):
+                        return self
+
+                    def fetchone(self):
+                        return None
+                return _Cursor()
+
+        def repair(progress_callback=None, cancel_token=None, regroup_activity=None):
+            plan = PoolWritePlan([1], [-1], frozenset(), PoolSnapshot({1: 5}, {5: None}))
+            entered.set()
+            results.append(write_pool_plan(
+                _NoConnection(), plan, may_write=lambda: False, cancel_token=cancel_token, activity=regroup_activity,
+            ))
+            return 0
+
+        queue = AutoClusterQueue(count_callable=lambda: 1, repair_callable=repair)
+        queue.start("idle", kind="full_recluster", yields_to_writes=True)
+        self.assertTrue(entered.wait(2))
+        self.assertTrue(_wait_for(lambda: queue.snapshot()["task"]["status"] == "running"))
+        self.assertFalse(queue.blocks_background_work())
+        queue.stop(timeout=2)
+        self.assertEqual(queue.snapshot()["task"]["status"], "cancelled")
+        self.assertFalse(results[0].completed)
+        self.assertFalse(results[0].stalled)
+
+
 if __name__ == "__main__":
     unittest.main()

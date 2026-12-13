@@ -171,7 +171,7 @@ class ReclusterConcurrencyTest(unittest.TestCase):
             self.assertEqual(rows[1], 99, "the user's assignment must survive")
             self.assertEqual(rows[2], 50)
 
-    def test_group_planning_releases_writer_and_retries_after_manual_assignment(self):
+    def test_pool_planning_releases_writer_and_skips_a_manual_assignment(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             db_path = Path(temp_dir) / "database.sqlite"
             self._seed(db_path, persons=["Anna"], faces=[(1, 10, None, 0), (2, 10, None, 2)])
@@ -223,8 +223,8 @@ class ReclusterConcurrencyTest(unittest.TestCase):
                     writer.close()
             self.assertFalse(worker.is_alive())
             self.assertEqual(outcome, [1])
-            self.assertEqual([[face_id for face_id, _ in batch] for batch in attempts], [[1, 2], [2]])
-            self.assertEqual(attempts[1][0][1], replacement)
+            # The pool is planned once; the chunk skips the face the user assigned meanwhile.
+            self.assertEqual([[face_id for face_id, _ in batch] for batch in attempts], [[1, 2]])
             with self._make_connection(db_path) as check:
                 self.assertEqual(dict(check.execute("SELECT id, cluster_id FROM face"))[1], 99)
                 self.assertEqual([row[0] for row in check.execute("SELECT person_id FROM recluster_dirty_person")], [1])
@@ -391,32 +391,74 @@ class ReclusterConcurrencyTest(unittest.TestCase):
 
             self.assertEqual(attempts, 1)
 
-    def test_sustained_group_conflict_keeps_dirty_marker_and_existing_partition(self):
+    def _run_with_sustained_person_conflict(self, db_path, **options):
+        attempts = 0
+
+        def plan(rows, *_, **__):
+            nonlocal attempts
+            attempts += 1
+            with self._make_connection(db_path) as writer:
+                writer.execute("UPDATE face SET embedding = ? WHERE id = 1", (self._angle_embedding(attempts * 20),))
+            return [row["id"] for row in rows], [0] * len(rows), []
+
+        with (
+            patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
+            patch.object(reclustering, "get_conn", lambda: self._make_connection(db_path)),
+            patch.object(storage, "_plan_fresh_inbox_clusters", side_effect=plan),
+            patch.object(reclustering, "_plan_fresh_inbox_clusters", side_effect=plan),
+        ):
+            result = reclustering.recluster_all_active_faces(**options)
+        return attempts, result
+
+    def test_sustained_person_group_conflict_keeps_marker_and_raises_for_a_manual_run(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             db_path = Path(temp_dir) / "database.sqlite"
-            self._seed(db_path, faces=[(1, 10, None, 0), (2, 10, None, 2)])
+            self._seed(db_path, persons=["Anna"], faces=[(1, 10, 1, 0), (2, 11, 1, 2)])
+            with self.assertRaisesRegex(RuntimeError, "Starte die Gruppierung erneut"):
+                self._run_with_sustained_person_conflict(db_path)
+            with self._make_connection(db_path) as check:
+                self.assertEqual(dict(check.execute("SELECT id, cluster_id FROM face")), {1: 10, 2: 11})
+                self.assertEqual([row[0] for row in check.execute("SELECT person_id FROM recluster_dirty_person")], [1])
+
+    def test_sustained_person_group_conflict_on_a_scoped_run_returns_and_keeps_marker(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "database.sqlite"
+            self._seed(db_path, persons=["Anna"], faces=[(1, 10, 1, 0), (2, 11, 1, 2)])
+            with self._make_connection(db_path) as setup:
+                setup.execute("INSERT INTO recluster_dirty_person VALUES (1)")
+            attempts, rebuilt = self._run_with_sustained_person_conflict(db_path, scoped=True)
+            self.assertEqual((attempts, rebuilt), (3, 0))
+            with self._make_connection(db_path) as check:
+                self.assertEqual(dict(check.execute("SELECT id, cluster_id FROM face")), {1: 10, 2: 11})
+                self.assertEqual([row[0] for row in check.execute("SELECT person_id FROM recluster_dirty_person")], [1])
+
+    def test_concurrent_pool_writes_never_fail_or_replan_the_pool(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "database.sqlite"
+            self._seed(db_path, faces=[(1, 10, None, 0), (2, 10, None, 2), (3, 12, None, 90)])
             attempts = 0
 
             def plan(rows, *_, **__):
                 nonlocal attempts
                 attempts += 1
                 with self._make_connection(db_path) as writer:
-                    writer.execute("UPDATE face SET embedding = ? WHERE id = 1", (self._angle_embedding(attempts * 20),))
-                return [row["id"] for row in rows], [0, 0], []
+                    # A review write moves face 3 inside the pool while the plan is computed.
+                    writer.execute("INSERT INTO cluster(id) VALUES (30)")
+                    writer.execute("UPDATE face SET cluster_id = 30 WHERE id = 3")
+                return [row["id"] for row in rows], [0] * len(rows), []
 
             with (
                 patch.object(storage, "get_conn", lambda: self._make_connection(db_path)),
                 patch.object(reclustering, "get_conn", lambda: self._make_connection(db_path)),
                 patch.object(storage, "_plan_fresh_inbox_clusters", side_effect=plan),
                 patch.object(reclustering, "_plan_fresh_inbox_clusters", side_effect=plan),
-                self.assertRaisesRegex(RuntimeError, "Starte die Gruppierung erneut"),
             ):
-                reclustering.recluster_all_active_faces()
+                self.assertEqual(reclustering.recluster_all_active_faces(), 2)
 
-            self.assertEqual(attempts, 3)
+            self.assertEqual(attempts, 1)
             with self._make_connection(db_path) as check:
-                self.assertEqual(dict(check.execute("SELECT id, cluster_id FROM face")), {1: 10, 2: 10})
-                self.assertEqual([row[0] for row in check.execute("SELECT person_id FROM recluster_dirty_person")], [-1])
+                self.assertEqual(dict(check.execute("SELECT id, cluster_id FROM face")), {1: 10, 2: 10, 3: 30})
+                self.assertEqual(check.execute("SELECT COUNT(*) FROM recluster_dirty_person").fetchone()[0], 0)
 
     def test_large_group_stays_below_sqlite_variable_limit(self):
         with tempfile.TemporaryDirectory() as temp_dir:

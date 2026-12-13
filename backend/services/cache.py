@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import logging
 import os
 import sqlite3
 import sys
@@ -16,6 +17,8 @@ try:
     import numpy as np
 except ModuleNotFoundError:  # pragma: no cover - optional during lightweight tests
     np = None
+
+logger = logging.getLogger("face_manager.cache")
 
 DEFAULT_CACHE_TTL_SECONDS = 5.0
 DEFAULT_CACHE_MAX_BYTES = 1536 * 1024 * 1024
@@ -95,6 +98,7 @@ class AppCache:
         self.max_entry_bytes = max(1, int(max_entry_bytes))
         self._entries: dict[Hashable, CacheEntry] = {}
         self._inflight: dict[Hashable, _Flight] = {}
+        self._refreshing: set[Hashable] = set()
         self._lock = threading.RLock()
         self._generation = 0
         self._total_bytes = 0
@@ -217,6 +221,82 @@ class AppCache:
                 # The leader was interrupted (for example by SystemExit): load anew.
                 continue
             return self._lead_flight(key, flight, loader, ttl_seconds, tags, size_bytes)
+
+    def peek_age(self, key: Hashable) -> float | None:
+        """Return the seconds since an unexpired entry was stored, without touching it."""
+        with self._lock:
+            entry = self._entries.get(key)
+            now = time.monotonic()
+            if entry is None or entry.expires_at <= now:
+                return None
+            return now - entry.created_at
+
+    def generation(self) -> int:
+        """Return the invalidation counter (it changes with every invalidation)."""
+        with self._lock:
+            return self._generation
+
+    def get_or_set_soft(
+        self,
+        key: Hashable,
+        loader: Callable[[], Any],
+        *,
+        soft_ttl_seconds: float,
+        ttl_seconds: float,
+        tags: set[str] | tuple[str, ...] | None = None,
+        size_bytes: int | None = None,
+        allow_stale: bool = False,
+    ) -> Any:
+        """Like ``get_or_set`` with a soft age limit inside the hard TTL.
+
+        An entry older than ``soft_ttl_seconds`` (but not expired and not
+        invalidated, so it was correct when its tags were last touched) is
+        handed out by callers that pass ``allow_stale`` while one background
+        thread rebuilds it. Other callers treat it as missing and load afresh.
+        An invalidation always removes the entry, so stale data never outlives
+        a write that tags it.
+        """
+        start_refresh = False
+        with self._lock:
+            entry = self._entries.get(key)
+            now = time.monotonic()
+            if entry is not None and entry.expires_at > now:
+                soft_expired = now - entry.created_at > soft_ttl_seconds
+                if not soft_expired or allow_stale:
+                    entry.last_accessed_at = now
+                    entry.access_count += 1
+                    self._hits += 1
+                    if soft_expired and key not in self._refreshing:
+                        self._refreshing.add(key)
+                        start_refresh = True
+                        generation = self._generation
+                    value = entry.value
+                else:
+                    self._delete_key(key, entry, reason="expired")
+                    entry = None
+            else:
+                entry = None
+        if entry is not None:
+            if start_refresh:
+                threading.Thread(
+                    target=self._refresh,
+                    args=(key, loader, generation, ttl_seconds, tags, size_bytes),
+                    name="cache-refresh",
+                    daemon=True,
+                ).start()
+            return value
+        return self.get_or_set(key, loader, ttl_seconds=ttl_seconds, tags=tags, size_bytes=size_bytes)
+
+    def _refresh(self, key, loader, generation, ttl_seconds, tags, size_bytes) -> None:
+        try:
+            value = loader()
+            self.set(key, value, ttl_seconds=ttl_seconds, tags=tags, size_bytes=size_bytes, _generation=generation)
+        except Exception:
+            # The stale entry keeps serving until it expires; the next request retries.
+            logger.warning("Could not refresh cache entry %r", key, exc_info=True)
+        finally:
+            with self._lock:
+                self._refreshing.discard(key)
 
     @staticmethod
     def _waiter_error(error: Exception) -> Exception:

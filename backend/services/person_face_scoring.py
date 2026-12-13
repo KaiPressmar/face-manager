@@ -38,7 +38,7 @@ from .background_pass import YieldingPass
 from .capture_evidence import capture_evidence
 from .comparable_embeddings import comparable_embedding, comparable_embedding_condition
 from .face_action_history import record_face_action
-from . import person_face_score_store, person_suggestions
+from . import person_face_score_index as score_index, person_face_score_store, person_suggestions
 from .face_geometry import face_boxes_overlap
 from .person_suggestions import (
     _interactive_person_suggestion_lock,
@@ -48,7 +48,7 @@ from .person_suggestions import (
     get_person_suggestion_epoch,
     person_suggestion_epoch_guard,
 )
-from .suggestion_inputs import read_suggestion_inputs
+from .suggestion_inputs import cached_inputs, read_suggestion_inputs
 from .storage import (
     _create_cluster_for_faces,
     _proposal_box,
@@ -67,8 +67,11 @@ PREVIEW_LIMIT = 6
 MAX_ACCEPT_FACES = 5000
 HISTORY_ACTION = "accept_person_batch"
 _BURST_SECONDS = 3.0
-# Candidates kept per face before merging copies and bursts into one vote.
+# Candidates kept per face before merging copies and bursts into one vote. Equally
+# similar references are taken and ordered by face id, so that a face's candidates
+# do not depend on which other references exist (see person_face_score_index).
 _CANDIDATES = 40
+_CANDIDATE_ORDER = "similarity,face_id"
 _QUERY_CHUNK = 1024
 _MODE_ITERATIONS = 10
 _ATYPICAL_DISTANCE = 0.45
@@ -112,17 +115,19 @@ class _References:
     groups: np.ndarray
     folders: np.ndarray
     dedupe_keys: np.ndarray
+    face_ids: np.ndarray
 
     @classmethod
-    def build(cls, vectors, person_ids, groups, folders):
+    def build(cls, vectors, person_ids, groups, folders, face_ids=None):
         persons, person_index = np.unique(person_ids, return_inverse=True)
         order = np.argsort(person_index, kind="stable")
         if not np.array_equal(order, np.arange(len(order))):
             raise ValueError("References must be sorted by person")
         starts = np.searchsorted(person_index, np.arange(len(persons)))
         groups = np.asarray(groups, dtype=np.int64)
+        face_ids = np.arange(len(groups), dtype=np.int64) if face_ids is None else np.asarray(face_ids, dtype=np.int64)
         return cls(vectors, person_index.astype(np.int64), persons.astype(np.int64), starts, groups,
-                   np.asarray(folders, dtype=np.int64), groups * max(1, len(persons)) + person_index)
+                   np.asarray(folders, dtype=np.int64), groups * max(1, len(persons)) + person_index, face_ids)
 
 
 @dataclass
@@ -132,6 +137,32 @@ class _Votes:
     votes: np.ndarray
     counted: np.ndarray
     kth_similarity: np.ndarray
+    # Similarity of each row's last candidate.
+    tau: np.ndarray
+
+
+def _candidates(similarities, face_ids, width):
+    """Each row's ``width`` most similar columns, ties broken by face id, most similar first.
+
+    The choice and order depend only on (similarity, face id) of the columns, not on
+    their positions, which shift when references are added or removed.
+    """
+    count = similarities.shape[1]
+    if width < count:
+        candidates = np.argpartition(similarities, count - width, axis=1)[:, count - width:]
+        boundary = np.take_along_axis(similarities, candidates, axis=1).min(axis=1, initial=np.inf)
+        # Rows with more equal values at the boundary than places left: take the lowest face ids.
+        tied = np.flatnonzero((boundary > -1.5) & (np.count_nonzero(similarities >= boundary[:, None], axis=1) > width))
+        for row in tied:
+            above = np.flatnonzero(similarities[row] > boundary[row])
+            equal = np.flatnonzero(similarities[row] == boundary[row])
+            equal = equal[np.argsort(face_ids[equal], kind="stable")][:width - len(above)]
+            candidates[row] = np.concatenate([above, equal])
+    else:
+        candidates = np.broadcast_to(np.arange(count), (len(similarities), count)).copy()
+    candidate_similarity = np.take_along_axis(similarities, candidates, axis=1)
+    order = np.lexsort((face_ids[candidates], -candidate_similarity), axis=1)
+    return np.take_along_axis(candidates, order, axis=1), np.take_along_axis(candidate_similarity, order, axis=1)
 
 
 def _vote(queries, refs, *, self_columns=None, query_groups=None, query_folders=None, min_similarity=None):
@@ -141,7 +172,7 @@ def _vote(queries, refs, *, self_columns=None, query_groups=None, query_folders=
     lists the query rows that remain.
     """
     count = len(refs.vectors)
-    similarities = queries @ refs.vectors.T
+    similarities = score_index.similarities(queries, refs.vectors)
     if self_columns is not None:
         own = np.flatnonzero(self_columns >= 0)
         similarities[own, self_columns[own]] = -2.0
@@ -157,14 +188,7 @@ def _vote(queries, refs, *, self_columns=None, query_groups=None, query_folders=
     person_count = len(refs.persons)
     person_max = np.maximum.reduceat(similarities, refs.starts, axis=1) if size else np.empty((0, person_count))
     width = min(_CANDIDATES, count)
-    if width < count:
-        candidates = np.argpartition(similarities, count - width, axis=1)[:, count - width:]
-    else:
-        candidates = np.broadcast_to(np.arange(count), (size, count)).copy()
-    candidate_similarity = np.take_along_axis(similarities, candidates, axis=1)
-    order = np.argsort(-candidate_similarity, axis=1, kind="stable")
-    candidates = np.take_along_axis(candidates, order, axis=1)
-    candidate_similarity = np.take_along_axis(candidate_similarity, order, axis=1)
+    candidates, candidate_similarity = _candidates(similarities, refs.face_ids, width)
     keys = refs.dedupe_keys[candidates]
     by_key = np.argsort(keys, axis=1, kind="stable")
     sorted_keys = np.take_along_axis(keys, by_key, axis=1)
@@ -180,7 +204,8 @@ def _vote(queries, refs, *, self_columns=None, query_groups=None, query_folders=
     counted = counted_mask.sum(axis=1)
     kth = np.where(counted_mask, candidate_similarity, np.inf).min(axis=1, initial=np.inf)
     kth[counted < NEIGHBOURS] = -1.0
-    return _Votes(rows, person_max, votes, counted, kth)
+    tau = candidate_similarity[:, -1] if width else np.full(size, -2.0, dtype=np.float32)
+    return _Votes(rows, person_max, votes, counted, kth, tau)
 
 
 def _winners(result):
@@ -368,6 +393,8 @@ class _Snapshot:
     named: dict[int, tuple] = field(default_factory=dict)
     # Digest of the inputs it was scored from (see suggestion_inputs).
     inputs: int | None = None
+    # What the next pass needs to rescore only affected faces (person_face_score_index).
+    index: score_index.ScoreIndex | None = field(default=None, compare=False, repr=False)
 
     def proposal(self, person_id, face_id):
         return self._index.get((person_id, face_id))
@@ -510,7 +537,7 @@ def _references(named):
     rows = np.flatnonzero(named.is_reference)
     rows = rows[np.argsort(labels[rows], kind="stable")]
     refs = _References.build(
-        named.vectors[rows], labels[rows], named.groups[rows], named.folders[rows],
+        named.vectors[rows], labels[rows], named.groups[rows], named.folders[rows], named.face_ids[rows],
     )
     columns = np.full(len(named.face_ids), -1, dtype=np.int64)
     columns[rows] = np.arange(len(rows))
@@ -538,14 +565,20 @@ def _exclusions(conn):
     return {tuple(item) for item in excluded}, [tuple(pair) for pair in separations]
 
 
-def _score_unnamed(conn, refs, can_continue):
-    """Stream unnamed faces in chunks and keep those that pass the vote."""
+def _score_unnamed(conn, refs, can_continue, log=None, select=None, face_ids=None):
+    """Stream unnamed faces in chunks and keep those that pass the vote.
+
+    ``select(face_ids, vectors)``, if given, returns a mask of the rows of a
+    chunk to vote; ``face_ids`` limits the stream to those faces. ``log``
+    records what each vote depended on (``person_face_score_index.VoteLog``).
+    """
+    only = "AND f.id IN (SELECT value FROM json_each(?))" if face_ids is not None else ""
     cursor = conn.execute(f"""
         SELECT f.id, f.image_id, f.cluster_id, {comparable_embedding()} AS embedding,
                i.content_hash, i.visual_hash, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h
         FROM face f JOIN image i ON i.id = f.image_id LEFT JOIN cluster c ON c.id = f.cluster_id
-        WHERE f.review_status = ? AND c.person_id IS NULL
-    """, (FACE_REVIEW_STATUS_ACTIVE,))
+        WHERE f.review_status = ? AND c.person_id IS NULL {only}
+    """, (FACE_REVIEW_STATUS_ACTIVE,) + ((_json_ids(face_ids),) if face_ids is not None else ()))
     proposals = []
     scored = 0
     while True:
@@ -556,10 +589,15 @@ def _score_unnamed(conn, refs, can_continue):
             return proposals, scored
         positions, vectors = _parse_vectors([row["embedding"] for row in rows])
         scored += len(positions)
+        if select is not None and len(positions):
+            chosen = np.flatnonzero(select(np.asarray([rows[index]["id"] for index in positions], np.int64), vectors))
+            positions, vectors = positions[chosen], vectors[chosen]
         if not len(positions):
             continue
         result = _vote(vectors, refs, min_similarity=1.0 - MAX_DISTANCE)
         best, votes, distance, _second, second_distance = _winners(result)
+        if log is not None:
+            log.add([rows[index]["id"] for index in positions], result.rows, result, best, refs.persons)
         margin = second_distance - distance
         confidence = _confidence(votes, result.counted, distance, margin)
         # A stand-in winner means the face resembles a group that does not fit its person.
@@ -793,9 +831,19 @@ def _rank_outliers(named, refs, columns, can_continue):
     return dict(outliers)
 
 
-def _compute(conn, can_continue, generation, epoch, clock):
-    """Score one generation inside the caller's read transaction, then release it."""
-    started = clock()
+@dataclass
+class _Prepared:
+    """The named side of a pass: the same for a full and an incremental one."""
+
+    named: _Named
+    excluded: set
+    separations: list
+    foreign_groups: dict
+    refs: _References = None
+    columns: np.ndarray = None
+
+
+def _prepare(conn, can_continue):
     named = _load_named(conn, can_continue)
     if named is None:
         return None
@@ -804,34 +852,170 @@ def _compute(conn, can_continue, generation, epoch, clock):
     foreign_groups = _detect_foreign_groups(named, can_continue)
     if foreign_groups is None:
         return None
-    if not (named.is_reference & named.core).any():
-        conn.rollback()
-        return _Snapshot(epoch, generation, {}, {}, {}, {"named_faces": 0, "scored_faces": 0, "seconds": 0.0})
-    refs, columns = _references(named)
-    scored = _score_unnamed(conn, refs, can_continue)
+    prepared = _Prepared(named, excluded, separations, foreign_groups)
+    if (named.is_reference & named.core).any():
+        prepared.refs, prepared.columns = _references(named)
+    return prepared
+
+
+def _empty_snapshot(conn, generation, epoch):
+    conn.rollback()
+    return _Snapshot(epoch, generation, {}, {}, {}, {"named_faces": 0, "scored_faces": 0, "seconds": 0.0})
+
+
+def _named_exclusions(prepared) -> frozenset:
+    """The decisions the outlier ranking reads: those about named faces."""
+    named_ids = set(prepared.named.face_ids.tolist())
+    return frozenset(pair for pair in prepared.excluded if pair[0] in named_ids)
+
+
+def _compute(conn, can_continue, generation, epoch, clock):
+    """Score one generation inside the caller's read transaction, then release it."""
+    started = clock()
+    prepared = _prepare(conn, can_continue)
+    if prepared is None:
+        return None
+    if prepared.refs is None:
+        return _empty_snapshot(conn, generation, epoch)
+    log = score_index.VoteLog()
+    scored = _score_unnamed(conn, prepared.refs, can_continue, log=log)
     if scored is None:
         return None
     # Everything below works on memory only; end the read snapshot early.
     conn.rollback()
-    candidates, scored_count = scored
+    candidates, _scored_count = scored
+    index = score_index.ScoreIndex(
+        score_index.ReferenceSet.build(prepared.named, prepared.refs, prepared.columns), log.votes(),
+        {item.face_id: (row, item) for row, item in candidates}, _named_exclusions(prepared),
+    )
+    return _finish(prepared, index, None, can_continue, generation, epoch, clock, started, mode="full")
+
+
+def _finish(prepared, index, outliers, can_continue, generation, epoch, clock, started, *, mode):
+    """Apply decisions to the scored candidates, rank outliers unless given and build the snapshot."""
+    named, refs, foreign_groups = prepared.named, prepared.refs, prepared.foreign_groups
+    candidates = [index.candidates[face_id] for face_id in sorted(index.candidates)]
     proposals = defaultdict(list)
-    for item in _respect_decisions(candidates, named, excluded, separations):
+    for item in _respect_decisions(candidates, named, prepared.excluded, prepared.separations):
         proposals[item.person_id].append(item)
-    outliers = _rank_outliers(named, refs, columns, can_continue)
     if outliers is None:
-        return None
+        outliers = _rank_outliers(named, refs, prepared.columns, can_continue)
+        if outliers is None:
+            return None
     for items in proposals.values():
         items.sort(key=lambda item: (-item.confidence, item.distance, item.face_id))
     digests = {person_id: _digest(person_id, [item.face_id for item in items]) for person_id, items in proposals.items()}
     stats = {
-        "named_faces": int(len(refs.vectors)), "scored_faces": int(scored_count),
+        "named_faces": int(len(refs.vectors)), "scored_faces": len(index.queries),
         "proposed_faces": sum(map(len, proposals.values())), "persons": len(proposals),
         "seconds": round(clock() - started, 3),
     }
     stats["foreign_groups"] = sum(map(len, foreign_groups.values()))
     stats["foreign_faces"] = sum(len(group.faces) for items in foreign_groups.values() for group in items)
+    stats["mode"] = mode
+    if mode != "full":
+        stats["rescored_faces"] = index.rescored
     return _Snapshot(epoch, generation, dict(proposals), digests, outliers, stats, foreign_groups=foreign_groups,
-                     named=named.fingerprints)
+                     named=named.fingerprints, index=index)
+
+
+def _compute_incremental(conn, previous, plan, inputs, can_continue, generation, epoch, clock, *, release=True):
+    """Like ``_compute``, but vote only the unnamed faces ``plan`` and the changed references can affect.
+
+    Falls back to voting every unnamed face (with the named side already loaded)
+    when too many references changed. With ``release=False`` the read
+    transaction stays open, for a verifying full pass on the same snapshot.
+    """
+    started = clock()
+    prepared = _prepare(conn, can_continue)
+    if prepared is None:
+        return None
+    if prepared.refs is None:
+        return _empty_snapshot(conn, generation, epoch)
+    old = plan.index
+    references = score_index.ReferenceSet.build(prepared.named, prepared.refs, prepared.columns)
+    changes = score_index.changed_references(old.references, references, _CANDIDATES)
+    log = score_index.VoteLog()
+    min_similarity = 1.0 - MAX_DISTANCE
+    if changes is None:
+        mode = "full"
+        scored = _score_unnamed(conn, prepared.refs, can_continue, log=log)
+    elif len(changes):
+        mode = "incremental"
+
+        def select(face_ids, vectors):
+            return score_index.affected_rows(old.queries, face_ids, vectors, plan.changed, changes, min_similarity)
+
+        scored = _score_unnamed(conn, prepared.refs, can_continue, log=log, select=select)
+    else:
+        mode = "incremental"
+        scored = (_score_unnamed(conn, prepared.refs, can_continue, log=log, face_ids=plan.changed.tolist())
+                  if len(plan.changed) else ([], 0))
+    if scored is None:
+        return None
+    if release:
+        conn.rollback()
+    added, _scored_count = scored
+    votes = log.votes()
+    if mode == "full":
+        queries, candidates = votes, {item.face_id: (row, item) for row, item in added}
+    else:
+        dropped = np.union1d(np.union1d(plan.removed, plan.changed), votes.face_ids)
+        queries = score_index.QueryVotes.concatenate([old.queries.without(dropped), votes])
+        candidates = score_index.merge_candidates(old.candidates, dropped.tolist(), added, plan.regrouped)
+    index = score_index.ScoreIndex(references, queries, candidates, _named_exclusions(prepared),
+                                   rescored=log.rescored)
+    outliers = None
+    # Outliers depend on the named faces and the decisions about them only.
+    if mode != "full" and old.named_inputs == inputs.named and old.named_exclusions == index.named_exclusions:
+        outliers = previous.outliers
+    return _finish(prepared, index, outliers, can_continue, generation, epoch, clock, started, mode=mode)
+
+
+def next_pass_is_incremental() -> bool:
+    """Cheap guess whether the next pass can rescore only affected faces (published index, same settings)."""
+    snapshot = _current_snapshot()
+    index = snapshot.index if snapshot is not None else None
+    if index is None or not index.complete:
+        return False
+    inputs = cached_inputs()
+    return inputs is None or inputs.settings == index.settings
+
+
+def _score(read, current, inputs, can_continue, generation, epoch, clock):
+    """Score incrementally from ``current`` when possible, otherwise in full."""
+    plan = score_index.plan_incremental(current.index if current is not None else None, inputs)
+    if plan is None:
+        snapshot = _compute(read, can_continue, generation, epoch, clock)
+    else:
+        verify = score_index.verify_enabled()
+        snapshot = _compute_incremental(read, current, plan, inputs, can_continue, generation, epoch, clock,
+                                        release=not verify)
+        if verify and snapshot is not None and snapshot.stats.get("mode") == "incremental":
+            _verify(read, snapshot, can_continue, generation, epoch, clock)
+        elif verify:
+            read.rollback()
+    if snapshot is not None and snapshot.index is not None:
+        snapshot.index.attach(inputs)
+    return snapshot
+
+
+def _verify(read, snapshot, can_continue, generation, epoch, clock):
+    """Debug aid: compare an incremental result with a full pass on the same read snapshot."""
+    started = monotonic()
+    reference = _compute(read, can_continue, generation, epoch, clock)
+    if reference is None:
+        read.rollback()
+        logger.info("Incremental face scores of generation %s not verified: pass stopped", generation)
+        return
+    differences = score_index.snapshot_differences(snapshot, reference)
+    if differences:
+        logger.error("Incremental face scores of generation %s differ from a full pass: %s",
+                     generation, "; ".join(differences))
+    else:
+        logger.info("Incremental face scores of generation %s verified (%d of %d faces rescored, full pass %.1f s)",
+                    generation, snapshot.stats.get("rescored_faces", 0), snapshot.stats.get("scored_faces", 0),
+                    monotonic() - started)
 
 
 def refresh_person_face_scores(can_publish=None, *, may_continue=None, may_progress=None, clock=None) -> bool:
@@ -867,15 +1051,18 @@ def refresh_person_face_scores(can_publish=None, *, may_continue=None, may_progr
         elif current is None and (stored := person_face_score_store.load_snapshot(epoch, generation, inputs.digest)):
             snapshot = stored  # Scored by an earlier run from the same inputs.
         else:
-            snapshot = _compute(read, can_continue, generation, epoch, clock)
+            snapshot = _score(read, current, inputs, can_continue, generation, epoch, clock)
             snapshot = snapshot and replace(snapshot, inputs=inputs.digest)
             computed = snapshot is not None
     published = snapshot is not None and _publish(snapshot, can_continue, epoch)
+    mode = snapshot.stats.get("mode") if computed else None
     logger.info(
-        "Face score pass for generation %s %s after %.1f s (paused %.1f s%s)",
+        "Face score pass for generation %s %s after %.1f s (paused %.1f s%s%s)",
         generation, ("published" if computed else "reused") if published else "discarded",
         monotonic() - started, can_continue.paused_seconds,
         f", {can_continue.stop_reason}" if can_continue.stop_reason else "",
+        f", {mode}" + (f", {snapshot.stats['rescored_faces']} faces rescored" if mode == "incremental" else "")
+        if mode else "",
     )
     if published and computed and epoch == get_person_suggestion_epoch():
         person_face_score_store.save_snapshot(snapshot)  # Outside every lock; only the next start reads it.

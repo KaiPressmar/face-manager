@@ -56,7 +56,7 @@ def algorithm_version() -> str:
     scoring = _scoring()
     parameters = {name: getattr(scoring, name) for name in (
         "NEIGHBOURS", "MIN_VOTES", "MAX_DISTANCE", "MIN_MARGIN", "APPEARANCE_MODES", "_BURST_SECONDS",
-        "_CANDIDATES", "_MODE_ITERATIONS", "_ATYPICAL_DISTANCE", "_COMPONENT_LINK", "FOREIGN_GROUP_DISTANCE",
+        "_CANDIDATES", "_CANDIDATE_ORDER", "_MODE_ITERATIONS", "_ATYPICAL_DISTANCE", "_COMPONENT_LINK", "FOREIGN_GROUP_DISTANCE",
         "FOREIGN_GROUP_MIN_FACES", "_SUGGEST_GROUP_DISTANCE",
     )}
     layout = {cls.__name__: [item.name for item in dataclasses.fields(cls)]
