@@ -108,7 +108,7 @@ run_phase() {
   scene_env README_SCREENSHOT_PHASE="$1" node scripts/readme-screenshots.cjs || status=$?
 }
 wait_for_api() {
-  for _ in {1..60}; do
+  for _ in {1..160}; do
     curl --silent --fail "http://127.0.0.1:${API_PORT}/openapi.json" >/dev/null && return 0
     sleep 0.5
   done

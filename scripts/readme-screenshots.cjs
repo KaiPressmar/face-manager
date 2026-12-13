@@ -1026,7 +1026,7 @@ const sharedLibraryScenes = {
       local: { device: 'Arbeitsrechner', kind: 'person', person_name: 'Eileen Collins' },
       shared: { device: 'Notebook', kind: 'unknown_person' },
     };
-    const page = await newPage(browser, { width: 1010, height: 650 });
+    const page = await newPage(browser, { width: 1202, height: 800 });
     await page.route('**/api/shared-library', async (route) => {
       const response = await route.fetch();
       const state = await response.json();
@@ -1042,7 +1042,8 @@ const sharedLibraryScenes = {
     await open(page, '#/gesichter-pruefen/abgleich');
     await page.getByRole('button', { name: /^Fall prüfen/ }).click();
     await page.locator('img[alt^="Gesichtsausschnitt"]').nth(1).waitFor();
-    await capture(page, 'people-shared-review');
+    await page.evaluate(() => document.querySelectorAll('.page-content').forEach((element) => { element.scrollTop = 0; }));
+    await capture(page, 'people-shared-review', { clip: await contentClip(page, 650) });
   },
 };
 
@@ -1196,7 +1197,7 @@ const wlanScenes = {
   async 'wlan-access'(browser) {
     const desktop = await newDesktopPage(browser, { width: 1440, height: 960 });
     await open(desktop, '#/weltkarte');
-    await desktop.getByRole('button', { name: /^Geräte/ }).click();
+    await desktop.locator('.lan-access-trigger').click();
     await desktop.getByRole('button', { name: 'Freigabe starten' }).click();
     await desktop.getByRole('button', { name: /Link kopieren/ }).waitFor();
     const iphone = await pairPhone(browser, desktop, 'iPhone 13');
@@ -1216,10 +1217,7 @@ const wlanScenes = {
     await ipad.context.close();
     const compact = await newDesktopPage(browser, COMPACT);
     await open(compact, '#/weltkarte');
-    await compact.getByRole('button', { name: /^Geräte/ }).click({ timeout: 10000 }).catch(async () => {
-      await compact.getByRole('button', { name: /Mehr/ }).first().click();
-      await compact.getByRole('button', { name: /^Geräte/ }).click();
-    });
+    await compact.locator('.lan-access-trigger').click();
     await compact.getByText(/Zuletzt aktiv um/).waitFor({ timeout: 60000 });
     await capture(compact, 'wlan-access-compact', { live: true });
     await lanControl('stop');
