@@ -17,6 +17,9 @@ const only = new Set((process.env.README_SCREENSHOTS_ONLY || '').split(',').map(
 const DESKTOP = { width: 1440, height: 900 };
 const COMPACT = { width: 390, height: 844 };
 const EILEEN = fixture.persons.eileen;
+// README_SCREENSHOT_DEBUG_DIR receives a screenshot of the page a scene failed on.
+const debugDir = process.env.README_SCREENSHOT_DEBUG_DIR;
+let lastPage;
 
 async function apiJson(route, init) {
   const response = await fetch(`${api}${route}`, init);
@@ -58,6 +61,7 @@ async function newPage(browser, viewport) {
   page.on('requestfinished', done);
   page.on('requestfailed', done);
   page.inFlight = inFlight;
+  lastPage = page;
   return page;
 }
 
@@ -145,6 +149,28 @@ async function assignmentCase(query, kind, match = () => true) {
 
 const pageHeading = (page) => page.locator('h1').first();
 
+/** The main area without the sidebar and the top bar, `height` pixels tall. */
+async function contentClip(page, height) {
+  const box = await page.locator('.page-content').first().boundingBox();
+  return { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height };
+}
+
+/** Scroll the page so that `locator` sits `offset` pixels below the top of the scroll area. */
+async function scrollToTop(locator, offset = 12) {
+  await locator.evaluate((element, gap) => {
+    element.scrollIntoView({ block: 'start' });
+    const scroller = element.closest('.page-content') || document.scrollingElement;
+    scroller.scrollBy(0, -gap);
+  }, offset);
+}
+
+async function openPhoto(page, search, filename) {
+  await open(page, '#/bilder');
+  await page.getByPlaceholder('Dateiname oder Ordner').fill(search);
+  const tile = page.getByRole('button', { name: `${filename} in Galerie öffnen` });
+  await tile.click();
+}
+
 // Scenes run in this order; the ones that change the library come last.
 const scenes = {
   async appearance(browser) {
@@ -187,6 +213,9 @@ const scenes = {
       const page = await newPage(browser, viewport);
       await open(page, '#/gesichter-pruefen/vorschlaege');
       await page.getByRole('button', { name: /^Einzelne Gruppen/ }).first().click();
+      // Z–A lists Grace before Eileen, so both persons are in view.
+      await page.locator('select', { has: page.locator('option[value="desc"]') }).first().selectOption('desc');
+      await page.getByText('Grace', { exact: true }).first().waitFor();
       await capture(page, name);
     }
   },
@@ -216,15 +245,15 @@ const scenes = {
     const boxes = page.getByRole('checkbox', { name: /für eine gemeinsame Aktion auswählen/ });
     await boxes.nth(0).check();
     await boxes.nth(1).check();
+    await scrollToTop(page.getByText('Reihenfolge', { exact: true }).first());
     await capture(page, 'people-unnamed-list-compact');
   },
   async 'people-review-compact'(browser) {
     const page = await newPage(browser, COMPACT);
     await open(page, `#/gesichter-pruefen/gruppe/${fixture.clusters['eileen-open-2']}`);
-    const tiles = page.getByRole('checkbox', { name: /^Gesicht \d+ auswählen/ });
-    await tiles.first().waitFor();
-    for (let index = 0; index < 4; index += 1) await tiles.nth(index).check();
-    await page.getByText('Das ist Eileen').first().waitFor();
+    // With every face of the group marked, the field offers the proposed person („Das ist Eileen“).
+    await page.getByRole('button', { name: 'Alle auswählen' }).first().click();
+    await page.getByRole('button', { name: /Das ist Eileen/ }).first().waitFor();
     await capture(page, 'people-review-compact');
   },
   async 'people-outliers'(browser) {
@@ -237,46 +266,46 @@ const scenes = {
   },
   async 'people-assignment-review'(browser) {
     const item = await assignmentCase(`person_id=${EILEEN}`, 'outlier', (entry) => entry.faces.length === 3);
-    const page = await newPage(browser, { width: 1240, height: 900 });
+    const page = await newPage(browser, { width: 1204, height: 906 });
     await open(page, `#/gesichter-pruefen/person/${EILEEN}/zuordnungen/hinweis/${item.id}`);
-    const faces = page.getByRole('checkbox', { name: /auswählen|markieren/ });
+    const faces = page.locator('label', { hasText: /^Porträt-/ });
     await faces.first().waitFor();
-    await faces.first().check();
-    await capture(page, 'people-assignment-review', { from: pageHeading(page), size: { width: 980, height: 850 } });
+    await faces.first().click();
+    await capture(page, 'people-assignment-review', { clip: await contentClip(page, 850) });
   },
   async 'people-profile-comparison'(browser) {
     const item = await assignmentCase('include_profile_comparisons=true', 'profile_comparison',
       (entry) => entry.cohort_face_count === 4);
-    for (const [name, viewport, size] of [
-      ['people-profile-comparison', { width: 1240, height: 900 }, { width: 916, height: 617 }],
-      ['people-profile-comparison-compact', { width: 390, height: 900 }, { width: 358, height: 649 }],
+    for (const [name, viewport, height] of [
+      ['people-profile-comparison', { width: 1140, height: 900 }, 640],
+      ['people-profile-comparison-compact', { width: 390, height: 1000 }, 700],
     ]) {
       const page = await newPage(browser, viewport);
       await open(page, `#/gesichter-pruefen/zuordnungen/profilvergleiche/${item.id}`);
       await page.getByText('Teilgruppe 2').first().waitFor();
-      await capture(page, name, { from: pageHeading(page), size, pad: viewport.width < 500 ? 16 : 0 });
+      await capture(page, name, { clip: await contentClip(page, height) });
     }
   },
   async 'people-weak-pair-review'(browser) {
     const page = await newPage(browser, { width: 460, height: 1000 });
     await open(page, '#/gesichter-pruefen/zuordnungen/schwache-paare');
     await page.getByText('Zweiergruppe mit wenig Vergleichsmaterial').first().click();
-    const faces = page.getByRole('checkbox', { name: /Porträt/ });
+    const faces = page.locator('label', { hasText: /^Porträt-/ });
     await faces.nth(1).waitFor();
-    await faces.nth(0).check();
-    await faces.nth(1).check();
-    await capture(page, 'people-weak-pair-review', { from: pageHeading(page), size: { width: 460, height: 760 } });
+    await faces.nth(0).click();
+    await faces.nth(1).click();
+    await capture(page, 'people-weak-pair-review', { clip: await contentClip(page, 760) });
   },
   async 'people-archive'(browser) {
     const compact = await newPage(browser, { width: 460, height: 900 });
     await open(compact, '#/gesichter-pruefen/archiv');
     await compact.getByText('Keine Gesichter').first().waitFor();
-    await capture(compact, 'people-archive', { from: pageHeading(compact), size: { width: 460, height: 540 } });
+    await capture(compact, 'people-archive', { clip: await contentClip(compact, 540) });
     for (const [key, name] of [['unknown_person', 'people-archive-unknown'], ['not_face', 'people-archive-not-face']]) {
-      const page = await newPage(browser, { width: 1280, height: 800 });
+      const page = await newPage(browser, { width: 1234, height: 800 });
       await open(page, `#/gesichter-pruefen/kategorie/${key}`);
-      await page.getByRole('heading', { name: /Gruppe \d+/ }).first().waitFor().catch(() => {});
-      await capture(page, name, { from: pageHeading(page), size: { width: 1010, height: 574 }, pad: 24 });
+      await page.getByText(/^Gruppe \d+$/).first().waitFor();
+      await capture(page, name, { clip: await contentClip(page, 600) });
     }
   },
   async 'people-corrections'(browser) {
@@ -294,7 +323,9 @@ const scenes = {
   },
   async 'photo-map-from-gallery'(browser) {
     const page = await newPage(browser, { width: 1440, height: 920 });
-    await open(page, `#/weltkarte/foto/${fixture.photos['Turret-Arch.jpg']}`);
+    await openPhoto(page, 'Turret', 'Turret-Arch.jpg');
+    await page.getByRole('button', { name: 'Auf Karte zeigen' }).first().click();
+    await page.getByRole('button', { name: 'Zurück zum Foto' }).waitFor();
     await page.getByRole('button', { name: 'Fotos ansehen' }).first().waitFor();
     await capture(page, 'photo-map-from-gallery');
   },
@@ -314,14 +345,38 @@ const scenes = {
     const page = await newPage(browser, { width: 1192, height: 947 });
     await open(page, '#/weltkarte');
     await page.getByRole('button', { name: 'Verlauf', exact: true }).click();
-    const repeated = page.locator('.gps-map__journey-stop', { hasText: '×3' }).first();
-    await repeated.waitFor();
-    await repeated.click();
+    const repeated = page.locator('.gps-map__journey-stop', { hasText: '×3' });
+    await repeated.first().waitFor();
+    // Moab is the north-easternmost of the repeated stops.
+    let moab = repeated.first();
+    let east = -Infinity;
+    for (const marker of await repeated.all()) {
+      const box = await marker.boundingBox();
+      if (box.x > east) [moab, east] = [marker, box.x];
+    }
+    await moab.click();
     await page.getByRole('button', { name: 'Alle Stopps zeigen' }).waitFor();
     await capture(page, 'photo-map-repeat-stops');
     await page.getByRole('list', { name: 'Chronologische Stopps' }).getByRole('button').last().click();
     await page.getByRole('button', { name: 'Zur Stoppliste' }).waitFor();
     await capture(page, 'photo-map-stop-photos');
+  },
+  async 'manual-face-marking'(browser) {
+    const page = await newPage(browser, { width: 1440, height: 920 });
+    await openPhoto(page, 'NASA', 'Eileen-Collins-NASA.jpg');
+    await page.getByRole('button', { name: 'Gesicht markieren' }).first().click();
+    const photo = page.locator('.manual-face-canvas img');
+    await photo.waitFor();
+    await settle(page);
+    // Drag a frame around the face (x 166–276, y 48–184 of the 512 × 512 original).
+    const box = await photo.boundingBox();
+    const at = (x, y) => [box.x + (x / 512) * box.width, box.y + (y / 512) * box.height];
+    await page.mouse.move(...at(166, 48));
+    await page.mouse.down();
+    await page.mouse.move(...at(220, 120), { steps: 5 });
+    await page.mouse.move(...at(276, 184), { steps: 5 });
+    await page.mouse.up();
+    await capture(page, 'manual-face-marking');
   },
   async 'appearance-accent'(browser) {
     const page = await newPage(browser, DESKTOP);
@@ -356,9 +411,13 @@ const scenes = {
       if (only.size && !only.has(name)) continue;
       try {
         await scene(browser);
+        await Promise.all(browser.contexts().map((context) => context.close()));
       } catch (error) {
         failed += 1;
         console.error(`FAILED ${name}: ${error.message.split('\n')[0]}`);
+        if (debugDir && lastPage && !lastPage.isClosed()) {
+          await lastPage.screenshot({ path: path.join(debugDir, `failed-${name}.png`) }).catch(() => {});
+        }
       }
     }
   } finally {

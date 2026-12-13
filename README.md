@@ -4,7 +4,7 @@ Face Manager ordnet deine Fotos auf deinem PC oder Laptop mit Windows oder Ubunt
 
 [Download](#download-und-installation) · [Erste Schritte](#erste-schritte) · [Bebilderte Tour](#bebilderte-tour) · [Datenschutz](#daten-und-datenschutz) · [Lizenz](#lizenz) · [Quellcode](#aus-dem-quellcode-starten)
 
-![Face Manager mit Albumfotos auf der Karte und der Schaltfläche Zurück zum Album](docs/screenshots/photo-map.webp)
+![Face Manager mit den Fotos des Albums Nationalparks im Westen auf der Karte, der Schaltfläche Zurück zum Album und Fotos ansehen](docs/screenshots/photo-map.webp)
 
 <a id="download-and-install"></a>
 
@@ -162,7 +162,7 @@ Ein laufender Import lässt gültige Vorschläge bedienbar. Nach einer Bestätig
 
 [Einzelne Gruppen im schmalen Fenster](docs/screenshots/people-suggestions-compact.webp)
 
-![Karte Pro Person mit 36 vorausgewählten Gesichtern in 5 Gruppen, die wie Eileen aussehen, und der Schaltfläche Alle 36 Gesichter „Eileen“ zuordnen](docs/screenshots/people-suggestion-batch.webp)
+![Karte Pro Person mit 74 vorausgewählten Gesichtern in 44 Gruppen, die wie Eileen aussehen, dem Link Zu den Gesichtern und der Schaltfläche Alle 74 Gesichter „Eileen“ zuordnen](docs/screenshots/people-suggestion-batch.webp)
 
 [Karte Pro Person im schmalen Fenster](docs/screenshots/people-suggestion-batch-compact.webp)
 
@@ -177,11 +177,11 @@ Ein laufender Import lässt gültige Vorschläge bedienbar. Nach einer Bestätig
 
 Über **Reihenfolge** und **Größe** ordnest du die Liste nach der Anzahl der Gesichter oder zeigst nur Gruppen einer bestimmten Größe, etwa einzelne Gesichter. Mit den Häkchen vor den Gruppen oder per Schaltfläche für alle sichtbaren Gruppen wählst du mehrere Gruppen aus und ordnest sie gemeinsam einer Person zu oder sortierst sie als **Unbekannt** oder **Fehlerkennung** aus. Die Suche findet auch Gruppen, für die eine Person vorgeschlagen wird. Gilt der Vorschlag für genau die markierten Gesichter einer geöffneten Gruppe, zeigt das Namensfeld „Vermutlich: Name – Enter übernimmt“. Passt beim Tippen genau eine vorhandene Person, übernimmt Enter ihren Namen ins Feld, ein weiteres Enter ordnet zu. Enter legt im Namensfeld nie eine neue Person an; dafür gibt es die eigene Schaltfläche. Zuletzt benutzte Personen stehen in der Namensauswahl oben. Ist ein Prüfbereich leer, geht es automatisch zum nächsten weiter. Nach dem Zuordnen springt die Auswahl zur nächsten Gruppe und **Ganze Gruppe auswählen** ist direkt bereit. In der Erfolgsmeldung nimmst du die Änderung mit **Zuordnung rückgängig** oder Strg+Z zurück.
 
-![Gesichtsprüfung im Bereich Ohne Namen mit Reihenfolge, Größenfilter und zwei angehakten Gruppen zur gemeinsamen Zuordnung](docs/screenshots/people-unnamed.webp)
+![Gesichtsprüfung im Bereich Ohne Namen mit Erfolgsmeldung und Zuordnung rückgängig, Reihenfolge, Größenfilter und zwei angehakten Gruppen zur gemeinsamen Zuordnung](docs/screenshots/people-unnamed.webp)
 
 ![Nach Größe sortierte und auf 4 bis 10 Gesichter gefilterte Gruppenliste mit Häkchen im schmalen Fenster](docs/screenshots/people-unnamed-list-compact.webp)
 
-![Geöffnete Gesichtsgruppe im schmalen Fenster mit markierten Gesichtern, Personensuche, dem Hinweis „Vermutlich: Eileen Collins – Enter übernimmt“ und Rückkehr zur Gruppenliste](docs/screenshots/people-review-compact.webp)
+![Geöffnete Gesichtsgruppe im schmalen Fenster mit allen Gesichtern markiert, Personensuche, dem Vorschlag „Das ist Eileen“ mit „Enter übernimmt“ und Rückkehr zur Gruppenliste](docs/screenshots/people-review-compact.webp)
 
 ![Gesichtsprüfung eines Imports mit zwei markierten neuen und zwei älteren Gesichtern in derselben Gruppe](docs/screenshots/people-import-review.webp)
 
@@ -206,7 +206,7 @@ Referenzen mit Brille, aus verschiedenen Blickwinkeln oder aus unterschiedlichen
 
 Die Übersicht zeigt, wenn weitere Prüfbereiche ausstehen oder nur ein Teil des Vergleichs möglich war. Die Ausschnitte öffnen die Originalfotos. Wenn du von einem Foto aus prüfst, bleiben die Vergleichsgesichter sichtbar. Auswählbar ist das Gesicht, über das du den Hinweis geöffnet hast. **Zuordnung als Referenz bestätigen** speichert die ausgewählte Zuordnung als Beleg für spätere Prüfungen. **Hinweis ausblenden** blendet die Karte aus. Nach einer Korrektur oder Bestätigung findest du **Rückgängig** direkt bei der Rückmeldung.
 
-![Möglicher Fehler mit Vergleichsgesichtern und einem markierten Gesicht zur Korrektur](docs/screenshots/people-assignment-review.webp)
+![Ungewöhnliche Gesichtsgruppe im Profilreiter Zu prüfen mit Vergleichsgesichtern und einem markierten Gesicht zur Korrektur](docs/screenshots/people-assignment-review.webp)
 
 Mit **Profilaufnahmen vergleichen** kannst du unterschiedliche Teilgruppen desselben Personenprofils gegenüberstellen. Die Ansicht zeigt die Zahl der Gesichter und Beispielausschnitte zu beiden Teilgruppen. Öffne die Originalfotos, um Blickwinkel, Alter oder Aufnahmesituation zu vergleichen. Mit **Gesichter auswählen** markierst du einzelne Gesichter aus beiden Teilgruppen zur Bestätigung oder Korrektur, wenn der Änderungsverlauf verfügbar ist. Vom Personenprofil kehrst du mit Zurück zum geöffneten Vergleich zurück.
 

@@ -27,6 +27,41 @@ candidate and refresh any affected pictures that were missed.
 5. Run the link check below from the repository root. Record captured views and
    the compact viewport, if applicable, in the pull request.
 
+## Scripted capture
+
+`scripts/readme-screenshots.sh` re-creates most people, appearance, and map
+pictures in one run. It builds a temporary library with
+`scripts/readme-screenshot-fixture.py`, starts the backend and a production
+frontend build (`vite build` plus `vite preview`), captures each scene with
+Playwright (`scripts/readme-screenshots.cjs`), and writes WebP files to
+`docs/screenshots/`. It downloads the public portraits and the Vistarium copies
+of the NPS photos listed in [photo-credits.md](photo-credits.md) into a cache;
+it never writes originals into the repository.
+
+```sh
+./scripts/readme-screenshots.sh
+README_SCREENSHOTS_ONLY=people-review,photo-map ./scripts/readme-screenshots.sh
+```
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `README_SCREENSHOT_API_PORT` / `README_SCREENSHOT_WEB_PORT` | `8197` / `5197` | Backend and preview ports. |
+| `README_SCREENSHOT_OUT` | `docs/screenshots` | Output folder for the WebP files. |
+| `README_SCREENSHOT_SOURCES` | temporary folder | Reusable download cache for source photos. |
+| `README_SCREENSHOTS_ONLY` | all scenes | Comma-separated scene names. |
+| `README_SCREENSHOT_DEBUG_DIR` | unset | Folder for a screenshot of a failed scene. |
+| `README_SCREENSHOT_KEEP` | unset | Set to `1` to keep the temporary library. |
+
+The fixture stores synthetic face embeddings, so the app computes suggestions,
+Pro Person batches, outliers, and assignment review itself at startup. The
+`people-unnamed` scene assigns faces and runs last. The script uses a
+production build because face tiles in the Vite dev server can stay empty
+under React StrictMode. Open each result and check it before committing.
+Scenes that need other data are still captured by hand: photo book, shared
+library review, help, travel journeys, and the photo library.
+
+## Link check
+
 ```sh
 python3 - <<'PY'
 from pathlib import Path
