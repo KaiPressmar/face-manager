@@ -55,7 +55,7 @@ const FavoriteToggle: React.FC<FavoriteToggleProps> = ({
         className={classes}
         aria-pressed={favorite}
         aria-busy={pending || undefined}
-        aria-label={showLabel ? undefined : label}
+        aria-label={showLabel && !filename ? undefined : label}
         aria-keyshortcuts={variant === "toolbar" ? "F" : undefined}
         title={favorite ? "Aus Favoriten entfernen" : "Als Favorit markieren"}
         disabled={disabled}

@@ -70,7 +70,11 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
       }
       return route.fulfill({ contentType: 'image/svg+xml', body: thumbnail });
     });
+    await page.route(/\/api\/images\/\d+\/favorite$/, (route) => route.fulfill({
+      json: { image_id: Number(/images\/(\d+)\//.exec(route.request().url())[1]), favorite: route.request().method() === 'PUT' } }));
+    let locationLookups = 0;
     await page.route('**/api/map/images/selection?limit=1', (route) => {
+      locationLookups++;
       const [id] = route.request().postDataJSON().selection.image_ids;
       const item = { id, captured_at: '2019-12-02', latitude: id === 1002 ? 0 : null, longitude: id === 1002 ? 0 : null };
       return route.fulfill({ json: { items: [item], total: 1, limit: 1, offset: 0, next_cursor: null } });
@@ -103,7 +107,12 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     const details = gallery.getByRole('button', { name: 'Bilddetails', exact: true });
     const detailsPanel = gallery.getByRole('region', { name: 'Bilddetails', exact: true });
     assert.equal(await gallery.getByRole('button', { name: /^Speicherort öffnen/ }).count(), 0);
+    const footer = gallery.locator('.gallery-footer');
+    await footer.getByText('Esc Galerie schließen').waitFor();
     await details.click();
+    assert.equal(await details.getAttribute('aria-keyshortcuts'), 'Escape');
+    await footer.getByText('Esc Details schließen').waitFor();
+    assert.equal(await gallery.getByText('Ort', { exact: true }).count(), 0, 'A photo without GPS shows no location row');
     const openLocation = gallery.getByRole('button', { name: 'Speicherort öffnen: /fixture/1.jpg', exact: true });
     for (const [width, height] of [[440, 640], [320, 315], [1200, 420], [800, 650], [1680, 900]]) {
       await page.setViewportSize({ width, height });
@@ -113,7 +122,9 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
       if (width === 800) await assertRenderedLabel(gallery, 'Ähnliche Fotos');
     }
     await page.keyboard.press('ArrowRight');
-    await showOnMap.waitFor();
+    await detailsPanel.getByText(/^0° N, 0° O/).waitFor();
+    assert.equal(await detailsPanel.getByRole('button', { name: 'Auf Karte zeigen', exact: true }).count(), 1);
+    assert.equal(await showOnMap.count(), 1, 'Only one "Auf Karte zeigen" is shown while the details are open');
     for (const [width, height] of [[440, 640], [320, 315], [1200, 420], [800, 650], [1680, 900]]) {
       await page.setViewportSize({ width, height });
       await detailsPanel.waitFor();
@@ -133,9 +144,28 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     await page.keyboard.press('Escape');
     await details.and(page.locator(':focus')).waitFor();
     await openLocation.waitFor({ state: 'hidden' });
+    await footer.getByText('Esc Galerie schließen').waitFor();
     await page.keyboard.press('Escape');
     await gallery.waitFor({ state: 'hidden' });
     await first.and(page.locator(':focus')).waitFor();
+
+    // Holding an arrow key must not send one location lookup per photo (#317).
+    await first.press('Enter');
+    await gallery.waitFor();
+    assert.ok(await gallery.getByRole('button', { name: 'Galerie schließen', exact: true })
+      .evaluate((element) => document.activeElement === element), 'Opening the gallery focuses the close button');
+    await page.waitForTimeout(500);
+    const lookupsBefore = locationLookups;
+    for (let press = 0; press < 20; press++) await page.keyboard.press('ArrowRight');
+    await gallery.getByText(/^Foto 21 von/).waitFor();
+    await page.waitForTimeout(800);
+    assert.ok(locationLookups - lookupsBefore <= 2, `20 arrow presses sent ${locationLookups - lookupsBefore} location lookups`);
+    // F announces the change politely.
+    await page.keyboard.press('f');
+    await gallery.getByRole('status').filter({ hasText: /Favoriten/ }).waitFor();
+    await page.keyboard.press('Escape');
+    await gallery.waitFor({ state: 'hidden' });
+    await page.locator(paneSelector).evaluate((element) => { element.scrollTop = 0; });
 
     const second = page.getByRole('button', { name: 'Foto 2 in Galerie öffnen', exact: true });
     await second.click();

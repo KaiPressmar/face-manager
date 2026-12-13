@@ -67,8 +67,8 @@ def _key(path: str) -> str:
     return os.path.normcase(os.path.normpath(path))
 
 
-def alias_location_ids(locations: Iterable[tuple[int, int, str]]) -> set[int]:
-    """Return ids of locations that merely repeat another location of the photo.
+def alias_location_winners(locations: Iterable[tuple[int, int, str]]) -> dict[int, int]:
+    """Map each alias location id to the id of the location it repeats.
 
     ``locations`` holds ``(location_id, image_id, path)``. Only photos with
     several locations need path resolution. Locations that resolve to the same
@@ -78,7 +78,7 @@ def alias_location_ids(locations: Iterable[tuple[int, int, str]]) -> set[int]:
     by_image = defaultdict(list)
     for location_id, image_id, path in locations:
         by_image[image_id].append((location_id, path))
-    ignored: set[int] = set()
+    winners: dict[int, int] = {}
     for entries in by_image.values():
         if len(entries) < 2:
             continue
@@ -92,12 +92,22 @@ def alias_location_ids(locations: Iterable[tuple[int, int, str]]) -> set[int]:
                 group,
                 key=lambda entry: (_key(entry[1]) != key, entry[0]),
             )[0]
-            ignored.update(location_id for location_id, _ in group if location_id != winner)
-    return ignored
+            winners.update((location_id, winner) for location_id, _ in group if location_id != winner)
+    return winners
+
+
+def alias_location_ids(locations: Iterable[tuple[int, int, str]]) -> set[int]:
+    """Return ids of locations that merely repeat another location of the photo."""
+    return set(alias_location_winners(locations))
 
 
 def load_alias_location_ids(conn: sqlite3.Connection) -> set[int]:
     """Find alias duplicate locations in the library."""
+    return set(load_alias_location_winners(conn))
+
+
+def load_alias_location_winners(conn: sqlite3.Connection) -> dict[int, int]:
+    """Find alias duplicate locations in the library with the location they repeat."""
     rows = conn.execute(
         """
         SELECT id, image_id, path
@@ -107,4 +117,4 @@ def load_alias_location_ids(conn: sqlite3.Connection) -> set[int]:
         )
         """
     )
-    return alias_location_ids((row[0], row[1], row[2]) for row in rows)
+    return alias_location_winners((row[0], row[1], row[2]) for row in rows)

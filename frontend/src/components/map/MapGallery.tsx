@@ -6,7 +6,8 @@ import {
 import type { GeoPhotoSelection } from "../../utils/geoPhotoSelection";
 import { countWithLabel } from "../../utils/germanFormatting";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
-import { fetchMapSelection } from "./mapData";
+import { fetchMapSelection, MAP_PHOTO_PAGE_SIZE } from "./mapData";
+import { useAutoLoadMore } from "./useAutoLoadMore";
 import MapPhotoTile from "./MapPhotoTile";
 
 export interface MapGalleryOpening {
@@ -64,7 +65,7 @@ export default function MapGallery({ opening, onClose, onOpenImages, onAddToAlbu
     setPending(true);
     setPageError("");
     try {
-      const next = await fetchMapSelection(opening.selection, 36, page.cursor, controller.signal);
+      const next = await fetchMapSelection(opening.selection, MAP_PHOTO_PAGE_SIZE, page.cursor, controller.signal);
       if (!controller.signal.aborted) {
         const seen = new Set(page.items.map((image) => image.id));
         const items = [...page.items, ...next.items.filter((image) => !seen.has(image.id))];
@@ -124,6 +125,7 @@ export default function MapGallery({ opening, onClose, onOpenImages, onAddToAlbu
       setIndex(next);
     }
   };
+  const sentinel = useAutoLoadMore(Boolean(page.cursor) && !pending && !pageError && openGrid && index === null, () => void loadMore());
   const error = detailError || (index !== null && index >= page.items.length ? pageError : "");
   const total = page.cursor ? Math.max(page.total, page.items.length + 1) : page.items.length;
 
@@ -146,7 +148,9 @@ export default function MapGallery({ opening, onClose, onOpenImages, onAddToAlbu
             inferred={opening.inferredImageIds?.length ? opening.inferredImageIds.includes(image.id) : undefined}
             onOpen={() => openPhoto(position)} />)}
         </div>
+        <p className="gps-page__loaded-count" role="status">{page.items.length.toLocaleString("de-DE")} von {total.toLocaleString("de-DE")} Fotos geladen</p>
         {pageError && <p className="gps-page__error" role="alert">{pageError}</p>}
+        {page.cursor && <div ref={sentinel as React.Ref<HTMLDivElement>} className="gps-page__sentinel" aria-hidden="true" />}
         {page.cursor && <button type="button" className="gps-page__more" disabled={pending} onClick={() => void loadMore()}>
           {pending ? "Weitere Fotos werden geladen …" : pageError ? "Weitere Fotos erneut laden" : "Weitere Fotos laden"}
         </button>}
