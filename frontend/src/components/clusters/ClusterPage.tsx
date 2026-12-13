@@ -325,6 +325,14 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const [personSuggestionsBlocked, setPersonSuggestionsBlocked] = useState(false);
   const [suggestionsError, setSuggestionsError] = useState<string | null>(null);
   const autoReviewToken = useRef<number>();
+  // Once the reviewer acts on the page (opens „Mehr“, marks a face, types), a start tab decided later
+  // must not switch the area under them; they stay where they are.
+  const [, setAutoReviewYielded] = useState(0);
+  const yieldAutoReview = () => {
+    if (autoReviewToken.current === undefined) return;
+    autoReviewToken.current = undefined;
+    setAutoReviewYielded((count) => count + 1);
+  };
   const [workflowFeedback, setWorkflowFeedback] = useState<ReviewFeedback | null>(null);
   const workflowFeedbackId = useId();
   /** Undo of the change the success notice describes, offered by the change history while it is the latest. */
@@ -3002,6 +3010,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   return (
     <div
       ref={reviewPageRef}
+      onPointerDownCapture={yieldAutoReview}
+      onKeyDownCapture={yieldAutoReview}
       data-compact-review={compact || undefined}
       data-compact-detail={hasCompactDetail || undefined}
       data-compact-list={hasCompactList || undefined}

@@ -640,9 +640,11 @@ async function startTabWaitsForProPerson(browser, errors, newPage, webBase) {
     groups: [{ cluster_id: 91, face_ids: [9101, 9102], face_confidences: [0.9, 0.9], preview_face_ids: [9101, 9102],
       face_count: 2, confidence: 0.9, min_confidence: 0.85, best_distance: 0.3, min_votes: 3, min_margin: 0.1 }],
   };
-  for (const { delay, items, expected } of [
+  for (const { delay, items, expected, opensMore } of [
     { delay: 1_200, items: [entry], expected: 'Vorschläge' },
     { delay: 8_000, items: [entry], expected: 'Ohne Namen' },
+    // The reviewer opens „Mehr“ before the start tab is decided: the area and the menu stay as they are.
+    { delay: 8_000, items: [entry], expected: 'Vorschläge', opensMore: true },
   ]) {
     const page = await newPage(browser, 1280, 800, errors);
     let answered = false;
@@ -665,6 +667,18 @@ async function startTabWaitsForProPerson(browser, errors, newPage, webBase) {
       await page.goto(webBase + '/#/gesichter-pruefen');
       // While the start tab is not decided the status line says so, and „Ohne Namen“ is not opened early.
       await page.locator('.review-status-line').filter({ hasText: 'Prüfbereiche werden geladen …' }).waitFor();
+      if (opensMore) {
+        const tabs = page.getByRole('navigation', { name: 'Prüfbereiche' });
+        const more = tabs.getByRole('button', { name: 'Mehr Prüfbereiche' });
+        await more.press('Enter');
+        await more.and(page.locator('[aria-expanded="true"]')).waitFor();
+        await page.locator('.review-status-line').filter({ hasText: 'Prüfbereiche werden geladen …' }).waitFor({ state: 'hidden' });
+        await page.waitForTimeout(3_500); // past the budget: no late start tab
+        assert.equal(await more.getAttribute('aria-expanded'), 'true', 'A late start tab closed the open „Mehr“ menu');
+        await tabs.getByRole('button', { name: /^Vorschläge\b/ }).and(page.locator('[aria-current="page"]')).waitFor({ timeout: 1_000 })
+          .catch(() => assert.fail('A late start tab switched the area after the reviewer acted'));
+        continue;
+      }
       const seen = await page.evaluate((watchMs) => new Promise((resolve) => {
         const current = new Set();
         const timer = setInterval(() => {
@@ -689,7 +703,7 @@ async function startTabWaitsForProPerson(browser, errors, newPage, webBase) {
       await page.close();
     }
   }
-  console.log('PASS clustering safety: the start tab waits up to three seconds for Pro Person');
+  console.log('PASS clustering safety: the start tab waits up to three seconds for Pro Person and never switches after the reviewer acts');
 }
 
 module.exports = async function clusterSafetyFlow(browser, errors, newPage, webBase) {
