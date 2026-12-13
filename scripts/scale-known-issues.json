@@ -5,6 +5,6 @@
     "sizes": [
       "large"
     ],
-    "note": "cold first call /api/image-renames/count builds the full candidate list once (1.6 s at 71k photos); later pages are cached"
+    "note": "first /api/image-renames/count arrives while start-up work still competes for the CPU and waits for the candidate list (0.5 s alone, 1.6-1.7 s in the harness at 71k photos, was 2.0 s); fixed by /count?nowait=true (check-scale.py already polls it) once the API and the page use it"
   }
 ]

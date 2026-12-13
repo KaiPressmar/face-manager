@@ -394,3 +394,36 @@
   inset: auto 4px 4px auto;
   padding: 0 6px;
 }
+
+/* The guessed core (#294-7): what the groups were compared with while nothing is confirmed. */
+.person-outliers__core {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding: 10px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-md);
+  background: var(--theme-panel);
+}
+
+.person-outliers__core h3 {
+  margin: 0;
+  font-size: var(--font-control);
+}
+
+.person-outliers__core-hint {
+  margin: 0;
+  font-size: var(--font-control);
+}
+
+.person-outliers__core[data-emphasised] .person-outliers__core-hint {
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--theme-warning-surface);
+  color: var(--theme-warning);
+  font-weight: 600;
+}
+
+.person-outliers__core button {
+  min-block-size: 36px;
+}
