@@ -10,6 +10,7 @@ every name, path, vector and date is synthetic.
         [--seed N] [--profile PROFILE.json] [--legacy-recipe] [--force]
     FACE_MANAGER_DATA_DIR=DATA_DIR python -m uvicorn backend.app:app
 
+Photos are 160x120 JPEGs; ``--image-scale N`` renders them N times larger.
 Sizes: large ~125,000 faces / 28 persons / ~71,000 photos / ~13,000 filename
 rename candidates; medium is a tenth of that; small has ~2,000 faces (12
 persons) and still contains every shape below. ``--profile`` takes the JSON
@@ -585,10 +586,11 @@ def _render(job):
     from backend.services.photo_identity import visual_photo_hash
     from backend.services.preview_cache import get_image_geometry
 
-    path, seed, boxes, mtime_ns = job
+    path, seed, boxes, mtime_ns, scale = job
     rnd = np.random.default_rng(seed)
     blocks = rnd.integers(40, 216, (IMAGE_HEIGHT // 8, IMAGE_WIDTH // 8, 3), dtype=np.uint8)
-    image = Image.fromarray(np.repeat(np.repeat(blocks, 8, axis=0), 8, axis=1), "RGB")
+    image = Image.fromarray(np.repeat(np.repeat(blocks, 8 * scale, axis=0), 8 * scale, axis=1), "RGB")
+    boxes = [tuple(v * scale for v in b) for b in boxes]
     painter = ImageDraw.Draw(image)
     for x, y, w, h in boxes:
         painter.ellipse((x, y, x + w, y + h), fill=(226, 188, 160))
@@ -762,8 +764,11 @@ def main() -> int:
                         help="leave person suggestions unpublished so the app computes them at startup")
     parser.add_argument("--force", action="store_true",
                         help="replace a library this tool generated earlier (never touches other libraries)")
+    parser.add_argument("--image-scale", type=int, default=1,
+                        help="multiply the 160x120 photo size (e.g. 10 renders 1600x1200 files for realistic decode cost)")
     parser.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1))
     args = parser.parse_args()
+    scale = max(1, args.image_scale)
 
     root = args.data_dir.expanduser().resolve()
     database = root / "database.sqlite"
@@ -846,7 +851,7 @@ def main() -> int:
         photo["path"] = str(directory / photo["filename"])
         moment = photo["time"].replace(tzinfo=timezone.utc)
         jobs.append((photo["path"], args.seed * 1_000_003 + index, [tuple(int(v) for v in box[f]) for f in photo["faces"]],
-                     int(moment.timestamp()) * 1_000_000_000))
+                     int(moment.timestamp()) * 1_000_000_000, scale))
     from backend.db import schema  # noqa: E402  (data directory is set above)
     schema.init_db()
     lap("setup")
@@ -893,7 +898,7 @@ def main() -> int:
                 source = "local"
         image_id = index + 1
         image_rows.append((image_id, photo["path"], photo["directory"], photo["filename"], digest, visual, NOW_TEXT,
-                           IMAGE_WIDTH, IMAGE_HEIGHT, 1, lat, lon, captured, captured_utc, source, scanned))
+                           IMAGE_WIDTH * scale, IMAGE_HEIGHT * scale, 1, lat, lon, captured, captured_utc, source, scanned))
         created = datetime.fromtimestamp(mtime_ns / 1e9, timezone.utc).isoformat()
         keys = location_search_keys(photo["path"], photo["filename"])
         location_rows.append((image_id, image_id, photo["path"], photo["directory"], photo["filename"], created, size,
@@ -943,7 +948,8 @@ def main() -> int:
     def face_rows():
         for face in sequence:
             x, y, w, h = box[face]
-            yield (int(face_id_of[face]), int(photo_of_face[face]) + 1, float(x), float(y), float(w), float(h),
+            yield (int(face_id_of[face]), int(photo_of_face[face]) + 1, float(x * scale), float(y * scale),
+                   float(w * scale), float(h * scale),
                    int(cluster_id_of[face_cluster[face]]), STATUS_BY_KIND[int(face_kind[face])], vectors[face].tobytes(),
                    "limited_v1" if min(w, h) < 24 else None, 1 if face in manual else 0, CANONICAL_EMBEDDING_SPACE)
 
