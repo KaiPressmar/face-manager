@@ -289,8 +289,10 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     assert.equal(await allAssignments.count(), 0, 'Secondary review destinations crowd the compact overview');
     await moreReview.press('Enter');
     await allAssignments.waitFor();
+    await moreReview.and(page.locator('[aria-expanded="true"]')).waitFor();
     await moreReview.press('Enter');
-    assert.equal(await allAssignments.count(), 0, 'The review disclosure cannot be closed with the keyboard');
+    await allAssignments.waitFor({ state: 'detached', timeout: 5000 })
+      .catch(() => assert.fail('The review disclosure cannot be closed with the keyboard'));
     const clusters = await page.request.get(`${webBase}/api/clusters`);
     assert.ok(clusters.ok());
     const cluster = (await clusters.json()).find((item) => item.person_name === personName);
