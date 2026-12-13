@@ -11,7 +11,7 @@ Requests, nicht in diese Versionshinweise.
 
 - Unter „Bilder“ springst du über die Zeitleiste (nach Dateidatum) oder die Monatsauswahl direkt zu einem Zeitraum, und „Nur Monat anzeigen“ beschränkt die Liste darauf. „Alle N Treffer wählen“ wählt bis zu 2.000 Treffer einer Suche, nicht nur die bisher gezeigten.
 - Im Personenprofil listet „Abgelehnte Vorschläge“ alle Gesichter, die du mit „Nicht diese Person“ abgelehnt hast. Dort nimmst du eine Ablehnung zurück. Über das Profil öffnest du außerdem „Bilder“ mit dieser Person als Filter.
-- Ist für eine Person noch kein Gesicht bestätigt, zeigt „Unsicherste zuerst“ unter „Als typisch verwendet“, womit Face Manager vergleicht. Mit „Das ist {Name}“ bestätigst du mit einem Klick die richtige Gruppe.
+- Ist für eine Person noch kein Gesicht bestätigt, zeigt „Unsicherste zuerst“ unter „Als typisch verwendet“, womit Face Manager vergleicht. Mit „Das ist …“ und dem Namen der Person bestätigst du mit einem Klick die richtige Gruppe.
 - Die Personenliste lässt sich nach Name oder nach Anzahl der Gesichter sortieren und zeigt, wo noch Gruppen oder Vorschläge zu prüfen sind.
 
 ### Verbessert
