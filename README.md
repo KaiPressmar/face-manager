@@ -183,7 +183,7 @@ Ein laufender Import lässt gültige Vorschläge bedienbar. Nach einer Bestätig
 
 ![Geöffnete Gesichtsgruppe im schmalen Fenster mit allen Gesichtern markiert, Personensuche, dem Vorschlag „Das ist Eileen“ mit „Enter übernimmt“ und Rückkehr zur Gruppenliste](docs/screenshots/people-review-compact.webp)
 
-![Gesichtsprüfung eines Imports mit zwei markierten neuen und zwei älteren Gesichtern in derselben Gruppe](docs/screenshots/people-import-review.webp)
+![Gesichtsprüfung eines Imports mit zwei markierten neuen und drei älteren Gesichtern in derselben Gruppe](docs/screenshots/people-import-review.webp)
 
 ![Dieselbe Gesichtsprüfung im verkleinerten Desktopfenster mit sichtbarem Importfilter und Bestätigungsbutton](docs/screenshots/people-import-review-narrow.webp)
 
@@ -315,7 +315,7 @@ Die Auswahlzeile oberhalb der Karte zeigt Trefferzahl und Filter. Unter **Stando
 
 ![Ausgewählte Reise mit Zeitraum, Route und chronologischen Stopps](docs/screenshots/photo-map-selected-journey.webp)
 
-![Reise von Nizza nach Paris im Laptopfenster mit Karte und Stoppliste nebeneinander](docs/screenshots/photo-map-selected-journey-laptop.webp)
+![Reise vom Grand Canyon nach Moab im Laptopfenster mit Karte und Stoppliste nebeneinander](docs/screenshots/photo-map-selected-journey-laptop.webp)
 
 ![Ausgewählte Reise in einem schmalen Fenster mit Reiseübersicht und Stoppfolge](docs/screenshots/photo-map-selected-journey-compact.webp)
 

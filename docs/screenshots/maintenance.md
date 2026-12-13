@@ -29,8 +29,8 @@ candidate and refresh any affected pictures that were missed.
 
 ## Scripted capture
 
-`scripts/readme-screenshots.sh` re-creates most people, appearance, and map
-pictures in one run. It builds a temporary library with
+`scripts/readme-screenshots.sh` re-creates most people, photo, map, help, and
+settings pictures in one run. It builds a temporary library with
 `scripts/readme-screenshot-fixture.py`, starts the backend and a production
 frontend build (`vite build` plus `vite preview`), captures each scene with
 Playwright (`scripts/readme-screenshots.cjs`), and writes WebP files to
@@ -54,11 +54,15 @@ README_SCREENSHOTS_ONLY=people-review,photo-map ./scripts/readme-screenshots.sh
 
 The fixture stores synthetic face embeddings, so the app computes suggestions,
 Pro Person batches, outliers, and assignment review itself at startup. The
-`people-unnamed` scene assigns faces and runs last. The script uses a
-production build because face tiles in the Vite dev server can stay empty
-under React StrictMode. Open each result and check it before committing.
-Scenes that need other data are still captured by hand: photo book, shared
-library review, help, travel journeys, and the photo library.
+September 2025 trip in the example photos starts and ends near places in the
+map's place index, so the trip suggestion is named „Grand Canyon Village –
+Moab“. Scenes that assign faces (`people-unnamed`, `people-history`) run last.
+`people-import-review` and `settings-recovery` run afterwards against fresh
+copies of the library: one with a finished import, one with an interrupted
+restore that asks for an external backup. The script captures a production
+build, as users see the app. Open each result and check it before committing.
+Photo book, shared library review, and activity pictures are still captured
+by hand.
 
 ## Link check
 
