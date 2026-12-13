@@ -139,6 +139,35 @@ class Config:
     empty_photo_share: float = 0.08
     gps_share: float = 0.28
     date_share: float = 0.88
+    # Shapes that make grouping hard; the defaults are the normal library (``--difficulty hard`` sets them).
+    difficulty: str = "normal"
+    lookalike_share: float = 0.015
+    lookalike_gap: tuple = (0.35, 0.55)
+    relative_pairs: int = 0
+    relative_gap: tuple = (0.30, 0.45)
+    twin_pairs: int = 0
+    twin_gap: tuple = (0.15, 0.22)
+    drift_share: float = 0.0
+    drift_distance: tuple = (0.5, 0.7)
+    sigma_range: tuple = (0.30, 0.55)
+    noisy_share: float = 0.06
+    noisy_sigma: tuple = (0.7, 1.1)
+    tau_range: tuple = (0.22, 0.36)
+    low_quality_share: float = 0.0
+    low_quality_weight: tuple = (0.5, 1.2)
+    mixed_persons: int = 0
+    mixed_fraction: tuple = (0.15, 0.35)
+    # Database states: at least this many named faces per person; at most ``named_cap`` (the rest of the
+    # person's faces wait unnamed; 0 is a library where nobody is named yet); pairs of persons that are one
+    # identity under two names; pairs where one person's groups were wrongly confirmed as another person.
+    named_floor: int = 8
+    named_cap: int | None = None
+    duplicate_persons: int = 0
+    merged_persons: int = 0
+
+    @property
+    def shaped(self) -> bool:
+        return self.difficulty != "normal"
 
     @property
     def unnamed_faces(self) -> int:
@@ -158,7 +187,39 @@ PRESETS = {
 }
 
 
-def resolve_config(size: str, profile: dict | None) -> Config:
+# ``--difficulty hard``: more faces and persons, a steeper person imbalance, a heavier group-size tail and
+# identity clouds that straddle the app's 0.5 neighbour threshold (see the module docstring).
+HARD_PRESETS = {
+    "large": dict(faces=160_000, named_faces=30_000, persons=60, not_face=3_000, unknown_person=5_000,
+                  unnamed_clusters=20_000, photos=90_000, rename_candidates=16_000, alias_photos=1_500,
+                  foreign_faces=300, history_entries=50, manual_faces=200, rejections=600, separations=200),
+    "medium": dict(faces=16_000, named_faces=3_000, persons=60, not_face=300, unknown_person=500,
+                   unnamed_clusters=2_000, photos=9_000, rename_candidates=1_600, alias_photos=150,
+                   foreign_faces=60, history_entries=30, manual_faces=40, rejections=80, separations=40),
+    "small": dict(faces=3_000, named_faces=600, persons=24, not_face=50, unknown_person=90,
+                  unnamed_clusters=380, photos=1_700, rename_candidates=300, alias_photos=40,
+                  foreign_faces=20, history_entries=12, manual_faces=10, rejections=16, separations=10),
+}
+HARD_SHAPES = dict(
+    difficulty="hard", person_alpha=1.15, subgroup_mean=3.5,
+    fractions={"1": 0.52, "2": 0.22, "3": 0.12, "4-10": 0.083, "11-100": 0.054, ">100": 0.003},
+    lookalike_share=0.06, lookalike_gap=(0.25, 0.45), sigma_range=(0.45, 0.72), noisy_share=0.10,
+    noisy_sigma=(0.85, 1.2), tau_range=(0.30, 0.55), drift_share=0.2, low_quality_share=0.08,
+    mixed_fraction=(0.15, 0.35),
+)
+
+
+def resolve_config(size: str, profile: dict | None, difficulty: str = "normal") -> Config:
+    if difficulty == "hard":
+        if profile is not None:
+            raise SystemExit("--difficulty hard uses its own distributions; it cannot be combined with --profile.")
+        cfg = Config(size=size, **HARD_PRESETS[size], **HARD_SHAPES)
+        cfg.relative_pairs = max(2, cfg.persons // 6)
+        cfg.twin_pairs = 2 if cfg.persons >= 12 else 1
+        cfg.mixed_persons = max(2, min(8, cfg.persons // 8))
+        cfg.duplicate_persons = 1
+        cfg.merged_persons = 2
+        return cfg
     preset = dict(PRESETS[size])
     cfg = Config(size=size, **preset)
     if profile is None:
@@ -205,6 +266,18 @@ def resolve_config(size: str, profile: dict | None) -> Config:
     return cfg
 
 
+def apply_shapes(cfg: Config, shapes: dict) -> None:
+    """Override Config fields from a scenario file; lists become the tuples the fields hold."""
+    known = {name for name in Config.__dataclass_fields__}
+    unknown = sorted(set(shapes) - known)
+    if unknown:
+        raise SystemExit(f"Unknown shape fields: {', '.join(unknown)}")
+    for name, value in shapes.items():
+        setattr(cfg, name, tuple(value) if isinstance(value, list) else value)
+    if cfg.difficulty == "normal":
+        cfg.difficulty = "scenario"
+
+
 def unit(vectors):
     return vectors / np.linalg.norm(vectors, axis=-1, keepdims=True)
 
@@ -214,6 +287,9 @@ def person_names(count: int) -> list[str]:
     index = 0
     while len(names) < count:
         candidate = f"{EXTRA_FIRST[index % len(EXTRA_FIRST)]} {EXTRA_LAST[(index // len(EXTRA_FIRST)) % len(EXTRA_LAST)]}"
+        rounds = index // (len(EXTRA_FIRST) * len(EXTRA_LAST))
+        if rounds:  # every combination is taken: number the next round
+            candidate = f"{candidate} {rounds + 1}"
         if candidate not in names:
             names.append(candidate)
         index += 1
@@ -239,6 +315,10 @@ def unnamed_cluster_sizes(rng, n_clusters: int, fractions: dict, total_faces: in
     for bucket in (3, 4, 5):  # keep every heavy-tail bucket represented
         counts[bucket] = max(counts[bucket], 1 if fractions[bucket] > 0 else 0)
     counts[0] += max(0, n_clusters - counts.sum())
+    smallest = int(counts @ np.array([1, 2, 3, 4, 11, 101]))
+    if smallest > total_faces:
+        raise SystemExit(f"The group size shares need at least {smallest} unnamed faces, but the library has "
+                         f"{total_faces}: lower the large-group shares or the number of unnamed groups.")
     middle = np.arange(4, 11)
     parts = [
         np.full(counts[0], 1), np.full(counts[1], 2), np.full(counts[2], 3),
@@ -269,6 +349,14 @@ def unnamed_cluster_sizes(rng, n_clusters: int, fractions: dict, total_faces: in
         if low <= sizes[position] + step <= high:
             sizes[position] += step
             diff -= step
+    if diff < 0:  # the random steps ran out: shrink the groups with most room, largest first
+        for position in np.argsort(-(sizes - np.array([bounds[b][0] for b in bucket_of])), kind="stable"):
+            low = bounds[bucket_of[position]][0]
+            take = min(-diff, int(sizes[position]) - low)
+            sizes[position] -= take
+            diff += take
+            if diff == 0:
+                break
     if diff > 0:  # cannot grow any bucket further: add singleton groups
         sizes = np.concatenate([sizes, np.ones(diff, dtype=np.int64)])
     elif diff < 0:  # drop groups beyond what the buckets can absorb
@@ -294,13 +382,22 @@ class Structure:
     foreign_clusters: list
     outlier_person: int
     person_face_counts: np.ndarray
+    # Ground truth beyond one identity per group (hard library): per-face identity, related named persons
+    # (person a, person b, cosine gap, kind), identities whose look drifts with age, faces of a foreign
+    # identity inside a named person's group.
+    face_ident: np.ndarray = None
+    relatives: list = field(default_factory=list)
+    drift_idents: list = field(default_factory=list)
+    mixed_faces: np.ndarray = None
+    duplicates: list = field(default_factory=list)
+    merged: list = field(default_factory=list)
 
 
 def build_structure(cfg: Config, rng) -> Structure:
     persons = cfg.persons
     weights = (np.arange(persons) + 1.0) ** -cfg.person_alpha
     weights /= weights.sum()
-    floor = max(8, cfg.named_faces // (persons * 6))
+    floor = max(cfg.named_floor, cfg.named_faces // (persons * 6))
     n_named = np.maximum(floor, np.round(cfg.named_faces * weights)).astype(np.int64)
     excess = int(n_named.sum()) - cfg.named_faces
     while excess != 0:  # keep the exact total; take from or give to the biggest person first
@@ -328,8 +425,18 @@ def build_structure(cfg: Config, rng) -> Structure:
     for person in range(persons):
         mean = max(1.5, cfg.subgroup_mean * rng.uniform(0.6, 1.4))
         subgroup_sizes = split_total(rng, int(n_major[person]), int(round(n_major[person] / mean)), 1.1)
+        kept = 0
         for size in subgroup_sizes:
-            add(KIND_NAMED, person, person, size)
+            size = int(size)
+            if cfg.named_cap is None or kept + size <= cfg.named_cap:
+                add(KIND_NAMED, person, person, size)
+                kept += size
+            else:  # beyond the cap the person's faces wait unnamed (a library where naming has just begun)
+                take = max(0, cfg.named_cap - kept)
+                if take:
+                    add(KIND_NAMED, person, person, take)
+                    kept += take
+                add(KIND_UNNAMED, person, person, size - take)
     foreign_clusters = []
     if foreign:
         foreign_ident = new_ident()
@@ -351,7 +458,7 @@ def build_structure(cfg: Config, rng) -> Structure:
     while position < len(stranger_slots):
         chunk = min(len(stranger_slots) - position, 1 + int(rng.geometric(0.6)) - 1)
         ident = new_ident()
-        if rng.random() < 0.015:
+        if rng.random() < cfg.lookalike_share:
             lookalike_of[ident] = int(rng.choice(persons, p=weights))
         for slot in stranger_slots[position: position + chunk]:
             idents[slot] = ident
@@ -372,28 +479,102 @@ def build_structure(cfg: Config, rng) -> Structure:
         add(KIND_NOT_FACE, -1, new_ident(), size)
 
     kinds_arr = np.array(kinds); sizes_arr = np.array(sizes, dtype=np.int64)
-    sigma = rng.uniform(0.30, 0.55, len(kinds))
-    sigma[rng.random(len(kinds)) < 0.06] = rng.uniform(0.7, 1.1)
+    sigma = rng.uniform(*cfg.sigma_range, len(kinds))
+    if cfg.shaped:
+        noisy = rng.random(len(kinds)) < cfg.noisy_share
+        sigma[noisy] = rng.uniform(*cfg.noisy_sigma, int(noisy.sum()))
+    else:  # the normal library draws one shared value first (kept so its content stays the same)
+        shared = rng.uniform(*cfg.noisy_sigma)
+        sigma[rng.random(len(kinds)) < cfg.noisy_share] = shared
     sigma[kinds_arr == KIND_NOT_FACE] = rng.uniform(0.9, 1.3, int((kinds_arr == KIND_NOT_FACE).sum()))
-    tau = rng.uniform(0.22, 0.36, len(kinds))
-    return Structure(
+    tau = rng.uniform(*cfg.tau_range, len(kinds))
+    plan = Structure(
         names=person_names(persons), n_idents=len(ident_person), ident_person=ident_person, lookalike_of=lookalike_of,
         cl_kind=kinds_arr, cl_person=np.array(owners), cl_ident=np.array(idents), cl_size=sizes_arr, cl_sigma=sigma,
         cl_tau=tau, cl_foreign=np.array(foreign_flag), face_cluster=np.repeat(np.arange(len(kinds)), sizes_arr),
         foreign_clusters=foreign_clusters, outlier_person=0, person_face_counts=n_named,
     )
+    plan.face_ident = plan.cl_ident[plan.face_cluster].copy()
+    plan.mixed_faces = np.zeros(len(plan.face_cluster), dtype=bool)
+    if cfg.shaped:
+        add_hard_shapes(cfg, rng, plan, weights)
+    return plan
+
+
+def add_hard_shapes(cfg: Config, rng, plan: Structure, weights) -> None:
+    """Relatives and twins among named persons, drift, duplicated and merged persons, mixed named groups."""
+    persons = cfg.persons
+    order = [int(p) for p in rng.permutation(np.arange(1, persons))]  # person 0 keeps its foreign groups
+    for kind, pairs, gap in (("twin", cfg.twin_pairs, cfg.twin_gap), ("relative", cfg.relative_pairs, cfg.relative_gap)):
+        for _ in range(pairs):
+            if len(order) < 2:
+                break
+            first, second = order.pop(), order.pop()
+            plan.relatives.append((first, second, float(rng.uniform(*gap)), kind))
+    # Drift (a child growing up): the person's groups lie along a path instead of around one center.
+    plan.drift_idents = sorted(int(p) for p in np.flatnonzero(rng.random(persons) < cfg.drift_share))
+    # One identity under two names: every face of the second person really shows the first.
+    for _ in range(cfg.duplicate_persons):
+        if len(order) < 2:
+            break
+        first, second = order.pop(), order.pop()
+        plan.cl_ident[plan.cl_person == second] = first
+        plan.duplicates.append((first, second))
+    plan.face_ident = plan.cl_ident[plan.face_cluster].copy()
+    # Two identities under one name: the second person's named groups were confirmed as the first person.
+    for _ in range(cfg.merged_persons):
+        if len(order) < 2:
+            break
+        first, second = order.pop(), order.pop()
+        plan.cl_person[(plan.cl_kind == KIND_NAMED) & (plan.cl_person == second)] = first
+        plan.merged.append((first, second))
+    # Mixed groups: a share of one named group really shows somebody else (a stranger or a look-alike).
+    first_face = np.concatenate([[0], np.cumsum(plan.cl_size)[:-1]])
+    large_named = (plan.cl_kind == KIND_NAMED) & ~plan.cl_foreign & (plan.cl_size >= 12)
+    candidates = sorted({int(p) for p in plan.cl_person[large_named]} - {0})
+    for person in rng.permutation(candidates)[: cfg.mixed_persons]:
+        groups = np.flatnonzero(large_named & (plan.cl_person == person))
+        group = int(groups[np.argmax(plan.cl_size[groups])])
+        size = int(plan.cl_size[group])
+        count = max(5, int(round(size * rng.uniform(*cfg.mixed_fraction))))
+        ident = plan.n_idents
+        plan.ident_person.append(-1)
+        plan.n_idents += 1
+        if rng.random() < 0.5:
+            plan.lookalike_of[ident] = int(person)
+        members = first_face[group] + rng.choice(size, size=min(count, size - 3), replace=False)
+        plan.face_ident[members] = ident
+        plan.mixed_faces[members] = True
+
+
+def near(rng, center, gap):
+    """A unit vector whose cosine distance to ``center`` is ``gap``."""
+    mix = 1.0 - gap
+    return unit(mix * center + math.sqrt(1 - mix ** 2) * unit(rng.standard_normal(DIM).astype(np.float32)))
 
 
 def build_vectors(cfg: Config, rng, plan: Structure):
-    """Embeddings: identity center, subgroup offset, per-face noise, near-duplicate bursts."""
+    """Embeddings: identity center, subgroup offset, per-face noise, near-duplicate bursts.
+
+    The hard library adds related named persons, identities that drift with age, faces of a foreign
+    identity inside named groups and low-quality faces that lean towards one shared direction (blurred or
+    tiny faces look alike across identities in real recognizers).
+    """
     centers = unit(rng.standard_normal((plan.n_idents, DIM), dtype=np.float32))
     for ident, person in plan.lookalike_of.items():
-        gap = rng.uniform(0.35, 0.55)
-        mix = 1.0 - gap
-        centers[ident] = unit(mix * centers[person] + math.sqrt(1 - mix ** 2) * unit(rng.standard_normal(DIM).astype(np.float32)))
+        centers[ident] = near(rng, centers[person], rng.uniform(*cfg.lookalike_gap))
+    for first, second, gap, _kind in plan.relatives:
+        centers[second] = near(rng, centers[first], gap)
+    cluster_base = centers[plan.cl_ident]
+    for ident in plan.drift_idents:  # a walk from the young to the grown-up face; each group sits somewhere on it
+        groups = np.flatnonzero(plan.cl_ident == ident)
+        distance = rng.uniform(*cfg.drift_distance)
+        direction = unit(rng.standard_normal(DIM).astype(np.float32))
+        progress = rng.random(len(groups))[:, None].astype(np.float32)
+        cluster_base[groups] = unit(centers[ident] * (1 - distance) + direction * math.sqrt(2 * distance - distance ** 2) * progress)
     offsets = unit(rng.standard_normal((len(plan.cl_kind), DIM), dtype=np.float32))
-    cluster_centers = unit(centers[plan.cl_ident] + plan.cl_tau[:, None].astype(np.float32) * offsets).astype(np.float32)
-    del offsets
+    cluster_centers = unit(cluster_base + plan.cl_tau[:, None].astype(np.float32) * offsets).astype(np.float32)
+    del offsets, cluster_base
     faces = len(plan.face_cluster)
     vectors = np.empty((faces, DIM), dtype=np.float32)
     chunk = 16384
@@ -402,6 +583,19 @@ def build_vectors(cfg: Config, rng, plan: Structure):
         owner = plan.face_cluster[start:stop]
         noise = unit(rng.standard_normal((stop - start, DIM), dtype=np.float32))
         vectors[start:stop] = unit(cluster_centers[owner] + noise * plan.cl_sigma[owner][:, None].astype(np.float32))
+    mixed = np.flatnonzero(plan.mixed_faces)
+    if len(mixed):  # foreign faces inside a named group: their own identity, the group's spread
+        owner = plan.face_cluster[mixed]
+        base = unit(centers[plan.face_ident[mixed]] + plan.cl_tau[owner][:, None].astype(np.float32)
+                    * unit(rng.standard_normal((len(mixed), DIM), dtype=np.float32)))
+        noise = unit(rng.standard_normal((len(mixed), DIM), dtype=np.float32))
+        vectors[mixed] = unit(base + noise * plan.cl_sigma[owner][:, None].astype(np.float32))
+    low_quality = np.zeros(faces, dtype=bool)
+    if cfg.low_quality_share > 0:
+        hub = unit(rng.standard_normal(DIM).astype(np.float32))
+        low_quality = (rng.random(faces) < cfg.low_quality_share) & (plan.cl_kind[plan.face_cluster] != KIND_NOT_FACE)
+        weight = rng.uniform(*cfg.low_quality_weight, int(low_quality.sum())).astype(np.float32)[:, None]
+        vectors[low_quality] = unit(vectors[low_quality] + weight * hub)
     # Bursts: runs of consecutive faces of one group become near-duplicates of the first.
     bursts, burst_of = [], np.full(faces, -1, dtype=np.int64)
     first_face = np.concatenate([[0], np.cumsum(plan.cl_size)[:-1]])
@@ -412,7 +606,8 @@ def build_vectors(cfg: Config, rng, plan: Structure):
         while index < size - 1:
             if starts[base + index]:
                 length = min(size - index, int(rng.integers(2, 7)))
-                if length >= 2:
+                # A burst copies its first face: it never spans a foreign face of a mixed group.
+                if length >= 2 and not plan.mixed_faces[base + index: base + index + length].any():
                     members = np.arange(base + index, base + index + length)
                     burst_of[members] = len(bursts)
                     bursts.append(members)
@@ -423,7 +618,10 @@ def build_vectors(cfg: Config, rng, plan: Structure):
         scale = rng.uniform(0.10, 0.25)
         noise = unit(rng.standard_normal((len(members) - 1, DIM), dtype=np.float32)) * scale
         vectors[members[1:]] = unit(vectors[members[0]] + noise)
-    return vectors, bursts, burst_of
+    if low_quality.any():  # burst copies follow their first shot
+        for members in bursts:
+            low_quality[members] = low_quality[members[0]]
+    return vectors, bursts, burst_of, low_quality
 
 
 # ------------------------------------------------------------------- photos
@@ -462,7 +660,7 @@ def build_photos(cfg: Config, rng, plan: Structure, bursts):
     Single photos are one-photo units. A burst is one unit with a photo per face
     (shot seconds apart in one folder); empty photos hold no face.
     """
-    face_ident = plan.cl_ident[plan.face_cluster]
+    face_ident = plan.face_ident
     face_kind = plan.cl_kind[plan.face_cluster]
     in_burst = np.zeros(len(plan.face_cluster), dtype=bool)
     for members in bursts:
@@ -638,6 +836,8 @@ def compute_suggestions(rng, plan: Structure, vectors, cluster_first, face_id_of
         offsets.append(len(sample_idx))
         owners.append(person)
         sample_idx.extend(int(f) for f in pick)
+    if not sample_idx:  # nothing named yet: no suggestions
+        return []
     samples = vectors[np.array(sample_idx)]
     sample_person = np.repeat(owners, np.diff(offsets + [len(sample_idx)]))
     anchor_limit, margin_limit = profile["person_anchor_threshold"], profile["ambiguity_margin"]
@@ -714,7 +914,9 @@ def write_history(cur, rng, cfg: Config, plan: Structure, face_id_of, cluster_id
         "assign_person": np.flatnonzero((plan.cl_kind == KIND_NAMED) & ~plan.cl_foreign),
         "mark_not_face": np.flatnonzero(plan.cl_kind == KIND_NOT_FACE),
         "mark_unknown_person": np.flatnonzero(plan.cl_kind == KIND_UNKNOWN),
-        "move_to_unnamed": np.flatnonzero((plan.cl_kind == KIND_UNNAMED) & (plan.cl_person >= 0)),
+        # Only persons who still have a named group can have given a face away.
+        "move_to_unnamed": np.flatnonzero((plan.cl_kind == KIND_UNNAMED) & np.isin(
+            plan.cl_person, np.unique(plan.cl_person[plan.cl_kind == KIND_NAMED]))),
     }
     actions = rng.choice(list(pools), size=cfg.history_entries, p=[0.55, 0.12, 0.13, 0.20])
     cluster_counter = next_cluster_id
@@ -767,6 +969,12 @@ def main() -> int:
     parser.add_argument("--image-scale", type=int, default=1,
                         help="multiply the 160x120 photo size (e.g. 10 renders 1600x1200 files for realistic decode cost)")
     parser.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1))
+    parser.add_argument("--shapes", type=Path,
+                        help="JSON object of Config fields to override (a scenario: e.g. named_cap, persons); "
+                             "writes truth.npz like --difficulty hard")
+    parser.add_argument("--difficulty", choices=("normal", "hard"), default="normal",
+                        help="hard: more persons, relatives and twins, drift, look-alikes, low-quality faces, mixed "
+                             "groups and a heavier size tail; writes truth.npz with each face's real identity")
     args = parser.parse_args()
     scale = max(1, args.image_scale)
 
@@ -777,7 +985,8 @@ def main() -> int:
             raise SystemExit(f"{database} exists and was not generated by this tool; refusing to touch it.")
         if not args.force:
             raise SystemExit(f"{database} exists; pass --force to replace the generated library in {root}.")
-        for stale in (*root.glob("database.sqlite*"), root / "ui-preferences.sqlite", root / "scale-library.json"):
+        for stale in (*root.glob("database.sqlite*"), root / "ui-preferences.sqlite", root / "scale-library.json",
+                      root / "truth.npz"):
             stale.unlink(missing_ok=True)
         shutil.rmtree(root / "photos", ignore_errors=True)
         shutil.rmtree(root / "pre-migration-backups", ignore_errors=True)
@@ -796,17 +1005,23 @@ def main() -> int:
         last = now
 
     profile = json.loads(args.profile.read_text(encoding="utf-8")) if args.profile else None
-    cfg = resolve_config(args.size, profile)
+    cfg = resolve_config(args.size, profile, args.difficulty)
+    if args.shapes:
+        apply_shapes(cfg, json.loads(args.shapes.read_text(encoding="utf-8")))
     structure_rng, vector_rng, photo_rng, misc_rng = (np.random.default_rng(s) for s in np.random.SeedSequence(args.seed).spawn(4))
 
     plan = build_structure(cfg, structure_rng)
     lap("structure")
-    vectors, bursts, _ = build_vectors(cfg, vector_rng, plan)
+    vectors, bursts, _, low_quality = build_vectors(cfg, vector_rng, plan)
     lap("vectors")
     units = build_photos(cfg, photo_rng, plan, bursts)
     photos = layout_photos(cfg, photo_rng, plan, units, root)
     faces = len(plan.face_cluster)
     box = place_boxes(photo_rng, photos, faces)
+    if low_quality.any():  # most low-quality faces are also tiny (the app compares those with care)
+        tiny = np.flatnonzero(low_quality)[photo_rng.random(int(low_quality.sum())) < 0.6]
+        side = photo_rng.integers(16, 22, len(tiny))
+        box[tiny, 2], box[tiny, 3] = side, (side * 1.2).astype(int)
     lap("photos")
 
     face_kind = plan.cl_kind[plan.face_cluster]
@@ -965,6 +1180,8 @@ def main() -> int:
         person = int(plan.cl_person[face_cluster[face]]) + 1
         provenance = "manual" if (face in manual or value < 0.08) else "accepted" if value < 0.38 else "automatic"
         trusted = person if misc_rng.random() < 0.03 else None
+        if cfg.shaped and (plan.cl_foreign[face_cluster[face]] or plan.mixed_faces[face]):
+            trusted = None  # nobody confirms a stranger's face as an example on purpose
         meta.append((int(face_id_of[face]), provenance, trusted))
     cur.executemany("INSERT INTO face_assignment_metadata(face_id, provenance, trusted_person_id) VALUES (?, ?, ?)", meta)
 
@@ -1043,6 +1260,32 @@ def main() -> int:
     conn.close()
     from backend.services.ui_preferences import update_ui_preferences
     update_ui_preferences({"help_introduction_seen": True, "help_introduction_v2": "completed"})
+    if cfg.shaped:
+        manifest["difficulty"] = cfg.difficulty
+        manifest["special"]["duplicate_person_ids"] = [[a + 1, b + 1] for a, b in plan.duplicates]
+        manifest["special"]["merged_person_ids"] = [[a + 1, b + 1] for a, b in plan.merged]
+        manifest["special"]["relatives"] = [
+            {"person_ids": [first + 1, second + 1], "gap": round(gap, 3), "kind": kind} for first, second, gap, kind in plan.relatives]
+        manifest["special"]["drift_person_ids"] = [ident + 1 for ident in plan.drift_idents if ident < cfg.persons]
+        manifest["special"]["mixed_cluster_ids"] = sorted({int(cluster_id_of[c]) for c in plan.face_cluster[plan.mixed_faces]})
+        manifest["special"]["mixed_foreign_faces"] = int(plan.mixed_faces.sum())
+        manifest["special"]["low_quality_faces"] = int(low_quality.sum())
+        manifest["special"]["lookalike_identities"] = len(plan.lookalike_of)
+        # Ground truth for scripts/evaluate-scale-clustering.py: rows sorted by face id.
+        order = np.argsort(face_id_of)
+        lookalike = np.full(plan.n_idents, -1, dtype=np.int64)
+        for ident, person in plan.lookalike_of.items():
+            lookalike[ident] = person + 1
+        np.savez_compressed(
+            root / "truth.npz", face_id=face_id_of[order], ident=plan.face_ident[order],
+            kind=face_kind[order], low_quality=low_quality[order], mixed=plan.mixed_faces[order],
+            ident_person=np.array([p + 1 if p >= 0 else 0 for p in plan.ident_person], dtype=np.int64),
+            lookalike_person=lookalike,
+            relatives=np.array([(a + 1, b + 1, round(g, 4), 1 if k == "twin" else 0) for a, b, g, k in plan.relatives]
+                               or np.zeros((0, 4)), dtype=np.float64),
+            drift_person=np.array([i + 1 for i in plan.drift_idents if i < cfg.persons], dtype=np.int64),
+            duplicates=np.array([(a + 1, b + 1) for a, b in plan.duplicates] or np.zeros((0, 2)), dtype=np.int64),
+            merged=np.array([(a + 1, b + 1) for a, b in plan.merged] or np.zeros((0, 2)), dtype=np.int64))
     (root / "scale-library.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     lap("finish")
     summary["database_mb"] = round(sum(f.stat().st_size for f in root.glob("database.sqlite*")) / 1e6, 1)
