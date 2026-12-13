@@ -1091,7 +1091,8 @@ def _verify(read, snapshot, can_continue, generation, epoch, clock):
                     monotonic() - started)
 
 
-def refresh_person_face_scores(can_publish=None, *, may_continue=None, may_progress=None, clock=None) -> bool:
+def refresh_person_face_scores(can_publish=None, *, may_continue=None, may_progress=None, clock=None,
+                               on_proposals=None) -> bool:
     """Score the current generation once and publish the result unless a newer one is out.
 
     Changes made while the pass runs do not discard it: a published snapshot of
@@ -1099,6 +1100,12 @@ def refresh_person_face_scores(can_publish=None, *, may_continue=None, may_progr
     next pass scores the newer generation. Only a replaced library stops it.
     With ``may_continue`` the pass yields to foreground work as described in
     ``YieldingPass``; without it the pass only runs while ``can_publish`` holds.
+
+    Publication has two phases: the proposals and flagged groups first, with
+    the outliers pending, then the ranked outliers (``on_proposals`` runs in
+    between, for example to tell waiting views). A pass stopped in between
+    leaves the outliers pending; the next call ranks them. Only a complete
+    snapshot is stored for the next start.
     """
     clock = clock or monotonic
     if may_continue is None and can_publish is not None and not can_publish():
@@ -1114,6 +1121,9 @@ def refresh_person_face_scores(can_publish=None, *, may_continue=None, may_progr
         generation = _generation(read)
         current = _current_snapshot(epoch)
         if current is not None and current.generation >= generation:
+            if current.outliers is None and current.outlier_job is not None:
+                read.rollback()
+                return _publish_ranked_outliers(current, can_continue, epoch, started)
             return False
         if current is None:
             can_continue.stop_yielding_to_reads()  # Nothing to review until this pass publishes.
@@ -1132,16 +1142,33 @@ def refresh_person_face_scores(can_publish=None, *, may_continue=None, may_progr
     published = snapshot is not None and _publish(snapshot, can_continue, epoch)
     mode = snapshot.stats.get("mode") if computed else None
     logger.info(
-        "Face score pass for generation %s %s after %.1f s (paused %.1f s%s%s)",
+        "Face score pass for generation %s %s after %.1f s (paused %.1f s%s%s%s)",
         generation, ("published" if computed else "reused") if published else "discarded",
         monotonic() - started, can_continue.paused_seconds,
         f", {can_continue.stop_reason}" if can_continue.stop_reason else "",
         f", {mode}" + (f", {snapshot.stats['rescored_faces']} faces rescored" if mode == "incremental" else "")
-        if mode else "",
+        if mode else "", ", outliers pending" if published and snapshot.outliers is None else "",
     )
-    if published and computed and epoch == get_person_suggestion_epoch():
+    if not published:
+        return False
+    if snapshot.outliers is None:
+        if on_proposals is not None:
+            on_proposals()
+        _publish_ranked_outliers(snapshot, can_continue, epoch, started, store=computed)
+    elif computed and epoch == get_person_suggestion_epoch():
         person_face_score_store.save_snapshot(snapshot)  # Outside every lock; only the next start reads it.
-    return published
+    return True
+
+
+def _publish_ranked_outliers(pending, can_continue, epoch, started, *, store=True) -> bool:
+    """Rank the outliers of the published ``pending`` snapshot and publish them; then store it."""
+    outliers = pending.outlier_job.run(can_continue)
+    complete = None if outliers is None else _publish_outliers(pending, outliers, can_continue, epoch)
+    logger.info("Face score outliers for generation %s %s after %.1f s", pending.generation,
+                "published" if complete is not None else "pending", monotonic() - started)
+    if complete is not None and store and complete.inputs is not None and epoch == get_person_suggestion_epoch():
+        person_face_score_store.save_snapshot(complete)  # Only complete snapshots are stored.
+    return complete is not None
 
 
 def _publish(snapshot, can_continue, epoch) -> bool:
@@ -1159,11 +1186,28 @@ def _publish(snapshot, can_continue, epoch) -> bool:
         return True
 
 
-def refresh_person_face_scores_in_background(can_publish, may_continue, may_progress=None) -> bool:
+def _publish_outliers(pending, outliers, can_continue, epoch) -> _Snapshot | None:
+    """Replace the published ``pending`` snapshot by one with ``outliers``, unless anything replaced it."""
+    global _snapshot
+    if not can_continue.wait_until_publishable(strict=False):
+        return None
+    with person_suggestion_epoch_guard() as current_epoch:
+        if current_epoch != epoch:
+            return None
+        with _state_lock:
+            # The same generation may be replaced only to complete it; a newer one or a reset wins.
+            if _snapshot is not pending or pending.outliers is not None:
+                return None
+            _snapshot = replace(pending, outliers=outliers, outlier_job=None)
+            return _snapshot
+
+
+def refresh_person_face_scores_in_background(can_publish, may_continue, may_progress=None, on_proposals=None) -> bool:
     """Run one background pass; a busy library is retried on the worker's next wake."""
     with sqlite_busy_timeout(100):
         try:
-            return refresh_person_face_scores(can_publish, may_continue=may_continue, may_progress=may_progress)
+            return refresh_person_face_scores(can_publish, may_continue=may_continue, may_progress=may_progress,
+                                              on_proposals=on_proposals)
         except sqlite3.OperationalError as error:
             if not sqlite_is_busy(error):
                 raise

@@ -722,6 +722,21 @@ class RenameCandidateWarmupTest(unittest.TestCase):
         self.assertTrue(warmup.warm_once())
         self.assertEqual(self.built, 2)
 
+    def test_first_build_runs_without_a_slot_when_the_scheduler_stays_closed(self):
+        built = threading.Event()
+
+        @contextmanager
+        def closed():
+            yield False
+
+        warmup = RenameCandidateWarmup(
+            lambda: True, work_slot=closed, warm=built.set, is_cached=lambda: built.is_set(),
+            startup_reads=None, startup_delay_seconds=0, first_build_patience_seconds=0.3, poll_seconds=30,
+        )
+        warmup.start()
+        self.assertTrue(built.wait(3))
+        self.assertTrue(warmup.stop())
+
     def test_thread_runs_the_other_start_up_reads_after_the_list(self):
         order = []
         warmup = RenameCandidateWarmup(

@@ -40,6 +40,7 @@ class RenameCandidateWarmup:
         startup_reads: Callable[[], object] | None = startup_read_warmup.warm_startup_reads,
         clock: Callable[[], float] = time.monotonic,
         startup_delay_seconds: float = 0.25,
+        first_build_patience_seconds: float = 1.0,
         poll_seconds: float = 15.0,
         recent_use_seconds: float = 1800.0,
     ) -> None:
@@ -51,6 +52,7 @@ class RenameCandidateWarmup:
         self._startup_reads = startup_reads
         self._clock = clock
         self._startup_delay = max(0.0, startup_delay_seconds)
+        self._first_build_patience = max(0.0, first_build_patience_seconds)
         self._poll = max(0.01, poll_seconds)
         self._recent_use = recent_use_seconds
         self._lock = threading.Lock()
@@ -101,15 +103,34 @@ class RenameCandidateWarmup:
         self._first_warm_done = True
         return True
 
+    def _first_build(self) -> None:
+        """Build the list once at the start, even when the work scheduler stays closed.
+
+        Start-up repairs can keep the scheduler's gate shut for a long time, and
+        the first request would then build the same list on its own. After a
+        short wait for a slot the build therefore runs without one, as that
+        request would.
+        """
+        deadline = self._clock() + self._first_build_patience
+        while not self._stop.is_set():
+            try:
+                if self.warm_once() or not self.due():
+                    return
+                if self._clock() >= deadline:
+                    self._warm()
+                    self._first_warm_done = True
+                    return
+            except Exception:
+                logger.warning("Could not warm the filename candidate list", exc_info=True)
+                return
+            self._stop.wait(0.2)
+
     def _run(self) -> None:
         if self._stop.wait(self._startup_delay):
             return
         # The candidate list is the slowest first read (and the first one the
         # scale harness asks for), so it goes before the other reads.
-        try:
-            self.warm_once()
-        except Exception:
-            logger.warning("Could not warm the filename candidate list", exc_info=True)
+        self._first_build()
         if self._startup_reads is not None:
             try:
                 with self._work_slot() as admitted:
