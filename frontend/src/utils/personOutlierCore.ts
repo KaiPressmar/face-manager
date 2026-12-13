@@ -41,7 +41,7 @@ export const REFERENCE_CONFIRM_LIMIT = 12;
 /** Thumbnails of the core card. */
 export const CORE_PREVIEW_COUNT = 6;
 
-export const OUTLIERS_PENDING_TEXT = "Auffällige Zuordnungen werden noch berechnet …";
+export const OUTLIERS_PENDING_TEXT = "Die Reihenfolge wird noch berechnet …";
 
 /** Faces to confirm: in the given order (most central first), not yet confirmed, and never one a decision rules out. */
 export function referenceCandidates(faces: readonly ConfirmableFace[], limit = REFERENCE_CONFIRM_LIMIT): ConfirmableFace[] {

@@ -3,7 +3,7 @@
  * (scripts/readme-screenshot-fixture.py), starts the API and Vite, and converts the PNGs to WebP. */
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium } = require('playwright');
+const { chromium, devices } = require('playwright');
 
 const web = process.env.README_WEB_BASE;
 const api = process.env.README_API_BASE;
@@ -77,9 +77,9 @@ async function waitForIdle() {
   }, 'background tasks', 90000).catch(() => console.warn('  background tasks still running'));
 }
 
-async function newPage(browser, viewport) {
+async function newPage(browser, viewport, { dpr = 1 } = {}) {
   const context = await browser.newContext({
-    viewport, deviceScaleFactor: 1, colorScheme: 'dark', locale: 'de-DE', timezoneId: 'Europe/Berlin',
+    viewport, deviceScaleFactor: dpr, colorScheme: 'dark', locale: 'de-DE', timezoneId: 'Europe/Berlin',
   });
   const page = await context.newPage();
   page.setDefaultTimeout(20000);
@@ -144,14 +144,14 @@ async function nudgeScroll(page) {
  * Save a PNG of the viewport, of an element (`element`) or of a region (`clip`). `from` crops a region of
  * `size` whose top left corner sits `pad` pixels above and left of that element.
  */
-async function capture(page, name, { element, clip, from, size, pad = 16 } = {}) {
+async function capture(page, name, { element, clip, from, size, pad = 16, live = false } = {}) {
   await nudgeScroll(page);
   await settle(page);
-  // Let short background tasks finish so the top bar reads „Bereit“.
-  await page.getByText('Im Hintergrund').first().waitFor({ state: 'hidden', timeout: 30000 }).catch(() => {});
+  // Let short background tasks finish so the top bar reads „Bereit“ (not for scenes that show running work).
+  if (!live) await page.getByText('Im Hintergrund').first().waitFor({ state: 'hidden', timeout: 30000 }).catch(() => {});
   // A task that finished meanwhile leaves „1 abgeschlossen“; opening and closing the activities resets it.
   const activities = page.locator('[aria-controls="activity-center-popover"]');
-  if (await activities.count() && /\d+ abgeschlossen/.test(await activities.first().innerText())
+  if (!live && await activities.count() && /\d+ abgeschlossen/.test(await activities.first().innerText())
       && !(await page.locator('#activity-center-popover').isVisible())) {
     for (const last of [false, true]) {
       await activities.first().evaluate((button, blur) => { button.click(); if (blur) button.blur(); }, last);
@@ -244,6 +244,55 @@ async function openPhoto(page, search, filename) {
   await page.getByPlaceholder('Dateiname oder Ordner').fill(search);
   const tile = page.getByRole('button', { name: `${filename} in Galerie öffnen` });
   await tile.click();
+}
+
+
+/** Wait until the photo book preview shows a rendered page. */
+async function photobookPreview(page) {
+  await page.locator('.gps-album-dialog__preview[aria-busy="false"] img').first().waitFor();
+  await page.waitForFunction(() => {
+    const image = document.querySelector('.gps-album-dialog__preview img');
+    return image && image.complete && image.naturalWidth > 0;
+  });
+  await page.waitForTimeout(400);
+}
+
+/** Open the photo book dialog of the example trip (map history, „Reisen entdecken“, „Fotobuchbild gestalten“). */
+async function openPhotobook(page) {
+  const trips = await openTrips(page);
+  await trips.click();
+  await page.getByRole('group', { name: 'Reisevorschläge' }).getByRole('button').first().click();
+  const design = page.getByRole('button', { name: 'Fotobuchbild gestalten' }).first();
+  // Narrow windows keep it under „Auswahl“.
+  await design.waitFor({ timeout: 3000 }).catch(() => page.getByRole('button', { name: 'Auswahl', exact: true }).first().click());
+  await design.click();
+  const dialog = page.getByRole('dialog', { name: 'Fotobuchbild erstellen' });
+  await dialog.waitFor();
+  await photobookPreview(page);
+  return dialog;
+}
+
+/** Choose an option of a select in the photo book dialog and wait for the new preview. */
+async function photobookChoose(page, dialog, label, option) {
+  await dialog.getByLabel(label, { exact: true }).selectOption({ label: option });
+  await page.waitForTimeout(300);
+  await photobookPreview(page);
+}
+
+/** Open a closed `<details>` of the dialog by its summary text. */
+async function photobookOpen(dialog, summary) {
+  const details = dialog.locator('details', { has: dialog.page().locator('summary', { hasText: summary }) }).first();
+  if (!(await details.evaluate((element) => element.open))) await details.locator('summary').first().click();
+  return details;
+}
+
+/** Scroll the dialog's design column so `locator` is at its top. */
+async function photobookScrollTo(locator) {
+  await locator.evaluate((element) => {
+    const scroller = element.closest('.gps-album-dialog__editor') || element.closest('.gps-album-dialog');
+    const offset = element.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    scroller.scrollTop += offset - 8;
+  });
 }
 
 // Scenes run in this order; the ones that change the library come last.
@@ -761,6 +810,86 @@ const scenes = {
     await page.getByRole('button', { name: 'Akzent zurücksetzen' }).click();
     await page.waitForTimeout(800);
   },
+  async photobook(browser) {
+    const page = await newPage(browser, { width: 1440, height: 1000 });
+    await openPhotobook(page);
+    await capture(page, 'photobook');
+  },
+  async 'photobook-spread'(browser) {
+    const page = await newPage(browser, { width: 1140, height: 1014 });
+    const dialog = await openPhotobook(page);
+    await photobookChoose(page, dialog, 'Format', 'Doppelseite (56 × 21 cm)');
+    await dialog.getByText('Falzzone anzeigen').waitFor();
+    await capture(page, 'photobook-spread', { element: dialog });
+  },
+  async 'photobook-compact'(browser) {
+    const page = await newPage(browser, COMPACT, { dpr: 2 });
+    await openPhotobook(page);
+    await capture(page, 'photobook-compact');
+  },
+  async 'photobook-crop'(browser) {
+    const page = await newPage(browser, { width: 1280, height: 900 });
+    const dialog = await openPhotobook(page);
+    await photobookChoose(page, dialog, 'Layout', 'Randlose Karte');
+    await photobookChoose(page, dialog, 'Format', 'A4 quer (29,7 × 21 cm)');
+    const details = await photobookOpen(dialog, 'Ausschnitt anpassen');
+    const zoom = dialog.getByLabel('Zoom', { exact: true });
+    await zoom.focus();
+    for (let step = 0; step < 10; step += 1) await page.keyboard.press('ArrowRight');
+    await zoom.blur();
+    await photobookPreview(page);
+    await photobookScrollTo(details);
+    await capture(page, 'photobook-crop');
+  },
+  async 'photobook-zip'(browser) {
+    const page = await newPage(browser, { width: 1280, height: 900 });
+    const dialog = await openPhotobook(page);
+    await photobookChoose(page, dialog, 'Layout', 'Karte mit Stoppliste');
+    await photobookChoose(page, dialog, 'Format', 'A4 quer (29,7 × 21 cm)');
+    await page.getByRole('button', { name: 'Nächste Seite' }).click();
+    await photobookPreview(page);
+    const download = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Alle Seiten als ZIP speichern' }).click();
+    await download;
+    await dialog.getByText(/ZIP erstellt\./).waitFor({ timeout: 120000 });
+    await capture(page, 'photobook-zip');
+  },
+  async 'photobook-stop-overrides'(browser) {
+    const page = await newPage(browser, { width: 1420, height: 1000 });
+    const dialog = await openPhotobook(page);
+    await photobookChoose(page, dialog, 'Layout', 'Karte mit Stoppliste');
+    const details = await photobookOpen(dialog, 'Stopps beschriften');
+    const stops = dialog.getByLabel('Stopp', { exact: true });
+    const options = await stops.locator('option').evaluateAll((items) => items.map((item) => item.value));
+    await stops.selectOption(options[2]);
+    await dialog.getByLabel('Eigener Ortsname').fill('Kaffeepause am Rim');
+    await stops.selectOption(options[4]);
+    await dialog.getByLabel('Stopp im Fotobuch ausblenden').check();
+    await photobookPreview(page);
+    await photobookScrollTo(details);
+    await capture(page, 'photobook-stop-overrides');
+  },
+  async 'photobook-satellite-settings'(browser) {
+    const page = await newPage(browser, { width: 1440, height: 1000 });
+    const dialog = await openPhotobook(page);
+    const details = await photobookOpen(dialog, 'Darstellung');
+    await dialog.getByLabel('Kartenstil').selectOption('satellite');
+    await photobookPreview(page);
+    await dialog.getByLabel('Hochauflösende Satellitendetails einbetten').waitFor();
+    await photobookScrollTo(details);
+    await capture(page, 'photobook-satellite-settings');
+  },
+  async 'photobook-print-relief'(browser) {
+    const page = await newPage(browser, { width: 1124, height: 900 });
+    const dialog = await openPhotobook(page);
+    const details = await photobookOpen(dialog, 'Darstellung');
+    await dialog.getByLabel('Kartenstil').selectOption('landscape');
+    const relief = dialog.getByLabel('Feinere Reliefdetails verwenden');
+    await relief.check();
+    await photobookPreview(page);
+    await photobookScrollTo(details);
+    await capture(page, 'photobook-print-relief', { element: dialog });
+  },
   async 'people-unnamed'(browser) {
     // Assign the first group, then tick two more: the success message offers „Zuordnung rückgängig“.
     const page = await newPage(browser, DESKTOP);
@@ -868,6 +997,45 @@ const sharedLibraryScenes = {
     await scrollToTop(section);
     await capture(page, 'shared-library');
   },
+  async 'people-shared-review'(browser) {
+    // Example case, shaped like the server's answer: a second computer ('Notebook') sorted a face out that this one
+    // assigned to Eileen. The conflict and its face crops are mocked (a real one needs a second device writing into
+    // the sync folder); the face crops come from the example library.
+    const folderPath = path.join(fixture.photos_root, 'Porträts');
+    const [face] = (await apiJson(`/clusters/${fixture.clusters['eileen-a1']}/faces`)).items ?? [];
+    if (!face) throw new Error('No face for the example case');
+    const dataUrl = async (route) => {
+      const response = await fetch(`${api}${route}`);
+      if (!response.ok) throw new Error(`${route}: HTTP ${response.status}`);
+      return `data:image/jpeg;base64,${Buffer.from(await response.arrayBuffer()).toString('base64')}`;
+    };
+    const crop = await dataUrl(`/faces/${face.id}/crop`);
+    const photo = await dataUrl(`/faces/${face.id}/image`);
+    const conflict = {
+      id: 'readme-case-1', revision: 'r1', photo_id: face.image_id ?? null, local_face_id: face.id, shared_face_id: face.id,
+      evidence_available: true, relative_path: face.filename, source_path: folderPath, can_resolve: true, can_keep_local: true,
+      can_use_shared: true, reason: 'different_decision',
+      local: { device: 'Arbeitsrechner', kind: 'person', person_name: 'Eileen Collins' },
+      shared: { device: 'Notebook', kind: 'unknown_person' },
+    };
+    const page = await newPage(browser, { width: 1240, height: 800 });
+    await page.route('**/api/shared-library', async (route) => {
+      const response = await route.fetch();
+      const state = await response.json();
+      const patch = (entry) => Object.assign(entry, { device_name: 'Arbeitsrechner', conflict_count: 1, conflicts: [conflict] });
+      patch(state);
+      for (const entry of state.folders || []) { patch(entry); entry.conflicts = [{ ...conflict, folder_id: entry.folder_id }]; }
+      if (state.folders) state.conflicts = state.folders.flatMap((entry) => entry.conflicts);
+      await route.fulfill({ response, json: state });
+    });
+    await page.route('**/api/shared-library/conflicts/readme-case-1/evidence**', (route) => route.fulfill({
+      json: { local: crop, shared: crop, photo },
+    }));
+    await open(page, '#/gesichter-pruefen/abgleich');
+    await page.getByRole('button', { name: /^Fall prüfen/ }).click();
+    await page.locator('img[alt^="Gesichtsausschnitt"]').nth(1).waitFor();
+    await capture(page, 'people-shared-review', { clip: await contentClip(page, 650) });
+  },
 };
 
 const recoveryScenes = {
@@ -883,6 +1051,172 @@ const recoveryScenes = {
   },
 };
 
+// ---- Search models: the `search` and `indexing` phases run on copies with both models installed (fixture variants).
+const jsonRequest = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+/** Switch a search index on and wait until every photo of the library is prepared. */
+async function prepareSearchIndexes() {
+  for (const kind of ['visual', 'semantic']) await apiJson(`/${kind}-search/status`, jsonRequest('PATCH', { enabled: true }));
+  await waitFor(async () => {
+    const states = await Promise.all(['visual', 'semantic'].map((kind) => apiJson(`/${kind}-search/status`)));
+    return states.every((state) => state.state === 'ready' && state.total > 0 && state.indexed === state.total);
+  }, 'prepared search indexes', 300000);
+}
+
+/** The photo library page with the search dialog of `mode` („visual“ or „semantic“) open. */
+async function openSearchDialog(page, mode) {
+  await open(page, '#/bilder');
+  await page.getByRole('button', { name: 'Sucharten' }).click();
+  await page.getByRole('button', { name: mode === 'semantic' ? 'Fotos nach Inhalt suchen' : 'Mit Bild suchen' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.waitFor();
+  return dialog;
+}
+
+const searchScenes = {
+  async 'semantic-photo-search'(browser) {
+    await prepareSearchIndexes();
+    for (const [name, viewport] of [['semantic-photo-search', { width: 1280, height: 900 }], ['semantic-photo-search-compact', COMPACT]]) {
+      const page = await newPage(browser, viewport);
+      const dialog = await openSearchDialog(page, 'semantic');
+      await dialog.getByLabel('Fotoinhalt beschreiben').fill('Felsbögen in der Wüste');
+      await dialog.getByRole('button', { name: 'Nach Inhalt suchen' }).click();
+      const more = dialog.getByRole('button', { name: 'Weitere Treffer anzeigen' });
+      await more.waitFor();
+      await dialog.locator('.visual-search-dialog__match img').first().waitFor();
+      if (viewport === COMPACT) await more.evaluate((button) => button.scrollIntoView({ block: 'end' }));
+      await capture(page, name);
+    }
+  },
+  async 'visual-photo-search'(browser) {
+    await prepareSearchIndexes();
+    for (const [name, viewport] of [['visual-photo-search', { width: 1260, height: 840 }], ['visual-photo-search-compact', { width: 420, height: 860 }]]) {
+      const page = await newPage(browser, viewport);
+      const dialog = await openSearchDialog(page, 'visual');
+      await dialog.getByText('Die Vorbereitung ist abgeschlossen.').waitFor();
+      page.on('console', (message) => console.log(`  console: ${message.text()}`));
+      console.log(`  example ${fixture.example_file} ${fs.existsSync(fixture.example_file)}`);
+      await dialog.locator('input[aria-label="Beispielbild"]').setInputFiles(fixture.example_file);
+      await dialog.getByRole('heading', { name: 'Bildvergleich' }).waitFor();
+      await dialog.locator('.visual-search-dialog__match img').first().waitFor();
+      await capture(page, name);
+    }
+  },
+};
+
+const indexingScenes = {
+  async 'photo-index-activities'(browser) {
+    // A wide and a narrow window watch the same run: both indexes start now, and both views are captured while the
+    // content index is about halfway through the library.
+    const views = [];
+    for (const [name, viewport] of [['photo-index-activities', { width: 1440, height: 920 }], ['photo-index-activities-compact', COMPACT]]) {
+      const page = await newPage(browser, viewport);
+      await open(page, '#/bilder');
+      views.push({ name, page, panel: await openActivities(page) });
+    }
+    for (const kind of ['visual', 'semantic']) await apiJson(`/${kind}-search/status`, jsonRequest('PATCH', { enabled: true }));
+    const share = (text) => {
+      const match = /Inhaltssuche · ([\d.]+) von ([\d.]+)/.exec(text);
+      return match && Number(match[1].replace(/\./g, '')) / Number(match[2].replace(/\./g, ''));
+    };
+    // The popovers poll every 4 s; wait until both show the content index between 35 % and 65 %.
+    await waitFor(async () => {
+      const shares = await Promise.all(views.map(async ({ panel }) => share(await panel.innerText())));
+      if (shares.some((value) => value > 0.65)) throw new Error('The content index ran past the middle before the capture');
+      return shares.every((value) => value >= 0.35);
+    }, 'the content index to run', 180000);
+    for (const { name, page, panel } of views) await capture(page, name, { element: panel, live: true });
+    for (const kind of ['visual', 'semantic']) {
+      const { state, indexed, total } = await apiJson(`/${kind}-search/status`);
+      console.log(`  ${kind}: ${state} ${indexed}/${total}`);
+    }
+  },
+};
+
+// The WLAN scenes pair real browsers with the desktop dialog (scripts/lan-ui-fixture.py serves API and phone page).
+const lanBase = api.replace(/\/api$/, '');
+const BOOTSTRAP = 'https://kaipressmar.github.io/face-manager/';
+
+async function lanControl(command, method = 'POST') {
+  const response = await fetch(`${lanBase}/_test/lan/${command}`, { method });
+  if (!response.ok) throw new Error(`${command}: HTTP ${response.status}`);
+  return response.json();
+}
+
+/** A desktop window that has the app's WLAN bridge (`window.pywebview.api.lan_access`), backed by the real controls. */
+async function newDesktopPage(browser, viewport) {
+  const page = await newPage(browser, viewport);
+  await page.exposeFunction('readmeLanControl', async (command, payload = {}) => {
+    const target = payload.target ? `?target=${encodeURIComponent(payload.target)}` : '';
+    const status = await ({
+      status: () => lanControl('status', 'GET'),
+      start: () => lanControl(`start${target}`),
+      invite: () => lanControl(`invite${target}`),
+      stop: () => lanControl('stop'),
+      approve: () => lanControl(`approve/${payload.id}`),
+      reject: () => lanControl(`reject/${payload.id}`),
+      revoke: () => lanControl(`revoke/${payload.id}`),
+      rename: () => lanControl(`rename/${payload.id}?name=${encodeURIComponent(payload.name)}`),
+    })[command]();
+    // The invitation of the example points at the published start page, as it does for users.
+    if (status.invitation) status.invitation = { ...status.invitation, url: status.invitation.url.replace(/^[^#]*/, BOOTSTRAP) };
+    return status;
+  });
+  await page.addInitScript(() => {
+    window.pywebview = { api: { lan_access: (command, payload) => window.readmeLanControl(command, payload) } };
+  });
+  return page;
+}
+
+/** Open a phone-like browser at the invitation, let the desktop dialog allow it and wait for the connection. */
+async function pairPhone(browser, desktop, device) {
+  const invitation = (await lanControl('status', 'GET')).invitation.url;
+  const { defaultBrowserType, ...descriptor } = devices[device];
+  const context = await browser.newContext({
+    ...descriptor, deviceScaleFactor: 1, viewport: COMPACT, colorScheme: 'dark', locale: 'de-DE', timezoneId: 'Europe/Berlin',
+  });
+  const phone = await context.newPage();
+  phone.on('pageerror', (error) => console.warn(`  phone page error: ${error.message}`));
+  await phone.goto(invitation);
+  await desktop.getByRole('button', { name: 'Zulassen' }).click({ timeout: 60000 });
+  await phone.getByText('Über WLAN verbunden').waitFor({ timeout: 60000 });
+  return { context, phone };
+}
+
+const wlanScenes = {
+  async 'wlan-access'(browser) {
+    const desktop = await newDesktopPage(browser, { width: 1440, height: 960 });
+    await open(desktop, '#/weltkarte');
+    await desktop.getByRole('button', { name: /^Geräte/ }).click();
+    await desktop.getByRole('button', { name: 'Freigabe starten' }).click();
+    await desktop.getByRole('button', { name: /Link kopieren/ }).waitFor();
+    const iphone = await pairPhone(browser, desktop, 'iPhone 13');
+    await iphone.phone.getByRole('heading', { name: 'Weltkarte' }).waitFor();
+    await iphone.phone.getByRole('button', { name: /^Favorit:/ }).first().waitFor();
+    await iphone.phone.waitForFunction(() => Array.from(document.images).every((image) => image.complete && image.naturalWidth > 0));
+    await iphone.phone.waitForTimeout(1500);
+    await iphone.phone.screenshot({ path: path.join(pngDir, 'wlan-mobile.png') });
+    console.log('captured wlan-mobile');
+    // A second invitation next to the connected device, as in the pairing dialog's usual state.
+    await desktop.getByRole('button', { name: 'Weiteres Gerät verbinden' }).click();
+    await desktop.getByRole('button', { name: /Link kopieren/ }).waitFor();
+    await desktop.getByText('Safari auf iPhone').waitFor();
+    await capture(desktop, 'wlan-access', { live: true });
+    // Narrow desktop window with a second, meanwhile disconnected device.
+    const ipad = await pairPhone(browser, desktop, 'iPad Pro 11');
+    await ipad.context.close();
+    const compact = await newDesktopPage(browser, COMPACT);
+    await open(compact, '#/weltkarte');
+    await compact.getByRole('button', { name: /^Geräte/ }).click({ timeout: 10000 }).catch(async () => {
+      await compact.getByRole('button', { name: /Mehr/ }).first().click();
+      await compact.getByRole('button', { name: /^Geräte/ }).click();
+    });
+    await compact.getByText(/Zuletzt aktiv um/).waitFor({ timeout: 60000 });
+    await capture(compact, 'wlan-access-compact', { live: true });
+    await lanControl('stop');
+  },
+};
+
 // Each later phase runs on a copy prepared by readme-screenshot-fixture.py --variant <phase>.
 const phases = {
   main: scenes,
@@ -890,6 +1224,9 @@ const phases = {
   'source-offline': sourceOfflineScenes,
   'shared-library': sharedLibraryScenes,
   recovery: recoveryScenes,
+  search: searchScenes,
+  indexing: indexingScenes,
+  wlan: wlanScenes,
 };
 const wanted = (sceneSet) => Object.keys(sceneSet).filter((name) => !only.size || only.has(name));
 const phase = process.env.README_SCREENSHOT_PHASE || 'main';
@@ -901,7 +1238,8 @@ if (phase === 'list') {
 const phaseScenes = phases[phase];
 
 (async () => {
-  const browser = await chromium.launch();
+  // The WLAN scenes connect to the local WebTransport listener; a proxy in between would break that.
+  const browser = await chromium.launch(phase === 'wlan' ? { args: ['--no-proxy-server'] } : {});
   let failed = 0;
   try {
     const selected = wanted(phaseScenes);

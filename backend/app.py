@@ -1035,7 +1035,8 @@ def _refresh_person_suggestion_work() -> bool:
     # Face scores stay reviewable across changes: writes only pause this pass. Unlike group
     # suggestions they are not stored, so after a start they come first.
     faces = partial(refresh_person_face_scores_in_background, _person_suggestion_work_ready,
-                    lambda: not worker.stopping and photo_work.accepting_background(), photo_work.writes_idle)
+                    lambda: not worker.stopping and photo_work.accepting_background(), photo_work.writes_idle,
+                    on_proposals=lambda: event_hub.publish("person-suggestions", {}))
     if face_scores_first():
         # Publish quick face scores before the slower group pass runs.
         if faces():

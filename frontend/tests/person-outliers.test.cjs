@@ -239,5 +239,5 @@ test('core texts are German with typographic quotes', () => {
   assert.equal(core.confirmDescription('Anna', 12, 'group'), 'Das ist Anna: 12 Gesichter dieser Gruppe als Referenz bestätigen');
   assert.equal(core.confirmDescription('Anna', 6, 'core'), 'Das ist Anna: 6 als typisch verwendete Gesichter als Referenz bestätigen');
   assert.equal(core.confirmDescription('Anna', 1, 'core'), 'Das ist Anna: 1 als typisch verwendetes Gesicht als Referenz bestätigen');
-  assert.equal(core.OUTLIERS_PENDING_TEXT, 'Auffällige Zuordnungen werden noch berechnet …');
+  assert.equal(core.OUTLIERS_PENDING_TEXT, 'Die Reihenfolge wird noch berechnet …');
 });

@@ -222,7 +222,7 @@ async function guessedCore(browser, errors, newPage, webBase) {
 
     await page.goto(`${webBase}/#/gesichter-pruefen/person/${dora.id}/zuordnungen/auffaelligste`);
     const view = page.locator('.person-outliers');
-    await view.getByRole('status').filter({ hasText: 'Auffällige Zuordnungen werden noch berechnet …' }).waitFor();
+    await view.getByRole('status').filter({ hasText: 'Die Reihenfolge wird noch berechnet …' }).waitFor();
     // The flagged groups are published with the proposals and show at once.
     await view.getByText('Gruppen, die nicht zu Dora passen').waitFor();
     const hint = view.getByRole('note').filter({ hasText: 'Für Dora ist noch kein Gesicht als Referenz bestätigt.' });
@@ -235,7 +235,7 @@ async function guessedCore(browser, errors, newPage, webBase) {
 
     outliersReady = true;  // The view looks again while the ranking is pending.
     await view.locator('[data-face-id="9600"]').waitFor({ timeout: 12000 });
-    assert.equal(await view.getByText('Auffällige Zuordnungen werden noch berechnet …').count(), 0);
+    assert.equal(await view.getByText('Die Reihenfolge wird noch berechnet …').count(), 0);
 
     const confirm = view.getByRole('button', { name: 'Das ist Dora: 12 Gesichter dieser Gruppe als Referenz bestätigen', exact: true });
     assert.equal(await confirm.innerText(), 'Das ist Dora');

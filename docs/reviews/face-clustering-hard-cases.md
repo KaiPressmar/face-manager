@@ -121,7 +121,8 @@ Grundlage ist LFW (Labeled Faces in the Wild, Huang et al., UMass Amherst, 2007)
 - **Stapelvorschläge, ein Verwandter unbekannt:** Alle Gesichter einer Person werden abgefragt, die Verwandten und alle anderen sind benannt.
 - **Unverwandte Unbekannte:** 800 Einzelbilder gegen alle benannten Personen.
 - **Gruppierung unbenannt:** Alle 3.488 Gesichter laufen durch `cluster_inbox_faces` mit dem aus der Standardschwelle 0,5 abgeleiteten Profil. Gemessen werden BCubed-Präzision und -Recall und Gruppen, die Verwandte mischen.
-- **Gemischte Gruppe:** Zu den Gesichtern einer Person kommen 3 oder 5 Gesichter eines Verwandten oder eines Fremden in dieselbe benannte Gruppe. Gezählt wird, wie viele davon unter den ersten k Auffälligen des Rankings stehen und wie viele als fremde Gruppe gemeldet werden.
+- **Gemischte Gruppe:** Zu den Gesichtern einer Person kommen 3 oder 5 Gesichter eines Verwandten oder eines Fremden in dieselbe benannte Gruppe. Gezählt wird, wie viele davon unter den ersten k Auffälligen des Rankings stehen, wie viele als fremde Gruppe gemeldet werden und wie viele eigene Gesichter fälschlich mit in der gemeldeten Gruppe landen. Gemessen wird ohne und mit der Teilung gemischter Gruppen ([`person_mixed_groups`](../../backend/services/person_mixed_groups.py)): Eine Gruppe wird nur geteilt, wenn beide Seiten mindestens 3 Gesichter haben und ihre Mittelpunkte mindestens 0,5 auseinanderliegen.
+- **Falsche Teilungen:** Jede Identität mit mindestens 6 Gesichtern bildet eine reine Gruppe einer einzigen Person. Gezählt wird, wie viele davon die Teilung zerlegen würde.
 - Fünf Durchgänge (Startwerte 0–4) mischen die Aufteilung benannt/abgefragt, die Zahlen sind Summen über alle fünf.
 
 ### Ergebnisse (5 Startwerte, `buffalo_l`, CPU)
@@ -134,9 +135,10 @@ Abstände sind 1 − Kosinusähnlichkeit der Personenmittelpunkte. Ein Gesicht l
 | Stapelvorschläge, ein Verwandter unbekannt (1.270 Abfragen) | 1.265 ohne Vorschlag, 5 an den Verwandten (0,4 %), 0 an Dritte |
 | Unverwandte Einzelbilder (4.000 Abfragen) | 0 Vorschläge |
 | Gruppierung unbenannt (3.488 Gesichter) | 1.028 Gruppen, BCubed-Präzision 0,9987, Recall 0,952, 3 unreine Gruppen (32 Gesichter), 1 Gruppe mit Verwandten (2 Gesichter) |
-| Gemischte Gruppe, Verwandter, 3 eingestreut (60 Fälle) | 150 von 180 unter den ersten 3 Auffälligen, 0 als fremde Gruppe gemeldet |
-| Gemischte Gruppe, Verwandter, 5 eingestreut (55 Fälle) | 167 von 275 unter den ersten 5 Auffälligen, 0 als fremde Gruppe gemeldet |
-| Gemischte Gruppe, Fremder, 3 / 5 eingestreut (je 45 Fälle) | 130 von 135 / 216 von 225 unter den ersten k Auffälligen, 0 als fremde Gruppe gemeldet |
+| Gemischte Gruppe, Verwandter, 3 eingestreut (60 Fälle) | ohne Teilung: 150 von 180 unter den ersten 3 Auffälligen, 0 als fremde Gruppe gemeldet; mit Teilung: 151 von 180 unter den ersten 3, **102 von 180 (57 %) als fremde Gruppe gemeldet**, 2 eigene Gesichter mit gemeldet |
+| Gemischte Gruppe, Verwandter, 5 eingestreut (55 Fälle) | ohne Teilung: 167 von 275 unter den ersten 5, 0 als fremde Gruppe; mit Teilung: 196 von 275 unter den ersten 5, **170 von 275 (62 %) als fremde Gruppe gemeldet**, 3 eigene Gesichter mit gemeldet |
+| Gemischte Gruppe, Fremder, 3 / 5 eingestreut (je 45 Fälle) | ohne Teilung: 130 von 135 / 216 von 225 unter den ersten k, 0 als fremde Gruppe; mit Teilung: 135 von 135 / 225 von 225 unter den ersten k und **alle als fremde Gruppe gemeldet**, 0 eigene Gesichter mit gemeldet |
+| Falsche Teilungen reiner Gruppen (163 Identitäten, 2.649 Gesichter) | **0** |
 
 Die Vorbereitung der 3.488 Bilder (Gesichtserkennung und Embeddings) dauerte 711 s auf einem geteilten 4-Kern-Rechner, die Auswertung wenige Minuten.
 
@@ -144,7 +146,7 @@ Die Vorbereitung der 3.488 Bilder (Gesichtserkennung und Embeddings) dauerte 711
 
 - Erwachsene Verwandte liegen näher beieinander als typische Fremde, aber keines der Paare liegt innerhalb des Stimmradius von 0,5. Die vorhandenen Regeln für Stimmen und Abstand zum Zweitbesten halten: Sind beide benannt, geht kein Vorschlag an den Verwandten. Ist ein Verwandter unbekannt, entsteht in 0,4 % der Abfragen ein Vorschlag an den anderen, in allen übrigen Fällen keiner.
 - Die unbenannte Gruppierung vermischt Verwandte praktisch nicht (eine Gruppe mit zwei Gesichtern).
-- Die Schwachstelle ist eine bereits gemischte benannte Gruppe: Das Ranking der Auffälligen zeigt die eingestreuten Gesichter überwiegend vorn (Verwandte 83 % bzw. 61 %, Fremde 96 %), aber die heutige Erkennung fremder Teilgruppen meldet in keinem Fall eine Gruppe. Verwandte sind dort schwerer zu erkennen als Fremde.
+- Die Schwachstelle war eine bereits gemischte benannte Gruppe: Das Ranking der Auffälligen zeigte die eingestreuten Gesichter überwiegend vorn (Verwandte 83 % bzw. 61 %, Fremde 96 %), aber die Erkennung fremder Teilgruppen meldete in keinem Fall eine Gruppe, weil sie eine Gruppe nur als Ganzes verglich. Seit sie gemischte Gruppen vorher teilt, meldet sie eingestreute Fremde vollständig und eingestreute Verwandte zu 57–62 % als eigene Karte „Gruppe passt nicht zu den übrigen Gesichtern“. Die übrigen Verwandten liegen in dieser Stichprobe näher als 0,5 an der Person (Serena/Venus Williams, George W./Jeb Bush) und erscheinen weiter im Ranking. Keine der 163 reinen Gruppen wurde geteilt. Auf der großen synthetischen Testbibliothek (17.000 benannte Gesichter, 887 teilbare Gruppen) kostet die Teilung beim ersten Durchgang etwa 0,05 s und danach, wenn sich die Gruppen nicht geändert haben, etwa 0,01 s.
 - Grenzen: nur Erwachsene und Prominente, überwiegend Pressefotos, kleine Gruppen von 1 bis 60 Gesichtern je Verwandtem, nur ein Gesicht je Bild. **Kleine Kinder und Geschwister im Wachstum sind damit nicht abgedeckt.**
 
 ### Eigene Bibliothek (Kinder, Geschwister)

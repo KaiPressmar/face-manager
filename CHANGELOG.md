@@ -11,6 +11,7 @@ Requests, nicht in diese Versionshinweise.
 
 - Unter „Bilder“ springst du über die Zeitleiste (nach Dateidatum) oder die Monatsauswahl direkt zu einem Zeitraum, und „Nur Monat anzeigen“ beschränkt die Liste darauf. „Alle N Treffer wählen“ wählt bis zu 2.000 Treffer einer Suche, nicht nur die bisher gezeigten.
 - Im Personenprofil listet „Abgelehnte Vorschläge“ alle Gesichter, die du mit „Nicht diese Person“ abgelehnt hast. Dort nimmst du eine Ablehnung zurück. Über das Profil öffnest du außerdem „Bilder“ mit dieser Person als Filter.
+- Ist für eine Person noch kein Gesicht bestätigt, zeigt „Unsicherste zuerst“ unter „Als typisch verwendet“, womit Face Manager vergleicht. Mit „Das ist {Name}“ bestätigst du mit einem Klick die richtige Gruppe.
 - Die Personenliste lässt sich nach Name oder nach Anzahl der Gesichter sortieren und zeigt, wo noch Gruppen oder Vorschläge zu prüfen sind.
 
 ### Verbessert
@@ -28,6 +29,7 @@ Requests, nicht in diese Versionshinweise.
 
 - Große Bibliotheken mit über 100.000 Gesichtern laden „Ohne Namen“, „Vorschläge“ und „Pro Person“ deutlich schneller und mit viel weniger Daten. Nach dem Übernehmen eines Vorschlags lädt nur noch der geänderte Teil neu, und nach einem Neustart ist „Pro Person“ sofort bereit, solange sich die Bibliothek nicht geändert hat.
 - Nach einer Bestätigung zeigt „Pro Person“ in großen Bibliotheken die aktualisierten Vorschläge nach etwa 20 Sekunden statt nach bis zu einer Minute. Gesichter ohne Namen ordnet Face Manager im Hintergrund in kleinen Schritten neu, deine Zuordnungen laufen dabei ohne Wartezeit weiter, und neue Gesichtsgruppen aus einem Import landen danach automatisch in passenden vorhandenen Gruppen.
+- „Unsicherste zuerst“ findet fremde Gesichter jetzt auch innerhalb einer gemischten Gruppe, und neue Vorschläge erscheinen früher, während die Reihenfolge noch berechnet wird.
 - Große Zuordnungen aus „Pro Person“ mit mehr als 5.000 Gesichtern stehen im Änderungsverlauf als ein einziger Schritt und lassen sich auf einmal rückgängig machen, bis 50.000 Gesichter je Schritt.
 - Die Namensauswahl zeigt zuletzt benutzte Personen oben. Ist ein Prüfbereich leer, geht es automatisch zum nächsten weiter, und Hinweise zu mehreren Fotos nennen den Dateinamen.
 - „Gesichter prüfen“ verwendet verständlichere Begriffe wie „Mögliche Fehler“, „Passt das Gesicht?“ und „Zu prüfen“ und erklärt sie über ein „?“. Seltener gebrauchte Bereiche liegen unter „Mehr“, und bei „Pro Person“ bleiben Abwahl und Position erhalten, wenn du zwischendurch einen anderen Bereich öffnest.
