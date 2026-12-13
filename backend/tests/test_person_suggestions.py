@@ -418,6 +418,7 @@ class PersonSuggestionTest(unittest.TestCase):
         first, second, third = person_suggestions.list_person_suggestions()
         self.assertEqual([item["cluster_id"] for item in (first, second, third)], [anna_open, other_open, bob_open])
         self.assertTrue(first["proposal_token"].startswith("restarted."))
+        self.assertEqual({first["person_id"], second["person_id"]}, {anna})
 
         # An accept the review continues, then a regroup moves a named face of Bob: no accept tracks it.
         self.assertEqual(person_suggestions.accept_person_suggestion_assignments([self._decision(first)]), 1)
@@ -435,7 +436,6 @@ class PersonSuggestionTest(unittest.TestCase):
             self.assertFalse(person_suggestions.get_person_suggestion_snapshot()[3])
         [refreshed] = self._refresh()
         self.assertEqual((refreshed["cluster_id"], refreshed["person_id"]), (bob_open, bob))
-        self.assertEqual(anna, first["person_id"])
 
     def test_a_generation_that_moved_on_before_startup_is_not_learned(self):
         _, reference = self._group("Anna")
@@ -450,9 +450,9 @@ class PersonSuggestionTest(unittest.TestCase):
             self.assertFalse(person_suggestions.remember_published_person_suggestion_inputs())
             self.assertFalse(person_suggestions.get_person_suggestion_snapshot()[3])
             self.assertIsNone(person_suggestions._published_inputs)
+        self._refresh()
         with patch.object(person_suggestions, "_published_inputs", None), \
-                patch.object(suggestion_inputs, "_cache", None):
-            self._refresh()
+                patch.object(suggestion_inputs, "_cache", None):  # A stopping worker reads nothing.
             self.assertFalse(person_suggestions.remember_published_person_suggestion_inputs(lambda: False))
             self.assertIsNone(person_suggestions._published_inputs)
 
@@ -487,6 +487,8 @@ class PersonSuggestionTest(unittest.TestCase):
 
         plain = client.get("/api/person-suggestions")
         self.assertEqual(plain.json(), full)  # Without parameters: everything, as before.
+        self.assertEqual(plain.headers["content-encoding"], "gzip")
+        self.assertEqual(plain.headers["cache-control"], "no-store")
         self.assertEqual(plain.headers["x-person-suggestions-total"], "55")
         self.assertNotIn("x-person-suggestions-next-cursor", plain.headers)
         generation = plain.headers["x-person-suggestions-generation"]

@@ -2,8 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { formatCount } from "../../utils/germanFormatting";
 import { navigationHash } from "../../utils/navigation";
-import "./cluster-workspace.css";
-import "./review-workflow.css";
+import "./review-navigation.css";
 
 /** The review areas the tab bar can open. */
 export type ReviewNavigationTarget = "directory" | "suggestions" | "open" | "assignments" | "people" | "archive";
@@ -16,7 +15,7 @@ interface Props {
   current: ReviewNavigationTarget | "shared" | null;
   counts?: Partial<Record<"suggestions" | "open" | "archive", ReviewNavigationCount>>;
   sharedLibraryConfigured?: boolean;
-  /** Width decision of the page; measured from the bar's container when left out. */
+  /** Width decision of the page; measured from the bar itself when left out. */
   narrow?: boolean;
   /** Extra controls at the end of the secondary areas, such as saved filters. */
   extra?: ReactNode;
@@ -26,7 +25,7 @@ interface Props {
 const NARROW_WIDTH = 600;
 
 /** Count placeholder while loading: screen readers hear „wird geladen“, not the glyph (it stays out of the tab name). */
-const loadingCount = <><b aria-hidden="true">…</b><span className="review-nav-busy">wird geladen</span></>;
+export const loadingCount = <><b aria-hidden="true">…</b><span className="review-nav-busy">wird geladen</span></>;
 
 /**
  * Tab bar of „Gesichter prüfen“ („Prüfbereiche“). Shared by the review page and „Auffällige
@@ -36,7 +35,8 @@ export default function ReviewNavigation({ current, counts, sharedLibraryConfigu
   const navRef = useRef<HTMLElement>(null);
   const [measuredNarrow, setMeasuredNarrow] = useState(() => window.innerWidth <= NARROW_WIDTH);
   useLayoutEffect(() => {
-    const container = narrow === undefined ? navRef.current?.parentElement : null;
+    // The bar is a block that spans its container, so its own width is the width available.
+    const container = narrow === undefined ? navRef.current : null;
     if (!container) return;
     const update = () => {
       if (container.clientWidth) setMeasuredNarrow(container.clientWidth <= NARROW_WIDTH);

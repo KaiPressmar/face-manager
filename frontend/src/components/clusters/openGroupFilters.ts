@@ -1,4 +1,5 @@
 /** Size sorting and filtering for the „Ohne Namen“ list. Pure, so it can be tested. */
+import { formatCount } from "../../utils/germanFormatting";
 
 export type OpenGroupSort = "default" | "largest" | "smallest";
 export type OpenGroupSize = "all" | "1" | "2-3" | "4-10" | "11+";
@@ -8,7 +9,7 @@ export const OPEN_GROUP_SIZES: ReadonlyArray<{ value: OpenGroupSize; label: stri
   { value: "1", label: "1 Gesicht" },
   { value: "2-3", label: "2–3 Gesichter" },
   { value: "4-10", label: "4–10 Gesichter" },
-  { value: "11+", label: "Mehr als 10 Gesichter" },
+  { value: "11+", label: "11+ Gesichter" },
 ];
 
 export const OPEN_GROUP_SORTS: ReadonlyArray<{ value: OpenGroupSort; label: string }> = [
@@ -37,3 +38,16 @@ export function arrangeOpenGroups<T extends { face_count: number }>(groups: read
     .sort((left, right) => direction * (left.group.face_count - right.group.face_count) || left.index - right.index)
     .map(({ group }) => group);
 }
+
+/**
+ * Title of a face group: its own label, otherwise its size. The internal number is no name for
+ * people; lists offer it only as a tooltip (`groupNumberLabel`).
+ */
+export function groupTitle(group: { cluster_label?: string | null; face_count: number }): string {
+  const label = group.cluster_label?.trim();
+  if (label) return label;
+  return group.face_count === 1 ? "Gruppe mit 1 Gesicht" : `Gruppe mit ${formatCount(group.face_count)} Gesichtern`;
+}
+
+/** The internal group number, for tooltips and support. */
+export const groupNumberLabel = (clusterId: number) => `Gruppe ${clusterId}`;

@@ -1017,7 +1017,7 @@ person_suggestion_worker = PersonSuggestionWorker(
     _person_suggestion_work_due, _refresh_person_suggestion_work, lambda: event_hub.publish("person-suggestions", {}),
     work_slot=lambda: photo_work.slot("person-suggestions", _person_suggestion_work_due,
                                       read_patience=suggestion_read_patience(SUGGESTION_READ_PATIENCE_SECONDS)),
-    prepare=remember_published_person_suggestion_inputs,
+    prepare=remember_published_person_suggestion_inputs, retry_seconds=0.25,
 )
 _next_face_calibration_check = 0.0
 

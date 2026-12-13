@@ -14,9 +14,10 @@ interface Props {
   currentPersonName?: string;
   explicitScope?: boolean;
   /**
-   * Person the app proposes for exactly these faces. Accepting goes through the suggestion API, so
-   * it is recorded as an accepted suggestion and not as a manual assignment. The parent offers it
-   * only while the selection is the suggested group; Enter in an empty field accepts it.
+   * Person the app proposes for exactly these faces, offered as a one-click chip „Das ist …“.
+   * Accepting goes through the suggestion API, so it is recorded as an accepted suggestion and not as
+   * a manual assignment. The parent offers it only while the faces in scope are the suggested group;
+   * Enter in an empty field accepts it.
    */
   suggestion?: { personName: string; onAccept: () => void };
   onRetry: () => void;
@@ -56,9 +57,11 @@ export default function PersonAssignment({
   const confirm = exact ? submit : onlyCandidate ? () => setQuery(onlyCandidate.name) : acceptSuggestion;
 
   const count = countWithLabel(faceCount, "Gesicht", "Gesichter");
+  // The button names its scope: „Alle 9 Gesichter …“ when it takes the whole group.
+  const scopedCount = wholeGroup && faceCount > 1 ? `alle ${count}` : count;
   const actionLabel = ambiguous && !alreadyAssigned ? "Person auswählen"
     : explicitScope && name && !alreadyAssigned
-    ? exact ? `${count} „${exact.name}“ zuordnen` : `„${name}“ anlegen und ${count} zuordnen`
+    ? exact ? `${scopedCount.charAt(0).toUpperCase()}${scopedCount.slice(1)} „${exact.name}“ zuordnen` : `„${name}“ anlegen und ${scopedCount} zuordnen`
     : !name || alreadyAssigned
     ? "Person zuweisen"
     : exact
@@ -80,9 +83,11 @@ export default function PersonAssignment({
         </button>}
       </div>
       {suggestion && !name && <p className="cluster-assignment-workflow__scope cluster-assignment-workflow__suggestion">
-        <button type="button" className="secondary-button" disabled={!acceptSuggestion} onClick={acceptSuggestion}>
-          Vermutlich: {suggestion.personName} – Enter übernimmt
+        <button type="button" className="secondary-button" disabled={!acceptSuggestion} onClick={acceptSuggestion}
+          aria-describedby={scopeId} title="Übernimmt den Vorschlag. Enter im leeren Namensfeld tut dasselbe.">
+          Das ist {suggestion.personName}
         </button>
+        <span className="cluster-assignment-workflow__hint" aria-hidden="true">Enter übernimmt</span>
       </p>}
       <p id={scopeId} className="cluster-assignment-workflow__scope">
         {explicitScope && faceCount === 0 ? "Keine Gesichter ausgewählt"

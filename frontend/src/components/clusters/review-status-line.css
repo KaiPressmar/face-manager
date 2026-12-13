@@ -40,3 +40,11 @@
   background: transparent;
   color: var(--text-muted);
 }
+
+/* On a phone the list must start within the first screen: the line keeps room for one line of text
+   only. A notice with a button grows it by the button's extra height, and only while it is shown. */
+.review-page[data-compact-review] .review-status-line {
+  min-block-size: 1.75rem;
+  margin-block-end: 4px;
+  padding-block: 2px;
+}

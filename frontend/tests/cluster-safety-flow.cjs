@@ -331,10 +331,235 @@ async function suggestionModeStaysWhileInUse(browser, errors, newPage, webBase) 
   }
 }
 
+const unnamedGroup = (id, faceCount) => ({ cluster_id: id, cluster_label: null, person_name: null, face_count: faceCount });
+const faceOf = (id, clusterId) => ({ id, image_id: id, cluster_id: clusterId, person_name: null, review_status: 'active',
+  bbox_x: 5, bbox_y: 5, bbox_w: 25, bbox_h: 25 });
+const emptyBatch = { library_id: libraryId, generation: 1, pending: false, reviewable: true, total: 0, offset: 0, limit: 10, items: [] };
+
+/**
+ * „Ohne Namen“ offers the name field right away and names the whole open group by default; a fitting
+ * suggestion is one click („Das ist …“); Enter never creates a person; the status line keeps the list in
+ * place; a failed reload after a saved assignment continues with the next group once retried (#315, #324).
+ */
+async function wholeGroupNamingAndRecovery(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1280, 800, errors);
+  let groups = [unnamedGroup(70, 4), unnamedGroup(71, 3), unnamedGroup(72, 2), unnamedGroup(73, 5)];
+  const anna = { id: 1, name: 'Anna Beispiel' };
+  const ben = { id: 2, name: 'Ben Beispiel' };
+  const writes = [];
+  let listDown = false;
+  let history = { library_id: libraryId, revision: 1, undo: null, redo: null, entries: [] };
+  const list = page.getByRole('complementary', { name: 'Gesichtsgruppen und Suche' });
+  const title = page.locator('.cluster-detail-topbar__entity strong').first();
+  const person = page.getByRole('combobox', { name: 'Person suchen oder neuen Namen eingeben', exact: true });
+  const assign = page.locator('.cluster-detail-topbar .cluster-action-button--primary, .cluster-workspace__main .cluster-assign-bar .cluster-action-button--primary').first();
+  const listTop = () => page.locator('.cluster-workspace').evaluate((element) => element.getBoundingClientRect().top);
+  try {
+    const unavailable = (route) => route.fulfill({ status: 503, json: { detail: 'nicht erreichbar' } });
+    await page.route('**/api/clusters-overview', (route) => listDown ? unavailable(route) : route.fulfill({ json: {
+      clusters: groups, review_groups: [], first_cluster: null, assignment_library_id: libraryId,
+    } }));
+    await page.route('**/api/clusters', (route) => listDown ? unavailable(route) : route.fulfill({ json: groups }));
+    await page.route('**/api/face-review-groups', (route) => route.fulfill({ json: [] }));
+    await page.route(/\/api\/clusters\/\d+\/faces$/, (route) => {
+      const id = Number(new URL(route.request().url()).pathname.split('/')[3]);
+      const summary = groups.find((item) => item.cluster_id === id);
+      if (!summary) return route.fulfill({ status: 404, json: { detail: 'not found' } });
+      return route.fulfill({ json: { ...summary, assignment_library_id: libraryId,
+        faces: Array.from({ length: summary.face_count }, (_, index) => faceOf(id * 100 + index, id)) } });
+    });
+    await page.route(/\/api\/faces\/\d+\/crop\?/, (route) => route.fulfill({ contentType: 'image/svg+xml', body: crop }));
+    await page.route('**/api/persons', (route) => route.fulfill({ json: [anna, ben] }));
+    await page.route('**/api/person-suggestions', (route) => route.fulfill({ json: groups.some((item) => item.cluster_id === 71)
+      ? [{ cluster_id: 71, person_id: anna.id, person_name: anna.name, recommended: true, confidence: 0.9, best_distance: 0.2,
+        runner_up_margin: 0.3, support_count: 2, support_ratio: 1, face_count: 3, proposal_token: 'group-71',
+        face_ids: [7100, 7101, 7102], preview_face_ids: [7100], reference_face_ids: [] }] : [] }));
+    await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
+    await page.route(/\/api\/person-batch-suggestions(\?.*)?$/, (route) => route.fulfill({ json: emptyBatch }));
+    await page.route(/\/api\/faces\/action-history(\?.*)?$/, (route) => route.fulfill({ json: history }));
+    await page.route('**/api/faces/batch', (route) => {
+      const payload = route.request().postDataJSON();
+      writes.push(payload);
+      const clusterId = Math.floor(payload.face_ids[0] / 100);
+      groups = groups.filter((item) => item.cluster_id !== clusterId);
+      const action = { id: `assign-${clusterId}`, action: 'assign_person', face_count: payload.face_ids.length,
+        person_name: payload.person_name, created_at: '2026-10-01T12:00:00Z', undone: false };
+      history = { ...history, revision: history.revision + 1, undo: action, entries: [action, ...history.entries] };
+      return route.fulfill({ json: { status: 'ok', cluster_id: 40, updated_count: payload.face_ids.length, history_action: action } });
+    });
+
+    await page.goto(webBase + '/#/gesichter-pruefen/gruppe/71');
+    // Unnamed groups are titled by their size; the internal number is only a tooltip.
+    const card = list.getByRole('button', { name: /^Gruppe mit 3 Gesichtern/ });
+    await card.waitFor();
+    assert.equal(await card.getAttribute('title'), 'Gruppe 71');
+    await page.waitForFunction(() => document.querySelector('.cluster-detail-topbar__entity strong')?.textContent === 'Gruppe mit 3 Gesichtern');
+    assert.equal(await title.getAttribute('title'), 'Gruppe 71');
+
+    // The name field is there without marking anything and names the whole group.
+    await person.waitFor();
+    await page.getByText('Ganze Gruppe · 3 Gesichter', { exact: true }).waitFor();
+    const chip = page.getByRole('button', { name: 'Das ist Anna Beispiel', exact: true });
+    await chip.waitFor();
+    // Enter with a new name never creates a person; the button names the scope.
+    await person.fill('Neue Person');
+    await person.press('Enter');
+    await page.waitForTimeout(300);
+    assert.equal(writes.length, 0, 'Enter created a new person');
+    assert.equal(await chip.count(), 0, 'The suggestion stayed next to a typed name');
+    assert.equal((await assign.textContent()).trim(), '„Neue Person“ anlegen und alle 3 Gesichter zuordnen');
+    await person.fill('Ben Beispiel');
+    await page.getByText('Vorhandenes Profil „Ben Beispiel“ verwenden.', { exact: true }).waitFor();
+    assert.equal((await assign.textContent()).trim(), 'Alle 3 Gesichter „Ben Beispiel“ zuordnen');
+
+    // The notice appears in the reserved status line: the list below does not move.
+    const before = await listTop();
+    await assign.click();
+    const notice = page.locator('.review-status-line').filter({ hasText: '3 Gesichter „Ben Beispiel“ zugeordnet.' });
+    await notice.waitFor();
+    await notice.getByRole('button', { name: 'Zuordnung rückgängig', exact: true }).waitFor();
+    assert.equal(await listTop(), before, 'The status line moved the group list');
+    assert.deepEqual(writes[0].face_ids, [7100, 7101, 7102]);
+    assert.equal(writes[0].person_name, 'Ben Beispiel');
+    await page.waitForFunction(() => document.querySelector('.cluster-detail-topbar__entity strong')?.getAttribute('title') === 'Gruppe 72');
+
+    // The write succeeds but the reload after it fails: after „erneut laden“ the work continues with
+    // the group after the assigned one, not with the start of the list.
+    await page.getByText('Ganze Gruppe · 2 Gesichter', { exact: true }).waitFor();
+    await person.fill('Anna Beispiel');
+    await page.getByText('Vorhandenes Profil „Anna Beispiel“ verwenden.', { exact: true }).waitFor();
+    listDown = true;
+    await assign.click();
+    const retry = page.getByRole('button', { name: 'Gesichtsgruppen erneut laden', exact: true });
+    await retry.waitFor();
+    assert.equal(writes.length, 2);
+    listDown = false;
+    await retry.click();
+    await retry.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.querySelector('.cluster-detail-topbar__entity strong')?.getAttribute('title') === 'Gruppe 73');
+    await page.getByText('Ganze Gruppe · 5 Gesichter', { exact: true }).waitFor();
+    console.log('PASS clustering safety: whole-group name field, suggestion chip, steady status line and retry after a failed reload');
+  } finally {
+    await page.close();
+  }
+}
+
+/** „Alle sichtbaren auswählen“ names how many groups it takes and stops at the limits of one action (#315). */
+async function groupSelectionLimits(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1366, 768, errors);
+  const groups = Array.from({ length: 12 }, (_, index) => unnamedGroup(81 + index, 1_200));
+  const list = page.getByRole('complementary', { name: 'Gesichtsgruppen und Suche' });
+  try {
+    await page.route('**/api/clusters-overview', (route) => route.fulfill({ json: {
+      clusters: groups, review_groups: [], first_cluster: null, assignment_library_id: libraryId,
+    } }));
+    await page.route('**/api/clusters', (route) => route.fulfill({ json: groups }));
+    await page.route('**/api/face-review-groups', (route) => route.fulfill({ json: [] }));
+    await page.route(/\/api\/clusters\/\d+\/faces$/, (route) => {
+      const id = Number(new URL(route.request().url()).pathname.split('/')[3]);
+      return route.fulfill({ json: { ...groups.find((item) => item.cluster_id === id), assignment_library_id: libraryId,
+        faces: Array.from({ length: 1_200 }, (_, index) => faceOf(id * 10_000 + index, id)) } });
+    });
+    await page.route(/\/api\/faces\/\d+\/crop\?/, (route) => route.fulfill({ contentType: 'image/svg+xml', body: crop }));
+    await page.route('**/api/person-suggestions', (route) => route.fulfill({ json: [] }));
+    await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
+    await page.route(/\/api\/person-batch-suggestions(\?.*)?$/, (route) => route.fulfill({ json: emptyBatch }));
+
+    await page.goto(webBase + '/#/gesichter-pruefen/ohne-namen');
+    const selectAll = list.getByRole('button', { name: 'Die ersten 4 Gruppen auswählen', exact: true });
+    await selectAll.waitFor();
+    assert.equal(await selectAll.getAttribute('title'), 'Eine gemeinsame Aktion umfasst höchstens 5.000 Gesichter.');
+    await selectAll.click();
+    const status = page.getByRole('region', { name: 'Ausgewählte Gruppen' }).getByRole('status');
+    await status.filter({ hasText: '4 von 12 Gruppen ausgewählt (4.800 Gesichter) Eine gemeinsame Aktion umfasst höchstens 5.000 Gesichter.' }).waitFor();
+    const checks = list.locator('.cluster-open-row__check input[type="checkbox"]');
+    assert.equal(await checks.nth(3).isChecked(), true);
+    assert.equal(await checks.nth(4).isDisabled(), true, 'A fifth group of 1.200 faces could still be chosen');
+    assert.equal(await list.locator('.cluster-open-row__check').nth(4).getAttribute('title'),
+      'Eine gemeinsame Aktion umfasst höchstens 5.000 Gesichter.');
+    await list.getByRole('button', { name: 'Keine weitere Gruppe auswählbar', exact: true }).and(page.locator(':disabled')).waitFor();
+
+    // The size filter shows its whole choice in the list, also at 200 % zoom (half the CSS width).
+    const size = list.getByRole('combobox', { name: 'Größe', exact: true });
+    for (const viewport of [{ width: 1366, height: 768 }, { width: 683, height: 384 }]) {
+      await page.setViewportSize(viewport);
+      for (const value of ['11+', '4-10', 'all']) {
+        await size.selectOption(value);
+        const { text, room } = await size.evaluate((select) => {
+          const style = getComputedStyle(select);
+          const context = document.createElement('canvas').getContext('2d');
+          context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+          // Room for text: the inner width less the padding and the drop-down arrow (about 1.25em).
+          const arrow = parseFloat(style.fontSize) * 1.25;
+          return { text: context.measureText(select.selectedOptions[0].text).width,
+            room: select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - arrow };
+        });
+        assert.ok(text <= room, `Größe „${value}“ is cut off at ${viewport.width} px: ${Math.ceil(text)} > ${Math.floor(room)}`);
+      }
+    }
+    console.log('PASS clustering safety: group selection names its size and stops at the face limit of one action');
+  } finally {
+    await page.close();
+  }
+}
+
+/** „Gesichter prüfen“ waits briefly for Pro Person before it falls back to „Ohne Namen“ (#315). */
+async function startTabWaitsForProPerson(browser, errors, newPage, webBase) {
+  const anna = { id: 1, name: 'Anna Beispiel' };
+  const entry = {
+    person_id: anna.id, person_name: anna.name, token: '1.1.start', face_count: 2, group_count: 1, group_offset: 0,
+    groups: [{ cluster_id: 91, face_ids: [9101, 9102], face_confidences: [0.9, 0.9], preview_face_ids: [9101, 9102],
+      face_count: 2, confidence: 0.9, min_confidence: 0.85, best_distance: 0.3, min_votes: 3, min_margin: 0.1 }],
+  };
+  for (const { delay, items, expected } of [
+    { delay: 1_200, items: [entry], expected: 'Vorschläge' },
+    { delay: 8_000, items: [entry], expected: 'Ohne Namen' },
+  ]) {
+    const page = await newPage(browser, 1280, 800, errors);
+    let answered = false;
+    try {
+      await page.route('**/api/clusters-overview', (route) => route.fulfill({ json: {
+        clusters: [unnamedGroup(91, 2), unnamedGroup(92, 1)], review_groups: [], first_cluster: null, assignment_library_id: libraryId,
+      } }));
+      await page.route('**/api/clusters', (route) => route.fulfill({ json: [unnamedGroup(91, 2), unnamedGroup(92, 1)] }));
+      await page.route('**/api/face-review-groups', (route) => route.fulfill({ json: [] }));
+      await page.route('**/api/persons', (route) => route.fulfill({ json: [anna] }));
+      await page.route('**/api/person-suggestions', (route) => route.fulfill({ json: [] }));
+      await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
+      await page.route(/\/api\/faces\/\d+\/crop\?/, (route) => route.fulfill({ contentType: 'image/svg+xml', body: crop }));
+      await page.route(/\/api\/person-batch-suggestions(\?.*)?$/, async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        answered = true;
+        return route.fulfill({ json: { ...emptyBatch, total: items.length, items } }).catch(() => {});
+      });
+      const started = Date.now();
+      await page.goto(webBase + '/#/gesichter-pruefen');
+      const tabs = page.getByRole('navigation', { name: 'Prüfbereiche' });
+      await tabs.getByRole('button', { name: new RegExp(`^${expected} `) }).and(page.locator('[aria-current="page"]')).waitFor({ timeout: 6_000 });
+      const waited = Date.now() - started;
+      if (expected === 'Vorschläge') {
+        assert.ok(answered, 'Vorschläge opened before Pro Person answered');
+      } else {
+        assert.equal(answered, false);
+        assert.ok(waited >= 2_500, `„Ohne Namen“ opened after ${waited} ms, before Pro Person had its time`);
+      }
+      // The choice is made once: a late answer does not switch the tab under the person.
+      await page.waitForTimeout(expected === 'Vorschläge' ? 500 : 0);
+      assert.equal(await tabs.locator('[aria-current="page"]').count(), 1);
+    } finally {
+      await page.close();
+    }
+  }
+  console.log('PASS clustering safety: the start tab waits up to three seconds for Pro Person');
+}
+
 module.exports = async function clusterSafetyFlow(browser, errors, newPage, webBase) {
   await suggestionModeStaysWhileInUse(browser, errors, newPage, webBase);
   await openStackFollowsSelection(browser, errors, newPage, webBase);
   await guardedLegacyManagement(browser, errors, newPage, webBase);
   await acceptedProposalUndo(browser, errors, newPage, webBase);
   await generalReviewEntry(browser, errors, newPage, webBase);
+  await wholeGroupNamingAndRecovery(browser, errors, newPage, webBase);
+  await groupSelectionLimits(browser, errors, newPage, webBase);
+  await startTabWaitsForProPerson(browser, errors, newPage, webBase);
 };

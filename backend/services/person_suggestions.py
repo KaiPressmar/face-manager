@@ -682,8 +682,8 @@ def remember_published_person_suggestion_inputs(may_continue=None) -> bool:
 def suggestion_read_patience(patience: float) -> float:
     """How long reads alone may keep a suggestion pass from starting.
 
-    While no face scores are published, "Pro Person" shows nothing: someone is
-    waiting, so the first pass starts at once and does not yield to reads.
+    While no face scores are published, "Pro Person" shows nothing and the open
+    page keeps polling: the first pass starts without waiting for a pause in reads.
     """
     from .person_face_scoring import person_face_scores_published  # It imports this module.
 

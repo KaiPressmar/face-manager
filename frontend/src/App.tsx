@@ -4,6 +4,7 @@ import type { TopbarAction } from "./components/layout/Topbar";
 import type { HelpAdvance, HelpDestination, HelpMapAction, HelpTopic } from "./components/shared/helpTopics";
 import PeopleWorkspace from "./components/people/PeoplePage";
 import PersonWorkspaceNavigation from "./components/clusters/PersonWorkspaceNavigation";
+import ReviewNavigation from "./components/clusters/ReviewNavigation";
 import type { PersonSort } from "./components/clusters/ReviewPersonSort";
 import { VisualSearchNavigationContext, type VisualSearchOpenOptions } from "./components/visual-search/VisualSearchNavigation";
 import type { FaceReviewGroupKey } from "./utils/api";
@@ -552,6 +553,10 @@ const App: React.FC = () => {
               <PersonOutlierReview key={personId} personId={personId}
                 onNavigateReview={handleNavigateReview} onNavigateToCluster={handleNavigateToCluster} />
             </Suspense>}
+            {/* „Auffällige Zuordnungen“ keeps the review tabs, so every other area is one click away (#315). */}
+            {active && assignments && personId === undefined && <ReviewNavigation current="assignments"
+              sharedLibraryConfigured={sharedLibrary.configured}
+              onSelect={(target) => handleNavigateReview({ reviewView: target })} />}
             {active && assignments && !outliers && <Suspense fallback={<p role="status">Zuordnungen werden geladen …</p>}>
               <AssignmentReview key={`${clusterNavigationTarget?.personId ?? "all"}/${clusterNavigationTarget?.assignmentFaceId ?? "all"}`}
                 personId={clusterNavigationTarget?.personId} faceId={clusterNavigationTarget?.assignmentFaceId}

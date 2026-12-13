@@ -155,6 +155,10 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
     assert.equal(await selectedAssignment.inputValue(), 'Zora Beispiel');
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Auswahl aufheben', exact: true }).click();
+    // Without marks the field names the whole group; the name chosen for one face does not carry over (#315).
+    const wholeGroupAssignment = page.getByRole('combobox', { name: 'Person suchen oder neuen Namen eingeben' });
+    assert.equal(await wholeGroupAssignment.inputValue(), '');
+    await page.getByText('Ganze Gruppe · 48 Gesichter', { exact: true }).waitFor();
     await pane.evaluate((element) => { element.scrollTop = element.scrollHeight; });
     await lastFace.waitFor();
     const detailScroll = await pane.evaluate((element) => element.scrollTop);
