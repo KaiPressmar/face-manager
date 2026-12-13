@@ -974,15 +974,21 @@ const sourceOfflineScenes = {
   },
 };
 
-const sharedLibraryScenes = {
-  async 'shared-library'(browser) {
-    // This library starts the shared state for its portrait folder in the sync folder the fixture created.
+
+/** Start the shared state for the portrait folder in the sync folder the fixture created. */
+async function startSharedLibrary() {
+  if ((await apiJson('/shared-library')).status === 'online') return;
     const json = (body) => ({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     await apiJson('/shared-library', json({
       source_path: path.join(fixture.photos_root, 'Porträts'), sync_path: path.join(process.env.README_WORK_DIR, 'Abgleich'),
       paused: false, share_embeddings: false, write_enabled: true, initialize_share: true,
     }));
     await waitFor(async () => (await apiJson('/shared-library')).status === 'online', 'shared folder', 60000);
+}
+
+const sharedLibraryScenes = {
+  async 'shared-library'(browser) {
+    await startSharedLibrary();
     const page = await newPage(browser, DESKTOP);
     // The device name is the host name of the capturing machine; show a neutral one instead.
     await page.route('**/api/shared-library', async (route) => {
@@ -1001,8 +1007,10 @@ const sharedLibraryScenes = {
     // Example case, shaped like the server's answer: a second computer ('Notebook') sorted a face out that this one
     // assigned to Eileen. The conflict and its face crops are mocked (a real one needs a second device writing into
     // the sync folder); the face crops come from the example library.
+    await startSharedLibrary();
     const folderPath = path.join(fixture.photos_root, 'Porträts');
-    const [face] = (await apiJson(`/clusters/${fixture.clusters['eileen-a1']}/faces`)).items ?? [];
+    const [first] = (await apiJson(`/clusters/${fixture.clusters['eileen-a1']}/faces`)).faces ?? [];
+    const face = first && { id: first.id, image_id: first.image_id, filename: fixture.group_photos['eileen-a1'][0] };
     if (!face) throw new Error('No face for the example case');
     const dataUrl = async (route) => {
       const response = await fetch(`${api}${route}`);
@@ -1018,7 +1026,7 @@ const sharedLibraryScenes = {
       local: { device: 'Arbeitsrechner', kind: 'person', person_name: 'Eileen Collins' },
       shared: { device: 'Notebook', kind: 'unknown_person' },
     };
-    const page = await newPage(browser, { width: 1240, height: 800 });
+    const page = await newPage(browser, { width: 1010, height: 650 });
     await page.route('**/api/shared-library', async (route) => {
       const response = await route.fetch();
       const state = await response.json();
@@ -1034,7 +1042,7 @@ const sharedLibraryScenes = {
     await open(page, '#/gesichter-pruefen/abgleich');
     await page.getByRole('button', { name: /^Fall prüfen/ }).click();
     await page.locator('img[alt^="Gesichtsausschnitt"]').nth(1).waitFor();
-    await capture(page, 'people-shared-review', { clip: await contentClip(page, 650) });
+    await capture(page, 'people-shared-review');
   },
 };
 
@@ -1084,7 +1092,7 @@ const searchScenes = {
       const more = dialog.getByRole('button', { name: 'Weitere Treffer anzeigen' });
       await more.waitFor();
       await dialog.locator('.visual-search-dialog__match img').first().waitFor();
-      if (viewport === COMPACT) await more.evaluate((button) => button.scrollIntoView({ block: 'end' }));
+      if (viewport === COMPACT) await dialog.getByRole('button', { name: /in Bilder öffnen$/ }).evaluate((button) => button.scrollIntoView({ block: 'end' }));
       await capture(page, name);
     }
   },
@@ -1094,9 +1102,10 @@ const searchScenes = {
       const page = await newPage(browser, viewport);
       const dialog = await openSearchDialog(page, 'visual');
       await dialog.getByText('Die Vorbereitung ist abgeschlossen.').waitFor();
-      page.on('console', (message) => console.log(`  console: ${message.text()}`));
-      console.log(`  example ${fixture.example_file} ${fs.existsSync(fixture.example_file)}`);
-      await dialog.locator('input[aria-label="Beispielbild"]').setInputFiles(fixture.example_file);
+      // As a buffer, so the umlaut in the file name never depends on the file system's encoding.
+      await dialog.locator('input[aria-label="Beispielbild"]').setInputFiles({
+        name: path.basename(fixture.example_file), mimeType: 'image/jpeg', buffer: fs.readFileSync(fixture.example_file),
+      });
       await dialog.getByRole('heading', { name: 'Bildvergleich' }).waitFor();
       await dialog.locator('.visual-search-dialog__match img').first().waitFor();
       await capture(page, name);

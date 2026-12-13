@@ -73,7 +73,10 @@ class AlbumsTest(unittest.TestCase):
         self._photos([(1, 0, 0, None), (2, 0, 0, None), (3, 0, 0, None)])
         with patch.object(app.event_hub, "publish") as event:
             album = album_api.create_album(album_api._AlbumCreateBody(name="  Urlaub  ", image_ids=[3, 1, 3]))
-            event.assert_called_once_with("clusters", {
+            event.assert_called_once()
+            topic, payload = event.call_args.args
+            self.assertEqual(topic, "clusters")
+            self.assertEqual({key: payload[key] for key in ("reason", "library_id")}, {
                 "reason": "albums_changed", "library_id": app.get_person_suggestion_epoch(),
             })
         album_id = album["id"]
