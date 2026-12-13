@@ -166,6 +166,8 @@ Ein laufender Import lässt gültige Vorschläge bedienbar. Nach einer Bestätig
 
 [Karte Pro Person im schmalen Fenster](docs/screenshots/people-suggestion-batch-compact.webp)
 
+![Rückfrage in „Pro Person“: 50 von 74 Gesichtern noch nicht gesehen, mit den Wahlmöglichkeiten „Nur gesehene zuordnen“, „Alle zuordnen“ und „Zurück“](docs/screenshots/people-suggestion-batch-confirm.webp)
+
 ![Detailansicht eines Personenvorschlags mit Gesichtsauswahl und Vergleichsfotos](docs/screenshots/people-suggestion-detail.webp)
 
 </details>

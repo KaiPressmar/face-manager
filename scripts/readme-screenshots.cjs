@@ -911,14 +911,6 @@ const scenes = {
     await boxes.nth(2).check();
     await capture(page, 'people-unnamed');
   },
-  async 'people-assignment-success'(browser) {
-    // Assign the first group; the page jumps to the next one and shows the success message with „Zuordnung rückgängig“.
-    const page = await newPage(browser, DESKTOP);
-    await open(page, '#/gesichter-pruefen/ohne-namen');
-    await page.getByRole('button', { name: /Das ist Eileen/ }).first().click();
-    await page.getByRole('button', { name: 'Zuordnung rückgängig' }).waitFor();
-    await capture(page, 'people-assignment-success');
-  },
   async 'people-history'(browser) {
     // Three undoable changes: a Pro Person batch, a move to Grace and a face back to „Ohne Namen“.
     const page = await newPage(browser, DESKTOP);
