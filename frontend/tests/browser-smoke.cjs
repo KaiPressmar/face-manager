@@ -1968,6 +1968,7 @@ async function shortWindowChecks(page) {
   const firstPhoto = page.locator('[data-image-id]').first();
   await firstPhoto.waitFor();
   const firstRowTop = await firstPhoto.evaluate((element) => element.getBoundingClientRect().top);
+  if (process.env.DBG_SHOT) await page.screenshot({ path: process.env.DBG_SHOT });
   assert.ok(firstRowTop < 230, `First photo row starts at ${firstRowTop}px in a 640x360 window`);
   const nothingScrolls = await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1);
   assert.ok(nothingScrolls, 'The page itself scrolls in a 640x360 window');
