@@ -33,6 +33,15 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
         }
       };
     });
+    // Portraits show their initials until the image has loaded; the image then fades in over them.
+    const crop = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#456"/></svg>';
+    let releaseCrops;
+    const cropsHeld = new Promise((resolve) => { releaseCrops = resolve; });
+    await page.route(/\/api\/faces\/\d+\/crop/, async (route) => {
+      await cropsHeld;
+      return route.fulfill({ contentType: 'image/svg+xml', body: crop });
+    });
+    const directorySorts = [];
     let signalPageRequest;
     let releasePage;
     const pageRequested = new Promise((resolve) => { signalPageRequest = resolve; });
@@ -40,10 +49,12 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     const directoryRequest = (url) => url.pathname === '/api/person-directory' && url.searchParams.get('search') === '';
     await page.route(directoryRequest, async (route) => {
       const offset = Number(new URL(route.request().url()).searchParams.get('offset'));
+      directorySorts.push(new URL(route.request().url()).searchParams.get('sort'));
       if (offset === 0) {
         return route.fulfill({ json: {
-          items: [{ id: 1, name: personName, photo_count: 1 }, { id: 2, name: 'Ben Beispiel', photo_count: 1 }],
-          offset: 0, limit: 2, total: 3, has_more: true,
+          items: [{ id: 1, name: personName, photo_count: 1, representative_face_id: 11 },
+            { id: 2, name: 'Ben Beispiel', photo_count: 1 }],
+          offset: 0, limit: 2, total: 3, has_more: true, review_counts: { open_groups: 12, suggestions: 3 },
         } });
       }
       if (signalPageRequest) {
@@ -75,6 +86,24 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     const portrait = action(workspace, /^Anna\b/);
     await portrait.waitFor();
     assert.equal(await profileNav.count(), 0, 'The directory showed a profile navigation');
+    const annaTile = workspace.locator('[data-directory-person="1"]');
+    const initials = annaTile.locator('.person-directory__preview-fallback');
+    await initials.waitFor();
+    assert.equal((await initials.textContent()).trim(), 'AN', 'The initials were not shown before the image loaded');
+    const annaImage = annaTile.locator('img');
+    assert.equal(await annaImage.getAttribute('loading'), 'eager', 'A first portrait was loaded lazily');
+    assert.equal(await annaImage.getAttribute('fetchpriority'), 'high');
+    assert.equal(await annaImage.getAttribute('data-loaded'), null);
+    assert.equal(await annaImage.evaluate((image) => getComputedStyle(image).opacity), '0', 'A pending image covered the initials');
+    // The count behind „Gesichter prüfen“ comes with the directory and says what it counts.
+    const reviewButton = workspace.getByRole('button', { name: 'Gesichter prüfen, 12 offene Gruppen, davon 3 mit Vorschlag', exact: true });
+    assert.equal((await reviewButton.textContent()).replace(/\s+/g, ' ').trim(), 'Gesichter prüfen12');
+    releaseCrops();
+    await annaImage.and(page.locator('[data-loaded]')).waitFor();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-directory-person="1"] img')).opacity === '1');
+    // The overview uses the wider layout (min(100 %, 72 rem)) instead of 58 rem.
+    assert.notEqual(await workspace.locator('.person-directory--overview').evaluate((element) => getComputedStyle(element).maxWidth), '928px',
+      'The directory stayed at the old 58 rem width');
     await action(workspace, 'Weitere Personen laden').click();
     await pageRequested;
     const refresh = page.waitForRequest((request) => {
@@ -91,6 +120,23 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     }
     await action(workspace, /^Carla Beispiel\b/).waitFor();
     await portrait.waitFor();
+    // The sort order is chosen next to the search, asked of the server and remembered for the session.
+    const sortSelect = workspace.getByRole('combobox', { name: 'Sortieren nach' });
+    assert.equal(await sortSelect.inputValue(), 'name');
+    assert.ok(directorySorts.every((value) => value === null), 'The default order was sent to the server');
+    const sorted = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return directoryRequest(url) && url.searchParams.get('sort') === 'faces' && url.searchParams.get('offset') === '0';
+    });
+    await sortSelect.selectOption('faces');
+    await sorted;
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('face-manager:person-directory-sort')), 'faces');
+    await portrait.waitFor();
+    await page.reload();
+    await portrait.waitFor();
+    assert.equal(await sortSelect.inputValue(), 'faces', 'The sort order was not remembered');
+    await sortSelect.selectOption('name');
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('face-manager:person-directory-sort')), 'name');
     await page.unroute(directoryRequest);
     await search.fill('Diese Person gibt es nicht');
     await workspace.getByText(/Keine Personen.*gefunden/).waitFor();
@@ -118,6 +164,9 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     const profileName = workspace.getByRole('heading', { name: /^Anna(?: Beispiel)?$/ });
     await profileName.waitFor();
     assert.equal(await photos.getAttribute('href'), profileHash);
+    // From the profile the person's photos are one link away; the person is passed by its full name.
+    const showPhotos = workspace.getByRole('link', { name: 'In Bilder anzeigen', exact: true });
+    assert.equal(await showPhotos.getAttribute('href'), `#/bilder/person/${encodeURIComponent(personName)}`);
     assert.equal(await hints.getAttribute('href'), `${profileHash}/zuordnungen`);
     assert.equal(await correct.getAttribute('href'), `${profileHash}/korrigieren`);
     assert.equal(await photos.getAttribute('aria-current'), 'page');
@@ -204,7 +253,7 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
       const bounds = tile.getBoundingClientRect();
       const viewport = tile.closest('.page-content').getBoundingClientRect();
       const visibleTop = Math.max(bounds.top, viewport.top, 0);
-      const visibleBottom = Math.min(bounds.bottom, viewport.bottom, innerHeight);
+      const visibleBottom = Math.min(bounds.bottom, viewport.bottom);
       return visibleBottom - visibleTop >= 20 &&
         tile.contains(document.elementFromPoint(bounds.left + bounds.width / 2, visibleTop + 10));
     }), 'The first compact profile photo is not clickable without scrolling');

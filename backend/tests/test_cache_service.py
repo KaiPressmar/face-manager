@@ -296,6 +296,22 @@ class AppCacheTest(unittest.TestCase):
                 self.assertFalse(worker.is_alive())
                 self.assertEqual(cache.get("photos"), "current")
 
+    def test_peek_reads_without_computing_counting_or_extending_the_entry(self):
+        now = [100.0]
+        with patch("backend.services.cache.time.monotonic", lambda: now[0]):
+            cache = AppCache(default_ttl_seconds=10, max_bytes=1024 * 1024, max_entries=10)
+            self.assertIsNone(cache.peek("missing"))
+            cache.set("key", ["value"], tags={"images"})
+            now[0] += 9
+            self.assertEqual(cache.peek("key"), ["value"])
+            now[0] += 2  # A peek does not refresh the lifetime.
+            self.assertIsNone(cache.peek("key"))
+            cache.set("key", ["value"], tags={"images"})
+            cache.invalidate_tags("images")
+            self.assertIsNone(cache.peek("key"))
+        stats = cache.get_stats()
+        self.assertEqual((stats.hits, stats.misses), (0, 0))
+
     def test_invalidate_tags_removes_only_matching_entries(self):
         cache = AppCache(default_ttl_seconds=60, max_bytes=1024 * 1024, max_entries=10)
         cache.set(("images", 1), {"id": 1}, tags={"images"})

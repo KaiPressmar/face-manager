@@ -411,9 +411,8 @@ class SemanticEncoder:
         batch = np.ascontiguousarray(pixels.transpose(2, 0, 1)[None])
         return self._image.run(["image_embeds"], {"pixel_values": batch})[0][0]
 
-    def encode_text(self, texts: list[str]) -> np.ndarray:
-        if not texts:
-            return np.empty((0, 768), dtype=np.float32)
+    def prepare_text(self) -> None:
+        """Load the text tower and tokenizer, as the first text search would."""
         if self._text is None:
             with self._cold_load(self._text_lock, "semantic-text-model", _TEXT_LOAD_MIB):
                 if self._text is None:
@@ -428,6 +427,11 @@ class SemanticEncoder:
                     session = _create_session(_verified_asset(self._data_root, _TEXT))
                     self._tokenizer = tokenizer
                     self._text = session
+
+    def encode_text(self, texts: list[str]) -> np.ndarray:
+        if not texts:
+            return np.empty((0, 768), dtype=np.float32)
+        self.prepare_text()
         tokens = self._tokenizer.encode_batch([text.lower() for text in texts])
         inputs = np.asarray([token.ids for token in tokens], dtype=np.int64)
         if self._text.get_inputs()[0].shape[0] == 1:

@@ -33,6 +33,7 @@ from .geo_query import GeoPhotoSelection, photo_selection_sql
 from .photo_index_changes import read_changes, read_state
 from .photo_work import MAX_PHOTO_WORKERS
 from .source_retry_scope import photo_source_scope
+from .visual_vector_cache import VisualVectorCache, build_matrix, rank_matrix
 from .photo_identity import RegisteredPhotoChanged, file_identity, matches_file_identity, open_registered_photo
 
 logger = logging.getLogger(__name__)
@@ -310,6 +311,7 @@ class VisualSearchService:
         decoded_pixels: RegisteredPhotoPixels | None = None,
         on_unavailable: Callable[[str], None] | None = None,
         source_available: Callable[[str], bool] = lambda _path: True,
+        warm_text_encoder: bool | None = None,
     ):
         self._data_root = Path(data_root)
         self._settings_path = self._data_root / f"{index_name}-settings.json"
@@ -347,6 +349,11 @@ class VisualSearchService:
         self._worker: threading.Thread | None = None
         self._encoder: VisualEncoder | None = None
         self._image_prepared = False
+        self._text_prepared = False
+        # Load the text tower ahead of the first search. Only the description
+        # search needs it; that is the service that keeps no photo fingerprints.
+        self._warm_text = (not fingerprints) if warm_text_encoder is None else warm_text_encoder
+        self._vector_cache = VisualVectorCache()
         self._enabled, self._paused = self._load_options()
         self._revision = 0
         self._text_vectors: OrderedDict[tuple[str, str], np.ndarray] = OrderedDict()
@@ -478,7 +485,8 @@ class VisualSearchService:
                 with self._inference_condition:
                     if not enabled and not self._inferences:
                         self._encoder = None
-                        self._image_prepared = False
+                        self._image_prepared = self._text_prepared = False
+                        self._vector_cache.clear()
                     self._inference_condition.notify_all()
         self.wake()
         return self.status()
@@ -510,6 +518,7 @@ class VisualSearchService:
             self._indexed = self._unavailable = 0
             self._last_commit_at = None
             self._state = "pending"
+        self._vector_cache.clear()
         self._signal.set()
         return self.status()
 
@@ -668,7 +677,7 @@ class VisualSearchService:
                     self._foreground_inference = False
                 if not self._enabled and not self._inferences:
                     self._encoder = None
-                    self._image_prepared = False
+                    self._image_prepared = self._text_prepared = False
                 condition.notify_all()
 
     def _observe_dimensions(self, dimensions: int) -> None:
@@ -1491,6 +1500,26 @@ class VisualSearchService:
             self._stop.wait(_IDLE_RETRY_SECONDS)
         return False
 
+    def _warm_text_model(self) -> None:
+        """Load the text tower once in the background so the first search does not wait for it.
+
+        Runs in the index worker's idle turn behind the preparation slot and
+        never raises: without the warm-up the first search loads it as before.
+        """
+        if not self._warm_text or self._text_prepared or not self._enabled or self._paused:
+            return
+        try:
+            with self._preparation_slot() as granted:
+                if not granted:
+                    return
+                with self._inference(background=True) as encoder:
+                    prepare_text = getattr(encoder, "prepare_text", None)
+                    if callable(prepare_text):
+                        prepare_text()
+            self._text_prepared = True
+        except Exception:
+            logger.debug("Could not prepare the text encoder in the background", exc_info=True)
+
     def _run(self) -> None:
         try:
             while not self._stop.is_set():
@@ -1504,6 +1533,7 @@ class VisualSearchService:
                     if self._is_idle():
                         with self._lock:
                             self._wave_active = True
+                        self._warm_text_model()
                         self._index_cycle()
                     else:
                         wait = _IDLE_RETRY_SECONDS
@@ -1561,8 +1591,67 @@ class VisualSearchService:
               eligible_ids: Collection[int] | PhotoSearchScope | None, source_id: int | None = None,
               *, fingerprint: bytes | None = None, request: tuple[int, int] | None = None) -> _Ranking:
         with self._ranking_budget(conn) as deadline:
+            ranking = self._rank_in_memory(conn, query, version, limit, eligible_ids, source_id,
+                                           fingerprint=fingerprint, request=request, deadline=deadline)
+            if ranking is not None:
+                return ranking
             return self._rank_batches(conn, query, version, limit, eligible_ids, source_id,
                                       fingerprint=fingerprint, request=request, deadline=deadline)
+
+    def _rank_in_memory(self, conn: sqlite3.Connection, query: np.ndarray, version: str, limit: int,
+                        eligible_ids: Collection[int] | PhotoSearchScope | None, source_id: int | None,
+                        *, fingerprint: bytes | None, request: tuple[int, int] | None,
+                        deadline: float) -> _Ranking | None:
+        """Rank from the in-memory vector matrix; ``None`` means use the SQL ranking.
+
+        The matrix holds every current photo of one encoder version. Scopes
+        only narrow the photo ids, so the result equals ``_rank_batches``.
+        """
+        if (isinstance(fingerprint, bytes) and len(fingerprint) == _FINGERPRINT_DTYPE.itemsize
+                and self._has_fingerprints(conn)):
+            return None  # Variant matching needs each photo's fingerprint.
+        limit = max(1, min(int(limit), RESULT_DEPTH))
+        allowed = None
+        if isinstance(eligible_ids, PhotoSearchScope):
+            sources, source_params, remaining = eligible_ids.sources()
+            clause, scope_params = remaining.sql()
+            allowed = [row[0] for row in conn.execute(
+                f"SELECT image.id FROM {sources} WHERE {_CURRENT_PHOTO} AND {clause}",
+                [*source_params, *scope_params],
+            )]
+        elif eligible_ids is not None:
+            allowed = sorted({int(image_id) for image_id in eligible_ids})
+            if not allowed:
+                return _Ranking([], False, 0)
+
+        def check() -> None:
+            if request is not None:
+                self._check_current(*request)
+            if time.monotonic() >= deadline:
+                raise VisualSearchError(503, "Die Suche dauert zu lange. Grenze den Suchbereich ein.")
+
+        def load(max_bytes: int):
+            row_bytes = query.size * _INDEX_DTYPE.itemsize
+            rows = conn.execute(f"""
+                SELECT image.id, CASE WHEN typeof(entry.vector) = 'blob' AND length(entry.vector) = {row_bytes}
+                                      THEN entry.vector END
+                FROM visual.photo_vector entry JOIN image
+                    ON image.id = entry.image_id AND image.content_hash = entry.content_hash
+                WHERE entry.encoder_version = ? AND entry.vector IS NOT NULL AND {_CURRENT_PHOTO}
+                """, (version,))
+            return build_matrix(
+                (row for batch in iter(lambda: rows.fetchmany(2048), []) for row in batch),
+                query.size, _INDEX_DTYPE, max_bytes=max_bytes, check=check,
+            )
+
+        matrix = self._vector_cache.matrix((self._search_signature(), version, query.size), load)
+        if matrix is None:
+            return None
+        ranked = rank_matrix(matrix, query, limit, allowed_ids=allowed, exclude_id=source_id, check=check)
+        if ranked.unusable:
+            self._mark_vector_audit()
+        items = [{"id": image_id, "score": score} for image_id, score in ranked.top]
+        return _Ranking(items, ranked.counted > limit, ranked.counted)
 
     def _rank_batches(self, conn: sqlite3.Connection, query: np.ndarray, version: str, limit: int,
               eligible_ids: Collection[int] | PhotoSearchScope | None, source_id: int | None = None,

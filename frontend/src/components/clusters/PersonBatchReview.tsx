@@ -55,6 +55,8 @@ interface GroupProps {
   expanded: boolean;
   /** Close to the screen: only then are the face previews rendered. */
   near: boolean;
+  /** Was on screen for a moment (or is expanded): its shown faces count as seen. */
+  seen: boolean;
   disabled: boolean;
   onToggleFace: (faceId: number) => void;
   onToggleGroup: (group: PersonBatchGroup) => void;
@@ -65,7 +67,7 @@ interface GroupProps {
 }
 
 const BatchGroup = memo(function BatchGroup({
-  group, index, groupCount, excludedKey, unavailableKey, conflictKey, focusedFace, expanded, near, disabled,
+  group, index, groupCount, excludedKey, unavailableKey, conflictKey, focusedFace, expanded, near, seen, disabled,
   onToggleFace, onToggleGroup, onExpand, onFocusFace, onUnavailable, onOpenFace,
 }: GroupProps) {
   const excluded = useMemo(() => new Set(excludedKey ? excludedKey.split(",").map(Number) : []), [excludedKey]);
@@ -78,7 +80,7 @@ const BatchGroup = memo(function BatchGroup({
   const selectedCount = group.face_ids.filter((id) => !excluded.has(id) && !unavailable.has(id)).length;
   const title = `Gruppe ${number(index + 1)} von ${number(groupCount)}`;
   return (
-    <section className="person-batch-group" data-batch-group={index} data-batch-key={key} data-excluded={allExcluded || undefined}
+    <section className="person-batch-group" data-batch-group={index} data-batch-key={key} data-seen={seen || undefined} data-excluded={allExcluded || undefined}
       aria-label={`${title}: ${facesLabel(group.face_ids.length)}, ${selectedCount} ausgewählt`}>
       <header className="person-batch-group__header">
         <span><strong>{group.cluster_id === null ? "Einzelne Gesichter" : title}</strong> · {facesLabel(group.face_ids.length)}
@@ -364,7 +366,8 @@ const PersonBatchCard: React.FC<{
             unavailableKey={ids.filter((id) => state.unavailable.has(id)).join(",")}
             conflictKey={blocking.size ? ids.filter((id) => blocking.has(id)).join(",") : ""}
             focusedFace={focusGroup === index ? focusFaceIndex : -1}
-            expanded={isExpanded(group)} near={near.has(batchGroupKey(group)) || index < 2} disabled={disabled}
+            expanded={isExpanded(group)} near={near.has(batchGroupKey(group)) || index < 2}
+            seen={seen.has(batchGroupKey(group)) || expandedKeys.has(batchGroupKey(group))} disabled={disabled}
             onToggleFace={toggleFace} onToggleGroup={toggleGroup} onExpand={expand} onFocusFace={focusFace}
             onUnavailable={markUnavailable} onOpenFace={openFace} />;
         })}

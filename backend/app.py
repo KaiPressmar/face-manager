@@ -174,6 +174,7 @@ from .services.shared_libraries import shared_library_preview
 from .services.shared_sync_import import SharedImportAnalysis
 from .services.pipeline import ImportCancelled, ImportProcessor
 from .services.image_path_cleanup import CleanupReviewChanged, ImagePathCleanup
+from .services.rename_candidate_warmup import RenameCandidateWarmup
 from .services.library_backup_status import last_library_export, record_library_export
 from .services.person_suggestion_worker import PersonSuggestionWorker
 from .services.background_activities import BackgroundActivity, background_activities
@@ -796,6 +797,10 @@ image_path_cleanup = ImagePathCleanup(
         "path-check", _source_scan_idle, cost=WorkCost(cpu=0, memory_mib=32, io=1),
     ),
 )
+rename_candidate_warmup = RenameCandidateWarmup(
+    is_backend_idle_for_path_cleanup,
+    work_slot=lambda: photo_work.slot("rename-candidates", _source_scan_idle, cost=WorkCost(memory_mib=64)),
+)
 
 
 def run_startup_repairs(reason: str = "startup") -> dict | None:
@@ -1016,7 +1021,8 @@ def _refresh_person_suggestion_work() -> bool:
 person_suggestion_worker = PersonSuggestionWorker(
     _person_suggestion_work_due, _refresh_person_suggestion_work, lambda: event_hub.publish("person-suggestions", {}),
     work_slot=lambda: photo_work.slot("person-suggestions", _person_suggestion_work_due,
-                                      read_patience=suggestion_read_patience(SUGGESTION_READ_PATIENCE_SECONDS)),
+                                      read_patience=suggestion_read_patience(SUGGESTION_READ_PATIENCE_SECONDS),
+                                      hold_turn=1.0),
     prepare=remember_published_person_suggestion_inputs, retry_seconds=0.25,
 )
 _next_face_calibration_check = 0.0
@@ -1336,6 +1342,7 @@ def _stop_background_workers(assist_thread: threading.Thread | None, timeout: fl
         photo_data_backfill, embedding_refresh, photo_source_monitor,
     )
     idle_recluster_scheduler.stop()
+    rename_candidate_warmup.stop(timeout=1.0)
     for worker in workers:
         worker.request_stop()
     photo_work.wake_waiters()
@@ -1400,6 +1407,7 @@ async def lifespan(_app: FastAPI):
         image_path_cleanup.resume()
         pending_renames = list_interrupted_image_renames()["pending_count"]
         image_path_cleanup.schedule("startup", delay_seconds=0.0 if pending_renames else 60.0)
+        rename_candidate_warmup.start()
         _wake_photo_indexes()
         photo_work_watch = asyncio.create_task(_watch_photo_work())
 
@@ -1467,6 +1475,8 @@ def configure_cors(application: FastAPI) -> None:
         expose_headers=[
             PREVIEW_PROOF_HEADER, PREVIEW_ORIGINAL_HEADER,
             PERSON_SUGGESTIONS_PENDING_HEADER, PERSON_SUGGESTIONS_REVIEWABLE_HEADER, ASSIGNMENT_LIBRARY_ID_HEADER,
+            "X-Person-Suggestions-Total", "X-Person-Suggestions-Generation", "X-Person-Suggestions-Next-Cursor",
+            "X-Total-Count",
         ],
     )
 

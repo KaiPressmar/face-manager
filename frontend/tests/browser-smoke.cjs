@@ -34,6 +34,7 @@ const visualSearchFlow = require('./visual-search-flow.cjs');
 const semanticSearchFlow = require('./semantic-search-flow.cjs');
 const ubuntuStatusFlow = require('./ubuntu-status-flow.cjs');
 const faceliftWorkspacesFlow = require('./facelift-workspaces-flow.cjs');
+const settingsOrderFlow = require('./settings-order-flow.cjs');
 let chromium;
 try {
   ({ chromium } = require('playwright'));
@@ -597,6 +598,53 @@ async function collectSourcesFlow(browser, errors) {
   }
 }
 
+async function collectSingleSourceFlow(browser, errors) {
+  // A typed path is imported by the finish button directly, without "Zur Liste hinzufügen" first (#321).
+  const page = await newPage(browser, 390, 844, errors);
+  const queuedPaths = [];
+  const source = '/fixtures/einzeln';
+  try {
+    await page.route('**/api/images?**', (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      return route.fulfill({ json: {
+        items: [], total: 0, offset: Number(query.get('offset')), limit: Number(query.get('limit')),
+        has_more: false, available_persons: [],
+      } });
+    });
+    await page.route('**/api/imports', (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      queuedPaths.push(route.request().postDataJSON().folder_path);
+      return route.fulfill({ status: 202, json: { id: source, status: 'queued' } });
+    });
+    await page.goto(`${webBase}/#/bilder`);
+    await page.getByRole('heading', { name: 'Deine Fotos an einem Ort' }).waitFor();
+    await page.getByRole('button', { name: 'Bilderordner auswählen' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Bilderordner hinzufügen' });
+    const finish = dialog.getByRole('button', { name: 'Ordner importieren', exact: true });
+    assert.equal(await finish.isDisabled(), true, 'The finish button is enabled without a path');
+    assert.equal(await dialog.getByRole('button', { name: 'Bilder hinzufügen', exact: true }).count(), 0);
+    await dialog.getByRole('textbox', { name: 'Pfad zum Bilderordner' }).fill(source);
+    await finish.click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.deepEqual(queuedPaths, [source]);
+    console.log('PASS collecting photos: a typed path is imported by the finish button');
+  } finally {
+    await page.close();
+  }
+}
+
+// The photo grids of the map selection load the next page when scrolled to the end (and keep the
+// "Weitere Fotos laden" button as a fallback), so tests wait for the loaded count instead of clicking blindly.
+async function loadAllMapPhotos(page, total) {
+  const more = page.getByRole('button', { name: 'Weitere Fotos laden', exact: true });
+  const loaded = () => page.locator('.gps-page__photo').count();
+  for (let attempt = 0; attempt < 20 && await loaded() < total; attempt += 1) {
+    if (await more.isVisible()) await more.click({ timeout: 1500 }).catch(() => {});
+    await page.waitForTimeout(250);
+  }
+  assert.equal(await loaded(), total, 'Map photo grid did not load every photo');
+}
+
 async function mapFlow(browser, errors) {
   const page = await newPage(browser, 1440, 1000, errors);
   const stalePageFetched = gate();
@@ -617,7 +665,7 @@ async function mapFlow(browser, errors) {
     }
     const markers = page.locator('.gps-map__marker');
     await markers.first().waitFor();
-    assert.equal(await page.locator('.gps-page__photo').count(), 36);
+    assert.ok(await page.locator('.gps-page__photo').count() >= 36, 'The first page of the map selection is empty');
 
     const selectArea = page.getByRole('button', { name: 'Bereich wählen', exact: true });
     await selectArea.press('Enter');
@@ -647,8 +695,7 @@ async function mapFlow(browser, errors) {
     await page.getByRole('button', { name: 'Filter zurücksetzen', exact: true }).click();
     await waitForCount(85);
     await markers.first().waitFor();
-    await page.getByRole('button', { name: 'Weitere Fotos laden', exact: true }).click();
-    await page.waitForFunction(() => document.querySelectorAll('.gps-page__photo').length === 72);
+    await loadAllMapPhotos(page, 85);
 
     await page.getByLabel('Kartenausschnitt', { exact: true }).selectOption('Europa');
     await waitForCount(29);
@@ -751,15 +798,20 @@ async function mapFlow(browser, errors) {
     await waitForCount(29);
     await page.getByRole('alert').waitFor({ state: 'hidden' });
 
-    await viewportRegion.selectOption('Welt');
-    await waitForCount(85);
     await page.route('**/api/map/images?**', (route) => {
       if (!new URL(route.request().url()).searchParams.has('before_id')) return route.continue();
       return route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Testfehler weitere Fotos"}' });
     });
-    await page.getByRole('button', { name: 'Weitere Fotos laden', exact: true }).click();
+    await viewportRegion.selectOption('Welt');
+    await waitForCount(85);
+    // The failing route is registered before the grid shows the full selection, so neither the automatic
+    // nor the manual load of the next page can succeed.
+    const loadedBeforeFailure = await page.locator('.gps-page__photo').count();
+    const moreButton = page.getByRole('button', { name: 'Weitere Fotos laden', exact: true });
+    if (await moreButton.isVisible()) await moreButton.click({ timeout: 1500 }).catch(() => {});
     await page.getByRole('alert').filter({ hasText: 'Testfehler weitere Fotos' }).waitFor();
-    assert.equal(await page.locator('.gps-page__photo').count(), 36);
+    assert.ok(await page.locator('.gps-page__photo').count() >= loadedBeforeFailure
+      && await page.locator('.gps-page__photo').count() < 85, 'A failed page load changed the loaded photos');
     await page.unroute('**/api/map/images?**');
     await page.route('**/api/map/images?**', async (route) => {
       if (!new URL(route.request().url()).searchParams.has('before_id')) {
@@ -1483,8 +1535,7 @@ async function liveWorkflowFlow(browser, errors) {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(`${webBase}/#/weltkarte`);
     await page.getByRole('status').filter({ hasText: /^85 Fotos$/ }).waitFor();
-    await page.getByRole('button', { name: 'Weitere Fotos laden', exact: true }).click();
-    await page.waitForFunction(() => document.querySelectorAll('.gps-page__photo').length === 72);
+    await loadAllMapPhotos(page, 85);
     const removedPhoto = await page.locator('.gps-page__photo').first().getAttribute('aria-label');
     const keptPhoto = await page.locator('.gps-page__photo').nth(36).getAttribute('aria-label');
     const keptTile = page.getByRole('button', { name: keptPhoto, exact: true });
@@ -1501,7 +1552,7 @@ async function liveWorkflowFlow(browser, errors) {
     });
     await publishLibraryChange('delete_image');
     await page.getByRole('status').filter({ hasText: /^84 Fotos$/ }).waitFor();
-    assert.equal(await page.locator('.gps-page__photo').count(), 72, 'Library refresh discarded the loaded extent');
+    assert.equal(await page.locator('.gps-page__photo').count(), 84, 'Library refresh discarded the loaded extent');
     assert.equal(await page.getByRole('button', { name: removedPhoto, exact: true }).count(), 0, 'Library refresh kept a deleted photo');
     assert.ok(await gallery.isVisible(), 'Library refresh closed the open map gallery');
     await page.keyboard.press('Escape');
@@ -1880,6 +1931,54 @@ async function assertMarkerTouchSize(page, context) {
   assert.equal(overlaps, false, `${context}: adjacent clusters have overlapping touch targets`);
 }
 
+// A focused control must be reachable: its centre must not lie under a bar or overlay (WCAG 2.4.11).
+async function assertFocusNotObscured(page, context = 'focused element') {
+  const result = await page.evaluate(() => {
+    const element = document.activeElement;
+    if (!element || element === document.body) return { skipped: true };
+    const box = element.getBoundingClientRect();
+    if (box.width === 0 || box.height === 0) return { skipped: true };
+    const x = Math.min(innerWidth - 1, Math.max(0, box.left + box.width / 2));
+    const y = Math.min(innerHeight - 1, Math.max(0, box.top + box.height / 2));
+    const hit = document.elementFromPoint(x, y);
+    return { skipped: false, inside: Boolean(hit && (element.contains(hit) || hit.contains(element))),
+      label: `${element.tagName.toLowerCase()}.${String(element.className).slice(0, 40)}` };
+  });
+  if (!result.skipped) assert.ok(result.inside, `${context}: ${result.label} is covered by another element`);
+}
+
+// #320: at 200 % zoom / landscape phones the bars leave room for the content and every control stays reachable.
+async function shortWindowChecks(page) {
+  await page.setViewportSize({ width: 640, height: 360 });
+  await page.goto(`${webBase}/#/bilder`);
+  const firstPhoto = page.locator('[data-image-id]').first();
+  await firstPhoto.waitFor();
+  const firstRowTop = await firstPhoto.evaluate((element) => element.getBoundingClientRect().top);
+  assert.ok(firstRowTop < 230, `First photo row starts at ${firstRowTop}px in a 640x360 window`);
+  const nothingScrolls = await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1);
+  assert.ok(nothingScrolls, 'The page itself scrolls in a 640x360 window');
+  await guards.assertNoHorizontalOverflow(page, { widths: [320, 390], context: 'short window' });
+  await page.setViewportSize({ width: 640, height: 360 });
+  const nav = page.getByRole('navigation', { name: 'Hauptnavigation' });
+  for (const name of ['Bilder', 'Personen', 'Karte']) {
+    const box = await nav.getByRole('link', { name }).boundingBox();
+    assert.ok(box && box.height >= 24 && box.y >= 0 && box.y + box.height <= 360, `Navigation target ${name} is not reachable`);
+  }
+  await page.getByRole('button', { name: /^Mehr/ }).waitFor();
+  for (const name of [/^Hilfe$/, /^Aktivitäten/]) {
+    const box = await page.getByRole('button', { name }).first().boundingBox();
+    assert.ok(box && box.height >= 24 && box.y + box.height <= 360, `${name} is not reachable at 640x360`);
+  }
+  await page.getByRole('button', { name: 'Hilfe', exact: true }).focus();
+  for (let stop = 0; stop < 10; stop += 1) {
+    await page.keyboard.press('Tab');
+    await assertFocusNotObscured(page, `Tab stop ${stop + 1} at 640x360`);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${webBase}/#/einstellungen`);
+  await page.locator('.page-pane--active').waitFor();
+}
+
 async function responsiveFlow(browser, errors) {
   const page = await newPage(browser, 390, 844, errors);
   try {
@@ -1947,6 +2046,7 @@ async function responsiveFlow(browser, errors) {
       assert.ok(width.page <= width.viewport + 1, `${route}: ${width.page}px document overflows ${width.viewport}px viewport`);
       await screenshot(page, `mobile-${route}`);
     }
+    await shortWindowChecks(page);
     const section = page.getByRole('combobox', { name: 'Einstellungsbereich' });
     await section.selectOption('daten');
     await page.waitForURL('**/#/einstellungen/daten');
@@ -2633,6 +2733,7 @@ async function suggestionRefreshFlow(browser, errors) {
       semanticSearch: (browser, errors) => semanticSearchFlow(browser, errors, newPage, webBase),
       firstAssignmentFlow,
       collectSourcesFlow,
+      collectSingleSourceFlow,
       returningPhotoSourceFlow,
       activityNotice: (browser, errors) => activityNoticeFlow(browser, errors, newPage, webBase),
       localRecoveryFlow,
@@ -2650,6 +2751,7 @@ async function suggestionRefreshFlow(browser, errors) {
       clusterSafety: (browser, errors) => clusterSafetyFlow(browser, errors, newPage, webBase),
       existingFlow,
       settingsFlow,
+      settingsOrder: (browser, errors) => settingsOrderFlow(browser, errors, newPage, webBase),
       appearanceSettings: (browser, errors) => appearanceSettingsFlow(browser, errors, newPage, webBase),
       ubuntuStatus: (browser, errors) => ubuntuStatusFlow(browser, errors, newPage, webBase),
       settingsRestore: (browser, errors) => settingsRestoreFlow(browser, errors, newPage, webBase),

@@ -101,7 +101,7 @@ async function test(browser, errors, newPage, webBase, width, height) {
     const input = picker.getByRole('textbox', {name:'Pfad zum Bilderordner'});
     await input.fill(source);
     await input.press('Enter');
-    await picker.getByRole('button', {name:'Bilder hinzufügen', exact:true}).click();
+    await picker.getByRole('button', {name:'Ordner importieren', exact:true}).click();
     await picker.waitFor({state:'hidden'});
     const toast = page.locator('.topbar-import-notice');
     await toast.getByText('1 Ordner eingereiht').waitFor();
@@ -149,7 +149,7 @@ async function test(browser, errors, newPage, webBase, width, height) {
     await page.getByRole('button', {name:'Bilder hinzufügen', exact:true}).click();
     await input.fill(source);
     await input.press('Enter');
-    await picker.getByRole('button', {name:'Bilder hinzufügen', exact:true}).click();
+    await picker.getByRole('button', {name:'Ordner importieren', exact:true}).click();
     await toast.waitFor();
     await publish('imports', {...emptyQueue, jobs: [{...task, id: 'queued-folder'}]});
     await toast.waitFor({state:'hidden'});
@@ -158,7 +158,111 @@ async function test(browser, errors, newPage, webBase, width, height) {
     console.log(`PASS activity notices ${width}×${height}: live updates, warning dismissal and recovery, hit testing, and completed import notices`);
   } finally { await page.close(); }
 }
+const clusterTask = (overrides) => ({
+  id: 'group-task', kind: 'unassigned_recluster', reason: 'manual', status: 'running', created_at: '2026-12-03T08:00:00Z',
+  started_at: '2026-12-03T08:00:01Z', finished_at: null, total_faces: 100, processed_faces: 10, repaired_faces: 0,
+  stage: 'processing', last_error: null, elapsed_seconds: 5, cancel_reason: null, ...overrides,
+});
+
+// #320-D / #321-E: live announcements, wording of paused and stopped system tasks, hardware panel.
+async function liveAndSystemTasks(browser, errors, newPage, webBase, width, height) {
+  const page = await newPage(browser, width, height, errors);
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventTarget {
+      static CONNECTING = 0;
+      constructor() {
+        super();
+        window.eventStream = this;
+        queueMicrotask(() => this.onopen?.(new Event('open')));
+      }
+      close() {}
+    };
+  });
+  const publish = (topic, body) => page.evaluate(({topic, body}) =>
+    window.eventStream.dispatchEvent(new MessageEvent(topic, {data: JSON.stringify(body)})), {topic, body});
+  await page.route('**/api/imports', route => route.fulfill({ json: emptyQueue }));
+  try {
+    await page.goto(webBase + '/#/bilder');
+    const trigger = page.locator('.activity-center__trigger');
+    const live = page.locator('.activity-center__live');
+    await live.waitFor({state: 'attached'});
+    assert.equal(await live.getAttribute('aria-live'), 'polite');
+    assert.equal(await live.textContent(), '');
+    assert.equal(await trigger.getAttribute('aria-label'), 'Aktivitäten');
+    await page.evaluate(() => {
+      window.liveMutations = 0;
+      new MutationObserver((records) => { window.liveMutations += records.length; })
+        .observe(document.querySelector('.activity-center__live'), { childList: true, characterData: true, subtree: true });
+    });
+    await publish('autocluster', {task: clusterTask({})});
+    await page.getByText('Hintergrundaufgaben laufen: 1', {exact: true}).waitFor({state: 'attached'});
+    assert.equal(await trigger.getAttribute('aria-label'), 'Aktivitäten (1 Aufgabe)', 'The accessible name of the trigger changed');
+    const mutations = await page.evaluate(() => window.liveMutations);
+    await publish('autocluster', {task: clusterTask({processed_faces: 40})});
+    await publish('autocluster', {task: clusterTask({processed_faces: 70})});
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => window.liveMutations), mutations, 'A progress update was announced');
+    await publish('autocluster', {task: clusterTask({status: 'completed', stage: 'completed', processed_faces: 100, finished_at: '2026-12-03T08:01:00Z'})});
+    await page.waitForTimeout(500);
+    assert.equal(await live.textContent(), 'Hintergrundaufgaben laufen: 1', 'The idle state was announced without the debounce');
+    await page.getByText('Alle Hintergrundaufgaben abgeschlossen', {exact: true}).waitFor({state: 'attached', timeout: 4000});
+    assert.equal(await trigger.getAttribute('aria-label'), 'Aktivitäten', 'The accessible name of the idle trigger changed');
+
+    // System tasks are stopped, not "cancelled"; imports keep the red "Abbrechen".
+    await trigger.click();
+    const popup = page.getByRole('region', {name: 'Aktivitäten', exact: true});
+    await popup.waitFor();
+    await publish('autocluster', {task: clusterTask({id: 'running-task'})});
+    const running = popup.locator('.activity-task').filter({hasText: 'Neue Gesichtsgruppen ordnen'});
+    await running.getByRole('button', {name: 'Neue Gesichtsgruppen ordnen anhalten', exact: true}).waitFor();
+    assert.equal(await running.locator('button', {hasText: 'Abbrechen'}).count(), 0);
+    assert.equal(await running.locator('button', {hasText: 'Anhalten'}).evaluate((button) => button.classList.contains('activity-task__action--stop')), false);
+
+    // A scoped regroup superseded by the user's own change waits; it is neither red nor part of the history.
+    await publish('autocluster', {task: clusterTask({id: 'scoped', kind: 'auto_cluster_repair', status: 'cancelled', stage: 'cancelled',
+      cancel_reason: 'superseded', finished_at: '2026-12-03T08:02:00Z'})});
+    const waiting = popup.locator('.activity-center__tasks .activity-task').filter({hasText: 'Gesichtsgruppen aufräumen'});
+    await waiting.getByText('Pausiert wegen deiner Änderung – wird automatisch fortgesetzt', {exact: true}).waitFor();
+    assert.match(await waiting.getAttribute('class'), /activity-task--waiting/);
+    assert.equal(await waiting.getByRole('button').count(), 0, 'The waiting task offers controls');
+    assert.equal(await popup.locator('.activity-center__history .activity-task').filter({hasText: 'Gesichtsgruppen aufräumen'}).count(), 0);
+    assert.equal(await trigger.getAttribute('aria-label'), 'Aktivitäten', 'A waiting task counted as running work');
+
+    // An interrupted full recluster is not rescheduled, so the text must not promise a restart.
+    await publish('autocluster', {task: clusterTask({id: 'full', kind: 'full_recluster', status: 'cancelled', stage: 'cancelled',
+      cancel_reason: 'superseded', finished_at: '2026-12-03T08:03:00Z'})});
+    const full = popup.locator('.activity-center__history .activity-task').filter({hasText: 'Gesichtsgruppen aktualisieren'});
+    await full.getByText('Unterbrochen', {exact: true}).waitFor();
+    assert.equal(await full.getByText(/automatisch fortgesetzt/).count(), 0);
+    await publish('autocluster', {task: clusterTask({id: 'user', kind: 'full_recluster', status: 'cancelled', stage: 'cancelled',
+      cancel_reason: 'user', finished_at: '2026-12-03T08:04:00Z'})});
+    await popup.locator('.activity-center__history .activity-task').filter({hasText: 'Abgebrochen'}).waitFor();
+
+    // Hardware panel: normal UI font, new label, inside the window.
+    const badge = popup.getByRole('button', {name: /^Hardwarestatus:/});
+    assert.equal(await badge.getByText('Rechenleistung', {exact: true}).count(), 1);
+    assert.equal(await badge.getByText('Hardware', {exact: true}).count(), 0);
+    assert.doesNotMatch(await badge.evaluate((element) => getComputedStyle(element.querySelector('strong')).fontFamily), /mono/i);
+    await badge.click();
+    const panel = popup.getByRole('region', {name: 'Hardwarestatus', exact: true});
+    await panel.waitFor();
+    await panel.scrollIntoViewIfNeeded();
+    const fits = await page.evaluate(() => {
+      const popover = document.querySelector('.activity-center__popover').getBoundingClientRect();
+      const panelBox = document.querySelector('.runtime-status__panel').getBoundingClientRect();
+      const box = document.querySelector('.runtime-status__panel');
+      return { popoverInside: popover.left >= -1 && popover.right <= innerWidth + 1 && popover.top >= -1 && popover.bottom <= innerHeight + 1,
+        panelInside: panelBox.left >= popover.left - 1 && panelBox.right <= popover.right + 1,
+        panelOverflow: box.scrollWidth > box.clientWidth + 1 };
+    });
+    assert.deepEqual(fits, {popoverInside: true, panelInside: true, panelOverflow: false}, 'The hardware panel is clipped');
+    console.log(`PASS activity live region and system tasks ${width}×${height}`);
+  } finally { await page.close(); }
+}
+
 module.exports = async function activityNoticeFlow(browser, errors, newPage, webBase) {
   await test(browser, errors, newPage, webBase, 1240, 800);
   await test(browser, errors, newPage, webBase, 390, 844);
+  await liveAndSystemTasks(browser, errors, newPage, webBase, 1366, 768);
+  await liveAndSystemTasks(browser, errors, newPage, webBase, 640, 360);
 };

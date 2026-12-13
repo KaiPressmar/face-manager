@@ -158,7 +158,7 @@ export default function RuntimeStatus({ runtime, unavailable, route }: {
       aria-label={`Hardwarestatus: ${label}`} title={`Hardwarestatus: ${label}`} aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((value) => !value)}>
       <span className="compute-mode-badge__indicator" aria-hidden="true" />
       <span className="runtime-status__badge-copy">
-        <strong>Hardware</strong>
+        <strong>Rechenleistung</strong>
         <small>{label}</small>
       </span>
     </button>

@@ -136,7 +136,7 @@ function Preview({ src, fallback, eager = false, layered = false }: {
   layered?: boolean;
 }) {
   const [state, setState] = useState<{ src: string; status: "loaded" | "failed" }>();
-  const status = state?.src === src ? state.status : undefined;
+  const status = state && state.src === src ? state.status : undefined;
   const image = src && status !== "failed" ? (
     <img src={src} alt="" loading={eager ? "eager" : "lazy"} decoding="async" {...(eager ? HIGH_FETCH_PRIORITY : {})}
       data-loaded={status === "loaded" || undefined}
@@ -506,7 +506,7 @@ export default function PersonDirectory({
                 <summary hidden={!shortProfile}>Vorschläge und Prüfhinweise</summary>
                 <PersonReviewOverview personId={person.id} onNavigate={onNavigateReview} />
               </details>}
-              {active && <PersonBatchDismissals key={person.id} personId={person.id} personLabel={person.label ?? person.name} />}
+              {active && <PersonBatchDismissals key={`dismissals-${person.id}`} personId={person.id} personLabel={person.label ?? person.name} />}
               <section className="person-directory__photos" aria-label="Fotos" aria-busy={photos.loading}>
                 <div className="person-directory__photo-tools" role="group" aria-label="Fotofilter">
                   <button type="button" className={`secondary-button person-directory__favorites${favoritesOnly ? " person-directory__favorites--active" : ""}`}

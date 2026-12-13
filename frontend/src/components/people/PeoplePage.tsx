@@ -224,6 +224,16 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
     const requested = requestedPersonFromAddress();
     return requested ? [requested] : [];
   });
+  // The person from `#/bilder/person/<Name>` must not stay in the address once the chip is gone: a reload
+  // would apply the preselection again. Re-writing the same selection drops it from the hash.
+  const dropRequestedPerson = (persons: string[]) => {
+    const requested = requestedPersonFromAddress();
+    if (requested && !persons.includes(requested)) onChangeGeoSelection(geoSelection);
+  };
+  const changePersons = (persons: string[]) => {
+    setSelectedPersons(persons);
+    dropRequestedPerson(persons);
+  };
   const [photoSearchDraft, setPhotoSearchDraft] = useState("");
   const [photoSearch, setPhotoSearch] = useState("");
   const [displayedPhotoSearch, setDisplayedPhotoSearch] = useState("");
@@ -1177,6 +1187,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
     setSelectedFolders([]);
     setFaceStatuses([]);
     if (geoSelection) onChangeGeoSelection();
+    else dropRequestedPerson([]);
   };
   const setAlbumFilter = (album?: PhotoAlbum, record = false) => {
     if (record && album?.id !== albumId) checkpoint();
@@ -1488,7 +1499,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       <LibraryFilterBar
         persons={availablePersons}
         selectedPersons={selectedPersons}
-        onPersonsChange={setSelectedPersons}
+        onPersonsChange={changePersons}
         sortBy={groupingMode}
         sortDirection={sortDirection}
         onSortChange={(nextSortBy, nextDirection) => {
@@ -1571,7 +1582,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
               setPhotoSearchDraft(search);
               setPhotoSearch(search);
               setSelectedFolders(folders);
-              setSelectedPersons(persons);
+              changePersons(persons);
               setFaceStatuses(statuses);
             }} />
         </>}

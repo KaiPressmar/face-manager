@@ -48,7 +48,10 @@ import "./activities.css";
 
 type TaskTone = "active" | "waiting" | "completed" | "attention" | "failed" | "cancelled";
 type TaskKind = "import" | "groups" | "previews" | "library";
-type TaskControlState = "queued" | "waiting_for_source" | "running" | "paused" | "cancelling" | "terminal";
+type TaskControlState = "queued" | "waiting_for_source" | "running" | "paused" | "cancelling" | "restarting" | "terminal";
+/** Why the server ended a cancelled group task; older servers do not send it. */
+type ClusterCancelReason = "superseded" | "user" | "shutdown";
+type ClusterTask = AutoClusterTask & { cancel_reason?: ClusterCancelReason | null };
 
 interface LibraryActivity {
   id: string;
@@ -341,9 +344,20 @@ function autoClusterProgressSummary(task: AutoClusterTask): string {
   }
 }
 
-function autoClusterTask(task: AutoClusterTask): BackgroundTaskView {
+/**
+ * A task cancelled by the user's own change. Only scoped regrouping continues on its own (the touched groups stay
+ * marked and are picked up again after a quiet period); an interrupted full recluster is not scheduled again.
+ */
+function supersededResumes(task: ClusterTask): boolean {
+  return task.status === "cancelled" && task.cancel_reason === "superseded" && task.kind !== "full_recluster";
+}
+
+function autoClusterTask(task: ClusterTask): BackgroundTaskView {
   const isTerminal = task.status === "completed" || task.status === "failed" || task.status === "cancelled";
   const isFinishing = task.stage === "refining" || task.stage === "saving" || task.stage === "finalizing";
+  const resumes = supersededResumes(task);
+  const interrupted = task.status === "cancelled" && !resumes
+    && (task.cancel_reason === "shutdown" || task.cancel_reason === "superseded");
   const title =
     task.kind === "full_recluster"
       ? "Gesichtsgruppen aktualisieren"
@@ -353,6 +367,8 @@ function autoClusterTask(task: AutoClusterTask): BackgroundTaskView {
   const tone: TaskTone =
     task.status === "failed"
       ? "failed"
+      : resumes || interrupted
+        ? "waiting"
       : task.status === "cancelled"
         ? "cancelled"
         : task.status === "completed"
@@ -360,17 +376,26 @@ function autoClusterTask(task: AutoClusterTask): BackgroundTaskView {
             : task.status === "queued" || task.status === "paused" || task.status === "cancelling"
             ? "waiting"
             : "active";
+  const interruptedSummary = task.cancel_reason === "shutdown"
+    ? "Wurde beim Beenden von Face Manager angehalten"
+    : "Durch deine Änderung unterbrochen. Starte die Neuordnung bei Bedarf in den Einstellungen neu";
   return {
     id: `groups:${task.id}`,
     sourceId: task.id,
     kind: "groups",
-    controlState: isTerminal
-      ? "terminal"
-      : task.status as "queued" | "running" | "paused" | "cancelling",
+    controlState: resumes
+      ? "restarting"
+      : isTerminal
+        ? "terminal"
+        : task.status as "queued" | "running" | "paused" | "cancelling",
     title,
     status:
       task.status === "failed"
         ? "Nicht abgeschlossen"
+        : resumes
+          ? "Pausiert"
+        : interrupted
+          ? "Unterbrochen"
         : task.status === "cancelled"
           ? "Abgebrochen"
           : task.status === "completed"
@@ -385,6 +410,10 @@ function autoClusterTask(task: AutoClusterTask): BackgroundTaskView {
     summary:
       task.status === "failed"
         ? "Die bisherigen Zuordnungen bleiben erhalten"
+        : resumes
+          ? "Pausiert wegen deiner Änderung – wird automatisch fortgesetzt"
+        : interrupted
+          ? interruptedSummary
         : task.status === "cancelled"
           ? "Wurde beendet und kann später fortgesetzt werden"
           : task.status === "completed"
@@ -398,6 +427,7 @@ function autoClusterTask(task: AutoClusterTask): BackgroundTaskView {
               : autoClusterProgressSummary(task),
     tone,
     progress: task.status === "completed" ? 100
+      : resumes ? null
       : isFinishing ? null : boundedProgress(task.processed_faces, task.total_faces),
     etaSeconds: isTerminal ? null : estimateAutoClusterEta(task),
     elapsedSeconds: finiteDuration(task.elapsed_seconds),
@@ -560,7 +590,7 @@ const BackgroundTasksStatus: React.FC<{
 }> = ({ diagnostics, sharedLibrary, sharedLibraryReadError, open, focusRequest, onOpenChange }) => {
   const [queue, setQueue] = useState<ImportQueueState | null>(null);
   const queueRevision = useRef(0);
-  const [clustering, setClustering] = useState<AutoClusterTask | null>(null);
+  const [clustering, setClustering] = useState<ClusterTask | null>(null);
   const [thumbnails, setThumbnails] = useState<ThumbnailWarmupTask | null>(null);
   const [{ status: photoSourceStatus, hiddenPaths }, setPhotoSourceView] = useState<{
     status: PhotoSourceAvailability;
@@ -661,9 +691,10 @@ const BackgroundTasksStatus: React.FC<{
       setConnectionError(false);
     });
     const unsubscribeClustering = subscribeToTopic<AutoClusterTaskState>("autocluster", (next) => {
-      const task = next.task;
+      const task: ClusterTask | null = next.task;
       const stateKey = task ? `${task.id}:${task.status}` : "none";
-      const terminal = task && ["completed", "failed", "cancelled"].includes(task.status);
+      // A scoped regroup paused by the user's own change is not a result; it is shown as waiting instead.
+      const terminal = task && ["completed", "failed", "cancelled"].includes(task.status) && !supersededResumes(task);
       if (terminal) {
         const view = autoClusterTask(task);
         setSessionHistory((current) => [view, ...current.filter((entry) => entry.id !== view.id)].slice(0, 8));
@@ -802,9 +833,16 @@ const BackgroundTasksStatus: React.FC<{
       .slice(0, 8);
   }, [open, queue, sessionHistory]);
 
+  // Waiting for the automatic restart is shown, but does not count as running work (trigger, announcements).
+  const restartingTask = useMemo(
+    () => (clustering && supersededResumes(clustering) ? autoClusterTask(clustering) : null),
+    [clustering],
+  );
+  const listedTasks = useMemo(() => restartingTask ? [...activeTasks, restartingTask] : activeTasks, [activeTasks, restartingTask]);
+
   const totalEta = activeTasks.some((task) => task.kind === "library") ? null : calculateOverallEta(queue, clustering, thumbnails);
-  const runningCount = activeTasks.filter((task) => task.tone === "active").length;
-  const waitingCount = activeTasks.length - runningCount;
+  const runningCount = listedTasks.filter((task) => task.tone === "active").length;
+  const waitingCount = listedTasks.length - runningCount;
   const parallelImports = queue?.running_count ?? queue?.active_job_ids?.length ?? 0;
   const hasReadyImport = queue?.jobs.some((job) => job.review_ready === true);
   useEffect(() => {
@@ -819,6 +857,22 @@ const BackgroundTasksStatus: React.FC<{
   useEffect(() => {
     if (focusRequest) triggerRef.current?.focus();
   }, [focusRequest]);
+  // Screen readers hear when background work starts or finishes, not every progress tick (#320).
+  const busy = activeTasks.length > 0;
+  const busyCount = useRef(activeTasks.length);
+  busyCount.current = activeTasks.length;
+  const previousBusy = useRef(busy);
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
+  useEffect(() => {
+    if (previousBusy.current === busy) return undefined;
+    previousBusy.current = busy;
+    if (busy) {
+      setLiveAnnouncement(`Hintergrundaufgaben laufen: ${busyCount.current}`);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setLiveAnnouncement("Alle Hintergrundaufgaben abgeschlossen"), 2000);
+    return () => window.clearTimeout(timer);
+  }, [busy]);
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const retryInFlight = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -1044,6 +1098,8 @@ const BackgroundTasksStatus: React.FC<{
         {unseenFinished > 0 && <b aria-label={`${unseenFinished} neue Abschlüsse`}>{unseenFinished}</b>}
       </button>
 
+      <span className="activity-center__live" role="status" aria-live="polite" aria-atomic="true">{liveAnnouncement}</span>
+
       {open && (
         <section ref={panelRef} id="activity-center-popover" className="activity-center__popover" aria-label="Aktivitäten">
           <header className="activity-center__header">
@@ -1111,7 +1167,7 @@ const BackgroundTasksStatus: React.FC<{
             </div>
           )}
 
-          {activeTasks.length > 0 && (
+          {listedTasks.length > 0 && (
             <div className="activity-center__section">
               <div className="activity-center__section-title">
                 <span>Aktuell</span>
@@ -1122,7 +1178,7 @@ const BackgroundTasksStatus: React.FC<{
                 </span>
               </div>
               <div className="activity-center__tasks">
-                {activeTasks.map((task) => (
+                {listedTasks.map((task) => (
                   <TaskRow
                     key={task.id}
                     task={task}
@@ -1256,7 +1312,9 @@ const TaskRow: React.FC<{
 }) => {
   const duration = formatFriendlyDuration(history ? task.elapsedSeconds : task.etaSeconds);
   const pause = !history && ["queued", "waiting_for_source", "running"].includes(task.controlState) ? onPause : undefined;
-  const cancel = !history && task.controlState !== "cancelling" ? onCancel : undefined;
+  const cancel = !history && task.controlState !== "cancelling" && task.controlState !== "restarting" ? onCancel : undefined;
+  // Background upkeep is stopped, not "cancelled": only imports are the user's own work to abort.
+  const systemTask = task.kind === "groups" || task.kind === "previews";
   return (
     <article className={`activity-task activity-task--${task.tone}`}>
       <div className="activity-task__topline">
@@ -1351,12 +1409,13 @@ const TaskRow: React.FC<{
           {cancel && (
             <button
               type="button"
-              className="activity-task__action activity-task__action--stop"
+              className={`activity-task__action${systemTask ? "" : " activity-task__action--stop"}`}
               disabled={busy}
               onClick={cancel}
-              aria-label={`${task.title} abbrechen`}
+              aria-label={`${task.title} ${systemTask ? "anhalten" : "abbrechen"}`}
+              title={systemTask ? "Hält diese Aufgabe der Hintergrundpflege an" : undefined}
             >
-              Abbrechen
+              {systemTask ? "Anhalten" : "Abbrechen"}
             </button>
           )}
         </div>}

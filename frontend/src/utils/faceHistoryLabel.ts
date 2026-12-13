@@ -42,11 +42,17 @@ export function describeFaceHistoryAction(action: FaceHistoryLabelEntry, label: 
     : `${count} als „Kein Gesicht“ aussortiert`;
 }
 
-/** "Von „Anna“" or "Von „Anna“, „Ben“ und 2 weiteren"; empty when the source is unknown. */
-export function describeHistorySource(names: readonly string[] | null | undefined, label: Labeler): string {
+/**
+ * "Von „Anna Müller“" or "Von „Anna Müller“, „Ben Beispiel“ und 2 weiteren"; empty when the source is unknown.
+ *
+ * The entry records full names, and so does this line: a short label is the person's name today, so a nickname
+ * or a shortened first name set later would rewrite what an older entry says. `_label` is still accepted so
+ * callers need not change; it is deliberately unused.
+ */
+export function describeHistorySource(names: readonly string[] | null | undefined, _label?: Labeler): string {
   const unique = [...new Set((names ?? []).filter(Boolean))];
   if (unique.length === 0) return "";
-  const shown = unique.slice(0, 2).map((name) => `„${label(name)}“`);
+  const shown = unique.slice(0, 2).map((name) => `„${name}“`);
   const rest = unique.length - shown.length;
   if (rest > 0) return `Von ${shown.join(", ")} und ${rest} weiteren`;
   return `Von ${shown.join(" und ")}`;

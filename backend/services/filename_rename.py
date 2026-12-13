@@ -59,7 +59,7 @@ def _rename_filename_limit(directory: str) -> int:
         return 255
 
 
-RENAME_CANDIDATE_CACHE_TTL_SECONDS = 120.0
+RENAME_CANDIDATE_CACHE_TTL_SECONDS = 600.0
 # Measuring tens of thousands of nested candidates costs about as much as
 # building them, so the entry is charged a flat budget instead.
 _RENAME_CANDIDATE_CACHE_BYTES = 32 * 1024 * 1024
@@ -239,6 +239,7 @@ def _build_full_list_in_background(spec: _CandidateListSpec) -> None:
 # full list builds. Beyond this many rows the full list is the better deal.
 _PREFIX_MAX_ROWS = 2000
 _PREFIX_CHUNK = 300
+_PREFIX_SLACK = 50
 
 
 def _ordered_date_prefix_locations(conn, spec: _CandidateListSpec, wanted: int):
@@ -310,7 +311,7 @@ def _filename_rename_prefix_page(spec: _CandidateListSpec, limit: int, offset: i
     wanted = offset + limit
     if spec.sort_by != "date" or wanted > _PREFIX_MAX_ROWS:
         return None
-    window = wanted + max(50, wanted // 4)
+    window = wanted + max(_PREFIX_SLACK, wanted // 4)
     conn = get_conn()
     try:
         while window <= 4 * _PREFIX_MAX_ROWS:

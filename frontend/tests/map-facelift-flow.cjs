@@ -148,7 +148,7 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     await page.getByRole('button', { name: 'Bilder hinzufügen', exact: true }).click();
     const picker = page.getByRole('dialog', { name: 'Bilderordner hinzufügen' });
     await picker.getByRole('textbox', { name: 'Pfad zum Bilderordner' }).fill('/fixture/Reisefotos');
-    await picker.getByRole('button', { name: 'Bilder hinzufügen', exact: true }).click();
+    await picker.getByRole('button', { name: 'Ordner importieren', exact: true }).click();
     const notice = page.locator('.topbar-import-notice');
     await notice.waitFor();
     await page.getByRole('button', { name: 'Auswahl', exact: true }).click();

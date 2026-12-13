@@ -10,6 +10,7 @@ import {
   ClusterSummary,
   dismissPersonSuggestion,
   dismissReviewSuggestion,
+  FACE_REVIEW_GROUP_PAGE_SIZE,
   FaceReviewGroupDetails,
   FaceReviewGroupKey,
   FaceReviewGroupSummary,
@@ -21,13 +22,13 @@ import {
   fetchFaceReviewGroupFaces,
   fetchFaceReviewGroups,
   fetchFaceImage,
-  fetchPersonSuggestions,
+  fetchPersonSuggestionPage,
   fetchReviewSuggestions,
   invalidatePersonsCache,
   lookupFaceGroup,
-  PersonSuggestion,
   PersonSuggestionDecision,
   PersonSuggestionPhotoConflict,
+  PersonSuggestionSummary,
   ReviewSuggestion,
   renameCluster,
 } from "../../utils/api";
@@ -35,6 +36,11 @@ import { type ClustersEvent, getConnectionStatus, subscribeToConnectionStatus, s
 import { changesGroups, changesSuggestions, createEchoFilter, type OwnWrite } from "../../utils/refreshCoalescing";
 import { majorityGroup, remapByRepresentative, sampleFaces } from "../../utils/selectionRemap";
 import { comparePersons } from "../../utils/personNameCore";
+import { loadArchiveFaces, missingArchiveFaces } from "../../utils/archiveFacePages";
+import {
+  continueSuggestionList, EMPTY_SUGGESTION_LIST, loadSuggestionList, SUGGESTION_PAGE_SIZE, withoutSuggestions,
+  type FetchSuggestionPage, type PersonSuggestionList,
+} from "../../utils/personSuggestionPages";
 import {
   clampSectionRange, extendRangeDown, extendRangeUp, initialSectionRange, rangeAroundActive,
   SECTION_BATCH_SIZE, type SectionRange,
@@ -47,6 +53,7 @@ import FaceGroupGallery from "./FaceGroupGallery";
 import ClusterList, { isPlacementPending } from "./ClusterList";
 import PersonBatchReview from "./PersonBatchReview";
 import { usePersonBatchSuggestions } from "./usePersonBatchSuggestions";
+import { usePersonSuggestionDetail } from "./usePersonSuggestionDetail";
 import { arrangeOpenGroups, groupNumberLabel, groupTitle, type OpenGroupSize, type OpenGroupSort } from "./openGroupFilters";
 import { groupLimitText, groupSelectionBlock, MAX_GROUP_ACTION_FACES, planGroupSelection } from "./groupSelectionLimits";
 import ReviewNavigation, { loadingCount, type ReviewNavigationTarget } from "./ReviewNavigation";
@@ -57,6 +64,7 @@ import { useWorkflowFallback } from "./useWorkflowFallback";
 import { useRememberAssignedPerson } from "./useRememberAssignedPerson";
 import { AUTO_REVIEW_BATCH_BUDGET_MS, chooseAutoReviewView, useTimeBudgetOver } from "./autoReviewStart";
 import LibraryBusyNotice from "../shared/LibraryBusyNotice";
+import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import ReviewInbox from "./ReviewInbox";
 import PersonReviewOverview from "./PersonReviewOverview";
 import PersonAssignment, { type PersonOption } from "./PersonAssignment";
@@ -154,6 +162,35 @@ interface FaceGalleryContext {
 }
 
 const NO_FACE_IDS: number[] = [];
+
+/** „Weitere Gesichter laden“ below an archive queue; loads on its own once scrolled near. */
+function ArchiveLoadMore({ loading, loaded, missing, onLoad }: {
+  loading: boolean; loaded: number; missing: number; onLoad: () => void;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const load = useRef(onLoad);
+  load.current = onLoad;
+  useEffect(() => {
+    const node = button.current;
+    if (loading || !node || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) load.current();
+    }, { rootMargin: "300px 0px" });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [loading, loaded]);
+  return (
+    <div className="cluster-archive-more">
+      <p role="status">{formatCount(loaded)} von {formatCount(loaded + missing)} Gesichtern geladen</p>
+      <button ref={button} className="cluster-nav-load-more" type="button" disabled={loading} onClick={onLoad}>
+        {loading ? "Weitere Gesichter werden geladen …"
+          : `Weitere ${formatCount(Math.min(FACE_REVIEW_GROUP_PAGE_SIZE, missing))} Gesichter laden`}
+      </button>
+    </div>
+  );
+}
+/** Naming the open group without marks asks first above this many faces: one Enter must not name a huge group. */
+const WHOLE_GROUP_CONFIRM_FACES = 200;
 const LIVE_REFRESH_BATCH_MS = 2500;
 const FINAL_REFRESH_DELAY_MS = 120;
 const USER_IDLE_DELAY_MS = 900;
@@ -253,6 +290,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const [selectedTarget, setSelectedTarget] = useState<SelectionTarget | null>(null);
   const [reviewGroupDetails, setReviewGroupDetails] =
     useState<FaceReviewGroupDetails | null>(null);
+  const reviewGroupDetailsRef = useRef(reviewGroupDetails);
+  reviewGroupDetailsRef.current = reviewGroupDetails;
+  const [archiveMoreLoading, setArchiveMoreLoading] = useState(false);
   const [persons, setPersons] = useState<PersonOption[]>([]);
   const profileName = profileId === undefined ? undefined
     : persons.find((person) => person.id === profileId)?.name;
@@ -260,9 +300,21 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const rememberAssignedPerson = useRememberAssignedPerson(persons);
   const correctionName = peopleStatus === "ready" ? profileName?.trim() : undefined;
   const suggestionPersonName = persons.find((person) => person.id === suggestionPersonId)?.name;
-  const [personSuggestions, setPersonSuggestions] = useState<PersonSuggestion[]>([]);
+  // Loaded pages of the suggestion list, scoped to `suggestionPersonId` by the server (#317).
+  const [personSuggestionList, setPersonSuggestionList] = useState<PersonSuggestionList>(EMPTY_SUGGESTION_LIST);
+  const personSuggestionListRef = useRef(personSuggestionList);
+  personSuggestionListRef.current = personSuggestionList;
+  const personSuggestions = personSuggestionList.items;
   const visiblePersonSuggestions = useMemo(() => suggestionPersonId === undefined ? personSuggestions
     : personSuggestions.filter((item) => item.person_id === suggestionPersonId), [personSuggestions, suggestionPersonId]);
+  /** Suggestions the list should hold: grows with „Weitere laden“, a reload reads as many again. */
+  const [suggestionsWanted, setSuggestionsWanted] = useState(SUGGESTION_PAGE_SIZE);
+  /** The inbox searches or sorts by person: that needs the whole list. */
+  const [inboxNeedsAllSuggestions, setInboxNeedsAllSuggestions] = useState(false);
+  const [suggestionsLoadingMore, setSuggestionsLoadingMore] = useState(false);
+  const [suggestionsMoreError, setSuggestionsMoreError] = useState<string | null>(null);
+  /** Counts finished list loads, so suggestions opened on their own are read again afterwards. */
+  const [suggestionRevision, setSuggestionRevision] = useState(0);
   const [reviewSuggestions, setReviewSuggestions] = useState<ReviewSuggestion[]>([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(true);
   const [suggestionsPending, setSuggestionsPending] = useState(false);
@@ -309,7 +361,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   // Per-person batch suggestions: the primary way to review „Vorschläge“ once available.
   const [suggestionModeChoice, setSuggestionModeChoice] = useState<"person" | "groups">();
   const batchEnabled = active && !sharedReviewActive && !profileCorrection;
-  const perGroupCount = visiblePersonSuggestions.length + (suggestionPersonId === undefined ? reviewSuggestions.length : 0);
+  const perGroupCount = personSuggestionList.total + (suggestionPersonId === undefined ? reviewSuggestions.length : 0);
   const [batchVisible, setBatchVisible] = useState(false);
   const batch = usePersonBatchSuggestions({
     enabled: batchEnabled,
@@ -332,7 +384,12 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   // While Pro Person is still computing, „Einzelne Gruppen“ is shown. Once the person works with that list, it
   // stays: Pro Person then only offers itself instead of replacing the content under the pointer (P1-02).
   const [groupsInUse, setGroupsInUse] = useState(false);
-  const autoSuggestionMode = batchHasItems || (batchWaiting && perGroupCount === 0 && !suggestionsLoading && batch.state.loaded)
+  // Once shown, Pro Person stays while it reloads after a change: switching to the single groups for
+  // that moment unmounted it and lost the reviewer's place (seen groups, expanded faces).
+  const [personModeShown, setPersonModeShown] = useState(false);
+  const batchRefreshing = batchWaiting || (batch.state.loading && !batch.state.error);
+  const autoSuggestionMode = batchHasItems || (personModeShown && batchRefreshing)
+    || (batchWaiting && perGroupCount === 0 && !suggestionsLoading && batch.state.loaded)
     ? "person" : "groups";
   const suggestionMode: "person" | "groups" = proposalDetail ? "groups" : suggestionModeChoice
     ?? (groupsInUse ? "groups" : autoSuggestionMode);
@@ -341,6 +398,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     if (!groupsInUse && suggestionModeChoice === undefined && suggestionMode === "groups" && !batchHasItems) setGroupsInUse(true);
   };
   const nextBatchVisible = batchEnabled && workspaceView === "suggestions" && !proposalDetail && suggestionMode === "person";
+  useEffect(() => {
+    if (nextBatchVisible && batchHasItems) setPersonModeShown(true);
+  }, [batchHasItems, nextBatchVisible]);
   useEffect(() => setBatchVisible(nextBatchVisible), [nextBatchVisible]);
   const showSuggestionModes = !proposalDetail && batchEnabled && (batchHasItems || (batch.state.loaded && batch.state.pending && !batch.state.reviewable));
   const reviewClusterCounts = importReview?.group_counts;
@@ -407,6 +467,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const libraryRequests = useRef(new AbortController());
   const listRequestIdRef = useRef(0);
   const suggestionRequest = useRef<AbortController | null>(null);
+  const moreSuggestionsRequest = useRef<AbortController | null>(null);
   const suggestionLibrary = useRef<string | null>(null);
   const suggestionMutation = useRef<AbortSignal>();
   const suggestionPane = useRef<HTMLDivElement>(null);
@@ -690,6 +751,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     [scopedSections, windowRange.start, windowRange.end],
   );
   const hiddenBeforeCount = windowRange.start;
+  const archiveFacesMissing = selectedTarget?.type === "group" && reviewGroupDetails?.group_key === selectedReviewGroupKey
+    ? missingArchiveFaces(reviewGroupDetails) : 0;
   const hiddenSectionCount = scopedSections.length - windowRange.end;
 
   useEffect(() => {
@@ -843,7 +906,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     () => clusters.filter((cluster) => (cluster.person_name || "").trim()),
     [clusters],
   );
-  const suggestionCount = (batchHasItems ? batch.state.total : personSuggestions.length) + reviewSuggestions.length;
+  const suggestionCount = (batchHasItems ? batch.state.total : personSuggestionList.total) + reviewSuggestions.length;
   const archivedFaceCount = reviewGroups
     .filter((group) => group.group_key !== "unassigned")
     .reduce((sum, group) => sum + group.face_count, 0);
@@ -983,6 +1046,17 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     }
   });
 
+  // „Ohne Namen“ shows the proposed person of every open group and offers it in the name field,
+  // so it needs the whole (summary) list; „Vorschläge“ pages through it.
+  const needAllSuggestions = workspaceView === "open" || inboxNeedsAllSuggestions;
+  const suggestionDemand = useRef({ personId: suggestionPersonId, wanted: SUGGESTION_PAGE_SIZE });
+  suggestionDemand.current = {
+    personId: suggestionPersonId,
+    wanted: needAllSuggestions ? Infinity : Math.max(SUGGESTION_PAGE_SIZE, suggestionsWanted),
+  };
+  const suggestionPageReader = (personId: number | undefined): FetchSuggestionPage =>
+    (query, signal) => fetchPersonSuggestionPage({ ...query, personId }, signal);
+
   const loadSuggestions = React.useCallback(async function load() {
     if (suggestionMutation.current) return;
     if (suggestionRequest.current && !suggestionRequest.current.signal.aborted) {
@@ -991,15 +1065,27 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     }
     const request = new AbortController();
     suggestionRequest.current = request;
+    // A reload replaces the list; a page still loading for the old one is not needed.
+    moreSuggestionsRequest.current?.abort();
+    const { personId, wanted } = suggestionDemand.current;
     try {
       const [people, reviews] = await Promise.all([
-        fetchPersonSuggestions(request.signal), fetchReviewSuggestions(request.signal),
+        loadSuggestionList(suggestionPageReader(personId), wanted, request.signal), fetchReviewSuggestions(request.signal),
       ]);
       if (request.signal.aborted) return;
+      if (suggestionDemand.current.personId !== personId) {
+        // The scope changed while loading: read the list of the new scope instead.
+        followupSuggestions.current = true;
+        return;
+      }
       captureSuggestionAnchor();
       const sameLibrary = people.libraryId === suggestionLibrary.current;
       suggestionLibrary.current = people.libraryId;
-      if (!people.pending || !sameLibrary || people.reviewable) setPersonSuggestions(people.items);
+      if (!people.pending || !sameLibrary || people.reviewable) {
+        setPersonSuggestionList(people);
+        setSuggestionsMoreError(null);
+      }
+      setSuggestionRevision((revision) => revision + 1);
       setPersonSuggestionsBlocked(people.reviewable === false);
       setReviewSuggestions(people.libraryId ? reviews.filter((item) => item.library_id === people.libraryId) : reviews);
       setSuggestionsPending(people.pending);
@@ -1023,6 +1109,71 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       }
     }
   }, [captureSuggestionAnchor]);
+
+  /** Loads further pages of the list until `suggestionDemand` is met; a reload in flight takes precedence. */
+  const loadMoreSuggestions = React.useCallback(async () => {
+    const list = personSuggestionListRef.current;
+    const { personId, wanted } = suggestionDemand.current;
+    if (suggestionMutation.current || suggestionRequest.current || moreSuggestionsRequest.current
+      || list.nextCursor === null || list.items.length >= wanted) return;
+    const request = new AbortController();
+    moreSuggestionsRequest.current = request;
+    setSuggestionsLoadingMore(true);
+    setSuggestionsMoreError(null);
+    try {
+      const next = await continueSuggestionList(suggestionPageReader(personId), list, wanted, request.signal);
+      if (request.signal.aborted || personSuggestionListRef.current !== list || suggestionDemand.current.personId !== personId) return;
+      if (next.libraryId !== list.libraryId || next.pending !== list.pending) {
+        // Another library or a pass in progress: the full reload decides what stays reviewable.
+        void loadSuggestions();
+        return;
+      }
+      captureSuggestionAnchor();
+      setPersonSuggestionList(next);
+      if (next.generation !== list.generation) setSuggestionRevision((revision) => revision + 1);
+    } catch {
+      if (!request.signal.aborted) setSuggestionsMoreError("Weitere Vorschläge konnten nicht geladen werden.");
+    } finally {
+      if (moreSuggestionsRequest.current === request) {
+        moreSuggestionsRequest.current = null;
+        setSuggestionsLoadingMore(false);
+      }
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- reads the current demand through refs
+  }, [captureSuggestionAnchor, loadSuggestions]);
+
+  // Top the list up whenever it holds fewer suggestions than wanted. A failed page waits for
+  // „Erneut versuchen“ instead of retrying in a loop.
+  useEffect(() => {
+    if (!active || sharedReviewActive || profileCorrection || suggestionsMoreError || !suggestionsBootstrapped.current) return;
+    if (personSuggestionList.nextCursor === null) return;
+    if (personSuggestionList.items.length >= (needAllSuggestions ? Infinity : suggestionsWanted)) return;
+    void loadMoreSuggestions();
+  }, [active, loadMoreSuggestions, needAllSuggestions, personSuggestionList, profileCorrection, sharedReviewActive,
+    suggestionsMoreError, suggestionsWanted]);
+
+  const requestMoreSuggestions = React.useCallback((count: number) => {
+    setSuggestionsMoreError(null);
+    setSuggestionsWanted((wanted) => Math.max(wanted, count));
+  }, []);
+
+  // The server scopes the list to one person, so another person reads another list.
+  const loadedSuggestionScope = useRef(suggestionPersonId);
+  useEffect(() => {
+    if (loadedSuggestionScope.current === suggestionPersonId) return;
+    loadedSuggestionScope.current = suggestionPersonId;
+    moreSuggestionsRequest.current?.abort();
+    setPersonSuggestionList(EMPTY_SUGGESTION_LIST);
+    setSuggestionsWanted(SUGGESTION_PAGE_SIZE);
+    setSuggestionsMoreError(null);
+    if (!suggestionsBootstrapped.current) return;
+    if (active && !sharedReviewActive && !profileCorrection) {
+      setSuggestionsLoading(true);
+      void loadSuggestions();
+    } else {
+      suggestionsNeedRefresh.current = true;
+    }
+  }, [active, loadSuggestions, profileCorrection, sharedReviewActive, suggestionPersonId]);
 
   const cancelPendingNavigation = React.useCallback(() => {
     pendingNavigationClusterIdRef.current = null;
@@ -1107,7 +1258,11 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     const { signal } = libraryRequests.current;
     setLoadingArchive(groupKey);
     try {
-      const details = await fetchFaceReviewGroupFaces(groupKey, signal);
+      // Archive queues can hold thousands of faces: read them in pages; a reload reads as many as were shown.
+      const shown = reviewGroupDetailsRef.current;
+      const wanted = refresh && shown?.group_key === groupKey ? shown.faces.length : 0;
+      const details = await loadArchiveFaces((page) => fetchFaceReviewGroupFaces(groupKey, signal, page), null,
+        Math.max(FACE_REVIEW_GROUP_PAGE_SIZE, wanted), FACE_REVIEW_GROUP_PAGE_SIZE);
       if (signal.aborted || detailsRequestIdRef.current !== requestId) return;
       if (!details) throw new Error("Diese Archivkategorie ist nicht mehr verfügbar.");
       setReviewGroupDetails(details);
@@ -1122,6 +1277,27 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       if (!signal.aborted && detailsRequestIdRef.current === requestId) setLoadingArchive(null);
     }
   }, [loadClusterFaces]);
+
+  const loadMoreArchiveFaces = async () => {
+    const shown = reviewGroupDetailsRef.current;
+    if (!shown || archiveMoreLoading || missingArchiveFaces(shown) === 0) return;
+    const requestId = detailsRequestIdRef.current;
+    const { signal } = libraryRequests.current;
+    const groupKey = shown.group_key;
+    setArchiveMoreLoading(true);
+    try {
+      const details = await loadArchiveFaces((page) => fetchFaceReviewGroupFaces(groupKey, signal, page), shown,
+        shown.faces.length + FACE_REVIEW_GROUP_PAGE_SIZE, FACE_REVIEW_GROUP_PAGE_SIZE);
+      if (signal.aborted || detailsRequestIdRef.current !== requestId || reviewGroupDetailsRef.current !== shown) return;
+      if (details) setReviewGroupDetails(details);
+    } catch {
+      if (!signal.aborted && detailsRequestIdRef.current === requestId) {
+        setArchiveError({ group: groupKey, text: "Weitere Gesichter im Archiv konnten nicht geladen werden." });
+      }
+    } finally {
+      if (!signal.aborted) setArchiveMoreLoading(false);
+    }
+  };
 
   useEffect(() => {
     void loadSidebarData(false, true);
@@ -1144,6 +1320,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     groupPhotoRequest.current?.abort();
     suggestionPhotoRequest.current?.abort();
     suggestionRequest.current?.abort();
+    moreSuggestionsRequest.current?.abort();
     followupSuggestions.current = false;
     suggestionsBootstrapped.current = false;
     suggestionMutation.current = undefined;
@@ -1183,7 +1360,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     setPeopleStatus("idle");
     setWorkflowFeedback(null);
     setAssignmentRevision((value) => value + 1);
-    setPersonSuggestions([]);
+    setPersonSuggestionList(EMPTY_SUGGESTION_LIST);
+    setSuggestionsWanted(SUGGESTION_PAGE_SIZE);
+    setSuggestionsMoreError(null);
     setPersonSuggestionsBlocked(false);
     setReviewSuggestions([]);
     setSuggestionsPending(false);
@@ -1283,6 +1462,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       }
       liveRefreshTimerRef.current = window.setTimeout(() => {
         liveRefreshTimerRef.current = null;
+        // The reload after an own write may have caught up meanwhile: an accept whose change event
+        // arrived before its answer loaded the groups a second time (#317).
+        if (!needsCatchUpRefreshRef.current) return;
         void refreshVisibleData();
       }, delay);
     };
@@ -1906,7 +2088,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const removeAcceptedSuggestions = (clusterIds: number[]) => {
     captureSuggestionAnchor();
     const ids = new Set(clusterIds);
-    setPersonSuggestions((current) => current.filter((item) => !ids.has(item.cluster_id)));
+    setPersonSuggestionList((current) => withoutSuggestions(current, (item) => !ids.has(item.cluster_id)));
     setReviewSuggestions((current) => current.filter((item) => !ids.has(item.cluster_id)));
     const details = { ...clusterDetailsMapRef.current };
     ids.forEach((id) => delete details[id]);
@@ -1930,14 +2112,14 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     }, onPhotoConflict);
   };
 
-  const handleDismissSuggestion = (item: PersonSuggestion) => {
+  const handleDismissSuggestion = (item: PersonSuggestionSummary) => {
     if (personSuggestionsBlocked) return Promise.resolve(false);
     return runSuggestionAction("dismiss_person_suggestion", async () => {
       const { signal } = libraryRequests.current;
       await dismissPersonSuggestion(item);
       if (signal.aborted) return { message: "" };
       captureSuggestionAnchor();
-      setPersonSuggestions((items) => items.filter((current) => current.proposal_token !== item.proposal_token));
+      setPersonSuggestionList((current) => withoutSuggestions(current, (listed) => listed.proposal_token !== item.proposal_token));
       return { message: "Vorschlag verworfen. Die Gruppe bleibt unter „Ohne Namen“." };
     });
   };
@@ -2423,14 +2605,33 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const wholeGroupByDefault = !hasFaceSelection && canSelectWholeGroup && workspaceView === "open" && selectedTarget?.type === "cluster";
   const assignFaceIds = hasFaceSelection ? checkedFaceIds : wholeGroupByDefault ? actionSectionFaceIds : NO_FACE_IDS;
   const assignmentScopeEpoch = useAssignmentScopeEpoch(hasFaceSelection);
+  const [wholeGroupConfirm, setWholeGroupConfirm] = useState<{
+    clusterId: number | null; count: number; personName: string; run: () => void;
+  }>();
+  /** Runs a naming of the field's faces; a large group named without marks is confirmed first. */
+  const confirmWholeGroup = (personName: string, run: () => void) => {
+    if (wholeGroupByDefault && assignFaceIds.length > WHOLE_GROUP_CONFIRM_FACES) {
+      setWholeGroupConfirm({ clusterId: selectedClusterId, count: assignFaceIds.length, personName, run });
+    } else {
+      run();
+    }
+  };
+  // The question belongs to the group it was asked for.
+  useEffect(() => {
+    if (wholeGroupConfirm && (wholeGroupConfirm.clusterId !== selectedClusterId || hasFaceSelection)) setWholeGroupConfirm(undefined);
+  }, [hasFaceSelection, selectedClusterId, wholeGroupConfirm]);
   // A suggestion for the open group is offered in the name field only when it covers exactly the
   // faces the field acts on, so Enter never assigns faces the person did not mean.
+  // The list pages leave the faces out: the open group's suggestion is read on its own to compare them.
+  const matchingCandidate = profileCorrection || personSuggestionsBlocked || selectedClusterId === null || !assignFaceIds.length
+    ? undefined : personSuggestions.find((item) => item.cluster_id === selectedClusterId);
+  const matchingDetail = usePersonSuggestionDetail(matchingCandidate?.cluster_id ?? null, matchingCandidate, suggestionRevision).item;
   const matchingSuggestion = useMemo(() => {
-    if (profileCorrection || personSuggestionsBlocked || selectedClusterId === null || !assignFaceIds.length) return undefined;
+    if (!matchingDetail || matchingDetail.cluster_id !== matchingCandidate?.cluster_id) return undefined;
     const meant = new Set(assignFaceIds);
-    return personSuggestions.find((item) => item.cluster_id === selectedClusterId
-      && item.face_ids.length === meant.size && item.face_ids.every((id) => meant.has(id)));
-  }, [assignFaceIds, personSuggestions, personSuggestionsBlocked, profileCorrection, selectedClusterId]);
+    return matchingDetail.face_ids.length === meant.size && matchingDetail.face_ids.every((id) => meant.has(id))
+      ? matchingDetail : undefined;
+  }, [assignFaceIds, matchingCandidate?.cluster_id, matchingDetail]);
   // After an action the marked faces and with them the name field are gone. Keyboard work continues on
   // „Ganze Gruppe auswählen“ of the group that is open now instead of on the page start (P2-02).
   useEffect(() => {
@@ -2769,6 +2970,11 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   ]);
   const feedbackShown = Boolean(workflowFeedback) && reviewStatus === feedbackStatus;
   const suggestionPaneShown = workspaceView === "suggestions" && !sharedReviewActive && !profileCorrection;
+  // An opened proposal needs all its faces; the list only has its previews.
+  const openProposalClusterId = proposalDetail?.kind === "person" ? proposalDetail.clusterId : null;
+  const openPersonSuggestion = usePersonSuggestionDetail(openProposalClusterId,
+    openProposalClusterId === null ? undefined : personSuggestions.find((item) => item.cluster_id === openProposalClusterId),
+    suggestionRevision);
 
   useShortcuts?.({
     enabled: active && !sharedReviewActive && detailModal === null && faceGallery === null,
@@ -2879,7 +3085,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         {showSuggestionModes && <div className="person-batch-mode" role="group" aria-label="Vorschläge anzeigen">
           <button type="button" aria-pressed={suggestionMode === "person"} onClick={() => setSuggestionModeChoice("person")}>
             Pro Person {batchHasItems ? <b>{formatCount(batch.state.total)}</b>
-              : <span className="person-batch-mode__status">wird berechnet …</span>}
+              : <span className="person-batch-mode__status" title="In großen Bibliotheken kann das bis zu einer Minute dauern.">
+                wird berechnet …</span>}
           </button>
           <button type="button" aria-pressed={suggestionMode === "groups"} onClick={() => setSuggestionModeChoice("groups")}>
             Einzelne Gruppen {suggestionsLoading && !perGroupCount ? loadingCount : <b>{formatCount(perGroupCount)}</b>}
@@ -2901,7 +3108,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         </p>}
         {!proposalDetail && suggestionMode === "groups" && showSuggestionModes && !batchHasItems &&
           <p className="review-workflow-feedback__hint" role="status">
-            Pro Person wird noch berechnet. Bis dahin kannst du hier unter „Einzelne Gruppen“ schon Vorschläge prüfen.
+            Pro Person wird noch berechnet. In großen Bibliotheken kann das bis zu einer Minute dauern.
+            Bis dahin kannst du hier unter „Einzelne Gruppen“ schon Vorschläge prüfen.
           </p>}
         <div hidden={suggestionMode === "person" && !proposalDetail}
           onPointerDown={noteGroupsInUse} onKeyDown={noteGroupsInUse} onWheel={noteGroupsInUse}>
@@ -2910,6 +3118,14 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
           openProposal={proposalDetail}
           onNavigateProposal={(proposal) => onNavigateReview?.({ reviewView: "suggestions", personId: suggestionPersonId, proposal })}
           personSuggestions={visiblePersonSuggestions}
+          personSuggestionTotal={personSuggestionList.total}
+          morePersonSuggestions={personSuggestionList.nextCursor !== null}
+          loadingMorePersonSuggestions={suggestionsLoadingMore}
+          loadMoreError={suggestionsMoreError}
+          onLoadMorePersonSuggestions={requestMoreSuggestions}
+          onNeedAllPersonSuggestions={setInboxNeedsAllSuggestions}
+          openPersonSuggestion={openPersonSuggestion}
+          shown={suggestionPaneShown && (suggestionMode !== "person" || Boolean(proposalDetail))}
           personScoped={suggestionPersonId !== undefined}
           reviewSuggestions={reviewSuggestions}
           busy={isMutating}
@@ -3128,22 +3344,27 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
                   // Accepting records a suggestion acceptance, not a manual assignment.
                   onAccept: () => {
                     if (isMutating) return;
-                    // The accepted group leaves the list: continue with the next one, like after an assignment.
-                    workflowFallback.set(remainingScopeAfterSelection());
-                    noteReviewFocus();
-                    void handleAcceptSelectedPeople([{
-                      cluster_id: matchingSuggestion.cluster_id, person_id: matchingSuggestion.person_id,
-                      proposal_token: matchingSuggestion.proposal_token, face_ids: matchingSuggestion.face_ids,
-                      scope: "detail",
-                    }]).then((accepted) => {
-                      if (accepted) return;
-                      workflowFallback.clear();
-                      focusNextGroupUntil.current = undefined;
+                    confirmWholeGroup(labelOf(matchingSuggestion.person_name), () => {
+                      // The accepted group leaves the list: continue with the next one, like after an assignment.
+                      workflowFallback.set(remainingScopeAfterSelection());
+                      noteReviewFocus();
+                      void handleAcceptSelectedPeople([{
+                        cluster_id: matchingSuggestion.cluster_id, person_id: matchingSuggestion.person_id,
+                        proposal_token: matchingSuggestion.proposal_token, face_ids: matchingSuggestion.face_ids,
+                        scope: "detail",
+                      }]).then((accepted) => {
+                        if (accepted) return;
+                        workflowFallback.clear();
+                        focusNextGroupUntil.current = undefined;
+                      });
                     });
                   },
                 } : undefined}
                 onRetry={() => ensurePersonsLoaded(true)}
-                onAssign={(name) => void handleBatchAction("assign_person", assignFaceIds, name)}
+                onAssign={(name) => {
+                  const faceIds = assignFaceIds;
+                  confirmWholeGroup(labelOf(name), () => void handleBatchAction("assign_person", faceIds, name));
+                }}
               />}
 
             </header>
@@ -3197,6 +3418,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
                     >
                       Weitere {Math.min(SECTION_BATCH_SIZE, hiddenSectionCount)} Gruppen anzeigen
                     </button>
+                  )}
+                  {selectedTarget.type === "group" && hiddenSectionCount === 0 && archiveFacesMissing > 0 && (
+                    <ArchiveLoadMore loading={archiveMoreLoading} loaded={reviewGroupDetails?.faces.length ?? 0}
+                      missing={archiveFacesMissing} onLoad={() => void loadMoreArchiveFaces()} />
                   )}
                 </div>
               )}
@@ -3285,6 +3510,19 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         }} />}
 
       {active && <LibraryBusyNotice />}
+
+      {wholeGroupConfirm && <ConfirmActionDialog title="Ganze Gruppe zuordnen?"
+        confirmLabel={`Alle ${formatCount(wholeGroupConfirm.count)} Gesichter zuordnen`}
+        onClose={() => setWholeGroupConfirm(undefined)}
+        onConfirm={() => {
+          const confirmed = wholeGroupConfirm;
+          setWholeGroupConfirm(undefined);
+          confirmed.run();
+        }}>
+        <p>Ohne Markierung gilt „{wholeGroupConfirm.personName}“ für alle {formatCount(wholeGroupConfirm.count)} Gesichter
+          dieser Gruppe. Große Gruppen enthalten oft auch andere Personen: Markiere nur die passenden Gesichter
+          oder ordne die ganze Gruppe zu. Du kannst die Zuordnung danach rückgängig machen.</p>
+      </ConfirmActionDialog>}
 
       {!sharedReviewActive && faceGallery && (
         <FaceGroupGallery

@@ -22,13 +22,14 @@ interface HelpTourProps {
   emptyPhotoLibrary: boolean;
   introductionStep: number;
   introductionResumable: boolean;
+  introductionDone: boolean;
   onIntroductionStep: (index: number) => void;
   onIntroductionCompleted: () => void;
   onIntroductionSkipped: () => void;
 }
 
 export default function HelpTour({ onClose, onOpenPage, onAdvance, onReturnToTopics, onShowWorkspace, currentTopic, startIntroduction,
-  choosingTrip, emptyPhotoLibrary, introductionStep, introductionResumable, onIntroductionStep, onIntroductionCompleted,
+  choosingTrip, emptyPhotoLibrary, introductionStep, introductionResumable, introductionDone, onIntroductionStep, onIntroductionCompleted,
   onIntroductionSkipped }: HelpTourProps) {
   const [view, setView] = useState<View>(startIntroduction ? "introduction" : "menu");
   const [topic, setTopic] = useState(currentTopic);
@@ -115,15 +116,15 @@ export default function HelpTour({ onClose, onOpenPage, onAdvance, onReturnToTop
         </footer>
       </> : <div className="help-tour__content help-tour__menu">
         <label className="help-tour__topic">
-          <span>Thema</span>
+          <span>Hilfethema</span>
           <select value={topic} onChange={(event) => setTopic(event.target.value as HelpTopic)}>
             {topics.map(([key, { title }]) => <option key={key} value={key}>{title}</option>)}
           </select>
         </label>
-        <button type="button" className="help-tour__primary" onClick={() => show("topic")}>Tipps anzeigen</button>
+        <button type="button" className={introductionDone ? "help-tour__primary" : undefined} onClick={() => show("topic")}>Tipps anzeigen</button>
         <div className="help-tour__introduction">
-          <p>Wähle einen Bereich in der Hauptnavigation, um seine Übersicht zu öffnen. Die Pfeile neben dem Bereichsnamen führen zu früheren Ansichten.</p>
-          <button type="button" onClick={() => show("introduction")}>{introductionResumable ? "Einführung fortsetzen" : "Rundtour starten"}</button>
+          <button type="button" className={introductionDone ? undefined : "help-tour__primary"} onClick={() => show("introduction")}>
+            {introductionResumable ? "Einführung fortsetzen" : "Rundtour starten"}</button>
         </div>
       </div>}
     </section>

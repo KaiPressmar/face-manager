@@ -429,7 +429,10 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
         hasForward: position < furthestPosition.current, nativeForwardEntries: rememberedNativeEntries };
       if (!marker || wrongLibrary || marker.libraryId !== next.libraryId || marker.hasForward !== next.hasForward
         || nativeEntriesChanged || hash !== navigationHash(entry)) writeEntry(next, true);
-      activate(next, true, wrongLibrary ? undefined : snapshots.current.get(next.id));
+      // Editing the section in the address bar while on the settings page: the page scrolls to the section
+      // itself, so a restored scroll position (top) must not override that.
+      const settingsSectionEdit = !marker && !wrongLibrary && entry.page === "settings" && previous.entry.page === "settings";
+      activate(next, !settingsSectionEdit, wrongLibrary ? undefined : snapshots.current.get(next.id));
       setNotice(wrongLibrary ? OLD_LIBRARY_NOTICE : !cached && workspaceSelectionLimited(state) ? LIMITED_SELECTION_NOTICE : undefined);
     };
     const keyboard = (event: KeyboardEvent) => {
