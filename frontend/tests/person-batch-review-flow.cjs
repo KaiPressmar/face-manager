@@ -48,7 +48,7 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
 
   try {
     // Per-group proposals stay empty, so the batch is the only content of "Vorschläge".
-    await page.route('**/api/person-suggestions', (route) => route.fulfill({
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) => route.fulfill({
       headers: { 'X-Person-Suggestions-Pending': '0', 'X-Person-Suggestions-Reviewable': '1' }, json: [],
     }));
     await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));

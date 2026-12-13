@@ -15,6 +15,15 @@ export function isDirectorySort(value: unknown): value is DirectorySort {
 type SortStorage = Pick<Storage, "getItem" | "setItem">;
 
 /** The remembered order of this browser session; the name order when nothing valid is stored. */
+/** The session storage, or undefined where the browser blocks it (reading the property itself throws). */
+export function sessionSortStorage(): SortStorage | undefined {
+  try {
+    return typeof window === "undefined" ? undefined : window.sessionStorage;
+  } catch {
+    return undefined;
+  }
+}
+
 export function readDirectorySort(storage: SortStorage | undefined): DirectorySort {
   try {
     const stored = storage?.getItem(DIRECTORY_SORT_STORAGE_KEY);

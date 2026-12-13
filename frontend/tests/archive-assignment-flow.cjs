@@ -91,7 +91,52 @@ module.exports = async function archiveAssignmentFlow(browser, errors, newPage, 
   }
   await mixedLibraryAssignment(browser, errors, newPage, webBase);
   await reviewRecoveryFlow(browser, errors, newPage, webBase);
+  await pagedArchiveQueue(browser, errors, newPage, webBase);
 };
+
+/** „Aussortiert“ reads large queues in pages of 500 faces with the queue total (#317). */
+async function pagedArchiveQueue(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1280, 800, errors);
+  const total = 1200;
+  const faces = Array.from({ length: total }, (_, index) => ({
+    id: 50000 + index, image_id: 1 + index, cluster_id: 5001 + (index % 3), person_name: null, review_status: 'unknown_person',
+    bbox_x: 5, bbox_y: 5, bbox_w: 25, bbox_h: 25,
+  }));
+  const summary = { group_key: 'unknown_person', label: 'Unbekannte Personen', face_count: total, cluster_count: 3 };
+  const pages = [];
+  try {
+    await page.route('**/api/clusters-overview', (route) => route.fulfill({ json: {
+      clusters: [], review_groups: [summary], first_cluster: null,
+    } }));
+    await page.route('**/api/clusters', (route) => route.fulfill({ json: [] }));
+    await page.route('**/api/face-review-groups', (route) => route.fulfill({ json: [summary] }));
+    await page.route(/\/api\/faces\/\d+\/crop\?/, (route) => route.fulfill({
+      contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>',
+    }));
+    await page.route(/\/api\/face-review-groups\/unknown_person\/faces(\?.*)?$/, (route) => {
+      const url = new URL(route.request().url());
+      const limit = Number(url.searchParams.get('limit'));
+      const offset = Number(url.searchParams.get('offset'));
+      pages.push({ limit, offset });
+      assert.ok(limit > 0 && limit <= 500, `Unpaged archive request: ${url.search}`);
+      return route.fulfill({ json: { ...summary, faces: faces.slice(offset, offset + limit), total, offset, limit } });
+    });
+
+    await page.goto(`${webBase}/#/gesichter-pruefen/kategorie/unknown_person`);
+    await page.getByText('500 von 1.200 Gesichtern geladen', { exact: true }).waitFor();
+    const more = page.getByRole('button', { name: /^Weitere \d+ Gesichter laden$/ });
+    while (await more.count()) {
+      await more.click().catch(() => undefined);
+      await page.waitForTimeout(150);
+    }
+    await more.waitFor({ state: 'detached' });
+    assert.equal(await page.getByText(/von 1\.200 Gesichtern geladen/).count(), 0);
+    assert.deepEqual(pages.map((item) => item.offset), [0, 500, 1000], 'Archive pages were read twice or skipped');
+    console.log('PASS archive paging: large queues load 500 faces at a time with the total and „Weitere Gesichter laden“');
+  } finally {
+    await page.close();
+  }
+}
 
 async function mixedLibraryAssignment(browser, errors, newPage, webBase) {
   const page = await newPage(browser, 1280, 800, errors);

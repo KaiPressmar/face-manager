@@ -101,20 +101,24 @@ def save_snapshot(snapshot) -> bool:
     }
     # Encode record by record: each call holds the interpreter only briefly.
     compressor = zlib.compressobj(6, zlib.DEFLATED, 31)
-    parts = []
-    size = 0
-    count = 0
+
+    def encode(record):
+        return compressor.compress(json.dumps(record, default=_plain, separators=(",", ":")).encode() + b"\n")
+
+    parts, size, count = [], 0, 0
     for record in [header, *_records(snapshot)]:
         count += 1
-        part = compressor.compress(json.dumps(record, default=_plain, separators=(",", ":")).encode() + b"\n")
-        size += len(part)
-        parts.append(part)
+        parts.append(encode(record))
+        size += len(parts[-1])
         if size > MAX_FILE_BYTES:
-            logger.warning("Face scores not stored: more than %d MB", MAX_FILE_BYTES // (1024 * 1024))
-            discard_snapshot()
-            return False
-    parts.append(compressor.compress(json.dumps(["end", None, count]).encode() + b"\n"))
-    parts.append(compressor.flush())
+            break
+    else:
+        parts += [encode(["end", None, count]), compressor.flush()]
+        size += len(parts[-2]) + len(parts[-1])
+    if size > MAX_FILE_BYTES:
+        logger.warning("Face scores not stored: more than %d MB", MAX_FILE_BYTES // (1024 * 1024))
+        discard_snapshot()
+        return False
     path = store_path()
     temporary = None
     try:

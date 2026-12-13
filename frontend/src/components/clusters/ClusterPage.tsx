@@ -293,6 +293,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const reviewGroupDetailsRef = useRef(reviewGroupDetails);
   reviewGroupDetailsRef.current = reviewGroupDetails;
   const [archiveMoreLoading, setArchiveMoreLoading] = useState(false);
+  const archiveMoreRequest = useRef(false);
   const [persons, setPersons] = useState<PersonOption[]>([]);
   const profileName = profileId === undefined ? undefined
     : persons.find((person) => person.id === profileId)?.name;
@@ -1280,7 +1281,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
 
   const loadMoreArchiveFaces = async () => {
     const shown = reviewGroupDetailsRef.current;
-    if (!shown || archiveMoreLoading || missingArchiveFaces(shown) === 0) return;
+    if (!shown || archiveMoreRequest.current || missingArchiveFaces(shown) === 0) return;
+    archiveMoreRequest.current = true;
     const requestId = detailsRequestIdRef.current;
     const { signal } = libraryRequests.current;
     const groupKey = shown.group_key;
@@ -1295,6 +1297,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         setArchiveError({ group: groupKey, text: "Weitere Gesichter im Archiv konnten nicht geladen werden." });
       }
     } finally {
+      archiveMoreRequest.current = false;
       if (!signal.aborted) setArchiveMoreLoading(false);
     }
   };

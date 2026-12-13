@@ -19,7 +19,7 @@ import FullscreenImageGallery from "../people/FullscreenImageGallery";
 import FavoriteToggle, { FavoriteHeartIcon } from "../shared/FavoriteToggle";
 import PersonBatchDismissals from "./PersonBatchDismissals";
 import {
-  DIRECTORY_SORTS, type DirectorySort, directorySortParam, isDirectorySort, readDirectorySort, writeDirectorySort,
+  DIRECTORY_SORTS, type DirectorySort, directorySortParam, isDirectorySort, readDirectorySort, sessionSortStorage, writeDirectorySort,
 } from "./personDirectorySort";
 import PersonManagement, { type PersonChangeOutcome } from "./PersonManagement";
 import PersonReviewOverview from "./PersonReviewOverview";
@@ -185,7 +185,7 @@ export default function PersonDirectory({
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [needsReviewOnly, setNeedsReviewOnly] = useState(false);
-  const [sort, setSort] = useState<DirectorySort>(() => readDirectorySort(window.sessionStorage));
+  const [sort, setSort] = useState<DirectorySort>(() => readDirectorySort(sessionSortStorage()));
   const [reviewCounts, setReviewCounts] = useState<PersonReviewCounts>();
   const [notice, setNotice] = useState<{ message: string; actionId?: string; error?: boolean }>();
   const reviewNameCount = usePersons().filter((candidate) => candidate.needsReview).length;
@@ -372,7 +372,7 @@ export default function PersonDirectory({
   const changeSort = (value: string) => {
     if (!isDirectorySort(value)) return;
     setSort(value);
-    writeDirectorySort(window.sessionStorage, value);
+    writeDirectorySort(sessionSortStorage(), value);
   };
   const noticeBox = notice && (
     <div className="person-directory__notice" role={notice.error ? "alert" : "status"}>

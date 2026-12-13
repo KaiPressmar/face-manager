@@ -2102,7 +2102,7 @@ async function reviewInboxFlow(browser, errors) {
   const acceptRequests = [];
   let listing = [proposal];
   try {
-    await page.route('**/api/person-suggestions', async (route) => {
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, async (route) => {
       await initialListing.ready;
       await route.fulfill({ json: listing });
     });
@@ -2659,7 +2659,7 @@ async function suggestionRefreshFlow(browser, errors) {
   let pending = false;
   const accepted = new Set();
   try {
-    await page.route('**/api/person-suggestions', (route) => route.fulfill({
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) => route.fulfill({
       headers: { 'X-Person-Suggestions-Pending': pending ? '1' : '0', 'X-Assignment-Library-Id': 'fixture' },
       json: pending ? [] : proposals.filter((item) => !accepted.has(item.cluster_id)),
     }));
@@ -2686,7 +2686,7 @@ async function suggestionRefreshFlow(browser, errors) {
     assert.ok(startingScroll > 100);
     await row.click();
     await action.and(detail.locator('button:enabled')).waitFor();
-    const pendingResponse = page.waitForResponse((response) => response.url().endsWith('/api/person-suggestions')
+    const pendingResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/person-suggestions'
       && response.headers()['x-person-suggestions-pending'] === '1');
     await action.click();
     await (await pendingResponse).finished();

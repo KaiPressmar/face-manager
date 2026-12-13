@@ -40,7 +40,7 @@ module.exports = async function reviewPersonSearchFlow(browser, errors, newPage,
   };
   try {
     await page.route('**/api/persons', (route) => route.fulfill({ json: people }));
-    await page.route('**/api/person-suggestions', (route) => route.fulfill({
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) => route.fulfill({
       headers: {
         'X-Assignment-Library-Id': libraryId,
         'X-Person-Suggestions-Pending': '0',
