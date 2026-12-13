@@ -102,6 +102,71 @@ Neue Regeln sollen zunächst im Hintergrund ausschließlich zählen. Ausgewertet
 - **Enge Porträts.** Der begrenzte zweite CPU-Detektorversuch verbessert die Erkennung im 45-Bilder-Satz von 2 auf 38 mittige Gesichter. Er ergänzt 36 einzelne eindeutige Treffer. In den beiden weiteren Fällen mit mehrdeutigen Boxen bleibt es bei der bisherigen Erkennung. Drei echte Gruppenfotos und ihre verkleinerten Fassungen behalten 2, 3 und 3 Treffer. Zwei gesichtslose Kontrollen erhielten keine neuen Boxen. Die bestehende Fehlerkennung auf einem Sudoku blieb gleich. Im Import und in der manuellen Vorschau läuft der Zusatzversuch bei geeigneten Bildern nur ohne gültigen Treffer des Hauptlaufs. Die Freigabe gilt für den dynamischen Desktop-CPU-Detektor. Die beschleunigte Desktop-Erkennung braucht eine eigene Abnahme.
 - **Aufnahmegewichtung.** In den fünf geordneten Kopien-Stresstests verschwanden alle 780 verpassten richtigen Paare. Nach gemischtem Import blieben je 504–936 übrig. Die bisherigen LFW- und Faces94-Abnahmen änderten sich in der Prüfung der Aufnahmegewichtung nicht. Ein weiterer Prototyp für automatische Nachprüfung nutzte zwei unabhängige Kreuztreffer, gegenseitige Nachbarschaft und Abstand zum nächsten Konkurrenten. Er lieferte in beiden Foto-Splits und allen zehn großen synthetischen Varianten keinen brauchbaren Kandidaten. Die Regel ist deshalb ein Experiment.
 
+## Verwandte und ähnlich aussehende Personen
+
+Dieser Abschnitt misst, ob Verwandte miteinander verwechselt oder zusammengelegt werden: bei den Stapelvorschlägen für Personen, bei der Gruppierung unbenannter Gesichter und bei einer gemischten Gruppe. Das [Messprogramm](../../scripts/benchmark-face-lookalikes.py) nutzt das echte Gesichtsmodell der Anwendung (`FaceModel`, `buffalo_l` mit den fest hinterlegten Prüfsummen, Detektor 320 Pixel wie bei den anderen Prüfungen) und die echten Programmpfade (`_vote`, `_winners`, `_qualifies`, `_detect_foreign_groups`, `_rank_outliers`, `cluster_inbox_faces`). Es wertet nur aus und ändert keinen Anwendungscode.
+
+### Daten und Nutzungsbedingungen
+
+Grundlage ist LFW (Labeled Faces in the Wild, Huang et al., UMass Amherst, 2007) in der Hugging-Face-Spiegelung `logasja/lfw`, festgelegt auf Revision `0ee47979927a48dadf11083cb53b51439fa92dc9`. Die Datei `data/train-00000-of-00001.parquet` (13.233 Bilder, 5.749 Identitäten) hat SHA-256 `40a011f060ab5f67b9363c5bcf228a7bcde1d871e313717d7967fe592684f91b`. Das Programm lädt sie beim Start in ein frei gewähltes Zwischenverzeichnis und bricht bei abweichender Prüfsumme ab.
+
+- **Erlaubt:** die Datei lokal zu Forschungszwecken laden und auswerten, Programm, Verwandtschaftsliste ([`lookalike-families.json`](../../scripts/lookalike-families.json), nur die öffentlichen LFW-Bezeichnungen) und aggregierte Zahlen im Repository zu veröffentlichen.
+- **Nicht erlaubt bzw. nicht geklärt:** LFW trägt keine ausdrückliche Lizenz, die Weitergabe der Fotos ist nicht geregelt. Deshalb gehören weder Bilder noch Embeddings noch die NPZ-Zwischenstände ins Repository oder in einen Anhang. Sie bleiben im Zwischenverzeichnis.
+- Geprüft und verworfen wurden FIW, KinFaceW, FG-NET und AgeDB: Sie sind nur für die Forschung freigegeben und haben keine klaren Weitergabebedingungen. **Ein frei weitergebbarer Datensatz mit Kindern oder Geschwistern in unterschiedlichem Alter wurde nicht gefunden. Kleine Kinder und Geschwister lassen sich mit öffentlich weitergebbaren Daten daher nicht auswerten.** Diese Fälle lassen sich nur an der eigenen Bibliothek messen (siehe unten).
+
+### Methode
+
+- **Auswahl (Startwert 20261213):** 28 Identitäten aus 13 Verwandtschaftsgruppen (höchstens 60 Gesichter je Identität), 158 Hintergrundpersonen mit mindestens 10 Bildern (höchstens 20) und 800 Einzelbilder als unverwandte Unbekannte. Das sind 3.488 Gesichter aus 979 Identitäten. Je Bild zählt das Gesicht, das der Bildmitte am nächsten liegt.
+- **Stapelvorschläge, beide benannt:** Die Hälfte der Gesichter jeder Person ist benannt, die andere Hälfte wird abgefragt. Gezählt wird, ob der Vorschlag richtig, an den Verwandten, an Dritte oder gar nicht geht.
+- **Stapelvorschläge, ein Verwandter unbekannt:** Alle Gesichter einer Person werden abgefragt, die Verwandten und alle anderen sind benannt.
+- **Unverwandte Unbekannte:** 800 Einzelbilder gegen alle benannten Personen.
+- **Gruppierung unbenannt:** Alle 3.488 Gesichter laufen durch `cluster_inbox_faces` mit dem aus der Standardschwelle 0,5 abgeleiteten Profil. Gemessen werden BCubed-Präzision und -Recall und Gruppen, die Verwandte mischen.
+- **Gemischte Gruppe:** Zu den Gesichtern einer Person kommen 3 oder 5 Gesichter eines Verwandten oder eines Fremden in dieselbe benannte Gruppe. Gezählt wird, wie viele davon unter den ersten k Auffälligen des Rankings stehen und wie viele als fremde Gruppe gemeldet werden.
+- Fünf Durchgänge (Startwerte 0–4) mischen die Aufteilung benannt/abgefragt, die Zahlen sind Summen über alle fünf.
+
+### Ergebnisse (5 Startwerte, `buffalo_l`, CPU)
+
+Abstände sind 1 − Kosinusähnlichkeit der Personenmittelpunkte. Ein Gesicht liegt im Median 0,18 (p90 0,23) von seinem eigenen Mittelpunkt entfernt. Unverwandte Personen liegen mindestens 0,644 auseinander (p1 0,82, p5 0,88, Median 0,99). Verwandte: Serena/Venus Williams 0,549, George W./Jeb Bush 0,583, George W./George H. W. Bush 0,703, H. W./Jeb 0,722, Redgrave 0,776, Schumacher 0,781, Charles/Harry 0,828, Hawn/Hudson 0,855, Voight/Jolie 0,885. Der Stimmradius der Vorschläge liegt bei 0,5.
+
+| Versuch | Ergebnis |
+| --- | --- |
+| Stapelvorschläge, beide benannt (680 Abfragen) | 418 richtig, 262 ohne Vorschlag, 0 an den Verwandten, 0 an Dritte |
+| Stapelvorschläge, ein Verwandter unbekannt (1.270 Abfragen) | 1.265 ohne Vorschlag, 5 an den Verwandten (0,4 %), 0 an Dritte |
+| Unverwandte Einzelbilder (4.000 Abfragen) | 0 Vorschläge |
+| Gruppierung unbenannt (3.488 Gesichter) | 1.028 Gruppen, BCubed-Präzision 0,9987, Recall 0,952, 3 unreine Gruppen (32 Gesichter), 1 Gruppe mit Verwandten (2 Gesichter) |
+| Gemischte Gruppe, Verwandter, 3 eingestreut (60 Fälle) | 150 von 180 unter den ersten 3 Auffälligen, 0 als fremde Gruppe gemeldet |
+| Gemischte Gruppe, Verwandter, 5 eingestreut (55 Fälle) | 167 von 275 unter den ersten 5 Auffälligen, 0 als fremde Gruppe gemeldet |
+| Gemischte Gruppe, Fremder, 3 / 5 eingestreut (je 45 Fälle) | 130 von 135 / 216 von 225 unter den ersten k Auffälligen, 0 als fremde Gruppe gemeldet |
+
+Die Vorbereitung der 3.488 Bilder (Gesichtserkennung und Embeddings) dauerte 711 s auf einem geteilten 4-Kern-Rechner, die Auswertung wenige Minuten.
+
+### Deutung
+
+- Erwachsene Verwandte liegen näher beieinander als typische Fremde, aber keines der Paare liegt innerhalb des Stimmradius von 0,5. Die vorhandenen Regeln für Stimmen und Abstand zum Zweitbesten halten: Sind beide benannt, geht kein Vorschlag an den Verwandten. Ist ein Verwandter unbekannt, entsteht in 0,4 % der Abfragen ein Vorschlag an den anderen, in allen übrigen Fällen keiner.
+- Die unbenannte Gruppierung vermischt Verwandte praktisch nicht (eine Gruppe mit zwei Gesichtern).
+- Die Schwachstelle ist eine bereits gemischte benannte Gruppe: Das Ranking der Auffälligen zeigt die eingestreuten Gesichter überwiegend vorn (Verwandte 83 % bzw. 61 %, Fremde 96 %), aber die heutige Erkennung fremder Teilgruppen meldet in keinem Fall eine Gruppe. Verwandte sind dort schwerer zu erkennen als Fremde.
+- Grenzen: nur Erwachsene und Prominente, überwiegend Pressefotos, kleine Gruppen von 1 bis 60 Gesichtern je Verwandtem, nur ein Gesicht je Bild. **Kleine Kinder und Geschwister im Wachstum sind damit nicht abgedeckt.**
+
+### Eigene Bibliothek (Kinder, Geschwister)
+
+Das Programm liest die Bibliothek ausschließlich lesend (`mode=ro`) aus `DATA_DIR/database.sqlite`, importiert keinen Anwendungscode auf sie und gibt nur Zähler und Abstände aus. Die Namen dienen allein zum Auffinden der Personen und erscheinen weder in der Ausgabe noch im Bericht. Paare heißen dort nur „1“, „2“ usw. Dateinamen, Pfade, Kennungen und Bilder werden nie ausgegeben. Es werden nur Gesichter eines Einbettungsraums verglichen, bis zu 200 je Person und bis zu 150 Hintergrundpersonen mit je höchstens 20 Gesichtern. Bei einer laufenden Anwendung die Datenbank vorher kopieren.
+
+```bash
+backend/.venv/bin/python scripts/benchmark-face-lookalikes.py --cache /tmp/fm-lookalikes \
+  --private-library /pfad/zum/datenverzeichnis --pairs "Anna:Bernd,Clara:Dora" \
+  --output /tmp/fm-lookalikes/private-report.json
+```
+
+### Reproduktion der öffentlichen Messung
+
+```bash
+backend/.venv/bin/python -m pip install --target /tmp/fm-lookalikes/pylib pyarrow
+backend/.venv/bin/python scripts/benchmark-face-lookalikes.py --cache /tmp/fm-lookalikes \
+  --pylib /tmp/fm-lookalikes/pylib --output /tmp/fm-lookalikes/report.json
+```
+
+Der erste Lauf lädt das Parquet und die `buffalo_l`-Gewichte in das Zwischenverzeichnis (`HOME` und `FACE_MANAGER_DATA_DIR` zeigen für diesen Lauf dorthin, die eigenen Daten bleiben unberührt) und speichert die Embeddings; weitere Läufe mit demselben Verzeichnis nutzen sie wieder und dauern nur die Auswertung. Der Bericht (JSON) enthält ausschließlich aggregierte Zahlen und die LFW-Namen der Verwandtschaftsliste. Der Test `backend/tests/test_benchmark_lookalikes.py` prüft die reinen Teile ohne Netzwerk.
+
 ## Reproduktion
 
 Die [Streaming-Prüfung](../../scripts/benchmark-face-streaming.py) läuft mit der vorhandenen Backend-Umgebung und erzeugt die synthetischen Daten bei jedem Start. Optional vergleicht sie lokale Foto-Embeddings im Format des bisherigen Benchmarks. Die [Fotoprüfung](../../scripts/benchmark-face-hard-cases.py) liest ein beschriftetes Bildarchiv und die lokal vorhandenen `buffalo_l`-Gewichte. Die NPZ-Datei bleibt lokal außerhalb des Repositorys. Beide Programme schreiben aggregierte JSON-Werte auf die Standardausgabe.

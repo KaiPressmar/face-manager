@@ -1,0 +1,23 @@
+{
+  "description": "Public figures in the LFW data set who are relatives of each other. Only the identity labels of the data set are listed; no photos or embeddings belong in the repository.",
+  "source": {
+    "dataset": "Labeled Faces in the Wild (Huang et al., UMass Amherst, 2007)",
+    "mirror": "https://huggingface.co/datasets/logasja/lfw",
+    "label_note": "Names are the LFW identity labels. The relationships are publicly documented family ties between public figures (parents/children, siblings, twins)."
+  },
+  "families": {
+    "bush": ["George_W_Bush", "George_HW_Bush", "Jeb_Bush"],
+    "williams": ["Serena_Williams", "Venus_Williams"],
+    "schumacher": ["Michael_Schumacher", "Ralf_Schumacher"],
+    "windsor": ["Prince_Charles", "Prince_Harry", "Prince_William"],
+    "hawn_hudson": ["Goldie_Hawn", "Kate_Hudson"],
+    "redgrave": ["Vanessa_Redgrave", "Lynn_Redgrave"],
+    "paltrow_danner": ["Gwyneth_Paltrow", "Blythe_Danner"],
+    "voight_jolie": ["Jon_Voight", "Angelina_Jolie"],
+    "olsen": ["Mary-Kate_Olsen", "Ashley_Olsen"],
+    "douglas": ["Michael_Douglas", "Kirk_Douglas"],
+    "earnhardt": ["Dale_Earnhardt", "Dale_Earnhardt_Jr"],
+    "sheen": ["Martin_Sheen", "Charlie_Sheen"],
+    "ross": ["Diana_Ross", "Tracee_Ellis_Ross"]
+  }
+}
