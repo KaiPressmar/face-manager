@@ -172,6 +172,8 @@ module.exports = async function favoritesFlow(browser, errors, newPage, webBase)
     saved = page.waitForResponse(savingFilter);
     await dialog.getByRole('button', { name: '„Favoriten-Testfilter“ löschen', exact: true }).click();
     assert.ok((await saved).ok());
+    // The dialog ignores Escape while the deletion is still being applied.
+    await dialog.getByText('Filter gelöscht.', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
     await setFilter(false);

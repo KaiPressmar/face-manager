@@ -47,9 +47,36 @@ module.exports = async function photoSearchFlow(browser, errors, newPage, webBas
     const stalledRequest = page.waitForRequest((request) => new URL(request.url()).searchParams.get('search') === stale);
     await search.fill(stale);
     await stalledRequest;
+    // While the new search runs, the previous photos stay visible, dimmed and inert; no skeleton replaces them.
+    const grid = page.locator('.image-grid-viewport');
+    await grid.and(page.locator('[aria-busy="true"]')).waitFor();
+    await photo.and(page.locator(':disabled')).waitFor();
+    assert.equal(await page.locator('.skeleton-card').count(), 0, 'A new search replaced the photos with skeletons');
+    await page.getByText('Treffer werden ermittelt …', { exact: true }).waitFor();
+    await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('.image-grid-viewport')).opacity) < 0.6);
     await search.fill(target.filename.toUpperCase());
     await photo.and(page.locator(':enabled')).waitFor();
     releaseSlowResponse();
+
+    // Person filter chips: visible border, one tab stop, arrow-key roving.
+    const toggle = page.getByRole('button', { name: 'Filter und Sortierung', exact: true });
+    const chips = page.locator('[data-workspace-page="people"] .person-filter__chip:not(.person-filter__chip--more):not(.filter-bar__categories *)');
+    if (!await chips.first().isVisible()) await toggle.click();
+    await chips.first().waitFor();
+    assert.ok(await chips.count() >= 2, 'Fixture offers at least two person filter chips');
+    const stops = await chips.evaluateAll((nodes) => nodes.filter((node) => node.tabIndex === 0).length);
+    assert.equal(stops, 1, 'The chip group is one tab stop');
+    const unselected = chips.locator('xpath=self::*[not(contains(@class,"person-filter__chip--active"))]').first();
+    assert.notEqual(await unselected.evaluate((node) => getComputedStyle(node).borderTopColor), 'rgba(0, 0, 0, 0)',
+      'Unselected chips have a visible border');
+    const firstChip = chips.nth(0);
+    await firstChip.evaluate((node) => node.focus());
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await chips.nth(1).evaluate((node) => document.activeElement === node), true);
+    await page.keyboard.press('Home');
+    assert.equal(await firstChip.evaluate((node) => document.activeElement === node), true);
+    await page.keyboard.press('End');
+    assert.equal(await chips.last().evaluate((node) => document.activeElement === node), true);
 
     await page.setViewportSize({ width: 320, height: 680 });
     await search.fill('Kein Treffer für %_');

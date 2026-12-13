@@ -115,6 +115,8 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [rovingChip, setRovingChip] = useState("");
+  const chipButtons = useRef(new Map<string, HTMLButtonElement>());
   const filtersId = useId();
   const filtersPanel = useRef<HTMLDivElement>(null);
   const filtersToggle = useRef<HTMLButtonElement>(null);
@@ -186,6 +188,30 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
     : filteredPersons.slice(0, COLLAPSED_LIMIT);
   const additionalCount = filteredPersons.length - COLLAPSED_LIMIT;
 
+  // The chip group is one tab stop: arrows, Home and End move between its chips. The search field and
+  // the "weitere Personen" toggle stay ordinary tab stops. "" stands for the "Alle" chip.
+  const showUnassignedChip = persons.includes(UNASSIGNED_FILTER_VALUE) || selectedSet.has(UNASSIGNED_FILTER_VALUE);
+  const chipOrder = ["", ...visiblePersons, ...(showUnassignedChip ? [UNASSIGNED_FILTER_VALUE] : [])];
+  const chipStop = chipOrder.includes(rovingChip) ? rovingChip
+    : selectedPersons.length ? chipOrder.find((name) => name && selectedSet.has(name)) ?? "" : "";
+  const chipRef = (name: string) => (element: HTMLButtonElement | null) => {
+    if (element) chipButtons.current.set(name, element);
+    else chipButtons.current.delete(name);
+  };
+  const moveChipFocus = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const current = chipOrder.findIndex((name) => chipButtons.current.get(name) === (event.target as Element));
+    if (current < 0) return;
+    const last = chipOrder.length - 1;
+    const next = event.key === "ArrowRight" || event.key === "ArrowDown" ? Math.min(last, current + 1)
+      : event.key === "ArrowLeft" || event.key === "ArrowUp" ? Math.max(0, current - 1)
+      : event.key === "Home" ? 0 : event.key === "End" ? last : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    setRovingChip(chipOrder[next]);
+    chipButtons.current.get(chipOrder[next])?.focus();
+  };
+
   const togglePerson = (person: string) => {
     if (selectedSet.has(person)) {
       onPersonsChange(selectedPersons.filter((entry) => entry !== person));
@@ -201,7 +227,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
 
   return (
     <section className={photoTools ? "filter-bar filter-bar--photos" : "filter-bar"}
-      aria-label="Filter und Sortierung"
+      aria-label="Suche und Filter"
       onKeyDown={photoPanel && filtersOpen ? (event) => {
         if (event.key !== "Escape" || (event.target as Element).closest('[aria-modal="true"]')) return;
         if (!filtersPanel.current?.contains(event.target as Node) && event.target !== filtersToggle.current) return;
@@ -288,7 +314,11 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
           )}
         </div>
         <div className="filter-bar__person-options">
-          <div className="filter-bar__chips" role="group" aria-label="Nach Personen filtern">
+          <div className="filter-bar__chips" role="group" aria-label="Nach Personen filtern" onKeyDown={moveChipFocus}
+            onFocus={(event) => {
+              const name = chipOrder.find((entry) => chipButtons.current.get(entry) === (event.target as Element));
+              if (name !== undefined) setRovingChip(name);
+            }}>
             <span className="filter-bar__row-label">Personen</span>
             {orderedPersons.length > SEARCH_THRESHOLD && (
               <input
@@ -301,6 +331,8 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
               />
             )}
             <button
+              ref={chipRef("")}
+              tabIndex={chipStop === "" ? 0 : -1}
               className={
                 selectedPersons.length === 0
                   ? "person-filter__chip person-filter__chip--active"
@@ -319,6 +351,8 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
               return (
               <button
                 key={person}
+                ref={chipRef(person)}
+                tabIndex={chipStop === person ? 0 : -1}
                 onClick={() => togglePerson(person)}
                 aria-pressed={selectedSet.has(person)}
                 className={`person-filter__chip${
@@ -348,7 +382,9 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
             {query && filteredPersons.length === 0 && (
               <span className="filter-bar__hint">Keine Person passt zu „{search}“.</span>
             )}
-            {(persons.includes(UNASSIGNED_FILTER_VALUE) || selectedSet.has(UNASSIGNED_FILTER_VALUE)) && <button
+            {showUnassignedChip && <button
+              ref={chipRef(UNASSIGNED_FILTER_VALUE)}
+              tabIndex={chipStop === UNASSIGNED_FILTER_VALUE ? 0 : -1}
               className={`person-filter__chip${
                 selectedSet.has(UNASSIGNED_FILTER_VALUE) ? " person-filter__chip--active" : ""
               }`}

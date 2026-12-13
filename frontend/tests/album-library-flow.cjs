@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 async function albumLibraryFlow(browser, errors, newPage, webBase) {
   const page = await newPage(browser, 1280, 900, errors);
   const cards = page.locator('[data-image-id]');
-  const filters = page.getByRole('region', { name: 'Filter und Sortierung' });
+  const filters = page.getByRole('region', { name: 'Suche und Filter' });
   const library = page.getByRole('dialog', { name: 'Fotoalben' });
   const picker = page.getByRole('dialog', { name: 'Zum Album hinzufügen' });
   const createDialog = page.getByRole('dialog', { name: 'Album erstellen' });
@@ -15,6 +15,12 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await picker.getByRole('textbox', { name: 'Albumname' }).fill(name);
     await picker.getByRole('button', { name: 'Album erstellen', exact: true }).click();
     await picker.waitFor({ state: 'hidden' });
+  };
+  // Rarely used selection actions live in the toolbar's "Mehr" menu.
+  const more = page.getByRole('button', { name: 'Mehr', exact: true });
+  const moreAction = async (name) => {
+    if (await more.getAttribute('aria-expanded') !== 'true') await more.click();
+    await page.getByRole('group', { name: 'Weitere Auswahlaktionen' }).getByRole('button', { name, exact: true }).click();
   };
   const selectCard = (index) => cards.nth(index).getByRole('button', { name: / auswählen$/ }).click();
   const edit = (name) => library.getByRole('button', { name: `Album ${name} bearbeiten`, exact: true }).click();
@@ -59,13 +65,12 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await page.keyboard.press('Escape');
     await preview.and(page.locator(':focus')).waitFor();
     await page.getByRole('status').filter({ hasText: '3 ausgewählt' }).waitFor();
-    await page.getByRole('button', { name: 'Auswahl aufheben', exact: true }).click();
+    await moreAction('Auswahl aufheben');
     await page.getByRole('status').filter({ hasText: '0 ausgewählt' }).waitFor();
     await selectCard(0);
     await selectCard(1);
     await page.getByRole('status').filter({ hasText: '2 ausgewählt' }).waitFor();
-    const compareButton = page.getByRole('button', { name: 'Fotos vergleichen', exact: true });
-    await compareButton.click();
+    await moreAction('Fotos vergleichen');
     const comparison = page.getByRole('dialog', { name: 'Fotos vergleichen' });
     const zoom = comparison.getByRole('combobox', { name: /^Zoom für/ });
     await comparison.waitFor();
@@ -82,13 +87,30 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     assert.equal(await comparison.evaluate(node => node.scrollWidth - node.clientWidth), 0);
     await page.keyboard.press('Escape');
     await comparison.waitFor({ state: 'hidden' });
-    await compareButton.and(page.locator(':focus')).waitFor();
+    await more.and(page.locator(':focus')).waitFor();
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.getByRole('status').filter({ hasText: '2 ausgewählt' }).waitFor();
+    // Scroll down first: closing the toolbar after saving must not move the photos on screen.
+    const pane = page.locator('[data-workspace-page="people"] > .page-content');
+    await pane.evaluate((element) => { element.scrollTop = 500; });
+    const onScreen = () => pane.evaluate((element) => {
+      const top = element.getBoundingClientRect().top;
+      const card = [...element.querySelectorAll('[data-image-id]')].find((item) => item.getBoundingClientRect().bottom > top + 60);
+      return { id: card.dataset.imageId, offset: Math.round(card.getBoundingClientRect().top - top) };
+    });
+    await page.waitForTimeout(250);
+    const beforeSaving = await onScreen();
     await page.getByRole('button', { name: 'Zum Album hinzufügen', exact: true }).click();
     await create('Sommerwege');
-    await albumButton.click();
-    await library.getByRole('button', { name: 'Album Sommerwege anzeigen', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: 'Album „Sommerwege“ erstellt.' }).waitFor();
+    const afterSaving = await onScreen();
+    assert.equal(afterSaving.id, beforeSaving.id, 'Saving the album scrolled the photos');
+    assert.ok(Math.abs(afterSaving.offset - beforeSaving.offset) <= 2, `Photos moved by ${afterSaving.offset - beforeSaving.offset}px`);
+    // The result is announced where the toolbar was, with a way to open the album.
+    const created = page.getByRole('status').filter({ hasText: 'Album „Sommerwege“ erstellt.' });
+    await created.waitFor();
+    await created.getByRole('button', { name: 'Album anzeigen', exact: true }).click();
+    await filters.getByRole('button', { name: 'Albumfilter entfernen', exact: true }).waitFor();
     await filters.getByText('2', { exact: true }).waitFor();
     assert.deepEqual((await photoIds()).sort((left, right) => left - right), chosen);
 
@@ -128,7 +150,23 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
 
     await selectButton.click();
     await selectCard(1);
-    await page.getByRole('button', { name: 'Als Titelbild festlegen' }).click();
+    // The toolbar of an album view needs at most two rows at 1024 × 640, and "Mehr" behaves like a menu button.
+    await page.setViewportSize({ width: 1024, height: 640 });
+    const toolbar = page.getByRole('group', { name: 'Fotoauswahl', exact: true });
+    const rows = await toolbar.evaluate((element) => new Set([...element.querySelectorAll('button')]
+      .filter((button) => button.getClientRects().length).map((button) => Math.round(button.getBoundingClientRect().top / 8))).size);
+    assert.ok(rows <= 2, `The selection toolbar uses ${rows} rows`);
+    await more.focus();
+    await page.keyboard.press('Enter');
+    await more.and(page.locator('[aria-expanded="true"]')).waitFor();
+    const menu = page.getByRole('group', { name: 'Weitere Auswahlaktionen' });
+    await menu.getByRole('button', { name: 'Auswahl aufheben', exact: true }).focus();
+    await page.keyboard.press('Escape');
+    await more.and(page.locator('[aria-expanded="false"]')).waitFor();
+    await more.and(page.locator(':focus')).waitFor();
+    assert.equal(await toolbar.isVisible(), true, 'Escape in the menu must not end the selection');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await moreAction('Als Titelbild festlegen');
     await page.getByRole('status').filter({ hasText: 'Titelbild gespeichert.' }).waitFor();
     await selectButton.click();
     await selectCard(0);
@@ -196,7 +234,7 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await createName.press('Enter');
     await createDialog.waitFor({ state: 'hidden' });
     await library.waitFor({ state: 'hidden' });
-    await page.getByRole('status').filter({ hasText: 'Album „Leeres Testalbum“ gespeichert.' }).waitFor();
+    await page.getByRole('status').filter({ hasText: 'Album „Leeres Testalbum“ erstellt.' }).waitFor();
     console.log('PASS albums: selection, fullscreen addition, cover, edits, nested creation and focus at 320px');
   } finally {
     const response = await page.request.get(`${webBase}/api/albums`);
