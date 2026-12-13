@@ -1596,7 +1596,7 @@ async function liveWorkflowFlow(browser, errors) {
       hasText: 'Diese Gesichtsgruppe ist nicht mehr verfügbar. Die Übersicht ist geöffnet.',
     }).waitFor();
     await page.waitForURL('**/#/gesichter-pruefen');
-    const groupRequest = page.waitForRequest('**/api/face-review-groups/unknown_person/faces');
+    const groupRequest = page.waitForRequest((request) => /\/api\/face-review-groups\/unknown_person\/faces/.test(request.url()));
     await page.getByRole('button', { name: /^Aussortiert / }).click();
     await groupRequest;
 

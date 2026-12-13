@@ -204,6 +204,7 @@ from .services.person_suggestions import (
     remember_published_person_suggestion_inputs, suggestion_read_patience,
 )
 from .services.person_face_scoring import person_face_scores_published, refresh_person_face_scores_in_background
+from .services.person_face_score_store import discard_snapshot as discard_stored_face_scores
 from .services.storage import (
     CLUSTERING_RECIPE_VERSION,
     DEFAULT_AUTOMATIC_UPDATE_CHECKS,
@@ -2624,6 +2625,7 @@ def api_import_database(
                 ensure_database_is_idle()
 
         invalidate_person_suggestion_epoch()
+        discard_stored_face_scores()
         if recovering_from_external:
             shared_library_preview.retire_external_library()
         else:

@@ -11,6 +11,7 @@ from fastapi import HTTPException, Response
 from backend import app
 from backend.db import schema
 from backend.services import background_pass, person_face_scoring as scoring, reclustering
+from backend.services import person_face_score_store as score_store
 from backend.services import face_action_history as history
 from backend.services.capture_evidence import CaptureEvidence
 from backend.services.person_suggestions import get_person_suggestion_epoch
@@ -519,6 +520,86 @@ class PersonFaceScoringTest(unittest.TestCase):
         # An older result never replaces a newer one.
         self.assertFalse(scoring._publish(older, background_pass.YieldingPass(None), older.epoch))
         self.assertIs(scoring._current_snapshot(), newer)
+
+    def _restart(self):
+        """Forget what a new process would not know: the published scores and the epoch."""
+        scoring.reset_person_face_scores()
+        scoring.person_suggestions.invalidate_person_suggestion_epoch()
+
+    def test_a_restart_reuses_the_stored_scores_without_rescoring(self):
+        before = self._refresh()
+        stored = scoring._current_snapshot()
+        self.assertTrue(score_store.store_path().is_file())
+        self._restart()
+        with patch.object(scoring, "_compute", side_effect=AssertionError):
+            after = self._refresh()
+        loaded = scoring._current_snapshot()
+        self.assertEqual((after["pending"], after["reviewable"]), (False, True))
+        self.assertEqual(loaded.epoch, get_person_suggestion_epoch())
+        self.assertEqual(loaded.generation, stored.generation)
+        for name in ("proposals", "digests", "outliers", "foreign_groups", "named", "stats", "inputs"):
+            self.assertEqual(getattr(loaded, name), getattr(stored, name), name)
+        # Tokens carry the new epoch; the listing is otherwise the same.
+        anna = self._entry(after, self.anna)
+        self.assertNotEqual(anna["token"], self._entry(before, self.anna)["token"])
+        self.assertTrue(anna["token"].startswith(get_person_suggestion_epoch() + "."))
+        self.assertEqual(anna["groups"], self._entry(before, self.anna)["groups"])
+        with ExitStack() as stack:
+            endpoints = self._endpoints(stack)
+            self.assertEqual(self._accept(endpoints, anna, self.pair)["accepted_count"], 2)
+        self.assertEqual({self._owner(face) for face in self.pair}, {self.anna})
+
+    def test_stored_scores_are_not_reused_after_relevant_changes(self):
+        self._refresh()
+        changes = [
+            lambda: self._sql("UPDATE face SET bbox_x = 11 WHERE id = ?", (self.anna_faces[0],)),
+            lambda: self._sql("INSERT INTO app_settings(key, value) VALUES ('cluster_cohesion_threshold', '0.31')"),
+            lambda: self._sql("INSERT INTO person_batch_dismissal(face_id, person_id) VALUES (?, ?)",
+                              (self.single[0], self.anna)),
+        ]
+        for change in changes:
+            change()
+            self._restart()
+            with patch.object(scoring, "_compute", wraps=scoring._compute) as compute:
+                self._refresh()
+            compute.assert_called_once()
+        # Another app version or scoring parameter makes the stored scores unusable as well.
+        for patched in (patch.object(score_store, "APP_VERSION", "0.0.0-other"),
+                        patch.object(scoring, "MIN_VOTES", scoring.MIN_VOTES - 1)):
+            self._restart()
+            with patched, patch.object(scoring, "_compute", wraps=scoring._compute) as compute:
+                self._refresh()
+            compute.assert_called_once()
+
+    def test_stored_scores_still_respect_decisions_made_after_loading(self):
+        self._refresh()
+        self._restart()
+        with patch.object(scoring, "_compute", side_effect=AssertionError):
+            anna = self._entry(self._refresh(), self.anna)
+        # Decisions after loading apply at once: the stored scores never outrank the library.
+        self._sql("UPDATE face SET cluster_id = ? WHERE id = ?", (self._sql(
+            "SELECT cluster_id FROM face WHERE id = ?", (self.anna_faces[0],))[0][0], self.single[0]))
+        self._sql("INSERT INTO person_batch_dismissal(face_id, person_id) VALUES (?, ?)", (self.open_ben[0], self.ben))
+        listing = scoring.get_person_batch_suggestions()
+        self.assertEqual(sorted(face for group in self._entry(listing, self.anna)["groups"] for face in group["face_ids"]),
+                         sorted(self.pair))
+        self.assertIsNone(self._entry(listing, self.ben))
+        with ExitStack() as stack:
+            endpoints = self._endpoints(stack)
+            with self.assertRaises(HTTPException) as error:
+                self._accept(endpoints, anna, self.single)
+            self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(self._sql("SELECT COUNT(*) FROM face_person_rejection"), [(0,)])
+
+    def test_discarded_stored_scores_are_computed_again(self):
+        self._refresh()
+        self.assertTrue(score_store.store_path().is_file())
+        score_store.discard_snapshot()
+        self.assertFalse(score_store.store_path().exists())
+        self._restart()
+        with patch.object(scoring, "_compute", wraps=scoring._compute) as compute:
+            self._refresh()
+        compute.assert_called_once()
 
     def test_a_replaced_library_discards_the_pass(self):
         def replace_library(*args):
