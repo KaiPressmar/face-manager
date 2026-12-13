@@ -47,8 +47,8 @@ class SearchService:
         self.replace_during_query = False
         self.conn = sqlite3.connect(":memory:", check_same_thread=False)
         self.conn.executescript(f"""
-            CREATE TABLE image(id INTEGER PRIMARY KEY, path TEXT, captured_at TEXT);
-            INSERT INTO image VALUES
+            CREATE TABLE image(id INTEGER PRIMARY KEY, path TEXT, captured_at TEXT, content_hash TEXT);
+            INSERT INTO image(id, path, captured_at) VALUES
               (1, '/photos/a.jpg', '2025-01-03T23:59:59'),
               (2, '/photos/b.jpg', '2025-01-04T00:00:00'),
               (3, '/photos/c.jpg', '2025-01-03T12:00:00');
@@ -327,7 +327,7 @@ class SemanticModelTest(unittest.TestCase):
         result = query(scoped)
         self.assertEqual(service.last_query, ("roter Kreis", {1}))
         self.assertEqual(result["coverage"], {"indexed": 1, "total": 1})
-        self.assertEqual(result["items"], [{"id": 1, "score": .5, "filename": "a.jpg", "is_favorite": False}])
+        self.assertEqual(result["items"], [{"id": 1, "score": .5, "filename": "a.jpg", "is_favorite": False, "thumbnail_version": None}])
         service.replace_during_query = True
         with self.assertRaises(HTTPException) as error:
             query(scoped)

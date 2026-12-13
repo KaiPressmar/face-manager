@@ -580,10 +580,17 @@ class DatabaseRestoreTest(unittest.TestCase):
             app.api_import_database(incoming.read_bytes())
             current_identity = app.api_library_identity(Response())["library_id"]
             self.assertNotEqual(current_identity, previous)
-            self.assertEqual(latest["clusters"], {"reason": "database_import", "library_id": current_identity})
+            self.assertEqual(
+                {key: latest["clusters"][key] for key in ("reason", "library_id")},
+                {"reason": "database_import", "library_id": current_identity},
+            )
+            self.assertIn("persons_revision", latest["clusters"])
 
             app.notify_clusters_changed("background_progress")
-            self.assertEqual(latest["clusters"], {"reason": "background_progress", "library_id": current_identity})
+            self.assertEqual(
+                {key: latest["clusters"][key] for key in ("reason", "library_id")},
+                {"reason": "background_progress", "library_id": current_identity},
+            )
 
     def test_inflight_clustering_prevents_replacing_database(self):
         with tempfile.TemporaryDirectory() as folder, ExitStack() as patches:

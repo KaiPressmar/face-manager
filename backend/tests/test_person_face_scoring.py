@@ -225,6 +225,22 @@ class PersonFaceScoringTest(unittest.TestCase):
         )
         self.assertEqual({self._owner(face) for face in self.pair + self.single}, {None})
 
+    def test_a_later_part_of_one_selection_continues_its_history_entry(self):
+        anna = self._entry(self._refresh(), self.anna)
+        with ExitStack() as stack:
+            endpoints = self._endpoints(stack)
+            for invalid in (7, "", "x" * 65):
+                with self.assertRaises(HTTPException) as error:
+                    self._accept(endpoints, anna, self.pair, record_history=True, continue_history=invalid)
+                self.assertEqual(error.exception.status_code, 400)
+            first = self._accept(endpoints, anna, self.pair[:1], record_history=True)
+            self.assertFalse(first["history_continued"])
+            second = self._accept(endpoints, anna, self.pair[1:], record_history=True,
+                                  continue_history=first["history_action"]["id"])
+        self.assertTrue(second["history_continued"])
+        self.assertEqual(second["history_action"]["id"], first["history_action"]["id"])
+        self.assertEqual({self._owner(face) for face in self.pair}, {self.anna})
+
     def test_unrelated_change_keeps_the_batch_reviewable_until_rescored(self):
         anna = self._entry(self._refresh(), self.anna)
         self._sql("UPDATE person SET name = 'Anna B.' WHERE id = ?", (self.anna,))

@@ -1640,10 +1640,13 @@ export interface AcceptedPersonBatch {
   accepted_count: number;
   cluster_ids: number[];
   history_action: FaceHistoryAction | null;
+  /** The accept was merged into the history step named by `continue_history`. */
+  history_continued?: boolean;
 }
 
 export async function acceptPersonBatchSuggestions(
-  decision: { person_id: number; token: string; face_ids: number[] },
+  /** `continue_history`: id of the history step a follow-up part of the same accept joins. */
+  decision: { person_id: number; token: string; face_ids: number[]; continue_history?: string },
 ): Promise<AcceptedPersonBatch> {
   const res = await apiFetch(`${API_BASE}/person-batch-suggestions/accept`, {
     method: "POST",

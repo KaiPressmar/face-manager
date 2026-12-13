@@ -45,6 +45,7 @@ from .api.reclustering import create_reclustering_router
 from .api.face_review_groups import create_face_review_groups_router
 from .api.import_sources import create_import_sources_router, normalized_source_path
 from .api.map import router as map_router
+from .api.media_revision_header import install_media_revision_header
 from .api.semantic_search import create_semantic_search_router
 from .api.suggestions import (
     ASSIGNMENT_LIBRARY_ID_HEADER,
@@ -124,6 +125,7 @@ from .services.preview_cache import (
     read_verified_preview_geometry,
 )
 from .services.preview_requests import PreviewBatch, PreviewQueueFull, PreviewRequest, PreviewRequests
+from .services.media_revision import MEDIA_REVISION_HEADER, crop_cache_control, media_token
 from .services.thumbnail_cache_headers import REVALIDATE, photo_thumbnail_cache_control, photo_thumbnail_version
 from .services.preview_cache_budget import (
     DEFAULT_PREVIEW_CACHE_LIMIT_MIB,
@@ -1487,13 +1489,14 @@ def configure_cors(application: FastAPI) -> None:
             PREVIEW_PROOF_HEADER, PREVIEW_ORIGINAL_HEADER,
             PERSON_SUGGESTIONS_PENDING_HEADER, PERSON_SUGGESTIONS_REVIEWABLE_HEADER, ASSIGNMENT_LIBRARY_ID_HEADER,
             "X-Person-Suggestions-Total", "X-Person-Suggestions-Generation", "X-Person-Suggestions-Next-Cursor",
-            "X-Total-Count",
+            "X-Total-Count", MEDIA_REVISION_HEADER,
         ],
     )
 
 
 app = FastAPI(title="Face Manager API", version=APP_VERSION, lifespan=lifespan)
 configure_cors(app)
+install_media_revision_header(app)
 app.include_router(create_visual_search_router(visual_search))
 app.include_router(create_semantic_search_router(semantic_search, get_data_root()))
 
@@ -3960,11 +3963,16 @@ def _render_registered_previews(batch: PreviewBatch, image_id: int, content_hash
 
 async def _serve_thumbnail(preview_id: int, request: Request, *, face: bool = False) -> Response:
     generation = library.get_generation()
+    # Read the media token before the face row: see services/media_revision.py.
+    token = await media_token() if face else None
     image_id, content_hash, bbox, thumbnail, needs_geometry = await run_in_threadpool(
         _registered_preview, preview_id, face,
     )
     library.get_generation(generation)
-    cache_control = REVALIDATE if face else photo_thumbnail_cache_control(request, content_hash)
+    cache_control = (
+        crop_cache_control(request, token, content_hash, needs_geometry) if face
+        else photo_thumbnail_cache_control(request, content_hash)
+    )
     if thumbnail is not None:
         try:
             response = await run_in_threadpool(_thumbnail_response, thumbnail, request, cache_control)

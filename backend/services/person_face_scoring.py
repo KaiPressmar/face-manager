@@ -39,6 +39,7 @@ from .capture_evidence import capture_evidence
 from .comparable_embeddings import comparable_embedding, comparable_embedding_condition
 from .face_action_history import record_face_action
 from . import person_face_score_index as score_index, person_face_score_store, person_suggestions
+from .person_mixed_groups import split_mixed_units
 from .face_geometry import face_boxes_overlap
 from .person_suggestions import (
     _interactive_person_suggestion_lock,
@@ -91,6 +92,10 @@ FOREIGN_GROUP_MIN_FACES = 3
 # A flagged group this close to another person's core is suggested for that person.
 _SUGGEST_GROUP_DISTANCE = 0.4
 FOREIGN_GROUP_REASON = "Gruppe passt nicht zu den übrigen Gesichtern"
+# Faces of the core offered as references when nothing of a person is confirmed (#294-7).
+CORE_REFERENCE_FACES = 12
+# A named face outside every flagged group. Group ids of split-off sides are negative.
+_NO_GROUP = int(np.iinfo(np.int64).min)
 
 STALE_MESSAGE = "Die Vorschläge haben sich geändert. Lade sie neu und prüfe die Auswahl erneut."
 OUTDATED_MESSAGE = (
@@ -383,12 +388,34 @@ class _ForeignGroup:
 
 
 @dataclass
+class _Core:
+    """The faces a person's flagged groups were compared with, as chosen without a human."""
+
+    face_count: int
+    # Whether a confirmed reference decided the choice; otherwise the largest component won.
+    confirmed: bool
+    # Up to ``CORE_REFERENCE_FACES`` core faces closest to the core's centre: (face id, image id).
+    preview: list[tuple[int, int]]
+
+
+class _OutlierJob:
+    """What ranking the outliers of a published snapshot still needs (two-phase publication)."""
+
+    def __init__(self, named, refs, columns):
+        self.named, self.refs, self.columns = named, refs, columns
+
+    def run(self, can_continue):
+        return _rank_outliers(self.named, self.refs, self.columns, can_continue)
+
+
+@dataclass
 class _Snapshot:
     epoch: str
     generation: int
     proposals: dict[int, list[_Proposal]]
     digests: dict[int, str]
-    outliers: dict[int, list[_Outlier]]
+    # None while the outliers of a published snapshot are still being ranked.
+    outliers: dict[int, list[_Outlier]] | None
     stats: dict
     foreign_groups: dict[int, list[_ForeignGroup]] = field(default_factory=dict)
     # Every voting named face as scored: face id -> (person, reference, box, vector space).
@@ -397,6 +424,10 @@ class _Snapshot:
     inputs: int | None = None
     # What the next pass needs to rescore only affected faces (person_face_score_index).
     index: score_index.ScoreIndex | None = field(default=None, compare=False, repr=False)
+    # Persons with flagged groups: the core they were compared with.
+    cores: dict[int, _Core] = field(default_factory=dict)
+    # Ranks the outliers while ``outliers`` is None.
+    outlier_job: _OutlierJob | None = field(default=None, compare=False, repr=False)
 
     def proposal(self, person_id, face_id):
         return self._index.get((person_id, face_id))
@@ -465,6 +496,7 @@ class _Named:
     core: np.ndarray = None
     group_ids: np.ndarray = None
     group_distances: dict = field(default_factory=dict)
+    cores: dict = field(default_factory=dict)
 
 
 def _rejects_label(conn) -> str:
@@ -678,20 +710,29 @@ def _normalized(vector):
     return vector / max(float(np.linalg.norm(vector)), 1e-12)
 
 
-def _detect_foreign_groups(named, can_continue):
+def _detect_foreign_groups(named, can_continue, *, split_units=True):
     """Split each person's faces into a core and components that look like someone else.
 
+    First a group that holds two clearly separate sets of faces is split in two
+    (``person_mixed_groups``; ``split_units=False`` skips that, for comparisons).
     Groups closer than ``_COMPONENT_LINK`` form a component. The core is the
     component with trusted examples, otherwise the one with most independent
     captures. Components closer than ``FOREIGN_GROUP_DISTANCE`` to the core join
     it; larger ones extend it further. The rest leave the core so they cannot
     vouch for themselves, and those with ``FOREIGN_GROUP_MIN_FACES`` faces or
-    more are reported as foreign groups.
+    more are reported as foreign groups. For persons with such groups,
+    ``named.cores`` records the core they were compared with.
     """
     named.core = np.ones(len(named.face_ids), dtype=bool)
-    named.group_ids = np.full(len(named.face_ids), -1, dtype=np.int64)
+    named.group_ids = np.full(len(named.face_ids), _NO_GROUP, dtype=np.int64)
     named.group_distances = {}
+    named.cores = {}
     cluster_keys = np.asarray([-1 if value is None else value for value in named.cluster_ids], dtype=np.int64)
+    if split_units:
+        cluster_keys = split_mixed_units(cluster_keys, named.face_ids, named.vectors, named.trusted,
+                                         min_faces=FOREIGN_GROUP_MIN_FACES, can_continue=can_continue)
+        if cluster_keys is None:
+            return None
     groups = {}
     core_centres = {}
     for person_id in np.unique(named.person_ids):
@@ -723,6 +764,12 @@ def _detect_foreign_groups(named, can_continue):
             remaining = [component for component in remaining if component["distance"] >= FOREIGN_GROUP_DISTANCE]
         core_rows = np.concatenate([component["rows"] for component in core])
         core_centres[int(person_id)] = _normalized(named.vectors[core_rows].sum(axis=0))
+        if any(len(component["rows"]) >= FOREIGN_GROUP_MIN_FACES for component in remaining):
+            central = core_rows[np.argsort(-(named.vectors[core_rows] @ core_centres[int(person_id)]), kind="stable")]
+            named.cores[int(person_id)] = _Core(
+                face_count=int(len(core_rows)), confirmed=bool(named.trusted[core_rows].any()),
+                preview=[(int(named.face_ids[row]), int(named.image_ids[row])) for row in central[:CORE_REFERENCE_FACES]],
+            )
         for component in remaining:
             members = component["rows"]
             named.core[members] = False
@@ -803,7 +850,8 @@ def _rank_outliers(named, refs, columns, can_continue):
             score = (0.25 * min(max(mode_distance, 0.0) / 0.8, 1.0) + 0.45 * (1.0 - agreement)
                      + 0.30 * min(max((0.2 - margin) / 0.4, 0.0), 1.0))
             related = int(refs.persons[nearest_other]) if nearest_other is not None and other_distance < 2.0 else None
-            group_id = int(named.group_ids[face]) if named.group_ids is not None and named.group_ids[face] >= 0 else None
+            group_id = (int(named.group_ids[face]) if named.group_ids is not None and named.group_ids[face] != _NO_GROUP
+                        else None)
             core_distance = named.group_distances.get(group_id) if group_id is not None else None
             if core_distance is not None:
                 # The whole group looks like someone else; rank it above single doubtful faces.
@@ -865,6 +913,17 @@ def _empty_snapshot(conn, generation, epoch):
     return _Snapshot(epoch, generation, {}, {}, {}, {"named_faces": 0, "scored_faces": 0, "seconds": 0.0})
 
 
+def _complete(snapshot, can_continue):
+    """Rank the outliers of ``snapshot`` in place, if still pending; False if the pass stopped."""
+    if snapshot.outliers is not None:
+        return True
+    outliers = snapshot.outlier_job.run(can_continue)
+    if outliers is None:
+        return False
+    snapshot.outliers, snapshot.outlier_job = outliers, None
+    return True
+
+
 def _named_exclusions(prepared) -> frozenset:
     """The decisions the outlier ranking reads: those about named faces."""
     named_ids = set(prepared.named.face_ids.tolist())
@@ -872,7 +931,11 @@ def _named_exclusions(prepared) -> frozenset:
 
 
 def _compute(conn, can_continue, generation, epoch, clock):
-    """Score one generation inside the caller's read transaction, then release it."""
+    """Score one generation inside the caller's read transaction, then release it.
+
+    The outliers are not ranked yet (``outlier_job``): the proposals can be
+    published first. ``_complete`` ranks them.
+    """
     started = clock()
     prepared = _prepare(conn, can_continue)
     if prepared is None:
@@ -894,16 +957,15 @@ def _compute(conn, can_continue, generation, epoch, clock):
 
 
 def _finish(prepared, index, outliers, can_continue, generation, epoch, clock, started, *, mode):
-    """Apply decisions to the scored candidates, rank outliers unless given and build the snapshot."""
+    """Apply decisions to the scored candidates and build the snapshot.
+
+    Without ``outliers`` (None) the snapshot carries the job that ranks them.
+    """
     named, refs, foreign_groups = prepared.named, prepared.refs, prepared.foreign_groups
     candidates = [index.candidates[face_id] for face_id in sorted(index.candidates)]
     proposals = defaultdict(list)
     for item in _respect_decisions(candidates, named, prepared.excluded, prepared.separations):
         proposals[item.person_id].append(item)
-    if outliers is None:
-        outliers = _rank_outliers(named, refs, prepared.columns, can_continue)
-        if outliers is None:
-            return None
     for items in proposals.values():
         items.sort(key=lambda item: (-item.confidence, item.distance, item.face_id))
     digests = {person_id: _digest(person_id, [item.face_id for item in items]) for person_id, items in proposals.items()}
@@ -918,7 +980,8 @@ def _finish(prepared, index, outliers, can_continue, generation, epoch, clock, s
     if mode != "full":
         stats["rescored_faces"] = index.rescored
     return _Snapshot(epoch, generation, dict(proposals), digests, outliers, stats, foreign_groups=foreign_groups,
-                     named=named.fingerprints, index=index)
+                     named=named.fingerprints, index=index, cores=named.cores,
+                     outlier_job=None if outliers is not None else _OutlierJob(named, refs, prepared.columns))
 
 
 def _compute_incremental(conn, previous, plan, inputs, can_continue, generation, epoch, clock, *, release=True):
@@ -969,7 +1032,8 @@ def _compute_incremental(conn, previous, plan, inputs, can_continue, generation,
                                    rescored=log.rescored)
     outliers = None
     # Outliers depend on the named faces and the decisions about them only.
-    if mode != "full" and old.named_inputs == inputs.named and old.named_exclusions == index.named_exclusions:
+    if (mode != "full" and previous.outliers is not None and old.named_inputs == inputs.named
+            and old.named_exclusions == index.named_exclusions):
         outliers = previous.outliers
     return _finish(prepared, index, outliers, can_continue, generation, epoch, clock, started, mode=mode)
 
@@ -994,7 +1058,12 @@ def _score(read, current, inputs, can_continue, generation, epoch, clock):
         snapshot = _compute_incremental(read, current, plan, inputs, can_continue, generation, epoch, clock,
                                         release=not verify)
         if verify and snapshot is not None and snapshot.stats.get("mode") == "incremental":
-            _verify(read, snapshot, can_continue, generation, epoch, clock)
+            # Compared whole, so published whole: verification is a debugging aid.
+            if _complete(snapshot, can_continue):
+                _verify(read, snapshot, can_continue, generation, epoch, clock)
+            else:
+                read.rollback()
+                snapshot = None
         elif verify:
             read.rollback()
     if snapshot is not None and snapshot.index is not None:
@@ -1006,6 +1075,8 @@ def _verify(read, snapshot, can_continue, generation, epoch, clock):
     """Debug aid: compare an incremental result with a full pass on the same read snapshot."""
     started = monotonic()
     reference = _compute(read, can_continue, generation, epoch, clock)
+    if reference is not None and not _complete(reference, can_continue):
+        reference = None
     if reference is None:
         read.rollback()
         logger.info("Incremental face scores of generation %s not verified: pass stopped", generation)
@@ -1318,9 +1389,12 @@ def _check_continuation(cur, snapshot, person_id, face_ids, generation):
             raise StalePersonBatchError(OUTDATED_MESSAGE)
 
 
-def accept_person_batch(person_id, token, face_ids, *, record_history: bool = False):
+def accept_person_batch(person_id, token, face_ids, *, record_history: bool = False,
+                        continue_history: str | None = None):
     """Assign an explicitly reviewed selection of proposed faces in one transaction.
 
+    ``continue_history`` names the history entry of the previous part of the same
+    selection, so that the parts can be undone as one step (``record_face_action``).
     Returns ``(accepted_count, new_cluster_ids, history_entry)``.
     """
     face_ids = _normalize_selection(person_id, face_ids)
@@ -1372,7 +1446,8 @@ def accept_person_batch(person_id, token, face_ids, *, record_history: bool = Fa
                 return created
 
             if record_history:
-                created, entry = record_face_action(cur, face_ids, HISTORY_ACTION, mutate)
+                created, entry = record_face_action(cur, face_ids, HISTORY_ACTION, mutate,
+                                                    continue_entry=continue_history)
             else:
                 created, entry = mutate(), None
         # Later accepts may continue on this snapshot; _check_continuation weighs this one.
