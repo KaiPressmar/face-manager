@@ -1179,17 +1179,28 @@ async function newDesktopPage(browser, viewport) {
 }
 
 /** Open a phone-like browser at the invitation, let the desktop dialog allow it and wait for the connection. */
-async function pairPhone(browser, desktop, device) {
+async function pairPhone(browser, desktop, device, name) {
   const invitation = (await lanControl('status', 'GET')).invitation.url;
   const { defaultBrowserType, ...descriptor } = devices[device];
   const context = await browser.newContext({
     ...descriptor, deviceScaleFactor: 1, viewport: COMPACT, colorScheme: 'dark', locale: 'de-DE', timezoneId: 'Europe/Berlin',
   });
   const phone = await context.newPage();
+  lastPage = phone;
   phone.on('pageerror', (error) => console.warn(`  phone page error: ${error.message}`));
   await phone.goto(invitation);
   await desktop.getByRole('button', { name: 'Zulassen' }).click({ timeout: 60000 });
   await phone.getByText('Über WLAN verbunden').waitFor({ timeout: 60000 });
+  // Headless Chromium sends no recognisable browser name over the WLAN connection; a phone shows e.g. „Safari auf
+  // iPhone“. Where the app could not tell, name the device through the dialog's own „Umbenennen“.
+  const unnamed = desktop.getByRole('button', { name: /^Browser auf .* umbenennen$/ });
+  await unnamed.first().waitFor({ timeout: 15000 }).catch(() => {});
+  if (await unnamed.count()) {
+    await unnamed.first().click();
+    await desktop.getByLabel('Gerätename').fill(name);
+    await desktop.getByRole('button', { name: 'Speichern' }).click();
+    await desktop.getByText(name, { exact: true }).waitFor();
+  }
   return { context, phone };
 }
 
@@ -1200,9 +1211,11 @@ const wlanScenes = {
     await desktop.locator('.lan-access-trigger').click();
     await desktop.getByRole('button', { name: 'Freigabe starten' }).click();
     await desktop.getByRole('button', { name: /Link kopieren/ }).waitFor();
-    const iphone = await pairPhone(browser, desktop, 'iPhone 13');
+    const iphone = await pairPhone(browser, desktop, 'iPhone 13', 'Safari auf iPhone');
     await iphone.phone.getByRole('heading', { name: 'Weltkarte' }).waitFor();
+    await iphone.phone.getByRole('button', { name: /30/ }).first().click();
     await iphone.phone.getByRole('button', { name: /^Favorit:/ }).first().waitFor();
+    await iphone.phone.evaluate(() => document.activeElement?.blur());
     await iphone.phone.waitForFunction(() => Array.from(document.images).every((image) => image.complete && image.naturalWidth > 0));
     await iphone.phone.waitForTimeout(1500);
     await iphone.phone.screenshot({ path: path.join(pngDir, 'wlan-mobile.png') });
@@ -1213,7 +1226,7 @@ const wlanScenes = {
     await desktop.getByText('Safari auf iPhone').waitFor();
     await capture(desktop, 'wlan-access', { live: true });
     // Narrow desktop window with a second, meanwhile disconnected device.
-    const ipad = await pairPhone(browser, desktop, 'iPad Pro 11');
+    const ipad = await pairPhone(browser, desktop, 'iPad Pro 11', 'Safari auf iPad');
     await ipad.context.close();
     const compact = await newDesktopPage(browser, COMPACT);
     await open(compact, '#/weltkarte');

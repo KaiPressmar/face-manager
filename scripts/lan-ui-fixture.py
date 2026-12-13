@@ -26,6 +26,8 @@ def main() -> None:
     dist = Path(os.environ.get("FACE_MANAGER_LAN_DIST") or Path(__file__).resolve().parents[1] / "frontend" / "dist-lan")
     root_mode = os.environ.get("FACE_MANAGER_LAN_FIXTURE_ROOT") == "1"
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        # A fixed port is reused by the next run right away.
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(("127.0.0.1", int(os.environ.get("FACE_MANAGER_LAN_FIXTURE_PORT") or 0)))
         port = listener.getsockname()[1]
         origin = f"http://127.0.0.1:{port}"
