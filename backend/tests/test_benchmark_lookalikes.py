@@ -56,6 +56,24 @@ class AggregationTest(unittest.TestCase):
             self.assertTrue(all(name.replace("_", "").replace("-", "").isalnum() for name in members))
 
 
+class EvaluateTest(unittest.TestCase):
+    def test_mixed_groups_are_measured_with_and_without_the_split(self):
+        first, second, others = synthetic()
+        vectors = np.vstack([first, second, *others])
+        labels = np.repeat(np.arange(2 + len(others)), [len(first), len(second), *map(len, others)])
+        names = ["Rel_A", "Rel_B", *[f"Other_{i}" for i in range(len(others))]]
+        corpus = bench.Corpus(vectors, labels, names, {"family": ["Rel_A", "Rel_B"]})
+        report = bench.evaluate(corpus, seeds=1, with_grouping=False)
+        baseline, split = report["mixed_group_baseline"], report["mixed_group_with_split"]
+        self.assertEqual(baseline["stranger_k3_cases"], split["stranger_k3_cases"])
+        self.assertGreater(split["stranger_k3_cases"], 0)
+        self.assertEqual(baseline.get("stranger_k3_flagged_injected", 0), 0)
+        self.assertEqual(split["stranger_k3_flagged_injected"], split["stranger_k3_injected"])
+        self.assertEqual(split.get("stranger_k3_flagged_own", 0), 0)
+        self.assertEqual(report["mixed_group_false_splits"],
+                         {"single_person_groups": 2 + len(others), "faces": len(vectors), "false_splits": 0})
+
+
 class PrivateReportTest(unittest.TestCase):
     def test_report_has_counts_only(self):
         report = bench.private_report([synthetic()], seeds=1)

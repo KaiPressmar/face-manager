@@ -260,7 +260,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Aktivitäten ansehen",
         text: "Unter „Aktuell“ findest du laufende Aufgaben und unter „Zuletzt beendet“ die Ergebnisse. Ausgelassene Bildformate stehen im Importergebnis. Unter „Betroffene Pfade ansehen“ siehst du die beim Import erfassten Fehler. Screenreader melden, wenn Hintergrundaufgaben starten oder alle abgeschlossen sind.",
-        note: "Öffne nach dem Import „Fotos ansehen“ oder „Neue Gesichter prüfen“. Hintergrundaufgaben wie das Ordnen von Gesichtsgruppen oder das Vorbereiten von Bildvorschauen kannst du mit „Anhalten“ stoppen; nur Importe brechen mit „Abbrechen“ ab. Ändert eine Zuordnung von dir eine laufende Gruppierung, steht dort „Pausiert wegen deiner Änderung – wird automatisch fortgesetzt“. Unter „Rechenleistung“ siehst du, ob Face Manager den Prozessor oder die Grafikkarte zur Erkennung verwendet.",
+        note: "Öffne nach dem Import „Fotos ansehen“ oder „Neue Gesichter prüfen“. Hintergrundaufgaben wie das Ordnen von Gesichtsgruppen oder das Vorbereiten von Bildvorschauen kannst du mit „Anhalten“ stoppen; nur Importe brechen mit „Abbrechen“ ab. Ändert eine Zuordnung von dir eine mit „Jetzt neu ordnen“ gestartete Gruppierung, steht dort „Pausiert wegen deiner Änderung – wird automatisch fortgesetzt“. Die automatische Neuordnung im Hintergrund läuft weiter und lässt Gesichter aus, die du gerade geändert hast. Unter „Rechenleistung“ siehst du, ob Face Manager den Prozessor oder die Grafikkarte zur Erkennung verwendet.",
         anchors: ["activities"],
         action: openActivities,
       },

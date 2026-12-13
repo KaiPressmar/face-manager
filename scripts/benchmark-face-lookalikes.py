@@ -269,8 +269,12 @@ def _named(corpus, scoring, rows, other_labels):
         is_reference=np.ones(n, dtype=bool), rejections=set(), photo_boxes={}, trusted=np.zeros(n, dtype=bool))
 
 
-def mixed_groups(corpus, scoring, seed):
-    """One person's faces plus k injected faces of a relative (or stranger) in the same named group."""
+def mixed_groups(corpus, scoring, seed, *, split=True):
+    """One person's faces plus k injected faces of a relative (or stranger) in the same named group.
+
+    ``split=False`` measures the foreign-group check without splitting mixed groups
+    (``person_mixed_groups``), as before #294-6.
+    """
     rng = np.random.default_rng(seed)
     out = Counter()
     pool = corpus.background[20:] if len(corpus.background) > 25 else corpus.background
@@ -288,7 +292,7 @@ def mixed_groups(corpus, scoring, seed):
                         continue
                     injected = [int(r) for r in rng.choice(corpus.rows_of[b], k, replace=False)]
                     named = _named(corpus, scoring, list(corpus.rows_of[a]) + injected, others)
-                    groups = scoring._detect_foreign_groups(named, lambda: True)
+                    groups = scoring._detect_foreign_groups(named, lambda: True, split_units=split)
                     refs, cols = scoring._references(named)
                     outliers = scoring._rank_outliers(named, refs, cols, lambda: True)[1]
                     top = {o.face_id for o in outliers[:k]}
@@ -299,6 +303,20 @@ def mixed_groups(corpus, scoring, seed):
                     out[f"{tag}k{k}_injected"] += k
                     out[f"{tag}k{k}_cases"] += 1
     return out
+
+
+def false_splits(corpus, min_faces=6):
+    """Groups of one person only: how many would the mixed-group split cut in two (all identities, >= min_faces)."""
+    from backend.services.person_mixed_groups import split_unit
+
+    units = faces = split = 0
+    for label, rows in sorted(corpus.rows_of.items()):
+        if len(rows) < min_faces:
+            continue
+        units += 1
+        faces += len(rows)
+        split += split_unit(corpus.vectors[rows], np.asarray(rows)) is not None
+    return {"single_person_groups": units, "faces": faces, "false_splits": split}
 
 
 def evaluate(corpus, seeds=5, *, with_grouping=True):
@@ -314,7 +332,9 @@ def evaluate(corpus, seeds=5, *, with_grouping=True):
     report["batch_suggestions_percent"] = {key: shares(value) for key, value in batch.items()}
     if with_grouping:
         report["grouping_unnamed"] = grouping(corpus)
-    report["mixed_group_baseline"] = aggregate(mixed_groups(corpus, scoring, seed) for seed in range(seeds))
+    report["mixed_group_baseline"] = aggregate(mixed_groups(corpus, scoring, seed, split=False) for seed in range(seeds))
+    report["mixed_group_with_split"] = aggregate(mixed_groups(corpus, scoring, seed) for seed in range(seeds))
+    report["mixed_group_false_splits"] = false_splits(corpus)
     return report
 
 
