@@ -148,9 +148,12 @@ def last_candidate_request_at() -> float:
     return _last_candidate_request
 
 
-def _candidate_list_spec(suffix_format, folders, persons, sort_by, sort_direction) -> _CandidateListSpec:
+def _note_candidate_request() -> None:
     global _last_candidate_request
     _last_candidate_request = time.monotonic()
+
+
+def _candidate_list_spec(suffix_format, folders, persons, sort_by, sort_direction) -> _CandidateListSpec:
     return _CandidateListSpec(
         suffix_format or get_filename_person_suffix_format(),
         get_filename_person_block_separator(),
@@ -192,6 +195,7 @@ def _filename_rename_candidate_list(
     independent of the offset and the total stable across pages. Image,
     person, rename and setting changes invalidate it.
     """
+    _note_candidate_request()
     return _cached_candidate_list(_candidate_list_spec(
         suffix_format, folders, persons, sort_by, sort_direction,
     ))
@@ -199,7 +203,7 @@ def _filename_rename_candidate_list(
 
 def warm_default_filename_rename_candidates() -> int:
     """Build the unfiltered, newest-first list (the page's start) into the cache."""
-    return len(_filename_rename_candidate_list(None, [], [], "date", "desc"))
+    return len(_cached_candidate_list(_candidate_list_spec(None, [], [], "date", "desc")))
 
 
 def default_filename_rename_candidates_cached() -> bool:
@@ -367,6 +371,7 @@ def list_filename_rename_candidates(
     page from an exact ordered prefix while the complete list is not cached
     yet (the total is then ``None`` and the full list builds in the background).
     """
+    _note_candidate_request()
     spec = _candidate_list_spec(suffix_format, folders, persons, sort_by, sort_direction)
     if allow_prefix and limit is not None and app_cache.peek(spec.cache_key) is None:
         page_limit = max(1, min(int(limit), MAX_IMAGE_PAGE_SIZE))
