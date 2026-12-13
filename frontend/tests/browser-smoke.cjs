@@ -1407,16 +1407,25 @@ async function pagedLibraryFacesFlow(browser, errors) {
     await page.goto(`${webBase}/#/bilder`);
     const cards = page.locator('[data-image-id]');
     await cards.first().waitFor();
-    // The first card can appear before the masonry layout and scroll listener settle.
-    const scrollUntil = (count) => page.waitForFunction((expected) => {
-      const pane = document.querySelector('[data-workspace-page="people"] > .page-content');
+    // The grid only mounts cards near the viewport: walk the scroll pane until a card is mounted.
+    const paneSelector = '[data-workspace-page="people"] > .page-content';
+    const scrollToEnd = (id) => page.waitForFunction(({ selector, id }) => {
+      const pane = document.querySelector(selector);
       if (!pane) return false;
-      if (pane.querySelectorAll('[data-image-id]').length >= expected) return true;
+      if (pane.querySelector(`[data-image-id="${id}"]`)) return true;
       pane.scrollTop = pane.scrollHeight;
       pane.dispatchEvent(new Event('scroll'));
       return false;
-    }, count, { polling: 150 });
-    await scrollUntil(targetIndex + 1);
+    }, { selector: paneSelector, id }, { polling: 150 });
+    const scrollToCard = (id) => page.waitForFunction(({ selector, id }) => {
+      const pane = document.querySelector(selector);
+      if (!pane) return false;
+      if (pane.querySelector(`[data-image-id="${id}"]`)) return true;
+      pane.scrollTop = pane.scrollTop >= pane.scrollHeight - pane.clientHeight ? 0 : pane.scrollTop + pane.clientHeight / 2;
+      pane.dispatchEvent(new Event('scroll'));
+      return false;
+    }, { selector: paneSelector, id }, { polling: 150 });
+    await scrollToCard(target.id);
     const card = page.locator(`[data-image-id="${target.id}"]`);
     await card.scrollIntoViewIfNeeded();
     const box = card.locator('.hologram-box');
@@ -1432,7 +1441,7 @@ async function pagedLibraryFacesFlow(browser, errors) {
     assert.ok(detailRequests >= 2, 'Geometry was not retried after the transient failure');
     await gallery.getByRole('button', { name: 'Galerie schließen' }).click();
 
-    await scrollUntil(photos.length);
+    await scrollToEnd(photos.at(-1).id);
     const pendingRefresh = page.waitForRequest((request) => {
       const url = new URL(request.url());
       return url.pathname === '/api/images' && url.searchParams.get('limit') === '200';
@@ -1448,13 +1457,18 @@ async function pagedLibraryFacesFlow(browser, errors) {
       return element.scrollTop;
     });
     assert.ok(desiredScroll > 100);
+    const lastRefreshPage = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/images' && url.searchParams.get('offset') === '200' && refreshing;
+    });
     releaseRefresh();
-    await page.getByRole('button', { name: 'Aktualisiertes Foto in Galerie öffnen' }).waitFor();
+    await lastRefreshPage;
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
     assert.ok(Math.abs(await viewport.evaluate((element) => element.scrollTop) - desiredScroll) <= 3,
       'The photo refresh returned to the scroll position from before the request');
     assert.deepEqual(refreshPages, [[0, 200], [200, 40]]);
-    assert.equal(await cards.count(), photos.length);
+    await scrollToCard(1205);
+    await page.getByRole('button', { name: 'Aktualisiertes Foto in Galerie öffnen' }).waitFor();
     console.log('PASS paged library faces: lazy metadata, gallery, and scroll during refresh beyond 200 photos');
   } finally {
     releaseRefresh();
