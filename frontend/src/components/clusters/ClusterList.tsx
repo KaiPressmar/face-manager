@@ -8,6 +8,7 @@ import { initialPersonClusterRange, personRangeAroundActive } from "../../utils/
 import { extendRangeDown, extendRangeUp, type SectionRange } from "../../utils/sectionWindow";
 import { groupNumberLabel, groupTitle, OPEN_GROUP_SIZES, OPEN_GROUP_SORTS, type OpenGroupSize, type OpenGroupSort } from "./openGroupFilters";
 import { groupLimitText, groupSelectionBlock, planGroupSelection, selectGroupsLabel } from "./groupSelectionLimits";
+import GlossaryHint from "../shared/GlossaryHint";
 import "./cluster-list.css";
 
 const UNKNOWN_PERSON_LABEL = "Noch zu prüfen";
@@ -502,7 +503,8 @@ const ClusterList: React.FC<ClusterListProps> = ({
 
         <div className="cluster-nav-search__meta">
           {mode === "open" && <span>{countWithLabel(unknownClusters.length, "offene Gesichtsgruppe", "offene Gesichtsgruppen")}
-            {openTotal !== undefined && openTotal > safeClusters.length && ` von ${formatCount(openTotal)}`}</span>}
+            {openTotal !== undefined && openTotal > safeClusters.length && ` von ${formatCount(openTotal)}`}
+            {" "}<GlossaryHint term="faceGroup" /></span>}
           {mode === "open" && onSelectGroups && unknownClusters.length > 0 && (() => {
             const visibleIds = unknownClusters.map((cluster) => cluster.cluster_id);
             const chosen = groupSelection ?? new Set<number>();

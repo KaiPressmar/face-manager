@@ -80,7 +80,7 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     const search = workspace.locator('.person-directory--overview').getByRole('searchbox', { name: 'Person suchen' });
     const profileNav = workspace.getByRole('navigation', { name: 'Bereiche der Person' });
     const photos = profileNav.getByRole('link', { name: 'Fotos', exact: true });
-    const hints = profileNav.getByRole('link', { name: 'Prüfhinweise', exact: true });
+    const hints = profileNav.getByRole('link', { name: 'Zu prüfen', exact: true });
     const correct = profileNav.getByRole('link', { name: 'Gesichter korrigieren', exact: true });
     // The real server shortens unique first names, mocked pages keep the full name.
     const portrait = action(workspace, /^Anna\b/);
@@ -282,13 +282,15 @@ module.exports = async function personDirectoryFlow(browser, errors, newPage, we
     await action(workspace, /^Vorschläge\b/).waitFor();
     assert.equal(await search.count(), 0, 'A bare legacy review link entered the directory');
     assert.equal(await profileNav.count(), 0, 'The global review showed a profile navigation');
-    const moreReview = workspace.getByText('Weitere Prüfbereiche', { exact: true });
-    const archive = action(workspace, /^Aussortiert\s/);
-    assert.equal(await archive.count(), 0, 'Secondary review destinations crowd the compact overview');
+    // Beginners see the main areas; the others wait behind „Mehr“ (#321).
+    const moreReview = workspace.getByRole('button', { name: 'Mehr Prüfbereiche' });
+    const allAssignments = action(workspace, /^Alle Zuordnungen/);
+    await action(workspace, /^Aussortiert\s/).waitFor();
+    assert.equal(await allAssignments.count(), 0, 'Secondary review destinations crowd the compact overview');
     await moreReview.press('Enter');
-    await archive.waitFor();
+    await allAssignments.waitFor();
     await moreReview.press('Enter');
-    assert.equal(await archive.count(), 0, 'The compact review disclosure cannot be closed with the keyboard');
+    assert.equal(await allAssignments.count(), 0, 'The review disclosure cannot be closed with the keyboard');
     const clusters = await page.request.get(`${webBase}/api/clusters`);
     assert.ok(clusters.ok());
     const cluster = (await clusters.json()).find((item) => item.person_name === personName);

@@ -39,11 +39,14 @@ import {
 } from "../../utils/libraryMaintenance";
 import RestoreConfirmation from "./RestoreConfirmation";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
+import GlossaryHint from "../shared/GlossaryHint";
+import { REVIEW_TERMS } from "../shared/reviewTerms";
 import ArchiveRepair from "./ArchiveRepair";
 import UbuntuUpdateOutcome from "../shared/UbuntuUpdateOutcome";
 import { publishWorkspaceLibraryId, subscribeToTopic } from "../../utils/events";
 import "./settings-maintenance-navigation.css";
 import "./settings-advanced-tag.css";
+import "./settings-card-title-row.css";
 
 const THEME_OPTIONS: { value: ThemeMode; label: string; description: string }[] = [
   {
@@ -1307,18 +1310,19 @@ const SettingsPage: React.FC<{
               </header>
               <div className="settings-group__cards">
             <section className="settings-card settings-card--clustering">
-              <h2 className="settings-card__title">Wie vorsichtig soll gruppiert werden?</h2>
+              <div className="settings-card__title-row">
+                <h2 className="settings-card__title">{REVIEW_TERMS.groupingPrecision.label}</h2>
+                <GlossaryHint term="groupingPrecision" />
+              </div>
               <p className="settings-card__copy">
-                Eine höhere Strenge vermeidet falsche Zuordnungen, kann aber mehr
-                einzelne Gesichtsgruppen erzeugen. Eine niedrigere Strenge fasst mehr
-                Gesichter automatisch. Im Zweifel empfehlen wir die automatische
-                Optimierung.
+                Genauer trennen vermeidet falsche Zuordnungen, erzeugt aber mehr kleine Gesichtsgruppen.
+                Im Zweifel empfehlen wir die automatische Optimierung.
               </p>
 
               <div className="settings-clustering-control">
                 <label className="settings-field">
                   <span className="settings-clustering-control__label">
-                    <strong>Strenge</strong>
+                    <strong>Genauigkeit</strong>
                     <output>{Math.round(Number(strictnessInput) * 100)} %</output>
                   </span>
                   <input
@@ -1331,7 +1335,7 @@ const SettingsPage: React.FC<{
                     onChange={(event) => scheduleStrictnessSave(event.target.value)}
                     onPointerUp={flushStrictnessSave}
                     onBlur={flushStrictnessSave}
-                    aria-label="Strenge der Gruppierung"
+                    aria-label="Genauigkeit der Gruppierung"
                     disabled={isAutoTuning}
                   />
                   <span className="settings-clustering-scale">

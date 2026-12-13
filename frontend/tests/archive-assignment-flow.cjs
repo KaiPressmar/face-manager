@@ -261,7 +261,7 @@ async function reviewRecoveryFlow(browser, errors, newPage, webBase) {
     await page.evaluate(() => { location.hash = '#/gesichter-pruefen/ohne-namen'; });
     await page.getByRole('checkbox', { name: 'Gesicht 4303 auswählen' }).press('Space');
     assert.equal(await page.getByRole('checkbox', { name: 'Gesicht 4302 auswählen' }).count(), 0);
-    await page.getByText('Aussortieren oder lösen', { exact: true }).click();
+    await page.getByText('Aus der Auswahl nehmen', { exact: true }).click();
     const removed = page.waitForResponse('**/api/faces/batch');
     await page.getByRole('button', { name: 'Aus Gesichtsgruppe lösen (1 Gesicht)', exact: true }).click();
     await removed;

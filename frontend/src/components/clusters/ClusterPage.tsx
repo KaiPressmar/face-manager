@@ -65,6 +65,7 @@ import { useRememberAssignedPerson } from "./useRememberAssignedPerson";
 import { AUTO_REVIEW_BATCH_BUDGET_MS, chooseAutoReviewView, useTimeBudgetOver } from "./autoReviewStart";
 import LibraryBusyNotice from "../shared/LibraryBusyNotice";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
+import { REVIEW_TERMS } from "../shared/reviewTerms";
 import ReviewInbox from "./ReviewInbox";
 import PersonReviewOverview from "./PersonReviewOverview";
 import PersonAssignment, { type PersonOption } from "./PersonAssignment";
@@ -2973,6 +2974,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   ]);
   const feedbackShown = Boolean(workflowFeedback) && reviewStatus === feedbackStatus;
   const suggestionPaneShown = workspaceView === "suggestions" && !sharedReviewActive && !profileCorrection;
+  const personPaneShown = suggestionPaneShown && suggestionMode === "person" && !proposalDetail;
+  const [personPaneVisited, setPersonPaneVisited] = useState(false);
+  useEffect(() => { if (personPaneShown) setPersonPaneVisited(true); }, [personPaneShown]);
+  const personPaneMounted = personPaneShown || personPaneVisited;
   // An opened proposal needs all its faces; the list only has its previews.
   const openProposalClusterId = proposalDetail?.kind === "person" ? proposalDetail.clusterId : null;
   const openPersonSuggestion = usePersonSuggestionDetail(openProposalClusterId,
@@ -3095,9 +3100,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
             Einzelne Gruppen {suggestionsLoading && !perGroupCount ? loadingCount : <b>{formatCount(perGroupCount)}</b>}
           </button>
         </div>}
-        {/* Rendered only while its pane is shown: hidden panes must not keep hundreds of face images (#317). Its
-            data lives in `batch` above, so leaving and returning keeps the reviewer's place. */}
-        {suggestionPaneShown && suggestionMode === "person" && !proposalDetail && <PersonBatchReview
+        {/* Once opened it stays mounted, so switching tabs or to „Einzelne Gruppen“ keeps seen groups, expanded
+            faces and the keyboard position (#321). Hidden, it renders no face images (#317) and loads nothing. */}
+        {personPaneMounted && <PersonBatchReview
+          shown={personPaneShown}
           batch={batch}
           busy={isMutating}
           personScoped={suggestionPersonId !== undefined}
@@ -3317,8 +3323,10 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
 
                   {secondaryActions.length > 0 && (!profileCorrection || hasFaceSelection) && <details className="cluster-secondary-actions"
                     key={selectedClusterId ?? selectedReviewGroupKey ?? "default"}>
-                    <summary>{selectedTarget.type === "group" ? "Weitere Aktionen" : "Aussortieren oder lösen"}</summary>
+                    <summary>{selectedTarget.type === "group" ? "Weitere Aktionen" : REVIEW_TERMS.removeFromSelection.label}</summary>
                     <div className="cluster-quick-actions-inline">
+                      {selectedTarget.type === "cluster" && <p className="cluster-secondary-actions__scope">
+                        {REVIEW_TERMS.removeFromSelection.explanation}</p>}
                       {selectedTarget.type === "cluster" && (
                         <button className="cluster-action-button" type="button" disabled={isMutating}
                           onClick={() => setDetailModal({ type: "rename_cluster" })}>Gesichtsgruppe umbenennen</button>

@@ -26,6 +26,11 @@ interface Props {
   onOpenFace?: (faceId: number, token: string, opener: HTMLButtonElement) => void;
   onShowGroups: () => void;
   onOpenUnnamed: () => void;
+  /**
+   * Shown now. While hidden (another tab or „Einzelne Gruppen“) the review stays mounted, so seen groups,
+   * expanded faces and the keyboard position survive (#321), but it renders no face images and loads nothing.
+   */
+  shown?: boolean;
 }
 
 const facesLabel = (count: number) => countWithLabel(count, "Gesicht", "Gesichter");
@@ -129,8 +134,9 @@ const PersonBatchCard: React.FC<{
   person: BatchPerson;
   batch: PersonBatchController;
   busy: boolean;
+  shown: boolean;
   onOpenFace?: Props["onOpenFace"];
-}> = ({ person, batch, busy, onOpenFace }) => {
+}> = ({ person, batch, busy, shown, onOpenFace }) => {
   const labelOf = usePersonLabeler();
   const name = labelOf(person.person_name);
   const { state, toggleFace: toggleFaceOf, toggleGroup: toggleGroupOf, markUnavailable, loadMoreGroups } = batch;
@@ -193,7 +199,7 @@ const PersonBatchCard: React.FC<{
   // Track which groups are on screen: one observer for „seen“ (no pre-load margin, short dwell), one for previews.
   useEffect(() => {
     const root = groupsRef.current;
-    if (!root || typeof IntersectionObserver === "undefined") return;
+    if (!shown || !root || typeof IntersectionObserver === "undefined") return;
     const elements = [...root.querySelectorAll<HTMLElement>("[data-batch-key]")];
     const timers = new Map<Element, number>();
     const keyOf = (element: Element) => (element as HTMLElement).dataset.batchKey ?? "";
@@ -232,18 +238,18 @@ const PersonBatchCard: React.FC<{
       viewing.disconnect();
       timers.forEach((timer) => window.clearTimeout(timer));
     };
-  }, [person.groups]);
+  }, [person.groups, shown]);
 
   // Load the next page of groups before the reviewer reaches the end.
   useEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!sentinel || !moreGroups || person.loadingGroups || person.groupError) return;
+    if (!shown || !sentinel || !moreGroups || person.loadingGroups || person.groupError) return;
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) void loadMoreGroups(person.person_id);
     }, { rootMargin: "900px 0px" });
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [loadMoreGroups, moreGroups, person.groupError, person.loadingGroups, person.person_id]);
+  }, [loadMoreGroups, moreGroups, person.groupError, person.loadingGroups, person.person_id, shown]);
 
   // Groups can shrink after a reload; keep one face reachable with Tab.
   const focusGroup = Math.max(0, Math.min(focus.group, person.groups.length - 1));
@@ -366,7 +372,7 @@ const PersonBatchCard: React.FC<{
             unavailableKey={ids.filter((id) => state.unavailable.has(id)).join(",")}
             conflictKey={blocking.size ? ids.filter((id) => blocking.has(id)).join(",") : ""}
             focusedFace={focusGroup === index ? focusFaceIndex : -1}
-            expanded={isExpanded(group)} near={near.has(batchGroupKey(group)) || index < 2}
+            expanded={isExpanded(group)} near={shown && (near.has(batchGroupKey(group)) || index < 2)}
             seen={seen.has(batchGroupKey(group)) || expandedKeys.has(batchGroupKey(group))} disabled={disabled}
             onToggleFace={toggleFace} onToggleGroup={toggleGroup} onExpand={expand} onFocusFace={focusFace}
             onUnavailable={markUnavailable} onOpenFace={openFace} />;
@@ -450,7 +456,7 @@ const PersonBatchCard: React.FC<{
   );
 };
 
-const PersonBatchReview: React.FC<Props> = ({ batch, busy, personScoped, onOpenFace, onShowGroups, onOpenUnnamed }) => {
+const PersonBatchReview: React.FC<Props> = ({ batch, busy, personScoped, onOpenFace, onShowGroups, onOpenUnnamed, shown = true }) => {
   const labelOf = usePersonLabeler();
   const { state, active } = batch;
   const rootRef = useRef<HTMLDivElement>(null);
@@ -461,7 +467,7 @@ const PersonBatchReview: React.FC<Props> = ({ batch, busy, personScoped, onOpenF
     const id = active?.person_id ?? null;
     const before = previousActive.current;
     previousActive.current = id;
-    if (before === null || before === id) return;
+    if (!shown || before === null || before === id) return;
     const root = rootRef.current;
     if (!root || !root.contains(document.activeElement) && document.activeElement !== document.body) return;
     const target = root.querySelector<HTMLElement>("[data-batch-face][tabindex='0']")
@@ -471,10 +477,10 @@ const PersonBatchReview: React.FC<Props> = ({ batch, busy, personScoped, onOpenF
   }, [active?.person_id]);
 
   if (!state.loaded && (state.loading || !state.error)) {
-    return <p className="review-workflow-feedback" role="status">Sammelvorschläge werden geladen …</p>;
+    return shown ? <p className="review-workflow-feedback" role="status">Sammelvorschläge werden geladen …</p> : null;
   }
   return (
-    <div ref={rootRef} className="person-batch-review" aria-busy={state.loading || undefined}>
+    <div ref={rootRef} className="person-batch-review" aria-busy={state.loading || undefined} hidden={!shown}>
       {state.error && <div className="review-workflow-feedback">
         <span role="alert">{state.error}</span>
         <button type="button" className="secondary-button" onClick={() => void batch.reload()}>Erneut laden</button>
@@ -515,7 +521,8 @@ const PersonBatchReview: React.FC<Props> = ({ batch, busy, personScoped, onOpenF
         {state.total > state.persons.length && <button type="button" className="person-batch-queue__more"
           onClick={() => void batch.loadMorePersons()}>Weitere Personen</button>}
       </nav>}
-      {active && <PersonBatchCard key={active.person_id} person={active} batch={batch} busy={busy} onOpenFace={onOpenFace} />}
+      {active && <PersonBatchCard key={active.person_id} person={active} batch={batch} busy={busy} shown={shown}
+        onOpenFace={onOpenFace} />}
     </div>
   );
 };

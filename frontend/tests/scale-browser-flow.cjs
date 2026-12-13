@@ -209,7 +209,7 @@ async function runViewport(browser, width, height) {
     await page.getByRole('dialog').first().waitFor({ state: 'detached' }).catch(() => {});
   });
   await step('person-auffaelligste-zuerst', async () => {
-    await page.getByRole('link', { name: 'Auffälligste zuerst' }).first().click();
+    await page.getByRole('link', { name: 'Unsicherste zuerst' }).first().click();
     await waitPresent(active('.person-outliers__photo'));
   });
   await step('person-gesichter-korrigieren', async () => {
@@ -218,7 +218,6 @@ async function runViewport(browser, width, height) {
   });
   await step('aussortiert', async () => {
     await page.goto(`${webBase}/#/gesichter-pruefen`);
-    if (width <= 480) await page.locator(`${ACTIVE}summary`).filter({ hasText: 'Weitere Prüfbereiche' }).click();
     await tab(/^Aussortiert/).click();
     await active('').getByText(/Unbekannte Personen|Keine Gesichter/).first().waitFor({ state: 'visible' });
   });

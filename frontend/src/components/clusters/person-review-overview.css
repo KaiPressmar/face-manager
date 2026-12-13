@@ -21,6 +21,12 @@
   justify-content: space-between;
 }
 
+.person-review-overview__title {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
 .person-review-overview h2 {
   margin: 0;
   font-size: 1rem;

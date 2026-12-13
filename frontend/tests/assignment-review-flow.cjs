@@ -207,7 +207,7 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
 
     await page.goto(`${webBase}/${profile}`);
     const profileNav = page.getByRole('navigation', { name: 'Bereiche der Person' });
-    const hints = profileNav.getByRole('link', { name: 'Prüfhinweise', exact: true });
+    const hints = profileNav.getByRole('link', { name: 'Zu prüfen', exact: true });
     const photos = profileNav.getByRole('link', { name: 'Fotos', exact: true });
     await hints.press('Enter');
     await page.waitForURL(`**/${review}`);
@@ -320,7 +320,7 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     await page.goto(`${webBase}/#/gesichter-pruefen/zuordnungen/gesicht/${first.face_id}`);
     await page.getByRole('heading', { name: `Zuordnung zu ${person.name}` }).waitFor();
     assert.equal(await profileNav.count(), 0, 'A single-face review displayed the profile navigation');
-    assert.equal(await page.getByText('Auffällige Zuordnungen werden im Hintergrund gesucht.', { exact: true }).count(), 0,
+    assert.equal(await page.getByText('Mögliche Fehler werden im Hintergrund gesucht.', { exact: true }).count(), 0,
       'Exact face review advertised an unrelated library-wide background scan');
     const directFace = page.getByRole('checkbox', { name: `Gesicht ${first.face_id} auswählen`, exact: true });
     assert.equal(await directFace.isChecked(), false);

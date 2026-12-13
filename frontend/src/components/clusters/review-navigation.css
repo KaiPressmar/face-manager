@@ -1,4 +1,4 @@
-/* Tab bar of „Gesichter prüfen“ (ReviewNavigation), shared with „Auffällige Zuordnungen“. */
+/* Tab bar of „Gesichter prüfen“ (ReviewNavigation), shared with „Mögliche Fehler“. */
 .person-review-navigation {
   display: flex;
   justify-content: start;
@@ -11,6 +11,7 @@
 }
 
 .person-review-navigation__primary,
+.person-review-navigation__more,
 .person-review-navigation__secondary {
   display: flex;
   align-items: center;
@@ -18,7 +19,18 @@
   gap: 4px;
 }
 
-.person-review-navigation :is(button, a) {
+/* A tab and its „?“ stay together. */
+.person-review-navigation__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.person-review-navigation__secondary[hidden] {
+  display: none;
+}
+
+.person-review-navigation :is(button, a):not(.glossary-hint__button) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -35,8 +47,9 @@
   overflow-wrap: anywhere;
 }
 
-.person-review-navigation :is(button, a):hover,
-.person-review-navigation [aria-current="page"] {
+.person-review-navigation :is(button, a):not(.glossary-hint__button):hover,
+.person-review-navigation [aria-current="page"],
+.person-review-navigation__more-toggle[aria-expanded="true"] {
   color: var(--text);
   background: var(--theme-group);
 }
@@ -56,16 +69,27 @@
   display: none;
 }
 @media (pointer: coarse) {
-  .person-review-navigation :is(button, a) {
+  .person-review-navigation :is(button, a):not(.glossary-hint__button) {
     min-height: 44px;
   }
 }
 
 @media (min-width: 900px) {
-  .person-review-navigation__secondary {
+  .person-review-navigation:not([data-narrow]) .person-review-navigation__more {
     padding-inline-start: var(--toolbar-gap, 8px);
     border-inline-start: 1px solid var(--theme-border);
   }
+}
+
+/* „Mehr“ opens the further areas in the row, so nothing floats over the page or leaves the window. */
+.person-review-navigation__chevron::after {
+  content: "▾";
+  display: inline-block;
+  margin-inline-start: 2px;
+  font-size: .85em;
+}
+.person-review-navigation__more-toggle[aria-expanded="true"] .person-review-navigation__chevron::after {
+  rotate: 180deg;
 }
 
 .person-review-navigation[data-narrow] {
@@ -83,21 +107,24 @@
 /* A tab starts at the width of its longest word, so „Personenverzeichnis“ is never hyphenated, and the
    tabs share the rest of the row. At high zoom a tab that no longer fits moves to the next row; only a
    word wider than the whole bar is broken. */
-.person-review-navigation[data-narrow] .person-review-navigation__primary > :is(button, a) {
+.person-review-navigation[data-narrow] .person-review-navigation__primary > :is(button, a, .person-review-navigation__tab) {
   flex: 1 1 auto;
   width: min-content;
   max-width: 100%;
   overflow-wrap: break-word;
 }
+.person-review-navigation[data-narrow] .person-review-navigation__tab > button:not(.glossary-hint__button) {
+  flex: 1 1 auto;
+}
 
-.person-review-navigation[data-narrow] :is(button, a, summary) {
+.person-review-navigation[data-narrow] :is(button, a):not(.glossary-hint__button) {
   min-width: 0;
   padding-inline: 5px;
   text-align: start;
 }
 
 /* Narrow tabs may wrap the count below the label, but never break a word or a number apart. */
-.person-review-navigation[data-narrow] :is(button, a) {
+.person-review-navigation[data-narrow] :is(button, a):not(.glossary-hint__button) {
   flex-wrap: wrap;
   column-gap: 4px;
   row-gap: 0;
@@ -105,33 +132,8 @@
   hyphens: manual;
 }
 
-/* Below 360 px the three tabs cannot show their longest words side by side: they keep one row and
-   hyphenate („Personen-verzeichnis“) instead of pushing the list a row further down. */
-@media (max-width: 359px) {
-  .person-review-navigation[data-narrow] .person-review-navigation__primary {
-    display: grid;
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr);
-  }
-
-  .person-review-navigation[data-narrow] .person-review-navigation__primary > :is(button, a) {
-    width: auto;
-    overflow-wrap: normal;
-    hyphens: auto;
-  }
-}
-
-.person-review-navigation__more > summary {
-  min-block-size: 32px;
-  align-content: center;
-  font-size: var(--font-control);
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.person-review-navigation__more .person-review-navigation__secondary {
-  border: 0;
-  padding-inline-start: 0;
-  padding-block-end: 4px;
+.person-review-navigation[data-narrow] .person-review-navigation__more {
+  gap: 2px;
 }
 
 /* Count placeholder while loading: read out as „wird geladen“, shown as a glyph. */

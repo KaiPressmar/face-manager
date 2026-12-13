@@ -17,6 +17,7 @@ import { usePersons } from "../../utils/personNames";
 import type { NavigateToFaceGroup } from "../people/FaceOverlay";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
 import FavoriteToggle, { FavoriteHeartIcon } from "../shared/FavoriteToggle";
+import { REVIEW_TERMS } from "../shared/reviewTerms";
 import PersonBatchDismissals from "./PersonBatchDismissals";
 import {
   DIRECTORY_SORTS, type DirectorySort, directorySortParam, isDirectorySort, readDirectorySort, sessionSortStorage, writeDirectorySort,
@@ -437,7 +438,7 @@ export default function PersonDirectory({
               {" "}
               <button type="button" className="secondary-button" aria-pressed={needsReviewOnly}
                 onClick={() => setNeedsReviewOnly((value) => !value)}>
-                {needsReviewOnly ? "Alle Personen zeigen" : "Prüfen"}
+                {needsReviewOnly ? "Alle Personen zeigen" : REVIEW_TERMS.nameParts.label}
               </button>
             </p>
           )}
@@ -451,7 +452,7 @@ export default function PersonDirectory({
                       <Portrait person={entry} eager={index < EAGER_PORTRAITS} />
                       <strong title={(entry.label ?? entry.name) !== entry.name ? entry.name : undefined}>{entry.label ?? entry.name}</strong>
                       {(entry.label ?? entry.name) !== entry.name && <small className="person-directory__full-name">{entry.name}</small>}
-                      {entry.name_needs_review && <em className="person-directory__review-mark">Namen prüfen</em>}
+                      {entry.name_needs_review && <em className="person-directory__review-mark">{REVIEW_TERMS.nameParts.label}</em>}
                       <span>{countWithLabel(entry.photo_count, "Foto", "Fotos")}</span>
                     </button>
                   </li>
@@ -503,7 +504,7 @@ export default function PersonDirectory({
             : !person ? <p role="status">Personenprofil wird geladen …</p> : (
             <>
               {active && <details key={person.id} open={!shortProfile} className="person-directory__review-overview">
-                <summary hidden={!shortProfile}>Vorschläge und Prüfhinweise</summary>
+                <summary hidden={!shortProfile}>Vorschläge und mögliche Fehler</summary>
                 <PersonReviewOverview personId={person.id} onNavigate={onNavigateReview} />
               </details>}
               {active && <PersonBatchDismissals key={`dismissals-${person.id}`} personId={person.id} personLabel={person.label ?? person.name} />}

@@ -136,7 +136,7 @@ async function previewFlow(browser, errors) {
   try {
     let firstPreview = true;
     let originalAttempts = 0;
-    await page.route('**/api/images/*/thumbnail', (route) => {
+    await page.route(/\/api\/images\/\d+\/thumbnail(?:\?.*)?$/, (route) => {
       if (!firstPreview) return route.continue();
       firstPreview = false;
       return route.fulfill({ status: 422, body: 'Invalid preview fixture' });
@@ -270,6 +270,7 @@ async function firstAssignmentFlow(browser, errors) {
     assert.equal(await page.locator('.cluster-detail-topbar').isVisible(), false);
     await page.reload();
     await openTab.waitFor();
+    await page.getByRole('button', { name: 'Mehr Prüfbereiche' }).click();
     await page.getByRole('button', { name: /^Alle Zuordnungen/ }).click();
     await page.goBack();
     await openTab.waitFor();
@@ -935,6 +936,7 @@ async function existingFlow(browser, errors) {
     await page.getByRole('navigation', { name: 'Hauptnavigation' }).getByRole('link', { name: 'Personen' }).click();
     await page.getByRole('button', { name: /^Gesichter prüfen/ }).click();
     await page.getByRole('button', { name: /^Ohne Namen / }).click();
+    await page.getByRole('button', { name: 'Mehr Prüfbereiche' }).click();
     await page.getByRole('button', { name: /^Alle Zuordnungen/ }).click();
     const personTree = page.getByRole('group', { name: 'Personen und Gesichtsgruppen', exact: true });
     const anna = personTree.locator('.cluster-person-tree__item').filter({
@@ -964,7 +966,7 @@ async function existingFlow(browser, errors) {
     await page.keyboard.press('Escape');
     await personDialog.waitFor({ state: 'hidden' });
 
-    await page.getByText('Aussortieren oder lösen', { exact: true }).click();
+    await page.getByText('Aus der Auswahl nehmen', { exact: true }).click();
     await page.getByRole('button', { name: 'Gesichtsgruppe umbenennen' }).click();
     const renameDialog = page.getByRole('dialog', { name: 'Gesichtsgruppe umbenennen' });
     await renameDialog.waitFor();

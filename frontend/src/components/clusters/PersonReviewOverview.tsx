@@ -9,6 +9,8 @@ import { usePersonLabeler } from "../../utils/personNames";
 import { navigationHash } from "../../utils/navigation";
 import { countFlagged, foreignGroupSummary, isFlagged, OUTLIER_PAGE_SIZE } from "../../utils/personOutliers";
 import { fetchPersonOutliers } from "../../utils/personOutliersApi";
+import GlossaryHint from "../shared/GlossaryHint";
+import { facesThatMightNotFit, REVIEW_TERMS } from "../shared/reviewTerms";
 import { caseTitle } from "./assignmentReviewLabels";
 import "./person-review-overview.css";
 
@@ -112,7 +114,7 @@ export default function PersonReviewOverview({ personId, onNavigate }: {
 
   return <div className="person-review-overview">
     <section aria-label="Passende Gesichter">
-      <header><h2>Passende Gesichter</h2>
+      <header><span className="person-review-overview__title"><h2>Passende Gesichter</h2><GlossaryHint term="suggestions" /></span>
         <ReviewLink target={suggestionTarget} onNavigate={onNavigate}>Alle Vorschläge</ReviewLink>
       </header>
       {proposals.length ? <><ul>
@@ -126,9 +128,9 @@ export default function PersonReviewOverview({ personId, onNavigate }: {
       </ul><UpdatingNote waiting={suggestionsWaiting} /></> : <PreviewState error={suggestions.error} waiting={suggestionsWaiting} refreshing={suggestions.data !== undefined}
         empty="Keine passenden Gesichter vorgeschlagen." retry={suggestions.reload} />}
     </section>
-    <section aria-label="Auffällige Zuordnungen">
-      <header><h2>Auffällige Zuordnungen</h2>
-        <ReviewLink target={findingTarget} onNavigate={onNavigate}>Alle Prüfhinweise</ReviewLink>
+    <section aria-label={REVIEW_TERMS.possibleErrors.label}>
+      <header><span className="person-review-overview__title"><h2>{REVIEW_TERMS.possibleErrors.label}</h2><GlossaryHint term="possibleErrors" /></span>
+        <ReviewLink target={findingTarget} onNavigate={onNavigate}>{REVIEW_TERMS.allToReview.label}</ReviewLink>
       </header>
       {hints.length ? <><ul>
         {hints.map((item) => <li key={item.id}>
@@ -140,23 +142,23 @@ export default function PersonReviewOverview({ personId, onNavigate }: {
         </li>)}
       </ul><UpdatingNote waiting={findingsWaiting} /></> : <PreviewState error={findings.error} waiting={findingsWaiting} refreshing={findings.data !== undefined}
         empty={findings.data?.complete === false || findings.data?.comparison_limited
-          ? "Im geprüften Teil sind keine Zuordnungen aufgefallen." : "Keine auffälligen Zuordnungen gefunden."}
+          ? "Im geprüften Teil wurden keine möglichen Fehler gefunden." : "Keine möglichen Fehler gefunden."}
         retry={findings.reload} />}
     </section>
-    <section aria-label="Mögliche Fehlzuordnungen">
-      <header><h2>Mögliche Fehlzuordnungen</h2>
-        <ReviewLink target={outlierTarget} onNavigate={onNavigate}>Auffälligste zuerst</ReviewLink>
+    <section aria-label={REVIEW_TERMS.faceFit.label}>
+      <header><span className="person-review-overview__title"><h2>{REVIEW_TERMS.faceFit.label}</h2><GlossaryHint term="faceFit" /></span>
+        <ReviewLink target={outlierTarget} onNavigate={onNavigate}>{REVIEW_TERMS.leastCertainFirst.label}</ReviewLink>
       </header>
       {flaggedFaces.length || foreignSummary ? <><ul>
         <li>
           <ReviewLink className="person-review-overview__item" target={outlierTarget} onNavigate={onNavigate}>
             <Crops ids={flaggedFaces.slice(0, 2).map((item) => item.face_id)} />
-            <span>{foreignSummary ? foreignSummary : flaggedMore ? `Mehr als ${flaggedCount} auffällige Gesichter prüfen`
-              : `${countWithLabel(flaggedCount, "auffälliges Gesicht", "auffällige Gesichter")} prüfen`}</span>
+            <span>{foreignSummary ? foreignSummary : flaggedMore ? `Mehr als ${facesThatMightNotFit(flaggedCount)}`
+              : facesThatMightNotFit(flaggedCount)}</span>
           </ReviewLink>
         </li>
       </ul><UpdatingNote waiting={outliersWaiting} /></> : <PreviewState error={outliers.error} waiting={outliersWaiting} refreshing={outliers.data !== undefined}
-        empty="Kein Gesicht fällt als falsch zugeordnet auf." retry={outliers.reload} />}
+        empty="Kein Gesicht fällt als unpassend auf." retry={outliers.reload} />}
     </section>
   </div>;
 }

@@ -87,7 +87,7 @@ module.exports = async function personProfileReviewFlow(browser, errors, newPage
     const corrections = navigation.getByRole('link', { name: 'Gesichter korrigieren', exact: true });
     const suggestions = navigation.getByRole('link', { name: 'Vorschläge', exact: true });
     const positive = page.getByRole('region', { name: 'Passende Gesichter', exact: true });
-    const negative = page.getByRole('region', { name: 'Auffällige Zuordnungen', exact: true });
+    const negative = page.getByRole('region', { name: 'Mögliche Fehler', exact: true });
     const card = (region, destination) => region.locator(`a[href="${destination}"]`);
     const proposalDetail = page.getByRole('region', { name: 'Gruppe prüfen', exact: true });
 
@@ -106,7 +106,7 @@ module.exports = async function personProfileReviewFlow(browser, errors, newPage
     assert.ok(assignmentReads.some(({ personId, includeArchive }) => personId === anna.id && includeArchive === 'false'));
 
     await page.setViewportSize({ width: 320, height: 568 });
-    const reveal = page.getByText('Vorschläge und Prüfhinweise', { exact: true });
+    const reveal = page.getByText('Vorschläge und mögliche Fehler', { exact: true });
     await reveal.waitFor();
     await card(positive, proposalPath(anna)).waitFor({ state: 'hidden' });
     await reveal.click();
@@ -180,7 +180,7 @@ async function waitingBoxes(browser, errors, newPage, webBase) {
     } }));
     await page.route(/\/api\/faces\/\d+\/crop\?/, (route) => route.fulfill({ contentType: 'image/svg+xml', body: portrait }));
     const explanation = /Die Prüfung läuft noch im Hintergrund und kann bei großen Bibliotheken einige Minuten dauern\./;
-    const findings = page.getByRole('region', { name: 'Auffällige Zuordnungen', exact: true });
+    const findings = page.getByRole('region', { name: 'Mögliche Fehler', exact: true });
     const positive = page.getByRole('region', { name: 'Passende Gesichter', exact: true });
 
     await page.goto(`${webBase}/${profilePath(ben)}`);

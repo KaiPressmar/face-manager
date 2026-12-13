@@ -213,26 +213,49 @@ module.exports = async function workspaceNavigationFlow(browser, errors, newPage
   await assignmentReviewTabsFlow(browser, errors, newPage, webBase);
 };
 
-/** „Auffällige Zuordnungen“ keeps the tab bar of „Gesichter prüfen“: every other area is one click away (#315). */
+/**
+ * „Mögliche Fehler“ keeps the tab bar of „Gesichter prüfen“: every other area is one click away (#315). The
+ * areas beginners rarely need wait behind „Mehr“, and the „?“ explanations work with the keyboard (#321).
+ */
 async function assignmentReviewTabsFlow(browser, errors, newPage, webBase) {
-  for (const [width, height] of [[1280, 800], [390, 740]]) {
+  for (const [width, height] of [[1280, 800], [390, 740], [320, 640]]) {
     const page = await newPage(browser, width, height, errors);
     try {
       await page.goto(`${webBase}/#/gesichter-pruefen/zuordnungen`);
       const tabs = page.getByRole('navigation', { name: 'Prüfbereiche' });
       await tabs.waitFor();
       assert.equal(await tabs.count(), 1, 'More than one tab bar is shown');
-      if (width < 600) {
-        // On a phone the current secondary area names the collapsed group.
-        const more = tabs.locator('summary');
-        assert.equal((await more.textContent()).trim(), 'Auffällige Zuordnungen');
-        await more.click();
-      }
-      const current = tabs.getByRole('button', { name: 'Auffällige Zuordnungen', exact: true });
+      // The current area behind „Mehr“ stays visible as the selected tab next to it.
+      const current = tabs.getByRole('button', { name: 'Mögliche Fehler', exact: true });
       assert.equal(await current.getAttribute('aria-current'), 'page');
       assert.equal(await tabs.locator('[aria-current="page"]').count(), 1);
       // The bar here shows no counts: they belong to the review page and would be stale here.
       assert.equal(await tabs.locator('b').count(), 0);
+      const more = tabs.getByRole('button', { name: 'Mehr Prüfbereiche' });
+      const allAssignments = tabs.getByRole('button', { name: 'Alle Zuordnungen', exact: true });
+      assert.equal(await more.getAttribute('aria-expanded'), 'false');
+      assert.equal(await allAssignments.count(), 0, 'Secondary areas show without „Mehr“');
+      await more.press('Enter');
+      await allAssignments.waitFor();
+      await page.keyboard.press('Escape');
+      await allAssignments.waitFor({ state: 'hidden' });
+      assert.equal(await more.evaluate((element) => element === document.activeElement), true, 'Esc lost the focus of „Mehr“');
+
+      // „?“ explains a term: reachable with the keyboard, Esc closes it, and it stays inside the window.
+      const hint = tabs.getByRole('button', { name: 'Was bedeutet „Aussortiert“?' });
+      await hint.focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await hint.getAttribute('aria-expanded'), 'true');
+      const panel = page.locator(`[id="${await hint.getAttribute('aria-controls')}"]`);
+      await panel.getByText(/als unbekannte Person oder als ‚kein Gesicht‘ abgelegt/).waitFor();
+      const box = await panel.boundingBox();
+      assert.ok(box && box.x >= 0 && box.x + box.width <= width + 1, `The explanation leaves the window at ${width} px`);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        `The tab bar scrolls sideways at ${width} px`);
+      await page.keyboard.press('Escape');
+      await panel.waitFor({ state: 'hidden' });
+      assert.equal(await hint.evaluate((element) => element === document.activeElement), true, 'Esc lost the focus of „?“');
+
       await tabs.getByRole('button', { name: 'Vorschläge', exact: true }).click();
       await page.waitForURL('**/#/gesichter-pruefen/vorschlaege');
       await page.getByRole('navigation', { name: 'Prüfbereiche' }).getByRole('button', { name: /^Vorschläge/ })
@@ -245,7 +268,7 @@ async function assignmentReviewTabsFlow(browser, errors, newPage, webBase) {
       await page.close();
     }
   }
-  console.log('PASS review tabs: „Auffällige Zuordnungen“ keeps the tab bar with the current area marked, at 1280 and 390 px');
+  console.log('PASS review tabs: „Mögliche Fehler“ keeps the tab bar with the current area marked, „Mehr“ and „?“ work with the keyboard, at 1280, 390 and 320 px');
 }
 
 async function libraryIdentityFlow(browser, errors, newPage, webBase, storageBlocked) {

@@ -4,6 +4,7 @@ import { countWithLabel } from "../../utils/germanFormatting";
 import { pathBasename } from "../../utils/pathDisplay";
 import { comparePersons, matchesPerson, personAccessibleName, type PersonLike } from "../../utils/personNameCore";
 import { usePersonStore } from "../../utils/personNames";
+import { REVIEW_TERMS } from "./reviewTerms";
 
 export type LibrarySortBy = "date" | "folder";
 export type LibrarySortDirection = "desc" | "asc";
@@ -399,8 +400,8 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
 
           {faceStatuses && onFaceStatusesChange && (
             <details className="filter-bar__archive">
-              <summary>Ausgesonderte Gesichter{faceStatuses.length > 0 && ` (${faceStatuses.length})`}</summary>
-              <div className="filter-bar__categories" role="group" aria-label="Ausgesonderte Gesichter filtern">
+              <summary>{REVIEW_TERMS.archivedFaces.label}{faceStatuses.length > 0 && ` (${faceStatuses.length})`}</summary>
+              <div className="filter-bar__categories" role="group" aria-label={`${REVIEW_TERMS.archivedFaces.label} filtern`}>
                 {STATUS_FILTERS.map((status) => {
                   const isActive = faceStatuses.includes(status.value);
                   return (

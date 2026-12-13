@@ -16,6 +16,7 @@ import {
 } from "../../utils/personOutliersApi";
 import { personLabel, refreshPersons, usePersonLabeler, usePersons, usePersonStoreReady } from "../../utils/personNames";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
+import GlossaryHint from "../shared/GlossaryHint";
 import type { NavigateToFaceGroup } from "../people/FaceOverlay";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
 import FaceActionHistory from "./FaceActionHistory";
@@ -302,7 +303,10 @@ export default function PersonOutlierReview({ personId, onNavigateReview, onNavi
 
   return <section className="person-outliers" aria-busy={resource.loading || busy}>
     <header className="person-outliers__heading">
-      <h1 ref={titleRef} tabIndex={-1} data-workspace-entry-heading>Auffälligste Gesichter zuerst</h1>
+      <span className="person-outliers__title">
+        <h1 ref={titleRef} tabIndex={-1} data-workspace-entry-heading>Unsicherste Gesichter zuerst</h1>
+        <GlossaryHint term="faceFit" />
+      </span>
       <FaceActionHistory compact active busy={busy} revision={historyRevision} scope={`outliers:${personId}`}
         recentActionId={feedback?.undoActionId} recentActionDescription={feedbackId} onBusy={setBusy}
         onChanged={async () => {
@@ -331,8 +335,8 @@ export default function PersonOutlierReview({ personId, onNavigateReview, onNavi
       <button type="button" className="secondary-button" onClick={reload}>Erneut laden</button>
     </div>}
     {loadingPhoto && <p className="person-outliers__scope" role="status">Foto wird geladen …</p>}
-    {!data && !resource.error && <p className="person-outliers__scope" role="status">Auffällige Gesichter werden geladen …</p>}
-    {pending && <p className="person-outliers__scope" role="status">Auffällige Gesichter werden berechnet …</p>}
+    {!data && !resource.error && <p className="person-outliers__scope" role="status">Gesichter werden geladen …</p>}
+    {pending && <p className="person-outliers__scope" role="status">Die Reihenfolge wird berechnet …</p>}
 
     {data && groups.length > 0 && <section className="person-outliers__groups" aria-labelledby={`${feedbackId}-groups`}>
       <h2 id={`${feedbackId}-groups`}>Gruppen, die nicht zu {labelOf(data.person_name)} passen</h2>
@@ -379,7 +383,7 @@ export default function PersonOutlierReview({ personId, onNavigateReview, onNavi
           {" "}<kbd>R</kbd> aus Person entfernen · <kbd>Eingabe</kbd> Foto öffnen · <kbd>Esc</kbd> Auswahl aufheben.
           Ohne Auswahl wirken M und R auf das markierte Gesicht.</p>
       </details>
-      <ul ref={gridRef} className="person-outliers__grid" aria-label="Gesichter, auffälligste zuerst" onKeyDown={onKeyDown}>
+      <ul ref={gridRef} className="person-outliers__grid" aria-label="Gesichter, unsicherste zuerst" onKeyDown={onKeyDown}>
         {items.map((item) => <OutlierCard key={item.face_id} item={item} focused={item.face_id === currentFocus}
           selected={selected.has(item.face_id)} disabled={disabled} labelOf={labelOf}
           onFocus={() => setFocusedId(item.face_id)}
@@ -399,7 +403,7 @@ export default function PersonOutlierReview({ personId, onNavigateReview, onNavi
     {data && items.length > 0 && <p className="person-outliers__scope">{items.length.toLocaleString("de-DE")} von {total.toLocaleString("de-DE")} geladen</p>}
     <div className="person-outliers__links">
       <button type="button" className="secondary-button"
-        onClick={() => onNavigateReview({ reviewView: "assignments", personId })}>Zu den Prüfhinweisen</button>
+        onClick={() => onNavigateReview({ reviewView: "assignments", personId })}>Zu den möglichen Fehlern</button>
       <button type="button" className="secondary-button"
         onClick={() => onNavigateReview({ reviewView: "people", personId })}>Gesichter korrigieren</button>
     </div>
