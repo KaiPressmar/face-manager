@@ -19,7 +19,7 @@ module.exports = async function archiveAssignmentFlow(browser, errors, newPage, 
     } }));
     await page.route('**/api/clusters', (route) => route.fulfill({ json: [] }));
     await page.route('**/api/face-review-groups', (route) => route.fulfill({ json: [summary()] }));
-    await page.route('**/api/face-review-groups/unknown_person/faces', (route) => route.fulfill({
+    await page.route(/\/api\/face-review-groups\/unknown_person\/faces(\?.*)?$/, (route) => route.fulfill({
       json: { ...summary(), faces, assignment_library_id: libraryId },
     }));
     await page.route('**/api/persons', (route) => route.fulfill({ json: [{ id: 1, name: 'Andrea' }, { id: 2, name: 'Zoe' }] }));
@@ -178,7 +178,7 @@ async function reviewRecoveryFlow(browser, errors, newPage, webBase) {
     await page.route('**/api/clusters/4301/faces', async (route) => !await retryAllowed('group')
       ? route.fulfill({ status: 503, json: {} })
       : route.fulfill({ json: { ...cluster, faces: [makeFace(groupFaceId, cluster.cluster_id, 'active')], assignment_library_id: library } }));
-    await page.route('**/api/face-review-groups/not_face/faces', async (route) => !await retryAllowed('archive')
+    await page.route(/\/api\/face-review-groups\/not_face\/faces(\?.*)?$/, async (route) => !await retryAllowed('archive')
       ? route.fulfill({ status: 503, json: {} })
       : route.fulfill({ json: { ...archive, faces: [makeFace(4309, null, 'not_face')], assignment_library_id: library } }));
     let actualWrite;

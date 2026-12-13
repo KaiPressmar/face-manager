@@ -110,11 +110,12 @@ def create_persons_router(
         limit: Annotated[int, Query(ge=1, le=MAX_PERSON_DIRECTORY_PAGE_SIZE)] = 24,
         offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
         needs_review: bool = False,
+        sort: Annotated[str, Query(pattern="^(name|faces)$")] = "name",
     ):
         generation = library.get_generation()
         # The page is shared through the cache, so the counts are added to a copy.
         result = {
-            **list_person_directory(search, limit, offset, needs_review=needs_review),
+            **list_person_directory(search, limit, offset, needs_review=needs_review, sort=sort),
             "review_counts": person_review_counts(),
         }
         library.get_generation(generation)

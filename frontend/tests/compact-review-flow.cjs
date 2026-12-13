@@ -68,10 +68,10 @@ module.exports = async function compactReviewFlow(browser, errors, newPage, webB
       } });
     });
     await page.route('**/api/face-review-groups', (route) => route.fulfill({ json: [archive, notFace] }));
-    await page.route('**/api/face-review-groups/unknown_person/faces', (route) => route.fulfill({
+    await page.route(/\/api\/face-review-groups\/unknown_person\/faces(\?.*)?$/, (route) => route.fulfill({
       json: { ...archive, faces: archiveFaces, assignment_library_id: libraryId },
     }));
-    await page.route('**/api/face-review-groups/not_face/faces', (route) => route.fulfill({
+    await page.route(/\/api\/face-review-groups\/not_face\/faces(\?.*)?$/, (route) => route.fulfill({
       json: { ...notFace, faces: [makeFace(6201, 201, 'not_face')], assignment_library_id: libraryId },
     }));
     const names = [
@@ -256,7 +256,7 @@ async function suggestionPaginationFlow(browser, errors, newPage, webBase) {
   let saved = false;
   let writes;
   try {
-    await page.route('**/api/person-suggestions', (route) => route.fulfill({ json: saved ? [] : [proposal] }));
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) => route.fulfill({ json: saved ? [] : [proposal] }));
     await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
     await page.route(/\/api\/faces\/16\d{3}\/crop\?/, (route) => {
       const url = new URL(route.request().url());
@@ -325,7 +325,7 @@ async function proposalRefreshRecoveryFlow(browser, errors, newPage, webBase) {
   let saved = false;
   const writes = [];
   try {
-    await page.route('**/api/person-suggestions', (route) => failing
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) => failing
       ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: saved ? [] : [proposal] }));
     await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
     await page.route(/\/api\/faces\/1650[12]\/crop\?/, (route) =>
@@ -377,7 +377,7 @@ async function batchPreviewRecoveryFlow(browser, errors, newPage, webBase) {
   const retries = [];
   const writes = [];
   try {
-    await page.route('**/api/person-suggestions', (route) => route.fulfill({ json: saved ? [] : [first, second] }));
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) => route.fulfill({ json: saved ? [] : [first, second] }));
     await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
     await page.route(/\/api\/faces\/1660[1-5]\/crop\?/, (route) => {
       const url = new URL(route.request().url());
@@ -439,7 +439,7 @@ async function proposalImportAvailabilityFlow(browser, errors, newPage, webBase)
   let finishWrite;
   const writeReady = new Promise((resolve) => { finishWrite = resolve; });
   try {
-    await page.route('**/api/person-suggestions', (route) => route.fulfill({
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) => route.fulfill({
       headers: {
         'X-Person-Suggestions-Pending': pending ? '1' : '0',
         'X-Person-Suggestions-Reviewable': reviewable ? '1' : '0',
@@ -460,7 +460,7 @@ async function proposalImportAvailabilityFlow(browser, errors, newPage, webBase)
     });
     const refresh = async (result) => {
       const read = page.waitForResponse((response) =>
-        response.url().endsWith('/api/person-suggestions') &&
+        new URL(response.url()).pathname === '/api/person-suggestions' &&
         response.headers()['x-person-suggestions-reviewable'] === result);
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await (await read).finished();
@@ -515,7 +515,7 @@ async function sequentialPersonApprovalFlow(browser, errors, newPage, webBase) {
   const acceptedTokens = [];
   let pendingReads = 0;
   try {
-    await page.route('**/api/person-suggestions', (route) => {
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) => {
       const updating = acceptedTokens.length > 0;
       if (updating) pendingReads++;
       return route.fulfill({
@@ -560,7 +560,7 @@ async function groupedPersonSuggestionsFlow(browser, errors, newPage, webBase) {
   const received = [];
   let items = [first, other, second];
   try {
-    await page.route('**/api/person-suggestions', (route) => route.fulfill({ json: items }));
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) => route.fulfill({ json: items }));
     await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
     await page.route(/\/api\/faces\/1670[1-5]\/crop\?/, (route) =>
       route.fulfill({ contentType: 'image/svg+xml', body: recoveryCrop }));

@@ -63,7 +63,7 @@ function PreviewState({ error, waiting, refreshing, empty, retry }: {
   if (error) return <p role="status">{error} <button type="button" className="secondary-button" onClick={retry}>Erneut laden</button></p>;
   if (!waiting) return <p>{empty}</p>;
   // The explanation announces itself once, when it appears; the short wait stays silent.
-  if (explain) return <p role="status">{refreshing ? `${empty} ${BACKGROUND_WAIT_TEXT}` : BACKGROUND_WAIT_TEXT}</p>;
+  if (explain) return <p role="status">{refreshing ? `${BACKGROUND_WAIT_TEXT} Bisher ohne Treffer.` : BACKGROUND_WAIT_TEXT}</p>;
   return <p>{refreshing ? "Hinweise werden aktualisiert …" : "Wird gesucht …"}</p>;
 }
 

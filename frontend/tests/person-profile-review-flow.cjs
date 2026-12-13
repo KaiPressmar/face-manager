@@ -185,10 +185,10 @@ async function waitingBoxes(browser, errors, newPage, webBase) {
 
     await page.goto(`${webBase}/${profilePath(ben)}`);
     // Short waits stay quiet: the plain note is no status, the explanation comes after two seconds as one.
-    await findings.getByText('Wird gesucht …').waitFor();
+    await findings.getByText('Hinweise werden aktualisiert …').waitFor();
     assert.equal(await findings.getByRole('status').count(), 0, 'A short wait was announced');
     await findings.getByRole('status').filter({ hasText: explanation }).waitFor({ timeout: 6000 });
-    assert.equal(await findings.getByText('Wird gesucht …').count(), 0);
+    assert.equal(await findings.getByText('Hinweise werden aktualisiert …').count(), 0);
 
     // An earlier result stays visible; only a note says it is being updated.
     await page.goto(`${webBase}/${profilePath(anna)}`);

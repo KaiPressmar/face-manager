@@ -933,7 +933,7 @@ async function existingFlow(browser, errors) {
     await page.getByRole('button', { name: /Benennungsschema ändern/ }).click();
     await page.waitForURL('**/einstellungen/dateinamen');
     await page.getByRole('navigation', { name: 'Hauptnavigation' }).getByRole('link', { name: 'Personen' }).click();
-    await page.getByRole('button', { name: 'Gesichter prüfen', exact: true }).click();
+    await page.getByRole('button', { name: /^Gesichter prüfen/ }).click();
     await page.getByRole('button', { name: /^Ohne Namen / }).click();
     await page.getByRole('button', { name: /^Alle Zuordnungen/ }).click();
     const personTree = page.getByRole('group', { name: 'Personen und Gesichtsgruppen', exact: true });
