@@ -1,5 +1,6 @@
 """Person list, profiles, renaming, merging and deletion."""
 
+import hashlib
 from contextlib import closing
 
 from ..db.schema import (
@@ -315,6 +316,26 @@ def list_persons():
 
 
 _PERSON_NAME_COLUMNS = "id, name, first_name, last_name, nickname, name_needs_review"
+
+
+def person_list_revision() -> str:
+    """Content revision of what ``GET /api/persons`` derives from.
+
+    Hashes the person rows, so every writer (create, rename, merge, delete, undo,
+    shared sync, restore) is covered; assigning faces leaves it unchanged.
+    """
+    return app_cache.get_or_set(
+        ("person_list_revision",),
+        _load_person_list_revision,
+        ttl_seconds=QUERY_CACHE_TTL_SECONDS,
+        tags={QUERY_CACHE_TAG_PERSONS},
+    )
+
+
+def _load_person_list_revision() -> str:
+    with closing(get_conn()) as conn:
+        rows = conn.execute(f"SELECT {_PERSON_NAME_COLUMNS} FROM person ORDER BY id").fetchall()
+    return hashlib.blake2b(repr([tuple(row) for row in rows]).encode(), digest_size=8).hexdigest()
 
 
 def _person_name_item(row, labels) -> dict:

@@ -1094,11 +1094,13 @@ export function invalidatePersonsCache() {
   for (const listener of personsInvalidationListeners) listener();
 }
 
-/** Raw `GET /api/persons`; use `listPersons` from `personNames.ts` instead. */
-export async function fetchPersonsRaw(): Promise<ApiPerson[]> {
+/** Raw `GET /api/persons` with its content revision; use `listPersons` from `personNames.ts` instead. */
+export async function fetchPersonsRaw(): Promise<{ items: ApiPerson[]; revision: string | undefined }> {
   return sharedReads.run("persons", undefined, async (signal) => {
-    const data = await requestJson<any>(`${API_BASE}/persons`, { signal }, "Die Personenliste konnte nicht geladen werden.");
-    return Array.isArray(data) ? data : [];
+    const res = await apiFetch(`${API_BASE}/persons`, { signal });
+    if (!res.ok) throw new Error(await readApiError(res, "Die Personenliste konnte nicht geladen werden."));
+    const data = await res.json();
+    return { items: Array.isArray(data) ? data : [], revision: res.headers.get("X-Persons-Revision") ?? undefined };
   });
 }
 
@@ -1432,7 +1434,6 @@ export async function acceptPersonSuggestionsWithHistory(
     }
     throw new Error(await readApiError(res, fallback));
   }
-  invalidatePersonsCache();
   const payload = await res.json();
   return { accepted_count: Number(payload?.accepted_count || 0), history_action: payload?.history_action };
 }
@@ -1634,7 +1635,6 @@ export async function acceptPersonBatchSuggestions(
     }
     throw Object.assign(new Error(await readApiError(res, fallback)), { status: res.status });
   }
-  invalidatePersonsCache();
   const payload = await res.json();
   return {
     accepted_count: Number(payload?.accepted_count) || decision.face_ids.length,

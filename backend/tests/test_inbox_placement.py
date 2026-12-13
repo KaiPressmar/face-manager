@@ -264,3 +264,20 @@ class PlacementDecisionTest(InboxPlacementTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClusterIsPendingTest(InboxPlacementTest):
+    def test_only_unlabelled_unnamed_groups_with_every_face_queued_are_pending(self):
+        with closing(schema.get_conn()) as conn, conn:
+            cur = conn.cursor()
+            inbox_placement.queue_import_placement(cur, self.zero_faces[:3])
+            self.assertFalse(inbox_placement.cluster_is_pending(cur, self.pool_zero))
+            inbox_placement.queue_import_placement(cur, self.zero_faces)
+            self.assertTrue(inbox_placement.cluster_is_pending(cur, self.pool_zero))
+            self.assertEqual(inbox_placement.pending_placement_cluster_ids(cur), {self.pool_zero})
+            cur.execute("UPDATE cluster SET label = 'Cluster 1' WHERE id = ?", (self.pool_zero,))
+            self.assertFalse(inbox_placement.cluster_is_pending(cur, self.pool_zero))
+            self.assertFalse(inbox_placement.cluster_is_pending(cur, self.anna_cluster))
+            self.assertFalse(inbox_placement.cluster_is_pending(cur, 99_999))
+            empty = cur.execute("INSERT INTO cluster(person_id) VALUES (NULL)").lastrowid
+            self.assertTrue(inbox_placement.cluster_is_pending(cur, empty))

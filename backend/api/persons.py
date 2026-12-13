@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Body, HTTPException, Query, Request
+from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 from fastapi import Path as ApiPath
 
 from . import library
@@ -18,6 +18,7 @@ from ..services.person_directory import (
     get_person_faces,
     list_person_directory,
     list_persons,
+    person_list_revision,
     person_review_counts,
     preview_person_names,
     rename_person,
@@ -32,6 +33,7 @@ _PERSON_NAME_CONFLICT_MESSAGE = (
     "Führe die Personen zusammen oder ergänze den vollständigen Namen."
 )
 MAX_PERSON_NAME_LENGTH = 255
+PERSONS_REVISION_HEADER = "X-Persons-Revision"
 
 
 def _person_name_parts_from_body(data: dict) -> dict:
@@ -95,12 +97,14 @@ def create_persons_router(
     router = APIRouter()
 
     @router.get("/api/persons")
-    def api_persons():
+    def api_persons(response: Response):
         """List known people.
 
         Returns:
-            Person identifier and name dictionaries.
+            Person identifier and name dictionaries; ``X-Persons-Revision`` tells
+            when the list changed.
         """
+        response.headers[PERSONS_REVISION_HEADER] = person_list_revision()
         return list_persons()
 
 

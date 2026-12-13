@@ -82,6 +82,31 @@ def queue_inbox_placement(cur, excluded_by_face: Mapping[int, int | None]) -> No
     )
 
 
+def queue_import_placement(cur, face_ids: Iterable[int]) -> None:
+    """Queue freshly imported faces of a temporary import group (#294)."""
+    queue_inbox_placement(cur, dict.fromkeys((int(face_id) for face_id in face_ids)))
+
+
+def cluster_is_pending(cur, cluster_id: int) -> bool:
+    """Tell whether a group is an unnamed, unlabelled group whose faces all wait for placement.
+
+    A group without any face counts as pending: it is a fresh import group.
+    """
+    row = cur.execute("SELECT person_id, label FROM cluster WHERE id = ?", (int(cluster_id),)).fetchone()
+    if row is None or row[0] is not None or row[1] is not None:
+        return False
+    if not placement_available(cur):
+        return cur.execute("SELECT 1 FROM face WHERE cluster_id = ? LIMIT 1", (int(cluster_id),)).fetchone() is None
+    return cur.execute(f"""
+        SELECT NOT EXISTS (
+            SELECT 1 FROM face f
+            WHERE f.cluster_id = ?
+              AND NOT (f.review_status = '{FACE_REVIEW_STATUS_ACTIVE}'
+                       AND EXISTS (SELECT 1 FROM {PLACEMENT_TABLE} p WHERE p.face_id = f.id))
+        )
+    """, (int(cluster_id),)).fetchone()[0] == 1
+
+
 def clear_inbox_placement(cur, face_ids: Iterable[int]) -> None:
     """Forget queued placements after a person decided about the faces."""
     selected = [int(face_id) for face_id in face_ids]

@@ -32,6 +32,8 @@ export interface ClustersEvent {
   library_id?: string;
   source?: string;
   revision?: number;
+  /** Content revision of the person list; clients reload persons only when it differs. */
+  persons_revision?: string;
 }
 
 /** Topics whose events mean that cached reads of review data are outdated. */

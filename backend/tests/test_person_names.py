@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 
 from backend import app
 from backend.db import schema
@@ -343,7 +343,7 @@ class PersonNameDatabaseTest(unittest.TestCase):
         tom = self.create("Tom Becker")
         lea = self.create("Lea Marie Vogt")
         max_id = self.create("Max Paul Kern")
-        persons = {person["id"]: person for person in person_endpoints()["api_persons"]()}
+        persons = {person["id"]: person for person in person_endpoints()["api_persons"](Response())}
         self.assertEqual(persons[anna_m]["label"], "Anna M.")
         self.assertEqual((persons[tom]["name_needs_review"], persons[lea]["name_needs_review"]), (False, True))
         self.assertEqual(set(persons[lea]), {
