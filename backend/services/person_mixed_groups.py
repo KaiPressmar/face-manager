@@ -94,12 +94,11 @@ def split_unit(vectors, face_ids=None, trusted=None, *, min_faces: int = MIN_SID
     return mask
 
 
-def _unit_key(unit, face_ids, trusted, vectors, min_faces) -> bytes:
+def _unit_key(unit, face_ids, trusted, leading, min_faces) -> bytes:
     """What decides a unit's split; the leading values of each vector stand in for it."""
     digest = hashlib.blake2b(digest_size=16)
     for part in (np.asarray([unit, min_faces], dtype=np.int64), face_ids, trusted,
-                 np.asarray([SPLIT_DISTANCE, SPLIT_ITERATIONS], dtype=np.float64),
-                 np.ascontiguousarray(vectors[:, :8])):
+                 np.asarray([SPLIT_DISTANCE, SPLIT_ITERATIONS], dtype=np.float64), leading):
         digest.update(np.ascontiguousarray(part).tobytes())
     return digest.digest()
 
@@ -135,12 +134,11 @@ def split_mixed_units(unit_keys, face_ids, vectors, trusted, *, min_faces: int =
         if position % 64 == 0 and not can_continue():
             return None
         rows = order[starts[unit]:starts[unit + 1]]
-        unit_vectors = vectors[rows]
-        key = _unit_key(int(units[unit]), face_ids[rows], trusted[rows], unit_vectors, min_faces)
+        key = _unit_key(int(units[unit]), face_ids[rows], trusted[rows], vectors[rows, :8], min_faces)
         if key in previous:
             off = previous[key]
         else:
-            mask = split_unit(unit_vectors, face_ids[rows], trusted[rows], min_faces=min_faces)
+            mask = split_unit(vectors[rows], face_ids[rows], trusted[rows], min_faces=min_faces)
             off = None if mask is None else np.sort(face_ids[rows][mask])
         current[key] = off
         if off is not None:

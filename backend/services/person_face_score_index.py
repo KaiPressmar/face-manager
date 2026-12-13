@@ -346,13 +346,19 @@ def _close(first, second, tolerance) -> bool:
 def snapshot_differences(first, second, tolerance: float = FLOAT_TOLERANCE, limit: int = 10) -> list[str]:
     """Describe where two snapshots differ: exact on ids, sets and order, floats within ``tolerance``."""
     found = []
-    for name in ("proposals", "outliers", "foreign_groups"):
+    for name in ("proposals", "outliers", "foreign_groups", "cores"):
         left, right = getattr(first, name), getattr(second, name)
+        if left is None or right is None:
+            if (left is None) != (right is None):
+                found.append(f"{name}: pending in only one snapshot")
+            continue
         if set(left) != set(right):
             found.append(f"{name}: persons {sorted(set(left) ^ set(right))[:5]}")
             continue
         for person_id in sorted(left):
             items, others = left[person_id], right[person_id]
+            if not isinstance(items, list):
+                items, others = [items], [others]
             if len(items) != len(others):
                 found.append(f"{name}[{person_id}]: {len(items)} != {len(others)} items")
                 continue

@@ -11,7 +11,7 @@ from backend.db import schema
 from backend.services import filename_rename, storage
 
 
-class StaleCandidateListTest(unittest.TestCase):
+class LibraryCase(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -37,6 +37,12 @@ class StaleCandidateListTest(unittest.TestCase):
                 (image, str(self.photo), str(self.root), "IMG_1.jpg"),
             )
             conn.commit()
+        self.addCleanup(self.wait_for_background_work)  # Runs before the folder is removed.
+
+    def wait_for_background_work(self):
+        deadline = time.monotonic() + 5
+        while (filename_rename._background_builds or storage.app_cache._refreshing) and time.monotonic() < deadline:
+            time.sleep(0.01)
 
     def rename_person(self, name, *, invalidate):
         with closing(schema.get_conn()) as conn:
@@ -64,6 +70,8 @@ class StaleCandidateListTest(unittest.TestCase):
             time.sleep(0.01)
         self.fail("the aged list was not rebuilt in the background")
 
+
+class StaleCandidateListTest(LibraryCase):
     def test_person_renamed_with_a_cached_list_preview_and_apply_use_the_new_name(self):
         self.assertEqual(filename_rename.count_filename_rename_candidates(), 1)  # Caches the list.
         self.rename_person("Kai Neu", invalidate=True)
@@ -104,6 +112,36 @@ class StaleCandidateListTest(unittest.TestCase):
         self.rename_person("Kai Neu", invalidate=True)
         page, _ = filename_rename.list_filename_rename_candidates(limit=10)
         self.assertEqual(page[0]["proposed_filename"], "IMG_1 Kai Neu.jpg")
+
+
+class NonBlockingCountTest(LibraryCase):
+    def wait_exact(self):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            total, exact = filename_rename.count_filename_rename_candidates_nowait()
+            if exact:
+                return total
+            time.sleep(0.01)
+        self.fail("the count never became exact")
+
+    def test_first_answer_is_inexact_and_the_build_runs_in_the_background(self):
+        filename_rename._last_known_totals.clear()
+        total, exact = filename_rename.count_filename_rename_candidates_nowait()
+        self.assertEqual((total, exact), (None, False))
+        self.assertEqual(self.wait_exact(), 1)
+
+    def test_after_an_invalidation_the_last_known_total_is_returned_while_it_rebuilds(self):
+        self.assertEqual(self.wait_exact(), 1)
+        self.rename_person("Kai Neu", invalidate=True)
+        total, exact = filename_rename.count_filename_rename_candidates_nowait()
+        self.assertEqual(total, 1)
+        self.assertFalse(exact)
+        self.assertEqual(self.wait_exact(), 1)
+
+    def test_an_aged_list_counts_as_exact_and_refreshes(self):
+        self.assertEqual(self.wait_exact(), 1)
+        self.age_the_list()
+        self.assertEqual(filename_rename.count_filename_rename_candidates_nowait(), (1, True))
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from time import monotonic
@@ -110,11 +111,15 @@ class IncrementalScoringTest(unittest.TestCase):
         with closing(schema.get_conn()) as conn:
             conn.execute("BEGIN")
             generation = scoring._generation(conn)
-            return scoring._compute(conn, lambda: True, generation, get_person_suggestion_epoch(), monotonic)
+            snapshot = scoring._compute(conn, lambda: True, generation, get_person_suggestion_epoch(), monotonic)
+        self.assertTrue(scoring._complete(snapshot, lambda: True))
+        return snapshot
 
     def _assert_equal_to_full(self, label=""):
         published = scoring._current_snapshot()
         reference = self._full()
+        if published.outliers is None:  # Published before its outliers: the rest must match already.
+            reference = replace(reference, outliers=None)
         self.assertEqual(score_index.snapshot_differences(published, reference), [], label)
         return published
 
@@ -156,6 +161,85 @@ class IncrementalScoringTest(unittest.TestCase):
         incremental = modes.count("incremental")
         self.assertGreaterEqual(incremental, 0.4 * 60, (modes, names))
         self.assertLess(rescored, 0.5 * scored, (rescored, scored))
+
+    def test_mixed_groups_confirmations_and_pending_outliers_match_a_full_pass(self):
+        rng = np.random.default_rng(2946)
+        library = IncrementalLibrary(rng)
+        library.build(named_per_person=60, unnamed=500)
+        self.assertTrue(scoring.refresh_person_face_scores())
+        steps = [self._accept, self._undo, self._mix_group, self._confirm, self._unmix_group, self._import,
+                 self._move_between_persons, self._regroup_person, self._reject, self._reembed]
+        weights = np.asarray([3, 1, 3, 2, 1, 1, 1, 1, 1, 1], dtype=float)
+        accepted, modes, pending, splits = [], [], 0, 0
+        for number in range(40):
+            step = steps[int(rng.choice(len(steps), p=weights / weights.sum()))]
+            step(library, rng, accepted)
+            library.sql("UPDATE person_suggestion_state SET generation = generation + 1 WHERE id = 1")
+            if rng.random() < 0.3:
+                # The ranking stops after the proposals were published; they must already be right.
+                with patch.object(scoring, "_rank_outliers", return_value=None):
+                    published = scoring.refresh_person_face_scores()
+                if published and scoring._current_snapshot().outliers is None:
+                    pending += 1
+                    self._assert_equal_to_full(f"step {number}: {step.__name__}, outliers pending")
+                    if rng.random() < 0.5:
+                        # Another change before the ranking resumes: the next pass ranks from scratch.
+                        self._import(library, rng, accepted)
+                        library.sql("UPDATE person_suggestion_state SET generation = generation + 1 WHERE id = 1")
+            if scoring.refresh_person_face_scores():
+                modes.append(scoring._current_snapshot().stats["mode"])
+            snapshot = self._assert_equal_to_full(f"step {number}: {step.__name__}")
+            self.assertIsNotNone(snapshot.outliers)
+            splits += sum(group.group_id < -1 for groups in snapshot.foreign_groups.values() for group in groups)
+        self.assertGreaterEqual(pending, 5)
+        self.assertGreaterEqual(modes.count("incremental"), 10, modes)
+        self.assertGreater(splits, 0)
+
+    def test_a_mixed_group_found_by_an_incremental_pass(self):
+        library = self._small_library(np.random.default_rng(23), named_per_person=60, unnamed=300)
+        person_id = library.persons[1]
+        cluster = library.sql("SELECT id FROM cluster WHERE person_id = ? ORDER BY id LIMIT 1", (person_id,))[0][0]
+        intruders = library.faces(cluster, [library.near(library.centres[PERSONS + 1], 0.03) for _ in range(4)])
+        self.assertTrue(scoring.refresh_person_face_scores())
+        snapshot = self._assert_equal_to_full()
+        self.assertEqual(snapshot.stats["mode"], "incremental")
+        [group] = snapshot.foreign_groups[person_id]
+        self.assertEqual((sorted(face for face, _ in group.faces), group.group_id), (intruders, -(intruders[0] + 1)))
+        self.assertFalse(snapshot.cores[person_id].confirmed)
+
+    def _mix_group(self, library, rng, accepted):
+        """Faces of someone else join one of a person's groups, as after naming a mixed group."""
+        persons = self._living_persons(library)
+        person_id = int(rng.choice(persons))
+        cluster = library.sql("SELECT id FROM cluster WHERE person_id = ? ORDER BY id LIMIT 1", (person_id,))[0][0]
+        centre = library.centres[PERSONS + int(rng.integers(4))]
+        library.faces(cluster, [library.near(centre, 0.03) for _ in range(int(rng.integers(3, 6)))],
+                      directory=f"/mixed/{cluster}")
+
+    def _unmix_group(self, library, rng, accepted):
+        rows = library.sql("""
+            SELECT f.id FROM face f JOIN image i ON i.id = f.image_id
+            WHERE i.directory LIKE '/mixed/%' AND f.review_status = 'active' ORDER BY f.id
+        """)
+        if rows:
+            library.sql("UPDATE face SET cluster_id = ? WHERE id = ?", (library.group(), rows[int(rng.integers(len(rows)))][0]))
+
+    def _confirm(self, library, rng, accepted):
+        """Confirm references, sometimes among faces of someone else in the person's group."""
+        if rng.random() < 0.5:
+            rows = library.sql("""
+                SELECT f.id, c.person_id FROM face f JOIN cluster c ON c.id = f.cluster_id JOIN image i ON i.id = f.image_id
+                WHERE i.directory LIKE '/mixed/%' AND f.review_status = 'active' ORDER BY f.id
+            """)
+            if rows:
+                face_id, person_id = rows[int(rng.integers(len(rows)))]
+                library.sql("INSERT OR REPLACE INTO face_assignment_metadata(face_id, trusted_person_id) VALUES (?, ?)",
+                            (face_id, person_id))
+                return
+        person_id, faces = self._named_sample(library, rng, 2)
+        for face_id in faces:
+            library.sql("INSERT OR REPLACE INTO face_assignment_metadata(face_id, trusted_person_id) VALUES (?, ?)",
+                        (face_id, person_id))
 
     def _person_faces(self, library, person_id):
         return [row[0] for row in library.sql("""

@@ -491,7 +491,9 @@ def safe_cluster_mutation(function=None, *, interactive=False, cancel_reclusteri
     def guarded(*args, **kwargs):
         generation = library.get_generation()
         if cancel_reclustering:
-            auto_cluster_queue.request_cancel(timeout=0 if interactive else CLUSTER_YIELD_TIMEOUT_SECONDS)
+            auto_cluster_queue.request_cancel(
+                timeout=0 if interactive else CLUSTER_YIELD_TIMEOUT_SECONDS, writes_only=True,
+            )
         with (_interactive_library_write() if interactive else library.write_lock):
             library.get_generation(generation)
             return function(*args, **kwargs)
@@ -735,6 +737,11 @@ def _recluster_work_slot(*, manual: bool = False):
     )
 
 
+def _pool_regroup_may_write() -> bool:
+    """Write the next pool regroup chunk only once review writes have settled (#294-2)."""
+    return _review_changes_settled() and _reclustering_writer_available() and photo_work.writes_idle()
+
+
 auto_cluster_queue = AutoClusterQueue(
     repair_callable=partial(
         repair_active_inbox_faces, work_slot=_recluster_work_slot,
@@ -751,11 +758,7 @@ def is_backend_idle_for_thumbnail_warmup() -> bool:
     if not _source_scan_idle():
         return False
 
-    auto_cluster_snapshot = auto_cluster_queue.snapshot()
-    task = auto_cluster_snapshot.get("task")
-    if task and task.get("status") in {"queued", "running", "paused", "cancelling"}:
-        return False
-    return True
+    return not auto_cluster_queue.blocks_background_work()
 
 
 face_thumbnail_warmup_queue = FaceThumbnailWarmupQueue(
@@ -852,8 +855,10 @@ def schedule_full_recluster(
             commit_callback=_notify_recluster_commit,
             work_slot=partial(_recluster_work_slot, manual=not scoped),
             observe=partial(photo_work.observe, "recluster"),
+            may_write=_pool_regroup_may_write if scoped else None,
         ),
         priority=priority,
+        yields_to_writes=scoped,
     )
     if task is not None:
         logger.info(
@@ -865,7 +870,9 @@ def schedule_full_recluster(
     return task
 
 
-def _apply_version_clustering_upgrade(progress_callback=None, cancel_token=None, stage_callback=None) -> int:
+def _apply_version_clustering_upgrade(
+    progress_callback=None, cancel_token=None, stage_callback=None, regroup_activity=None,
+) -> int:
     """Apply the current clustering recipe, retaining committed work across restarts."""
     state = get_clustering_recipe_state()
     if state == "current":
@@ -895,6 +902,8 @@ def _apply_version_clustering_upgrade(progress_callback=None, cancel_token=None,
         commit_callback=_notify_recluster_commit,
         work_slot=_recluster_work_slot,
         observe=partial(photo_work.observe, "recluster"),
+        may_write=_pool_regroup_may_write,
+        regroup_activity=regroup_activity,
     )
     if cancel_token is None or not cancel_token.is_set():
         if not complete_clustering_recipe():
@@ -943,6 +952,7 @@ def schedule_version_clustering_upgrade() -> bool:
             repair_callable=_apply_version_clustering_upgrade,
             priority=PRIORITY_VERSION_UPGRADE,
             run_when_empty=state == "pending",
+            yields_to_writes=True,
         )
         if task and task.get("reason") == reason:
             _version_clustering_pending = False
@@ -964,6 +974,11 @@ def is_backend_idle_for_reclustering() -> bool:
         task
         and task.get("status") in {"queued", "running", "paused", "cancelling"}
     )
+
+
+def _clustering_lets_review_work_run() -> bool:
+    """A regroup that plans or waits between chunks does not hold off review work (#294-2)."""
+    return _source_scan_idle() and not auto_cluster_queue.blocks_background_work()
 
 
 # A review session is full of short pauses, so the quiet period must be long
@@ -994,7 +1009,7 @@ def _review_changes_settled() -> bool:
 
 def _person_suggestion_work_ready() -> bool:
     return (
-        _review_changes_settled() and photo_work.may_start() and is_backend_idle_for_reclustering()
+        _review_changes_settled() and photo_work.may_start() and _clustering_lets_review_work_run()
     )
 
 
@@ -1003,14 +1018,14 @@ SUGGESTION_READ_PATIENCE_SECONDS = 10.0
 
 
 def _person_suggestion_work_due() -> bool:
-    return (_review_changes_settled() and is_backend_idle_for_reclustering() and photo_work.may_start_background(
+    return (_review_changes_settled() and _clustering_lets_review_work_run() and photo_work.may_start_background(
         "person-suggestions", suggestion_read_patience_for_next_pass(SUGGESTION_READ_PATIENCE_SECONDS)))
 
 
 def _review_work_may_continue(worker) -> bool:
     """Foreground reads slow a started pass down; writes, stopping or clustering end it."""
     return (not worker.stopping and _review_changes_settled() and photo_work.writes_idle()
-            and is_backend_idle_for_reclustering())
+            and _clustering_lets_review_work_run())
 
 
 def _refresh_person_suggestion_work() -> bool:

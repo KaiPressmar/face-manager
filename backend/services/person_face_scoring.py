@@ -1154,19 +1154,19 @@ def refresh_person_face_scores(can_publish=None, *, may_continue=None, may_progr
     if snapshot.outliers is None:
         if on_proposals is not None:
             on_proposals()
-        _publish_ranked_outliers(snapshot, can_continue, epoch, started, store=computed)
+        _publish_ranked_outliers(snapshot, can_continue, epoch, started)
     elif computed and epoch == get_person_suggestion_epoch():
         person_face_score_store.save_snapshot(snapshot)  # Outside every lock; only the next start reads it.
     return True
 
 
-def _publish_ranked_outliers(pending, can_continue, epoch, started, *, store=True) -> bool:
+def _publish_ranked_outliers(pending, can_continue, epoch, started) -> bool:
     """Rank the outliers of the published ``pending`` snapshot and publish them; then store it."""
     outliers = pending.outlier_job.run(can_continue)
     complete = None if outliers is None else _publish_outliers(pending, outliers, can_continue, epoch)
     logger.info("Face score outliers for generation %s %s after %.1f s", pending.generation,
                 "published" if complete is not None else "pending", monotonic() - started)
-    if complete is not None and store and complete.inputs is not None and epoch == get_person_suggestion_epoch():
+    if complete is not None and complete.inputs is not None and epoch == get_person_suggestion_epoch():
         person_face_score_store.save_snapshot(complete)  # Only complete snapshots are stored.
     return complete is not None
 
@@ -1574,7 +1574,7 @@ def _person_review_state(person_id):
         fields = "m.provenance, m.trusted_person_id" if metadata else "NULL AS provenance, NULL AS trusted_person_id"
         join = "LEFT JOIN face_assignment_metadata m ON m.face_id = f.id" if metadata else ""
         current = {row["id"]: row for row in conn.execute(f"""
-            SELECT f.id, f.cluster_id, {fields}
+            SELECT f.id, f.cluster_id, {fields}, {_rejects_label(conn)} AS rejects_label
             FROM face f JOIN cluster c ON c.id = f.cluster_id {join}
             WHERE c.person_id = ? AND f.review_status = ?
         """, (person_id, FACE_REVIEW_STATUS_ACTIVE))}
@@ -1590,16 +1590,49 @@ def _current_foreign_groups(snapshot, person_id, current):
             yield group, faces
 
 
+def _can_confirm(row, person_id) -> bool:
+    """Confirming the face as the person's reference would overwrite no other human decision."""
+    return not row["rejects_label"] and row["trusted_person_id"] in (None, person_id)
+
+
+def _core_payload(snapshot, person_id, current, group_faces):
+    """The core the person's flagged groups were compared with, limited to faces still with the person."""
+    core = snapshot.cores.get(person_id)
+    if core is None:
+        return None
+    confirmed = sum(row["trusted_person_id"] == person_id for face_id, row in current.items() if face_id not in group_faces)
+    return {
+        "face_count": core.face_count, "confirmed": core.confirmed, "confirmed_face_count": confirmed,
+        "preview_faces": [
+            {"face_id": face_id, "image_id": image_id, "cluster_id": current[face_id]["cluster_id"],
+             "provenance": current[face_id]["provenance"], "is_manual": current[face_id]["provenance"] == "manual",
+             "is_confirmed": current[face_id]["trusted_person_id"] == person_id,
+             "can_confirm": _can_confirm(current[face_id], person_id)}
+            for face_id, image_id in core.preview if face_id in current
+        ],
+    }
+
+
 def get_person_outliers(person_id: int, *, limit: int = 50, offset: int = 0) -> dict:
-    """Return the person's faces, least typical first, from the published snapshot."""
+    """Return the person's faces, least typical first, from the published snapshot.
+
+    While the outliers of the published snapshot are still ranked, ``outliers_pending``
+    is true and the list is empty; the flagged groups are already counted.
+    """
     base, snapshot, current, names = _person_review_state(person_id)
     result = {**base, "total": 0, "offset": offset, "limit": limit, "items": [],
-              "foreign_group_count": 0, "foreign_face_count": 0}
+              "foreign_group_count": 0, "foreign_face_count": 0, "outliers_pending": snapshot is None,
+              "core_confirmed": None}
     if snapshot is None:
         return result
     group_sizes = {group.group_id: len(faces) for group, faces in _current_foreign_groups(snapshot, person_id, current)}
     result["foreign_group_count"] = len(group_sizes)
     result["foreign_face_count"] = sum(group_sizes.values())
+    core = snapshot.cores.get(person_id)
+    result["core_confirmed"] = None if core is None else core.confirmed
+    if snapshot.outliers is None:
+        result["outliers_pending"] = True
+        return result
     remaining = [item for item in snapshot.outliers.get(person_id, []) if item.face_id in current]
     result["total"] = len(remaining)
     for item in remaining[offset:offset + limit]:
@@ -1633,12 +1666,21 @@ def get_person_outliers(person_id: int, *, limit: int = 50, offset: int = 0) -> 
 
 
 def get_person_outlier_groups(person_id: int) -> dict:
-    """List the person's coherent groups that look like someone else, largest first."""
+    """List the person's coherent groups that look like someone else, largest first.
+
+    ``core`` describes what the groups were compared with, so that a view can
+    say when that choice is only a guess (no confirmed reference).
+    """
     base, snapshot, current, names = _person_review_state(person_id)
-    result = {**base, "items": []}
+    result = {**base, "items": [], "core": None, "outliers_pending": snapshot is None}
     if snapshot is None:
         return result
-    for group, faces in _current_foreign_groups(snapshot, person_id, current):
+    result["outliers_pending"] = snapshot.outliers is None
+    flagged = list(_current_foreign_groups(snapshot, person_id, current))
+    result["core"] = _core_payload(snapshot, person_id, current,
+                                   {face_id for _, faces in flagged for face_id, _ in faces}) if flagged else None
+    core_size = result["core"]["face_count"] if result["core"] else None
+    for group, faces in flagged:
         rows = [current[face_id] for face_id, _ in faces]
         confirmed = sum(row["trusted_person_id"] == person_id for row in rows)
         manual = sum(row["provenance"] == "manual" for row in rows)
@@ -1651,12 +1693,14 @@ def get_person_outlier_groups(person_id: int) -> dict:
             "face_ids": [face_id for face_id, _ in faces],
             "faces": [
                 {"face_id": face_id, "image_id": image_id, "cluster_id": row["cluster_id"], "provenance": row["provenance"],
-                 "is_manual": row["provenance"] == "manual", "is_confirmed": row["trusted_person_id"] == person_id}
+                 "is_manual": row["provenance"] == "manual", "is_confirmed": row["trusted_person_id"] == person_id,
+                 "can_confirm": _can_confirm(row, person_id)}
                 for (face_id, image_id), row in zip(faces, rows)
             ],
             "preview_face_ids": [face_id for face_id, _ in faces[:PREVIEW_LIMIT]],
             "distance_to_core": group.distance_to_core,
             "core_face_count": group.core_face_count,
+            "larger_than_core": len(faces) > (group.core_face_count if core_size is None else core_size),
             "nearest_other_person_id": nearest,
             "nearest_other_person_name": names.get(nearest),
             "nearest_other_distance": group.nearest_other_distance if nearest is not None else None,

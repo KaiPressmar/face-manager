@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "check-scale.py"
@@ -33,6 +34,7 @@ class BudgetTests(unittest.TestCase):
         self.assertIsNone(check_scale.budget_for("liveness:first-reviewable").hard_max)
         self.assertEqual(check_scale.budget_for("liveness:stable-reviewable").max, 120.0)
         self.assertEqual(check_scale.budget_for("settle:suggestions-quiet").max, 600.0)
+        self.assertEqual(check_scale.budget_for("settle:image-renames-count").max, 10.0)
 
     def test_percentile_is_nearest_rank(self):
         values = [float(value) for value in range(1, 21)]
@@ -163,6 +165,39 @@ class KnownIssueTests(unittest.TestCase):
         for entry in entries:
             self.assertIsInstance(entry["issue"], int)
             self.assertTrue(entry.get("note"))
+
+
+class RenameCountSettleTests(unittest.TestCase):
+    """The count may answer ``exact: false`` first; the harness asks again like the UI."""
+
+    class Client:
+        def __init__(self, bodies):
+            self.bodies = list(bodies)
+            self.asked = 0
+
+        def get(self, check, path):
+            self.asked += 1
+            return check_scale.Reply(200, {}, self.bodies.pop(0), 0.01)
+
+    def driver(self, bodies):
+        driver = check_scale.Driver.__new__(check_scale.Driver)
+        driver.recorder = check_scale.Recorder()
+        driver.client = self.Client(bodies)
+        return driver
+
+    def test_exact_first_answer_needs_no_settle_sample(self):
+        driver = self.driver([])
+        first = check_scale.Reply(200, {}, {"total": 7}, 1.2)
+        self.assertEqual(driver.settle_rename_count(first), 7)
+        self.assertNotIn("settle:image-renames-count", driver.recorder.samples)
+
+    def test_inexact_answers_are_repeated_until_exact_and_timed_separately(self):
+        driver = self.driver([{"total": None, "exact": False}, {"total": 9, "exact": True}])
+        first = check_scale.Reply(200, {}, {"total": None, "exact": False}, 0.01)
+        with unittest.mock.patch.object(check_scale.time, "sleep"):
+            self.assertEqual(driver.settle_rename_count(first), 9)
+        self.assertEqual(driver.client.asked, 2)
+        self.assertEqual(len(driver.recorder.samples["settle:image-renames-count"]), 1)
 
 
 class LogParsingTests(unittest.TestCase):

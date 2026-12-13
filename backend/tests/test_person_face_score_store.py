@@ -37,6 +37,7 @@ def _snapshot(epoch="old-epoch", inputs=123456789012345678901234567890):
         epoch, 41, {2: [proposal]}, {2: scoring._digest(2, [7])}, {2: [outlier], 3: []},
         {"named_faces": 2, "scored_faces": 1, "seconds": 1.5}, foreign_groups={2: [group]},
         named={4: (2, True, 10, 10.5, 50, 50, "space"), 9: (3, False, 1.0, 2.0, 3.0, 4.0, None)}, inputs=inputs,
+        cores={2: scoring._Core(face_count=12, confirmed=False, preview=[(8, 4), (9, 5)])},
     )
 
 
@@ -60,12 +61,19 @@ class PersonFaceScoreStoreTest(unittest.TestCase):
         self.assertEqual([path.name for path in store.store_path().parent.iterdir()], [store.FILE_NAME])
         loaded = store.load_snapshot("new-epoch", 44, original.inputs)
         self.assertEqual((loaded.epoch, loaded.generation, loaded.inputs), ("new-epoch", 44, original.inputs))
-        for name in ("proposals", "digests", "outliers", "foreign_groups", "named", "stats"):
+        for name in ("proposals", "digests", "outliers", "foreign_groups", "named", "stats", "cores"):
             self.assertEqual(getattr(loaded, name), getattr(original, name), name)
+        self.assertEqual(loaded.cores[2].preview, [(8, 4), (9, 5)])
         self.assertIsInstance(loaded.proposals[2][0].box, tuple)
         self.assertEqual(loaded.foreign_groups[2][0].faces, [(4, 1), (6, 2)])
         self.assertIsInstance(loaded.named[4], tuple)
         self.assertIs(loaded.proposal(2, 7), loaded.proposals[2][0])
+
+    def test_a_snapshot_with_pending_outliers_is_not_stored(self):
+        pending = _snapshot()
+        pending.outliers = None
+        self.assertFalse(store.save_snapshot(pending))
+        self.assertFalse(store.store_path().exists())
 
     def test_the_in_memory_index_is_not_stored_and_format_1_still_loads(self):
         original = _snapshot()

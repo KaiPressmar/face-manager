@@ -99,7 +99,7 @@ class RenameCandidateWarmup:
                 return False
             started = self._clock()
             self._warm()
-            logger.warning("Warmed the filename candidate list in %.2f s", self._clock() - started)
+            logger.info("Warmed the filename candidate list in %.2f s", self._clock() - started)
         self._first_warm_done = True
         return True
 
@@ -137,7 +137,7 @@ class RenameCandidateWarmup:
                     if admitted and not self._stop.is_set():
                         started = self._clock()
                         self._startup_reads()
-                        logger.warning("Warmed the first reads in %.2f s", self._clock() - started)
+                        logger.info("Warmed the first reads in %.2f s", self._clock() - started)
             except Exception:
                 logger.warning("Could not warm the first reads", exc_info=True)
         while not self._stop.is_set():

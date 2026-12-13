@@ -108,6 +108,7 @@ class ClusterApiTest(unittest.TestCase):
                         schedule.assert_not_called()
 
                         queue.snapshot.return_value = {"task": {"status": "completed"}}
+                        queue.blocks_background_work.return_value = False
                         now += app.REVIEW_QUIET_SECONDS - 1
                         self.assertFalse(app._person_suggestion_work_ready())
                         now += 1
@@ -374,9 +375,10 @@ class ClusterApiTest(unittest.TestCase):
         mark_dirty.assert_called_once_with("import_completed")
         schedule_version_upgrade.assert_called_once_with()
         self.assertEqual(publish.call_count, 3)
-        publish.assert_any_call(
-            "clusters",
+        cluster_events = [call.args[1] for call in publish.call_args_list if call.args[0] == "clusters"]
+        self.assertIn(
             {"reason": "import_completed", "library_id": app.get_person_suggestion_epoch()},
+            [{key: event.get(key) for key in ("reason", "library_id")} for event in cluster_events],
         )
 
     @patch.object(app, "auto_cluster_queue")
@@ -406,6 +408,7 @@ class ClusterApiTest(unittest.TestCase):
             repair_callable=app._apply_version_clustering_upgrade,
             priority=app.PRIORITY_VERSION_UPGRADE,
             run_when_empty=False,
+            yields_to_writes=True,
         )
         self.assertFalse(app._version_clustering_pending)
 
@@ -454,6 +457,8 @@ class ClusterApiTest(unittest.TestCase):
             commit_callback=app._notify_recluster_commit,
             work_slot=app._recluster_work_slot,
             observe=unittest.mock.ANY,
+            may_write=app._pool_regroup_may_write,
+            regroup_activity=None,
         )
         prepare_recipe.assert_called_once_with()
         complete_recipe.assert_called_once_with()

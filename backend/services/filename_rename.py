@@ -593,6 +593,7 @@ def _build_filename_rename_candidates_from_rows(
         grouped_rows.append(current_location_rows)
 
     filename_limits = {}
+    people_names: dict[tuple, tuple] = {}
     for location_rows in grouped_rows:
         first_row = location_rows[0]
         if not os.path.isfile(filesystem_path(first_row["path"])):
@@ -600,8 +601,19 @@ def _build_filename_rename_candidates_from_rows(
         directory = first_row["directory"]
         if directory not in filename_limits:
             filename_limits[directory] = _rename_filename_limit(directory)
-        written_names, full_names = _filename_person_names(location_rows, name_form)
-        short_names = _filename_person_short_names(location_rows)
+        # Photos of the same people in the same order share their written names.
+        people_key = tuple(
+            (row["person_id"], row["person_name"], row["person_first_name"],
+             row["person_last_name"], row["person_nickname"])
+            for row in location_rows
+        )
+        names = people_names.get(people_key)
+        if names is None:
+            names = people_names[people_key] = (
+                *_filename_person_names(location_rows, name_form),
+                _filename_person_short_names(location_rows),
+            )
+        written_names, full_names, short_names = names
         preview = build_person_filename_preview(
             first_row["filename"],
             written_names,
@@ -628,7 +640,7 @@ def _build_filename_rename_candidates_from_rows(
                     first_row["directory"], preview["proposed_filename"]
                 ),
                 "detected_person_names": preview["detected_person_names"],
-                "detected_person_full_names": full_names,
+                "detected_person_full_names": list(full_names),
                 "current_suffix_person_names": preview["current_suffix_person_names"],
                 "person_name_suffix": preview["person_name_suffix"],
                 "validation_error": preview["validation_error"],
@@ -649,6 +661,35 @@ def count_filename_rename_candidates(
     return len(_filename_rename_candidate_list(
         suffix_format, folders, persons, sort_by, sort_direction, allow_stale=True,
     ))
+
+
+_last_known_totals: dict[tuple, int] = {}
+
+
+def count_filename_rename_candidates_nowait(
+    suffix_format: str | None = None,
+    folders=None,
+    persons=None,
+    sort_by: str = "date",
+    sort_direction: str = "desc",
+) -> tuple[int | None, bool]:
+    """Answer the count at once: ``(total, exact)``.
+
+    ``exact`` is true when the complete list is cached (an aged list counts).
+    Otherwise the list builds in the background and the answer is the total of
+    the last list that was built for this filter (``None`` before any),
+    flagged inexact, so the caller asks again shortly.
+    """
+    _note_candidate_request()
+    spec = _candidate_list_spec(suffix_format, folders, persons, sort_by, sort_direction)
+    cached = app_cache.peek(spec.cache_key)
+    if cached is not None:
+        total = _last_known_totals[spec.cache_key] = len(cached)
+        if app_cache.peek_age(spec.cache_key) > RENAME_CANDIDATE_CACHE_TTL_SECONDS:
+            _cached_candidate_list(spec, allow_stale=True)  # Starts the background refresh.
+        return total, True
+    _build_full_list_in_background(spec)
+    return _last_known_totals.get(spec.cache_key), False
 
 
 def list_filename_rename_candidates_for_paths(
