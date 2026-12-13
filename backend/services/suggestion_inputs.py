@@ -8,13 +8,17 @@ published one: equal inputs give equal suggestions, so it only advances the gene
 
 The named-face part also tells an accept which named faces changed since publication,
 so published suggestions can stay reviewable while the next pass waits, for example
-for a regroup.
+for a regroup. The per-face part (``FaceInputs``) lets the face score pass rescore only
+the faces that changed (see ``person_face_score_index``); in it, a new group of a face is
+kept apart from everything else, because regrouping alone changes no vote.
 """
 
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+import numpy as np
 
 from ..db import schema
 from ..db.schema import FACE_REVIEW_STATUS_ACTIVE
@@ -40,6 +44,26 @@ _NAMED_FACES = "FROM cluster c CROSS JOIN face f ON f.cluster_id = c.id"
 
 
 @dataclass(frozen=True)
+class FaceInputs:
+    """Every active face, sorted by id: a per-process hash of its inputs without its group.
+
+    ``person_ids`` is 0 for an unnamed face and ``cluster_ids`` -1 for a face without a group.
+    """
+
+    face_ids: np.ndarray
+    hashes: np.ndarray
+    cluster_ids: np.ndarray
+    person_ids: np.ndarray
+
+    @classmethod
+    def build(cls, face_ids, hashes, cluster_ids, person_ids) -> "FaceInputs":
+        face_ids = np.asarray(face_ids, dtype=np.int64)
+        order = np.argsort(face_ids, kind="stable")
+        return cls(face_ids[order], np.asarray(hashes, dtype=np.int64)[order],
+                   np.asarray(cluster_ids, dtype=np.int64)[order], np.asarray(person_ids, dtype=np.int64)[order])
+
+
+@dataclass(frozen=True)
 class SuggestionInputs:
     database: str
     epoch: str
@@ -51,6 +75,8 @@ class SuggestionInputs:
     named: dict[int, tuple[int, int, int]]
     # (face id, person id) pairs a reviewer ruled out.
     rejections: frozenset
+    # Per face, in memory only; None where not read.
+    faces: FaceInputs | None = field(default=None, compare=False, repr=False)
 
     def describes(self, epoch: str, generation: int) -> bool:
         """Whether these are the inputs of that generation of the open library."""
@@ -97,6 +123,7 @@ def read_suggestion_inputs(conn, epoch: str, generation: int, can_continue=None)
     # restarts, so stored face scores (see person_face_score_store) can be reused.
     digest = hashlib.blake2b(digest_size=16)
     named = {}
+    face_ids, hashes, cluster_ids, person_ids = [], [], [], []
     cursor = conn.execute(_face_query(conn, named=False), (FACE_REVIEW_STATUS_ACTIVE,))
     while True:
         if can_continue is not None and not can_continue():
@@ -107,6 +134,10 @@ def read_suggestion_inputs(conn, epoch: str, generation: int, can_continue=None)
         rows = tuple(map(tuple, rows))
         digest.update(repr(rows).encode())
         for row in rows:
+            face_ids.append(row[0])
+            hashes.append(hash(row[:1] + row[2:]))
+            cluster_ids.append(-1 if row[1] is None else row[1])
+            person_ids.append(row[2] or 0)
             if row[2] is not None:
                 named[row[0]] = (hash(row), row[2], row[1])
     settings = suggestion_settings(conn)
@@ -121,9 +152,15 @@ def read_suggestion_inputs(conn, epoch: str, generation: int, can_continue=None)
     digest.update(repr((settings, decisions)).encode())
     inputs = SuggestionInputs(
         schema.DB_PATH, epoch, generation, int.from_bytes(digest.digest(), "big"), settings, named, rejections,
+        FaceInputs.build(face_ids, hashes, cluster_ids, person_ids),
     )
     _cache = inputs
     return inputs
+
+
+def cached_inputs() -> SuggestionInputs | None:
+    """The inputs read last in this process, if any."""
+    return _cache
 
 
 def current_rejections(conn) -> frozenset:

@@ -166,6 +166,24 @@ def _find_trailing_block(normalized_stem, starts, names, joiner, joiner_words):
     return None
 
 
+def _names_occur_in(normalized_stem: str, *name_groups) -> bool:
+    """Whether any of the photo's own names (detected or short) can occur in the stem.
+
+    A block is only accepted when it holds at least one name of the photo
+    (``_acceptable_parse``), and a match compares a slice of the stem with a
+    casefolded name. Python's casefold works per character, so such a name
+    must be a substring of the casefolded stem. Most photos do not name
+    anyone yet and leave early, before any name table is built.
+    """
+    folded_stem = normalized_stem.casefold()
+    for names in name_groups:
+        for name in names or ():
+            key = _nfc(name).strip().casefold()
+            if key and key in folded_stem:
+                return True
+    return False
+
+
 def _extract_trailing_person_names(
     stem: str,
     detected_names: list[str],
@@ -200,6 +218,8 @@ def _extract_trailing_person_names(
         return stem, []
 
     normalized_stem = _nfc(stem)
+    if not _names_occur_in(normalized_stem, detected_names, short_names):
+        return stem, []
     strict_table = _name_table([(_PHOTO, detected_names)])
     if not strict_table[0]:
         return stem, []
@@ -334,7 +354,7 @@ def filename_validation_error(filename: str, maximum: int) -> str | None:
     forbidden = '/\\\x00'
     if os.name == "nt":
         forbidden += '<>:"|?*'
-    if not filename or filename in {".", ".."} or any(char in forbidden for char in filename):
+    if not filename or filename in {".", ".."} or any(char in filename for char in forbidden):
         return "invalid_filename"
     if os.name == "nt":
         stem = filename.split(".", 1)[0].rstrip().upper()
