@@ -1,18 +1,21 @@
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 from shutil import copyfile
 from unittest.mock import Mock, patch
 
 import numpy as np
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from PIL import Image
 
+from backend.api.suggestions import create_suggestions_router
 from backend.db import schema
 from backend.services.capture_evidence import capture_evidence, same_capture
 from backend.services import reclustering
 from backend.services import face_action_history as history
-from backend.services import background_pass, person_suggestions, storage
+from backend.services import background_pass, person_suggestions, storage, suggestion_inputs
 from backend.services.pipeline import ImagePreparer, ImportProcessor, SourceChangedError
 
 
@@ -389,6 +392,176 @@ class PersonSuggestionTest(unittest.TestCase):
             _, unrelated = self._group()
             self._faces(unrelated, [(0, 1)])
             self.assertEqual(person_suggestions.get_person_suggestion_snapshot()[:2], ([proposal], True))
+
+    def test_after_a_restart_published_inputs_are_learned_before_any_pass(self):
+        anna, anna_group = self._group("Anna")
+        bob, bob_group = self._group("Bob")
+        _, anna_open = self._group()
+        _, bob_open = self._group()
+        _, other_open = self._group()
+        self._faces(anna_group, [(1, 0)] * 2)
+        bob_faces = self._faces(bob_group, [(0, 1)] * 3)
+        self._faces(anna_open, [(1, 0)] * 3)
+        self._faces(bob_open, [(0, 1)] * 3)
+        self._faces(other_open, [(1, 0)] * 3)
+        self._refresh()
+        restart = (patch.object(person_suggestions, "_published_inputs", None),
+                   patch.object(person_suggestions, "_person_suggestion_epoch", "restarted"),
+                   patch.object(suggestion_inputs, "_cache", None))
+        for change in restart:
+            change.start()
+            self.addCleanup(change.stop)
+        # Learning the inputs reads them; it never scores or publishes.
+        with patch.object(person_suggestions, "_collect_person_proposals", side_effect=AssertionError):
+            self.assertTrue(person_suggestions.remember_published_person_suggestion_inputs())
+        self.assertEqual(self._state()[0], self._state()[1])
+        first, second, third = person_suggestions.list_person_suggestions()
+        self.assertEqual([item["cluster_id"] for item in (first, second, third)], [anna_open, other_open, bob_open])
+        self.assertTrue(first["proposal_token"].startswith("restarted."))
+
+        # An accept the review continues, then a regroup moves a named face of Bob: no accept tracks it.
+        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([self._decision(first)]), 1)
+        with closing(schema.get_conn()) as conn, conn:
+            regrouped = conn.execute("INSERT INTO cluster(person_id) VALUES (?)", (bob,)).lastrowid
+            conn.execute("UPDATE face SET cluster_id = ? WHERE id = ?", (regrouped, bob_faces[0]))
+        self.assertGreater(*self._state())
+
+        # Anna's other proposal stays reviewable and acceptable; Bob's waits for the next pass.
+        self.assertEqual(person_suggestions.get_person_suggestion_snapshot()[:2], ([second], True))
+        with self.assertRaises(person_suggestions.StalePersonSuggestionError):
+            person_suggestions.accept_person_suggestion_assignments([self._decision(third)])
+        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([self._decision(second)]), 1)
+        with patch.object(person_suggestions, "_published_inputs", None):  # Without learning them: nothing.
+            self.assertFalse(person_suggestions.get_person_suggestion_snapshot()[3])
+        [refreshed] = self._refresh()
+        self.assertEqual((refreshed["cluster_id"], refreshed["person_id"]), (bob_open, bob))
+        self.assertEqual(anna, first["person_id"])
+
+    def test_a_generation_that_moved_on_before_startup_is_not_learned(self):
+        _, reference = self._group("Anna")
+        _, open_group = self._group()
+        self._faces(reference, [(1, 0)] * 2)
+        self._faces(open_group, [(1, 0)] * 3)
+        self._refresh()
+        with patch.object(person_suggestions, "_published_inputs", None), \
+                patch.object(suggestion_inputs, "_cache", None):
+            _, unrelated = self._group()
+            self._faces(unrelated, [(0, 1)])
+            self.assertFalse(person_suggestions.remember_published_person_suggestion_inputs())
+            self.assertFalse(person_suggestions.get_person_suggestion_snapshot()[3])
+            self.assertIsNone(person_suggestions._published_inputs)
+        with patch.object(person_suggestions, "_published_inputs", None), \
+                patch.object(suggestion_inputs, "_cache", None):
+            self._refresh()
+            self.assertFalse(person_suggestions.remember_published_person_suggestion_inputs(lambda: False))
+            self.assertIsNone(person_suggestions._published_inputs)
+
+    def _many_suggestions(self, anna_groups=52, zoe_groups=3):
+        _, anna_reference = self._group("anna")
+        _, zoe_reference = self._group("Zoe")
+        self._faces(anna_reference, [(1, 0)] * 2)
+        self._faces(zoe_reference, [(0, 1)] * 2)
+        for _ in range(anna_groups):
+            self._faces(self._group()[1], [(1, 0)] * 3)
+        for _ in range(zoe_groups):
+            self._faces(self._group()[1], [(0, 1)] * 3)
+        return self._refresh()
+
+    def _client(self):
+        def unchanged(*args, **_kwargs):
+            return args[0] if args and callable(args[0]) else (lambda endpoint: endpoint)
+
+        app = FastAPI()
+        app.include_router(create_suggestions_router(
+            safe_cluster_mutation=unchanged, handle_sqlite_write_contention=nullcontext,
+            shared_library_preview=Mock(**{"local_face_history_allowed.return_value": nullcontext(False)}),
+            notify_clusters_changed=Mock(), mark_cluster_assignments_dirty=Mock(), reset_import_resources=Mock(),
+        ))
+        return TestClient(app)
+
+    def test_summary_pages_reach_every_person_in_listing_order(self):
+        full = self._many_suggestions()
+        self.assertEqual(len(full), 55)
+        self.assertEqual({item["person_name"] for item in full[-3:]}, {"Zoe"})
+        client = self._client()
+
+        plain = client.get("/api/person-suggestions")
+        self.assertEqual(plain.json(), full)  # Without parameters: everything, as before.
+        self.assertEqual(plain.headers["x-person-suggestions-total"], "55")
+        self.assertNotIn("x-person-suggestions-next-cursor", plain.headers)
+        generation = plain.headers["x-person-suggestions-generation"]
+
+        pages, cursor = [], None
+        while True:
+            reply = client.get("/api/person-suggestions", params={
+                "fields": "summary", "limit": 20, **({"cursor": cursor} if cursor else {}),
+            })
+            self.assertEqual(reply.status_code, 200)
+            self.assertEqual(reply.headers["x-person-suggestions-total"], "55")
+            self.assertEqual(reply.headers["x-person-suggestions-generation"], generation)
+            self.assertEqual(reply.headers["x-person-suggestions-reviewable"], "1")
+            pages.append(reply.json())
+            cursor = reply.headers.get("x-person-suggestions-next-cursor")
+            if cursor is None:
+                break
+        self.assertEqual([len(page) for page in pages], [20, 20, 15])
+        listed = [item for page in pages for item in page]
+        self.assertEqual(listed, [{key: value for key, value in item.items() if key != "face_ids"} for item in full])
+        self.assertTrue(all(item["preview_face_ids"] and item["face_count"] and item["proposal_token"]
+                            for item in listed))
+
+        zoe = client.get("/api/person-suggestions", params={
+            "person_id": full[-1]["person_id"], "limit": 2, "fields": "summary"})
+        self.assertEqual([item["cluster_id"] for item in zoe.json()], [item["cluster_id"] for item in full[-3:-1]])
+        self.assertEqual(zoe.headers["x-person-suggestions-total"], "3")
+        self.assertEqual(client.get("/api/person-suggestions", params={"limit": 200}).status_code, 200)
+        self.assertEqual(client.get("/api/person-suggestions", params={"limit": 201}).status_code, 422)
+        self.assertEqual(client.get("/api/person-suggestions", params={"fields": "ids"}).status_code, 422)
+        for cursor in ("x", "WzFd", "WyJhIiwxLDIsIjMiXQ"):
+            self.assertEqual(client.get("/api/person-suggestions", params={"cursor": cursor}).status_code, 400)
+
+    def test_cursor_keeps_its_place_when_suggestions_go_and_the_generation_tells_a_new_list(self):
+        full = self._many_suggestions(anna_groups=4, zoe_groups=2)
+        first = person_suggestions.get_person_suggestion_page(limit=3, summary=True)
+        self.assertEqual([item["cluster_id"] for item in first["items"]], [item["cluster_id"] for item in full[:3]])
+        # Accepting listed suggestions removes them; the cursor still continues after its last row.
+        accepted = full[3]
+        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([
+            self._decision(first["items"][0]), self._decision(accepted)]), 2)
+        after = person_suggestions.decode_person_suggestion_cursor(first["next_cursor"])
+        rest = person_suggestions.get_person_suggestion_page(limit=3, after=after, summary=True)
+        self.assertEqual([item["cluster_id"] for item in rest["items"]], [item["cluster_id"] for item in full[4:]])
+        self.assertEqual((rest["total"], rest["generation"], rest["next_cursor"]), (4, first["generation"], None))
+
+        self._refresh()
+        restarted = person_suggestions.get_person_suggestion_page(limit=3, summary=True)
+        self.assertGreater(restarted["generation"], first["generation"])
+        self.assertEqual(restarted["total"], 4)
+
+    def test_one_suggestion_with_all_faces_for_a_detail_accept(self):
+        _, reference = self._group("Anna")
+        _, open_group = self._group()
+        self._faces(reference, [(1, 0)] * 2)
+        faces = self._faces(open_group, [(1, 0)] * 8)
+        [proposal] = self._refresh()
+        client = self._client()
+        [summary] = client.get("/api/person-suggestions", params={"fields": "summary"}).json()
+        self.assertNotIn("face_ids", summary)
+        self.assertEqual(summary["preview_face_ids"], faces[:6])
+
+        detail = client.get(f"/api/person-suggestions/{open_group}")
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.json(), proposal)
+        self.assertEqual(detail.headers["x-person-suggestions-reviewable"], "1")
+        self.assertEqual(client.get(f"/api/person-suggestions/{reference}").status_code, 404)
+
+        selection = detail.json()["face_ids"][-2:]
+        reply = client.post("/api/person-suggestions/accept", json={
+            "assignments": [self._decision(summary, selection, scope="detail")]})
+        self.assertEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(self._membership()[faces[-1]][1], proposal["person_id"])
+        self.assertEqual(client.get(f"/api/person-suggestions/{open_group}").status_code, 404)
+
 
     def test_a_changed_person_hides_only_its_own_proposals_until_the_next_pass(self):
         _, anna = self._group("Anna")

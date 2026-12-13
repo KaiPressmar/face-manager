@@ -49,6 +49,35 @@ class PersonDirectoryTest(unittest.TestCase):
                 (7, 5, 102, "active"),
             ])
 
+    def test_directory_reports_cheap_review_counts_without_building_the_overview(self):
+        self.assertEqual(person_endpoints()["api_person_directory"]()["review_counts"],
+                         {"open_groups": 0, "suggestions": 0})
+        with closing(schema.get_conn()) as conn, conn:
+            conn.executemany("INSERT INTO cluster(id, person_id) VALUES (?, NULL)", [(301,), (302,), (303,), (304,)])
+            conn.executemany("INSERT INTO face(id, image_id, cluster_id, review_status) VALUES (?, ?, ?, ?)", [
+                (31, 1, 301, "active"), (32, 2, 301, "active"), (33, 1, 302, "not_face"),
+                (34, 2, 303, "active"), (35, 3, 304, "active"),
+            ])
+            conn.execute("UPDATE person_suggestion_state SET processed_generation = generation")
+            conn.executemany(
+                """INSERT INTO cluster_person_suggestion(
+                       cluster_id, person_id, confidence, best_distance, runner_up_margin, support_count,
+                       face_count, support_ratio, status, generation, snapshot_token, eligible_face_ids,
+                       reference_face_ids, proposal_kind, independent_capture_count)
+                   SELECT ?, 10, 0.8, 0.3, 0.1, 2, 1, 0.5, ?, processed_generation, 'token', '[]', '[]', 'group', 2
+                   FROM person_suggestion_state""",
+                [(303, "pending"), (304, "dismissed")],
+            )
+        storage.app_cache.clear()
+        with (
+            patch("backend.services.cluster_overview.cluster_overview_json", side_effect=AssertionError) as overview,
+            patch.object(storage, "list_face_review_groups", side_effect=AssertionError),
+        ):
+            result = person_endpoints()["api_person_directory"]()
+            self.assertEqual(result["review_counts"], {"open_groups": 3, "suggestions": 1})
+            self.assertEqual(result["total"], 4)
+            overview.assert_not_called()
+
     def test_search_pagination_and_representative_faces(self):
         first = person_endpoints()["api_person_directory"](limit=2)
         second = person_endpoints()["api_person_directory"](limit=2, offset=2)

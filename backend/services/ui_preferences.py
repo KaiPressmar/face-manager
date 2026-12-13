@@ -16,7 +16,11 @@ _PREFERENCE_CHOICES = {
     "photo_gallery_details_width": ("narrow", "medium", "wide"),
     "photo_work_idle_acceleration": (False, True),
     "help_introduction_seen": (False, True),
-    "help_introduction_v2": ("not_started", "step_1", "step_2", "step_3", "step_4", "completed", "skipped"),
+    "help_introduction_v2": (
+        "not_started", *(f"step_{number}" for number in range(1, 8)), "completed", "skipped",
+    ),
+    # Which face frames the photo view draws; the client treats a missing value as "all".
+    "photo_face_overlay_mode": ("all", "assigned", "none"),
 }
 
 _SAVED_FILTER_LIMIT = 60

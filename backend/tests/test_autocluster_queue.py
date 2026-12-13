@@ -85,6 +85,53 @@ class AutoClusterQueueTest(unittest.TestCase):
                 queue.notify_ready()
                 self.assertEqual(self._status(queue), "cancelled")
 
+    def _cancellable_repair(self, entered):
+        def repair(progress_callback=None, cancel_token=None):
+            entered.set()
+            while not cancel_token.is_set():
+                cancel_token.wait_if_paused()
+                time.sleep(0.01)
+            return 0
+        return repair
+
+    def test_cancel_reason_tells_superseded_user_and_shutdown_cancellations_apart(self):
+        entered = threading.Event()
+        queue = self._new_queue(count_callable=lambda: 1, repair_callable=self._cancellable_repair(entered))
+        task = queue.start("running")
+        self.assertTrue(entered.wait(2))
+        self.assertIsNone(queue.snapshot()["task"]["cancel_reason"])
+        self.assertTrue(queue.request_cancel(timeout=2))
+        cancelled = queue.snapshot()["task"]
+        self.assertEqual((cancelled["status"], cancelled["cancel_reason"]), ("cancelled", "superseded"))
+
+        for cancel, reason in ((lambda task_id: queue.cancel(task_id), "user"), (lambda task_id: queue.request_stop(), "shutdown")):
+            with self.subTest(reason=reason):
+                entered.clear()
+                queue.resume_after_shutdown()
+                queue.dismiss(task["id"])
+                task = queue.start("running")
+                self.assertTrue(entered.wait(2))
+                cancel(task["id"])
+                self.assertTrue(_wait_for(lambda: self._status(queue) == "cancelled"))
+                self.assertEqual(queue.snapshot()["task"]["cancel_reason"], reason)
+
+    def test_cancel_reason_of_a_deferred_task_and_stronger_reasons_win(self):
+        queue = self._new_queue(count_callable=lambda: 1, ready_gate=lambda: False)
+        queue.start("deferred")
+        self.assertTrue(queue.request_cancel())
+        self.assertEqual(
+            (self._status(queue), queue.snapshot()["task"]["cancel_reason"]), ("cancelled", "superseded"),
+        )
+        entered = threading.Event()
+        running = self._new_queue(count_callable=lambda: 1, repair_callable=self._cancellable_repair(entered))
+        task = running.start("running")
+        self.assertTrue(entered.wait(2))
+        running.request_cancel()
+        self.assertEqual(running.cancel(task["id"])["cancel_reason"], "user")
+        running.request_cancel()
+        self.assertEqual(running.snapshot()["task"]["cancel_reason"], "user")
+        self.assertTrue(_wait_for(lambda: self._status(running) == "cancelled"))
+
     def test_noncooperative_worker_blocks_restart_after_shutdown_timeout(self):
         entered = threading.Event()
         release = threading.Event()
@@ -210,6 +257,102 @@ class AutoClusterQueueTest(unittest.TestCase):
 
         release_first.set()
         self.assertTrue(second_ran.wait(2.0))
+
+    def _start_first_and_queue_second(self, queue, second_count, second_repair, release_first):
+        """Run a first task and coalesce a second request behind it."""
+        first_started = threading.Event()
+
+        def first(progress_callback=None):
+            first_started.set()
+            release_first.wait(2.0)
+            return 1
+
+        task = queue.start("first", repair_callable=first)
+        self.assertTrue(first_started.wait(2.0))
+        queue.start("second", count_callable=second_count, repair_callable=second_repair)
+        return task
+
+    def test_counting_a_promoted_request_does_not_hold_the_queue_lock(self):
+        release_first, count_entered, release_count, ran = (threading.Event() for _ in range(4))
+
+        def blocking_count():
+            count_entered.set()
+            release_count.wait(2.0)
+            return 7
+
+        def second(progress_callback=None):
+            ran.set()
+            return 7
+
+        queue = self._new_queue(count_callable=lambda: 1)
+        self.addCleanup(release_count.set)
+        self.addCleanup(release_first.set)
+        self._start_first_and_queue_second(queue, blocking_count, second, release_first)
+        release_first.set()
+        self.assertTrue(count_entered.wait(2.0))
+
+        # The count is running in the worker; every queue operation still answers at once.
+        acquired = []
+        probe = threading.Thread(target=lambda: acquired.append(queue._lock.acquire(timeout=1.0)), daemon=True)
+        probe.start()
+        probe.join(2.0)
+        self.assertEqual(acquired, [True])
+        queue._lock.release()
+        task = queue.snapshot()["task"]
+        self.assertEqual((task["reason"], task["stage"], task["total_faces"]), ("second", "preparing", 0))
+        self.assertIsNotNone(queue.start("third", priority=PRIORITY_MANUAL_RECLUSTER))
+        self.assertFalse(ran.is_set())
+
+        release_count.set()
+        self.assertTrue(ran.wait(2.0))
+        # The request that arrived during the count runs after the counted one.
+        self.assertTrue(_wait_for(lambda: (queue.snapshot()["task"] or {}).get("reason") == "third"))
+
+    def test_promoted_request_without_faces_is_dropped_and_keeps_the_finished_task_visible(self):
+        release_first, ran = threading.Event(), threading.Event()
+        queue = self._new_queue(count_callable=lambda: 1)
+        first = self._start_first_and_queue_second(
+            queue, lambda: 0, lambda progress_callback=None: ran.set() or 0, release_first,
+        )
+        release_first.set()
+        self.assertTrue(_wait_for(lambda: self._status(queue) == "completed"))
+        self.assertTrue(_wait_for(lambda: queue._thread is None or not queue._thread.is_alive()))
+        task = queue.snapshot()["task"]
+        self.assertEqual((task["id"], task["reason"]), (first["id"], "first"))
+        self.assertFalse(ran.is_set())
+
+    def test_request_arriving_while_an_empty_promoted_request_counts_still_runs(self):
+        release_first, count_entered, release_count, ran = (threading.Event() for _ in range(4))
+
+        def empty_count():
+            count_entered.set()
+            release_count.wait(2.0)
+            return 0
+
+        queue = self._new_queue(count_callable=lambda: 1)
+        self.addCleanup(release_count.set)
+        self.addCleanup(release_first.set)
+        self._start_first_and_queue_second(queue, empty_count, lambda progress_callback=None: 0, release_first)
+        release_first.set()
+        self.assertTrue(count_entered.wait(2.0))
+        queue.start("third", count_callable=lambda: 3, repair_callable=lambda progress_callback=None: ran.set() or 3)
+        release_count.set()
+        self.assertTrue(ran.wait(2.0))
+        self.assertEqual(queue.snapshot()["task"]["reason"], "third")
+
+    def test_failing_count_of_a_promoted_request_fails_that_task(self):
+        release_first = threading.Event()
+
+        def broken_count():
+            raise RuntimeError("count failed")
+
+        queue = self._new_queue(count_callable=lambda: 1)
+        self._start_first_and_queue_second(queue, broken_count, lambda progress_callback=None: 0, release_first)
+        release_first.set()
+        self.assertTrue(_wait_for(lambda: (queue.snapshot()["task"] or {}).get("reason") == "second"
+                                  and self._status(queue) == "failed"))
+        task = queue.snapshot()["task"]
+        self.assertEqual((task["last_error"], task["stage"]), ("count failed", "failed"))
 
     def test_terminal_dismissal_does_not_strand_the_pending_request(self):
         for terminal in ("completed", "failed", "cancelled"):

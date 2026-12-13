@@ -34,6 +34,11 @@ PRIORITY_STARTUP_REPAIR = 5
 PRIORITY_IDLE_RECLUSTER = 10
 PRIORITY_MANUAL_RECLUSTER = 20
 PRIORITY_VERSION_UPGRADE = 30
+CANCEL_SUPERSEDED = "superseded"
+CANCEL_USER = "user"
+CANCEL_SHUTDOWN = "shutdown"
+# A more specific reason replaces a weaker one when a task is cancelled twice.
+_CANCEL_REASON_RANK = {CANCEL_SUPERSEDED: 0, CANCEL_USER: 1, CANCEL_SHUTDOWN: 2}
 ACTIVE_STATUSES = {"queued", "running", "paused", "cancelling"}
 TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
 
@@ -97,6 +102,9 @@ class AutoClusterTask:
     repaired_faces: int = 0
     stage: Optional[str] = None
     last_error: Optional[str] = None
+    # Why a task was cancelled: "superseded" (a user write took priority),
+    # "user" (explicit cancel) or "shutdown". None for tasks never cancelled.
+    cancel_reason: Optional[str] = None
 
     def to_dict(self) -> dict:
         payload = asdict(self)
@@ -130,6 +138,11 @@ class AutoClusterQueue:
         self._active_request: Optional[ReclusterRequest] = None
         # Single coalesced request to run once the active task finishes.
         self._pending_request: Optional[ReclusterRequest] = None
+        # A promoted pending request is counted by its worker, never under the lock.
+        # Until then its task is "uncounted"; an empty run is dropped again and the
+        # terminal task it replaced becomes visible once more.
+        self._uncounted_task_id: Optional[str] = None
+        self._replaced_terminal_task: Optional[AutoClusterTask] = None
         self._stopping = False
 
     def resume_after_shutdown(self) -> None:
@@ -144,7 +157,7 @@ class AutoClusterQueue:
             self._stopping = True
             self._pending_request = None
             if self._task is not None and self._task.status in ACTIVE_STATUSES:
-                self._request_cancel_locked()
+                self._request_cancel_locked(CANCEL_SHUTDOWN)
         self._notify_change()
 
     def stop(self, timeout: float = 20.0) -> None:
@@ -205,6 +218,8 @@ class AutoClusterQueue:
                         self._task.kind = request.kind
                         self._task.reason = request.reason
                         self._task.total_faces = total_faces
+                        self._uncounted_task_id = None
+                        self._replaced_terminal_task = None
                     self._maybe_launch_locked()
                     result = self._task.to_dict()
                     break
@@ -273,7 +288,7 @@ class AutoClusterQueue:
         self._cancel_event = BackgroundTaskControl()
         self._task.status = "running"
         self._task.started_at = _utc_now()
-        self._task.stage = "processing"
+        self._task.stage = "preparing" if self._uncounted_task_id == task_id else "processing"
         self._thread = threading.Thread(
             target=self._run_task,
             args=(task_id,),
@@ -300,16 +315,18 @@ class AutoClusterQueue:
             if self._task is None or self._task.status not in ACTIVE_STATUSES:
                 return True
             thread = self._thread
-            self._request_cancel_locked()
+            self._request_cancel_locked(CANCEL_SUPERSEDED)
         self._notify_change()
         if timeout > 0 and thread is not None and thread is not threading.current_thread():
             thread.join(timeout)
         with self._lock:
             return self._task is None or self._task.status not in ACTIVE_STATUSES
 
-    def _request_cancel_locked(self) -> dict:
+    def _request_cancel_locked(self, reason: str) -> dict:
         """Cancel the selected task and return its state before any handoff."""
         task = self._task
+        if _CANCEL_REASON_RANK[reason] >= _CANCEL_REASON_RANK.get(task.cancel_reason, -1):
+            task.cancel_reason = reason
         if self._thread is not None and self._thread.is_alive():
             task.status = "cancelling"
             self._cancel_event.set()
@@ -361,7 +378,7 @@ class AutoClusterQueue:
                 or self._task.status not in ACTIVE_STATUSES
             ):
                 return None
-            result = self._request_cancel_locked()
+            result = self._request_cancel_locked(CANCEL_USER)
         self._notify_change()
         return result
 
@@ -374,7 +391,7 @@ class AutoClusterQueue:
                 or self._task.status not in TERMINAL_STATUSES
             ):
                 return False
-            if not self._promote_pending_locked():
+            if not self._promote_pending_locked(keep_terminal=False):
                 self._task = None
                 self._active_request = None
         self._notify_change()
@@ -421,8 +438,11 @@ class AutoClusterQueue:
             with self._lock:
                 request = self._active_request
                 cancel_event = self._cancel_event
+                uncounted = self._uncounted_task_id == task_id
+            if uncounted and request is not None and not self._count_promoted_task(task_id, request, cancel_event):
+                return
             repair_callable = request.repair_callable if request else self._repair_callable
-            repaired_faces = _call_repair(
+            repaired_faces = 0 if cancel_event.is_set() else _call_repair(
                 repair_callable,
                 progress_callback,
                 cancel_event,
@@ -470,6 +490,32 @@ class AutoClusterQueue:
         finally:
             self._promote_pending(task_id)
 
+    def _count_promoted_task(self, task_id: str, request: ReclusterRequest, cancel_event) -> bool:
+        """Count the faces of a promoted request outside the lock.
+
+        Returns False when the run is empty and was dropped, so the worker ends.
+        """
+        total_faces = max(0, request.count_callable())
+        with self._lock:
+            if self._task is None or self._task.id != task_id:
+                return False
+            self._uncounted_task_id = None
+            self._task.total_faces = total_faces
+            if total_faces > 0 or request.run_when_empty or cancel_event.is_set():
+                self._task.stage = "processing"
+                dropped = False
+            else:
+                # Nothing to do: the task never existed for the user. Show the task it
+                # replaced again and hand over to a request that arrived meanwhile.
+                self._task = self._replaced_terminal_task
+                self._active_request = None
+                self._thread = None
+                self._replaced_terminal_task = None
+                self._promote_pending_locked()
+                dropped = True
+        self._notify_change()
+        return not dropped
+
     def _promote_pending(self, finished_task_id: str) -> None:
         """Start the coalesced pending request once the worker is free."""
         with self._lock:
@@ -480,39 +526,28 @@ class AutoClusterQueue:
         if promoted:
             self._notify_change()
 
-    def _promote_pending_locked(self) -> bool:
-        """Claim pending work before a terminal task can be dismissed or replaced."""
-        if self._task is None or self._task.status not in TERMINAL_STATUSES:
+    def _promote_pending_locked(self, keep_terminal: bool = True) -> bool:
+        """Claim pending work before a terminal task can be dismissed or replaced.
+
+        The new task is queued without counting its faces: the count reads the
+        database and runs in its worker (stage ``preparing``), not under the lock.
+        """
+        if self._task is not None and self._task.status not in TERMINAL_STATUSES:
             return False
         self._active_request = None
         request = self._pending_request
         self._pending_request = None
         if self._stopping or request is None:
             return False
-        try:
-            total_faces = max(0, request.count_callable())
-        except Exception as exc:
-            logger.exception("Could not count faces for pending clustering")
-            self._task = AutoClusterTask(
-                id=f"autocluster-{uuid.uuid4().hex[:12]}",
-                kind=request.kind,
-                reason=request.reason,
-                status="failed",
-                created_at=_utc_now(),
-                finished_at=_utc_now(),
-                stage="failed",
-                last_error=str(exc),
-            )
-            return True
-        if total_faces <= 0 and not request.run_when_empty:
-            return False
+        task_id = f"autocluster-{uuid.uuid4().hex[:12]}"
+        self._replaced_terminal_task = self._task if keep_terminal else None
+        self._uncounted_task_id = task_id
         self._task = AutoClusterTask(
-            id=f"autocluster-{uuid.uuid4().hex[:12]}",
+            id=task_id,
             kind=request.kind,
             reason=request.reason,
             status="queued",
             created_at=_utc_now(),
-            total_faces=total_faces,
             stage="preparing",
         )
         self._active_request = request
