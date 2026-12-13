@@ -186,7 +186,7 @@ def _owned_faces(cur, face_ids, state: _WriteState) -> dict[int, int | None]:
     watch_revision = "COALESCE(w.revision, 0)" if state.watch_table else "0"
     return {int(row[0]): row[1] for row in cur.execute(f"""
         SELECT f.id, f.cluster_id FROM json_each(?) j
-        JOIN face f ON f.id = json_extract(j.value, '$[0]')
+        CROSS JOIN face f ON f.id = json_extract(j.value, '$[0]')  -- look faces up by id, never scan them
         LEFT JOIN cluster c ON c.id = f.cluster_id
         {watch_join}
         WHERE f.review_status = ?
