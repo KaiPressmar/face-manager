@@ -5,16 +5,16 @@ encoding dominate a page view. The encoded body is cached with the cluster,
 person and image query-cache tags: any write that invalidates those tags, or
 moves faces, groups or names (the library generation), produces a new body.
 The ETag is derived from the body, so an unchanged overview answers 304.
+The gzip form is built with the body, so compression is paid once per state.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
 from contextlib import closing
 
 from ..db.schema import FACE_REVIEW_STATUS_ACTIVE, get_conn
 from .cache import app_cache
+from .http_compress import EncodedBody, encode_json
 from .inbox_placement import pending_placement_cluster_ids
 from .storage import (
     QUERY_CACHE_TAG_CLUSTER_FACES,
@@ -76,11 +76,6 @@ def _library_generation(conn) -> int:
     return row[0] if row else 0
 
 
-def _encode(payload) -> tuple[str, bytes]:
-    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
-    return f'"{hashlib.blake2b(body, digest_size=16).hexdigest()}"', body
-
-
 def _summaries(pending: frozenset[int]) -> list[dict]:
     with closing(get_conn()) as conn:
         conn.execute("BEGIN")
@@ -91,7 +86,7 @@ def _summaries(pending: frozenset[int]) -> list[dict]:
     return clusters
 
 
-def _overview(library_id: str, include_first_cluster: bool, pending: frozenset[int]) -> tuple[str, bytes]:
+def _overview(library_id: str, include_first_cluster: bool, pending: frozenset[int]) -> EncodedBody:
     clusters = _summaries(pending)
     first_cluster = None
     if include_first_cluster and clusters:
@@ -99,7 +94,7 @@ def _overview(library_id: str, include_first_cluster: bool, pending: frozenset[i
         summary = get_cluster_summary(first_cluster_id)
         if summary is not None:
             first_cluster = {**summary, "faces": get_cluster_faces(first_cluster_id)}
-    return _encode({
+    return encode_json({
         "clusters": clusters,
         "review_groups": list_face_review_groups(),
         "first_cluster": first_cluster,
@@ -107,7 +102,7 @@ def _overview(library_id: str, include_first_cluster: bool, pending: frozenset[i
     })
 
 
-def _cached(key, build, tags) -> tuple[str, bytes]:
+def _cached(key, build, tags) -> EncodedBody:
     with closing(get_conn()) as conn:
         generation = _library_generation(conn)
     pending = placement_pending_cluster_ids()
@@ -119,8 +114,8 @@ def _cached(key, build, tags) -> tuple[str, bytes]:
 _TAGS = frozenset({QUERY_CACHE_TAG_CLUSTERS, QUERY_CACHE_TAG_PERSONS, QUERY_CACHE_TAG_IMAGES})
 
 
-def cluster_overview_json(library_id: str, *, include_first_cluster: bool = False) -> tuple[str, bytes]:
-    """Return the ETag and encoded cluster-page bootstrap payload."""
+def cluster_overview_json(library_id: str, *, include_first_cluster: bool = False) -> EncodedBody:
+    """Return the ETag, body and gzip form of the encoded cluster-page bootstrap payload."""
     tags = _TAGS | {QUERY_CACHE_TAG_CLUSTER_FACES} if include_first_cluster else _TAGS
     return _cached(
         ("cluster_overview_json", library_id, include_first_cluster),
@@ -128,6 +123,6 @@ def cluster_overview_json(library_id: str, *, include_first_cluster: bool = Fals
     )
 
 
-def cluster_summaries_json() -> tuple[str, bytes]:
-    """Return the ETag and encoded cluster sidebar list."""
-    return _cached(("cluster_summaries_json",), lambda pending: _encode(_summaries(pending)), set(_TAGS))
+def cluster_summaries_json() -> EncodedBody:
+    """Return the ETag, body and gzip form of the encoded cluster sidebar list."""
+    return _cached(("cluster_summaries_json",), lambda pending: encode_json(_summaries(pending)), set(_TAGS))

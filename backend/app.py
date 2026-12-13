@@ -42,6 +42,7 @@ from .api.images import create_images_router
 from .api.person_batch import create_person_batch_router
 from .api.persons import create_persons_router
 from .api.reclustering import create_reclustering_router
+from .api.face_review_groups import create_face_review_groups_router
 from .api.import_sources import create_import_sources_router, normalized_source_path
 from .api.map import router as map_router
 from .api.semantic_search import create_semantic_search_router
@@ -3067,6 +3068,12 @@ def _assignment_snapshot(read):
     return {**result, "assignment_library_id": library_id}
 
 
+app.include_router(create_face_review_groups_router(
+    assignment_snapshot=_assignment_snapshot, get_faces_for_review_group=get_faces_for_review_group,
+    normalize_face_review_group=normalize_face_review_group,
+))
+
+
 app.include_router(create_suggestions_router(
     safe_cluster_mutation=safe_cluster_mutation,
     handle_sqlite_write_contention=_handle_sqlite_write_contention,
@@ -3109,16 +3116,6 @@ def api_cluster_faces(cluster_id: int):
             raise HTTPException(status_code=404, detail="Die Gesichtsgruppe wurde nicht gefunden.")
         return {**cluster, "faces": get_cluster_faces(cluster_id)}
     return _assignment_snapshot(read)
-
-
-@app.get("/api/face-review-groups/{group_key}/faces")
-def api_face_review_group_faces(group_key: str):
-    """Return faces for one non-cluster review queue."""
-    try:
-        normalize_face_review_group(group_key)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return _assignment_snapshot(partial(get_faces_for_review_group, group_key))
 
 
 @app.post("/api/clusters/{cluster_id}/assign-person")
