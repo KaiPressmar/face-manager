@@ -161,7 +161,8 @@ jobs:
           name: backend
 
       - name: Verify browser workflows
-        timeout-minutes: 5
+        # About 4.5 minutes of flows on a hosted runner; the limit catches a hang, not a slow run.
+        timeout-minutes: 8
         env:
           PYTHON_BIN: python
           NODE_PATH: ${{ runner.temp }}/face-manager-ui-tools/node_modules

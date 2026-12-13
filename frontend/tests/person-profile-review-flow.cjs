@@ -166,7 +166,99 @@ module.exports = async function personProfileReviewFlow(browser, errors, newPage
   }
   await waitingBoxes(browser, errors, newPage, webBase);
   await declinedProposals(browser, errors, newPage, webBase);
+  await guessedCore(browser, errors, newPage, webBase);
 };
+
+/**
+ * „Unsicherste zuerst“ while the outliers are still ranked, and a person whose typical faces are only a guess:
+ * nothing of Dora is confirmed, the larger group is someone else (#294-7), and a split-off part of one group has
+ * a negative id (#294-6). „Das ist Dora“ confirms twelve central faces through the reference endpoint.
+ */
+async function guessedCore(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1024, 900, errors);
+  const dora = { id: 1, name: 'Dora' };
+  const face = (id, extra = {}) => ({
+    face_id: id, image_id: id, cluster_id: 61, provenance: 'automatic', is_manual: false, is_confirmed: false,
+    can_confirm: true, ...extra,
+  });
+  // The right group: 14 faces, the second is ruled out for Dora and must never be confirmed.
+  const right = Array.from({ length: 14 }, (_, index) => face(9300 + index, index === 1 ? { can_confirm: false } : {}));
+  const core = { face_count: 9, confirmed: false, confirmed_face_count: 0,
+    preview_faces: Array.from({ length: 9 }, (_, index) => face(9400 + index, { cluster_id: 62 })) };
+  const group = (faces, extra = {}) => ({
+    group_id: 61, cluster_ids: [61], face_count: faces.length, face_ids: faces.map((item) => item.face_id), faces,
+    preview_face_ids: faces.slice(0, 6).map((item) => item.face_id), distance_to_core: 0.84, core_face_count: 9,
+    larger_than_core: faces.length > 9, nearest_other_person_id: null, nearest_other_person_name: null,
+    suggested_person_id: null, suggested_person_name: null, contains_confirmed: false, confirmed_face_count: 0,
+    contains_manual: false, manual_face_count: 0, reason: 'Gruppe passt nicht zu den übrigen Gesichtern',
+    reason_code: 'foreign_group', ...extra,
+  });
+  const mixed = group([face(9500, { cluster_id: 63 }), face(9501, { cluster_id: 63 }), face(9502, { cluster_id: 63 })],
+    { group_id: -9501, cluster_ids: [63], larger_than_core: false });
+  let outliersReady = false;
+  let confirmed = false;
+  const writes = [];
+  try {
+    await page.route(/\/api\/faces\/\d+\/crop\?/, (route) => route.fulfill({ contentType: 'image/svg+xml', body: portrait }));
+    await page.route(/\/api\/persons\/1\/outliers\?/, (route) => route.fulfill({ json: {
+      person_id: dora.id, person_name: dora.name, library_id: libraryId, generation: 4, pending: false,
+      outliers_pending: !outliersReady, core_confirmed: confirmed, total: outliersReady ? 1 : 0, offset: 0, limit: 50,
+      foreign_group_count: 2, foreign_face_count: 17,
+      items: outliersReady ? [{ face_id: 9600, image_id: 9600, cluster_id: 62, score: 0.3, reason: 'Weit vom typischen Aussehen',
+        reason_code: 'atypical', suggested_person_id: null, suggested_person_name: null, related_person_id: null,
+        provenance: 'automatic', is_manual: false, is_confirmed: false }] : [],
+    } }));
+    await page.route(/\/api\/persons\/1\/outlier-groups$/, (route) => route.fulfill({ json: {
+      person_id: dora.id, person_name: dora.name, library_id: libraryId, generation: 4, pending: false,
+      outliers_pending: !outliersReady,
+      core: confirmed ? { ...core, confirmed: true } : core,
+      items: confirmed ? [mixed] : [group(right), mixed],
+    } }));
+    await page.route('**/api/assignment-review/references', (route) => {
+      writes.push(route.request().postDataJSON());
+      confirmed = true;
+      return route.fulfill({ json: { updated_count: writes.at(-1).face_ids.length, history_action: null } });
+    });
+
+    await page.goto(`${webBase}/#/gesichter-pruefen/person/${dora.id}/zuordnungen/auffaelligste`);
+    const view = page.locator('.person-outliers');
+    await view.getByRole('status').filter({ hasText: 'Die Reihenfolge wird noch berechnet …' }).waitFor();
+    // The flagged groups are published with the proposals and show at once.
+    await view.getByText('Gruppen, die nicht zu Dora passen').waitFor();
+    const hint = view.getByRole('note').filter({ hasText: 'Für Dora ist noch kein Gesicht als Referenz bestätigt.' });
+    await hint.waitFor();
+    assert.match(await hint.innerText(), /Als typisch gilt deshalb die größte Gruppe \(9 Gesichter, Beispiele unten\)\. .*„Das ist Dora“\./);
+    assert.equal(await view.locator('.person-outliers__core[data-emphasised]').count(), 1, 'A larger group does not emphasise the hint');
+    await view.getByRole('region', { name: 'Als typisch verwendet' }).waitFor();
+    assert.equal(await view.locator('.person-outliers__group').count(), 2, 'The split-off part of a group is missing');
+    await view.getByText(GROUP_SIZE_HINT).waitFor();
+
+    outliersReady = true;  // The view looks again while the ranking is pending.
+    await view.locator('[data-face-id="9600"]').waitFor({ timeout: 12000 });
+    assert.equal(await view.getByText('Die Reihenfolge wird noch berechnet …').count(), 0);
+
+    const confirm = view.getByRole('button', { name: 'Das ist Dora: 12 Gesichter dieser Gruppe als Referenz bestätigen', exact: true });
+    assert.equal(await confirm.innerText(), 'Das ist Dora');
+    await confirm.focus();
+    await page.keyboard.press('Enter');
+    await view.getByRole('status').filter({ hasText: '12 Gesichter als Referenz bestätigt. Die Einordnung wird neu berechnet …' }).waitFor();
+    const expectedIds = right.filter((item) => item.can_confirm).slice(0, 12).map((item) => item.face_id);
+    assert.deepEqual(writes, [{
+      library_id: libraryId, person_id: dora.id, face_ids: expectedIds, trusted: true,
+      expected_faces: expectedIds.map((id) => ({ id, cluster_id: 61, review_status: 'active', person_name: 'Dora',
+        assignment_origin: 'automatic', is_trusted: false })),
+    }]);
+    // Once a face is confirmed the core is no guess: the hint and the buttons go away.
+    await hint.waitFor({ state: 'detached' });
+    assert.equal(await view.getByRole('button', { name: /^Das ist Dora/ }).count(), 0);
+    await guards.assertNoHorizontalOverflow(page, { widths: [320, 390], context: 'Outlier view with a guessed core' });
+    console.log('PASS profile review: pending outliers, guessed core hint and „Das ist …“ confirm central faces');
+  } finally {
+    await page.close();
+  }
+}
+
+const GROUP_SIZE_HINT = 'Diese Gruppe ist größer als der Rest – prüfe, welche Seite richtig ist.';
 
 /** Boxes that wait for background work explain themselves after two seconds and keep the earlier result. */
 async function waitingBoxes(browser, errors, newPage, webBase) {

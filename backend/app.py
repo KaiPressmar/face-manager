@@ -45,6 +45,7 @@ from .api.reclustering import create_reclustering_router
 from .api.face_review_groups import create_face_review_groups_router
 from .api.import_sources import create_import_sources_router, normalized_source_path
 from .api.map import router as map_router
+from .api.media_revision_header import install_media_revision_header
 from .api.semantic_search import create_semantic_search_router
 from .api.suggestions import (
     ASSIGNMENT_LIBRARY_ID_HEADER,
@@ -124,6 +125,7 @@ from .services.preview_cache import (
     read_verified_preview_geometry,
 )
 from .services.preview_requests import PreviewBatch, PreviewQueueFull, PreviewRequest, PreviewRequests
+from .services.media_revision import MEDIA_REVISION_HEADER, crop_cache_control, media_token
 from .services.thumbnail_cache_headers import REVALIDATE, photo_thumbnail_cache_control, photo_thumbnail_version
 from .services.preview_cache_budget import (
     DEFAULT_PREVIEW_CACHE_LIMIT_MIB,
@@ -177,7 +179,9 @@ from .services.pipeline import ImportCancelled, ImportProcessor
 from .services.image_path_cleanup import CleanupReviewChanged, ImagePathCleanup
 from .services.rename_candidate_warmup import RenameCandidateWarmup
 from .services.library_backup_status import last_library_export, record_library_export
-from .services.person_suggestion_worker import PersonSuggestionWorker
+from .services.person_suggestion_worker import (
+    PersonSuggestionWorker, face_scores_first, next_suggestion_check, suggestion_read_patience_for_next_pass,
+)
 from .services.background_activities import BackgroundActivity, background_activities
 from .services.geo import PHOTO_METADATA_ACTIVITY, geo_backfill
 from .services.ui_preferences import (
@@ -202,9 +206,9 @@ from .services.person_suggestions import (
     invalidate_person_suggestion_epoch,
     is_person_suggestion_epoch_current,
     refresh_person_suggestions_in_background,
-    remember_published_person_suggestion_inputs, suggestion_read_patience,
+    remember_published_person_suggestion_inputs,
 )
-from .services.person_face_scoring import person_face_scores_published, refresh_person_face_scores_in_background
+from .services.person_face_scoring import refresh_person_face_scores_in_background
 from .services.person_face_score_store import discard_snapshot as discard_stored_face_scores
 from .services.storage import (
     CLUSTERING_RECIPE_VERSION,
@@ -487,7 +491,9 @@ def safe_cluster_mutation(function=None, *, interactive=False, cancel_reclusteri
     def guarded(*args, **kwargs):
         generation = library.get_generation()
         if cancel_reclustering:
-            auto_cluster_queue.request_cancel(timeout=0 if interactive else CLUSTER_YIELD_TIMEOUT_SECONDS)
+            auto_cluster_queue.request_cancel(
+                timeout=0 if interactive else CLUSTER_YIELD_TIMEOUT_SECONDS, writes_only=True,
+            )
         with (_interactive_library_write() if interactive else library.write_lock):
             library.get_generation(generation)
             return function(*args, **kwargs)
@@ -731,6 +737,11 @@ def _recluster_work_slot(*, manual: bool = False):
     )
 
 
+def _pool_regroup_may_write() -> bool:
+    """Write the next pool regroup chunk only once review writes have settled (#294-2)."""
+    return _review_changes_settled() and _reclustering_writer_available() and photo_work.writes_idle()
+
+
 auto_cluster_queue = AutoClusterQueue(
     repair_callable=partial(
         repair_active_inbox_faces, work_slot=_recluster_work_slot,
@@ -747,11 +758,7 @@ def is_backend_idle_for_thumbnail_warmup() -> bool:
     if not _source_scan_idle():
         return False
 
-    auto_cluster_snapshot = auto_cluster_queue.snapshot()
-    task = auto_cluster_snapshot.get("task")
-    if task and task.get("status") in {"queued", "running", "paused", "cancelling"}:
-        return False
-    return True
+    return not auto_cluster_queue.blocks_background_work()
 
 
 face_thumbnail_warmup_queue = FaceThumbnailWarmupQueue(
@@ -848,8 +855,10 @@ def schedule_full_recluster(
             commit_callback=_notify_recluster_commit,
             work_slot=partial(_recluster_work_slot, manual=not scoped),
             observe=partial(photo_work.observe, "recluster"),
+            may_write=_pool_regroup_may_write if scoped else None,
         ),
         priority=priority,
+        yields_to_writes=scoped,
     )
     if task is not None:
         logger.info(
@@ -861,7 +870,9 @@ def schedule_full_recluster(
     return task
 
 
-def _apply_version_clustering_upgrade(progress_callback=None, cancel_token=None, stage_callback=None) -> int:
+def _apply_version_clustering_upgrade(
+    progress_callback=None, cancel_token=None, stage_callback=None, regroup_activity=None,
+) -> int:
     """Apply the current clustering recipe, retaining committed work across restarts."""
     state = get_clustering_recipe_state()
     if state == "current":
@@ -891,10 +902,17 @@ def _apply_version_clustering_upgrade(progress_callback=None, cancel_token=None,
         commit_callback=_notify_recluster_commit,
         work_slot=_recluster_work_slot,
         observe=partial(photo_work.observe, "recluster"),
+        may_write=_pool_regroup_may_write,
+        regroup_activity=regroup_activity,
     )
     if cancel_token is None or not cancel_token.is_set():
         if not complete_clustering_recipe():
-            raise RuntimeError("Die Bibliothek hat sich während der Gruppierung geändert. Die Aktualisierung bleibt vorgemerkt.")
+            # Review writes no longer cancel the upgrade (#294-2), so a conflict here is
+            # ordinary review activity, not a failure: the recipe stays pending and the
+            # idle scheduler resumes it once changes settle.
+            logger.info("Clustering recipe %s stays pending after concurrent changes", CLUSTERING_RECIPE_VERSION)
+            idle_recluster_scheduler.mark_dirty(f"clustering_recipe:{CLUSTERING_RECIPE_VERSION}")
+            return rebuilt_faces
         logger.info("Applied clustering recipe %s to %s remaining faces", CLUSTERING_RECIPE_VERSION, rebuilt_faces)
     return rebuilt_faces
 
@@ -939,6 +957,7 @@ def schedule_version_clustering_upgrade() -> bool:
             repair_callable=_apply_version_clustering_upgrade,
             priority=PRIORITY_VERSION_UPGRADE,
             run_when_empty=state == "pending",
+            yields_to_writes=True,
         )
         if task and task.get("reason") == reason:
             _version_clustering_pending = False
@@ -960,6 +979,11 @@ def is_backend_idle_for_reclustering() -> bool:
         task
         and task.get("status") in {"queued", "running", "paused", "cancelling"}
     )
+
+
+def _clustering_lets_review_work_run() -> bool:
+    """A regroup that plans or waits between chunks does not hold off review work (#294-2)."""
+    return _source_scan_idle() and not auto_cluster_queue.blocks_background_work()
 
 
 # A review session is full of short pauses, so the quiet period must be long
@@ -990,7 +1014,7 @@ def _review_changes_settled() -> bool:
 
 def _person_suggestion_work_ready() -> bool:
     return (
-        _review_changes_settled() and photo_work.may_start() and is_backend_idle_for_reclustering()
+        _review_changes_settled() and photo_work.may_start() and _clustering_lets_review_work_run()
     )
 
 
@@ -999,14 +1023,14 @@ SUGGESTION_READ_PATIENCE_SECONDS = 10.0
 
 
 def _person_suggestion_work_due() -> bool:
-    return (_review_changes_settled() and is_backend_idle_for_reclustering() and photo_work.may_start_background(
-        "person-suggestions", suggestion_read_patience(SUGGESTION_READ_PATIENCE_SECONDS)))
+    return (_review_changes_settled() and _clustering_lets_review_work_run() and photo_work.may_start_background(
+        "person-suggestions", suggestion_read_patience_for_next_pass(SUGGESTION_READ_PATIENCE_SECONDS)))
 
 
 def _review_work_may_continue(worker) -> bool:
     """Foreground reads slow a started pass down; writes, stopping or clustering end it."""
     return (not worker.stopping and _review_changes_settled() and photo_work.writes_idle()
-            and is_backend_idle_for_reclustering())
+            and _clustering_lets_review_work_run())
 
 
 def _refresh_person_suggestion_work() -> bool:
@@ -1016,17 +1040,24 @@ def _refresh_person_suggestion_work() -> bool:
     # Face scores stay reviewable across changes: writes only pause this pass. Unlike group
     # suggestions they are not stored, so after a start they come first.
     faces = partial(refresh_person_face_scores_in_background, _person_suggestion_work_ready,
-                    lambda: not worker.stopping and photo_work.accepting_background(), photo_work.writes_idle)
-    first, second = (groups, faces) if person_face_scores_published() else (faces, groups)
-    return first() | second()
+                    lambda: not worker.stopping and photo_work.accepting_background(), photo_work.writes_idle,
+                    on_proposals=lambda: event_hub.publish("person-suggestions", {}))
+    if face_scores_first():
+        # Publish quick face scores before the slower group pass runs.
+        if faces():
+            event_hub.publish("person-suggestions", {})
+        return groups()
+    return groups() | faces()
 
 
 person_suggestion_worker = PersonSuggestionWorker(
     _person_suggestion_work_due, _refresh_person_suggestion_work, lambda: event_hub.publish("person-suggestions", {}),
     work_slot=lambda: photo_work.slot("person-suggestions", _person_suggestion_work_due,
-                                      read_patience=suggestion_read_patience(SUGGESTION_READ_PATIENCE_SECONDS),
+                                      read_patience=suggestion_read_patience_for_next_pass(SUGGESTION_READ_PATIENCE_SECONDS),
                                       hold_turn=1.0),
     prepare=remember_published_person_suggestion_inputs, retry_seconds=0.25,
+    next_check=lambda: next_suggestion_check(
+        lambda: idle_recluster_scheduler.seconds_until_settled(REVIEW_QUIET_SECONDS)),
 )
 _next_face_calibration_check = 0.0
 
@@ -1479,13 +1510,14 @@ def configure_cors(application: FastAPI) -> None:
             PREVIEW_PROOF_HEADER, PREVIEW_ORIGINAL_HEADER,
             PERSON_SUGGESTIONS_PENDING_HEADER, PERSON_SUGGESTIONS_REVIEWABLE_HEADER, ASSIGNMENT_LIBRARY_ID_HEADER,
             "X-Person-Suggestions-Total", "X-Person-Suggestions-Generation", "X-Person-Suggestions-Next-Cursor",
-            "X-Total-Count",
+            "X-Total-Count", MEDIA_REVISION_HEADER,
         ],
     )
 
 
 app = FastAPI(title="Face Manager API", version=APP_VERSION, lifespan=lifespan)
 configure_cors(app)
+install_media_revision_header(app)
 app.include_router(create_visual_search_router(visual_search))
 app.include_router(create_semantic_search_router(semantic_search, get_data_root()))
 
@@ -3952,11 +3984,16 @@ def _render_registered_previews(batch: PreviewBatch, image_id: int, content_hash
 
 async def _serve_thumbnail(preview_id: int, request: Request, *, face: bool = False) -> Response:
     generation = library.get_generation()
+    # Read the media token before the face row: see services/media_revision.py.
+    token = await media_token() if face else None
     image_id, content_hash, bbox, thumbnail, needs_geometry = await run_in_threadpool(
         _registered_preview, preview_id, face,
     )
     library.get_generation(generation)
-    cache_control = REVALIDATE if face else photo_thumbnail_cache_control(request, content_hash)
+    cache_control = (
+        crop_cache_control(request, token, content_hash, needs_geometry) if face
+        else photo_thumbnail_cache_control(request, content_hash)
+    )
     if thumbnail is not None:
         try:
             response = await run_in_threadpool(_thumbnail_response, thumbnail, request, cache_control)

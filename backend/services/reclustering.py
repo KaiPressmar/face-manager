@@ -14,6 +14,10 @@ from .face_action_history import face_action_watch_available, pause_face_action_
 from .inbox_placement import (
     apply_inbox_placement, clear_inbox_placement, placement_available, plan_inbox_placement, read_placement_inputs,
 )
+from .pool_regroup_writer import (
+    PLANNING_CHECKPOINT_SECONDS, build_pool_write_plan, pool_still_has_ungrouped_faces, read_pool_snapshot,
+    write_pool_plan,
+)
 from .storage import (
     UNASSIGNED_DIRTY_SENTINEL,
     _RECLUSTER_FACE_IDS_TABLE,
@@ -397,16 +401,22 @@ def _recluster_database_identity(filename: str) -> tuple[int, int] | None:
 
 
 def _read_recluster_group(cur, person_id, capture_projection, image_join):
-    """Read only one group's clustering inputs; do no main-database writes."""
+    """Read only one group's clustering inputs; do no main-database writes.
+
+    For the unnamed pool also read what its chunked write compares against.
+    """
     with _recluster_snapshot(cur) as version:
         face_ids = _load_recluster_group_face_ids(cur, person_id)
         if not face_ids:
-            return version, face_ids, [], None, ({}, {}), None
+            return version, face_ids, [], None, ({}, {}), None, None
         _replace_recluster_temp_ids(cur, _RECLUSTER_FACE_IDS_TABLE, face_ids)
         rows = _load_recluster_target_rows(cur, capture_projection, image_join, unclaimed_only=False)
         previous = load_previous_clusters(cur, _RECLUSTER_FACE_IDS_TABLE)
         constraints = load_merge_constraints(cur, _RECLUSTER_FACE_IDS_TABLE, unnamed=person_id is None)
-        return version, face_ids, rows, get_clustering_profile(cur), previous, constraints
+        pool_snapshot = (
+            read_pool_snapshot(cur, _RECLUSTER_FACE_IDS_TABLE, previous[0]) if person_id is None else None
+        )
+        return version, face_ids, rows, get_clustering_profile(cur), previous, constraints, pool_snapshot
 
 
 def _write_recluster_group(cur, person_id, face_ids, partition, *, history_watch_enabled, existing_cluster_ids=()):
@@ -439,6 +449,8 @@ def recluster_all_active_faces(
     observe=lambda _phase, _seconds: None,
     stage_callback=None,
     finalize_pending: bool = False,
+    may_write=None,
+    regroup_activity=None,
 ) -> int:
     """Rebuild each person's subclusters and the unassigned pool independently.
 
@@ -448,6 +460,15 @@ def recluster_all_active_faces(
     and dirty marker. Committed groups remain safe cancellation boundaries.
     An optional work_slot grants CPU capacity while planning groups and suggestions.
     A resumed recipe may have committed every group but still need finalization.
+
+    The unnamed pool keeps one global plan but is written in short
+    compare-and-set chunks (``pool_regroup_writer``): concurrent review writes
+    win for the faces they touch and never force the pool to be planned again.
+    ``may_write`` holds chunks back while review writes settle;
+    ``regroup_activity`` (from the clustering queue) learns when the pool write
+    really occupies the writer and may run pending light work at safe points.
+    A scoped run that keeps conflicting on a person group keeps its marker and
+    returns; only a manual full run reports the conflict.
     """
     def plan(compute, *args):
         return _plan_with_recluster_slot(compute, *args, work_slot=work_slot, cancel_token=cancel_token)
@@ -486,7 +507,7 @@ def recluster_all_active_faces(
             nonlocal total_faces, reported_faces, previous_group_plan
             stage("processing")
             check_database_identity()
-            version, face_ids, rows, profile, previous, constraints = _read_recluster_group(
+            version, face_ids, rows, profile, previous, constraints, pool_snapshot = _read_recluster_group(
                 cur, person_id, capture_projection, image_join,
             )
             previous_total = total_faces
@@ -496,15 +517,26 @@ def recluster_all_active_faces(
                 reported_faces = completed_faces
                 progress_callback(reported_faces, total_faces)
 
+            next_checkpoint = monotonic()
+
+            def check_computation() -> None:
+                nonlocal next_checkpoint
+                _check_recluster_computation(cancel_token)
+                if person_id is None and regroup_activity is not None and monotonic() >= next_checkpoint:
+                    # Placing an import must not wait minutes for the pool plan.
+                    regroup_activity.checkpoint(holding_work_slot=True)
+                    next_checkpoint = monotonic() + PLANNING_CHECKPOINT_SECONDS
+                    _check_recluster_computation(cancel_token)
+
             def group_progress(processed: int, _group_total: int) -> None:
                 nonlocal reported_faces
-                _check_recluster_computation(cancel_token)
+                check_computation()
                 progress = completed_faces + min(processed, len(face_ids) - 1)
                 if progress_callback is not None and progress > reported_faces:
                     reported_faces = progress
                     progress_callback(progress, total_faces)
 
-            _check_recluster_computation(cancel_token)
+            check_computation()
             if previous_group_plan is not None and (face_ids, rows, profile, constraints) == previous_group_plan[:4]:
                 # A database-wide version change can be unrelated to this
                 # group. The newly read version still gates publication.
@@ -513,8 +545,7 @@ def recluster_all_active_faces(
                 previous_group_plan = None
                 started = monotonic()
                 partition = _plan_fresh_inbox_clusters(
-                    rows, profile, group_progress, stage,
-                    lambda: _check_recluster_computation(cancel_token),
+                    rows, profile, group_progress, stage, check_computation,
                     merge_threshold=group_merge_threshold(profile, person_id), merge_constraints=constraints,
                 ) if rows else None
                 observe("plan", monotonic() - started)
@@ -524,10 +555,59 @@ def recluster_all_active_faces(
             started = monotonic()
             partition, reused_cluster_ids = reuse_cluster_ids(partition, *previous)
             observe("identity", monotonic() - started)
+            if person_id is None:
+                return version, face_ids, build_pool_write_plan(
+                    partition, reused_cluster_ids, pool_snapshot,
+                ) if face_ids else None, reused_cluster_ids
             return version, face_ids, partition, reused_cluster_ids
+
+        def write_pool(face_ids, pool_plan) -> bool:
+            """Write the pool plan in chunks; return whether every chunk ran."""
+            nonlocal completed_faces, reported_faces
+            if face_ids:
+                stage("saving")
+            started_faces = completed_faces
+
+            def chunk_progress(written: int) -> None:
+                nonlocal completed_faces, reported_faces
+                completed_faces = started_faces + written
+                if progress_callback is not None and completed_faces > reported_faces:
+                    reported_faces = completed_faces
+                    progress_callback(reported_faces, total_faces)
+
+            def finish(write_cur) -> None:
+                # Faces left without any group (released meanwhile) still need a rebuild.
+                if not pool_still_has_ungrouped_faces(write_cur, comparable_embedding_condition("f")):
+                    _clear_dirty_recluster_person(write_cur, None)
+
+            result = write_pool_plan(
+                conn, pool_plan if pool_plan is not None else build_pool_write_plan(None, (), None),
+                may_write=may_write, cancel_token=cancel_token, progress_callback=chunk_progress,
+                commit_callback=(lambda _written: commit_callback(completed_faces, total_faces))
+                if commit_callback is not None else None,
+                observe=observe, check_identity=check_database_identity, activity=regroup_activity,
+                history_watch_enabled=history_watch_enabled, finish=finish,
+            )
+            chunk_progress(result.written)
+            if result.skipped:
+                logger.info("Pool regroup left %s faces where concurrent changes put them", result.skipped)
+            return result.completed
 
         for person_id in groups:
             previous_group_plan = None
+            if person_id is None:
+                # The pool is planned once and never re-planned for a concurrent write.
+                if _recluster_cancelled(cancel_token):
+                    interrupted = True
+                    break
+                try:
+                    _version, face_ids, pool_plan, _reused = plan(plan_group, None)
+                except _ReclusterInterrupted:
+                    interrupted = True
+                    break
+                if _recluster_cancelled(cancel_token) or not write_pool(face_ids, pool_plan):
+                    interrupted = True
+                break
             # Retry a transient conflict with a fresh snapshot. A sustained
             # conflict must not be reported as a successful full rebuild.
             for attempt in range(3):
@@ -568,6 +648,7 @@ def recluster_all_active_faces(
                         )
                         cur.execute("COMMIT")
                         conflicted = True
+                        logger.info("Kept person %s marked for the next rebuild after concurrent changes", person_id)
                         break
                     _write_recluster_group(
                         cur, person_id, face_ids, partition, history_watch_enabled=history_watch_enabled,
@@ -677,6 +758,7 @@ def recluster_all_active_faces(
         if completed_faces or finalize:
             invalidate_image_query_cache()
 
-    if conflicted:
+    if conflicted and not scoped:
+        # Only a manual rebuild reports it; background runs resume on the next change.
         raise RuntimeError("Die Gesichtsgruppen werden gerade geändert. Starte die Gruppierung erneut.")
     return completed_faces

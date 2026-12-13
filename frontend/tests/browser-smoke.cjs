@@ -1976,11 +1976,20 @@ async function shortWindowChecks(page) {
   // Name what sits above the photos when the check fails, so a stray notice or banner is easy to find.
   const aboveFirstRow = () => firstPhoto.evaluate((photo) => {
     const top = photo.getBoundingClientRect().top;
-    return [...document.querySelectorAll('[data-workspace-page="people"] .page-content > *, [data-workspace-page="people"] .page-content > * > *')]
-      .map((element) => ({ element, box: element.getBoundingClientRect() }))
-      .filter(({ box }) => box.height > 0 && box.bottom <= top + 1)
-      .map(({ element, box }) => `${element.tagName.toLowerCase()}.${String(element.className).split(' ')[0]}@${Math.round(box.top)}+${Math.round(box.height)}`)
-      .join(', ');
+    const label = (element) => `${element.tagName.toLowerCase()}.${String(element.className).split(' ')[0]}`;
+    const box = (element) => { const b = element.getBoundingClientRect(); return `@${Math.round(b.top)}+${Math.round(b.height)}`; };
+    const page = document.querySelector('[data-workspace-page="people"] .page-content');
+    const shallow = [...document.querySelectorAll('[data-workspace-page="people"] .page-content > *, [data-workspace-page="people"] .page-content > * > *')]
+      .filter((element) => { const b = element.getBoundingClientRect(); return b.height > 0 && b.bottom <= top + 1; })
+      .map((element) => label(element) + box(element)).join(', ');
+    // Everything, at any depth, between the filter bar and the photo: the gap is often a nested notice.
+    const bar = document.querySelector('[data-workspace-page="people"] .filter-bar');
+    const from = bar ? bar.getBoundingClientRect().bottom : 0;
+    const gap = [...(page?.querySelectorAll('*') ?? [])]
+      .filter((element) => { const b = element.getBoundingClientRect(); return b.height > 0 && b.top >= from - 1 && b.top < top - 1; })
+      .map((element) => `${label(element)}${box(element)} "${(element.textContent ?? '').trim().slice(0, 40)}"`).slice(0, 10).join(' | ');
+    const card = photo.closest('.image-window__card');
+    return `${shallow}; in the gap: ${gap || 'nothing'}; page scrollTop ${page?.scrollTop}, card top ${card?.style.top}, window ${card?.parentElement ? box(card.parentElement) : '-'}`;
   });
   if (firstRowTop >= 230) assert.fail(`First photo row starts at ${firstRowTop}px in a 640x360 window; above it: ${await aboveFirstRow()}`);
   if (process.env.UI_SMOKE_LAYOUT_TRACE) console.log('TRACE first photo row', firstRowTop, await aboveFirstRow());

@@ -452,3 +452,73 @@ class FaceActionHistoryTest(unittest.TestCase):
         self.execute("DELETE FROM face_action_created_person")
         self.replay()
         self.assertIn("Neu", [name for _, name in self.people()])
+
+
+class MergedPartsHistoryTest(FaceActionHistoryTest):
+    """Parts of one large accept journal as one undo step (#294 item 10)."""
+
+    def setUp(self):
+        super().setUp()
+        self.execute("""
+            INSERT INTO image(id, path, directory, filename) VALUES (3, 'c.jpg', '', 'c.jpg');
+            INSERT INTO face(id, image_id, cluster_id, review_status, bbox_x, bbox_y, bbox_w, bbox_h)
+            VALUES (5, 3, NULL, 'active', 1, 1, 5, 5), (6, 3, NULL, 'active', 2, 2, 5, 5),
+                   (7, 3, NULL, 'active', 3, 3, 5, 5);
+        """)
+
+    def part(self, face_ids, continue_entry=None, action="accept_person_batch", cluster=7):
+        with closing(schema.get_conn()) as connection, connection:
+            cur = connection.cursor()
+            cur.execute("BEGIN IMMEDIATE")
+            return face_action_history.record_face_action(
+                cur, face_ids, action,
+                lambda: cur.execute(f"UPDATE face SET cluster_id = {cluster} WHERE id IN ({','.join(map(str, face_ids))})"),
+                continue_entry=continue_entry,
+            )[1]
+
+    def test_parts_merge_into_one_entry_that_undoes_and_redoes_in_one_step(self):
+        original = self.faces()
+        first = self.part([4, 5])
+        self.assertNotIn("continued", first)
+        second = self.part([7, 6], first["id"])
+        self.assertTrue(second["continued"])
+        self.assertEqual((second["id"], second["face_count"]), (first["id"], 4))
+        self.assertEqual([(row["id"], row["face_count"]) for row in app.api_face_action_history()["entries"]],
+                         [(first["id"], 4)])
+        merged = self.faces()
+        self.replay()
+        self.assertEqual(self.faces(), original)
+        self.replay(redo=True)
+        self.assertEqual(self.faces(), merged)
+
+    def test_continuation_needs_the_untouched_head_of_the_same_action_and_person(self):
+        first = self.part([4])
+        self.part([3], action="assign_person", cluster=7)
+        self.assertFalse(self.part([5], first["id"])["continued"])
+        head = self.part([6])
+        with patch.object(face_action_history, "GROUP_WINDOW", face_action_history.timedelta(seconds=-1)):
+            self.assertFalse(self.part([7], head["id"])["continued"])
+        self.replay()
+        self.assertFalse(self.part([5], head["id"], cluster=8)["continued"])
+        self.execute("UPDATE face_action_history SET person_name = 'Ben' "
+                     "WHERE position = (SELECT MAX(position) FROM face_action_history)")
+        newest = app.api_face_action_history()["entries"][0]
+        self.assertFalse(self.part([3], newest["id"], cluster=8)["continued"])
+
+    def test_cap_and_overlapping_faces_start_a_new_entry(self):
+        first = self.part([4])
+        with patch.object(face_action_history, "MAX_GROUPED_FACES", 1):
+            self.assertFalse(self.part([5], first["id"])["continued"])
+        head = self.part([6])
+        self.assertFalse(self.part([6, 7], head["id"], cluster=8)["continued"])
+
+    def test_a_face_changed_between_parts_blocks_the_whole_undo_and_nothing_is_overwritten(self):
+        first = self.part([4, 5])
+        self.part([6, 7], first["id"])
+        self.execute("UPDATE face SET cluster_id = NULL, review_status = 'not_face' WHERE id = 6")
+        changed = self.faces()
+        with patch.object(face_action_history, "MAX_PART_FACES", 2), self.assertRaises(HTTPException) as conflict:
+            self.replay()
+        self.assertEqual(conflict.exception.status_code, 409)
+        self.assertIn("Sammelschritts", str(conflict.exception.detail))
+        self.assertEqual(self.faces(), changed)

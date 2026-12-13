@@ -13,7 +13,7 @@ import {
 import { focusRevealedMatch, revealedCountLabel, useRevealedMatches } from "./useRevealedMatches";
 import "./visual-search.css";
 
-type LibraryPhoto = { id: number; filename: string };
+type LibraryPhoto = { id: number; filename: string; thumbnail_version?: string | null };
 export type VisualSearchScope = { label: string; favoritesOnly?: true } &
   ({ albumId: string } | { personId: number } | { favoritesOnly: true });
 type Reference = { photo: LibraryPhoto } | { file: File };
@@ -213,7 +213,7 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
 
   const sourcePhoto = reference && "photo" in reference ? reference.photo : undefined;
   const sourceName = example?.name || sourcePhoto?.filename || "Ausgangsfoto";
-  const sourceUrl = sourcePhoto ? imageThumbnailUrl(sourcePhoto.id) : preview?.file === example ? preview?.url : undefined;
+  const sourceUrl = sourcePhoto ? imageThumbnailUrl(sourcePhoto) : preview?.file === example ? preview?.url : undefined;
   const allItems = canQuery ? result?.items : undefined;
   const isStrongMatch = (item: VisualSearchMatch) => item.is_variant || item.score >= MIN_VISIBLE_SIMILARITY;
   const strongItems = allItems?.filter(isStrongMatch);
@@ -318,7 +318,7 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
               <figcaption>{sourceName}</figcaption>
             </figure>
             {comparison && <figure>
-              <Thumbnail key={comparison.id} url={imageThumbnailUrl(comparison.id)} />
+              <Thumbnail key={comparison.id} url={imageThumbnailUrl(comparison)} />
               <figcaption>{photoName(comparison)}</figcaption>
             </figure>}
           </div>
@@ -343,7 +343,7 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
                   setComparedPhotoId(item.id);
                   comparisonHeading.current?.focus();
                 }}>
-                <Thumbnail url={imageThumbnailUrl(item.id)} />
+                <Thumbnail url={imageThumbnailUrl(item)} />
                 <span>{photoName(item)}</span>
                 <span className="visual-search-dialog__match-action">Vergleichen</span>
               </button>

@@ -1,5 +1,6 @@
 """Coordinate API operations with replacement of the active library."""
 
+import sqlite3
 import threading
 from itertools import count
 from contextlib import contextmanager
@@ -103,12 +104,26 @@ def set_recovery_required(required: bool, reason: str | None = None) -> None:
             generation += 1
 
 
+def _current_persons_revision() -> str | None:
+    """Best effort: without a revision clients fall back to the reason of the event."""
+    if restoring or recovery_required:
+        return None
+    from ..services.person_directory import person_list_revision
+
+    try:
+        return person_list_revision()
+    except (sqlite3.Error, OSError):
+        return None
+
+
 def publish_active_cluster_change(reason: str, *, source: str | None = None) -> None:
+    persons_revision = _current_persons_revision()  # Reads the database: never under the state lock.
     # Publishing only reads the library epoch without its lock and hands the
     # payload to the event loop, so this stays short under the state lock.
     with state_lock:
         if not restoring and not recovery_required:
             if source is None:
-                publish_cluster_change(reason)
+                publish_cluster_change(reason, persons_revision=persons_revision)
             else:
-                publish_cluster_change(reason, source=source, revision=next(_background_revisions))
+                publish_cluster_change(
+                    reason, source=source, revision=next(_background_revisions), persons_revision=persons_revision)

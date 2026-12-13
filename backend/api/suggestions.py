@@ -33,6 +33,8 @@ PERSON_SUGGESTIONS_TOTAL_HEADER = "X-Person-Suggestions-Total"
 PERSON_SUGGESTIONS_GENERATION_HEADER = "X-Person-Suggestions-Generation"
 # Present while more pages follow; pass it back as ``cursor``.
 PERSON_SUGGESTIONS_NEXT_CURSOR_HEADER = "X-Person-Suggestions-Next-Cursor"
+# Page size of an unscoped request; callers page on with the next-cursor header.
+DEFAULT_PERSON_SUGGESTION_LIMIT = 50
 _ID = Annotated[int, ApiPath(ge=1, le=2**63 - 1)]
 
 
@@ -67,13 +69,18 @@ def create_suggestions_router(
         person_id: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
         limit: Annotated[int | None, Query(ge=1, le=PERSON_SUGGESTION_PAGE_LIMIT)] = None,
         cursor: Annotated[str | None, Query(min_length=1, max_length=2048)] = None,
-        fields: Literal["full", "summary"] = "full",
+        fields: Literal["full", "summary"] | None = None,
     ):
         """List conservative, reviewable matches for existing people.
 
-        Without parameters the whole list with every ``face_ids``. ``fields=summary``
-        leaves ``face_ids`` out; ``limit`` and the next-cursor header page through the list.
+        Without parameters the first
+        ``DEFAULT_PERSON_SUGGESTION_LIMIT`` summaries (no ``face_ids``); the total and
+        next-cursor headers page through the rest. ``fields=full`` opts in to every
+        ``face_ids``; a scoped request keeps ``full`` unless ``fields=summary`` is given.
         """
+        if person_id is None and limit is None and cursor is None and fields is None:
+            limit = DEFAULT_PERSON_SUGGESTION_LIMIT
+            fields = "summary"
         try:
             after = decode_person_suggestion_cursor(cursor) if cursor is not None else None
         except ValueError as exc:

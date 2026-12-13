@@ -142,6 +142,8 @@
 .gps-album-dialog__options label { display: grid; min-width: 0; gap: 5px; color: var(--text-muted); font-size: .875rem; }
 .gps-album-dialog__options input, .gps-album-dialog__options select { width: 100%; min-width: 0; }
 .gps-album-dialog__title-field { grid-column: 1 / -1; }
+/* Format names such as „Fotobuch quer (28 × 21 cm)“ need the full width. */
+.gps-album-dialog__format-field { grid-column: 1 / -1; }
 .gps-album-dialog button, .gps-album-dialog input:not([type="checkbox"]):not([type="range"]), .gps-album-dialog select {
   min-height: 40px;
   padding: 6px 10px;

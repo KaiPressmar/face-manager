@@ -8,6 +8,8 @@ export interface PhotoAlbum {
   name: string;
   photo_count: number;
   cover_image_id: number | null;
+  /** Thumbnail URL version of the cover photo; null without a content hash. */
+  cover_thumbnail_version?: string | null;
   created_at: string;
   updated_at: string;
   journey: AlbumJourney | null;

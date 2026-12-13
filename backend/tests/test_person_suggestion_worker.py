@@ -201,6 +201,51 @@ class PersonSuggestionWorkerTest(unittest.TestCase):
         with patch.object(person_face_scoring, "person_face_scores_published", return_value=True):
             self.assertEqual(person_suggestions.suggestion_read_patience(10.0), 10.0)
 
+    def test_next_check_wakes_a_waiting_worker_when_changes_settle(self):
+        ready = threading.Event()
+        refreshed = threading.Event()
+        checks = []
+
+        def is_ready():
+            checks.append(1)
+            return ready.is_set()
+
+        def next_check():
+            ready.set()  # Ready once the reported delay has passed.
+            return 0.05
+
+        worker = PersonSuggestionWorker(is_ready, lambda: refreshed.set() or False, Mock(), interval_seconds=60,
+                                        next_check=next_check)
+        self.addCleanup(worker.stop)
+        worker.start()
+        self.assertTrue(refreshed.wait(2))  # Without a wake, long before the interval.
+        self.assertTrue(worker.stop())
+
+        # Nothing to wait for (0) or unknown (None): the whole interval, never a busy loop.
+        for value in (0.0, None):
+            checks.clear()
+            idle = PersonSuggestionWorker(lambda: checks.append(1) or False, Mock(), Mock(), interval_seconds=60,
+                                          next_check=lambda value=value: value)
+            idle.start()
+            threading.Event().wait(0.2)
+            self.assertTrue(idle.stop())
+            self.assertEqual(len(checks), 1)
+
+    def test_an_incremental_face_pass_comes_first_after_a_short_read_patience(self):
+        from backend.services import person_suggestion_worker as worker_module
+
+        published = patch.object(person_face_scoring, "person_face_scores_published", return_value=True)
+        for incremental, first, patience, recheck in ((True, True, 2.0, 1.0), (False, False, 10.0, None)):
+            with published, patch.object(person_face_scoring, "next_pass_is_incremental", return_value=incremental):
+                self.assertEqual(worker_module.face_scores_first(), first)
+                self.assertEqual(worker_module.suggestion_read_patience_for_next_pass(10.0), patience)
+                self.assertEqual(worker_module.next_suggestion_check(lambda: 0.0), recheck)
+                self.assertAlmostEqual(worker_module.next_suggestion_check(lambda: 3.0), 3.05)
+        # Before the first publication the face pass comes first and reads do not hold it off.
+        with patch.object(person_face_scoring, "person_face_scores_published", return_value=False):
+            self.assertTrue(worker_module.face_scores_first())
+            self.assertEqual(worker_module.suggestion_read_patience_for_next_pass(10.0), 0.0)
+
 
 class PersonBatchWakeTest(unittest.TestCase):
     def _get(self, reviewable):

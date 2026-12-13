@@ -69,12 +69,16 @@ def create_person_batch_router(
         token = data.get("token")
         if not isinstance(token, str) or not token:
             raise HTTPException(status_code=409, detail="Lade die Vorschläge neu und wähle die Gesichter erneut aus.")
+        continue_history = data.get("continue_history")
+        if continue_history is not None and (not isinstance(continue_history, str) or not 0 < len(continue_history) <= 64):
+            raise HTTPException(status_code=400, detail="Der vorige Teilschritt ist ungültig.")
         try:
             history_action = None
             with handle_sqlite_write_contention(), shared_library_preview.local_face_history_allowed() as history_available:
                 accepted, cluster_ids, history_action = accept_person_batch(
                     person_id, token, data.get("face_ids"),
                     record_history=data.get("record_history") is True and history_available,
+                    continue_history=continue_history,
                 )
         except PersonSuggestionPhotoConflict as exc:
             return JSONResponse(status_code=409, content={
@@ -92,6 +96,7 @@ def create_person_batch_router(
         return {
             "status": "ok", "accepted_count": accepted, "cluster_ids": cluster_ids,
             "history_action": history_action,
+            "history_continued": bool(history_action and history_action.get("continued")),
         }
 
     @router.post("/api/person-batch-suggestions/dismiss")

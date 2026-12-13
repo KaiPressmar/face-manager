@@ -485,12 +485,21 @@ class PersonSuggestionTest(unittest.TestCase):
         self.assertEqual({item["person_name"] for item in full[-3:]}, {"Zoe"})
         client = self._client()
 
+        everything = client.get("/api/person-suggestions", params={"fields": "full"})
+        self.assertEqual(everything.json(), full)  # Opt-in: everything with every face id.
+        self.assertNotIn("x-person-suggestions-next-cursor", everything.headers)
         plain = client.get("/api/person-suggestions")
-        self.assertEqual(plain.json(), full)  # Without parameters: everything, as before.
+        summaries = [{key: value for key, value in item.items() if key != "face_ids"} for item in full]
+        self.assertEqual(plain.json(), summaries[:50])  # Without parameters: first page of summaries.
         self.assertEqual(plain.headers["content-encoding"], "gzip")
         self.assertEqual(plain.headers["cache-control"], "no-store")
         self.assertEqual(plain.headers["x-person-suggestions-total"], "55")
-        self.assertNotIn("x-person-suggestions-next-cursor", plain.headers)
+        self.assertTrue(plain.headers["x-person-suggestions-next-cursor"])
+        # Persons late in the alphabet stay reachable through the cursor.
+        rest = client.get("/api/person-suggestions", params={"cursor": plain.headers["x-person-suggestions-next-cursor"]})
+        self.assertEqual([item["person_name"] for item in rest.json()][-3:], ["Zoe"] * 3)
+        self.assertEqual(plain.json() + [{key: value for key, value in item.items() if key != "face_ids"}
+                                         for item in rest.json()], summaries)
         generation = plain.headers["x-person-suggestions-generation"]
 
         pages, cursor = [], None

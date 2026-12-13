@@ -192,11 +192,15 @@ class EventHub:
 event_hub = EventHub()
 
 
-def publish_cluster_change(reason: str, *, source: str | None = None, revision: int | None = None) -> None:
-    """Carry the active library identity in every coalesced cluster event."""
+def publish_cluster_change(
+    reason: str, *, source: str | None = None, revision: int | None = None, persons_revision: str | None = None,
+) -> None:
+    """Carry the active library identity and person list revision in every coalesced cluster event."""
     from .person_suggestions import get_person_suggestion_epoch
 
     payload = {"reason": reason, "library_id": get_person_suggestion_epoch()}
+    if persons_revision is not None:
+        payload["persons_revision"] = persons_revision
     if source is not None:
         payload.update(source=source, revision=revision)
     event_hub.publish("clusters", payload)

@@ -133,7 +133,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Gesichter prüfen",
-        text: "Öffne „Personen“, um nach Namen zu suchen. Unter „Fotos“ und „Gesichter korrigieren“ siehst du passende neue Gesichter und mögliche Fehler bei bestehenden Zuordnungen. „Vorschläge“ und „Zu prüfen“ öffnen die vollständigen Ansichten für diese Person. „Unsicherste zuerst“ zeigt die Gesichter, die am wenigsten zur Person passen, und lässt dich sie zur richtigen Person verschieben oder entfernen. Für die ganze Bibliothek wählst du in der Personenübersicht „Gesichter prüfen“; seltener gebrauchte Bereiche wie „Mögliche Fehler“ und „Alle Zuordnungen“ stehen dort unter „Mehr“. Ein „?“ neben einem Begriff erklärt ihn in einem Satz.",
+        text: "Öffne „Personen“, um nach Namen zu suchen. Unter „Fotos“ und „Gesichter korrigieren“ siehst du passende neue Gesichter und mögliche Fehler bei bestehenden Zuordnungen. „Vorschläge“ und „Zu prüfen“ öffnen die vollständigen Ansichten für diese Person. „Unsicherste zuerst“ zeigt die Gesichter, die am wenigsten zur Person passen, und lässt dich sie zur richtigen Person verschieben oder entfernen. Ist für eine Person noch kein Gesicht bestätigt, zeigt die Ansicht unter „Als typisch verwendet“, womit Face Manager vergleicht; mit „Das ist …“ und dem Namen der Person bestätigst du die richtige Gruppe. Für die ganze Bibliothek wählst du in der Personenübersicht „Gesichter prüfen“; seltener gebrauchte Bereiche wie „Mögliche Fehler“ und „Alle Zuordnungen“ stehen dort unter „Mehr“. Ein „?“ neben einem Begriff erklärt ihn in einem Satz.",
         anchors: ["review-entry", "suggestions", "nav-people"],
         advance: { destination: "suggestions", label: "Vorschläge öffnen und weiter" },
       },
@@ -260,7 +260,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Aktivitäten ansehen",
         text: "Unter „Aktuell“ findest du laufende Aufgaben und unter „Zuletzt beendet“ die Ergebnisse. Ausgelassene Bildformate stehen im Importergebnis. Unter „Betroffene Pfade ansehen“ siehst du die beim Import erfassten Fehler. Screenreader melden, wenn Hintergrundaufgaben starten oder alle abgeschlossen sind.",
-        note: "Öffne nach dem Import „Fotos ansehen“ oder „Neue Gesichter prüfen“. Hintergrundaufgaben wie das Ordnen von Gesichtsgruppen oder das Vorbereiten von Bildvorschauen kannst du mit „Anhalten“ stoppen; nur Importe brechen mit „Abbrechen“ ab. Ändert eine Zuordnung von dir eine laufende Gruppierung, steht dort „Pausiert wegen deiner Änderung – wird automatisch fortgesetzt“. Unter „Rechenleistung“ siehst du, ob Face Manager den Prozessor oder die Grafikkarte zur Erkennung verwendet.",
+        note: "Öffne nach dem Import „Fotos ansehen“ oder „Neue Gesichter prüfen“. Hintergrundaufgaben wie das Ordnen von Gesichtsgruppen oder das Vorbereiten von Bildvorschauen kannst du mit „Anhalten“ stoppen; nur Importe brechen mit „Abbrechen“ ab. Ändert eine Zuordnung von dir eine mit „Jetzt neu ordnen“ gestartete Gruppierung, steht dort „Pausiert wegen deiner Änderung – wird automatisch fortgesetzt“. Die automatische Neuordnung im Hintergrund läuft weiter und lässt Gesichter aus, die du gerade geändert hast. Unter „Rechenleistung“ siehst du, ob Face Manager den Prozessor oder die Grafikkarte zur Erkennung verwendet.",
         anchors: ["activities"],
         action: openActivities,
       },

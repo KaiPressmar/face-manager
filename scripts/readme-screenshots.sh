@@ -4,6 +4,8 @@
 #   README_SCREENSHOTS_ONLY=appearance,photo-map ./scripts/readme-screenshots.sh
 # README_SCREENSHOT_SOURCES caches the downloaded public-domain originals between runs (default: a temp dir).
 # README_SCREENSHOT_OUT writes the WebP files elsewhere, for example to compare them first.
+# README_SCREENSHOT_MODELS caches the two search models (default: SOURCES/models), which the search scenes download.
+# The `wlan` phase needs a private IPv4 interface (set FACE_MANAGER_LAN_BIND when there are several).
 set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
@@ -36,6 +38,7 @@ done
 WORK="${README_SCREENSHOT_WORK:-/tmp/face-manager-demo}"
 mkdir -- "$WORK" || { printf '%s exists; remove it or set README_SCREENSHOT_WORK.\n' "$WORK" >&2; exit 1; }
 SOURCES="${README_SCREENSHOT_SOURCES:-${WORK}/sources}"
+MODELS="${README_SCREENSHOT_MODELS:-${SOURCES}/models}"
 API_PID=""
 WEB_PID=""
 cleanup() {
@@ -60,12 +63,24 @@ scene_env() {
 }
 # Later phases restart the API on a prepared copy of the untouched library; list those with a requested scene.
 mapfile -t PHASES < <(scene_env README_SCREENSHOT_PHASE=list node scripts/readme-screenshots.cjs)
+# The WLAN scenes pair a real second browser; that needs a private IPv4 address on this computer.
+if [[ " ${PHASES[*]} " == *" wlan "* ]] && ! "$PYTHON" -c 'from backend.lan_access import LanConfig; LanConfig.from_network()' 2>/dev/null; then
+  printf 'Skipping the wlan scenes: no single private IPv4 interface (set FACE_MANAGER_LAN_BIND).\n' >&2
+  PHASES=("${PHASES[@]/wlan}")
+  mapfile -t PHASES < <(printf '%s\n' "${PHASES[@]}" | sed '/^$/d')
+fi
 for phase in "${PHASES[@]}"; do
   cp -a "$WORK/data" "$WORK/data-$phase"
-  "$PYTHON" scripts/readme-screenshot-fixture.py "$WORK/data-$phase" --variant "$phase"
+  "$PYTHON" scripts/readme-screenshot-fixture.py "$WORK/data-$phase" --variant "$phase" --models "$MODELS"
 done
 start_api() {
   env "${@:2}" FACE_MANAGER_DATA_DIR="$1" "$PYTHON" -m uvicorn backend.app:app --host 127.0.0.1 --port "$API_PORT" >>"$WORK/api.log" 2>&1 &
+  API_PID=$!
+}
+# The WLAN scenes drive the real pairing flow: the test fixture serves the API and the phone bundle on one port.
+start_lan_api() {
+  env FACE_MANAGER_DATA_DIR="$1" FACE_MANAGER_LAN_FIXTURE_PORT="$API_PORT" FACE_MANAGER_LAN_FIXTURE_ROOT=1 \
+    FACE_MANAGER_LAN_DIST="$WORK/dist-lan" "$PYTHON" -m scripts.lan-ui-fixture "$WORK/lan-ready" >>"$WORK/api.log" 2>&1 &
   API_PID=$!
 }
 stop_api() {
@@ -93,7 +108,7 @@ run_phase() {
   scene_env README_SCREENSHOT_PHASE="$1" node scripts/readme-screenshots.cjs || status=$?
 }
 wait_for_api() {
-  for _ in {1..60}; do
+  for _ in {1..160}; do
     curl --silent --fail "http://127.0.0.1:${API_PORT}/openapi.json" >/dev/null && return 0
     sleep 0.5
   done
@@ -106,7 +121,13 @@ for phase in "${PHASES[@]}"; do
   extra=()
   # The shared library is a developer preview; its scene starts a shared state, which needs the write test.
   [[ "$phase" == shared-library ]] && extra=(FACE_MANAGER_SHARED_LIBRARY_PREVIEW=1 FACE_MANAGER_SHARED_LIBRARY_WRITE_TEST=1)
-  start_api "$WORK/data-$phase" "${extra[@]}"
+  if [[ "$phase" == wlan ]]; then
+    (cd frontend && ./node_modules/.bin/vite build --config vite.lan.config.js --outDir "$WORK/dist-lan/lan" --emptyOutDir --logLevel warn) \
+      >"$WORK/vite-lan-build.log" 2>&1 || { tail -20 "$WORK/vite-lan-build.log" >&2; exit 1; }
+    start_lan_api "$WORK/data-$phase"
+  else
+    start_api "$WORK/data-$phase" "${extra[@]}"
+  fi
   wait_for_api && run_phase "$phase"
 done
 mkdir -p "$OUT"

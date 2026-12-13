@@ -235,9 +235,9 @@ class FilenameRenamePrefixPageTest(test_location_aliases.AliasLibraryCase):
         builds = []
         original = filename_rename._cached_candidate_list
 
-        def counting(value):
+        def counting(value, **options):
             builds.append(value)
-            return original(value)
+            return original(value, **options)
 
         with patch.object(filename_rename, "_cached_candidate_list", counting):
             page, total = filename_rename.list_filename_rename_candidates(limit=5, offset=0, allow_prefix=True)

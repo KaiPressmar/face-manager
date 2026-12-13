@@ -82,6 +82,7 @@ function sharedRead<T>(path: string, signal: AbortSignal | undefined, read: (res
 }
 
 export async function apiFetch(input: string, init: RequestInit = {}) {
+  const mediaEpoch = mediaTokenEpoch;
   const headers = new Headers(init.headers);
   headers.set("x-face-manager-display-platform", DISPLAY_PLATFORM);
   const method = (init.method ?? "GET").toUpperCase();
@@ -104,6 +105,7 @@ export async function apiFetch(input: string, init: RequestInit = {}) {
     attempt += 1;
   }
   if (attempt > 1) announceBusyRetry({ attempt: 0, delayMs: 0, settled: { ok: response.ok } });
+  learnMediaToken(response.headers?.get(MEDIA_REVISION_HEADER), mediaEpoch);
   if (method !== "GET" && method !== "HEAD" && response.ok) sharedReads.invalidate();
   if (response.status === 409) {
     const payload = await response.clone().json().catch(() => null);
@@ -171,6 +173,31 @@ export function invalidateLibraryMediaUrls() {
   libraryMediaRevision += 1;
 }
 
+/**
+ * Library media token from the `X-Media-Revision` header of API responses.
+ * Face crop URLs carry it as `m`; the server lets the browser keep a crop only
+ * while the token is current and changes it whenever any crop could change
+ * (box, photo content, deleted faces, restored or switched library).
+ */
+const MEDIA_REVISION_HEADER = "X-Media-Revision";
+let mediaToken: string | null = null;
+let mediaTokenEpoch = 0;
+
+/** Apply a token unless the library changed after the request started. */
+function learnMediaToken(token: string | null | undefined, requestEpoch: number) {
+  if (token && requestEpoch === mediaTokenEpoch) mediaToken = token;
+}
+
+/** Forget the token when another library becomes active; crops revalidate until a new one arrives. */
+export function resetMediaToken() {
+  mediaToken = null;
+  mediaTokenEpoch += 1;
+}
+
+export function currentMediaToken() {
+  return mediaToken;
+}
+
 function imageMediaUrl(imageId: number, endpoint: "file" | "thumbnail", retryToken?: number, version?: string | null) {
   const url = `${API_BASE}/images/${imageId}/${endpoint}`;
   if (!version && !libraryMediaRevision && retryToken === undefined) return url;
@@ -201,8 +228,10 @@ export function imageThumbnailUrl(image: number | VersionedThumbnail, retryToken
   return imageMediaUrl(image.id, "thumbnail", retryToken, image.thumbnail_version);
 }
 
-export function faceCropUrl(faceId: number) {
-  return `${API_BASE}/faces/${faceId}/crop?v=2&library=${libraryMediaRevision}`;
+/** Crop URL of a face; `retry` forces a new request after a failed load. */
+export function faceCropUrl(faceId: number, retry?: number) {
+  const query = mediaToken ? `m=${encodeURIComponent(mediaToken)}` : `v=2&library=${libraryMediaRevision}`;
+  return `${API_BASE}/faces/${faceId}/crop?${query}${retry ? `&retry=${retry}` : ""}`;
 }
 
 export interface FolderNode {
@@ -1094,11 +1123,13 @@ export function invalidatePersonsCache() {
   for (const listener of personsInvalidationListeners) listener();
 }
 
-/** Raw `GET /api/persons`; use `listPersons` from `personNames.ts` instead. */
-export async function fetchPersonsRaw(): Promise<ApiPerson[]> {
+/** Raw `GET /api/persons` with its content revision; use `listPersons` from `personNames.ts` instead. */
+export async function fetchPersonsRaw(): Promise<{ items: ApiPerson[]; revision: string | undefined }> {
   return sharedReads.run("persons", undefined, async (signal) => {
-    const data = await requestJson<any>(`${API_BASE}/persons`, { signal }, "Die Personenliste konnte nicht geladen werden.");
-    return Array.isArray(data) ? data : [];
+    const res = await apiFetch(`${API_BASE}/persons`, { signal });
+    if (!res.ok) throw new Error(await readApiError(res, "Die Personenliste konnte nicht geladen werden."));
+    const data = await res.json();
+    return { items: Array.isArray(data) ? data : [], revision: res.headers.get("X-Persons-Revision") ?? undefined };
   });
 }
 
@@ -1135,6 +1166,7 @@ function normalizeClusterSummaryItem(item: any): ClusterSummary {
       item?.face_count ?? (Array.isArray(item?.faces) ? item.faces.length : 0),
     ),
     representative_face_id: Number.isSafeInteger(portraitId) && portraitId > 0 ? portraitId : null,
+    ...(item?.placement_pending === true && { placement_pending: true }),
   };
 }
 
@@ -1432,7 +1464,6 @@ export async function acceptPersonSuggestionsWithHistory(
     }
     throw new Error(await readApiError(res, fallback));
   }
-  invalidatePersonsCache();
   const payload = await res.json();
   return { accepted_count: Number(payload?.accepted_count || 0), history_action: payload?.history_action };
 }
@@ -1609,10 +1640,13 @@ export interface AcceptedPersonBatch {
   accepted_count: number;
   cluster_ids: number[];
   history_action: FaceHistoryAction | null;
+  /** The accept was merged into the history step named by `continue_history`. */
+  history_continued?: boolean;
 }
 
 export async function acceptPersonBatchSuggestions(
-  decision: { person_id: number; token: string; face_ids: number[] },
+  /** `continue_history`: id of the history step a follow-up part of the same accept joins. */
+  decision: { person_id: number; token: string; face_ids: number[]; continue_history?: string },
 ): Promise<AcceptedPersonBatch> {
   const res = await apiFetch(`${API_BASE}/person-batch-suggestions/accept`, {
     method: "POST",
@@ -1634,7 +1668,6 @@ export async function acceptPersonBatchSuggestions(
     }
     throw Object.assign(new Error(await readApiError(res, fallback)), { status: res.status });
   }
-  invalidatePersonsCache();
   const payload = await res.json();
   return {
     accepted_count: Number(payload?.accepted_count) || decision.face_ids.length,

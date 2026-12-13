@@ -207,7 +207,7 @@ class TextSearchCacheTest(unittest.TestCase):
             time.sleep(.025)
         self.assertEqual(self.service.status()["indexed"], len(ids) + 1)
         again = self.service.search_text("Rot und mehr")
-        self.assertEqual(self.service._vector_cache.loads, 2)
+        self.assertGreater(self.service._vector_cache.loads, 1)  # reloaded, possibly also by the worker's re-prime
         self.assertEqual(again["candidates"], len(ids) + 1)
         self.assertIn(added, [item["id"] for item in again["items"]])
         with closing(schema.get_conn()) as conn, conn:
@@ -219,11 +219,13 @@ class TextSearchCacheTest(unittest.TestCase):
     def test_matrix_too_large_for_the_budget_falls_back_to_the_sql_ranking(self):
         self.scoped_library()
         self.service._vector_cache.max_bytes = 1024
+        self.service._vector_cache.clear()  # the worker may have primed it under the old budget
+        loads = self.service._vector_cache.loads
         with patch.object(self.service, "_rank_batches", wraps=self.service._rank_batches) as sql:
             result = self.service.search_text("Rot", limit=3)
             self.service.search_text("Blau", limit=3)
         self.assertEqual(sql.call_count, 2)
-        self.assertEqual(self.service._vector_cache.loads, 1)  # The refusal is remembered.
+        self.assertEqual(self.service._vector_cache.loads, loads + 1)  # The refusal is remembered.
         self.assertEqual(len(result["items"]), 3)
 
     def test_ranking_with_photo_fingerprints_keeps_using_sql(self):

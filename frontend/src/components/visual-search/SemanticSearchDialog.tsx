@@ -6,7 +6,7 @@ import { subscribeToTopic } from "../../utils/events";
 import FavoriteToggle from "../shared/FavoriteToggle";
 import { VisualSearchNavigationContext } from "./VisualSearchNavigation";
 import SemanticSearchControls from "./SemanticSearchControls";
-import { searchPhotoContent, type SemanticSearchResult, type SemanticSearchScope } from "./semanticSearchApi";
+import { searchPhotoContent, warmSemanticSearch, type SemanticSearchResult, type SemanticSearchScope } from "./semanticSearchApi";
 import { useSemanticSearchStatus } from "./useSemanticSearchStatus";
 import { MAX_SEARCH_MATCHES, photoIndexBlockedReasonLabel } from "./visualSearchApi";
 import { focusRevealedMatch, revealedCountLabel, useRevealedMatches } from "./useRevealedMatches";
@@ -45,6 +45,8 @@ export default function SemanticSearchDialog({ scope, onClose }: {
     ? result.coverage.indexed < result.coverage.total : result.status.indexed < result.status.total);
   const { visible, hasMore, showMore, firstNewId } = useRevealedMatches(result?.items, result);
   useModalFocus(dialog, onClose, !control.busy);
+  // Load the search model and photo vectors while the user types, so the first search is quick.
+  useEffect(() => { void warmSemanticSearch(); }, []);
   useEffect(() => {
     if (firstNewId !== undefined) focusRevealedMatch(dialog.current, firstNewId, matchesHeading.current);
   }, [firstNewId]);
@@ -128,7 +130,7 @@ export default function SemanticSearchDialog({ scope, onClose }: {
               onClose();
               navigation?.([item.id], "semantic", openOptions);
             }}>
-              <img src={imageThumbnailUrl(item.id)} alt="" loading="lazy" decoding="async" />
+              <img src={imageThumbnailUrl(item)} alt="" loading="lazy" decoding="async" />
               <span>{item.filename || `Foto ${item.id}`}</span>
             </button>
             <span className="visual-search-dialog__match-favorite">

@@ -2,18 +2,23 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import type { ClusterNavigationTarget } from "../../App";
 import { useApiResource } from "../../hooks/useApiResource";
 import { useModalFocus } from "../../hooks/useModalFocus";
-import { faceCropUrl, fetchImageDetail, type FaceImage } from "../../utils/api";
+import { confirmAssignmentReviewReferences, faceCropUrl, fetchImageDetail, type FaceImage } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
 import {
   actionTargets, chunk, confirmedWarning, countFlagged, flaggedSummary, focusAfterRemoval, groupBySuggestion,
   groupOutgrowsCore, groupSizeLabel, groupTargets, GROUP_SIZE_HINT, isFlagged, moveFocus, OUTLIER_PAGE_SIZE, outlierBadge,
   outlierFeedback, outlierKeyAction, keyBelongsToControl, protectedWarning, pruneSelection, REVIEW_BATCH_LIMIT,
-  selectableIds, toggleSelection, visibleGroups, withoutGroupFaces, type OutlierGroup, type OutlierMutation,
+  selectableIds, toggleSelection, visibleGroups, withoutGroupFaces, type OutlierMutation,
   type PersonOutlier,
 } from "../../utils/personOutliers";
 import {
   fetchPersonOutlierGroups, fetchPersonOutliersUpTo, markOutliersNotFace, moveOutliersToPerson, removeOutliersFromPerson,
 } from "../../utils/personOutliersApi";
+import {
+  confirmDescription, confirmLabel, CORE_PREVIEW_COUNT, coreHint, coreIsGuess, hintEmphasised, OUTLIERS_PENDING_TEXT,
+  referenceCandidates, referenceFaces, referenceFeedback, type ConfirmableFace, type CoreOutlierGroup,
+  type CoreOutlierGroupPage, type OutlierCore, type RankedOutlierPage,
+} from "../../utils/personOutlierCore";
 import { personLabel, refreshPersons, usePersonLabeler, usePersons, usePersonStoreReady } from "../../utils/personNames";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import GlossaryHint from "../shared/GlossaryHint";
@@ -66,7 +71,7 @@ export default function PersonOutlierReview({ personId, onNavigateReview, onNavi
   const photoOpener = useRef<HTMLElement>();
 
   const resource = useApiResource(`person-outliers:${personId}`,
-    async (signal) => {
+    async (signal): Promise<RankedOutlierPage> => {
       const page = await fetchPersonOutliersUpTo(personId, wanted.current, signal);
       // The faces of whole groups sit at the top but are listed apart: read past them.
       return page.foreign_face_count && page.items.length < page.total
@@ -74,7 +79,7 @@ export default function PersonOutlierReview({ personId, onNavigateReview, onNavi
     },
     { topics: ["person-suggestions", "clusters"], shouldReload: refreshAfterChange, debounceMs: 300 });
   const groupResource = useApiResource(`person-outlier-groups:${personId}`,
-    (signal) => fetchPersonOutlierGroups(personId, signal),
+    (signal) => fetchPersonOutlierGroups(personId, signal) as Promise<CoreOutlierGroupPage>,
     { topics: ["person-suggestions", "clusters"], shouldReload: refreshAfterChange, debounceMs: 300 });
   const { data } = resource;
   const reload = useCallback(() => { resource.reload(); groupResource.reload(); }, [resource.reload, groupResource.reload]);
@@ -91,7 +96,10 @@ export default function PersonOutlierReview({ personId, onNavigateReview, onNavi
   const [loadingPhoto, setLoadingPhoto] = useState(false);
 
   const person = useMemo(() => data ? { id: personId, name: data.person_name } : undefined, [data, personId]);
-  const groups = useMemo(() => visibleGroups(groupResource.data?.items ?? [], removed), [groupResource.data, removed]);
+  const groups = useMemo(() => visibleGroups(groupResource.data?.items ?? [], removed) as CoreOutlierGroup[],
+    [groupResource.data, removed]);
+  const core = groupResource.data?.core;
+  const guessedCore = coreIsGuess(core, groups) ? core : undefined;
   const groupFaceIds = useMemo(() => new Set((groupResource.data?.items ?? []).flatMap((group) => group.face_ids)), [groupResource.data]);
   const items = useMemo(() => {
     // A face you assigned yourself has no proposal, but the card still says "Liegt nah an <Person>".
@@ -109,6 +117,8 @@ export default function PersonOutlierReview({ personId, onNavigateReview, onNavi
   const total = Math.max(0, (data?.total ?? 0) - groupFaceIds.size - removedOutsideGroups);
   const hasMore = !!data && data.items.length > 0 && data.total > data.items.length;
   const groupsPending = groupResource.data?.pending === true;
+  // The proposals are out, the unusual faces are still being ranked (published in two steps).
+  const outliersPending = data?.outliers_pending === true || groupResource.data?.outliers_pending === true;
   const flagged = countFlagged(items);
   const currentFocus = items.some((item) => item.face_id === focusedId) ? focusedId : items[0]?.face_id;
   const disabled = busy || !data;
@@ -125,7 +135,7 @@ export default function PersonOutlierReview({ personId, onNavigateReview, onNavi
   }, []);
 
   // The background pass runs for a while after a change; the SSE event normally ends the wait, the timer is a fallback.
-  const pending = data?.pending === true || groupsPending;
+  const pending = data?.pending === true || groupsPending || outliersPending;
   useEffect(() => {
     if (!pending) return;
     const timer = window.setInterval(reload, 8000);
@@ -206,6 +216,31 @@ export default function PersonOutlierReview({ personId, onNavigateReview, onNavi
     } catch (error) {
       if (done > 0) setFeedback({ error: true, text: `${faces(done)} wurden verschoben. ${errorText(error, "Der Rest konnte nicht gespeichert werden.")}` });
       else setFeedback({ error: true, text: errorText(error, "Die Änderung konnte nicht gespeichert werden.") + (isConflict(error) ? " Die Liste wird neu geladen." : "") });
+    } finally {
+      mutating.current = false;
+      setBusy(false);
+      setHistoryRevision((value) => value + 1);
+      reload();
+    }
+  };
+
+  /** „Das ist {Name}“: confirms the most central faces as references with the existing, undoable endpoint. */
+  const confirmReferences = async (faces: readonly ConfirmableFace[]) => {
+    if (!data || !person || mutating.current || disabled) return;
+    const picked = referenceCandidates(faces);
+    if (picked.length === 0) {
+      setFeedback({ error: true, text: "Diese Gesichter sind schon bestätigt oder lassen sich nicht bestätigen." });
+      return;
+    }
+    mutating.current = true;
+    setBusy(true);
+    setFeedback(undefined);
+    try {
+      const saved = await confirmAssignmentReviewReferences(referenceFaces(picked, person), data.library_id);
+      setFeedback({ text: referenceFeedback(saved.updated_count || picked.length), undoActionId: saved.history_action?.id });
+    } catch (error) {
+      setFeedback({ error: true, text: errorText(error, "Die Referenzen konnten nicht bestätigt werden.")
+        + (isConflict(error) ? " Die Liste wird neu geladen." : "") });
     } finally {
       mutating.current = false;
       setBusy(false);
@@ -336,16 +371,21 @@ export default function PersonOutlierReview({ personId, onNavigateReview, onNavi
     </div>}
     {loadingPhoto && <p className="person-outliers__scope" role="status">Foto wird geladen …</p>}
     {!data && !resource.error && <p className="person-outliers__scope" role="status">Gesichter werden geladen …</p>}
-    {pending && <p className="person-outliers__scope" role="status">Die Reihenfolge wird berechnet …</p>}
+    {pending && <p className="person-outliers__scope" role="status">
+      {outliersPending && data?.pending !== true && !groupsPending ? OUTLIERS_PENDING_TEXT : "Die Reihenfolge wird berechnet …"}
+    </p>}
 
     {data && groups.length > 0 && <section className="person-outliers__groups" aria-labelledby={`${feedbackId}-groups`}>
       <h2 id={`${feedbackId}-groups`}>Gruppen, die nicht zu {labelOf(data.person_name)} passen</h2>
       <p className="person-outliers__scope">
         Diese Gesichter ähneln sich untereinander, weichen aber vom Rest des Profils ab. Du ordnest die ganze Gruppe auf einmal zu.
       </p>
+      {guessedCore && <CoreCard core={guessedCore} personName={labelOf(data.person_name)} disabled={disabled}
+        emphasised={hintEmphasised(groups)} onConfirm={(faces) => void confirmReferences(faces)} />}
       <ul className="person-outliers__group-list">
         {groups.map((group) => <GroupCard key={group.group_id} group={group} personName={labelOf(data.person_name)}
           disabled={disabled} labelOf={labelOf}
+          onConfirm={guessedCore ? (faces) => void confirmReferences(faces) : undefined}
           onOpen={(face, opener) => openPhoto(face, opener)}
           onMove={(targets) => group.suggested_person_id !== null && request({
             kind: "move", targets, targetId: group.suggested_person_id, targetName: group.suggested_person_name ?? "", group: true })}
@@ -465,11 +505,36 @@ function OutlierCard({ item, focused, selected, disabled, labelOf, onFocus, onSe
   </li>;
 }
 
-function GroupCard({ group, personName, disabled, labelOf, onOpen, onMove, onOther, onRemove }: {
-  group: OutlierGroup;
+/** The guessed core: what the groups were compared with, and one click to confirm it. */
+function CoreCard({ core, personName, disabled, emphasised, onConfirm }: {
+  core: OutlierCore;
+  personName: string;
+  disabled: boolean;
+  emphasised: boolean;
+  onConfirm: (faces: ConfirmableFace[]) => void;
+}) {
+  const titleId = useId();
+  const candidates = referenceCandidates(core.preview_faces);
+  return <section className="person-outliers__core" aria-labelledby={titleId} data-emphasised={emphasised || undefined}>
+    <p className="person-outliers__core-hint" role="note">{coreHint(personName, core)}</p>
+    <h3 id={titleId}>Als typisch verwendet</h3>
+    <ul className="person-outliers__group-preview" aria-hidden="true">
+      {core.preview_faces.slice(0, CORE_PREVIEW_COUNT).map((face) => <li key={face.face_id}><img src={faceCropUrl(face.face_id)}
+        alt="" loading="lazy" onError={(event) => { event.currentTarget.hidden = true; }} /></li>)}
+    </ul>
+    <button type="button" className="secondary-button" disabled={disabled || candidates.length === 0}
+      aria-label={confirmDescription(personName, candidates.length, "core")}
+      onClick={() => onConfirm(candidates)}>{confirmLabel(personName)}</button>
+  </section>;
+}
+
+function GroupCard({ group, personName, disabled, labelOf, onConfirm, onOpen, onMove, onOther, onRemove }: {
+  group: CoreOutlierGroup;
   personName: string;
   disabled: boolean;
   labelOf: (name: string) => string;
+  /** Offered while no face of the person is confirmed: this group may be the right side. */
+  onConfirm?: (faces: ConfirmableFace[]) => void;
   onOpen: (face: PersonOutlier, opener: HTMLElement) => void;
   onMove: (targets: PersonOutlier[]) => void;
   onOther: (targets: PersonOutlier[]) => void;
@@ -484,6 +549,7 @@ function GroupCard({ group, personName, disabled, labelOf, onOpen, onMove, onOth
   const suggestion = group.suggested_person_name ? labelOf(group.suggested_person_name) : undefined;
   const count = partial ? ` (${kept.length.toLocaleString("de-DE")})` : "";
   const asOutlier = (id: number) => groupTargets(group, new Set(group.face_ids.filter((other) => other !== id)))[0];
+  const references = onConfirm ? referenceCandidates(group.faces) : [];
   return <li className="person-outliers__group" data-has-suggestion={suggestion ? "" : undefined}>
     <ul className="person-outliers__group-preview" aria-hidden="true">
       {group.preview_face_ids.map((id) => <li key={id}><img src={faceCropUrl(id)} alt="" loading="lazy"
@@ -501,6 +567,10 @@ function GroupCard({ group, personName, disabled, labelOf, onOpen, onMove, onOth
           onClick={() => onOther(targets)}>Andere Person …{count}</button>
         <button type="button" className="secondary-button" disabled={disabled || targets.length === 0}
           onClick={() => onRemove(targets)}>Aus „{personName}“ entfernen{count}</button>
+        {onConfirm && <button type="button" className="secondary-button person-outliers__confirm"
+          disabled={disabled || references.length === 0}
+          aria-label={confirmDescription(personName, references.length, "group")}
+          onClick={() => onConfirm(references)}>{confirmLabel(personName)}</button>}
         <button type="button" className="secondary-button" aria-expanded={expanded} aria-controls={listId}
           onClick={() => setExpanded((value) => !value)}>{expanded ? "Gesichter ausblenden" : "Gesichter ansehen"}</button>
       </div>

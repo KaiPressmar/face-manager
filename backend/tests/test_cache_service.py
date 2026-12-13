@@ -1,4 +1,5 @@
 import sqlite3
+import time
 import unittest
 from threading import Condition, Event, Thread
 from unittest.mock import patch
@@ -396,6 +397,128 @@ class AppCacheTest(unittest.TestCase):
 
                 self.assertEqual(cache.get(survivor), "a" if survivor == "first" else "b")
                 self.assertIsNone(cache.get("second" if survivor == "first" else "first"))
+
+
+class SoftTtlTest(unittest.TestCase):
+    """An entry older than the soft TTL is rebuilt for strict callers, served stale to the others."""
+
+    def make(self):
+        cache = AppCache(default_ttl_seconds=60)
+        calls = []
+
+        def loader():
+            calls.append(1)
+            return len(calls)
+
+        def get(allow_stale=False, **options):
+            return cache.get_or_set_soft(
+                "k", loader, soft_ttl_seconds=options.pop("soft", 10), ttl_seconds=60,
+                tags={"t"}, allow_stale=allow_stale,
+            )
+
+        return cache, calls, get
+
+    def age(self, cache, seconds):
+        cache._entries["k"].created_at -= seconds
+
+    def wait_for_value(self, cache, expected):
+        deadline = time.monotonic() + TIMEOUT
+        while time.monotonic() < deadline:
+            if cache.peek("k") == expected:
+                return
+            time.sleep(0.005)
+        self.fail("the entry was not refreshed")
+
+    def test_young_entry_is_a_hit_for_everyone(self):
+        cache, calls, get = self.make()
+        self.assertEqual(get(), 1)
+        self.assertEqual((get(), get(allow_stale=True)), (1, 1))
+        self.assertEqual(len(calls), 1)
+
+    def test_aged_entry_is_rebuilt_inline_for_strict_callers(self):
+        cache, calls, get = self.make()
+        get()
+        self.age(cache, 11)
+        self.assertEqual(get(), 2)
+        self.assertEqual(get(), 2)
+
+    def test_aged_entry_is_served_stale_while_one_thread_refreshes_it(self):
+        cache, calls, get = self.make()
+        get()
+        self.age(cache, 11)
+        self.assertEqual(get(allow_stale=True), 1)
+        self.wait_for_value(cache, 2)
+        self.assertEqual(get(allow_stale=True), 2)
+        self.assertEqual(len(calls), 2)
+
+    def test_concurrent_stale_readers_start_a_single_refresh(self):
+        cache, _, _ = self.make()
+        release, started, loads = Event(), Event(), []
+
+        def loader():
+            loads.append(1)
+            started.set()
+            release.wait(TIMEOUT)
+            return "new"
+
+        cache.set("k", "old", ttl_seconds=60, tags={"t"})
+        self.age(cache, 11)
+        results = [cache.get_or_set_soft("k", loader, soft_ttl_seconds=10, ttl_seconds=60, allow_stale=True)
+                   for _ in range(3)]
+        self.assertTrue(started.wait(TIMEOUT))
+        self.assertEqual(results, ["old"] * 3)
+        release.set()
+        self.wait_for_value(cache, "new")
+        self.assertEqual(len(loads), 1)
+
+    def test_invalidation_removes_an_aged_entry_so_it_is_never_served_stale(self):
+        cache, calls, get = self.make()
+        get()
+        self.age(cache, 11)
+        cache.invalidate_tags("t")
+        self.assertEqual(get(allow_stale=True), 2)
+
+    def test_refresh_started_before_an_invalidation_is_not_stored(self):
+        cache, _, _ = self.make()
+        release = Event()
+
+        def loader():
+            release.wait(TIMEOUT)
+            return "from before the write"
+
+        cache.set("k", "old", ttl_seconds=60, tags={"t"})
+        self.age(cache, 11)
+        cache.get_or_set_soft("k", loader, soft_ttl_seconds=10, ttl_seconds=60, tags={"t"}, allow_stale=True)
+        cache.invalidate_tags("t")
+        release.set()
+        deadline = time.monotonic() + TIMEOUT
+        while cache._refreshing and time.monotonic() < deadline:
+            time.sleep(0.005)
+        self.assertIsNone(cache.peek("k"))
+
+    def test_a_failing_refresh_keeps_the_stale_entry_and_logs(self):
+        cache, _, _ = self.make()
+
+        def loader():
+            raise OSError("boom")
+
+        cache.set("k", "old", ttl_seconds=60)
+        self.age(cache, 11)
+        with self.assertLogs("face_manager.cache", level="WARNING"):
+            self.assertEqual(
+                cache.get_or_set_soft("k", loader, soft_ttl_seconds=10, ttl_seconds=60, allow_stale=True), "old",
+            )
+            deadline = time.monotonic() + TIMEOUT
+            while cache._refreshing and time.monotonic() < deadline:
+                time.sleep(0.005)
+        self.assertEqual(cache.peek("k"), "old")
+
+    def test_peek_age(self):
+        cache, _, get = self.make()
+        self.assertIsNone(cache.peek_age("k"))
+        get()
+        self.age(cache, 5)
+        self.assertGreaterEqual(cache.peek_age("k"), 5)
 
 
 if __name__ == "__main__":

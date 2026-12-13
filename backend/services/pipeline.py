@@ -56,6 +56,7 @@ from . import decode_workers, import_inflight
 from .decode_workers import ImageDecodeError, SourceChangedError
 from .import_inflight import ANALYSIS_INTERRUPTED, AnalysisInterrupted, InflightMarker
 from .capture_evidence import capture_evidence
+from .inbox_placement import cluster_is_pending, queue_import_placement
 from .storage import (
     FACE_REVIEW_STATUS_ACTIVE,
     get_cluster_distance_threshold,
@@ -1393,6 +1394,8 @@ class ImportProcessor:
             """).fetchone()[0]
             clusterer.reserve_cluster_ids_through(highest)
             resolved_cluster_ids: dict[int, int] = {}
+            temporary_clusters: set[int] = set()
+            placement_faces: list[int] = []
             thumbnail_faces = []
             for face in faces:
                 if any(face_boxes_overlap(box, face["bbox"], minimum_iou=0.55) for box in manual_boxes):
@@ -1407,7 +1410,7 @@ class ImportProcessor:
                     capture_ids=(capture,), photo_ids=(image_id,), boxes=(face["bbox"],),
                 )
                 cluster_id = self._resolve_import_cluster_id(
-                    cursor, int(cluster_ids[0]), resolved_cluster_ids
+                    cursor, int(cluster_ids[0]), resolved_cluster_ids, temporary_clusters
                 )
                 if cluster_id != int(cluster_ids[0]):
                     clusterer.reserve_cluster_ids_through(cluster_id)
@@ -1435,6 +1438,11 @@ class ImportProcessor:
                     ),
                 )
                 thumbnail_faces.append((int(cursor.lastrowid), tuple(map(int, face["bbox"]))))
+                if cluster_id in temporary_clusters:
+                    placement_faces.append(thumbnail_faces[-1][0])
+            if placement_faces:
+                # Fragments of a new import group are merged into a matching existing group after the import.
+                queue_import_placement(cursor, placement_faces)
             if thumbnail_faces:
                 record_assignment_provenance(cursor, [face_id for face_id, _ in thumbnail_faces], "automatic")
             if pending_source is not None and pending_source.geometry is not None:
@@ -1498,6 +1506,7 @@ class ImportProcessor:
         cursor,
         proposed_cluster_id: int,
         resolved_cluster_ids: dict[int, int],
+        temporary_clusters: set[int] | None = None,
     ) -> int:
         """Keep stale import proposals out of user-confirmed person groups.
 
@@ -1505,27 +1514,30 @@ class ImportProcessor:
         clustering index. The insert below starts the short write transaction;
         checking ``person_id`` while that writer slot is held makes the choice
         atomic with the following face insert. Similar faces from the same
-        image share one fresh fallback cluster.
+        image share one fresh fallback cluster. New groups keep ``label NULL``;
+        ``temporary_clusters`` collects groups whose faces wait for placement
+        into an existing group (#294): created here or still entirely queued.
         """
+        if temporary_clusters is None:
+            temporary_clusters = set()
         resolved = resolved_cluster_ids.get(proposed_cluster_id)
         if resolved is not None:
             return resolved
-        cursor.execute(
-            "INSERT OR IGNORE INTO cluster(id, label) VALUES (?, ?)",
-            (proposed_cluster_id, f"Cluster {proposed_cluster_id}"),
-        )
+        created = cursor.execute(
+            "INSERT OR IGNORE INTO cluster(id, label) VALUES (?, NULL)", (proposed_cluster_id,),
+        ).rowcount == 1
         row = cursor.execute(
             "SELECT person_id FROM cluster WHERE id = ?",
             (proposed_cluster_id,),
         ).fetchone()
         if row is not None and row["person_id"] is None:
             resolved_cluster_ids[proposed_cluster_id] = proposed_cluster_id
+            if created or cluster_is_pending(cursor, proposed_cluster_id):
+                temporary_clusters.add(proposed_cluster_id)
             return proposed_cluster_id
-        cursor.execute(
-            "INSERT INTO cluster(label, person_id) VALUES (?, NULL)",
-            ("Neue Gesichtsgruppe",),
-        )
+        cursor.execute("INSERT INTO cluster(label, person_id) VALUES (NULL, NULL)")
         fallback = int(cursor.lastrowid)
+        temporary_clusters.add(fallback)
         resolved_cluster_ids[proposed_cluster_id] = fallback
         return fallback
 

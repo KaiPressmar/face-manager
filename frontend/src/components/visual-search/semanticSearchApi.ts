@@ -67,6 +67,11 @@ export const searchPhotoContent = (text: string, scope: SemanticSearchScope, sig
   });
 };
 
+/** Fire-and-forget: load the search model and photo vectors in the background so the first search is quick. */
+export const warmSemanticSearch = () =>
+  request<{ state: "warm" | "warming" | "skipped" }>(`${base}/warm`, "Die Suche konnte nicht vorbereitet werden.", { method: "POST" })
+    .catch(() => undefined);
+
 export const fetchPhotoWorkStatus = (signal?: AbortSignal) =>
   request<PhotoWorkStatus>("/photo-work/status", "Der Arbeitsstatus konnte nicht geladen werden.", { signal });
 

@@ -191,6 +191,8 @@ function ArchiveLoadMore({ loading, loaded, missing, onLoad }: {
   );
 }
 /** Naming the open group without marks asks first above this many faces: one Enter must not name a huge group. */
+// One history step holds at most this many faces (face_action_history.MAX_GROUPED_FACES).
+const MAX_HISTORY_STEP_FACES = 50_000;
 const WHOLE_GROUP_CONFIRM_FACES = 200;
 const LIVE_REFRESH_BATCH_MS = 2500;
 const FINAL_REFRESH_DELAY_MS = 120;
@@ -323,6 +325,14 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   const [personSuggestionsBlocked, setPersonSuggestionsBlocked] = useState(false);
   const [suggestionsError, setSuggestionsError] = useState<string | null>(null);
   const autoReviewToken = useRef<number>();
+  // Once the reviewer acts on the page (opens „Mehr“, marks a face, types), a start tab decided later
+  // must not switch the area under them; they stay where they are.
+  const [, setAutoReviewYielded] = useState(0);
+  const yieldAutoReview = () => {
+    if (autoReviewToken.current === undefined) return;
+    autoReviewToken.current = undefined;
+    setAutoReviewYielded((count) => count + 1);
+  };
   const [workflowFeedback, setWorkflowFeedback] = useState<ReviewFeedback | null>(null);
   const workflowFeedbackId = useId();
   /** Undo of the change the success notice describes, offered by the change history while it is the latest. */
@@ -372,11 +382,12 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     echo,
     onAccepted: ({ personName, count, historyAction, parts }) => {
       rememberAssignedPerson(personName);
-      // Several saved steps have no single undo; the change history lists each of them.
+      // Parts of one accept are one step; only several separate steps have no single undo.
       setWorkflowFeedback({ kind: "success", undoActionId: historyAction?.id,
         undoLabel: parts > 1 ? undefined : "Zuordnung rückgängig",
         message: `${countWithLabel(count, "Gesicht", "Gesichter")} „${labelOf(personName)}“ zugeordnet.`
-          + (parts > 1 ? ` Rückgängig machen kannst du das im Änderungsverlauf in ${parts} Schritten.` : "") });
+          + (parts > 1 ? ` Rückgängig machen kannst du das im Änderungsverlauf in ${parts} Schritten.`
+            + (count > MAX_HISTORY_STEP_FACES ? ` Ein Schritt umfasst höchstens ${MAX_HISTORY_STEP_FACES.toLocaleString("de-DE")} Gesichter.` : "") : "") });
       setAssignmentRevision((revision) => revision + 1);
     },
     onMessage: (kind, message) => setWorkflowFeedback({ kind, message }),
@@ -2999,6 +3010,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   return (
     <div
       ref={reviewPageRef}
+      onPointerDownCapture={yieldAutoReview}
+      onKeyDownCapture={yieldAutoReview}
       data-compact-review={compact || undefined}
       data-compact-detail={hasCompactDetail || undefined}
       data-compact-list={hasCompactList || undefined}

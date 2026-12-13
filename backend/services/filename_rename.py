@@ -59,7 +59,12 @@ def _rename_filename_limit(directory: str) -> int:
         return 255
 
 
+# After this age the list is rebuilt for preview and apply. The page and the
+# count may still show it (while one background thread rebuilds it) until the
+# hard TTL, but never after a write invalidated it by tag (see
+# ``AppCache.get_or_set_soft``).
 RENAME_CANDIDATE_CACHE_TTL_SECONDS = 600.0
+RENAME_CANDIDATE_CACHE_HARD_TTL_SECONDS = 3600.0
 # Measuring tens of thousands of nested candidates costs about as much as
 # building them, so the entry is charged a flat budget instead.
 _RENAME_CANDIDATE_CACHE_BYTES = 32 * 1024 * 1024
@@ -93,6 +98,9 @@ def _load_all_filename_rename_candidates(
 ) -> list[dict]:
     conn = get_conn()
     try:
+        # One pass over tens of thousands of photo rows: reading through a
+        # memory map avoids a system call per page (about a third faster).
+        conn.execute("PRAGMA mmap_size = 268435456")
         rows = _fetch_filename_rename_candidate_rows(
             conn,
             folders=folders,
@@ -166,8 +174,13 @@ def _candidate_list_spec(suffix_format, folders, persons, sort_by, sort_directio
     )
 
 
-def _cached_candidate_list(spec: _CandidateListSpec) -> list[dict]:
-    return app_cache.get_or_set(
+def _cached_candidate_list(spec: _CandidateListSpec, *, allow_stale: bool = False) -> list[dict]:
+    """Return the cached list; only pages and the count pass ``allow_stale``.
+
+    Preview and apply (including "rename all") must act on a list that is
+    younger than the soft TTL and was never invalidated, so they never pass it.
+    """
+    return app_cache.get_or_set_soft(
         spec.cache_key,
         lambda: _load_all_filename_rename_candidates(
             block_separator=spec.block_separator,
@@ -178,14 +191,16 @@ def _cached_candidate_list(spec: _CandidateListSpec) -> list[dict]:
             sort_by=spec.sort_by,
             sort_direction=spec.sort_direction,
         ),
-        ttl_seconds=RENAME_CANDIDATE_CACHE_TTL_SECONDS,
+        soft_ttl_seconds=RENAME_CANDIDATE_CACHE_TTL_SECONDS,
+        ttl_seconds=RENAME_CANDIDATE_CACHE_HARD_TTL_SECONDS,
         tags=set(_RENAME_CANDIDATE_CACHE_TAGS),
         size_bytes=_RENAME_CANDIDATE_CACHE_BYTES,
+        allow_stale=allow_stale,
     )
 
 
 def _filename_rename_candidate_list(
-    suffix_format, folders, persons, sort_by, sort_direction,
+    suffix_format, folders, persons, sort_by, sort_direction, *, allow_stale: bool = False,
 ) -> list[dict]:
     """Return the complete ordered candidate list for one filter and sort.
 
@@ -198,7 +213,7 @@ def _filename_rename_candidate_list(
     _note_candidate_request()
     return _cached_candidate_list(_candidate_list_spec(
         suffix_format, folders, persons, sort_by, sort_direction,
-    ))
+    ), allow_stale=allow_stale)
 
 
 def warm_default_filename_rename_candidates() -> int:
@@ -207,8 +222,10 @@ def warm_default_filename_rename_candidates() -> int:
 
 
 def default_filename_rename_candidates_cached() -> bool:
+    """Whether a list younger than the soft TTL is cached (an older one still needs a rebuild)."""
     spec = _candidate_list_spec(None, [], [], "date", "desc")
-    return app_cache.peek(spec.cache_key) is not None
+    age = app_cache.peek_age(spec.cache_key)
+    return age is not None and age <= RENAME_CANDIDATE_CACHE_TTL_SECONDS
 
 
 _background_builds: set[tuple] = set()
@@ -365,12 +382,16 @@ def list_filename_rename_candidates(
     offset: int = 0,
     *,
     allow_prefix: bool = False,
+    allow_stale: bool | None = None,
 ):
     """List image locations whose filenames should be updated with person names.
 
     With ``allow_prefix`` a caller that does not need the total gets a first
     page from an exact ordered prefix while the complete list is not cached
     yet (the total is then ``None`` and the full list builds in the background).
+    A page (``limit`` given) may come from a list that outlived its soft TTL
+    while it rebuilds; the complete list (``limit=None``, used by preview and
+    "rename all") never does. ``allow_stale`` overrides that default.
     """
     _note_candidate_request()
     spec = _candidate_list_spec(suffix_format, folders, persons, sort_by, sort_direction)
@@ -380,7 +401,9 @@ def list_filename_rename_candidates(
         if page is not None:
             _build_full_list_in_background(spec)
             return page, None
-    candidates = _cached_candidate_list(spec)
+    if allow_stale is None:
+        allow_stale = limit is not None
+    candidates = _cached_candidate_list(spec, allow_stale=allow_stale)
     total = len(candidates)
     if limit is None:
         return list(candidates), total
@@ -570,6 +593,7 @@ def _build_filename_rename_candidates_from_rows(
         grouped_rows.append(current_location_rows)
 
     filename_limits = {}
+    people_names: dict[tuple, tuple] = {}
     for location_rows in grouped_rows:
         first_row = location_rows[0]
         if not os.path.isfile(filesystem_path(first_row["path"])):
@@ -577,8 +601,19 @@ def _build_filename_rename_candidates_from_rows(
         directory = first_row["directory"]
         if directory not in filename_limits:
             filename_limits[directory] = _rename_filename_limit(directory)
-        written_names, full_names = _filename_person_names(location_rows, name_form)
-        short_names = _filename_person_short_names(location_rows)
+        # Photos of the same people in the same order share their written names.
+        people_key = tuple(
+            (row["person_id"], row["person_name"], row["person_first_name"],
+             row["person_last_name"], row["person_nickname"])
+            for row in location_rows
+        )
+        names = people_names.get(people_key)
+        if names is None:
+            names = people_names[people_key] = (
+                *_filename_person_names(location_rows, name_form),
+                _filename_person_short_names(location_rows),
+            )
+        written_names, full_names, short_names = names
         preview = build_person_filename_preview(
             first_row["filename"],
             written_names,
@@ -605,7 +640,7 @@ def _build_filename_rename_candidates_from_rows(
                     first_row["directory"], preview["proposed_filename"]
                 ),
                 "detected_person_names": preview["detected_person_names"],
-                "detected_person_full_names": full_names,
+                "detected_person_full_names": list(full_names),
                 "current_suffix_person_names": preview["current_suffix_person_names"],
                 "person_name_suffix": preview["person_name_suffix"],
                 "validation_error": preview["validation_error"],
@@ -622,9 +657,9 @@ def count_filename_rename_candidates(
     sort_by: str = "date",
     sort_direction: str = "desc",
 ):
-    """Count rename candidates after preview filtering."""
+    """Count rename candidates after preview filtering (may use a list that is rebuilding)."""
     return len(_filename_rename_candidate_list(
-        suffix_format, folders, persons, sort_by, sort_direction,
+        suffix_format, folders, persons, sort_by, sort_direction, allow_stale=True,
     ))
 
 

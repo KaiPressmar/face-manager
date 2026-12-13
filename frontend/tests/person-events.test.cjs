@@ -23,3 +23,19 @@ test('review previews ignore progress ticks but follow assignment changes', () =
     assert.equal(changesPersonReview(reason), true, String(reason));
   }
 });
+
+test('person list reloads only when the event revision differs from the loaded one', () => {
+  const { personListChanged } = load('src/utils/personEvents.ts');
+  assert.equal(personListChanged({ reason: 'assign_person', persons_revision: 'a' }, 'a'), false);
+  assert.equal(personListChanged({ reason: 'assign_person', persons_revision: 'b' }, 'a'), true);
+  // A coalesced progress tick that carries a new revision still reloads.
+  assert.equal(personListChanged({ reason: 'background_progress', persons_revision: 'b' }, 'a'), true);
+  assert.equal(personListChanged({ reason: 'background_progress', persons_revision: 'a' }, undefined), true);
+});
+
+test('events without a revision fall back to the reason deny-list', () => {
+  const { personListChanged } = load('src/utils/personEvents.ts');
+  assert.equal(personListChanged({ reason: 'background_progress' }, 'a'), false);
+  assert.equal(personListChanged({ reason: 'rename_person' }, 'a'), true);
+  assert.equal(personListChanged(undefined, 'a'), true);
+});

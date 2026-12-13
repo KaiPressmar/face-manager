@@ -365,7 +365,7 @@ def do_refresh_suggestions(run):
 def _suggestions(run):
     """The proposals the UI shows, and whether a refresh was still pending when they were read."""
     for attempt in (0, 1):
-        response = run.request("GET", "/api/person-suggestions")
+        response = run.request("GET", "/api/person-suggestions", params={"fields": "full"})
         pending = response.headers.get("X-Person-Suggestions-Pending") == "1"
         if (response.json() and (pending or attempt == 0)) or attempt == 1:
             return response.json(), pending
@@ -651,7 +651,7 @@ def faces_of(run, name, count=None):
 def lookalike_faces(run, name):
     """Unnamed faces the suggestions propose for ``name``: they join that person's own groups when rebuilt."""
     person_suggestions.refresh_pending_person_suggestions()
-    proposals = run.request("GET", "/api/person-suggestions").json()
+    proposals = run.request("GET", "/api/person-suggestions", params={"fields": "full"}).json()
     return sorted(next(item["face_ids"] for item in proposals if item["person_name"] == name))
 
 

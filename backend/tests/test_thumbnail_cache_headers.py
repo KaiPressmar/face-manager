@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -8,8 +8,9 @@ from unittest.mock import patch
 from PIL import Image
 
 from backend import app
+from backend.api import visual_search as visual_api
 from backend.db import schema
-from backend.services import geo, storage
+from backend.services import albums, geo, storage
 from backend.services.thumbnail_cache_headers import (
     IMMUTABLE,
     REVALIDATE,
@@ -92,9 +93,18 @@ class ThumbnailEndpointCacheTest(unittest.IsolatedAsyncioTestCase):
         fresh = await app.get_image_thumbnail(7, _request(photo_thumbnail_version("b" * 64)))
         self.assertEqual(fresh.headers["cache-control"], IMMUTABLE)
 
-    async def test_face_crops_keep_revalidating(self):
-        response = await app.api_face_crop(9, _request(photo_thumbnail_version("a" * 64)))
-        self.assertEqual(response.headers["cache-control"], REVALIDATE)
+    async def test_face_crops_are_immutable_only_under_the_current_media_token(self):
+        async def token(**_kwargs):
+            return "e.1.abc"
+
+        with patch.object(app, "media_token", side_effect=token):
+            self.source = {**self.source, "exif_orientation": 1, "raw_width": 10, "raw_height": 10}
+            response = await app.api_face_crop(9, _request(photo_thumbnail_version("a" * 64)))
+            self.assertEqual(response.headers["cache-control"], REVALIDATE)
+            response = await app.api_face_crop(9, SimpleNamespace(headers={}, query_params={"m": "e.1.abc"}))
+            self.assertEqual(response.headers["cache-control"], IMMUTABLE)
+            response = await app.api_face_crop(9, SimpleNamespace(headers={}, query_params={"m": "e.0.abc"}))
+            self.assertEqual(response.headers["cache-control"], REVALIDATE)
 
 
 class ThumbnailVersionPayloadTest(unittest.TestCase):
@@ -126,6 +136,67 @@ class ThumbnailVersionPayloadTest(unittest.TestCase):
             self.assertEqual(items[1]["thumbnail_version"], photo_thumbnail_version("a" * 64))
             self.assertIsNone(items[2]["thumbnail_version"])
             self.assertNotIn("content_hash", items[1])
+
+    def _library(self, folder, photos):
+        database = patch.object(schema, "DB_PATH", str(Path(folder) / "library.sqlite"))
+        database.start()
+        self.addCleanup(database.stop)
+        storage.app_cache.clear()
+        self.addCleanup(storage.app_cache.clear)
+        schema.init_db(scan_sources=False)
+        with closing(schema.get_conn()) as conn, conn:
+            for image_id, content_hash in photos:
+                values = (image_id, f"/photos/{image_id}.jpg", "/photos", f"{image_id}.jpg", content_hash)
+                conn.execute("INSERT INTO image(id,path,directory,filename,content_hash) VALUES (?,?,?,?,?)", values)
+                conn.execute(
+                    "INSERT INTO image_location(image_id,path,directory,filename,content_hash) VALUES (?,?,?,?,?)",
+                    values,
+                )
+
+    def test_album_covers_name_the_cover_thumbnail_version(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self._library(folder, ((1, "a" * 64), (2, None)))
+            covered = albums.create_album("Urlaub", image_ids=[1, 2])
+            self.assertEqual((covered["cover_image_id"], covered["cover_thumbnail_version"]),
+                             (1, photo_thumbnail_version("a" * 64)))
+            plain = albums.create_album("Ohne Hash", image_ids=[2])
+            self.assertIsNone(plain["cover_thumbnail_version"])
+            empty = albums.create_album("Leer")
+            self.assertEqual((empty["cover_image_id"], empty["cover_thumbnail_version"]), (None, None))
+            listed = {album["name"]: album for album in albums.list_albums()}
+            self.assertEqual(listed["Urlaub"]["cover_thumbnail_version"], photo_thumbnail_version("a" * 64))
+            self.assertNotIn("cover_content_hash", listed["Urlaub"])
+            self.assertEqual(albums.update_album(plain["id"], {"cover_image_id": 2})["cover_thumbnail_version"], None)
+
+    def test_restored_library_with_the_same_photo_id_gets_another_url(self):
+        # After a restore or library switch the same id can name another photo: its content differs.
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            self._library(first, ((1, "a" * 64),))
+            before = albums.create_album("A", image_ids=[1])["cover_thumbnail_version"]
+            self._library(second, ((1, "b" * 64),))
+            after = albums.create_album("A", image_ids=[1])["cover_thumbnail_version"]
+            request = SimpleNamespace(headers={})
+            self.assertNotEqual(before, after)
+            self.assertEqual(app.api_image_detail(request, 1)["thumbnail_version"], after)
+            self.assertEqual(photo_thumbnail_cache_control(_request(before), "b" * 64), REVALIDATE)
+
+    def test_visual_and_content_search_results_name_the_thumbnail_version(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self._library(folder, ((1, "a" * 64), (2, None)))
+
+            class Service:
+                @contextmanager
+                def library_read(self, _generation):
+                    with closing(schema.get_conn()) as conn:
+                        yield conn
+
+            result = visual_api._with_photo_names(Service(), {"items": [
+                {"id": 1, "score": .9}, {"id": 2, "score": .8}, {"id": 3, "score": .7},
+            ]}, app.library.get_generation())
+            self.assertEqual(
+                [(item["id"], item["filename"], item["thumbnail_version"]) for item in result["items"]],
+                [(1, "1.jpg", photo_thumbnail_version("a" * 64)), (2, "2.jpg", None)],
+            )
 
 
 if __name__ == "__main__":

@@ -182,7 +182,8 @@ export function AlbumLibraryDialog({
       <ul aria-label="Deine Alben">
         {albums.map((album) => <li key={album.id}>
           <div className="photo-album-library__item">
-            {album.cover_image_id && <img src={imageThumbnailUrl(album.cover_image_id)} alt="" loading="lazy" />}
+            {album.cover_image_id && <img src={imageThumbnailUrl({ id: album.cover_image_id, thumbnail_version: album.cover_thumbnail_version })}
+              alt="" loading="lazy" />}
             <div className="photo-album-library__metadata">
               <strong>{album.name}</strong>
               <small>{[album.journey && "Reisealbum", photoCountLabel(album.photo_count),

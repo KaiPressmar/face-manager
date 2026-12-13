@@ -10,7 +10,7 @@ from fastapi import HTTPException, Response
 
 from backend import app
 from backend.db import schema
-from backend.services import background_pass, person_face_scoring as scoring, reclustering
+from backend.services import background_pass, person_face_scoring as scoring, reclustering, storage
 from backend.services import person_face_score_store as score_store
 from backend.services import face_action_history as history
 from backend.services.capture_evidence import CaptureEvidence
@@ -225,6 +225,22 @@ class PersonFaceScoringTest(unittest.TestCase):
         )
         self.assertEqual({self._owner(face) for face in self.pair + self.single}, {None})
 
+    def test_a_later_part_of_one_selection_continues_its_history_entry(self):
+        anna = self._entry(self._refresh(), self.anna)
+        with ExitStack() as stack:
+            endpoints = self._endpoints(stack)
+            for invalid in (7, "", "x" * 65):
+                with self.assertRaises(HTTPException) as error:
+                    self._accept(endpoints, anna, self.pair, record_history=True, continue_history=invalid)
+                self.assertEqual(error.exception.status_code, 400)
+            first = self._accept(endpoints, anna, self.pair[:1], record_history=True)
+            self.assertFalse(first["history_continued"])
+            second = self._accept(endpoints, anna, self.pair[1:], record_history=True,
+                                  continue_history=first["history_action"]["id"])
+        self.assertTrue(second["history_continued"])
+        self.assertEqual(second["history_action"]["id"], first["history_action"]["id"])
+        self.assertEqual({self._owner(face) for face in self.pair}, {self.anna})
+
     def test_unrelated_change_keeps_the_batch_reviewable_until_rescored(self):
         anna = self._entry(self._refresh(), self.anna)
         self._sql("UPDATE person SET name = 'Anna B.' WHERE id = ?", (self.anna,))
@@ -244,12 +260,12 @@ class PersonFaceScoringTest(unittest.TestCase):
         anna = self._entry(self._refresh(), self.anna)
         self._sql("UPDATE person SET name = 'Anna B.' WHERE id = ?", (self.anna,))
         self._sql("UPDATE image SET capture_time_source = 'unavailable' WHERE id = 1")
-        with patch.object(scoring, "_compute", side_effect=AssertionError):
+        with patch.object(scoring, "_score", side_effect=AssertionError):
             fresh = self._refresh()
         self.assertEqual((fresh["pending"], fresh["reviewable"]), (False, True))
         self.assertEqual(self._entry(fresh, self.anna)["token"], anna["token"])
         self._sql("UPDATE face SET bbox_x = 11 WHERE id = ?", (self.anna_faces[0],))
-        with patch.object(scoring, "_compute", side_effect=AssertionError), self.assertRaises(AssertionError):
+        with patch.object(scoring, "_score", side_effect=AssertionError), self.assertRaises(AssertionError):
             scoring.refresh_person_face_scores()
 
     def test_consecutive_batches_continue_on_one_snapshot(self):
@@ -451,6 +467,59 @@ class PersonFaceScoringTest(unittest.TestCase):
         self.assertTrue(all(item["reason_code"] != "foreign_group" for item in ranked["items"]))
         self.assertEqual(scoring.get_person_outlier_groups(clara)["items"], [])
 
+    def test_a_foreign_subset_inside_one_group_is_reported_as_a_group(self):
+        clara, cluster = self._group("Clara")
+        own = self._faces(cluster, [_vector(3, self.rng) for _ in range(16)])
+        strangers = self._faces(cluster, [_vector(5, self.rng) for _ in range(4)])
+        self._refresh()
+        [group] = scoring.get_person_outlier_groups(clara)["items"]
+        self.assertEqual(sorted(group["face_ids"]), strangers)
+        self.assertEqual(group["group_id"], -(min(strangers) + 1))
+        self.assertEqual((group["cluster_ids"], group["core_face_count"], group["larger_than_core"]), ([cluster], 16, False))
+        ranked = scoring.get_person_outliers(clara, limit=50)
+        self.assertEqual((ranked["foreign_group_count"], ranked["foreign_face_count"]), (1, 4))
+        self.assertEqual({item["face_id"] for item in ranked["items"][:4]}, set(strangers))
+        self.assertTrue(all(item["group_id"] == group["group_id"] and item["group_face_count"] == 4
+                            for item in ranked["items"][:4]))
+        self.assertTrue(all(item["reason_code"] != "foreign_group" for item in ranked["items"][4:]))
+        # Only shown: every face still belongs to Clara in its group.
+        self.assertEqual({self._owner(face) for face in own + strangers}, {clara})
+
+    def test_unconfirmed_core_is_reported_and_confirming_the_other_group_flips_it(self):
+        dora, wrong = self._group("Dora")
+        _, right = self._group()
+        self._sql("UPDATE cluster SET person_id = ? WHERE id = ?", (dora, right))
+        wrong_faces = self._faces(wrong, [_vector(6, self.rng) for _ in range(14)])
+        right_faces = self._faces(right, [_vector(7, self.rng) for _ in range(8)])
+        self._sql("INSERT INTO face_person_rejection(face_id, person_id) VALUES (?, ?)", (right_faces[-1], dora))
+        self._refresh()
+        result = scoring.get_person_outlier_groups(dora)
+        [group] = result["items"]
+        self.assertEqual(sorted(group["face_ids"]), right_faces)
+        self.assertFalse(group["larger_than_core"])
+        core = result["core"]
+        self.assertEqual((core["face_count"], core["confirmed"], core["confirmed_face_count"]), (14, False, 0))
+        self.assertEqual(len(core["preview_faces"]), scoring.CORE_REFERENCE_FACES)
+        self.assertTrue(set(face["face_id"] for face in core["preview_faces"]) <= set(wrong_faces))
+        self.assertFalse(scoring.get_person_outliers(dora)["core_confirmed"])
+        # A face the person was ruled out for is never offered as a reference.
+        can_confirm = {face["face_id"]: face["can_confirm"] for face in group["faces"]}
+        self.assertEqual([face for face, allowed in can_confirm.items() if not allowed], [right_faces[-1]])
+
+        # „Das ist Dora“ confirms faces of the right group through the existing endpoint.
+        picked = [face["face_id"] for face in group["faces"] if face["can_confirm"]][:3]
+        expected = {face: (right, "active", "Dora") for face in picked}
+        storage.set_trusted_assignment_examples(picked, dora, expected_faces=expected, record_history=False)
+        self._refresh()
+        flipped = scoring.get_person_outlier_groups(dora)
+        [group] = flipped["items"]
+        self.assertEqual(sorted(group["face_ids"]), wrong_faces)
+        self.assertTrue(group["larger_than_core"])
+        self.assertEqual((flipped["core"]["face_count"], flipped["core"]["confirmed"]), (8, True))
+        self.assertEqual(flipped["core"]["confirmed_face_count"], 3)
+        self.assertTrue(scoring.get_person_outliers(dora)["core_confirmed"])
+        self.assertEqual({self._owner(face) for face in wrong_faces + right_faces}, {dora})
+
     def test_outliers_rank_an_injected_foreign_face_first(self):
         _, anna_more = self._group()
         self._sql("UPDATE cluster SET person_id = ? WHERE id = ?", (self.anna, anna_more))
@@ -600,6 +669,84 @@ class PersonFaceScoringTest(unittest.TestCase):
         with patch.object(scoring, "_compute", wraps=scoring._compute) as compute:
             self._refresh()
         compute.assert_called_once()
+
+    def test_proposals_are_published_before_the_outliers_are_ranked(self):
+        rank = scoring._rank_outliers
+        seen = {}
+
+        def check_meanwhile(*args):
+            snapshot = scoring._current_snapshot()
+            seen["outliers"] = snapshot.outliers
+            seen["anna"] = self._entry(scoring.get_person_batch_suggestions(), self.anna)["face_count"]
+            seen["ranked"] = scoring.get_person_outliers(self.anna)
+            seen["groups"] = scoring.get_person_outlier_groups(self.anna)
+            seen["stored"] = score_store.store_path().exists()
+            return rank(*args)
+
+        told = Mock()
+        with patch.object(scoring, "_rank_outliers", side_effect=check_meanwhile):
+            self.assertTrue(scoring.refresh_person_face_scores(on_proposals=told))
+        told.assert_called_once_with()
+        self.assertIsNone(seen["outliers"])
+        self.assertEqual(seen["anna"], 3)
+        self.assertEqual((seen["ranked"]["outliers_pending"], seen["ranked"]["items"], seen["ranked"]["total"]),
+                         (True, [], 0))
+        self.assertTrue(seen["groups"]["outliers_pending"])
+        self.assertFalse(seen["stored"])
+        completed = scoring._current_snapshot()
+        self.assertIsNotNone(completed.outliers)
+        self.assertIsNone(completed.outlier_job)
+        self.assertEqual(completed.generation, scoring.get_person_batch_suggestions()["generation"])
+        self.assertFalse(scoring.get_person_outliers(self.anna)["outliers_pending"])
+        self.assertEqual(scoring.get_person_outliers(self.anna)["total"], 12)
+        self.assertTrue(score_store.store_path().is_file())
+
+    def test_stopped_outlier_ranking_stays_pending_and_the_next_call_completes_it(self):
+        with patch.object(scoring, "_rank_outliers", return_value=None):
+            self.assertTrue(scoring.refresh_person_face_scores())
+        pending = scoring._current_snapshot()
+        self.assertIsNone(pending.outliers)
+        self.assertTrue(scoring.get_person_outliers(self.anna)["outliers_pending"])
+        self.assertFalse(score_store.store_path().exists())  # Never a partial snapshot on disk.
+        # The same generation: only the outliers are ranked, nothing is scored again.
+        with patch.object(scoring, "_score", side_effect=AssertionError):
+            self.assertTrue(scoring.refresh_person_face_scores())
+        completed = scoring._current_snapshot()
+        self.assertEqual(completed.generation, pending.generation)
+        self.assertIs(completed.proposals, pending.proposals)
+        self.assertEqual(scoring.get_person_outliers(self.anna)["total"], 12)
+        self.assertTrue(score_store.store_path().is_file())
+        self.assertFalse(scoring.refresh_person_face_scores())
+        # A restart loads the complete snapshot.
+        stored = completed
+        self._restart()
+        with patch.object(scoring, "_compute", side_effect=AssertionError):
+            self._refresh()
+        self.assertEqual(scoring._current_snapshot().outliers, stored.outliers)
+
+    def test_completing_outliers_never_replaces_a_newer_result_or_library(self):
+        rank = scoring._rank_outliers
+
+        def newer_meanwhile(*args):
+            current = scoring._current_snapshot()
+            scoring._snapshot = scoring.replace(current, generation=current.generation + 1, outliers={}, outlier_job=None)
+            return rank(*args)
+
+        with patch.object(scoring, "_rank_outliers", side_effect=newer_meanwhile):
+            self.assertTrue(scoring.refresh_person_face_scores())
+        self.assertEqual(scoring._current_snapshot().outliers, {})
+        self.assertFalse(score_store.store_path().exists())
+
+        scoring.reset_person_face_scores()
+
+        def replace_library(*args):
+            scoring.person_suggestions.invalidate_person_suggestion_epoch()
+            return rank(*args)
+
+        with patch.object(scoring, "_rank_outliers", side_effect=replace_library):
+            scoring.refresh_person_face_scores()
+        self.assertIsNone(scoring._current_snapshot())
+        self.assertFalse(score_store.store_path().exists())
 
     def test_a_replaced_library_discards_the_pass(self):
         def replace_library(*args):

@@ -65,6 +65,13 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
         except VisualSearchError as error:
             raise HTTPException(error.status_code, error.detail) from error
 
+    @router.post("/warm")
+    def warm():
+        """Start loading the text model and the photo vectors; returns at once."""
+        if not service.enabled or semantic_model_health(data_root) != "ready":
+            return {"state": "skipped"}
+        return {"state": service.warm()}
+
     @router.patch("/status")
     def update_status(options: VisualSearchOptions):
         if options.enabled is not None and options.paused is not None:

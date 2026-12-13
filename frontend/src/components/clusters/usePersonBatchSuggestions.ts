@@ -442,11 +442,18 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
           return;
         }
         let historyAction: FaceHistoryAction | null = null;
+        // Parts join the previous history entry while the server allows it; steps counts the entries written.
+        let steps = 0;
         for (const chunk of chunks) {
           setProgress(id, { personName: name, phase: "saving", done: accepted.length, total });
-          const result = await acceptPersonBatchSuggestions({ person_id: id, token: person.token, face_ids: chunk });
+          const result = await acceptPersonBatchSuggestions({
+            person_id: id, token: person.token, face_ids: chunk, continue_history: historyAction?.id,
+          });
           accepted.push(...chunk);
-          historyAction = result.history_action;
+          if (result.history_action) {
+            if (!historyAction || !result.history_continued) steps += 1;
+            historyAction = result.history_action;
+          }
         }
         // Everything this review covered is settled: accepted, or deliberately left out. Faces of a
         // partial accept that were never looked at stay proposals.
@@ -458,7 +465,7 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
         }
         settled.current.set(id, { token: person.token, faces: reviewed });
         callbacks.current.onAccepted({
-          personName: name, count: accepted.length, historyAction: chunks.length === 1 ? historyAction : null, parts: chunks.length,
+          personName: name, count: accepted.length, historyAction: steps === 1 ? historyAction : null, parts: steps,
         });
         // The remaining groups are read again so that paging continues on the server's order.
         if (partial) await refreshPerson(id);

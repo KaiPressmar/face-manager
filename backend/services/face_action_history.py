@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from contextlib import closing, contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from ..db.schema import FACE_REVIEW_STATUS_ACTIVE, get_conn
@@ -19,6 +19,9 @@ _ACTIONS = (
 _PERSON_ACTIONS = ("rename_person", "merge_persons")
 _HISTORY_LIMIT = 50
 _PREVIEW_LIMIT = 10
+# Parts of one large accept (each a short transaction) journal as one undo step within these limits.
+MAX_GROUPED_FACES = 50_000
+GROUP_WINDOW = timedelta(minutes=10)
 _MAX_ENTRIES = _HISTORY_LIMIT
 _THUMBNAIL_FACES = 6
 _SOURCE_NAMES = 5
@@ -48,6 +51,11 @@ _ENTRY_FIELDS = f"""{_SUMMARY_FIELDS},
         )
     ) END AS source_person_names"""
 _CONFLICT = "Die betroffenen Gesichter oder ihre Zuordnungen wurden inzwischen geändert."
+_GROUP_CONFLICT = (
+    "Mindestens ein Gesicht dieses Sammelschritts wurde inzwischen geändert; "
+    "deshalb lässt sich der ganze Schritt nicht mehr zurücknehmen."
+)
+MAX_PART_FACES = 5000  # the most one accept call journals; bigger entries are merged parts
 _STALE = "Der Änderungsverlauf wurde inzwischen geändert. Lade ihn erneut."
 _ASSIGNMENT_METADATA_DEFAULTS = {"provenance": None, "trusted_person_id": None, "rejected_person_ids": []}
 _PERSON_CONFLICT = "Die Person wurde inzwischen geändert oder gelöscht."
@@ -193,8 +201,13 @@ def _include_pair_confirmation(cur, rows, case_id):
         row["weak_case_confirmation"] = [case_id, confirmed]
 
 
-def record_face_action(cur, face_ids, action, mutation, *, case_id=None):
-    """Run a normal assignment/archive mutation with a journal in its SQLite transaction."""
+def record_face_action(cur, face_ids, action, mutation, *, case_id=None, continue_entry=None):
+    """Run a normal assignment/archive mutation with a journal in its SQLite transaction.
+
+    ``continue_entry`` names the history entry of the previous part of one large action. If it is still
+    the newest entry and fits (see ``_continue_history``), this part is appended to it so that the parts
+    are one undo step; otherwise a new entry is written. The returned entry then carries ``continued``.
+    """
     if not cur.connection.in_transaction or action not in _ACTIONS:
         raise RuntimeError("A face action must have a write transaction and a reversible operation")
     before = _selected_states(cur, face_ids)
@@ -216,9 +229,50 @@ def record_face_action(cur, face_ids, action, mutation, *, case_id=None):
     cur.executemany("INSERT OR IGNORE INTO face_action_watch(face_id) VALUES (?)", ((row["id"],) for row in previous))
     person_name = next(iter(person_names)) \
         if len(person_names) == 1 and action in ("assign_person", "accept_person_suggestions", "accept_person_batch") else None
-    entry = _append_history(cur, action, person_name, len(changed), previous, current)
+    entry = None if continue_entry is None else _continue_history(
+        cur, continue_entry, action, person_name, previous, current,
+    )
+    if entry is None:
+        entry = _append_history(cur, action, person_name, len(changed), previous, current)
+    if continue_entry is not None:
+        entry["continued"] = entry.pop("_continued", False)
     _remember_created_people(cur, entry["id"], newest_person)
     return result, entry
+
+
+def _continue_history(cur, entry_id, action, person_name, before, after):
+    """Append one part to the newest entry of the same action; None if it may not grow."""
+    head = cur.execute(
+        "SELECT id, action, person_name, face_count, created_at, undone FROM face_action_history"
+        " ORDER BY position DESC LIMIT 1"
+    ).fetchone()
+    if head is None or head["id"] != entry_id or head["undone"] or head["action"] != action \
+            or head["person_name"] != person_name or head["face_count"] + len(after) > MAX_GROUPED_FACES:
+        return None
+    try:
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(head["created_at"])
+    except ValueError:
+        return None
+    if age > GROUP_WINDOW:
+        return None
+    # Parts are disjoint (accepted faces are no longer proposable); never journal a face twice.
+    if cur.execute("""
+        SELECT 1 FROM json_each((SELECT after_state FROM face_action_history WHERE id = ?))
+        WHERE json_extract(value, '$.id') IN (SELECT value FROM json_each(?)) LIMIT 1
+    """, (entry_id, _json([row["id"] for row in after]))).fetchone() is not None:
+        return None
+    # Splice the new array in as text: appending does not re-parse the growing JSON blob.
+    cur.execute("""
+        UPDATE face_action_history SET face_count = face_count + :added,
+            before_state = substr(before_state, 1, length(before_state) - 1) || ',' || substr(:before, 2),
+            after_state = substr(after_state, 1, length(after_state) - 1) || ',' || substr(:after, 2)
+        WHERE id = :id
+    """, {"added": len(after), "before": _json(before), "after": _json(after), "id": entry_id})
+    cur.execute("UPDATE face_action_state SET revision = revision + 1 WHERE id = 1")
+    return {
+        "id": entry_id, "action": action, "face_count": head["face_count"] + len(after),
+        "person_name": person_name, "created_at": head["created_at"], "undone": False, "_continued": True,
+    }
 
 
 def _append_history(cur, action, person_name, face_count, before, after, *, previous_name=None):
@@ -700,12 +754,14 @@ def replay_face_action(action_id, revision, library_id, *, redo=False):
             mark_persons_dirty_for_recluster(cur, people)
         else:
             expected, desired = (before, after) if redo else (after, before)
+            # A merged entry lists its parts one after another; compare in the order the states are read.
+            expected = sorted(expected, key=lambda row: row["id"])
             actual = _selected_states(cur, [row["id"] for row in expected])
             confirmation = expected[0]["weak_case_confirmation"][0] if entry["action"] == "confirm_weak_pair" else None
             if confirmation is not None:
                 _include_pair_confirmation(cur, actual, confirmation)
             if len(actual) != len(expected) or any(not _same_assignment(row, snapshot) for row, snapshot in zip(actual, expected)):
-                raise FaceActionConflict(_CONFLICT)
+                raise FaceActionConflict(_GROUP_CONFLICT if entry["face_count"] > MAX_PART_FACES else _CONFLICT)
             split_pair_ids = _check_weak_pair_replay(cur, actual, expected, desired, redo) if entry["action"] == "split_weak_pair" else None
             with pause_face_action_watch(cur):
                 if confirmation is None:

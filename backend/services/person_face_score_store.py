@@ -30,6 +30,7 @@ import numpy as np
 
 from ..config import APP_VERSION
 from ..db import schema
+from . import person_mixed_groups
 
 FORMAT = 1
 FILE_NAME = "person-face-scores.v1.json.gz"
@@ -56,11 +57,14 @@ def algorithm_version() -> str:
     scoring = _scoring()
     parameters = {name: getattr(scoring, name) for name in (
         "NEIGHBOURS", "MIN_VOTES", "MAX_DISTANCE", "MIN_MARGIN", "APPEARANCE_MODES", "_BURST_SECONDS",
-        "_CANDIDATES", "_MODE_ITERATIONS", "_ATYPICAL_DISTANCE", "_COMPONENT_LINK", "FOREIGN_GROUP_DISTANCE",
-        "FOREIGN_GROUP_MIN_FACES", "_SUGGEST_GROUP_DISTANCE",
+        "_CANDIDATES", "_CANDIDATE_ORDER", "_MODE_ITERATIONS", "_ATYPICAL_DISTANCE", "_COMPONENT_LINK", "FOREIGN_GROUP_DISTANCE",
+        "FOREIGN_GROUP_MIN_FACES", "_SUGGEST_GROUP_DISTANCE", "CORE_REFERENCE_FACES",
     )}
+    parameters.update({f"mixed.{name}": getattr(person_mixed_groups, name) for name in (
+        "SPLIT_DISTANCE", "SPLIT_ITERATIONS",
+    )})
     layout = {cls.__name__: [item.name for item in dataclasses.fields(cls)]
-              for cls in (scoring._Proposal, scoring._Outlier, scoring._ForeignGroup)}
+              for cls in (scoring._Proposal, scoring._Outlier, scoring._ForeignGroup, scoring._Core)}
     return json.dumps([FORMAT, APP_VERSION, parameters, layout], sort_keys=True)
 
 
@@ -85,14 +89,19 @@ def _records(snapshot):
         yield ["outliers", person_id, [_row(item) for item in items]]
     for person_id, items in snapshot.foreign_groups.items():
         yield ["foreign_groups", person_id, [_row(item) for item in items]]
+    for person_id, core in snapshot.cores.items():
+        yield ["cores", person_id, _row(core)]
     named = list(snapshot.named.items())
     for start in range(0, len(named), _NAMED_PER_LINE):
         yield ["named", None, named[start:start + _NAMED_PER_LINE]]
 
 
 def save_snapshot(snapshot) -> bool:
-    """Replace the stored scores with ``snapshot``; failures only cost the next start a pass."""
-    if snapshot.inputs is None:
+    """Replace the stored scores with ``snapshot``; failures only cost the next start a pass.
+
+    Only a complete snapshot is stored: one whose outliers are still pending is not.
+    """
+    if snapshot.inputs is None or snapshot.outliers is None:
         return False
     header = {
         "format": FORMAT, "algorithm": algorithm_version(), "database": _database_name(),
@@ -164,7 +173,7 @@ def _lines(handle):
 
 def _decode(lines, header, epoch, generation, inputs):
     scoring = _scoring()
-    proposals, outliers, foreign_groups, named = {}, {}, {}, {}
+    proposals, outliers, foreign_groups, named, cores = {}, {}, {}, {}, {}
     count = 1  # The header.
     for kind, person_id, items in lines:
         if kind == "end":
@@ -186,6 +195,9 @@ def _decode(lines, header, epoch, generation, inputs):
             foreign_groups[person_id] = [scoring._ForeignGroup(*row) for row in items]
             for group in foreign_groups[person_id]:
                 group.faces = [tuple(face) for face in group.faces]
+        elif kind == "cores":
+            cores[person_id] = scoring._Core(*items)
+            cores[person_id].preview = [tuple(face) for face in cores[person_id].preview]
         else:
             raise _Unusable(f"unknown record {kind!r}")
     else:
@@ -193,7 +205,7 @@ def _decode(lines, header, epoch, generation, inputs):
     digests = {person_id: scoring._digest(person_id, [item.face_id for item in items])
                for person_id, items in proposals.items()}
     return scoring._Snapshot(epoch, generation, proposals, digests, outliers, dict(header["stats"]),
-                             foreign_groups=foreign_groups, named=named, inputs=inputs)
+                             foreign_groups=foreign_groups, named=named, inputs=inputs, cores=cores)
 
 
 def load_snapshot(epoch: str, generation: int, inputs: int):

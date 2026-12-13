@@ -4,6 +4,7 @@ import os
 import stat
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
@@ -692,7 +693,7 @@ class RenameCandidateWarmupTest(unittest.TestCase):
             yield self.admitted
 
         return RenameCandidateWarmup(
-            lambda: self.idle, work_slot=slot, warm=warm, is_cached=lambda: self.cached,
+            lambda: self.idle, work_slot=slot, startup_reads=None, warm=warm, is_cached=lambda: self.cached,
             last_used=lambda: self.last_used, clock=lambda: self.now, **options,
         )
 
@@ -702,15 +703,52 @@ class RenameCandidateWarmupTest(unittest.TestCase):
         self.assertFalse(warmup.warm_once())  # Already cached.
         self.assertEqual(self.built, 1)
 
-    def test_waits_for_idle_and_a_free_work_slot(self):
+    def test_waits_for_a_free_work_slot(self):
         warmup = self.warmup()
-        self.idle = False
-        self.assertFalse(warmup.warm_once())
-        self.idle, self.admitted = True, False
+        self.admitted = False
         self.assertFalse(warmup.warm_once())
         self.assertEqual(self.built, 0)
         self.admitted = True
         self.assertTrue(warmup.warm_once())
+
+    def test_first_build_does_not_wait_for_idle_but_rebuilds_do(self):
+        warmup = self.warmup()
+        self.idle = False
+        self.assertTrue(warmup.warm_once())  # Start-up work is what makes the first read slow.
+        self.cached = False
+        self.last_used = self.now
+        self.assertFalse(warmup.warm_once())
+        self.idle = True
+        self.assertTrue(warmup.warm_once())
+        self.assertEqual(self.built, 2)
+
+    def test_first_build_runs_without_a_slot_when_the_scheduler_stays_closed(self):
+        built = threading.Event()
+
+        @contextmanager
+        def closed():
+            yield False
+
+        warmup = RenameCandidateWarmup(
+            lambda: True, work_slot=closed, warm=built.set, is_cached=lambda: built.is_set(),
+            startup_reads=None, startup_delay_seconds=0, first_build_patience_seconds=0.3, poll_seconds=30,
+        )
+        warmup.start()
+        self.assertTrue(built.wait(3))
+        self.assertTrue(warmup.stop())
+
+    def test_thread_runs_the_other_start_up_reads_after_the_list(self):
+        order = []
+        warmup = RenameCandidateWarmup(
+            lambda: True, warm=lambda: order.append("list"), is_cached=lambda: bool(order),
+            startup_reads=lambda: order.append("reads"), startup_delay_seconds=0, poll_seconds=0.01,
+        )
+        warmup.start()
+        deadline = time.monotonic() + 2
+        while len(order) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(warmup.stop())
+        self.assertEqual(order, ["list", "reads"])
 
     def test_rebuilds_after_an_invalidation_only_while_the_page_was_used_recently(self):
         warmup = self.warmup(recent_use_seconds=600)
@@ -735,7 +773,7 @@ class RenameCandidateWarmupTest(unittest.TestCase):
             built.set()
 
         warmup = RenameCandidateWarmup(
-            lambda: True, warm=warm, is_cached=lambda: built.is_set(),
+            lambda: True, warm=warm, is_cached=lambda: built.is_set(), startup_reads=None,
             startup_delay_seconds=0, poll_seconds=0.01,
         )
         with self.assertLogs("face_manager.rename_candidate_warmup", level="WARNING"):
@@ -747,7 +785,9 @@ class RenameCandidateWarmupTest(unittest.TestCase):
 
     def test_stop_during_the_startup_delay_never_builds(self):
         warm = MagicMock()
-        warmup = RenameCandidateWarmup(lambda: True, warm=warm, is_cached=lambda: False, startup_delay_seconds=30)
+        warmup = RenameCandidateWarmup(
+            lambda: True, warm=warm, is_cached=lambda: False, startup_reads=None, startup_delay_seconds=30,
+        )
         warmup.start()
         self.assertTrue(warmup.stop())
         warm.assert_not_called()

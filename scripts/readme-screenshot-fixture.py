@@ -12,6 +12,10 @@ docs/screenshots/photo-credits.md), downloaded into CACHE_DIR when missing:
 * 30 public-domain National Park Service photos, as the reduced copies that
   Vistarium serves (https://github.com/joshkaspar/vistarium).
 
+The `search` and `indexing` variants install the two optional search models into a copy of the library from
+`--models DIR` (the semantic archive and the visual checkpoint are downloaded there when missing; they are never
+committed). The app verifies both files against its pinned checksums.
+
 The face recognition model is not needed. Each portrait photo is a cropped,
 mirrored or colour-, brightness- and sharpness-adjusted variant of one of the
 two portraits; its face box sits on the real face. Faces receive synthetic
@@ -29,6 +33,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import sqlite3
 import sys
 import urllib.request
@@ -91,12 +96,22 @@ def download(url: str, target: Path) -> Path:
     if not target.is_file() or not target.stat().st_size:
         target.parent.mkdir(parents=True, exist_ok=True)
         request = urllib.request.Request(url, headers={"User-Agent": "face-manager-readme-screenshots"})
-        with urllib.request.urlopen(request, timeout=60) as response:
-            data = response.read()
         partial = target.with_suffix(target.suffix + ".part")
-        partial.write_bytes(data)
+        with urllib.request.urlopen(request, timeout=60) as response, partial.open("wb") as stream:
+            shutil.copyfileobj(response, stream, 1024 * 1024)
         partial.replace(target)
     return target
+
+
+def fetch_models(cache: Path) -> dict:
+    """Download the two search models the app itself offers (pinned URLs) into CACHE_DIR when missing."""
+    sys.path.insert(0, str(ROOT))
+    from backend.models import semantic_model, visual_model
+
+    cache.mkdir(parents=True, exist_ok=True)
+    archive = download(semantic_model._DOWNLOAD_URL, cache / "semantic-model.zip")
+    checkpoint = download(visual_model._CHECKPOINT_URL, cache / "visual-checkpoint.pth")
+    return {"semantic": archive, "visual": checkpoint}
 
 
 def sources(cache: Path) -> dict:
@@ -191,6 +206,26 @@ def take_source_offline(root: Path) -> None:
                VALUES ('readme-travel-import', ?, 'queued', ?, 1)""", (folder, (NOW - timedelta(minutes=5)).isoformat()))
 
 
+def install_search_models(root: Path, models: Path | None) -> None:
+    """Install both search models offline; the scenes switch the indexes on through the API.
+
+    The semantic archive goes through the app's own installer. The visual weights are fetched by the app on first
+    use; here the installer reads the cached checkpoint instead of the network.
+    """
+    if models is None:
+        raise SystemExit("--models is required for this variant")
+    os.environ["FACE_MANAGER_DATA_DIR"] = str(root)
+    sys.path.insert(0, str(ROOT))
+    from backend.models import semantic_model, visual_model
+
+    files = fetch_models(models.expanduser().resolve())
+    with files["semantic"].open("rb") as archive:
+        semantic_model.install_semantic_model(root, archive)
+    visual_model._CHECKPOINT_URL = files["visual"].as_uri()
+    visual_model.load_visual_encoder(root)
+    print(f"Installed the search models in {root}")
+
+
 def add_sync_folder(root: Path) -> None:
     """Create the empty sync folder in which the shared library scene starts a shared state."""
     (root.parent / "Abgleich").mkdir(exist_ok=True)
@@ -214,7 +249,11 @@ def main() -> int:
     parser.add_argument("data_dir", type=Path)
     parser.add_argument("--sources", type=Path, help="cache directory for the downloaded originals")
     parser.add_argument("--seed", type=int, default=323)
+    parser.add_argument("--models", type=Path, help="cache directory for the search models (search/indexing variants)")
     variants = {
+        "search": lambda root: install_search_models(root, args.models),
+        "indexing": lambda root: install_search_models(root, args.models),
+        "wlan": lambda root: None,
         "import-review": add_import_review, "source-offline": take_source_offline,
         "shared-library": add_sync_folder, "recovery": prepare_recovery,
     }
@@ -417,6 +456,15 @@ def main() -> int:
     with Image.open(originals["nps"][NPS[-2][0]]) as thumb:
         thumb.convert("RGB").crop((240, 0, 1200, 675)).save(
             photos_root / "Nationalparks" / "Arches" / "Turret-Arch-Ausschnitt.jpg", "JPEG", quality=90)
+
+    # A cut-out of a library photo to search with („Mit Bild suchen“), kept outside the library.
+    example = root.parent / "Beispiel"
+    example.mkdir(exist_ok=True)
+    with Image.open(photos_root / "Nationalparks" / "Joshua Tree" / "Cholla-Garden-Milchstrasse.jpg") as photo:
+        width, height = photo.size
+        photo.crop((round(width * 0.12), round(height * 0.1), round(width * 0.88), round(height * 0.9))).save(
+            example / "Milchstraße-Ausschnitt.jpg", "JPEG", quality=90)
+    manifest["example_file"] = str(example / "Milchstraße-Ausschnitt.jpg")
 
     cur.executemany("INSERT OR REPLACE INTO app_settings(key, value) VALUES (?, ?)", [
         ("last_seen_changelog_version", (ROOT / "VERSION").read_text().strip()),
