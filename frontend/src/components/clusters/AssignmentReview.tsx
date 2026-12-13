@@ -50,6 +50,9 @@ const rememberedCaseLocations = new Map<string, PageLocation>();
 const emptyOptions: PersonOption[] = [];
 const ARCHIVE_SELECTION_LIMIT = 200;
 const REFERENCE_SELECTION_LIMIT = 32;
+/** Empty scan windows continue by themselves, but only briefly: at most this many steps or this long. */
+const AUTO_SCAN_STEPS = 8;
+const AUTO_SCAN_MS = 3000;
 
 const origins: Record<AssignmentReviewFace["assignment_origin"], string> = {
   unknown: "Herkunft der Zuordnung unbekannt",
@@ -326,6 +329,8 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
   const personRequest = useRef<AbortController>();
   const readState = useRef<ReviewResult>();
   const coverage = useRef<(number | undefined)[]>([undefined]);
+  const autoScan = useRef({ steps: 0, started: 0, scanned: 0 });
+  const [autoScanned, setAutoScanned] = useState<number>();
   const offsets = useRef({ current: 0, archive: 0 });
   const modeRef = useRef<ReviewMode>(routeMode);
   const sortRef = useRef(personSort);
@@ -551,6 +556,28 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
   const reviewPending = reviewMode === "findings" && faceId === undefined && result?.background_status?.pending === true;
   const comparisonLimited = result && (result.comparison_limited ?? (!result.complete && result.next_scan_after == null && !reviewPending));
   const moreCoverage = result?.next_scan_after != null;
+  const autoContinue = reviewMode === "findings" && tab === "current" && !!result && result.items.length === 0
+    && moreCoverage && !loading && !busy && !stale && !readError && !reviewPending;
+  useEffect(() => {
+    const auto = autoScan.current;
+    if (!autoContinue || !result) {
+      if (!loading) {
+        auto.steps = 0;
+        setAutoScanned(undefined);
+      }
+      return;
+    }
+    const now = Date.now();
+    if (auto.steps === 0) { auto.started = now; auto.scanned = 0; }
+    if (auto.steps >= AUTO_SCAN_STEPS || now - auto.started > AUTO_SCAN_MS) {
+      setAutoScanned(undefined);
+      return;
+    }
+    auto.steps += 1;
+    auto.scanned += result.scanned_count;
+    setAutoScanned(auto.scanned);
+    void load("nextCoverage");
+  }, [autoContinue, load, loading, result]);
   const guardedCase = opened && namedEvidence && opened.kind !== "archive" ? opened : undefined;
   const correctionDisabled = disabled || (guardedCase !== undefined && !result?.history_available);
   const multipleConflictingFaces = guardedCase?.kind === "same_photo" && selected.length > 1;
@@ -908,7 +935,8 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
           </button>}
         </>}
         {cases.length === 0 ? <p className="assignment-review__empty">
-          {tab === "current" ? showWeakPairs ? "In diesem Prüfbereich wurden keine unsicheren Zweiergruppen gefunden."
+          {tab === "current" && autoScanned !== undefined && loading ? `Weitere Gesichter werden geprüft … ${faceCount(autoScanned)} geprüft.`
+            : tab === "current" ? showWeakPairs ? "In diesem Prüfbereich wurden keine unsicheren Zweiergruppen gefunden."
             : reviewPending ? "Sobald Hinweise gefunden werden, erscheinen sie hier."
             : comparisonLimited ? "Im geprüften Teil wurden keine Hinweise gefunden."
               : moreCoverage || coverage.current.length > 1 ? "In diesem Prüfbereich wurden keine Hinweise gefunden."
@@ -941,6 +969,8 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
                 <span>{item.person_name && `${labelOf(item.person_name)} · `}{item.target_person_name && `${labelOf(item.target_person_name)} · `}
                   {item.kind === "profile_comparison" ? faceCount(item.cohort_face_count + item.comparison_face_count)
                     : faceCount(item.faces.length)}</span>
+                {item.kind !== "archive" && item.kind !== "profile_comparison" && item.faces[0]?.filename
+                  && <span className="assignment-review__case-file">{item.faces[0].filename}</span>}
                 {item.kind === "archive" && <span>{archiveLabel(item.restore_status)}</span>}</span>
             </button>
             {token && <label className="assignment-review__archive-mark">
@@ -971,7 +1001,7 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
             {coverage.current.length > 1 && <button type="button" className="secondary-button" disabled={disabled}
               onClick={() => void load("previousCoverage")}>Vorheriger Prüfbereich</button>}
             {moreCoverage && <button type="button" className="secondary-button" disabled={disabled}
-              onClick={() => void load("nextCoverage")}>Nächster Prüfbereich</button>}
+              onClick={() => { autoScan.current.steps = 0; void load("nextCoverage"); }}>Nächster Prüfbereich</button>}
           </div>}
         </div>}
         {personId !== undefined && result.person && <References personId={personId} revision={referenceRevision}

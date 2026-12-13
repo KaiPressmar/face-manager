@@ -198,3 +198,23 @@ export function resolveAssignmentTarget<T extends PersonLike>(people: readonly T
     (shortMatches.length === 1 ? shortMatches[0] : undefined);
   return { exact, candidates: exact ? [] : searchPersons(people, typed) };
 }
+
+export const MAX_RECENT_PERSONS = 5;
+
+/** Puts `personId` first in `recentIds`, without duplicates, at most `limit` entries. */
+export function pushRecentPersonId(recentIds: readonly number[], personId: number, limit = MAX_RECENT_PERSONS): number[] {
+  return [personId, ...recentIds.filter((id) => id !== personId)].slice(0, limit);
+}
+
+/** Recently used people first (in recency order), then everyone else in the given order. */
+export function orderWithRecent<T extends { id: number }>(people: readonly T[], recentIds: readonly number[]): T[] {
+  if (!recentIds.length) return [...people];
+  const byId = new Map(people.map((person) => [person.id, person] as const));
+  const recent: T[] = [];
+  const seen = new Set<number>();
+  for (const id of recentIds) {
+    const person = byId.get(id);
+    if (person && !seen.has(id)) { seen.add(id); recent.push(person); }
+  }
+  return recent.length ? [...recent, ...people.filter((person) => !seen.has(person.id))] : [...people];
+}
