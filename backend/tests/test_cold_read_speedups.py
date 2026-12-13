@@ -64,10 +64,30 @@ class CanonicalDirectoryMemoTest(AliasLibraryCase):
         photo = self.alias_of(self.real / "a.jpg")
         with patch.object(os.path, "realpath", wraps=os.path.realpath) as realpath:
             first = location_aliases.canonical_location_path(str(photo), memoized=True)
+            after_first = realpath.call_count
             second = location_aliases.canonical_location_path(str(photo), memoized=True)
         self.assertEqual(first, second)
         self.assertEqual(first, str(self.real / "a.jpg"))
-        self.assertEqual(realpath.call_count, 1)
+        self.assertGreaterEqual(after_first, 1)
+        self.assertEqual(realpath.call_count, after_first)
+
+    def test_sibling_folders_are_resolved_below_their_resolved_parent(self):
+        for name in ("x", "y", "z"):
+            (self.real / name).mkdir()
+        location_aliases.memoized_canonical_directory(str(self.alias_of(self.real)))
+        with patch.object(os.path, "realpath", wraps=os.path.realpath) as realpath:
+            resolved = [location_aliases.memoized_canonical_directory(str(self.alias_of(self.real / n)))
+                        for n in ("x", "y", "z")]
+        self.assertEqual(resolved, [str(self.real / n) for n in ("x", "y", "z")])
+        self.assertEqual(realpath.call_count, 0)
+
+    def test_a_folder_that_is_itself_a_link_is_followed(self):
+        target = self.real / "target"
+        target.mkdir()
+        link = self.real / "link"
+        link.symlink_to(target, target_is_directory=True)
+        self.assertEqual(location_aliases.memoized_canonical_directory(str(link)), str(target))
+        self.assertEqual(location_aliases.memoized_canonical_directory(str(self.alias_of(link))), str(target))
 
     def test_writers_and_the_default_always_resolve_afresh(self):
         photo = self.alias_of(self.real / "a.jpg")

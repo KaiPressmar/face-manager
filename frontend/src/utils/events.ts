@@ -1,4 +1,6 @@
-import { eventsUrl, invalidateLibraryMediaUrls, invalidateSharedReads, type PhotoSourceAvailability } from "./api";
+import {
+  eventsUrl, invalidateLibraryMediaUrls, invalidateSharedReads, resetMediaToken, type PhotoSourceAvailability,
+} from "./api";
 
 /**
  * Live backend event channel over Server-Sent Events.
@@ -157,6 +159,8 @@ function notifyTopic(topic: EventTopic, payload: unknown) {
   if (DATA_TOPICS.has(topic) && (payload as ClustersEvent | null)?.reason !== "library_identity") invalidateSharedReads();
   if (topic === "clusters" && (payload as { reason?: string } | null)?.reason === "database_import") {
     invalidateLibraryMediaUrls();
+    // Crops of the previous library must not be served from the browser cache.
+    resetMediaToken();
     unavailableSourceScopes.clear();
     recoveredSourceEpochs.clear();
     mediaSourceIds.clear();

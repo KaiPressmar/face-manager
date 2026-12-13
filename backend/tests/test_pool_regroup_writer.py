@@ -84,6 +84,9 @@ def _seed_pool(path, *, clusters=300, seed=7):
     connection.execute("INSERT INTO face_action_watch(face_id) SELECT id FROM face WHERE id % 5 = 0")
     connection.execute("INSERT INTO recluster_dirty_person VALUES (-1)")
     connection.execute("INSERT INTO face_inbox_placement(face_id) SELECT id FROM face WHERE id % 7 = 0")
+    # Separated pairs inside old groups that the plans below keep together.
+    connection.execute("INSERT INTO face_pair_separation SELECT f.id, g.id FROM face f JOIN face g "
+                       "ON g.cluster_id = f.cluster_id AND g.id = f.id + 2 WHERE f.cluster_id % 9 = 4")
     connection.execute("COMMIT")
     connection.close()
     return source
@@ -227,7 +230,8 @@ class PoolRegroupWriterTest(unittest.TestCase):
         self.assertTrue(result.completed)
         self.assertEqual(result.skipped, 0)
         self.assertEqual(result.written, len(source))
-        self.assertGreater(len(commits), 400)
+        self.assertEqual(len(commits), result.transactions)
+        self.assertGreater(result.transactions, 300)
         with _connect(self.path) as connection:
             storage._delete_empty_clusters(connection.cursor())
         with _connect(one_shot_path) as expected, _connect(self.path) as actual:
@@ -318,9 +322,10 @@ class PoolRegroupWriterTest(unittest.TestCase):
             # The labelled group kept the faces the plan had not moved yet.
             self.assertTrue(user_faces(check) & set(b))
             # Everything not touched by anybody else follows the plan.
+            isolated = {row[0] for row in check.execute("SELECT second_face_id FROM face_pair_separation")}
             untouched = [face_id for face_id in planned
                          if face_id not in user_state and source[face_id] != labelled_group
-                         and planned[face_id] != labelled_group]
+                         and planned[face_id] != labelled_group and face_id not in isolated]
             planned_groups = {}
             for face_id in untouched:
                 planned_groups.setdefault(planned[face_id], set()).add(faces[face_id])
@@ -341,7 +346,7 @@ class PoolRegroupWriterTest(unittest.TestCase):
 
         result = self._write_chunked(plan, observe=stop_after_two, cancel_token=cancel)
         self.assertFalse(result.completed)
-        self.assertEqual(result.steps, 2)
+        self.assertEqual(result.transactions, 2)
         with _connect(self.path) as check:
             self.assertEqual(check.execute("SELECT person_id FROM recluster_dirty_person").fetchall()[0][0], -1)
             # A cancelled run is a valid intermediate state.
@@ -357,9 +362,11 @@ class PoolRegroupWriterTest(unittest.TestCase):
         with _connect(self.path) as check:
             self.assertEqual(check.execute("SELECT COUNT(*) FROM recluster_dirty_person").fetchone()[0], 0)
             faces = dict(check.execute("SELECT id, cluster_id FROM face").fetchall())
+            isolated = {row[0] for row in check.execute("SELECT second_face_id FROM face_pair_separation")}
         groups = {}
         for face_id, label in zip(plan.face_ids, plan.labels):
-            groups.setdefault(label, set()).add(faces[face_id])
+            if face_id not in isolated:  # a separation keeps it out of the planned group
+                groups.setdefault(label, set()).add(faces[face_id])
         self.assertTrue(all(len(clusters) == 1 for clusters in groups.values()))
 
     def test_waits_for_quiet_writer_without_counting_as_busy_and_gives_up_when_stale(self):
@@ -384,7 +391,7 @@ class PoolRegroupWriterTest(unittest.TestCase):
         )
         self.assertTrue(result.stalled)
         self.assertFalse(result.completed)
-        self.assertEqual(result.steps, 0)
+        self.assertEqual(result.transactions, 0)
         self.assertNotIn(("writing", True), events)
         self.assertIn(("checkpoint",), events)
         self.assertGreaterEqual(now[0], writer.MAX_WRITE_STALL_SECONDS)
@@ -412,7 +419,7 @@ class PoolRegroupWriterTest(unittest.TestCase):
 
         result = self._write_chunked(plan, observe=observe, commit_callback=events.append, clock=lambda: now[0])
         self.assertTrue(result.completed)
-        self.assertLessEqual(len(events), result.steps // 5 + 2)
+        self.assertLessEqual(len(events), result.transactions // 5 + 2)
         self.assertEqual(events[-1], result.written)
 
 

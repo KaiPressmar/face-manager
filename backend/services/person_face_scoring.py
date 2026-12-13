@@ -73,6 +73,8 @@ _BURST_SECONDS = 3.0
 _CANDIDATES = 40
 _CANDIDATE_ORDER = "similarity,face_id"
 _QUERY_CHUNK = 1024
+# Reads pause an incremental pass for at most this long in total (a full one: background_pass).
+INCREMENTAL_MAX_PAUSE_SECONDS = 2.0
 _MODE_ITERATIONS = 10
 _ATYPICAL_DISTANCE = 0.45
 # Groups of one person whose centres lie closer than this form one component.
@@ -1031,8 +1033,10 @@ def refresh_person_face_scores(can_publish=None, *, may_continue=None, may_progr
     if may_continue is None and can_publish is not None and not can_publish():
         return False
     epoch = get_person_suggestion_epoch()
+    # A pass that rescores only affected faces takes seconds; someone who just decided waits for it.
     can_continue = YieldingPass(can_publish, may_continue, may_progress=may_progress,
-                                obsolete=lambda: epoch != get_person_suggestion_epoch())
+                                obsolete=lambda: epoch != get_person_suggestion_epoch(),
+                                max_pause_seconds=INCREMENTAL_MAX_PAUSE_SECONDS if next_pass_is_incremental() else None)
     started = monotonic()
     with closing(get_conn()) as read:
         read.execute("BEGIN")

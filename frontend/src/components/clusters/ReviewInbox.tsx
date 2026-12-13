@@ -62,7 +62,7 @@ const SAVING_REASON = "Die Änderung wird gespeichert. Danach kannst du weiter p
 const REFRESH_REASON = "Die Prüfdaten haben sich geändert. Sobald die Vorschläge aktualisiert sind, kannst du sie erneut prüfen.";
 const LOAD_ERROR_REASON = "Lade die Vorschläge erneut, um die Prüfung fortzusetzen.";
 
-const previewCropUrl = (id: number, attempt?: number) => faceCropUrl(id) + (attempt ? `&retry=${attempt}` : "");
+const previewCropUrl = (id: number, attempt?: number) => faceCropUrl(id, attempt);
 
 const personKey = (item: Pick<PersonSuggestion, "cluster_id" | "proposal_token">) => item.cluster_id + ":" + item.proposal_token;
 const archiveKey = (item: ReviewSuggestion) =>

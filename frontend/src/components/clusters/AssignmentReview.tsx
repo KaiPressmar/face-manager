@@ -124,7 +124,7 @@ function toggleSetValue<T>(values: ReadonlySet<T>, value: T, selected: boolean) 
 function Crop({ faceId, attempt, onReady }: { faceId: number; attempt?: number; onReady?: (ready: boolean) => void }) {
   const [failed, setFailed] = useState(false);
   return failed ? <span className="assignment-review__crop-missing">Vorschau fehlt</span>
-    : <img src={faceCropUrl(faceId) + (attempt ? `&retry=${attempt}` : "")} alt="" loading="lazy" onLoad={() => onReady?.(true)}
+    : <img src={faceCropUrl(faceId, attempt)} alt="" loading="lazy" onLoad={() => onReady?.(true)}
       onError={() => { setFailed(true); onReady?.(false); }} />;
 }
 
@@ -149,7 +149,7 @@ function FaceEvidence({ face, occurrence, selected, disabled, selectable = true,
       <button type="button" className="assignment-review__face-photo" onClick={(event) => onOpen(event.currentTarget)} disabled={disabled}
         aria-label={`Originalfoto für ${label} öffnen`}>
         {preview === "failed" ? <span className="assignment-review__crop-missing">Vorschau fehlt</span>
-          : <img src={faceCropUrl(face.face_id) + (retry ? `&retry=${retry}` : "")} alt="" loading="lazy"
+          : <img src={faceCropUrl(face.face_id, retry)} alt="" loading="lazy"
             onLoad={() => setPreview("ready")} onError={() => { setPreview("failed"); onChange(false); }} />}
       </button>
       {selectable ? <label className="assignment-review__face-choice">

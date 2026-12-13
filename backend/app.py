@@ -177,7 +177,9 @@ from .services.pipeline import ImportCancelled, ImportProcessor
 from .services.image_path_cleanup import CleanupReviewChanged, ImagePathCleanup
 from .services.rename_candidate_warmup import RenameCandidateWarmup
 from .services.library_backup_status import last_library_export, record_library_export
-from .services.person_suggestion_worker import PersonSuggestionWorker
+from .services.person_suggestion_worker import (
+    PersonSuggestionWorker, face_scores_first, next_suggestion_check, suggestion_read_patience_for_next_pass,
+)
 from .services.background_activities import BackgroundActivity, background_activities
 from .services.geo import PHOTO_METADATA_ACTIVITY, geo_backfill
 from .services.ui_preferences import (
@@ -202,9 +204,9 @@ from .services.person_suggestions import (
     invalidate_person_suggestion_epoch,
     is_person_suggestion_epoch_current,
     refresh_person_suggestions_in_background,
-    remember_published_person_suggestion_inputs, suggestion_read_patience,
+    remember_published_person_suggestion_inputs,
 )
-from .services.person_face_scoring import person_face_scores_published, refresh_person_face_scores_in_background
+from .services.person_face_scoring import refresh_person_face_scores_in_background
 from .services.person_face_score_store import discard_snapshot as discard_stored_face_scores
 from .services.storage import (
     CLUSTERING_RECIPE_VERSION,
@@ -1000,7 +1002,7 @@ SUGGESTION_READ_PATIENCE_SECONDS = 10.0
 
 def _person_suggestion_work_due() -> bool:
     return (_review_changes_settled() and is_backend_idle_for_reclustering() and photo_work.may_start_background(
-        "person-suggestions", suggestion_read_patience(SUGGESTION_READ_PATIENCE_SECONDS)))
+        "person-suggestions", suggestion_read_patience_for_next_pass(SUGGESTION_READ_PATIENCE_SECONDS)))
 
 
 def _review_work_may_continue(worker) -> bool:
@@ -1017,16 +1019,22 @@ def _refresh_person_suggestion_work() -> bool:
     # suggestions they are not stored, so after a start they come first.
     faces = partial(refresh_person_face_scores_in_background, _person_suggestion_work_ready,
                     lambda: not worker.stopping and photo_work.accepting_background(), photo_work.writes_idle)
-    first, second = (groups, faces) if person_face_scores_published() else (faces, groups)
-    return first() | second()
+    if face_scores_first():
+        # Publish quick face scores before the slower group pass runs.
+        if faces():
+            event_hub.publish("person-suggestions", {})
+        return groups()
+    return groups() | faces()
 
 
 person_suggestion_worker = PersonSuggestionWorker(
     _person_suggestion_work_due, _refresh_person_suggestion_work, lambda: event_hub.publish("person-suggestions", {}),
     work_slot=lambda: photo_work.slot("person-suggestions", _person_suggestion_work_due,
-                                      read_patience=suggestion_read_patience(SUGGESTION_READ_PATIENCE_SECONDS),
+                                      read_patience=suggestion_read_patience_for_next_pass(SUGGESTION_READ_PATIENCE_SECONDS),
                                       hold_turn=1.0),
     prepare=remember_published_person_suggestion_inputs, retry_seconds=0.25,
+    next_check=lambda: next_suggestion_check(
+        lambda: idle_recluster_scheduler.seconds_until_settled(REVIEW_QUIET_SECONDS)),
 )
 _next_face_calibration_check = 0.0
 

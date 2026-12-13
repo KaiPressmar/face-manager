@@ -527,7 +527,7 @@ export default function PersonDirectory({
                         <button type="button" className="person-directory__tile"
                           aria-label={`Foto öffnen: ${photo.filename || pathBasename(photo.image_path) || "Foto"}`}
                           onClick={() => openPhoto(photo.id)}>
-                          <Preview src={imageThumbnailUrl(photo.id)} fallback="Vorschau nicht verfügbar" />
+                          <Preview src={imageThumbnailUrl(photo)} fallback="Vorschau nicht verfügbar" />
                         </button>
                         <FavoriteToggle imageId={photo.id} loaded={photo.is_favorite} variant="overlay"
                           filename={photo.filename || pathBasename(photo.image_path) || "Foto"}

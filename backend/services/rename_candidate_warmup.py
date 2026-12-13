@@ -39,7 +39,7 @@ class RenameCandidateWarmup:
         last_used: Callable[[], float] = filename_rename.last_candidate_request_at,
         startup_reads: Callable[[], object] | None = startup_read_warmup.warm_startup_reads,
         clock: Callable[[], float] = time.monotonic,
-        startup_delay_seconds: float = 1.0,
+        startup_delay_seconds: float = 0.25,
         poll_seconds: float = 15.0,
         recent_use_seconds: float = 1800.0,
     ) -> None:

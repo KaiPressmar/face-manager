@@ -12,6 +12,7 @@ from starlette.requests import ClientDisconnect
 
 from . import library
 from ..services.geo_query import GeoPhotoSelection, validate_photo_selection
+from ..services.thumbnail_cache_headers import photo_thumbnail_version
 from ..services.visual_search import MAX_IMAGE_PIXELS, RESULT_DEPTH, PhotoSearchScope, VisualSearchError, VisualSearchService
 
 
@@ -47,14 +48,15 @@ def _with_photo_names(service: VisualSearchService, result: dict, generation: in
     if items:
         marks = ",".join("?" for _ in items)
         with service.library_read(generation) as conn:
-            names = {row[0]: (row[1], bool(row[2])) for row in conn.execute(
-                f"""SELECT id, path, id IN (SELECT image_id FROM image_favorite)
+            names = {row[0]: (row[1], bool(row[2]), row[3]) for row in conn.execute(
+                f"""SELECT id, path, id IN (SELECT image_id FROM image_favorite), content_hash
                     FROM image WHERE id IN ({marks})""",
                 [item["id"] for item in items],
             ).fetchall()}
         result["items"] = [
             {**item, "filename": names[item["id"]][0].replace("\\", "/").rsplit("/", 1)[-1],
-             "is_favorite": names[item["id"]][1]}
+             "is_favorite": names[item["id"]][1],
+             "thumbnail_version": photo_thumbnail_version(names[item["id"]][2])}
             for item in items if item["id"] in names
         ]
     library.get_generation(generation)

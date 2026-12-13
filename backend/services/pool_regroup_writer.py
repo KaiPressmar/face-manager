@@ -77,6 +77,7 @@ class PoolWriteResult:
     moved: int = 0
     skipped: int = 0
     steps: int = 0
+    transactions: int = 0
     completed: bool = False  # every step ran (skips allowed) and the final cleanup committed
     stalled: bool = False
     max_write_seconds: float = 0.0
@@ -216,48 +217,102 @@ def _resolve_target(cur, step: WriteStep, plan: PoolWritePlan, state: _WriteStat
     return created
 
 
-def apply_write_step(cur, step: WriteStep, plan: PoolWritePlan, state: _WriteState):
-    """Apply one step inside the caller's write transaction.
-
-    Returns ``(written, moved, new_expected)``; ``new_expected`` must only be
-    merged into the state after the transaction committed.
-    """
+def _apply_step(cur, step: WriteStep, plan: PoolWritePlan, state: _WriteState):
+    """Apply one step; returns ``(owned faces with their previous group, moved count, target)``."""
     owned = _owned_faces(cur, step.face_ids, state)
     if not owned:
-        return 0, 0, {}
+        return owned, 0, None
     target, label = _resolve_target(cur, step, plan, state)
     movers = sorted(face_id for face_id, cluster_id in owned.items() if cluster_id != target)
-    moving = set(movers)
-    sources = {cluster_id for face_id, cluster_id in owned.items() if cluster_id is not None and face_id in moving}
-    new_expected: dict[int, tuple[int | None, str | None]] = {}
     if movers:
         cur.execute(
             "UPDATE face SET cluster_id = ? WHERE id IN (SELECT value FROM json_each(?))", (target, json.dumps(movers)),
         )
-    # Like the one-shot write, every face this run still owns may be isolated, the
-    # ones already in place included; faces placed by others are never moved.
-    enforce_unnamed_pair_separations(cur, [target], movable_face_ids=sorted(owned))
-    for face_id, cluster_id in cur.execute(
-        "SELECT id, cluster_id FROM face WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(sorted(owned)),),
-    ).fetchall():
-        if cluster_id != owned[int(face_id)] or int(face_id) in moving:
-            # A face isolated by a separation sits alone in a new, unlabelled group.
-            new_expected[int(face_id)] = (cluster_id, label if cluster_id == target else None)
+        # Later steps of the same transaction compare against this state.
+        state.expected.update((face_id, (target, label)) for face_id in movers)
     if step.kind == "move":
         # The pool rebuild compared these faces with the whole pool: nothing is left to place.
         clear_inbox_placement(cur, sorted(owned))
+    sources = {owned[face_id] for face_id in movers if owned[face_id] is not None}
     state.touched |= sources
-    if sources:
-        # Empty old groups disappear with the chunk that emptied them.
-        sources -= {cluster_id for cluster_id, _ in state.targets.values()}
-        sources -= plan.reused_cluster_ids
-        if sources:
-            cur.execute("""
-                DELETE FROM cluster WHERE id IN (SELECT value FROM json_each(?))
-                  AND NOT EXISTS (SELECT 1 FROM face WHERE face.cluster_id = cluster.id)
-            """, (json.dumps(sorted(sources)),))
     state.touched.add(target)
-    return len(owned), len(movers), new_expected
+    # Empty old groups disappear with the chunk that emptied them; kept IDs and
+    # groups this run still writes into stay until the final cleanup.
+    sources -= {cluster_id for cluster_id, _ in state.targets.values()}
+    sources -= plan.reused_cluster_ids
+    if sources:
+        cur.execute("""
+            DELETE FROM cluster WHERE id IN (SELECT value FROM json_each(?))
+              AND NOT EXISTS (SELECT 1 FROM face WHERE face.cluster_id = cluster.id)
+        """, (json.dumps(sorted(sources)),))
+    return owned, len(movers), target
+
+
+def _separated_pair_in(cur, cluster_ids) -> bool:
+    """Cheap pre-check: does any recorded separation sit inside one of these groups?"""
+    if not _has_separations(cur):
+        return False
+    return cur.execute("""
+        SELECT 1 FROM face_pair_separation s
+        CROSS JOIN face a ON a.id = s.first_face_id
+        CROSS JOIN face b ON b.id = s.second_face_id
+        WHERE a.cluster_id = b.cluster_id AND a.cluster_id IN (SELECT value FROM json_each(?))
+        LIMIT 1
+    """, (json.dumps(sorted(cluster_ids)),)).fetchone() is not None
+
+
+def _has_separations(cur) -> bool:
+    return _table_exists(cur, "face_pair_separation")
+
+
+def apply_write_transaction(cur, steps: Sequence[WriteStep], plan: PoolWritePlan, state: _WriteState):
+    """Apply consecutive steps inside the caller's write transaction.
+
+    Returns ``(written, moved, skipped)``. Steps keep their order, so the
+    committed state is as valid as after each single step. A failed
+    transaction ends the run (its state is not reused).
+    """
+    owned_all: dict[int, int | None] = {}
+    targets: set[int] = set()
+    written = moved = skipped = 0
+    for step in steps:
+        owned, step_moved, target = _apply_step(cur, step, plan, state)
+        for face_id, cluster_id in owned.items():
+            owned_all.setdefault(face_id, cluster_id)
+        moved += step_moved
+        if target is not None:
+            targets.add(target)
+        if step.kind == "move":  # evicted faces are counted at their final move
+            written += len(owned)
+            skipped += len(step.face_ids) - len(owned)
+    if targets and _separated_pair_in(cur, targets):
+        # Like the one-shot write, every face this run still owns may be isolated,
+        # the ones already in place included; faces placed by others never move.
+        # All faces of these groups this run still owns, also those written by earlier chunks.
+        in_targets = [face_id for face_id, (cluster_id, _) in state.expected.items() if cluster_id in targets]
+        movable = sorted(_owned_faces(cur, in_targets, state))
+        enforce_unnamed_pair_separations(cur, sorted(targets), movable_face_ids=movable)
+        for face_id, cluster_id in cur.execute(
+            "SELECT id, cluster_id FROM face WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(movable),),
+        ).fetchall():
+            if cluster_id != state.expected[int(face_id)][0]:
+                # A face isolated by a separation sits alone in a new, unlabelled group.
+                state.expected[int(face_id)] = (cluster_id, None)
+                state.touched.add(cluster_id)
+    return written, moved, skipped
+
+
+def _transactions(steps: Sequence[WriteStep], budget: int):
+    """Bundle consecutive steps so one transaction moves about ``budget`` faces."""
+    batch, size = [], 0
+    for step in steps:
+        if batch and size + len(step.face_ids) > budget:
+            yield batch
+            batch, size = [], 0
+        batch.append(step)
+        size += len(step.face_ids)
+    if batch:
+        yield batch
 
 
 def _cancelled(cancel_token) -> bool:
@@ -352,7 +407,7 @@ def write_pool_plan(
             wait(WAIT_POLL_SECONDS)
 
     try:
-        for step in steps:
+        for batch in _transactions(steps, max(1, int(max_faces or WRITE_CHUNK_FACES))):
             if not await_turn():
                 return result
             waiting_since = clock()
@@ -363,7 +418,7 @@ def write_pool_plan(
                 check_identity()
                 with (pause_face_action_watch(cur, enabled=history_watch_enabled),
                       preserve_metadata_during_regrouping(cur)):
-                    written, moved, new_expected = apply_write_step(cur, step, plan, state)
+                    written, moved, skipped = apply_write_transaction(cur, batch, plan, state)
                 cur.execute("COMMIT")
             except Exception:
                 cur.execute("ROLLBACK")
@@ -371,16 +426,15 @@ def write_pool_plan(
             seconds = clock() - writing_since
             observe("write_transaction", seconds)
             result.max_write_seconds = max(result.max_write_seconds, seconds)
-            state.expected.update(new_expected)
-            result.steps += 1
+            result.steps += len(batch)
+            result.transactions += 1
             result.moved += moved
-            if step.kind == "move":  # evicted faces are counted at their final move
-                result.written += written
-                result.skipped += len(step.face_ids) - written
+            result.written += written
+            result.skipped += skipped
             if written:
                 pending_event = True
-            if progress_callback is not None and step.kind == "move":
-                progress_callback(result.written)
+                if progress_callback is not None:
+                    progress_callback(result.written)
             notify()
             _checkpoint(activity)
         if _cancelled(cancel_token):
@@ -415,7 +469,7 @@ def pool_still_has_ungrouped_faces(cur, comparable_condition: str) -> bool:
 
 __all__ = [
     "MAX_WRITE_STALL_SECONDS", "PLANNING_CHECKPOINT_SECONDS", "PROGRESS_EVENT_SECONDS", "PoolSnapshot",
-    "PoolWritePlan", "PoolWriteResult", "WRITE_CHUNK_FACES", "WriteStep", "apply_write_step",
+    "PoolWritePlan", "PoolWriteResult", "WRITE_CHUNK_FACES", "WriteStep", "apply_write_transaction",
     "build_pool_write_plan", "plan_write_steps", "pool_still_has_ungrouped_faces", "read_pool_snapshot",
     "write_pool_plan",
 ]

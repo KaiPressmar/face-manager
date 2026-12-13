@@ -45,12 +45,28 @@ def memoized_canonical_directory(directory: str) -> str:
         hit = _canonical_memo.get(directory)
     if hit is not None and hit[0] > now:
         return hit[1]
-    resolved = canonical_directory(directory)
+    resolved = _resolve_below_memoized_parent(directory)
     with _canonical_memo_lock:
         if len(_canonical_memo) >= _CANONICAL_MEMO_MAX:
             _canonical_memo.clear()
         _canonical_memo[directory] = (now + CANONICAL_MEMO_TTL_SECONDS, resolved)
     return resolved
+
+
+def _resolve_below_memoized_parent(directory: str) -> str:
+    """Resolve a folder from its already resolved parent: one lstat instead of one per component.
+
+    Siblings share their parents, so thousands of folders cost little more than
+    their count. A folder that is itself a link, a path that is not absolute
+    and every non-POSIX path take the full resolution.
+    """
+    parent, name = os.path.split(directory)
+    if os.name == "nt" or not os.path.isabs(directory) or not parent or parent == directory or name in ("", ".", ".."):
+        return canonical_directory(directory)
+    candidate = os.path.join(memoized_canonical_directory(parent), name)
+    if os.path.islink(filesystem_path(candidate)):
+        return canonical_directory(directory)
+    return candidate
 
 
 def canonical_location_path(path: str, *, memoized: bool = False) -> str:

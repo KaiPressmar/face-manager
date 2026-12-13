@@ -87,6 +87,8 @@ export interface VisualSearchMatch {
   score: number;
   is_variant?: boolean;
   is_favorite?: boolean;
+  /** Version for a browser-cacheable thumbnail URL; absent without a content hash. */
+  thumbnail_version?: string | null;
 }
 
 export interface VisualSearchResult {

@@ -82,6 +82,7 @@ function sharedRead<T>(path: string, signal: AbortSignal | undefined, read: (res
 }
 
 export async function apiFetch(input: string, init: RequestInit = {}) {
+  const mediaEpoch = mediaTokenEpoch;
   const headers = new Headers(init.headers);
   headers.set("x-face-manager-display-platform", DISPLAY_PLATFORM);
   const method = (init.method ?? "GET").toUpperCase();
@@ -104,6 +105,7 @@ export async function apiFetch(input: string, init: RequestInit = {}) {
     attempt += 1;
   }
   if (attempt > 1) announceBusyRetry({ attempt: 0, delayMs: 0, settled: { ok: response.ok } });
+  learnMediaToken(response.headers?.get(MEDIA_REVISION_HEADER), mediaEpoch);
   if (method !== "GET" && method !== "HEAD" && response.ok) sharedReads.invalidate();
   if (response.status === 409) {
     const payload = await response.clone().json().catch(() => null);
@@ -171,6 +173,31 @@ export function invalidateLibraryMediaUrls() {
   libraryMediaRevision += 1;
 }
 
+/**
+ * Library media token from the `X-Media-Revision` header of API responses.
+ * Face crop URLs carry it as `m`; the server lets the browser keep a crop only
+ * while the token is current and changes it whenever any crop could change
+ * (box, photo content, deleted faces, restored or switched library).
+ */
+const MEDIA_REVISION_HEADER = "X-Media-Revision";
+let mediaToken: string | null = null;
+let mediaTokenEpoch = 0;
+
+/** Apply a token unless the library changed after the request started. */
+function learnMediaToken(token: string | null | undefined, requestEpoch: number) {
+  if (token && requestEpoch === mediaTokenEpoch) mediaToken = token;
+}
+
+/** Forget the token when another library becomes active; crops revalidate until a new one arrives. */
+export function resetMediaToken() {
+  mediaToken = null;
+  mediaTokenEpoch += 1;
+}
+
+export function currentMediaToken() {
+  return mediaToken;
+}
+
 function imageMediaUrl(imageId: number, endpoint: "file" | "thumbnail", retryToken?: number, version?: string | null) {
   const url = `${API_BASE}/images/${imageId}/${endpoint}`;
   if (!version && !libraryMediaRevision && retryToken === undefined) return url;
@@ -201,8 +228,10 @@ export function imageThumbnailUrl(image: number | VersionedThumbnail, retryToken
   return imageMediaUrl(image.id, "thumbnail", retryToken, image.thumbnail_version);
 }
 
-export function faceCropUrl(faceId: number) {
-  return `${API_BASE}/faces/${faceId}/crop?v=2&library=${libraryMediaRevision}`;
+/** Crop URL of a face; `retry` forces a new request after a failed load. */
+export function faceCropUrl(faceId: number, retry?: number) {
+  const query = mediaToken ? `m=${encodeURIComponent(mediaToken)}` : `v=2&library=${libraryMediaRevision}`;
+  return `${API_BASE}/faces/${faceId}/crop?${query}${retry ? `&retry=${retry}` : ""}`;
 }
 
 export interface FolderNode {
@@ -1137,6 +1166,7 @@ function normalizeClusterSummaryItem(item: any): ClusterSummary {
       item?.face_count ?? (Array.isArray(item?.faces) ? item.faces.length : 0),
     ),
     representative_face_id: Number.isSafeInteger(portraitId) && portraitId > 0 ? portraitId : null,
+    ...(item?.placement_pending === true && { placement_pending: true }),
   };
 }
 

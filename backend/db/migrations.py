@@ -222,6 +222,45 @@ def _ignore_relabelled_missing_capture_times(conn: sqlite3.Connection) -> None:
     )
 
 
+# Raise the media revision whenever the bytes behind an existing face crop URL
+# could change (see services/media_revision.py). Photo content, orientation and
+# raw size count only when they replace a known value: crops of photos without
+# them are never cached for long. New detections need no bump (fresh
+# AUTOINCREMENT ids); deletions do, so a reused id can never meet a cached crop.
+_MEDIA_REVISION_BUMP = "BEGIN UPDATE media_revision SET revision = revision + 1 WHERE id = 1; END"
+MEDIA_REVISION_TRIGGERS = (
+    ("media_revision_face_box", """AFTER UPDATE OF id, image_id, bbox_x, bbox_y, bbox_w, bbox_h ON face
+                                   WHEN OLD.id IS NOT NEW.id OR OLD.image_id IS NOT NEW.image_id
+                                     OR OLD.bbox_x IS NOT NEW.bbox_x OR OLD.bbox_y IS NOT NEW.bbox_y
+                                     OR OLD.bbox_w IS NOT NEW.bbox_w OR OLD.bbox_h IS NOT NEW.bbox_h"""),
+    ("media_revision_face_delete", "AFTER DELETE ON face"),
+    ("media_revision_manual_face", "AFTER INSERT ON face WHEN NEW.is_manual = 1"),
+    ("media_revision_image", """AFTER UPDATE OF id, content_hash, exif_orientation, raw_width, raw_height ON image
+                                WHEN OLD.id IS NOT NEW.id
+                                  OR (OLD.content_hash IS NOT NULL AND OLD.content_hash IS NOT NEW.content_hash)
+                                  OR (OLD.exif_orientation IS NOT NULL
+                                      AND OLD.exif_orientation IS NOT NEW.exif_orientation)
+                                  OR (OLD.raw_width IS NOT NULL AND OLD.raw_width IS NOT NEW.raw_width)
+                                  OR (OLD.raw_height IS NOT NULL AND OLD.raw_height IS NOT NEW.raw_height)"""),
+)
+
+
+def _add_media_revision(conn: sqlite3.Connection) -> None:
+    """Count the changes that alter existing face crops, for browser caching."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS media_revision (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            revision INTEGER NOT NULL
+        )
+        """
+    )
+    conn.execute("INSERT OR IGNORE INTO media_revision(id, revision) VALUES (1, 1)")
+    for name, condition in MEDIA_REVISION_TRIGGERS:
+        conn.execute(f"DROP TRIGGER IF EXISTS {name}")
+        conn.execute(f"CREATE TRIGGER {name} {condition} {_MEDIA_REVISION_BUMP}")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(2, "Record the embedding space of stored faces", _add_face_embedding_space),
     Migration(3, "Track photos whose analysis ended the app", _add_import_crash_tracking),
@@ -231,6 +270,7 @@ MIGRATIONS: tuple[Migration, ...] = (
               _add_deferred_review_state),
     Migration(7, "Ignore metadata retries that only relabel a missing capture time",
               _ignore_relabelled_missing_capture_times),
+    Migration(8, "Count changes to face crops so browsers can keep them", _add_media_revision),
 )
 SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else BASELINE_SCHEMA_VERSION
 

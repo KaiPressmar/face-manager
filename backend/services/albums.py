@@ -11,18 +11,21 @@ from uuid import uuid4
 from ..db.errors import sqlite_is_busy
 from ..db.schema import get_conn
 from .geo_query import GeoPhotoSelection, photo_selection_sql
+from .thumbnail_cache_headers import photo_thumbnail_version
 
 MAX_ALBUM_NAME = 120
 MAX_ALBUM_SETTINGS_BYTES = 32 * 1024
 # A layout can include 512 stop corrections with up to eight 19-digit photo
 # anchors each, plus existing labels, route choices and page settings.
 MAX_ALBUM_LAYOUT_DRAFT_BYTES = 256 * 1024
-_ALBUM_SUMMARY = """SELECT a.id, a.name, a.journey, a.layout_draft, a.created_at, a.updated_at,
+_ALBUM_COVER = """COALESCE(a.cover_image_id, (
+                      SELECT image_id FROM album_photo WHERE album_id = a.id
+                      ORDER BY position, image_id LIMIT 1
+                  ))"""
+_ALBUM_SUMMARY = f"""SELECT a.id, a.name, a.journey, a.layout_draft, a.created_at, a.updated_at,
                           (SELECT COUNT(*) FROM album_photo WHERE album_id = a.id) AS photo_count,
-                          COALESCE(a.cover_image_id, (
-                              SELECT image_id FROM album_photo WHERE album_id = a.id
-                              ORDER BY position, image_id LIMIT 1
-                          )) AS cover_image_id
+                          {_ALBUM_COVER} AS cover_image_id,
+                          (SELECT content_hash FROM image WHERE id = {_ALBUM_COVER}) AS cover_content_hash
                    FROM album a"""
 
 
@@ -56,6 +59,8 @@ def _settings(value: dict | None, *, max_bytes: int = MAX_ALBUM_SETTINGS_BYTES) 
 
 def _serialize(row) -> dict:
     album = dict(row)
+    # The cover's thumbnail URL version lets the browser keep it until the photo changes.
+    album["cover_thumbnail_version"] = photo_thumbnail_version(album.pop("cover_content_hash"))
     for key in ("journey", "layout_draft"):
         if album[key] is not None:
             album[key] = json.loads(album[key])

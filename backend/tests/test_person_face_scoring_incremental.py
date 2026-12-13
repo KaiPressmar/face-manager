@@ -428,6 +428,18 @@ class IncrementalScoringTest(unittest.TestCase):
         self.assertTrue(scoring.refresh_person_face_scores())
         self.assertEqual(self._assert_equal_to_full().stats["mode"], "full")
 
+    def test_reads_pause_an_incremental_pass_only_briefly(self):
+        library = self._small_library(np.random.default_rng(20), named_per_person=45, unnamed=200)
+        self._import(library, np.random.default_rng(21), [])
+        with patch.object(scoring, "YieldingPass", wraps=scoring.YieldingPass) as gate:
+            self.assertTrue(scoring.refresh_person_face_scores())
+        self.assertEqual(gate.call_args.kwargs["max_pause_seconds"], scoring.INCREMENTAL_MAX_PAUSE_SECONDS)
+        scoring.reset_person_face_scores()
+        self._import(library, np.random.default_rng(22), [])
+        with patch.object(scoring, "YieldingPass", wraps=scoring.YieldingPass) as gate:
+            self.assertTrue(scoring.refresh_person_face_scores())
+        self.assertIsNone(gate.call_args.kwargs["max_pause_seconds"])
+
     def test_verify_mode_logs_a_mismatch(self):
         library = self._small_library(np.random.default_rng(17), named_per_person=45, unnamed=200)
         self._import(library, np.random.default_rng(18), [])
