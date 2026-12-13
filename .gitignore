@@ -7,6 +7,7 @@ build
 dist
 backend/.venv
 backend/db/logs/
+backend/db/cache/
 __pycache__
 *.sqlite
 *.sqlite-*

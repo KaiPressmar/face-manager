@@ -577,12 +577,12 @@ class PersonFaceScoringTest(unittest.TestCase):
         with patch.object(scoring, "_compute", side_effect=AssertionError):
             anna = self._entry(self._refresh(), self.anna)
         # Decisions after loading apply at once: the stored scores never outrank the library.
-        self._sql("UPDATE face SET cluster_id = ? WHERE id = ?", (self._sql(
-            "SELECT cluster_id FROM face WHERE id = ?", (self.anna_faces[0],))[0][0], self.single[0]))
+        [(anna_cluster,)] = self._sql("SELECT cluster_id FROM face WHERE id = ?", (self.anna_faces[0],))
+        self._sql("UPDATE face SET cluster_id = ? WHERE id = ?", (anna_cluster, self.single[0]))
         self._sql("INSERT INTO person_batch_dismissal(face_id, person_id) VALUES (?, ?)", (self.open_ben[0], self.ben))
         listing = scoring.get_person_batch_suggestions()
-        self.assertEqual(sorted(face for group in self._entry(listing, self.anna)["groups"] for face in group["face_ids"]),
-                         sorted(self.pair))
+        proposed = [face for group in self._entry(listing, self.anna)["groups"] for face in group["face_ids"]]
+        self.assertEqual(sorted(proposed), sorted(self.pair))
         self.assertIsNone(self._entry(listing, self.ben))
         with ExitStack() as stack:
             endpoints = self._endpoints(stack)

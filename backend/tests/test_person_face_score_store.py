@@ -90,6 +90,7 @@ class PersonFaceScoreStoreTest(unittest.TestCase):
             lambda data: gzip.compress(gzip.decompress(data).rsplit(b"\n", 2)[0] + b"\n"),  # No end marker.
             lambda data: gzip.compress(gzip.decompress(data).replace(b'["proposals",2,[[7', b'["proposals",2,[[')),
             lambda data: gzip.compress(gzip.decompress(data).replace(b'["named"', b'["mystery"')),
+            lambda data: gzip.compress(gzip.decompress(data).replace(b'["outliers",3,[]]\n', b"")),  # A lost record.
         ]
         for damage in damages:
             store.save_snapshot(original)

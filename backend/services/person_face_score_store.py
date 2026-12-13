@@ -165,13 +165,13 @@ def _lines(handle):
 def _decode(lines, header, epoch, generation, inputs):
     scoring = _scoring()
     proposals, outliers, foreign_groups, named = {}, {}, {}, {}
-    count = 1
+    count = 1  # The header.
     for kind, person_id, items in lines:
-        count += 1
         if kind == "end":
-            if items != count - 1:
+            if items != count:
                 raise _Unusable("record count differs")
             break
+        count += 1
         if kind == "named":
             named.update((int(face_id), tuple(key)) for face_id, key in items)
             continue
