@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import sqlite3
 import sys
@@ -173,7 +174,8 @@ class AppCache:
         generation it started in, so a caller arriving after an invalidation
         loads again, and a value loaded across an invalidation is handed to the
         callers that joined before it but never stored. A loader error reaches
-        every waiter of that flight and is never cached.
+        every waiter of that flight (as a copy of the same type, chained to the
+        original) and is never cached.
 
         Loaders and waits run outside the cache lock. A thread that is running a
         loader never waits for another flight (it loads nested keys itself), so
@@ -200,10 +202,26 @@ class AppCache:
                 if flight.error is None:
                     return flight.value
                 if isinstance(flight.error, Exception):
-                    raise flight.error
+                    waiter_error = self._waiter_error(flight.error)
+                    if waiter_error is flight.error:
+                        raise waiter_error
+                    raise waiter_error from flight.error
                 # The leader was interrupted (for example by SystemExit): load anew.
                 continue
             return self._lead_flight(key, flight, loader, ttl_seconds, tags, size_bytes)
+
+    @staticmethod
+    def _waiter_error(error: Exception) -> Exception:
+        """Return a private copy of the leader's error for one waiter.
+
+        Raising the shared instance in several threads would let each raise
+        append to its traceback and chain. Exceptions that cannot be copied
+        are shared as a fallback.
+        """
+        try:
+            return copy.copy(error).with_traceback(None)
+        except Exception:
+            return error
 
     def _lead_flight(
         self,

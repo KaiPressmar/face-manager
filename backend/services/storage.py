@@ -714,7 +714,7 @@ def _resolve_person_id(cur, person_name: str) -> int:
             (normalized_person_name,),
         )
         person_id = cur.lastrowid
-        sync_person_name_parts(cur, person_id)
+        sync_person_name_parts(cur, person_id, entered=True)
         return person_id
 
     placeholders = ",".join("?" for _ in duplicate_person_ids)

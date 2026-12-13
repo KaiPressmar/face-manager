@@ -327,6 +327,81 @@ class PhotoWorkTest(unittest.TestCase):
                     self.assertTrue(first)
                     self.assertFalse(second)
 
+    def _headroom_in(self, root: Path, membership: Path):
+        cgroup_paths = photo_work._cgroup_paths
+        with patch.object(photo_work, "_cgroup_paths", side_effect=lambda kind: cgroup_paths(kind, root, membership)):
+            return photo_work._cgroup_memory_headroom()
+
+    @staticmethod
+    def _write(path: Path, text: object):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(text), encoding="ascii")
+
+    @unittest.skipUnless(photo_work.sys.platform == "linux", "cgroups are Linux-specific")
+    def test_cgroup_v2_headroom_ignores_reclaimable_page_cache(self):
+        mib = photo_work._MIB
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write(root / "membership", "0::/job\n")
+            group = root / "job"
+            self._write(group / "memory.max", 4096 * mib)
+            self._write(group / "memory.current", 1500 * mib)
+            self._write(group / "memory.stat", f"anon 1\nactive_file {900 * mib}\ninactive_file {1000 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 3596)
+            # Unreadable or missing values subtract nothing.
+            for text in ("", "anon 1\n", "inactive_file\n", "inactive_file abc\n", f"inactive_file {'9' * 21}\n",
+                         f"total_inactive_file {1000 * mib}\n"):
+                self._write(group / "memory.stat", text)
+                self.assertEqual(self._headroom_in(root, root / "membership"), 2596, text)
+            (group / "memory.stat").unlink()
+            self.assertEqual(self._headroom_in(root, root / "membership"), 2596)
+            # More cache than usage never grows the headroom beyond the limit.
+            self._write(group / "memory.stat", f"inactive_file {9000 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 4096)
+
+    @unittest.skipUnless(photo_work.sys.platform == "linux", "cgroups are Linux-specific")
+    def test_cgroup_v1_headroom_uses_total_inactive_file_only(self):
+        mib = photo_work._MIB
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write(root / "membership", "4:memory:/job\n")
+            group = root / "memory" / "job"
+            self._write(group / "memory.limit_in_bytes", 4096 * mib)
+            self._write(group / "memory.usage_in_bytes", 1500 * mib)
+            self._write(group / "memory.stat", f"inactive_file {200 * mib}\ntotal_inactive_file {1000 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 3596)
+            self._write(group / "memory.stat", f"inactive_file {1000 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 2596)
+
+    @unittest.skipUnless(photo_work.sys.platform == "linux", "cgroups are Linux-specific")
+    def test_cgroup_headroom_subtracts_cache_per_group_and_keeps_the_tightest_limit(self):
+        mib = photo_work._MIB
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write(root / "membership", "0::/parent/child\n")
+            child, parent = root / "parent" / "child", root / "parent"
+            self._write(child / "memory.max", "max")
+            self._write(child / "memory.current", 500 * mib)
+            self._write(parent / "memory.max", 2000 * mib)
+            self._write(parent / "memory.current", 1800 * mib)
+            self._write(root / "memory.max", "max")
+            self._write(root / "memory.current", 1900 * mib)
+            # Cache of the child must not be credited to the parent.
+            self._write(child / "memory.stat", f"inactive_file {400 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 200)
+            self._write(parent / "memory.stat", f"inactive_file {1000 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 1200)
+
+    @unittest.skipUnless(photo_work.sys.platform == "linux", "cgroups are Linux-specific")
+    def test_cgroup_headroom_without_limit_is_unchanged_by_page_cache(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write(root / "membership", "0::/job\n")
+            self._write(root / "job" / "memory.max", "max")
+            self._write(root / "job" / "memory.current", 100 * photo_work._MIB)
+            self._write(root / "job" / "memory.stat", f"inactive_file {50 * photo_work._MIB}\n")
+            self.assertIsNone(self._headroom_in(root, root / "membership"))
+
     def test_import_retries_a_denied_slot_when_release_precedes_wait(self):
         from contextlib import contextmanager
         from threading import Event

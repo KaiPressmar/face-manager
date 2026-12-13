@@ -97,7 +97,7 @@ def _rename_person_in_transaction(cur, person_id, normalized_name, expected_targ
         clear_person_rejection(cur, moved_faces, canonical_person_id)
         cur.execute("DELETE FROM person WHERE id = ?", (person_id,))
     # A merge target keeps its parts; a renamed person is split again.
-    sync_person_name_parts(cur, canonical_person_id)
+    sync_person_name_parts(cur, canonical_person_id, entered=canonical_person_id == person_id)
     return canonical_person_id
 
 
@@ -443,6 +443,34 @@ def list_person_directory(
         load_page,
         ttl_seconds=QUERY_CACHE_TTL_SECONDS,
         tags={QUERY_CACHE_TAG_IMAGES, QUERY_CACHE_TAG_PERSONS},
+    )
+
+
+def person_review_counts() -> dict:
+    """Count open review work from stored rows only, without building the cluster overview.
+
+    ``open_groups`` are groups with active faces and no person; ``suggestions``
+    are published person suggestions for such groups. Both are hints for the
+    "Gesichter prüfen" entry, not a replacement for the review lists.
+    """
+    from .person_suggestions import _PUBLISHED_PERSON_SUGGESTIONS
+
+    def load_counts():
+        with closing(get_conn()) as conn:
+            conn.execute("BEGIN")
+            groups = conn.execute(
+                """SELECT COUNT(DISTINCT f.cluster_id) FROM face f JOIN cluster c ON c.id = f.cluster_id
+                   WHERE f.review_status = ? AND c.person_id IS NULL""",
+                (FACE_REVIEW_STATUS_ACTIVE,),
+            ).fetchone()[0]
+            suggestions = conn.execute(f"SELECT COUNT(*) FROM ({_PUBLISHED_PERSON_SUGGESTIONS})").fetchone()[0]
+        return {"open_groups": int(groups), "suggestions": int(suggestions)}
+
+    return app_cache.get_or_set(
+        ("person_review_counts",),
+        load_counts,
+        ttl_seconds=QUERY_CACHE_TTL_SECONDS,
+        tags={QUERY_CACHE_TAG_CLUSTERS, QUERY_CACHE_TAG_IMAGES, QUERY_CACHE_TAG_PERSONS},
     )
 
 

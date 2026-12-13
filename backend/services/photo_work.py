@@ -65,17 +65,31 @@ def _cgroup_cpu_limit() -> int | None:
     return min(limits, default=None)
 
 
+def _cgroup_inactive_file(path: Path, unified: bool) -> int:
+    """Reclaimable page cache of one group, 0 when it cannot be read reliably."""
+    # v1 `inactive_file` covers only the group itself; `total_inactive_file` includes children.
+    key = "inactive_file" if unified else "total_inactive_file"
+    for line in _read_file(path / "memory.stat").splitlines():
+        fields = line.split()
+        if len(fields) == 2 and fields[0] == key:
+            return int(fields[1]) if fields[1].isdecimal() and len(fields[1]) <= 20 else 0
+    return 0
+
+
 def _cgroup_memory_headroom() -> int | None:
     remaining = []
     for path, unified in _cgroup_paths("memory"):
         usage = _read_file(path / ("memory.current" if unified else "memory.usage_in_bytes")).split()
         if len(usage) != 1 or not usage[0].isdecimal() or len(usage[0]) > 20:
             continue
+        # Page cache counts as usage but the kernel gives it back on demand.
+        used = int(usage[0])
+        used -= min(_cgroup_inactive_file(path, unified), used)
         ceilings = ("memory.max", "memory.high") if unified else ("memory.limit_in_bytes",)
         for name in ceilings:
             limit = _read_file(path / name).split()
             if len(limit) == 1 and limit[0].isdecimal() and len(limit[0]) <= 20:
-                remaining.append(max(0, (int(limit[0]) - int(usage[0])) // _MIB))
+                remaining.append(max(0, (int(limit[0]) - used) // _MIB))
     return min(remaining, default=None)
 
 

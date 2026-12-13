@@ -411,7 +411,8 @@ def _restore_created_people(cur, action_id):
             continue
         _require_free_person_name(cur, name, person_id)
         cur.execute("INSERT INTO person(id, name) VALUES (?, ?)", (person_id, name))
-        sync_person_name_parts(cur, person_id)
+        # Recorded people were created from a typed name, so they get the flag they had back.
+        sync_person_name_parts(cur, person_id, entered=True)
 
 
 def _history_head(cur, undone, *, with_states=False):

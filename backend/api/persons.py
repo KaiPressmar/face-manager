@@ -18,6 +18,7 @@ from ..services.person_directory import (
     get_person_faces,
     list_person_directory,
     list_persons,
+    person_review_counts,
     preview_person_names,
     rename_person,
     update_person_names,
@@ -111,7 +112,11 @@ def create_persons_router(
         needs_review: bool = False,
     ):
         generation = library.get_generation()
-        result = list_person_directory(search, limit, offset, needs_review=needs_review)
+        # The page is shared through the cache, so the counts are added to a copy.
+        result = {
+            **list_person_directory(search, limit, offset, needs_review=needs_review),
+            "review_counts": person_review_counts(),
+        }
         library.get_generation(generation)
         return result
 

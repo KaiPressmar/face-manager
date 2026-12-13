@@ -120,12 +120,35 @@ class SingleFlightTest(unittest.TestCase):
         self.finish(leader, *(thread for thread, _ in waiters))
 
         self.assertIs(outcome["error"], error)
-        for _, result in waiters:
-            self.assertIs(result["error"], error)
+        copies = [result["error"] for _, result in waiters]
+        for copied in copies:
+            self.assertIs(type(copied), sqlite3.OperationalError)
+            self.assertIsNot(copied, error)
+            self.assertIs(copied.__cause__, error)
+            self.assertEqual(copied.args, error.args)
+        self.assertEqual(len({id(copied) for copied in copies}), len(copies))
         self.assertEqual(calls, ["photos"])
         self.assertEqual(cache._inflight, {})
         self.assertIsNone(cache.get("photos"))
         self.assertEqual(cache.get_or_set("photos", lambda: "reloaded"), "reloaded")
+
+    def test_waiters_share_the_original_error_when_it_cannot_be_copied(self):
+        class Uncopyable(Exception):
+            def __init__(self, first, second):
+                super().__init__(first)
+                self.second = second
+
+        cache = AppCache()
+        error = Uncopyable("first", "second")
+        leader, outcome, release, _, done = self.start_blocked_load(cache, "photos", error=error)
+        waiters = self.join_waiters(cache, "photos", 2, done)
+        release.set()
+        self.finish(leader, *(thread for thread, _ in waiters))
+
+        self.assertIs(outcome["error"], error)
+        for _, result in waiters:
+            self.assertIs(result["error"], error)
+        self.assertEqual(cache._inflight, {})
 
     def test_waiters_load_again_when_the_leader_is_interrupted(self):
         class Interrupted(BaseException):

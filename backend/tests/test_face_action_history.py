@@ -369,6 +369,21 @@ class FaceActionHistoryTest(unittest.TestCase):
         self.assertEqual(self.people(), known)
         self.assertEqual(self.faces(), original)
 
+    def test_redo_restores_the_review_mark_the_person_was_created_with(self):
+        def review_marks():
+            with closing(schema.get_conn()) as connection:
+                return {row[0]: row[1] for row in connection.execute("SELECT name, name_needs_review FROM person")}
+
+        self.assign_new([1], "Tante Berta")
+        self.assign_new([2], "Anna Maria Müller")
+        created = {name: review_marks()[name] for name in ("Tante Berta", "Anna Maria Müller")}
+        self.assertEqual(created, {"Tante Berta": 0, "Anna Maria Müller": 1})
+        for _ in range(2):
+            self.replay()
+        for _ in range(2):
+            self.replay(redo=True)
+        self.assertEqual({name: review_marks()[name] for name in created}, created)
+
     def test_existing_people_are_never_removed(self):
         self.assign_new([1], "Ben")
         self.replay()
