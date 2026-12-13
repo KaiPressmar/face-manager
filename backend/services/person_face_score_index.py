@@ -66,7 +66,10 @@ MAX_RESCORED_SHARE = 0.4
 # Index memory grows with the faces; libraries beyond this always score in full.
 INDEX_MAX_FACES = 500_000
 VERIFY_ENVIRONMENT = "FACE_MANAGER_VERIFY_INCREMENTAL_SCORES"
-FLOAT_TOLERANCE = 1e-5
+# Fields rounded to 4 decimals move one step (1e-4) when the raw value moves by a
+# float32 ulp across a rounding edge. Some BLAS kernels (OpenBLAS on AVX2: Haswell,
+# Zen) give such last-bit differences by product shape, so allow one step.
+FLOAT_TOLERANCE = 1.5e-4
 logger = logging.getLogger("face_manager.person_face_score_index")
 
 
@@ -75,7 +78,9 @@ def similarities(queries: np.ndarray, references: np.ndarray) -> np.ndarray:
 
     A product with a single row or column, or a small one, takes another BLAS
     path whose results differ in the last bits (OpenBLAS: up to about 1,200
-    result values); pad such operands with zero rows and slice.
+    result values); pad such operands with zero rows and slice. Some kernels
+    (OpenBLAS on AVX2) still differ in the last bit by position in the product,
+    so callers compare results within ``FLOAT_TOLERANCE``, never bit for bit.
     """
     rows, columns = len(queries), len(references)
     if rows == 0 or columns == 0:

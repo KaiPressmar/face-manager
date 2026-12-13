@@ -490,13 +490,14 @@ class IncrementalScoringTest(unittest.TestCase):
         batch = self._full()
         with patch.object(scoring, "_QUERY_CHUNK", 100):
             chunked = self._full()
-        self.assertEqual(score_index.snapshot_differences(chunked, batch, tolerance=0.0), [])
-        self.assertTrue(np.array_equal(chunked.index.queries.tau, batch.index.queries.tau))
+        # Same votes, ids and order; floats agree within the tolerance (last bits may differ by kernel).
+        self.assertEqual(score_index.snapshot_differences(chunked, batch), [])
+        self.assertTrue(np.allclose(chunked.index.queries.tau, batch.index.queries.tau, rtol=0.0, atol=1e-6))
         vectors = np.vstack([library.near(library.centres[0], 0.03) for _ in range(5)])
         references = np.vstack([library.near(library.centres[0], 0.03) for _ in range(7)])
         together = score_index.similarities(vectors, references)
-        self.assertTrue(np.array_equal(score_index.similarities(vectors[2:3], references), together[2:3]))
-        self.assertTrue(np.array_equal(score_index.similarities(vectors, references[4:5]), together[:, 4:5]))
+        self.assertTrue(np.allclose(score_index.similarities(vectors[2:3], references), together[2:3], rtol=0.0, atol=1e-6))
+        self.assertTrue(np.allclose(score_index.similarities(vectors, references[4:5]), together[:, 4:5], rtol=0.0, atol=1e-6))
 
     def test_without_an_index_the_next_pass_is_full(self):
         library = self._small_library(np.random.default_rng(15), named_per_person=45, unnamed=200)
