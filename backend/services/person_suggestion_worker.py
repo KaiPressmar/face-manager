@@ -23,6 +23,7 @@ class PersonSuggestionWorker:
         interval_seconds: float = 5.0,
         name: str = "person-suggestions",
         work_slot: Callable[[], AbstractContextManager[bool]] = lambda: nullcontext(True),
+        prepare: Callable[[Callable[[], bool]], object] | None = None,
     ) -> None:
         self._is_ready = is_ready
         self._refresh = refresh
@@ -30,6 +31,9 @@ class PersonSuggestionWorker:
         self._interval = max(0.01, interval_seconds)
         self._name = name
         self._work_slot = work_slot
+        # Reads each start needs before its first pass, outside the work slot;
+        # given a callable that turns false once the worker stops.
+        self._prepare = prepare
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._stop = threading.Event()
@@ -84,6 +88,11 @@ class PersonSuggestionWorker:
     def _run(self) -> None:
         publish_pending = False
         try:
+            if self._prepare is not None:
+                try:
+                    self._prepare(lambda: not self._stop.is_set())
+                except Exception:
+                    logger.exception("Could not prepare %s", self._name)
             while True:
                 self._wake.clear()
                 if self._stop.is_set():

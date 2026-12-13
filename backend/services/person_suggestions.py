@@ -1,5 +1,7 @@
 """Conservative proposals that match unassigned groups to known people."""
 
+import base64
+import binascii
 import json
 import logging
 import sqlite3
@@ -649,6 +651,45 @@ def _remember_published_inputs(read, state, epoch, can_continue) -> None:
         _published_inputs = inputs  # Inputs of a replaced library never describe its generation.
 
 
+def remember_published_person_suggestion_inputs(may_continue=None) -> bool:
+    """Learn the inputs of the published generation as soon as a library opens.
+
+    Until this process knows them, a change that no accept tracked, such as a
+    regroup, hides every published proposal until the next pass publishes (see
+    ``_named_changes``), and that pass waits behind face scores and the regroup.
+    Learning them at once keeps proposals of unchanged people reviewable. Once the
+    generation moved on, its inputs can no longer be read and nothing changes.
+    """
+    epoch = _person_suggestion_epoch
+
+    def can_continue():
+        return epoch == _person_suggestion_epoch and (may_continue is None or may_continue())
+
+    with sqlite_busy_timeout(100), closing(get_conn()) as read:
+        try:
+            read.execute("BEGIN")
+            state = _person_suggestion_generation(read)
+            if state is None or state["pending"]:
+                return False
+            _remember_published_inputs(read, state, epoch, can_continue)
+            return _published_basis(state, epoch) is not None
+        except sqlite3.OperationalError as error:
+            if not sqlite_is_busy(error):
+                raise
+            return False
+
+
+def suggestion_read_patience(patience: float) -> float:
+    """How long reads alone may keep a suggestion pass from starting.
+
+    While no face scores are published, "Pro Person" shows nothing: someone is
+    waiting, so the first pass starts at once and does not yield to reads.
+    """
+    from .person_face_scoring import person_face_scores_published  # It imports this module.
+
+    return patience if person_face_scores_published() else 0.0
+
+
 def refresh_person_suggestions_in_background(can_publish, may_continue) -> bool:
     """Run one background pass; the worker retries a busy library on its next wake."""
     with sqlite_busy_timeout(100):
@@ -681,6 +722,61 @@ def _proposal_token(row, epoch: str | None = None) -> str:
     return f"{epoch or _person_suggestion_epoch}.{row['snapshot_token']}"
 
 
+# The order of the listing; the unique cluster id makes it total for keyset paging.
+_PERSON_SUGGESTION_ORDER = "p.name COLLATE NOCASE, s.confidence DESC, s.face_count DESC, s.cluster_id"
+_AFTER_PERSON_SUGGESTION = """
+    AND (p.name COLLATE NOCASE > ? OR p.name COLLATE NOCASE = ? AND (
+         s.confidence < ? OR s.confidence = ? AND (s.face_count < ? OR s.face_count = ? AND s.cluster_id > ?)))
+"""
+PERSON_SUGGESTION_PAGE_LIMIT = 200
+
+
+def encode_person_suggestion_cursor(row) -> str:
+    """An opaque position after ``row`` in the listing order."""
+    key = [row["person_name"], float(row["confidence"]), int(row["face_count"]), int(row["cluster_id"])]
+    return base64.urlsafe_b64encode(json.dumps(key, ensure_ascii=False).encode()).decode().rstrip("=")
+
+
+def decode_person_suggestion_cursor(cursor: str) -> tuple:
+    """Return (name, confidence, face count, cluster id); ValueError for anything else."""
+    try:
+        key = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+    except (binascii.Error, UnicodeDecodeError, ValueError) as error:
+        raise ValueError("invalid cursor") from error
+    if not (
+        isinstance(key, list) and len(key) == 4 and isinstance(key[0], str)
+        and isinstance(key[1], (int, float)) and not isinstance(key[1], bool)
+        and all(isinstance(value, int) and not isinstance(value, bool) for value in key[2:])
+    ):
+        raise ValueError("invalid cursor")
+    return key[0], float(key[1]), key[2], key[3]
+
+
+def _person_suggestion_item(row, epoch: str, *, summary: bool) -> dict:
+    face_ids = json.loads(row["eligible_face_ids"])
+    item = {
+        "cluster_id": int(row["cluster_id"]),
+        "person_id": int(row["person_id"]),
+        "person_name": row["person_name"],
+        "confidence": float(row["confidence"]),
+        "best_distance": float(row["best_distance"]),
+        "runner_up_margin": float(row["runner_up_margin"]),
+        "support_count": int(row["support_count"]),
+        "face_count": int(row["face_count"]),
+        "support_ratio": float(row["support_ratio"]),
+        "recommended": row["proposal_kind"] == "group" and float(row["confidence"]) >= 0.72,
+        "proposal_kind": row["proposal_kind"],
+        "independent_capture_count": int(row["independent_capture_count"]),
+        "proposal_token": _proposal_token(row, epoch),
+        "face_ids": face_ids,
+        "preview_face_ids": face_ids[:_PERSON_SUGGESTION_PREVIEW_LIMIT],
+        "reference_face_ids": json.loads(row["reference_face_ids"]),
+    }
+    if summary:
+        del item["face_ids"]
+    return item
+
+
 def list_person_suggestions() -> list[dict]:
     """Return current snapshots without presenting other cluster faces as evidence."""
     suggestions, _, _, _ = get_person_suggestion_snapshot()
@@ -690,7 +786,21 @@ def list_person_suggestions() -> list[dict]:
 def get_person_suggestion_snapshot(
     *, person_id: int | None = None, limit: int | None = None,
 ) -> tuple[list[dict], bool, str, bool]:
-    """Read published suggestions and whether they can still be reviewed.
+    """Read published suggestions and whether they can still be reviewed (see ``get_person_suggestion_page``)."""
+    page = get_person_suggestion_page(person_id=person_id, limit=limit)
+    return page["items"], page["pending"], page["library_id"], page["reviewable"]
+
+
+def get_person_suggestion_page(
+    *, person_id: int | None = None, cluster_id: int | None = None, limit: int | None = None,
+    after: tuple | None = None, summary: bool = False,
+) -> dict:
+    """Read one page of published suggestions and whether they can still be reviewed.
+
+    Pages follow the listing order; ``after`` is a decoded cursor. ``total``
+    counts every listed suggestion and ``generation`` names the published
+    generation: when it differs from an earlier page, paging starts over.
+    ``summary`` leaves out ``face_ids``; one suggestion by ``cluster_id`` has them.
 
     Only the epoch is read under the lock: a long list must not keep accepts and
     undos (which wait briefly for that lock) busy. A publication meanwhile is
@@ -704,45 +814,48 @@ def get_person_suggestion_snapshot(
         conn.execute("BEGIN")
         state = _person_suggestion_generation(conn)
         pending = bool(state["pending"])
+        page = {
+            "items": [], "pending": pending, "library_id": epoch, "reviewable": False, "total": 0,
+            "generation": int(state["processed_generation"]), "next_cursor": None,
+        }
         changes = None
         if not (state["unchanged_references"] or state["continuing_review"]):
             changes = _named_changes(conn, state, epoch)
             if changes is None:
-                return [], pending, epoch, False
-        unchanged = f"AND {_UNCHANGED_SUGGESTION_MEMBERSHIP}" if pending else ""
-        person_filter = "AND s.person_id = ?" if person_id is not None else ""
-        parameters = (person_id,) if person_id is not None else ()
+                return page
+        page["reviewable"] = True
+        filters = f"AND {_UNCHANGED_SUGGESTION_MEMBERSHIP}" if pending else ""
+        parameters = ()
+        if person_id is not None:
+            filters += " AND s.person_id = ?"
+            parameters += (person_id,)
+        if cluster_id is not None:
+            filters += " AND s.cluster_id = ?"
+            parameters += (cluster_id,)
         if changes is not None and changes.blocked:
-            person_filter += " AND s.person_id NOT IN (SELECT value FROM json_each(?))"
+            filters += " AND s.person_id NOT IN (SELECT value FROM json_each(?))"
             parameters += (json.dumps(sorted(changes.blocked)),)
+        position, position_parameters = "", ()
+        if after is not None:
+            name, confidence, face_count, last_cluster = after
+            position = _AFTER_PERSON_SUGGESTION
+            position_parameters = (name, name, confidence, confidence, face_count, face_count, last_cluster)
         rows = conn.execute(
-            f"""{_PUBLISHED_PERSON_SUGGESTIONS} {unchanged} {person_filter}
-                ORDER BY p.name COLLATE NOCASE, s.confidence DESC, s.face_count DESC, s.cluster_id
-                LIMIT ?""",
-            (*parameters, limit if limit is not None else -1),
-        )
-        result = []
-        for row in rows:
-            face_ids = json.loads(row["eligible_face_ids"])
-            result.append({
-                "cluster_id": int(row["cluster_id"]),
-                "person_id": int(row["person_id"]),
-                "person_name": row["person_name"],
-                "confidence": float(row["confidence"]),
-                "best_distance": float(row["best_distance"]),
-                "runner_up_margin": float(row["runner_up_margin"]),
-                "support_count": int(row["support_count"]),
-                "face_count": int(row["face_count"]),
-                "support_ratio": float(row["support_ratio"]),
-                "recommended": row["proposal_kind"] == "group" and float(row["confidence"]) >= 0.72,
-                "proposal_kind": row["proposal_kind"],
-                "independent_capture_count": int(row["independent_capture_count"]),
-                "proposal_token": _proposal_token(row, epoch),
-                "face_ids": face_ids,
-                "preview_face_ids": face_ids[:_PERSON_SUGGESTION_PREVIEW_LIMIT],
-                "reference_face_ids": json.loads(row["reference_face_ids"]),
-            })
-        return result, pending, epoch, True
+            f"""{_PUBLISHED_PERSON_SUGGESTIONS} {filters} {position}
+                ORDER BY {_PERSON_SUGGESTION_ORDER} LIMIT ?""",
+            (*parameters, *position_parameters, -1 if limit is None else limit + 1),
+        ).fetchall()
+        if limit is not None and len(rows) > limit:
+            rows = rows[:limit]
+            page["next_cursor"] = encode_person_suggestion_cursor(rows[-1])
+        if limit is None and after is None:
+            page["total"] = len(rows)
+        else:
+            (page["total"],) = conn.execute(
+                f"SELECT COUNT(*) FROM ({_PUBLISHED_PERSON_SUGGESTIONS} {filters})", parameters,
+            ).fetchone()
+        page["items"] = [_person_suggestion_item(row, epoch, summary=summary) for row in rows]
+        return page
 
 
 def _require_person_suggestion(cur, cluster_id: int, proposal_token: str, state, changes):

@@ -31,7 +31,9 @@ def create_person_batch_router(
     notify_clusters_changed,
     mark_cluster_assignments_dirty,
     reset_import_resources,
+    wake_person_suggestions=lambda: None,
 ):
+    """``wake_person_suggestions`` starts a waiting suggestion worker at once."""
     router = APIRouter()
 
     @router.get("/api/person-batch-suggestions")
@@ -49,6 +51,8 @@ def create_person_batch_router(
             person_id=person_id, limit=limit, offset=offset, group_limit=group_limit, group_offset=group_offset,
         )
         library.get_generation(generation)
+        if not result["reviewable"]:
+            wake_person_suggestions()  # Nothing published yet: someone waits for the first pass.
         response.headers[BATCH_PENDING_HEADER] = "1" if result["pending"] else "0"
         response.headers[BATCH_REVIEWABLE_HEADER] = "1" if result["reviewable"] else "0"
         response.headers[ASSIGNMENT_LIBRARY_ID_HEADER] = result["library_id"]

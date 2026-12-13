@@ -941,6 +941,56 @@ export async function fetchFaceImage(faceId: number, proposalToken: string, sign
   return requestJson(`${API_BASE}/faces/${faceId}/image?${query}`, { signal }, "Das Foto konnte nicht geöffnet werden.");
 }
 
+function appendImageSelectionParams(params: URLSearchParams, selection?: GeoPhotoSelection) {
+  if (selection?.bounds) {
+    Object.entries(selection.bounds).forEach(([key, value]) => params.set(key, String(value)));
+  }
+  if (selection?.from_date) params.set("from_date", selection.from_date);
+  if (selection?.to_date) params.set("to_date", selection.to_date);
+  if (selection?.album_id) params.set("album_id", selection.album_id);
+  if (selection?.favorites_only) params.set("favorites_only", "true");
+}
+
+/**
+ * Photos per month of their file date ("Dateidatum"), in the order of the photo list.
+ * `offset` is the list offset of a bucket's first photo; `month` is null for photos without a file date.
+ */
+export interface ImageTimeline {
+  sort_by: "date" | "folder";
+  sort_direction: "desc" | "asc";
+  total: number;
+  buckets: { month: string | null; count: number; offset: number }[];
+  /** Changes when the library or the buckets change, so remembered offsets can be refetched. */
+  generation: string;
+}
+
+/** Month buckets for the same filters as `fetchImages`. Explicit photo lists have no timeline. */
+export async function fetchImageTimeline({
+  folders = [],
+  persons = [],
+  search,
+  faceStatuses = [],
+  selection,
+  sortBy = "date",
+  sortDirection = "desc",
+  signal,
+}: Omit<FetchImagesParams, "limit" | "offset" | "prefetch"> = {}): Promise<ImageTimeline> {
+  if (selection?.image_ids !== undefined) throw new Error("Für diese Auswahl gibt es keine Zeitleiste.");
+  const params = new URLSearchParams();
+  folders.forEach((folder) => params.append("folders", folder));
+  persons.forEach((person) => params.append("persons", person));
+  if (search) params.set("search", search);
+  faceStatuses.forEach((status) => params.append("face_statuses", status));
+  params.set("sort_by", sortBy);
+  params.set("sort_direction", sortDirection);
+  params.set("all_photos", "true");
+  if (selection?.import_job_id) params.set("import_job_id", selection.import_job_id);
+  appendImageSelectionParams(params, selection);
+  const res = await apiFetch(`${API_BASE}/images/timeline?${params}`, { signal });
+  if (!res.ok) throw new Error(await readApiError(res, "Die Zeitleiste konnte nicht geladen werden."));
+  return await res.json();
+}
+
 export async function fetchImages({
   folders = [],
   persons = [],
@@ -974,13 +1024,7 @@ export async function fetchImages({
       signal,
     });
   } else {
-    if (selection?.bounds) {
-      Object.entries(selection.bounds).forEach(([key, value]) => params.set(key, String(value)));
-    }
-    if (selection?.from_date) params.set("from_date", selection.from_date);
-    if (selection?.to_date) params.set("to_date", selection.to_date);
-    if (selection?.album_id) params.set("album_id", selection.album_id);
-    if (selection?.favorites_only) params.set("favorites_only", "true");
+    appendImageSelectionParams(params, selection);
     res = await apiFetch(`${API_BASE}/images?${params}`, {
       signal,
       headers: prefetch ? { Purpose: "prefetch" } : undefined,

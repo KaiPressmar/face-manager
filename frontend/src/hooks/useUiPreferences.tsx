@@ -1,12 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { MapStyle } from "../components/map/WorldMap";
-import type { ImageGridSize } from "../components/people/ImageGrid";
+import type { FaceOverlayMode, ImageGridSize } from "../components/people/ImageGrid";
 import { API_BASE, apiFetch, LibraryRecoveryRequired, requiresLibraryRecovery } from "../utils/api";
 
 interface UiPreferences {
   map_style: MapStyle;
   map_country_names: boolean;
   image_grid_size: ImageGridSize;
+  photo_face_overlay_mode: FaceOverlayMode;
   photo_gallery_details_open: boolean;
   photo_gallery_details_width: "narrow" | "medium" | "wide";
   photo_work_idle_acceleration: boolean;
@@ -22,6 +23,7 @@ const defaults: UiPreferences = {
   map_style: "standard",
   map_country_names: false,
   image_grid_size: "medium",
+  photo_face_overlay_mode: "all",
   photo_gallery_details_open: false,
   photo_gallery_details_width: "medium",
   photo_work_idle_acceleration: false,

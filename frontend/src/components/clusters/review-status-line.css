@@ -1,0 +1,42 @@
+/* One reserved line for review notices: a message appearing or leaving never moves what is below. */
+.review-status-line {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  min-block-size: 3.25rem;
+  margin: 0 0 8px;
+  padding-block: 4px;
+  border-inline-start: 2px solid transparent;
+  font-size: var(--font-control);
+}
+
+.review-status-line.review-workflow-feedback {
+  padding-block: 4px;
+}
+
+.review-status-line__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The live region stays in the page while empty, but takes no room. */
+.review-status-line__text:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.review-status-line .secondary-button {
+  padding-block: 6px;
+}
+
+.review-status-line[data-kind="saving"],
+.review-status-line[data-kind="refreshing"] {
+  border-inline-start-color: var(--theme-border);
+  background: transparent;
+  color: var(--text-muted);
+}
