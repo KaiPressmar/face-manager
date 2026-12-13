@@ -644,7 +644,7 @@ async function startTabWaitsForProPerson(browser, errors, newPage, webBase) {
     { delay: 1_200, items: [entry], expected: 'Vorschläge' },
     { delay: 8_000, items: [entry], expected: 'Ohne Namen' },
     // The reviewer opens „Mehr“ before the start tab is decided: the area and the menu stay as they are.
-    { delay: 8_000, items: [entry], expected: 'Vorschläge', opensMore: true },
+    { delay: 4_500, items: [entry], expected: 'Vorschläge', opensMore: true },
   ]) {
     const page = await newPage(browser, 1280, 800, errors);
     let answered = false;
@@ -673,10 +673,13 @@ async function startTabWaitsForProPerson(browser, errors, newPage, webBase) {
         await more.press('Enter');
         await more.and(page.locator('[aria-expanded="true"]')).waitFor();
         await page.locator('.review-status-line').filter({ hasText: 'Prüfbereiche werden geladen …' }).waitFor({ state: 'hidden' });
-        await page.waitForTimeout(3_500); // past the budget: no late start tab
+        // Pro Person answers after the budget; the late answer must not choose a start tab any more.
+        for (const deadline = Date.now() + 8_000; !answered && Date.now() < deadline;) await page.waitForTimeout(50);
+        assert.ok(answered, 'Pro Person never answered');
         assert.equal(await more.getAttribute('aria-expanded'), 'true', 'A late start tab closed the open „Mehr“ menu');
         await tabs.getByRole('button', { name: /^Vorschläge\b/ }).and(page.locator('[aria-current="page"]')).waitFor({ timeout: 1_000 })
           .catch(() => assert.fail('A late start tab switched the area after the reviewer acted'));
+        await page.getByRole('group', { name: 'Vorschläge anzeigen' }).getByRole('button', { name: /^Pro Person 1$/ }).waitFor();
         continue;
       }
       const seen = await page.evaluate((watchMs) => new Promise((resolve) => {
