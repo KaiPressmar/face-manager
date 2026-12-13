@@ -512,7 +512,8 @@ const ClusterList: React.FC<ClusterListProps> = ({
             return <button type="button" className="cluster-selection-status__link"
               disabled={!allChosen && plan.add.length === 0}
               title={!allChosen && plan.limitedBy ? groupLimitText(plan.limitedBy) : undefined}
-              onClick={() => onSelectGroups(allChosen ? visibleIds : plan.add, !allChosen)}>
+              // The page applies the same plan to all visible groups, so it can name the limit that stopped it.
+              onClick={() => onSelectGroups(visibleIds, !allChosen)}>
               {allChosen ? "Sichtbare abwählen" : selectGroupsLabel(visibleIds.length, plan, chosen.size)}
             </button>;
           })()}

@@ -534,18 +534,28 @@ async function startTabWaitsForProPerson(browser, errors, newPage, webBase) {
       });
       const started = Date.now();
       await page.goto(webBase + '/#/gesichter-pruefen');
+      // While the start tab is not decided the status line says so, and „Ohne Namen“ is not opened early.
+      await page.locator('.review-status-line').filter({ hasText: 'Prüfbereiche werden geladen …' }).waitFor();
+      const seen = await page.evaluate((watchMs) => new Promise((resolve) => {
+        const current = new Set();
+        const timer = setInterval(() => {
+          const tab = document.querySelector('nav[aria-label="Prüfbereiche"] [aria-current="page"]');
+          if (tab) current.add(tab.textContent.replace(/[\d.…]+|wird geladen/g, '').trim());
+        }, 50);
+        setTimeout(() => { clearInterval(timer); resolve([...current]); }, watchMs);
+      }), 2_000);
+      assert.ok(!seen.includes('Ohne Namen'), `„Ohne Namen“ opened within the budget: ${seen}`);
       const tabs = page.getByRole('navigation', { name: 'Prüfbereiche' });
       await tabs.getByRole('button', { name: new RegExp(`^${expected} `) }).and(page.locator('[aria-current="page"]')).waitFor({ timeout: 6_000 });
+      await page.locator('.review-status-line').filter({ hasText: 'Prüfbereiche werden geladen …' }).waitFor({ state: 'hidden' });
       const waited = Date.now() - started;
       if (expected === 'Vorschläge') {
-        assert.ok(answered, 'Vorschläge opened before Pro Person answered');
+        assert.ok(answered, 'The start tab was chosen before Pro Person answered');
+        await page.getByRole('group', { name: 'Vorschläge anzeigen' }).getByRole('button', { name: /^Pro Person 1$/ }).waitFor();
       } else {
         assert.equal(answered, false);
         assert.ok(waited >= 2_500, `„Ohne Namen“ opened after ${waited} ms, before Pro Person had its time`);
       }
-      // The choice is made once: a late answer does not switch the tab under the person.
-      await page.waitForTimeout(expected === 'Vorschläge' ? 500 : 0);
-      assert.equal(await tabs.locator('[aria-current="page"]').count(), 1);
     } finally {
       await page.close();
     }

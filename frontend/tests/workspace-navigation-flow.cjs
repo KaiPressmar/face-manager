@@ -210,7 +210,43 @@ module.exports = async function workspaceNavigationFlow(browser, errors, newPage
     await page.close();
   }
   await libraryIdentityFlow(browser, errors, newPage, webBase, storageBlocked);
+  await assignmentReviewTabsFlow(browser, errors, newPage, webBase);
 };
+
+/** „Auffällige Zuordnungen“ keeps the tab bar of „Gesichter prüfen“: every other area is one click away (#315). */
+async function assignmentReviewTabsFlow(browser, errors, newPage, webBase) {
+  for (const [width, height] of [[1280, 800], [390, 740]]) {
+    const page = await newPage(browser, width, height, errors);
+    try {
+      await page.goto(`${webBase}/#/gesichter-pruefen/zuordnungen`);
+      const tabs = page.getByRole('navigation', { name: 'Prüfbereiche' });
+      await tabs.waitFor();
+      assert.equal(await tabs.count(), 1, 'More than one tab bar is shown');
+      if (width < 600) {
+        // On a phone the current secondary area names the collapsed group.
+        const more = tabs.locator('summary');
+        assert.equal((await more.textContent()).trim(), 'Auffällige Zuordnungen');
+        await more.click();
+      }
+      const current = tabs.getByRole('button', { name: 'Auffällige Zuordnungen', exact: true });
+      assert.equal(await current.getAttribute('aria-current'), 'page');
+      assert.equal(await tabs.locator('[aria-current="page"]').count(), 1);
+      // The bar here shows no counts: they belong to the review page and would be stale here.
+      assert.equal(await tabs.locator('b').count(), 0);
+      await tabs.getByRole('button', { name: 'Vorschläge', exact: true }).click();
+      await page.waitForURL('**/#/gesichter-pruefen/vorschlaege');
+      await page.getByRole('navigation', { name: 'Prüfbereiche' }).getByRole('button', { name: /^Vorschläge/ })
+        .and(page.locator('[aria-current="page"]')).waitFor();
+      await page.goBack();
+      await page.waitForURL('**/#/gesichter-pruefen/zuordnungen');
+      await page.getByRole('navigation', { name: 'Prüfbereiche' }).getByRole('button', { name: 'Ohne Namen', exact: true }).click();
+      await page.waitForURL('**/#/gesichter-pruefen/ohne-namen');
+    } finally {
+      await page.close();
+    }
+  }
+  console.log('PASS review tabs: „Auffällige Zuordnungen“ keeps the tab bar with the current area marked, at 1280 and 390 px');
+}
 
 async function libraryIdentityFlow(browser, errors, newPage, webBase, storageBlocked) {
   const page = await newPage(browser, 1212, 799, errors);

@@ -33,7 +33,8 @@ try { manifest = JSON.parse(fs.readFileSync(path.join(process.env.UI_SCALE_DATA_
 const profilePersonId = manifest.special?.outlier_person_id ?? 1;
 
 const LIMITS = { longTaskMs: 1000, domNodes: 25000, cards: 100, ttfcMs: 5000, requestP95Ms: 3000 };
-const CARD_SELECTORS = ['.cluster-group-card', 'input[type=checkbox][aria-label^="Gesichtsgruppe "]', '.cluster-person-browser__cluster-card',
+const OPEN_ROW_CHECK = '.cluster-open-row__check input[type=checkbox]';
+const CARD_SELECTORS = ['.cluster-group-card', OPEN_ROW_CHECK, '.cluster-person-browser__cluster-card',
   '.review-queue-row__control', '.person-batch-group__toggle'];
 const TAB_SELECTOR = '.person-review-navigation button, .person-review-navigation summary, .person-batch-queue button';
 const ACTIVE = '.page-pane--active ';
@@ -135,7 +136,11 @@ async function runViewport(browser, width, height) {
     if (/nicht mehr verfügbar|nicht mehr offen/i.test(text)) await violate('stale-after-undo', view, `${label}: "nicht mehr verfügbar" error shown without reload`);
   };
   const undo = async () => {
-    const button = page.getByRole('button', { name: 'Rückgängig', exact: true });
+    // The notice offers the undo of the change it reports (also in the compact view); the change history's
+    // own „Rückgängig“ is the fallback.
+    const notice = active('.review-status-line').getByRole('button', { name: /rückgängig$/i }).first();
+    const hasNotice = await notice.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false);
+    const button = hasNotice ? notice : page.getByRole('button', { name: 'Rückgängig', exact: true });
     await button.click();
     await page.getByText(/^Rückgängig gemacht/).first().waitFor({ state: 'visible' });
   };
@@ -173,8 +178,12 @@ async function runViewport(browser, width, height) {
   // ---- views ----
   await step('ohne-namen', async () => {
     await page.goto(`${webBase}/#/gesichter-pruefen/ohne-namen`);
-    await waitPresent(active('input[type=checkbox][aria-label^="Gesichtsgruppe "]'));
+    await waitPresent(active(OPEN_ROW_CHECK));
     if (width > 480) await waitPresent(active('.cluster-detail-topbar'));
+    // Hidden views keep no image rows: outside the open group only the list's portraits may load (#317).
+    const images = await page.evaluate(() => [...document.querySelectorAll('img')]
+      .filter((image) => !image.closest('.page-pane--active .cluster-workspace__main')).length);
+    if (images > 150) await violate('hidden-images', 'ohne-namen', `${images} images outside the open group (limit 150)`);
   });
   await step('vorschlaege-pro-person', async () => {
     await tab(/^Vorschläge/).click();
@@ -221,10 +230,10 @@ async function runViewport(browser, width, height) {
   });
 
   // ---- actions on "Ohne Namen" ----
-  const rowByIndex = (index) => active('input[type=checkbox][aria-label^="Gesichtsgruppe "]').nth(index);
+  const rowByIndex = (index) => active(OPEN_ROW_CHECK).nth(index);
   const gotoOpen = async () => {
     await page.goto(`${webBase}/#/gesichter-pruefen/ohne-namen`);
-    await waitPresent(active('input[type=checkbox][aria-label^="Gesichtsgruppe "]'));
+    await waitPresent(active(OPEN_ROW_CHECK));
   };
   const assignPerson = async (query, optionName) => {
     const combo = active('').getByRole('combobox', { name: 'Person suchen oder neuen Namen eingeben' });
@@ -288,7 +297,14 @@ async function runViewport(browser, width, height) {
     await chip.click();
     await active('.person-batch-face__toggle').first().waitFor({ state: 'visible' });
     await active('').getByRole('button', { name: new RegExp(`^Alle .* „${chipName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}“ zuordnen`) }).click();
-    await page.getByText(/zugeordnet/).first().waitFor({ state: 'visible' });
+    // With faces not yet loaded the page asks first („N von M Gesichtern hast du noch nicht gesehen“). The
+    // documented answer is its preselected primary button: „Nur … geladene zuordnen“.
+    // The notice of this accept, not an older „Rückgängig gemacht: … zugeordnet.“ still on screen.
+    const done = active('.review-status-line').filter({ hasText: /^[\d.]+ Gesichte?r? „.*“ zugeordnet\./ }).first();
+    const confirm = active('[data-batch-confirm]');
+    await Promise.race([done.waitFor({ state: 'visible' }), confirm.waitFor({ state: 'visible' })]);
+    if (await confirm.isVisible()) await confirm.locator('.primary-button').click();
+    await done.waitFor({ state: 'visible' });
   });
   await step('undo-batch-annehmen', async () => {
     await undo();

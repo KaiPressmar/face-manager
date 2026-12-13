@@ -2756,7 +2756,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
 
   // One status line for the page's notices; the highest-priority one is shown (#315).
   const autoReviewStatus = navigationTarget?.autoReview && autoReviewToken.current === navigationTarget.token &&
-    (suggestionsLoading || suggestionsPending || isListLoading || (!listReady && !listError));
+    (suggestionsLoading || suggestionsPending || isListLoading || (!listReady && !listError) ||
+      (batchWaiting && !autoReviewBudgetOver && suggestionCount === 0));
   const feedbackStatus = workflowFeedback && { kind: workflowFeedback.kind, text: workflowFeedback.message };
   const reviewStatus = pickReviewStatus<ReviewStatusMessage>([
     feedbackStatus,
