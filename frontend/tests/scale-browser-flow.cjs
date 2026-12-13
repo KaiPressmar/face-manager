@@ -203,7 +203,7 @@ async function runViewport(browser, width, height) {
     await waitPresent(active('button.person-directory__tile'));
   });
   await checkDialog('person-profil-dialog', async () => {
-    await active('.person-directory__manage').click();
+    await active('button.person-directory__manage').click();
   }, async () => {
     await page.keyboard.press('Escape');
     await page.getByRole('dialog').first().waitFor({ state: 'detached' }).catch(() => {});
@@ -230,29 +230,33 @@ async function runViewport(browser, width, height) {
 
   // ---- actions on "Ohne Namen" ----
   const rowByIndex = (index) => active(OPEN_ROW_CHECK).nth(index);
+  // Unnamed groups of the same size share their label: follow a row by its group id.
+  const rowGroupId = (index) => rowByIndex(index).evaluate((input) => input.closest('[data-cluster-id]').dataset.clusterId);
+  const rowOf = (groupId) => page.locator(`${ACTIVE}.cluster-open-row[data-cluster-id="${groupId}"]`);
+  const selectedGroups = () => active('').getByRole('region', { name: 'Ausgewählte Gruppen' });
   const gotoOpen = async () => {
     await page.goto(`${webBase}/#/gesichter-pruefen/ohne-namen`);
     await waitPresent(active(OPEN_ROW_CHECK));
   };
   const assignPerson = async (query, optionName) => {
-    const combo = active('').getByRole('combobox', { name: 'Person suchen oder neuen Namen eingeben' });
+    const combo = selectedGroups().getByRole('combobox', { name: 'Person für die ausgewählten Gruppen suchen oder neuen Namen eingeben' });
     await combo.fill(query);
     await page.getByRole('option', { name: optionName }).first().click();
   };
   await gotoOpen();
   let groupLabel;
   await step('aktion-gruppe-zuordnen', async () => {
-    groupLabel = await rowByIndex(3).getAttribute('aria-label');
+    groupLabel = await rowGroupId(3);
     await rowByIndex(3).check();
     await assignPerson('Max', /^Max, Max Muster/);
-    await active('.cluster-action-button--primary, .cluster-action-button').filter({ hasText: /zuordnen/ }).first().click();
+    await selectedGroups().locator('.cluster-action-button--primary').filter({ hasText: /zuordnen/ }).click();
     await page.getByText(/zugeordnet/).first().waitFor({ state: 'visible' });
-    await page.locator(`${ACTIVE}input[aria-label="${groupLabel}"]`).waitFor({ state: 'detached' });
+    await rowOf(groupLabel).waitFor({ state: 'detached' });
   });
   await step('undo-gruppe-zuordnen', async () => {
     await undo();
     try {
-      await page.locator(`${ACTIVE}input[aria-label="${groupLabel}"]`).waitFor({ state: 'visible', timeout: 15000 });
+      await rowOf(groupLabel).waitFor({ state: 'visible', timeout: 15000 });
     } catch {
       await violate('stale-after-undo', 'undo-gruppe-zuordnen', `group "${groupLabel}" did not reappear in the list after undo`);
     }
@@ -262,15 +266,15 @@ async function runViewport(browser, width, height) {
     await rowByIndex(4).check();
     await rowByIndex(5).check();
     await rowByIndex(6).check();
-    groupLabel = await rowByIndex(4).getAttribute('aria-label');
-    await active('.cluster-action-button').filter({ hasText: /^Unbekannt/ }).first().click();
+    groupLabel = await rowGroupId(4);
+    await selectedGroups().locator('.cluster-action-button').filter({ hasText: /^Unbekannt/ }).first().click();
     await page.getByText(/aussortiert|als unbekannt|Unbekannt/i).first().waitFor({ state: 'visible' });
-    await page.locator(`${ACTIVE}input[aria-label="${groupLabel}"]`).waitFor({ state: 'detached' });
+    await rowOf(groupLabel).waitFor({ state: 'detached' });
   });
   await step('undo-mehrere-aussortieren', async () => {
     await undo();
     try {
-      await page.locator(`${ACTIVE}input[aria-label="${groupLabel}"]`).waitFor({ state: 'visible', timeout: 15000 });
+      await rowOf(groupLabel).waitFor({ state: 'visible', timeout: 15000 });
     } catch {
       await violate('stale-after-undo', 'undo-mehrere-aussortieren', `group "${groupLabel}" did not reappear after undo of sort-out`);
     }

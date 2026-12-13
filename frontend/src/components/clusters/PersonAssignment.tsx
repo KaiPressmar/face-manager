@@ -13,6 +13,8 @@ interface Props {
   wholeGroup: boolean;
   currentPersonName?: string;
   explicitScope?: boolean;
+  /** Accessible name of the name field; distinct when two assignment forms are visible together. */
+  inputLabel?: string;
   /**
    * Person the app proposes for exactly these faces, offered as a one-click chip „Das ist …“.
    * Accepting goes through the suggestion API, so it is recorded as an accepted suggestion and not as
@@ -25,7 +27,7 @@ interface Props {
 }
 
 export default function PersonAssignment({
-  people, peopleStatus, busy, faceCount, wholeGroup, currentPersonName, explicitScope, suggestion, onRetry, onAssign,
+  people, peopleStatus, busy, faceCount, wholeGroup, currentPersonName, explicitScope, inputLabel = "Person suchen oder neuen Namen eingeben", suggestion, onRetry, onAssign,
 }: Props) {
   const scopeId = useId();
   const [query, setQuery] = useState("");
@@ -71,7 +73,7 @@ export default function PersonAssignment({
   return (
     <div className="cluster-assignment-workflow">
       <div className="cluster-assign-bar">
-        <PersonCombobox people={people} label="Person suchen oder neuen Namen eingeben"
+        <PersonCombobox people={people} label={inputLabel}
           placeholder="Person suchen oder neu anlegen…" describedBy={targetDescription ? `${scopeId} ${scopeId}-target` : scopeId} value={query}
           disabled={disabled} onChange={setQuery} onSelect={(person) => setQuery(person.name)}
           onConfirm={confirm} />

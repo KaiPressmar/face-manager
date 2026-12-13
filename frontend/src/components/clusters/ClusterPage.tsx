@@ -2900,6 +2900,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         faceCount={selectedGroupFaceCount}
         wholeGroup={false}
         explicitScope
+        inputLabel="Person für die ausgewählten Gruppen suchen oder neuen Namen eingeben"
         onRetry={() => ensurePersonsLoaded(true)}
         onAssign={(name) => void runGroupAction("assign_person", name)}
       />

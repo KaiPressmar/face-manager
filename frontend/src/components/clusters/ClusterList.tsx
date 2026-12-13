@@ -444,7 +444,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
     const checked = groupSelection?.has(cluster.cluster_id) ?? false;
     const blocked = checked ? null : groupSelectionBlock(cluster.face_count, groupSelection?.size ?? 0, groupSelectionFaces);
     return (
-      <div key={cluster.cluster_id} className="cluster-open-row" data-checked={checked || undefined}>
+      <div key={cluster.cluster_id} className="cluster-open-row" data-cluster-id={cluster.cluster_id} data-checked={checked || undefined}>
         <label className="cluster-open-row__check" title={blocked ? groupLimitText(blocked) : undefined}>
           <input type="checkbox" checked={checked}
             disabled={blocked !== null}
