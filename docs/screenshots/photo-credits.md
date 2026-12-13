@@ -10,7 +10,7 @@ Der Screenshot zum Entfernen aus einem Album zeigt gespiegelte und in der Hellig
 
 Der Screenshot zum Markieren eines Gesichts zeigt das unveränderte NASA-Porträt von Eileen Collins. [NASA-Porträt in scikit-image](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/astronaut.png)
 
-Die gezeigten Nationalparkfotos stammen aus der NPGallery des U.S. National Park Service. Die unten verlinkten Bilder sind dort als gemeinfrei ausgewiesen. Sie erscheinen in der Fotokarte, in der Reise „Grand Canyon Village – Moab“, in der Hilfe für Reisealben, im Album „Nationalparks im Westen“, in den Favoriten, beim vom Foto geöffneten Kartenort und in der Ortssuche. Für die Screenshots wurden verkleinerte und zugeschnittene Kopien aus Vistarium verwendet. Die Datumsangaben und Standorte in der App dienen als Beispieldaten. [Vistarium](https://github.com/joshkaspar/vistarium)
+Die gezeigten Nationalparkfotos stammen aus der NPGallery des U.S. National Park Service. Die unten verlinkten Bilder sind dort als gemeinfrei ausgewiesen. Sie erscheinen in der Fotokarte und ihrer Satellitenansicht, in der Reise „Grand Canyon Village – Moab“, in der Hilfe für Reisealben, im Album „Nationalparks im Westen“, in den Favoriten, in der Bildansicht, beim vom Foto geöffneten Kartenort, in der Ortssuche sowie in „Bilder“ hinter Dialogen und den Aktivitäten. Für die Screenshots wurden verkleinerte und zugeschnittene Kopien aus Vistarium verwendet. Die Datumsangaben und Standorte in der App dienen als Beispieldaten. [Vistarium](https://github.com/joshkaspar/vistarium)
 
 | Nationalpark | Foto und Urheberangabe |
 | --- | --- |

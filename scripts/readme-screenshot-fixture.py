@@ -165,9 +165,35 @@ def add_import_review(root: Path) -> None:
             ("readme-import", str(root / "Fotos" / "Neue Porträts"), created.isoformat(), created.isoformat(),
              (created + timedelta(minutes=2)).isoformat(), len(images), len(images), len(images), len(images),
              len(images)))
+        # The folder also held a WebP file, which the import skipped.
+        conn.execute("UPDATE import_job SET issue_report = ? WHERE id = 'readme-import'", (json.dumps({
+            "added_images": len(images), "known_images": 0,
+            "unsupported_format_scan": {"counts": {"webp": 1}, "scope": "folder", "complete": True},
+        }),))
         conn.execute("INSERT INTO import_review_run(job_id, ready) VALUES ('readme-import', 1)")
         conn.executemany("INSERT INTO import_photo(image_id, job_id) VALUES (?, 'readme-import')",
                          [(image,) for image in images])
+
+
+def take_source_offline(root: Path) -> None:
+    """Register a travel photo folder that has gone missing, with an import still queued for it.
+
+    On start the app finds the folder unreachable, warns about it, and keeps the import waiting.
+    """
+    folder = str(root.parent / "Reisefotos")
+    checked = (NOW - timedelta(days=2)).isoformat()
+    with sqlite3.connect(root / "database.sqlite") as conn:
+        conn.execute(
+            """INSERT INTO import_source(id, folder_path, last_scan_at, last_success_at, due_at)
+               VALUES ('readme-travel', ?, ?, ?, 0)""", (folder, checked, checked))
+        conn.execute(
+            """INSERT INTO import_job(id, folder_path, status, created_at, queue_order)
+               VALUES ('readme-travel-import', ?, 'queued', ?, 1)""", (folder, (NOW - timedelta(minutes=5)).isoformat()))
+
+
+def add_sync_folder(root: Path) -> None:
+    """Create the empty sync folder in which the shared library scene starts a shared state."""
+    (root.parent / "Abgleich").mkdir(exist_ok=True)
 
 
 def prepare_recovery(root: Path) -> None:
@@ -188,12 +214,16 @@ def main() -> int:
     parser.add_argument("data_dir", type=Path)
     parser.add_argument("--sources", type=Path, help="cache directory for the downloaded originals")
     parser.add_argument("--seed", type=int, default=323)
-    parser.add_argument("--variant", choices=("import-review", "recovery"),
-                        help="adjust a copy of a seeded library for the import review or the recovery scenes")
+    variants = {
+        "import-review": add_import_review, "source-offline": take_source_offline,
+        "shared-library": add_sync_folder, "recovery": prepare_recovery,
+    }
+    parser.add_argument("--variant", choices=variants,
+                        help="adjust a copy of a seeded library for the scenes of a later phase")
     args = parser.parse_args()
     root = args.data_dir.expanduser().resolve()
     if args.variant:
-        (add_import_review if args.variant == "import-review" else prepare_recovery)(root)
+        variants[args.variant](root)
         return 0
     if args.sources is None:
         parser.error("--sources is required")
@@ -205,6 +235,7 @@ def main() -> int:
     os.environ["FACE_MANAGER_DATA_DIR"] = str(root)
     sys.path.insert(0, str(ROOT))
     from backend.db import schema
+    from backend.db.schema import get_file_created_at
     from backend.models.embedding_space import CANONICAL_EMBEDDING_SPACE
     from backend.services.person_names import sync_person_name_parts
     from backend.services.photo_identity import visual_photo_hash
@@ -264,7 +295,7 @@ def main() -> int:
     image_id = 0
     face_id = 0
     cluster_id = 0
-    manifest = {"clusters": {}, "photos": {}}
+    manifest = {"clusters": {}, "photos": {}, "group_photos": {}}
 
     def add_image(path: Path, *, latitude=None, longitude=None, captured=None, captured_utc=None, source="unavailable"):
         nonlocal image_id
@@ -285,7 +316,8 @@ def main() -> int:
             """INSERT INTO image_location(image_id, path, directory, filename, created_at, file_size, modified_at_ns,
                file_device, file_inode, file_changed_at_ns, content_hash, search_filename_key, search_path_key)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (image_id, str(path), str(path.parent), path.name, NOW.isoformat(), info.st_size, info.st_mtime_ns,
+            (image_id, str(path), str(path.parent), path.name, get_file_created_at(str(path), info), info.st_size,
+             info.st_mtime_ns,
              info.st_dev, info.st_ino, info.st_ctime_ns, digest, *keys))
         manifest["photos"][path.name] = image_id
         return image_id
@@ -323,6 +355,7 @@ def main() -> int:
         stamp = int(capture_day.replace(tzinfo=timezone.utc).timestamp() * 1e9)
         os.utime(path, ns=(stamp, stamp))
         image_row = add_image(path, captured=capture_day.isoformat(timespec="seconds"), source="local")
+        manifest["group_photos"].setdefault(g["key"], []).append(path.name)
         face_id += 1
         if center is None:
             vector = unit(rng.standard_normal(DIM))
@@ -344,6 +377,8 @@ def main() -> int:
     for name, original in (("Eileen-Collins-NASA.jpg", eileen_photo), ("Grace-Hopper-Navy.jpg", grace_photo)):
         path = portraits / name
         original.save(path, "JPEG", quality=92)
+        stamp = int(datetime(2024, 1, 1, 12, 0, tzinfo=timezone.utc).timestamp() * 1e9)
+        os.utime(path, ns=(stamp, stamp))
         add_image(path, captured="2024-01-01T12:00:00", source="local")
 
     # National park photos with GPS and capture times, plus the travel album.
@@ -369,6 +404,19 @@ def main() -> int:
     cur.executemany("INSERT INTO image_favorite(image_id, favorited_at) VALUES (?, ?)",
                     [(album_images[i], NOW_TEXT) for i in (2, 4, 6, 10, 15, 21, 27, 28)])
     manifest["album_id"] = album_id
+    # A small portrait album (named groups only) for the album dialogs and the cleanup preview.
+    portrait_album = hashlib.sha256("Porträts und Gruppen".encode()).hexdigest()[:32]
+    members = [manifest["photos"][name] for key in ("eileen-a1", "grace-1") for name in manifest["group_photos"][key][:4]]
+    cur.execute("INSERT INTO album(id, name, cover_image_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                (portrait_album, "Porträts und Gruppen", members[0], NOW.isoformat(), NOW.isoformat()))
+    cur.executemany("INSERT INTO album_photo(album_id, image_id, position) VALUES (?, ?, ?)",
+                    [(portrait_album, image, position) for position, image in enumerate(members)])
+    manifest["portrait_album_id"] = portrait_album
+    manifest["photos_root"] = str(photos_root)
+    # A new photo in a managed folder that is not in the library yet (folder check: „1 neues Foto“).
+    with Image.open(originals["nps"][NPS[-2][0]]) as thumb:
+        thumb.convert("RGB").crop((240, 0, 1200, 675)).save(
+            photos_root / "Nationalparks" / "Arches" / "Turret-Arch-Ausschnitt.jpg", "JPEG", quality=90)
 
     cur.executemany("INSERT OR REPLACE INTO app_settings(key, value) VALUES (?, ?)", [
         ("last_seen_changelog_version", (ROOT / "VERSION").read_text().strip()),

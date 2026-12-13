@@ -282,7 +282,7 @@ Unter **Umbenennungen aus einer Sicherung** findest du Pfade aus fremden Bibliot
 
 Falls Face Manager den Status unterbrochener Umbenennungen nicht laden kann, versuche es mit **Status erneut laden**.
 
-![Dateiliste mit der Namensform Vorname, vorgeschlagenen Namen wie IMG_2401 Eileen.jpg und zwei markierten Dateien](docs/screenshots/filenames.webp)
+![Dateiliste mit der Namensform Vorname, vorgeschlagenen Namen wie Porträt-118 Grace.jpg und zwei markierten Dateien](docs/screenshots/filenames.webp)
 
 </details>
 
@@ -448,7 +448,7 @@ Unter **Daten und Wartung → Sicherung** erstellst du eine Sicherung. In der De
 
 ![Wiederherstellungsvorschau mit Datum und Anzahl der Fotos, Personen und Alben in der Sicherung](docs/screenshots/restore.webp)
 
-![Gemeinsame Ordner mit einer verbundenen und einer schreibgeschützten Freigabe](docs/screenshots/shared-library.webp)
+![Gemeinsame Ordner mit dem verbundenen Porträtordner, Lese- und Schreibzugriff und dem Abgleichordner](docs/screenshots/shared-library.webp)
 
 ![Benachrichtigung zu einer neuen Version mit Versionshinweisen und Download-Schaltfläche](docs/screenshots/updates.webp)
 

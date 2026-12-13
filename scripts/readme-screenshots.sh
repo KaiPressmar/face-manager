@@ -32,7 +32,9 @@ for port in "$API_PORT" "$WEB_PORT"; do
   fi
 done
 
-WORK="$(mktemp -d -t face-manager-readme-shots.XXXXXXXX)"
+# Photo paths appear in some pictures, so the example library lives at a short, fixed path.
+WORK="${README_SCREENSHOT_WORK:-/tmp/face-manager-demo}"
+mkdir -- "$WORK" || { printf '%s exists; remove it or set README_SCREENSHOT_WORK.\n' "$WORK" >&2; exit 1; }
 SOURCES="${README_SCREENSHOT_SOURCES:-${WORK}/sources}"
 API_PID=""
 WEB_PID=""
@@ -52,13 +54,18 @@ cleanup() {
 trap cleanup EXIT
 cd "$PROJECT_ROOT"
 "$PYTHON" scripts/readme-screenshot-fixture.py "$WORK/data" --sources "$SOURCES"
-# The import review and recovery scenes need their own copy of the untouched library.
-for variant in import-review recovery; do
-  cp -a "$WORK/data" "$WORK/data-$variant"
-  "$PYTHON" scripts/readme-screenshot-fixture.py "$WORK/data-$variant" --variant "$variant"
+scene_env() {
+  env README_API_BASE="http://127.0.0.1:${API_PORT}/api" README_WEB_BASE="http://127.0.0.1:${WEB_PORT}" \
+    README_FIXTURE_MANIFEST="$WORK/data/readme-screenshots.json" README_PNG_DIR="$WORK/png" README_WORK_DIR="$WORK" "$@"
+}
+# Later phases restart the API on a prepared copy of the untouched library; list those with a requested scene.
+mapfile -t PHASES < <(scene_env README_SCREENSHOT_PHASE=list node scripts/readme-screenshots.cjs)
+for phase in "${PHASES[@]}"; do
+  cp -a "$WORK/data" "$WORK/data-$phase"
+  "$PYTHON" scripts/readme-screenshot-fixture.py "$WORK/data-$phase" --variant "$phase"
 done
 start_api() {
-  FACE_MANAGER_DATA_DIR="$1" "$PYTHON" -m uvicorn backend.app:app --host 127.0.0.1 --port "$API_PORT" >>"$WORK/api.log" 2>&1 &
+  env "${@:2}" FACE_MANAGER_DATA_DIR="$1" "$PYTHON" -m uvicorn backend.app:app --host 127.0.0.1 --port "$API_PORT" >>"$WORK/api.log" 2>&1 &
   API_PID=$!
 }
 stop_api() {
@@ -83,9 +90,7 @@ done
 mkdir -p "$WORK/png"
 status=0
 run_phase() {
-  README_SCREENSHOT_PHASE="$1" README_API_BASE="http://127.0.0.1:${API_PORT}/api" README_WEB_BASE="http://127.0.0.1:${WEB_PORT}" \
-    README_FIXTURE_MANIFEST="$WORK/data/readme-screenshots.json" README_PNG_DIR="$WORK/png" README_WORK_DIR="$WORK" \
-    node scripts/readme-screenshots.cjs || status=$?
+  scene_env README_SCREENSHOT_PHASE="$1" node scripts/readme-screenshots.cjs || status=$?
 }
 wait_for_api() {
   for _ in {1..60}; do
@@ -96,14 +101,12 @@ wait_for_api() {
   return 1
 }
 run_phase main
-# Later phases restart the API on another copy of the library; skip them when no scene of theirs was asked for.
-for phase in import-review recovery; do
-  case ",${README_SCREENSHOTS_ONLY:-$phase}," in
-    *",people-$phase,"*|*",settings-$phase,"*|*",$phase,"*) ;;
-    *) continue ;;
-  esac
+for phase in "${PHASES[@]}"; do
   stop_api
-  start_api "$WORK/data-$phase"
+  extra=()
+  # The shared library is a developer preview; its scene starts a shared state, which needs the write test.
+  [[ "$phase" == shared-library ]] && extra=(FACE_MANAGER_SHARED_LIBRARY_PREVIEW=1 FACE_MANAGER_SHARED_LIBRARY_WRITE_TEST=1)
+  start_api "$WORK/data-$phase" "${extra[@]}"
   wait_for_api && run_phase "$phase"
 done
 mkdir -p "$OUT"

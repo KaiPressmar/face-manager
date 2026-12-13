@@ -29,8 +29,8 @@ candidate and refresh any affected pictures that were missed.
 
 ## Scripted capture
 
-`scripts/readme-screenshots.sh` re-creates most people, photo, map, help, and
-settings pictures in one run. It builds a temporary library with
+`scripts/readme-screenshots.sh` re-creates most people, photo, map, help,
+settings, and activity pictures in one run. It builds a temporary library with
 `scripts/readme-screenshot-fixture.py`, starts the backend and a production
 frontend build (`vite build` plus `vite preview`), captures each scene with
 Playwright (`scripts/readme-screenshots.cjs`), and writes WebP files to
@@ -47,22 +47,36 @@ README_SCREENSHOTS_ONLY=people-review,photo-map ./scripts/readme-screenshots.sh
 | --- | --- | --- |
 | `README_SCREENSHOT_API_PORT` / `README_SCREENSHOT_WEB_PORT` | `8197` / `5197` | Backend and preview ports. |
 | `README_SCREENSHOT_OUT` | `docs/screenshots` | Output folder for the WebP files. |
-| `README_SCREENSHOT_SOURCES` | temporary folder | Reusable download cache for source photos. |
+| `README_SCREENSHOT_SOURCES` | inside the work folder | Reusable download cache for source photos. |
 | `README_SCREENSHOTS_ONLY` | all scenes | Comma-separated scene names. |
 | `README_SCREENSHOT_DEBUG_DIR` | unset | Folder for a screenshot of a failed scene. |
-| `README_SCREENSHOT_KEEP` | unset | Set to `1` to keep the temporary library. |
+| `README_SCREENSHOT_WORK` | `/tmp/face-manager-demo` | Work folder; it must not exist yet. Photo paths in some pictures show it. |
+| `README_SCREENSHOT_KEEP` | unset | Set to `1` to keep the work folder. |
 
 The fixture stores synthetic face embeddings, so the app computes suggestions,
 Pro Person batches, outliers, and assignment review itself at startup. The
 September 2025 trip in the example photos starts and ends near places in the
 map's place index, so the trip suggestion is named „Grand Canyon Village –
 Moab“. Scenes that assign faces (`people-unnamed`, `people-history`) run last.
-`people-import-review` and `settings-recovery` run afterwards against fresh
-copies of the library: one with a finished import, one with an interrupted
-restore that asks for an external backup. The script captures a production
-build, as users see the app. Open each result and check it before committing.
-Photo book, shared library review, and activity pictures are still captured
-by hand.
+Later phases restart the backend on fresh copies of the library, prepared with
+`readme-screenshot-fixture.py --variant <phase>`:
+
+| Phase | Library state | Scenes |
+| --- | --- | --- |
+| `import-review` | A finished import with two new faces and a skipped WebP file | `people-import-review`, `activities` |
+| `source-offline` | A managed folder that is missing, with an import waiting for it | `photo-source-unavailable` |
+| `shared-library` | An empty sync folder; the backend runs with `FACE_MANAGER_SHARED_LIBRARY_PREVIEW=1` and `FACE_MANAGER_SHARED_LIBRARY_WRITE_TEST=1` | `shared-library` |
+| `recovery` | An interrupted restore that asks for an external backup | `settings-recovery` |
+
+The `updates` scene answers the release check in the browser with a fixed next
+version, so it never contacts GitHub. The script captures a production build,
+as users see the app. Open each result and check it before committing.
+
+Still captured by hand: photo book pictures, `people-shared-review`, the photo
+index activities (`photo-index-activities*`, a large library while indexing),
+content and visual search (`semantic-photo-search*`, `visual-photo-search*`,
+which need the downloaded search models), and Wi-Fi access (`wlan-*`, which
+needs the desktop app and a second device).
 
 ## Link check
 
