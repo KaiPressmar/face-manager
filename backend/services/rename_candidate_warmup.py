@@ -133,8 +133,10 @@ class RenameCandidateWarmup:
         self._first_build()
         if self._startup_reads is not None:
             try:
-                with self._work_slot() as admitted:
-                    if admitted and not self._stop.is_set():
+                # Plain reads, like the requests they prepare: they run even
+                # when the scheduler keeps its slot closed during start-up.
+                with self._work_slot():
+                    if not self._stop.is_set():
                         started = self._clock()
                         self._startup_reads()
                         logger.info("Warmed the first reads in %.2f s", self._clock() - started)
