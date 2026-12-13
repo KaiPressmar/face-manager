@@ -185,3 +185,59 @@ test('faces of groups are listed apart and large changes are split', () => {
   assert.deepEqual(chunk([], 2), []);
   assert.equal(REVIEW_BATCH_LIMIT, 200);
 });
+
+// ------------------------------------------------- guessed core and two-phase publication (#294-7, #317)
+
+const core = load('src/utils/personOutlierCore.ts');
+
+const groupFace = (id, extra = {}) => ({
+  face_id: id, image_id: id * 10, cluster_id: 7, provenance: 'automatic', is_manual: false, is_confirmed: false,
+  can_confirm: true, ...extra,
+});
+
+test('„Das ist …“ takes at most twelve central faces and never one a decision rules out', () => {
+  const faces = [
+    groupFace(1, { is_confirmed: true, provenance: 'accepted' }), groupFace(2, { can_confirm: false }),
+    ...Array.from({ length: 14 }, (_, index) => groupFace(10 + index)), groupFace(99, { can_confirm: undefined }),
+  ];
+  const picked = core.referenceCandidates(faces);
+  assert.equal(core.REFERENCE_CONFIRM_LIMIT, 12);
+  assert.deepEqual(picked.map((face) => face.face_id), Array.from({ length: 12 }, (_, index) => 10 + index));
+  assert.deepEqual(core.referenceCandidates(faces.slice(0, 2)), []);
+  assert.deepEqual(core.referenceCandidates(faces, 2).map((face) => face.face_id), [10, 11]);
+});
+
+test('the confirmed faces carry what the endpoint compares before it writes', () => {
+  const faces = [groupFace(3), groupFace(4, { provenance: null, is_manual: true }), groupFace(5, { provenance: 'accepted', cluster_id: null })];
+  assert.deepEqual(core.referenceFaces(faces, { id: 2, name: 'Anna' }), [
+    { face_id: 3, image_id: 30, cluster_id: 7, person_id: 2, person_name: 'Anna', review_status: 'active', assignment_origin: 'automatic', is_trusted: false },
+    { face_id: 4, image_id: 40, cluster_id: 7, person_id: 2, person_name: 'Anna', review_status: 'active', assignment_origin: 'manual', is_trusted: false },
+    { face_id: 5, image_id: 50, cluster_id: null, person_id: 2, person_name: 'Anna', review_status: 'active', assignment_origin: 'confirmed', is_trusted: false },
+  ]);
+});
+
+test('the core counts as a guess only while no face of the person is confirmed', () => {
+  const guessed = { face_count: 14, confirmed: false, confirmed_face_count: 0, preview_faces: [] };
+  assert.equal(core.coreIsGuess(guessed, [{ contains_confirmed: false }]), true);
+  assert.equal(core.coreIsGuess({ ...guessed, confirmed: true }, []), false);
+  assert.equal(core.coreIsGuess({ ...guessed, confirmed_face_count: 2 }, []), false);
+  assert.equal(core.coreIsGuess(guessed, [{ contains_confirmed: true }]), false);
+  assert.equal(core.coreIsGuess(null, []), false);
+  assert.equal(core.coreIsGuess(undefined, []), false);
+  assert.equal(core.hintEmphasised([{ larger_than_core: false }, {}]), false);
+  assert.equal(core.hintEmphasised([{ larger_than_core: true }]), true);
+});
+
+test('core texts are German with typographic quotes', () => {
+  assert.equal(core.coreHint('Anna', { face_count: 14 }),
+    'Für Anna ist noch kein Gesicht als Referenz bestätigt. Als typisch gilt deshalb die größte Gruppe (14 Gesichter, Beispiele unten). '
+    + 'Zeigt sie jemand anderen, bestätige die richtige Gruppe mit „Das ist Anna“.');
+  assert.equal(core.coreHint('Anna', { face_count: 1 }).includes('(1 Gesicht, Beispiele unten)'), true);
+  assert.equal(core.referenceFeedback(12), '12 Gesichter als Referenz bestätigt. Die Einordnung wird neu berechnet …');
+  assert.equal(core.referenceFeedback(1), '1 Gesicht als Referenz bestätigt. Die Einordnung wird neu berechnet …');
+  assert.equal(core.confirmLabel('Anna'), 'Das ist Anna');
+  assert.equal(core.confirmDescription('Anna', 12, 'group'), 'Das ist Anna: 12 Gesichter dieser Gruppe als Referenz bestätigen');
+  assert.equal(core.confirmDescription('Anna', 6, 'core'), 'Das ist Anna: 6 als typisch verwendete Gesichter als Referenz bestätigen');
+  assert.equal(core.confirmDescription('Anna', 1, 'core'), 'Das ist Anna: 1 als typisch verwendetes Gesicht als Referenz bestätigen');
+  assert.equal(core.OUTLIERS_PENDING_TEXT, 'Auffällige Zuordnungen werden noch berechnet …');
+});

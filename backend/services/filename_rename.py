@@ -663,35 +663,6 @@ def count_filename_rename_candidates(
     ))
 
 
-_last_known_totals: dict[tuple, int] = {}
-
-
-def count_filename_rename_candidates_nowait(
-    suffix_format: str | None = None,
-    folders=None,
-    persons=None,
-    sort_by: str = "date",
-    sort_direction: str = "desc",
-) -> tuple[int | None, bool]:
-    """Answer the count at once: ``(total, exact)``.
-
-    ``exact`` is true when the complete list is cached (an aged list counts).
-    Otherwise the list builds in the background and the answer is the total of
-    the last list that was built for this filter (``None`` before any),
-    flagged inexact, so the caller asks again shortly.
-    """
-    _note_candidate_request()
-    spec = _candidate_list_spec(suffix_format, folders, persons, sort_by, sort_direction)
-    cached = app_cache.peek(spec.cache_key)
-    if cached is not None:
-        total = _last_known_totals[spec.cache_key] = len(cached)
-        if app_cache.peek_age(spec.cache_key) > RENAME_CANDIDATE_CACHE_TTL_SECONDS:
-            _cached_candidate_list(spec, allow_stale=True)  # Starts the background refresh.
-        return total, True
-    _build_full_list_in_background(spec)
-    return _last_known_totals.get(spec.cache_key), False
-
-
 def list_filename_rename_candidates_for_paths(
     paths: list[str] | None,
     *,

@@ -100,7 +100,6 @@ BUDGETS: list[tuple[str, Budget]] = [
     ("redo:*", INTERACTIVE_WRITE),
     ("undo-chain:*", Budget(hard_max=None, describe="history head = write")),
     ("liveness:*", Budget(max=120.0, hard_max=None)),
-    ("settle:image-renames-count", Budget(max=10.0, hard_max=None)),
     # Background recomputation may continue while published suggestions stay reviewable.
     ("settle:*", Budget(max=600.0, hard_max=None)),
     ("*lock-wait:*", Budget(max=5.0, hard_max=None)),
@@ -524,8 +523,8 @@ class Driver:
         persons = self.persons()
         meta = self._library_meta()
         outlier_person = meta.get("special", {}).get("outlier_person_id") or (persons[0]["id"] if persons else 1)
-        count = self.client.get("read:image-renames-count:cold", f"{self.COUNT_PATH}&nowait=true")
-        total = self.settle_rename_count(count)
+        count = self.client.get("read:image-renames-count:cold", "/api/image-renames/count?sort_by=date&sort_direction=desc")
+        total = int(count.body.get("total", 0)) if ok(count) and isinstance(count.body, dict) else 0
         self._rename_total = total
         page = 100
         last = max(0, (total - 1) // page * page)
@@ -545,26 +544,6 @@ class Driver:
             ("face-review-groups", "/api/face-review-groups"),
             ("action-history", "/api/faces/action-history"),
         ]
-
-    COUNT_PATH = "/api/image-renames/count?sort_by=date&sort_direction=desc"
-
-    def settle_rename_count(self, first: Reply) -> int:
-        """Return the exact count; a server that answers ``exact: false`` is asked again like the UI does.
-
-        The first answer is the cold read; the wait for the exact total is a
-        separate ``settle:image-renames-count`` sample (a server that counts
-        before answering never reports ``exact: false``).
-        """
-        reply, started = first, time.monotonic()
-        while ok(reply) and isinstance(reply.body, dict) and reply.body.get("exact") is False:
-            if time.monotonic() - started > 60:
-                fail(self.recorder, "settle:image-renames-count", "count still not exact after 60 s", 60.0)
-                return 0
-            time.sleep(0.5)
-            reply = self.client.get(None, f"{self.COUNT_PATH}&nowait=true")
-        if reply is not first:
-            measure(self.recorder, "settle:image-renames-count", time.monotonic() - started)
-        return int(reply.body.get("total") or 0) if ok(reply) and isinstance(reply.body, dict) else 0
 
     def _library_meta(self) -> dict:
         path = Path(self.args.data_dir) / "scale-library.json"

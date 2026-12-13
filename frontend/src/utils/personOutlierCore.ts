@@ -82,6 +82,8 @@ export const confirmLabel = (personName: string) => `Das ist ${personName}`;
 
 /** Accessible name of a confirm button: what it does and how many faces it takes. */
 export function confirmDescription(personName: string, count: number, scope: "group" | "core"): string {
-  const where = scope === "core" ? "der als typisch verwendeten Gesichter" : "dieser Gruppe";
-  return `Das ist ${personName}: ${faceCount(count)} ${where} als Referenz bestätigen`;
+  if (scope === "core") {
+    return `Das ist ${personName}: ${count.toLocaleString("de-DE")} als typisch verwendete${count === 1 ? "s Gesicht" : " Gesichter"} als Referenz bestätigen`;
+  }
+  return `Das ist ${personName}: ${faceCount(count)} dieser Gruppe als Referenz bestätigen`;
 }

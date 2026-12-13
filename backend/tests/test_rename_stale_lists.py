@@ -114,35 +114,5 @@ class StaleCandidateListTest(LibraryCase):
         self.assertEqual(page[0]["proposed_filename"], "IMG_1 Kai Neu.jpg")
 
 
-class NonBlockingCountTest(LibraryCase):
-    def wait_exact(self):
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            total, exact = filename_rename.count_filename_rename_candidates_nowait()
-            if exact:
-                return total
-            time.sleep(0.01)
-        self.fail("the count never became exact")
-
-    def test_first_answer_is_inexact_and_the_build_runs_in_the_background(self):
-        filename_rename._last_known_totals.clear()
-        total, exact = filename_rename.count_filename_rename_candidates_nowait()
-        self.assertEqual((total, exact), (None, False))
-        self.assertEqual(self.wait_exact(), 1)
-
-    def test_after_an_invalidation_the_last_known_total_is_returned_while_it_rebuilds(self):
-        self.assertEqual(self.wait_exact(), 1)
-        self.rename_person("Kai Neu", invalidate=True)
-        total, exact = filename_rename.count_filename_rename_candidates_nowait()
-        self.assertEqual(total, 1)
-        self.assertFalse(exact)
-        self.assertEqual(self.wait_exact(), 1)
-
-    def test_an_aged_list_counts_as_exact_and_refreshes(self):
-        self.assertEqual(self.wait_exact(), 1)
-        self.age_the_list()
-        self.assertEqual(filename_rename.count_filename_rename_candidates_nowait(), (1, True))
-
-
 if __name__ == "__main__":
     unittest.main()
