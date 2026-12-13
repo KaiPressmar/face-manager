@@ -1,3 +1,4 @@
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
@@ -134,6 +135,51 @@ class PhotoWorkTest(unittest.TestCase):
             self.assertTrue(reading)
         with work.slot("recluster") as grouping:
             self.assertTrue(grouping)
+
+    def test_held_turn_keeps_a_retrying_pass_ahead_of_short_background_quanta(self):
+        with patch.object(photo_work, "_ADMISSION_WAIT_SECONDS", .01):
+            with self.work.slot("assignment-review") as review:
+                self.assertTrue(review)
+                with self.work.slot("person-suggestions", hold_turn=5) as turned_away:
+                    self.assertFalse(turned_away)
+            # The slot is free. Another quantum arriving before the retry must not take it.
+            with self.work.slot("thumbnail-warmup") as intruder:
+                self.assertFalse(intruder)
+            with self.work.slot("person-suggestions", hold_turn=5) as retry:
+                self.assertTrue(retry)
+            self.assertFalse(self.work._waiting_turns)
+            with self.work.slot("thumbnail-warmup") as later:
+                self.assertTrue(later)
+
+    def test_turn_is_not_held_by_default_or_after_the_hold_ran_out(self):
+        with patch.object(photo_work, "_ADMISSION_WAIT_SECONDS", .01):
+            with self.work.slot("assignment-review") as review:
+                self.assertTrue(review)
+                with self.work.slot("person-suggestions") as plain:
+                    self.assertFalse(plain)
+            with self.work.slot("thumbnail-warmup") as first:
+                self.assertTrue(first)  # Without a hold the turn is gone.
+            self.assertFalse(self.work._waiting_turns)
+            with self.work.slot("assignment-review") as review:
+                with self.work.slot("person-suggestions", hold_turn=.05) as held:
+                    self.assertFalse(held)
+            self.assertIn(("held-turn", "person-suggestions"), self.work._waiting_turns)
+            time.sleep(.08)
+            with self.work.slot("thumbnail-warmup") as expired:
+                self.assertTrue(expired)
+            self.assertFalse(self.work._waiting_turns)
+
+    def test_held_turn_is_released_when_the_pass_is_no_longer_eligible(self):
+        with patch.object(photo_work, "_ADMISSION_WAIT_SECONDS", .01):
+            with self.work.slot("assignment-review") as review:
+                self.assertTrue(review)
+                with self.work.slot("person-suggestions", hold_turn=5) as turned_away:
+                    self.assertFalse(turned_away)
+            with self.work.slot("person-suggestions", lambda: False, hold_turn=5) as closed:
+                self.assertFalse(closed)
+            self.assertFalse(self.work._waiting_turns)
+            with self.work.slot("thumbnail-warmup") as other:
+                self.assertTrue(other)
 
     def test_incompatible_waiter_does_not_hold_a_free_cpu_lane(self):
         source_only = WorkCost(cpu=0, memory_mib=32, io=1)

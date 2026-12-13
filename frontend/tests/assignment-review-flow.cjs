@@ -469,7 +469,7 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     await compareOriginals.press('Enter');
     const originalComparison = page.getByRole('dialog', { name: 'Fotos vergleichen', exact: true });
     await originalComparison.waitFor();
-    assert.equal(await originalComparison.getByRole('combobox', { name: /^Zoom für/ }).count(), 2);
+    assert.equal(await originalComparison.getByRole('group', { name: /^Zoom für/ }).count(), 2);
     await page.keyboard.press('Escape');
     await originalComparison.waitFor({ state: 'hidden' });
     await compareOriginals.and(page.locator(':focus')).waitFor();

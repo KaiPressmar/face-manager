@@ -759,6 +759,9 @@ async function checkMapRefresh(page) {
   const results = page.locator('#gps-map-results');
   // Photos load in pages of 72 and the next page follows by itself when the end of the list scrolls into view.
   const loadedCount = results.locator('.gps-page__loaded-count');
+  await loadedCount.waitFor();
+  assert.match(await loadedCount.textContent(), /^72 von \d+ Fotos geladen$/, 'The first page holds 72 photos');
+  await results.evaluate((element) => { element.scrollTop = element.scrollHeight; });
   await loadedCount.filter({ hasText: /^(\d+) von \1 Fotos geladen$/ }).waitFor();
   const loadedPhotos = await tiles.count();
   assert.ok(loadedPhotos > 72, 'The fixture needs more than one page of located photos');
