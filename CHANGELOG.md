@@ -9,6 +9,10 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Unter „Bilder“ springst du über die Zeitleiste (nach Dateidatum) oder die Monatsauswahl direkt zu einem Zeitraum, und „Nur Monat anzeigen“ beschränkt die Liste darauf. „Alle N Treffer wählen“ wählt bis zu 2.000 Treffer einer Suche, nicht nur die bisher gezeigten.
+- Im Personenprofil listet „Abgelehnte Vorschläge“ alle Gesichter, die du mit „Nicht diese Person“ abgelehnt hast. Dort nimmst du eine Ablehnung zurück. Über das Profil öffnest du außerdem „Bilder“ mit dieser Person als Filter.
+- Die Personenliste lässt sich nach Name oder nach Anzahl der Gesichter sortieren und zeigt, wo noch Gruppen oder Vorschläge zu prüfen sind.
+
 ### Verbessert
 
 - „Pro Person“ fragt vor dem Zuordnen nach, wenn viele der ausgewählten Gesichter in Gruppen liegen, die du noch nicht gesehen hast, und bietet an, nur die geladenen zuzuordnen. Mit „Zu den Gesichtern“ springst du per Tastatur direkt zur ersten Gruppe, und die Aktionsleiste verdeckt in niedrigen Fenstern oder bei starker Vergrößerung keine Gesichter mehr.
@@ -22,9 +26,27 @@ Requests, nicht in diese Versionshinweise.
 - Die Rundtour ordnet ihre Schaltflächen übersichtlich an, und unter „Aktivitäten“ zeigen pausierte Aufgaben keine widersprüchliche Restzeit mehr.
 - Die Suche nach Inhalt und nach ähnlichen Fotos zeigt jetzt bis zu 200 statt 24 Treffer. Mit „Weitere Treffer anzeigen“ blendest du sie schrittweise ein, und „In Bilder öffnen“ übernimmt alle gefundenen Treffer.
 
+- Große Bibliotheken mit über 100.000 Gesichtern laden „Ohne Namen“, „Vorschläge“ und „Pro Person“ deutlich schneller und mit viel weniger Daten. Nach dem Übernehmen eines Vorschlags lädt nur noch der geänderte Teil neu, und nach einem Neustart ist „Pro Person“ sofort bereit, solange sich die Bibliothek nicht geändert hat.
+- Die Namensauswahl zeigt zuletzt benutzte Personen oben. Ist ein Prüfbereich leer, geht es automatisch zum nächsten weiter, und Hinweise zu mehreren Fotos nennen den Dateinamen.
+- Unter „Ohne Namen“ gilt ein Name ohne Markierung für die ganze Gruppe. Bei mehr als 200 Gesichtern fragt die App vorher nach.
+- Unter „Bilder“ folgt die Tastatur der Lesereihenfolge des Rasters, und auch bei Zehntausenden Fotos bleibt das Raster flüssig. Viele unbenannte Gesichter auf einem Foto fasst ein einziger Hinweis zusammen, die gewählte Gesichtsmarkierung bleibt gespeichert, und während einer neuen Suche bleiben die bisherigen Treffer abgedunkelt sichtbar.
+- In der Galerie wechselst du mit den Pfeiltasten ohne Verzögerung zwischen Fotos. Nach dem Anlegen eines Albums führt „Album anzeigen“ direkt dorthin, und weniger häufige Aktionen der Auswahlleiste liegen unter „Mehr“.
+- Die Fotoliste der Karte lädt beim Scrollen automatisch nach, und die Markierungen auf der Karte sind auch auf kleinen Bildschirmen gut zu treffen.
+- Die Suche nach Inhalt und nach ähnlichen Fotos antwortet nach der ersten Suche deutlich schneller.
+- Die Einstellungen beginnen mit „Darstellung“, selten benötigte Optionen stehen unter „Für Fortgeschrittene“, und das vollständige Neugruppieren fragt vorher nach. Ein Link auf einen Einstellungsbereich öffnet ihn direkt.
+- Die Rundtour führt in sieben Schritten durch die App und merkt sich, wo du warst. Fokusrahmen, Beschriftungen für Bildschirmleser und Tastaturbedienung sind in Hilfe, Personenauswahl und Galerie verbessert.
+- Unter „Aktivitäten“ heißt die Leistungseinstellung „Rechenleistung“, laufende Aufgaben hältst du mit „Anhalten“ an, und abgelöste Gruppierungsläufe erscheinen als „Abgebrochen“ statt als Fehler.
+- Nach dem Umbenennen einer Person bestätigt das Profil den neuen Namen, und der Verlauf beschriftet Umbenennungen richtig.
+
 ### Behoben
 
 - Unter „Ohne Namen“ zeigen Überschrift, Gesichter und Aktionen nach einer Zuordnung oder nach dem Umsortieren der Liste wieder dieselbe Gruppe.
+- Hintergrundaufgaben bleiben in Containern oder Diensten mit Speicherlimit nicht mehr dauerhaft auf „Pausiert“ stehen.
+- Fotos, die über verknüpfte Ordner (Symlinks) mehrfach gefunden wurden, erscheinen nach dem Start, einem Import oder einer Wiederherstellung nur noch einmal.
+- Selbst eingegebene Namen wie „Tante Berta“ landen nicht mehr unter „Namen prüfen“.
+- Scheitert nach einer Zuordnung unter „Ohne Namen“ das Neuladen der Liste, bleibt keine verschwundene Gruppe mehr ausgewählt.
+- Unter „Ohne Namen“ erscheint dieselbe Gruppe nicht mehr doppelt in der Liste.
+
 
 ## [0.30.0] - 2026-12-12
 
