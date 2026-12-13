@@ -383,7 +383,7 @@ const PersonBatchCard: React.FC<{
         {confirmVisible && <div role="group" aria-label="Zuordnung bestätigen" data-batch-confirm
           className="person-batch-card__confirm">
           <p id={confirmTextId}>{number(unseenSelected)} von {number(total)} {total === 1 ? "Gesicht" : "Gesichtern"} hast du noch nicht gesehen.
-            <span className="person-batch-card__explain"> Sie liegen weiter unten, hinter „weitere anzeigen“ oder in Gruppen,
+            <span className="person-batch-card__why"> Sie liegen weiter unten, hinter „weitere anzeigen“ oder in Gruppen,
               die noch nicht geladen sind.</span></p>
           <button ref={confirmRef} type="button" className="primary-button" aria-describedby={confirmTextId}
             disabled={!canAcceptViewed} onClick={() => accept("viewed")}>

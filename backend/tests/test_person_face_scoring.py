@@ -322,6 +322,50 @@ class PersonFaceScoringTest(unittest.TestCase):
         self.assertTrue(set(self.pair) <= proposed)
         self.assertNotEqual(anna["token"], self._entry(refreshed, self.anna)["token"])
 
+    def test_dismissals_can_be_listed_and_restored_without_touching_other_decisions(self):
+        self._refresh()
+        self._sql("INSERT INTO face_person_rejection(face_id, person_id) VALUES (?, ?)", (self.pair[0], self.anna))
+        scoring.dismiss_person_batch(self.anna, [self.single[0], self.pair[1]])
+        scoring.dismiss_person_batch(self.ben, self.open_ben)
+        listing = scoring.list_person_batch_dismissals(self.anna)
+        self.assertEqual((listing["person_name"], listing["total"]), ("Anna", 2))
+        self.assertEqual(sorted(item["face_id"] for item in listing["items"]), sorted([self.single[0], self.pair[1]]))
+        self.assertTrue(all(item["dismissed_at"] for item in listing["items"]))
+        self.assertEqual(len(scoring.list_person_batch_dismissals(self.anna, limit=1, offset=1)["items"]), 1)
+        with self.assertRaises(LookupError):
+            scoring.list_person_batch_dismissals(999)
+        with self.assertRaises(ValueError):
+            scoring.restore_person_batch_dismissals(self.anna, [])
+        # Only the dismissal of the asked person and faces goes; the rejection and Ben's dismissal stay.
+        self.assertEqual(scoring.restore_person_batch_dismissals(self.anna, [self.single[0], self.open_ben[0]]), 1)
+        self.assertEqual(self._sql("SELECT face_id, person_id FROM person_batch_dismissal ORDER BY face_id"),
+                         sorted([(self.pair[1], self.anna), (self.open_ben[0], self.ben)]))
+        self.assertEqual(self._sql("SELECT face_id, person_id FROM face_person_rejection"), [(self.pair[0], self.anna)])
+        self.assertEqual(scoring.restore_person_batch_dismissals(self.anna, [self.single[0]]), 0)
+        # The restored face is proposed again after the next pass.
+        proposed = {face for group in self._entry(self._refresh(), self.anna)["groups"] for face in group["face_ids"]}
+        self.assertIn(self.single[0], proposed)
+        self.assertNotIn(self.pair[1], proposed)
+
+    def test_dismissal_endpoints_list_restore_and_wake_the_worker(self):
+        self._refresh()
+        scoring.dismiss_person_batch(self.anna, self.single)
+        with ExitStack() as stack:
+            endpoints = self._endpoints(stack)
+            listing = endpoints["api_person_batch_dismissals"](Response(), person_id=self.anna, limit=100, offset=0)
+            self.assertEqual([item["face_id"] for item in listing["items"]], self.single)
+            with self.assertRaises(HTTPException) as error:
+                endpoints["api_person_batch_dismissals"](Response(), person_id=999, limit=100, offset=0)
+            self.assertEqual(error.exception.status_code, 404)
+            restored = endpoints["api_restore_person_batch_dismissals"]({"person_id": self.anna, "face_ids": self.single})
+            self.assertEqual(restored, {"status": "ok", "restored_count": 1})
+            self.notify.assert_called_with("restore_person_batch_dismissals")
+            for body, status in (({"person_id": 999, "face_ids": self.single}, 404), ({"person_id": self.anna}, 400)):
+                with self.assertRaises(HTTPException) as error:
+                    endpoints["api_restore_person_batch_dismissals"](body)
+                self.assertEqual(error.exception.status_code, status)
+        self.assertEqual(self._sql("SELECT COUNT(*) FROM person_batch_dismissal"), [(0,)])
+
     def _clara_with_foreign_block(self):
         """Clara: a core of 21 faces in two groups and a coherent block of 9 strangers."""
         clara, first = self._group("Clara")

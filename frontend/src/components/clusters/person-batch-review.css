@@ -450,6 +450,11 @@
   font-weight: 600;
 }
 
+.person-batch-card__why {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
 .person-batch-card__confirm .primary-button,
 .person-batch-card__confirm .secondary-button {
   min-height: 44px;

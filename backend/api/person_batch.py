@@ -14,6 +14,8 @@ from ..services.person_face_scoring import (
     get_person_batch_suggestions,
     get_person_outlier_groups,
     get_person_outliers,
+    list_person_batch_dismissals,
+    restore_person_batch_dismissals,
 )
 from ..services.person_suggestions import PersonSuggestionPhotoConflict
 
@@ -105,6 +107,37 @@ def create_person_batch_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         notify_clusters_changed("dismiss_person_batch_suggestions")
         return {"status": "ok", "dismissed_count": dismissed}
+
+    @router.get("/api/person-batch-suggestions/dismissals")
+    def api_person_batch_dismissals(
+        response: Response,
+        person_id: Annotated[int, Query(gt=0, le=2**63 - 1)],
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+        offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0,
+    ):
+        """List the faces declined for the person with „Nicht diese Person“."""
+        try:
+            result = list_person_batch_dismissals(person_id, limit=limit, offset=offset)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
+    @router.delete("/api/person-batch-suggestions/dismiss")
+    @safe_cluster_mutation(interactive=True, cancel_reclustering=False)
+    def api_restore_person_batch_dismissals(data: dict = Body(...)):
+        """Undo „Nicht diese Person“ for the given faces; they are proposed again after the next pass."""
+        try:
+            with handle_sqlite_write_contention():
+                restored = restore_person_batch_dismissals(data.get("person_id"), data.get("face_ids"))
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        notify_clusters_changed("restore_person_batch_dismissals")
+        if restored:
+            wake_person_suggestions()  # The faces are proposed again once the next pass has run.
+        return {"status": "ok", "restored_count": restored}
 
     @router.get("/api/persons/{person_id}/outliers")
     def api_person_outliers(

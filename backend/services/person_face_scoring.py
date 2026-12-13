@@ -1196,6 +1196,46 @@ def dismiss_person_batch(person_id, face_ids) -> int:
         return cur.rowcount
 
 
+def list_person_batch_dismissals(person_id, *, limit: int = 100, offset: int = 0) -> dict:
+    """Faces the reviewer declined for this person with „Nicht diese Person“, newest first."""
+    if not _valid_proposal_id(person_id):
+        raise ValueError("Wähle eine gültige Person aus.")
+    with closing(get_conn()) as conn:
+        person = conn.execute("SELECT name FROM person WHERE id = ?", (person_id,)).fetchone()
+        if person is None:
+            raise LookupError("Die Person wurde nicht gefunden.")
+        total = conn.execute(
+            "SELECT COUNT(*) FROM person_batch_dismissal WHERE person_id = ?", (person_id,),
+        ).fetchone()[0]
+        rows = conn.execute("""
+            SELECT face_id, dismissed_at FROM person_batch_dismissal WHERE person_id = ?
+            ORDER BY dismissed_at DESC, face_id LIMIT ? OFFSET ?
+        """, (person_id, limit, offset)).fetchall()
+    return {
+        "person_id": person_id, "person_name": person[0], "total": total, "offset": offset, "limit": limit,
+        "items": [{"face_id": row[0], "dismissed_at": row[1]} for row in rows],
+    }
+
+
+def restore_person_batch_dismissals(person_id, face_ids) -> int:
+    """Propose these faces to the person again. Only the dismissal itself is removed.
+
+    Other decisions (assignments, rejections, separations) stay as they are; the next scoring
+    pass takes the faces up again.
+    """
+    face_ids = _normalize_selection(person_id, face_ids)
+    with closing(get_conn()) as conn, conn:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        if cur.execute("SELECT 1 FROM person WHERE id = ?", (person_id,)).fetchone() is None:
+            raise LookupError("Die Person wurde nicht gefunden.")
+        cur.execute("""
+            DELETE FROM person_batch_dismissal WHERE person_id = ?
+              AND face_id IN (SELECT value FROM json_each(?))
+        """, (person_id, _json_ids(face_ids)))
+        return cur.rowcount
+
+
 def _person_review_state(person_id):
     """Read the snapshot and the person's current faces for the read-only outlier views."""
     epoch = get_person_suggestion_epoch()
