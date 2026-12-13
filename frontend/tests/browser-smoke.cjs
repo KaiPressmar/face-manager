@@ -1973,7 +1973,17 @@ async function shortWindowChecks(page) {
   const firstPhoto = page.locator('[data-image-id]').first();
   await firstPhoto.waitFor();
   const firstRowTop = await firstPhoto.evaluate((element) => element.getBoundingClientRect().top);
-  assert.ok(firstRowTop < 230, `First photo row starts at ${firstRowTop}px in a 640x360 window`);
+  // Name what sits above the photos when the check fails, so a stray notice or banner is easy to find.
+  const aboveFirstRow = () => firstPhoto.evaluate((photo) => {
+    const top = photo.getBoundingClientRect().top;
+    return [...document.querySelectorAll('[data-workspace-page="people"] .page-content > *, [data-workspace-page="people"] .page-content > * > *')]
+      .map((element) => ({ element, box: element.getBoundingClientRect() }))
+      .filter(({ box }) => box.height > 0 && box.bottom <= top + 1)
+      .map(({ element, box }) => `${element.tagName.toLowerCase()}.${String(element.className).split(' ')[0]}@${Math.round(box.top)}+${Math.round(box.height)}`)
+      .join(', ');
+  });
+  if (firstRowTop >= 230) assert.fail(`First photo row starts at ${firstRowTop}px in a 640x360 window; above it: ${await aboveFirstRow()}`);
+  if (process.env.UI_SMOKE_LAYOUT_TRACE) console.log('TRACE first photo row', firstRowTop, await aboveFirstRow());
   const nothingScrolls = await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1);
   assert.ok(nothingScrolls, 'The page itself scrolls in a 640x360 window');
   await guards.assertNoHorizontalOverflow(page, { widths: [320, 390], context: 'short window' });
