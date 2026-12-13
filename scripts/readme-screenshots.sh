@@ -52,8 +52,21 @@ cleanup() {
 trap cleanup EXIT
 cd "$PROJECT_ROOT"
 "$PYTHON" scripts/readme-screenshot-fixture.py "$WORK/data" --sources "$SOURCES"
-FACE_MANAGER_DATA_DIR="$WORK/data" "$PYTHON" -m uvicorn backend.app:app --host 127.0.0.1 --port "$API_PORT" >"$WORK/api.log" 2>&1 &
-API_PID=$!
+# The import review and recovery scenes need their own copy of the untouched library.
+for variant in import-review recovery; do
+  cp -a "$WORK/data" "$WORK/data-$variant"
+  "$PYTHON" scripts/readme-screenshot-fixture.py "$WORK/data-$variant" --variant "$variant"
+done
+start_api() {
+  FACE_MANAGER_DATA_DIR="$1" "$PYTHON" -m uvicorn backend.app:app --host 127.0.0.1 --port "$API_PORT" >>"$WORK/api.log" 2>&1 &
+  API_PID=$!
+}
+stop_api() {
+  kill "$API_PID" 2>/dev/null || true
+  wait "$API_PID" 2>/dev/null || true
+  API_PID=""
+}
+start_api "$WORK/data"
 # A production build, as users see it: the development server's StrictMode double effects differ in places.
 (cd frontend && ./node_modules/.bin/vite build --outDir "$WORK/dist" --emptyOutDir --logLevel warn) >"$WORK/vite-build.log" 2>&1 \
   || { tail -20 "$WORK/vite-build.log" >&2; exit 1; }
@@ -69,9 +82,30 @@ for _ in {1..60}; do
 done
 mkdir -p "$WORK/png"
 status=0
-README_API_BASE="http://127.0.0.1:${API_PORT}/api" README_WEB_BASE="http://127.0.0.1:${WEB_PORT}" \
-  README_FIXTURE_MANIFEST="$WORK/data/readme-screenshots.json" README_PNG_DIR="$WORK/png" \
-  node scripts/readme-screenshots.cjs || status=$?
+run_phase() {
+  README_SCREENSHOT_PHASE="$1" README_API_BASE="http://127.0.0.1:${API_PORT}/api" README_WEB_BASE="http://127.0.0.1:${WEB_PORT}" \
+    README_FIXTURE_MANIFEST="$WORK/data/readme-screenshots.json" README_PNG_DIR="$WORK/png" README_WORK_DIR="$WORK" \
+    node scripts/readme-screenshots.cjs || status=$?
+}
+wait_for_api() {
+  for _ in {1..60}; do
+    curl --silent --fail "http://127.0.0.1:${API_PORT}/openapi.json" >/dev/null && return 0
+    sleep 0.5
+  done
+  printf 'The API did not start.\n' >&2
+  return 1
+}
+run_phase main
+# Later phases restart the API on another copy of the library; skip them when no scene of theirs was asked for.
+for phase in import-review recovery; do
+  case ",${README_SCREENSHOTS_ONLY:-$phase}," in
+    *",people-$phase,"*|*",settings-$phase,"*|*",$phase,"*) ;;
+    *) continue ;;
+  esac
+  stop_api
+  start_api "$WORK/data-$phase"
+  wait_for_api && run_phase "$phase"
+done
 mkdir -p "$OUT"
 "$PYTHON" - "$WORK/png" "$OUT" <<'PY'
 import sys

@@ -29,6 +29,7 @@ import hashlib
 import json
 import math
 import os
+import sqlite3
 import sys
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -149,13 +150,53 @@ def variant(original: Image.Image, box, rng, *, style="normal", size=640):
     return image.convert("RGB"), tuple(round(v, 1) for v in face)
 
 
+def add_import_review(root: Path) -> None:
+    """Record a finished import of two photos from an unnamed group, ready for face review."""
+    manifest = json.loads((root / "readme-screenshots.json").read_text(encoding="utf-8"))
+    created = NOW - timedelta(hours=3)
+    with sqlite3.connect(root / "database.sqlite") as conn:
+        images = [row[0] for row in conn.execute(
+            "SELECT image_id FROM face WHERE cluster_id = ? ORDER BY id DESC LIMIT 2",
+            (manifest["clusters"]["eileen-open-4"],))]
+        conn.execute(
+            """INSERT INTO import_job(id, folder_path, status, created_at, started_at, finished_at, total_images,
+               hashed_images, processed_images, total_faces, processed_faces, queue_order)
+               VALUES (?, ?, 'completed', ?, ?, ?, ?, ?, ?, ?, ?, 1)""",
+            ("readme-import", str(root / "Fotos" / "Neue Porträts"), created.isoformat(), created.isoformat(),
+             (created + timedelta(minutes=2)).isoformat(), len(images), len(images), len(images), len(images),
+             len(images)))
+        conn.execute("INSERT INTO import_review_run(job_id, ready) VALUES ('readme-import', 1)")
+        conn.executemany("INSERT INTO import_photo(image_id, job_id) VALUES (?, 'readme-import')",
+                         [(image,) for image in images])
+
+
+def prepare_recovery(root: Path) -> None:
+    """Save an external backup next to the library, then leave an unreadable restore record behind.
+
+    On the next start the app cannot finish the interrupted restore and asks for an external backup.
+    """
+    backup = root.parent / "Externe-Rettungskopie.sqlite"
+    with sqlite3.connect(root / "database.sqlite") as source, sqlite3.connect(backup) as target:
+        source.backup(target)
+    stamp = int(NOW.timestamp() * 1e9)
+    os.utime(backup, ns=(stamp, stamp))
+    (root / "database.sqlite.restore-recovery.json").write_text("{}", encoding="utf-8")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("data_dir", type=Path)
-    parser.add_argument("--sources", type=Path, required=True, help="cache directory for the downloaded originals")
+    parser.add_argument("--sources", type=Path, help="cache directory for the downloaded originals")
     parser.add_argument("--seed", type=int, default=323)
+    parser.add_argument("--variant", choices=("import-review", "recovery"),
+                        help="adjust a copy of a seeded library for the import review or the recovery scenes")
     args = parser.parse_args()
     root = args.data_dir.expanduser().resolve()
+    if args.variant:
+        (add_import_review if args.variant == "import-review" else prepare_recovery)(root)
+        return 0
+    if args.sources is None:
+        parser.error("--sources is required")
     if (root / "database.sqlite").exists():
         raise SystemExit(f"{root} already holds a library; use an empty directory.")
     root.mkdir(parents=True, exist_ok=True)

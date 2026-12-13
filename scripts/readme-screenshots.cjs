@@ -45,6 +45,14 @@ async function waitForLibrary() {
   await waitFor(async () => (await apiJson('/assignment-review/status')).complete, 'assignment review');
 }
 
+/** Wait for background work (face crop warmup, regrouping), so no page reports it finishing mid-scene. */
+async function waitForIdle() {
+  await waitFor(async () => {
+    const states = await Promise.all(['/thumbnail-warmup', '/autocluster-tasks'].map((route) => apiJson(route)));
+    return !/"status":"(running|queued|pending)"/.test(JSON.stringify(states));
+  }, 'background tasks', 90000).catch(() => console.warn('  background tasks still running'));
+}
+
 async function newPage(browser, viewport) {
   const context = await browser.newContext({
     viewport, deviceScaleFactor: 1, colorScheme: 'dark', locale: 'de-DE', timezoneId: 'Europe/Berlin',
@@ -115,6 +123,8 @@ async function nudgeScroll(page) {
 async function capture(page, name, { element, clip, from, size, pad = 16 } = {}) {
   await nudgeScroll(page);
   await settle(page);
+  // Let short background tasks finish so the top bar reads „Bereit“.
+  await page.getByText('Im Hintergrund').first().waitFor({ state: 'hidden', timeout: 30000 }).catch(() => {});
   const file = path.join(pngDir, `${name}.png`);
   if (from) {
     const box = await from.boundingBox();
@@ -421,7 +431,7 @@ const scenes = {
       const page = await newPage(browser, viewport);
       await open(page, '#/bilder');
       await page.getByRole('button', { name: /^Favoriten/ }).first().click();
-      await page.getByText(/^8 (von \d+ )?Bilder/).first().waitFor();
+      await page.getByText(/von \d+ Bilder/).first().waitFor();
       await capture(page, name);
     }
   },
@@ -438,7 +448,7 @@ const scenes = {
     const page = await newPage(browser, DESKTOP);
     await open(page, '#/einstellungen/daten');
     await page.getByText('Vorschau-Cache').first().waitFor();
-    await scrollToTop(page.locator('#settings-storage'), 24);
+    await scrollToTop(page.locator('#settings-storage'), 8);
     await capture(page, 'settings');
   },
   async 'settings-compact'(browser) {
@@ -537,16 +547,14 @@ const scenes = {
     const page = await newPage(browser, DESKTOP);
     await openProPerson(page);
     await page.getByRole('button', { name: /^Alle \d+ Gesichter „Eileen“ zuordnen/ }).first().click();
+    // Face Manager asks before it also assigns faces that are not loaded yet.
+    await page.getByRole('button', { name: /^Alle \d+ zuordnen$/ }).click();
     await page.getByRole('button', { name: 'Zuordnung rückgängig' }).first().waitFor();
     await open(page, `#/gesichter-pruefen/person/${EILEEN}/zuordnungen/auffaelligste`);
     await page.getByRole('button', { name: /Zu „Grace“ verschieben/ }).first().click();
-    await page.getByRole('button', { name: /rückgängig/ }).first().waitFor();
-    const item = await assignmentCase(`person_id=${EILEEN}`, 'outlier');
-    await open(page, `#/gesichter-pruefen/person/${EILEEN}/zuordnungen/hinweis/${item.id}`);
-    const faces = page.locator('label', { hasText: /^Porträt-/ });
-    await faces.first().click();
-    await page.getByRole('button', { name: /Zu „Ohne Namen“ verschieben/ }).click();
-    await page.getByRole('button', { name: /rückgängig/ }).first().waitFor();
+    await page.getByText(/zu „Grace“ verschoben/).first().waitFor();
+    await page.getByRole('button', { name: 'Aus Person entfernen' }).first().click();
+    await page.getByText(/„Ohne Namen“/).first().waitFor();
     for (const [name, viewport] of [['people-history', DESKTOP], ['people-history-compact', COMPACT]]) {
       const view = await newPage(browser, viewport);
       await open(view, '#/gesichter-pruefen/ohne-namen');
@@ -558,14 +566,53 @@ const scenes = {
   },
 };
 
+// Scenes that need a library in another state; readme-screenshots.sh restarts the API on a prepared copy.
+const importReviewScenes = {
+  async 'people-import-review'(browser) {
+    for (const [name, viewport] of [['people-import-review', DESKTOP], ['people-import-review-narrow', { width: 1100, height: 850 }]]) {
+      const page = await newPage(browser, viewport);
+      await open(page, '#/gesichter-pruefen/ohne-namen');
+      const option = page.locator('option', { hasText: /^Import:/ }).first();
+      await option.waitFor({ state: 'attached' });
+      await page.locator('select', { has: option }).selectOption(await option.getAttribute('value'));
+      await page.getByText(/aus diesem Import/).first().waitFor();
+      await settle(page);
+      const added = page.getByRole('checkbox', { name: /^Neues Gesicht/ });
+      // Narrower windows list the groups first.
+      if (!(await added.count())) await page.getByText(/^Gruppe mit \d+ Gesichtern$/).first().click();
+      await added.nth(1).waitFor();
+      await added.nth(0).check();
+      await added.nth(1).check();
+      await capture(page, name);
+    }
+  },
+};
+
+const recoveryScenes = {
+  async 'settings-recovery'(browser) {
+    const backup = path.join(process.env.README_WORK_DIR, 'Externe-Rettungskopie.sqlite');
+    for (const [name, viewport] of [['settings-recovery', { width: 1240, height: 770 }], ['settings-recovery-compact', COMPACT]]) {
+      const page = await newPage(browser, viewport);
+      await page.goto(`${web}/#/einstellungen/daten`);
+      await page.locator('input[type="file"][accept*=".sqlite"]').setInputFiles(backup);
+      await page.getByText(/Rückrollkopie nicht verfügbar/).waitFor();
+      await capture(page, name);
+    }
+  },
+};
+
+const phase = process.env.README_SCREENSHOT_PHASE || 'main';
+const phaseScenes = { main: scenes, 'import-review': importReviewScenes, recovery: recoveryScenes }[phase];
+
 (async () => {
   const browser = await chromium.launch();
   let failed = 0;
   try {
-    await waitForLibrary();
-    for (const [name, scene] of Object.entries(scenes)) {
-      if (only.size && !only.has(name)) continue;
+    const selected = Object.entries(phaseScenes).filter(([name]) => !only.size || only.has(name));
+    if (selected.length && phase !== 'recovery') await waitForLibrary();
+    for (const [name, scene] of selected) {
       try {
+        if (phase !== 'recovery') await waitForIdle();
         await scene(browser);
         await Promise.all(browser.contexts().map((context) => context.close()));
       } catch (error) {
