@@ -17,7 +17,7 @@
 }
 
 .person-directory--overview {
-  max-inline-size: 58rem;
+  max-inline-size: min(100%, 72rem);
   gap: 16px;
 }
 
@@ -388,4 +388,114 @@
   margin: 0 0 12px;
   color: var(--text-muted);
   font-size: .85rem;
+}
+
+/* A portrait keeps its initials underneath until the image has loaded, then fades in over them. */
+.person-directory__preview {
+  position: relative;
+}
+
+.person-directory__preview--layered img {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity var(--dur-fast, 150ms) var(--ease, ease-out);
+}
+
+.person-directory__preview--layered img[data-loaded] {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .person-directory__preview--layered img {
+    transition: none;
+  }
+}
+
+.person-directory__sort {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  color: var(--text-muted);
+  font-size: var(--font-control);
+}
+
+.person-directory__notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-md);
+  background: var(--theme-panel);
+}
+
+.person-directory__notice p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.person-directory__show-photos {
+  min-block-size: 40px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.person-dismissals {
+  padding: 8px 10px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-md);
+}
+
+.person-dismissals > summary {
+  min-block-size: 36px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.person-dismissals > p {
+  max-inline-size: 70ch;
+  margin: 6px 0;
+  color: var(--text-muted);
+}
+
+.person-dismissals__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr));
+  gap: 8px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.person-dismissals__list li {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.person-dismissals__list img {
+  inline-size: 72px;
+  block-size: 72px;
+  border-radius: var(--radius-md);
+  object-fit: cover;
+  background: var(--theme-group);
+}
+
+.person-dismissals__list .secondary-button,
+.person-dismissals__actions .secondary-button {
+  min-height: 44px;
+  max-inline-size: 100%;
+  white-space: normal;
+}
+
+.person-dismissals__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }

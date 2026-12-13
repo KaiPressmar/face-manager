@@ -72,17 +72,18 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await page.getByRole('status').filter({ hasText: '2 ausgewählt' }).waitFor();
     await moreAction('Fotos vergleichen');
     const comparison = page.getByRole('dialog', { name: 'Fotos vergleichen' });
-    const zoom = comparison.getByRole('combobox', { name: /^Zoom für/ });
+    const zoom = comparison.getByRole('group', { name: /^Zoom für/ });
+    const zoomPressed = async (pane, label) => pane.getByRole('button', { name: label, exact: true }).getAttribute('aria-pressed');
     await comparison.waitFor();
     await page.waitForFunction(() => {
       const images = [...document.querySelectorAll('.photo-comparison img')];
       return images.length === 2 && images.every((image) => image.complete && image.naturalWidth > 0);
     });
-    await zoom.first().selectOption('1.5');
-    assert.equal(await zoom.last().inputValue(), '1');
+    await zoom.first().getByRole('button', { name: '150 %', exact: true }).click();
+    assert.equal(await zoomPressed(zoom.last(), 'Einpassen'), 'true');
     await comparison.getByRole('checkbox', { name: 'Zoom und Ausschnitt koppeln' }).check();
-    await zoom.first().selectOption('2');
-    assert.equal(await zoom.last().inputValue(), '2');
+    await zoom.first().getByRole('button', { name: '200 %', exact: true }).click();
+    assert.equal(await zoomPressed(zoom.last(), '200 %'), 'true');
     await page.setViewportSize({ width: 320, height: 640 });
     assert.equal(await comparison.evaluate(node => node.scrollWidth - node.clientWidth), 0);
     await page.keyboard.press('Escape');

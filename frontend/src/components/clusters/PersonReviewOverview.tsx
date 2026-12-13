@@ -1,6 +1,7 @@
 import type { MouseEvent, ReactNode } from "react";
 import type { ClusterNavigationTarget } from "../../App";
 import { useApiResource } from "../../hooks/useApiResource";
+import { useDelayedFlag } from "../../hooks/useDelayedFlag";
 import { faceCropUrl, fetchAssignmentReview, fetchPersonSuggestions } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { changesPersonReview } from "../../utils/personEvents";
@@ -47,6 +48,9 @@ function Crops({ ids }: { ids: number[] }) {
   </span>;
 }
 
+/** Shown when a check keeps running longer than a moment; the earlier result stays visible meanwhile. */
+const BACKGROUND_WAIT_TEXT = "Die Prüfung läuft noch im Hintergrund und kann bei großen Bibliotheken einige Minuten dauern.";
+
 function PreviewState({ error, waiting, refreshing, empty, retry }: {
   error: string;
   waiting: boolean;
@@ -55,8 +59,19 @@ function PreviewState({ error, waiting, refreshing, empty, retry }: {
   empty: string;
   retry: () => void;
 }) {
+  const explain = useDelayedFlag(waiting);
   if (error) return <p role="status">{error} <button type="button" className="secondary-button" onClick={retry}>Erneut laden</button></p>;
-  return <p role={waiting ? "status" : undefined}>{waiting ? (refreshing ? "Hinweise werden aktualisiert …" : "Wird gesucht …") : empty}</p>;
+  if (!waiting) return <p>{empty}</p>;
+  // The explanation announces itself once, when it appears; the short wait stays silent.
+  if (explain) return <p role="status">{refreshing ? `${empty} ${BACKGROUND_WAIT_TEXT}` : BACKGROUND_WAIT_TEXT}</p>;
+  return <p>{refreshing ? "Hinweise werden aktualisiert …" : "Wird gesucht …"}</p>;
+}
+
+/** A note under a list that is shown from an earlier result while a newer check still runs. */
+function UpdatingNote({ waiting }: { waiting: boolean }) {
+  const explain = useDelayedFlag(waiting);
+  return explain ? <p className="person-review-overview__note" role="status">
+    Wird im Hintergrund aktualisiert. Die gezeigten Einträge stammen aus der letzten Prüfung.</p> : null;
 }
 
 export default function PersonReviewOverview({ personId, onNavigate }: {
@@ -78,6 +93,9 @@ export default function PersonReviewOverview({ personId, onNavigate }: {
     (signal) => fetchPersonOutliers(personId, { limit: OUTLIER_PAGE_SIZE, signal }),
     { topics: ["person-suggestions", "clusters"], shouldReload: refreshAfterClusterChange, debounceMs: BURST_MS },
   );
+  const suggestionsWaiting = suggestions.loading || !!suggestions.data?.pending;
+  const findingsWaiting = findings.loading || !!findings.data?.background_status?.pending;
+  const outliersWaiting = outliers.loading || !!outliers.data?.pending;
   const flaggedFaces = (outliers.data?.items ?? []).filter(isFlagged);
   const flaggedCount = countFlagged(outliers.data?.items ?? []);
   // Only the first page is ranked here; when it is all flagged there may be more behind it.
@@ -97,7 +115,7 @@ export default function PersonReviewOverview({ personId, onNavigate }: {
       <header><h2>Passende Gesichter</h2>
         <ReviewLink target={suggestionTarget} onNavigate={onNavigate}>Alle Vorschläge</ReviewLink>
       </header>
-      {proposals.length ? <ul>
+      {proposals.length ? <><ul>
         {proposals.map((item) => <li key={item.cluster_id}>
           <ReviewLink className="person-review-overview__item"
             target={{ ...suggestionTarget, proposal: { kind: "person", clusterId: item.cluster_id } }} onNavigate={onNavigate}>
@@ -105,14 +123,14 @@ export default function PersonReviewOverview({ personId, onNavigate }: {
             <span>{countWithLabel(item.face_ids.length, "ähnliches Gesicht", "ähnliche Gesichter")}</span>
           </ReviewLink>
         </li>)}
-      </ul> : <PreviewState error={suggestions.error} waiting={suggestions.loading || !!suggestions.data?.pending} refreshing={suggestions.data !== undefined}
+      </ul><UpdatingNote waiting={suggestionsWaiting} /></> : <PreviewState error={suggestions.error} waiting={suggestionsWaiting} refreshing={suggestions.data !== undefined}
         empty="Keine passenden Gesichter vorgeschlagen." retry={suggestions.reload} />}
     </section>
     <section aria-label="Auffällige Zuordnungen">
       <header><h2>Auffällige Zuordnungen</h2>
         <ReviewLink target={findingTarget} onNavigate={onNavigate}>Alle Prüfhinweise</ReviewLink>
       </header>
-      {hints.length ? <ul>
+      {hints.length ? <><ul>
         {hints.map((item) => <li key={item.id}>
           <ReviewLink className="person-review-overview__item"
             target={{ ...findingTarget, assignmentCaseId: item.id }} onNavigate={onNavigate}>
@@ -120,7 +138,7 @@ export default function PersonReviewOverview({ personId, onNavigate }: {
             <span>{caseTitle(item)}</span>
           </ReviewLink>
         </li>)}
-      </ul> : <PreviewState error={findings.error} waiting={findings.loading || !!findings.data?.background_status?.pending} refreshing={findings.data !== undefined}
+      </ul><UpdatingNote waiting={findingsWaiting} /></> : <PreviewState error={findings.error} waiting={findingsWaiting} refreshing={findings.data !== undefined}
         empty={findings.data?.complete === false || findings.data?.comparison_limited
           ? "Im geprüften Teil sind keine Zuordnungen aufgefallen." : "Keine auffälligen Zuordnungen gefunden."}
         retry={findings.reload} />}
@@ -129,7 +147,7 @@ export default function PersonReviewOverview({ personId, onNavigate }: {
       <header><h2>Mögliche Fehlzuordnungen</h2>
         <ReviewLink target={outlierTarget} onNavigate={onNavigate}>Auffälligste zuerst</ReviewLink>
       </header>
-      {flaggedFaces.length || foreignSummary ? <ul>
+      {flaggedFaces.length || foreignSummary ? <><ul>
         <li>
           <ReviewLink className="person-review-overview__item" target={outlierTarget} onNavigate={onNavigate}>
             <Crops ids={flaggedFaces.slice(0, 2).map((item) => item.face_id)} />
@@ -137,7 +155,7 @@ export default function PersonReviewOverview({ personId, onNavigate }: {
               : `${countWithLabel(flaggedCount, "auffälliges Gesicht", "auffällige Gesichter")} prüfen`}</span>
           </ReviewLink>
         </li>
-      </ul> : <PreviewState error={outliers.error} waiting={outliers.loading || !!outliers.data?.pending} refreshing={outliers.data !== undefined}
+      </ul><UpdatingNote waiting={outliersWaiting} /></> : <PreviewState error={outliers.error} waiting={outliersWaiting} refreshing={outliers.data !== undefined}
         empty="Kein Gesicht fällt als falsch zugeordnet auf." retry={outliers.reload} />}
     </section>
   </div>;

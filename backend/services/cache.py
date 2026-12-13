@@ -122,6 +122,14 @@ class AppCache:
             self._hits += 1
             return entry.value
 
+    def peek(self, key: Hashable) -> Any | None:
+        """Return a cached value without computing, counting or refreshing it."""
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None or entry.expires_at <= time.monotonic():
+                return None
+            return entry.value
+
     def set(
         self,
         key: Hashable,

@@ -40,3 +40,30 @@
   .topbar { flex: 0 0 52px; min-height: 52px; height: 52px; }
   .topbar__actions { width: 100%; }
 }
+
+/* Short windows (landscape phones, 200 % zoom on a laptop): the page itself never scrolls, only the inner
+   workspace does, so the navigation and header bars must leave room for it. Selectors are deliberately
+   more specific than the width-based compact rules in workflow.css and workspace-history.css. */
+@media (max-height: 500px) {
+  :root:root .app-shell { --control-min-height: 36px; }
+
+  :root:root .app-shell .workflow-sidebar { gap: 0; padding: 3px 8px; }
+  :root:root .app-shell .workflow-sidebar .sidebar__nav { padding-block: 0; }
+  :root:root .app-shell .workflow-sidebar .sidebar__nav .neon-card,
+  :root:root .app-shell .workflow-sidebar .sidebar__nav .workflow-sidebar__more {
+    min-height: 34px;
+    padding-block: 3px;
+  }
+
+  :root:root .app-shell .workspace-header > .topbar { min-height: 38px; padding-block: 1px; }
+  :root:root .app-shell .workspace-location { padding-block: 0; }
+  :root:root .app-shell .workspace-history button,
+  :root:root .app-shell :is(.topbar-import-button, .activity-center__trigger, .theme-toggle, .topbar-theme__trigger) {
+    min-height: 34px;
+  }
+
+  :root:root .app-shell .page-content { padding-block: 8px; }
+  :root:root .app-shell .people-page-heading { gap: 12px; margin-bottom: 8px; }
+  :root:root .app-shell .people-page-heading h1 { font-size: 20px; margin: 0; }
+  :root:root .app-shell .filter-bar { gap: 6px; margin-bottom: 8px; padding-block: 6px; }
+}
