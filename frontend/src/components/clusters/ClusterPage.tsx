@@ -388,7 +388,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
   // that moment unmounted it and lost the reviewer's place (seen groups, expanded faces).
   const [personModeShown, setPersonModeShown] = useState(false);
   const batchRefreshing = batchWaiting || (batch.state.loading && !batch.state.error);
-  const autoSuggestionMode = batchHasItems || (false && personModeShown && batchRefreshing)
+  const autoSuggestionMode = batchHasItems || (personModeShown && batchRefreshing)
     || (batchWaiting && perGroupCount === 0 && !suggestionsLoading && batch.state.loaded)
     ? "person" : "groups";
   const suggestionMode: "person" | "groups" = proposalDetail ? "groups" : suggestionModeChoice
