@@ -156,7 +156,7 @@ async function checkPeopleHistory(page, webBase) {
   const restoredCheck = page.getByRole('checkbox', { name: `Gesicht ${faceId} auswählen`, exact: true });
   await restoredCheck.press('Space');
   await page.getByText('1 Gesicht markiert', { exact: true }).waitFor();
-  await page.getByText('Aussortieren oder lösen', { exact: true }).click();
+  await page.getByText('Aus der Auswahl nehmen', { exact: true }).click();
   const archiveWritten = page.waitForResponse('**/api/faces/batch');
   await page.getByRole('button', { name: 'Als unbekannt aussortieren (1 Gesicht)', exact: true }).click();
   const archived = await archiveWritten;
@@ -165,7 +165,7 @@ async function checkPeopleHistory(page, webBase) {
 
   await page.goto(`${webBase}/#/bilder`);
   await page.getByRole('button', { name: 'Filter und Sortierung', exact: true }).click();
-  await page.getByText('Ausgesonderte Gesichter', { exact: true }).click();
+  await page.getByText('Aussortierte Gesichter', { exact: true }).click();
   await page.getByRole('button', { name: 'Als unbekannt aussortiert', exact: true }).click();
   const badge = page.locator(`[data-face-id="${faceId}"]`).getByRole('button', { name: 'Als unbekannt aussortiert im Archiv öffnen' });
   await badge.click();

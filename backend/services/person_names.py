@@ -101,8 +101,12 @@ def _distribute_words(words: list[str]) -> tuple[str | None, str | None, bool]:
     return _join(first_words), _join(words[start:]), review
 
 
-def split_person_name(name: str | None) -> NameParts:
-    """Split one full name into first name, last name and nickname."""
+def split_person_name(name: str | None, *, entered: bool = False) -> NameParts:
+    """Split one full name into first name, last name and nickname.
+
+    A name that starts with a kinship word is always uncertain, unless the user
+    typed it (``entered``): then only the other doubts of the name remain.
+    """
     text = clean_person_name_part(name)
     if text is None:
         return NameParts(None, None, None, False)
@@ -146,22 +150,25 @@ def split_person_name(name: str | None) -> NameParts:
     if words[0].casefold() in _KINSHIP_WORDS:
         remaining = words[1:]
         nickname = nickname or text
+        uncertain = not entered
         if not remaining:
-            return NameParts(None, None, nickname, True)
+            return NameParts(None, None, nickname, uncertain or review)
         if len(remaining) == 1:
-            return NameParts(remaining[0], None, nickname, True)
-        first, last, _ = _distribute_words(remaining)
-        return NameParts(first, last, nickname, True)
+            return NameParts(remaining[0], None, nickname, uncertain or review)
+        first, last, distribution_review = _distribute_words(remaining)
+        return NameParts(first, last, nickname, uncertain or review or distribution_review)
 
     first, last, distribution_review = _distribute_words(words)
     return NameParts(first, last, nickname, review or distribution_review)
 
 
-def sync_person_name_parts(cur, person_id: int | None = None) -> int:
+def sync_person_name_parts(cur, person_id: int | None = None, *, entered: bool = False) -> int:
     """Re-split people whose parts were derived from an older full name.
 
     Only the part columns are written, never ``person.name``, so triggers that
-    watch ``UPDATE OF name`` stay silent.
+    watch ``UPDATE OF name`` stay silent. ``entered`` marks names a person just
+    typed (creating or renaming): they are split as usual, but a kinship word
+    alone ("Tante Berta") no longer flags the name for review.
     """
     if not any(row[1] == "name_parts_basis" for row in cur.execute("PRAGMA table_info(person)")):
         return 0  # Not migrated yet; the schema initialization splits later.
@@ -173,7 +180,7 @@ def sync_person_name_parts(cur, person_id: int | None = None) -> int:
     rows = cur.execute(query, params).fetchall()
     for row in rows:
         person_id_value, name = row[0], row[1]
-        parts = split_person_name(name)
+        parts = split_person_name(name, entered=entered)
         cur.execute(
             """UPDATE person
                SET first_name = ?, last_name = ?, nickname = ?,

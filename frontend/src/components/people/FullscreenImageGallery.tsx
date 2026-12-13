@@ -31,7 +31,7 @@ import { fetchMapSelection, hasMapCoordinates } from "../map/mapData";
 import type { VisualSearchScope } from "../visual-search/VisualSearchDialog";
 import { VisualSearchNavigationContext } from "../visual-search/VisualSearchNavigation";
 import FavoriteToggle from "../shared/FavoriteToggle";
-import { toggleFavorite } from "../../utils/favorites";
+import { isFavorite, toggleFavorite } from "../../utils/favorites";
 import "./FullscreenImageGallery.css";
 
 // React 18.2 warns about the camelCase `fetchPriority` prop; the lowercase attribute is passed to the DOM unchanged.
@@ -83,6 +83,7 @@ interface GalleryManualFace {
 export interface GalleryImage {
   id: number;
   content_hash?: string | null;
+  thumbnail_version?: string | null;
   image_path: string;
   filename?: string;
   directory?: string;
@@ -152,6 +153,12 @@ async function imageBlobAsPng(source: Blob) {
   });
 }
 
+function formatCoordinates(latitude: number, longitude: number) {
+  const part = (value: number, positive: string, negative: string) =>
+    `${Math.abs(value).toLocaleString("de-DE", { maximumFractionDigits: 4 })}° ${value >= 0 ? positive : negative}`;
+  return `${part(latitude, "N", "S")}, ${part(longitude, "O", "W")}`;
+}
+
 const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   images,
   activeIndex,
@@ -195,18 +202,29 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
     return true;
   }, returnFocusRef);
   const image = images[activeIndex];
-  const [locatedPhotoId, setLocatedPhotoId] = useState<number>();
+  // Coordinates per photo, looked up once per gallery visit. `null` marks a photo without GPS data.
+  const knownLocations = useRef(new Map<number, { latitude: number; longitude: number } | null>());
+  const [, setLocationsKnown] = useState(0);
   useEffect(() => {
-    if (!onOpenPhotoMap) return;
+    if (!onOpenPhotoMap || knownLocations.current.has(image.id)) return;
     const controller = new AbortController();
     const id = image.id;
-    void fetchMapSelection({ image_ids: [id] }, 1, null, controller.signal).then(({ items }) => {
-      if (!controller.signal.aborted) {
-        setLocatedPhotoId(items.some((item) => item.id === id && hasMapCoordinates(item)) ? id : undefined);
-      }
-    }).catch(() => {});
-    return () => controller.abort();
+    // Debounced so that holding an arrow key does not send one request per photo.
+    const timer = window.setTimeout(() => {
+      void fetchMapSelection({ image_ids: [id] }, 1, null, controller.signal).then(({ items }) => {
+        if (controller.signal.aborted) return;
+        const found = items.find((item) => item.id === id && hasMapCoordinates(item));
+        knownLocations.current.set(id, found ? { latitude: found.latitude, longitude: found.longitude } : null);
+        setLocationsKnown((version) => version + 1);
+      }).catch(() => {});
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [image.id, onOpenPhotoMap]);
+  const photoLocation = onOpenPhotoMap ? knownLocations.current.get(image.id) ?? undefined : undefined;
+  const [hintsOpen, setHintsOpen] = useState(false);
   const locationPaths = image.locations.length > 0
     ? image.locations.map((location) => location.path) : [image.image_path].filter(Boolean);
   const { image_width: imageWidth, image_height: imageHeight } = image;
@@ -220,7 +238,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
   const activeMedia = media?.url === originalUrl ? media : null;
   const originalUnavailable = activeMedia?.originalUnavailable ?? false;
   const originalSrc = imageFileUrl(image.id, activeMedia?.originalRetry);
-  const previewSrc = imageThumbnailUrl(image.id, activeMedia?.previewRetry);
+  const previewSrc = imageThumbnailUrl(image, activeMedia?.previewRetry);
   const originalRequestEpoch = useMemo(() => photoMediaRequestEpoch(), [originalSrc]);
   const originalSize = originalUnavailable ? undefined : activeMedia?.originalSize;
   const previewSize = activeMedia?.preview === "error" ? undefined : activeMedia?.preview;
@@ -425,7 +443,9 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
               target.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"]), .gallery-details") ||
               target.closest('[aria-modal="true"]') !== event.currentTarget) return;
           event.preventDefault();
+          const wasFavorite = isFavorite(image.id, image.is_favorite);
           toggleFavorite(image.id, image.is_favorite);
+          setMessage(wasFavorite ? "Aus Favoriten entfernt" : "Zu Favoriten hinzugefügt");
           return;
         }
         if ((event.key !== "ArrowLeft" && event.key !== "ArrowRight") || target.closest(".gallery-details")) return;
@@ -457,7 +477,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
           </span>
         </div>
         <div className="gallery-actions">
-          <button type="button" className={faceContext ? "gallery-action--primary" : undefined}
+          <button type="button"
             disabled={!canMarkFace || nestedDialogOpen} onClick={markFace}
             title="Ein Gesicht auf diesem Foto markieren">
             <span aria-hidden="true">⊞</span>
@@ -465,17 +485,17 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
           </button>
           <FavoriteToggle imageId={image.id} loaded={image.is_favorite} variant="toolbar"
             disabled={isDeleting || nestedDialogOpen || sequence?.loading} />
-          <button className={faceContext ? undefined : "gallery-action--primary"} type="button"
+          <button className="gallery-action--primary" type="button"
             disabled={isDeleting || sequence?.loading} onClick={() => setAlbumPhotoId(image.id)}>
             <span aria-hidden="true">＋</span>
             Zum Album
           </button>
           <button type="button" disabled={isDeleting || albumPhotoId !== undefined || faceEditor !== undefined || sequence?.loading}
             onClick={() => setShowVisualSearch(true)}>Ähnliche Fotos</button>
-          {onOpenPhotoMap && locatedPhotoId === image.id && <button type="button" disabled={isDeleting || nestedDialogOpen}
+          {onOpenPhotoMap && photoLocation && !detailsOpen && <button type="button" disabled={isDeleting || nestedDialogOpen}
             onClick={() => onOpenPhotoMap(image.id)}>Auf Karte zeigen</button>}
           <button ref={detailsToggle} type="button" aria-expanded={detailsOpen}
-            aria-controls={detailsId} onClick={() => setDetailsOpen((open) => !open)}>
+            aria-controls={detailsId} aria-keyshortcuts="Escape" onClick={() => setDetailsOpen((open) => !open)}>
             <span aria-hidden="true">⋯</span>
             Bilddetails
           </button>
@@ -485,6 +505,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             onClick={onClose}
             disabled={isDeleting || nestedDialogOpen}
             aria-label={closeLabel}
+            data-initial-focus
             autoFocus
           >
             ×
@@ -509,10 +530,15 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             <option value="wide">Breit</option>
           </select>
         </label>
-        {(capturedLabel || (imageWidth && imageHeight)) && <dl className="gallery-facts">
+        {(capturedLabel || (imageWidth && imageHeight) || photoLocation) && <dl className="gallery-facts">
           {capturedLabel && <div><dt>Aufnahmedatum</dt><dd>{capturedLabel}</dd></div>}
           {imageWidth && imageHeight && <div><dt>Bildgröße</dt>
             <dd>{imageWidth.toLocaleString("de-DE")} × {imageHeight.toLocaleString("de-DE")} Pixel</dd></div>}
+          {photoLocation && <div><dt>Ort</dt>
+            <dd>{formatCoordinates(photoLocation.latitude, photoLocation.longitude)}
+              {onOpenPhotoMap && <> <button type="button" className="gallery-facts__map" disabled={isDeleting || nestedDialogOpen}
+                onClick={() => onOpenPhotoMap(image.id)}>Auf Karte zeigen</button></>}
+            </dd></div>}
         </dl>}
         <div className="gallery-actions">
           <button type="button" className={showFaces ? "gallery-action--active" : ""}
@@ -524,12 +550,6 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             const area = window.location.hash.startsWith("#/weltkarte") ? "weltkarte" : "bilder";
             window.dispatchEvent(new CustomEvent("face-manager:open-lan-access", { detail: `#/${area}/foto/${image.id}` }));
           }}>Auf anderem Gerät öffnen</button>}
-          {onDelete && !sequence && (
-            <button type="button" className="gallery-delete-action" onClick={() => setPhotoToDelete(image)}
-              disabled={isDeleting}>
-              {isDeleting ? "Wird entfernt …" : "Aus Bibliothek entfernen"}
-            </button>
-          )}
         </div>
         {image.faces.some((face) => face.review_status === "active" && face.person_name && face.cluster_id !== null) && (
           <div className="gallery-locations">
@@ -564,6 +584,15 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             </div>
           ))}
         </div>}
+        {onDelete && !sequence && (
+          <div className="gallery-danger-zone">
+            <button type="button" className="gallery-delete-action" onClick={() => setPhotoToDelete(image)}
+              disabled={isDeleting} aria-describedby={`${detailsId}-danger`}>
+              {isDeleting ? "Wird entfernt …" : "Aus Bibliothek entfernen"}
+            </button>
+            <p id={`${detailsId}-danger`}>Die Originaldatei bleibt am Speicherort.</p>
+          </div>
+        )}
       </section>
 
       <div
@@ -700,8 +729,10 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
             )}
           </div>
         )}
-        <small>
-          ← → {sequence && sequence.itemLabel !== "Foto" ? "durch die Gruppe navigieren" : "navigieren"} · F Favorit · Esc schließen
+        <button type="button" className="gallery-hints-toggle" aria-expanded={hintsOpen} aria-label="Tastenkürzel"
+          onClick={() => setHintsOpen((open) => !open)}>?</button>
+        <small className={hintsOpen ? "gallery-hints--open" : undefined}>
+          ← → {sequence && sequence.itemLabel !== "Foto" ? "durch die Gruppe navigieren" : "navigieren"} · F Favorit · Esc {detailsOpen ? "Details schließen" : "Galerie schließen"}
         </small>
       </footer>
 

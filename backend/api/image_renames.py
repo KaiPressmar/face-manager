@@ -72,6 +72,7 @@ def create_image_renames_router(get_display_platform, notify_clusters_changed, s
             sort_direction=sort_direction,
             limit=limit,
             offset=offset,
+            allow_prefix=not include_total,
         )
         if include_total:
             total = count_filename_rename_candidates(

@@ -45,9 +45,19 @@ async function managePerson(browser, errors, newPage, webBase) {
   const page = await newPage(browser, 1280, 800, errors, { legacyPersonNames: false });
   const previews = [];
   const writes = [];
+  const undos = [];
   try {
     await page.addInitScript(() => localStorage.setItem('face-manager:help-introduction-v1', 'seen'));
     await page.route('**/api/persons', (route) => route.fulfill({ json: [anna, other, tom] }));
+    // The first change is journaled, so it can be undone from the profile; the second one is not.
+    const journaled = { id: 'name-change-1', action: 'rename_person', face_count: 0, person_name: 'Anna Müller', previous_name: 'Anna Müller' };
+    await page.route('**/api/faces/action-history', (route) => route.fulfill({ json: {
+      library_id: libraryId, revision: 7, undo: journaled, redo: null, entries: [journaled],
+    } }));
+    await page.route('**/api/faces/action-history/undo', (route) => {
+      undos.push(route.request().postDataJSON());
+      return route.fulfill({ json: { action: journaled, history: { library_id: libraryId, revision: 8, undo: null, redo: journaled, entries: [] } } });
+    });
     await page.route('**/api/person-directory/1', (route) => route.fulfill({ json: {
       ...anna, photo_count: 1, representative_face_id: null, assignment_library_id: libraryId,
     } }));
@@ -63,9 +73,12 @@ async function managePerson(browser, errors, newPage, webBase) {
           { id: 2, name: 'Anna Schmidt', label_before: 'Anna S.', label_after: 'Anna Sch.' },
         ] } });
     });
+    let patchCalls = 0;
     await page.route('**/api/persons/1', (route) => {
       writes.push(route.request().postDataJSON());
-      return route.fulfill({ json: { status: 'ok', person_id: 1 } });
+      patchCalls += 1;
+      return route.fulfill({ json: patchCalls === 1
+        ? { status: 'ok', person_id: 1, history_action: journaled } : { status: 'ok', person_id: 1 } });
     });
     await page.goto(`${webBase}/#/gesichter-pruefen/person/1`);
     const workspace = page.locator('[data-workspace-page="review"] > .page-content');
@@ -92,6 +105,12 @@ async function managePerson(browser, errors, newPage, webBase) {
       first_name: 'Anna', last_name: 'Müller', nickname: 'Anni', expected_name: 'Anna Müller',
       name_needs_review: false, expected_library_id: libraryId,
     }]);
+    // The dialog closes with a visible result and an undo that uses the recorded step.
+    const notice = workspace.getByRole('status').filter({ hasText: 'Name gespeichert. Angezeigt als „Anni“.' });
+    await notice.waitFor();
+    await notice.getByRole('button', { name: 'Rückgängig', exact: true }).click();
+    await workspace.getByRole('status').filter({ hasText: 'Rückgängig gemacht.' }).waitFor();
+    assert.deepEqual(undos, [{ library_id: libraryId, revision: 7, action_id: 'name-change-1' }]);
 
     // Changing the last name suggests a new full name and shows who else changes.
     writes.length = 0;
@@ -107,6 +126,11 @@ async function managePerson(browser, errors, newPage, webBase) {
     assert.equal(writes[0].name, 'Anna Meier');
     assert.equal(writes[0].expected_name, 'Anna Müller');
     assert.equal(writes[0].last_name, 'Meier');
+    const second = workspace.getByRole('status').filter({ hasText: 'Name gespeichert. Angezeigt als „Anna Mei.“.' });
+    await second.waitFor();
+    assert.equal(await second.getByRole('button', { name: 'Rückgängig', exact: true }).count(), 0, 'An unjournaled change offered an undo');
+    await second.getByRole('button', { name: 'Schließen', exact: true }).click();
+    await second.waitFor({ state: 'detached' });
     console.log('PASS person names: managing a person previews the display name and saves parts and full name separately');
   } finally {
     await page.close();

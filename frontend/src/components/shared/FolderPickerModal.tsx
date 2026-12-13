@@ -241,7 +241,7 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose, droppedF
               {queuedCount > 0 ? "Schließen" : "Abbrechen"}
             </button>
             <button type="button" className="primary-button" disabled={pendingCount === 0 || busy} onClick={() => void submit()}>
-              {isStarting ? "Wird eingereiht…" : hasSourceError ? "Ausstehende Ordner erneut versuchen" : pendingCount > 1 ? `${pendingCount} Ordner importieren` : "Bilder hinzufügen"}
+              {isStarting ? "Wird eingereiht…" : hasSourceError ? "Ausstehende Ordner erneut versuchen" : pendingCount > 1 ? `${pendingCount} Ordner importieren` : "Ordner importieren"}
             </button>
           </footer>
         </form>

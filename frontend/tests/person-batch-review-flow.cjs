@@ -1,9 +1,10 @@
 const assert = require('node:assert/strict');
 
-// Batch review per person: keyboard selection, „accept all“ including groups not seen yet,
-// a stale batch that keeps the exclusions, a person that stays settled after accepting,
-// a busy library that is retried, „Nicht diese Person“, and a selection above the server
-// limit that is saved in steps and stops at a photo conflict.
+// Batch review per person: keyboard selection, „accept all“ including faces not seen yet,
+// „only the seen ones“ judged by what was on screen, a stale batch that keeps the exclusions,
+// a person that stays settled after accepting, a partly accepted person that keeps its place,
+// a busy library that is retried, „Nicht diese Person“, honest wait text, and a selection above
+// the server limit that is saved in steps and stops at a photo conflict.
 module.exports = async function personBatchReviewFlow(browser, errors, newPage, webBase) {
   const page = await newPage(browser, 1180, 812, errors);
   const portrait = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#456"/></svg>';
@@ -16,7 +17,11 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
   const ben = person(2, 'Ben Muster', '1.2.only', [[41, [3101, 3102]]]);
   // Carla: 5.100 faces, more than one call may carry.
   const carla = person(3, 'Carla Test', '1.3.only', range(0, 51).map((index) => [500 + index, range(10000 + index * 100, 100)]));
-  const people = [anna, ben, carla];
+  // Dora: 30 single-face groups, so most of them lie below the first screen.
+  const dora = person(4, 'Dora Probe', '1.4.only', range(0, 30).map((index) => [700 + index, [4000 + index]]));
+  const people = [anna, ben, carla, dora];
+  let serverSortsByCount = false;
+  let batchReady = false;
   const entry = (item, groupOffset, groupLimit) => {
     const groups = item.groups.map(([cluster_id, ids]) => [cluster_id, ids.filter((id) => !item.gone.has(id))])
       .filter(([, ids]) => ids.length)
@@ -37,10 +42,13 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
   let readsWhenAnnaAccepted = -1;
   let releaseFirstChunk;
   const firstChunk = new Promise((resolve) => { releaseFirstChunk = resolve; });
+  let readsWhenDoraAccepted = -1;
+  let releaseDoraWrite;
+  const doraWrite = new Promise((resolve) => { releaseDoraWrite = resolve; });
 
   try {
     // Per-group proposals stay empty, so the batch is the only content of "Vorschläge".
-    await page.route('**/api/person-suggestions', (route) => route.fulfill({
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) => route.fulfill({
       headers: { 'X-Person-Suggestions-Pending': '0', 'X-Person-Suggestions-Reviewable': '1' }, json: [],
     }));
     await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
@@ -51,8 +59,15 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
       const groupOffset = Number(params.get('group_offset')) || 0;
       const groupLimit = Number(params.get('group_limit')) || 40;
       reads.push({ personId, groupOffset, groupLimit });
+      if (!batchReady) {
+        return route.fulfill({ json: {
+          library_id: 'fixture', generation: 1, pending: true, reviewable: false, total: 0, offset: 0, limit: 10, items: [],
+        } });
+      }
       const items = people.map((item) => entry(item, groupOffset, groupLimit))
         .filter((item) => item.face_count > 0 && (personId === undefined || item.person_id === personId));
+      // The real server lists the persons with the most faces first.
+      if (serverSortsByCount) items.sort((left, right) => right.face_count - left.face_count);
       return route.fulfill({ json: {
         library_id: 'fixture', generation: 1, pending: false, reviewable: true,
         total: items.length, offset: 0, limit: 10, items,
@@ -78,6 +93,10 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
         readsWhenAnnaAccepted = reads.length;
         return ok(anna);
       }
+      if (body.person_id === 4) {
+        await doraWrite;
+        return ok(dora);
+      }
       if (calls === 1) {
         await firstChunk;
         return ok(carla);
@@ -100,13 +119,21 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
       return route.fulfill({ json: { dismissed_count: body.face_ids.length } });
     });
 
+    // While the suggestions are computed the wait is explained honestly, and announced as a status.
     await page.goto(`${webBase}/#/gesichter-pruefen`);
+    const pending = page.locator('.person-batch-review__pending');
+    await pending.getByRole('heading', { name: 'Vorschläge werden berechnet …' }).waitFor();
+    const waitText = pending.getByRole('status');
+    await waitText.waitFor();
+    assert.match(await waitText.innerText(), /Bei großen Bibliotheken dauert das bis zu eine Minute/);
+    batchReady = true;
+    await page.reload();
     const modes = page.getByRole('group', { name: 'Vorschläge anzeigen' });
     await modes.getByRole('button', { name: /Pro Person/ }).and(page.locator('[aria-pressed="true"]')).waitFor();
     const card = page.locator('[data-person-batch="1"]');
     await card.getByRole('heading', { name: '48 Gesichter in 45 Gruppen sehen aus wie Anna Beispiel' }).waitFor();
     const queue = page.getByRole('navigation', { name: 'Personen mit Sammelvorschlägen' });
-    assert.equal(await queue.getByRole('button').count(), 3);
+    assert.equal(await queue.getByRole('button').count(), 4);
     await card.getByRole('button', { name: 'Alle 48 Gesichter „Anna Beispiel“ zuordnen' }).waitFor();
 
     const tile = (faceId) => page.locator(`[data-batch-face="${faceId}"]`);
@@ -124,14 +151,24 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     // The main action covers every proposed face but the excluded ones, also those not seen yet.
     const acceptAnna = card.getByRole('button', { name: '45 Gesichter „Anna Beispiel“ zuordnen', exact: true });
     await acceptAnna.waitFor();
-    await card.getByRole('button', { name: 'Nur geladene Gruppen zuordnen (40 Gesichter)' }).waitFor();
     await card.getByText(/45 von 48 Gesichtern ausgewählt, davon 5 in Gruppen, die noch nicht geladen sind/).waitFor();
     await card.getByRole('button', { name: 'Nicht diese Person (3 Gesichter)' }).waitFor();
-    // Enter goes through the confirmation: 5 of 45 faces are unseen (>= 10 %).
+    // „Nicht diese Person“ says it is permanent and where it can be undone.
+    await card.getByText(/Das gilt dauerhaft und steht nicht im Änderungsverlauf/).waitFor();
+    // „Seen“ means on screen for a moment: let the dwell time pass, then read what the page counted.
+    await page.waitForTimeout(800);
+    const seenFaces = () => card.locator('[data-seen] [data-batch-face]').evaluateAll((tiles) => tiles.map((tile) => Number(tile.dataset.batchFace)));
+    const viewedSelection = async () => (await seenFaces()).filter((id) => ![2001, 2004, 2005].includes(id));
+    const seenNow = await viewedSelection();
+    assert.ok(seenNow.length >= 3 && seenNow.length < 40, `${seenNow.length} faces counted as seen, not the 40 loaded ones`);
+    const onlySeen = card.getByRole('button', { name: `Nur gesehene zuordnen (${seenNow.length} Gesichter)`, exact: true });
+    await onlySeen.waitFor();
+    await card.locator('.person-batch-card__long', { hasText: `· ${45 - seenNow.length} noch nicht gesehen` }).waitFor();
+    // Enter goes through the confirmation: far more than 10 % of the 45 faces are unseen.
     await page.keyboard.press('Enter');
     const confirm = card.getByRole('group', { name: 'Zuordnung bestätigen' });
-    await confirm.getByText('5 von 45 Gesichtern hast du noch nicht gesehen.').waitFor();
-    const safe = confirm.getByRole('button', { name: 'Nur 40 geladene zuordnen' });
+    await confirm.getByText(`${45 - seenNow.length} von 45 Gesichtern hast du noch nicht gesehen.`).waitFor();
+    const safe = confirm.getByRole('button', { name: `Nur gesehene zuordnen (${seenNow.length} Gesichter)`, exact: true });
     await safe.and(page.locator(':focus')).waitFor();
     assert.equal(accepts.length, 0, 'Enter assigned before the confirmation');
     // Esc cancels and returns to the main action.
@@ -146,15 +183,19 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     await page.keyboard.press('j');
     await page.locator('[data-batch-face]:focus').first().waitFor();
     await tile(2004).focus();
+    await page.keyboard.press('Home');
+    await tile(2001).and(page.locator(':focus')).waitFor();
+    await page.waitForTimeout(800);
+    const seenAtAccept = await viewedSelection();
     await page.keyboard.press('Enter');
     await confirm.waitFor();
-    await safe.and(page.locator(':focus')).waitFor();
+    await confirm.getByRole('button', { name: /^Nur gesehene zuordnen \(/ }).and(page.locator(':focus')).waitFor();
     await page.keyboard.press('Enter');
-    // A double Enter assigns only the loaded faces (the stale token answers 409 here).
-    // The stale batch reloads; the exclusions stay.
+    // Only the faces that were on screen are assigned (the stale token answers 409 here).
+    // The stale batch reloads; the exclusions stay and the person keeps its card.
     await card.getByText(/Deine Abwahl bleibt erhalten\./).waitFor();
-    const loadedSelection = [2002, 2003, 2006, ...range(2100, 37)];
-    assert.deepEqual(accepts[0], { person_id: 1, token: '1.1.first', face_ids: loadedSelection, record_history: true });
+    assert.deepEqual(accepts[0], { person_id: 1, token: '1.1.first', face_ids: seenAtAccept, record_history: true });
+    assert.ok(seenAtAccept.length < 40, 'The faces below the screen were assigned as seen');
     assert.equal(await checked(2001), false);
     assert.equal(await checked(2004), false, 'Enter toggled the focused face');
     assert.equal(await checked(2005), false);
@@ -194,10 +235,39 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     assert.deepEqual(dismissals, [{ person_id: 2, face_ids: [3101] }]);
     await page.setViewportSize({ width: 1180, height: 812 });
 
+    // Leaving Pro Person keeps the reviewer's place: marks and seen groups survive „Einzelne Gruppen“
+    // and another area (#321), while the hidden card holds no face images (#317).
+    await tile(3102).click();
+    assert.equal(await checked(3102), false);
+    await page.waitForTimeout(800);
+    assert.ok(await benCard.locator('[data-seen]').count() > 0, 'Ben\'s group was not counted as seen');
+    await modes.getByRole('button', { name: /Einzelne Gruppen/ }).click();
+    await page.locator('.person-batch-review').waitFor({ state: 'hidden' });
+    // Hidden, the review keeps its place but holds no face images (#317).
+    assert.equal(await page.locator('.person-batch-review img').count(), 0, 'The hidden batch kept its face images');
+    // Switching to another area and back keeps the reviewer's marks and what was seen (#321).
+    const reviewTabs = page.getByRole('navigation', { name: 'Prüfbereiche' });
+    await reviewTabs.getByRole('button', { name: /^Ohne Namen/ }).click();
+    await page.waitForURL('**/#/gesichter-pruefen/ohne-namen');
+    await reviewTabs.getByRole('button', { name: /^Vorschläge/ }).click();
+    await modes.getByRole('button', { name: /Pro Person/ }).click();
+    await benCard.waitFor();
+    assert.ok(await benCard.locator('[data-seen]').count() > 0, 'Coming back lost which groups were seen');
+    assert.equal(await checked(3102), false, 'Coming back re-selected a face the reviewer had unchecked');
+    await benCard.locator('img').first().waitFor();
+    await tile(3102).click();
+    assert.equal(await checked(3102), true);
+
     // More faces than one call carries: saved in steps with progress; a conflict stops it midway.
     await queue.getByRole('button', { name: /Carla Test/ }).click();
     const carlaCard = page.locator('[data-person-batch="3"]');
     await carlaCard.getByRole('heading', { name: '5.100 Gesichter in 51 Gruppen sehen aus wie Carla Test' }).waitFor();
+    // Only groups near the screen render their previews, so a long card stays light (24 shown faces x 51 groups = 1.224).
+    await carlaCard.locator('img').first().waitFor();
+    await page.waitForTimeout(300);
+    const renderedPreviews = await carlaCard.locator('img').count();
+    assert.ok(renderedPreviews > 0 && renderedPreviews < 400, `${renderedPreviews} previews were rendered for 51 groups`);
+    assert.equal(await carlaCard.locator('[data-batch-face]').count() > renderedPreviews, true, 'Tiles and selection stay for every shown face');
     await carlaCard.getByRole('button', { name: 'Alle 5.100 Gesichter „Carla Test“ zuordnen' }).click();
     await carlaCard.getByText(/Gesichtern hast du noch nicht gesehen\./).waitFor();
     await carlaCard.getByRole('button', { name: 'Alle 5.100 zuordnen' }).click();
@@ -213,6 +283,7 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     // The conflicting group is shown in full, although it was never loaded before.
     await carlaCard.getByRole('button', { name: 'Ersten Widerspruch anzeigen' }).click();
     await tile(15050).and(page.locator(':focus')).waitFor();
+    await tile(15050).locator('img').waitFor();
     const acceptCarla = carlaCard.locator('.person-batch-card__actions .primary-button');
     assert.equal(await acceptCarla.isDisabled(), true);
     await page.keyboard.press('Space');
@@ -220,9 +291,55 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     await page.getByText('99 Gesichter „Carla Test“ zugeordnet.').waitFor();
     assert.deepEqual(accepts.at(-1).face_ids, range(15000, 100).filter((id) => id !== 15050));
 
+    // A partial accept keeps the person in place: only the faces seen go, the card shrinks, and the
+    // reloaded order (the server lists the biggest card first) does not move it.
+    await queue.getByRole('button', { name: /Dora Probe/ }).click();
+    const doraCard = page.locator('[data-person-batch="4"]');
+    await doraCard.getByRole('heading', { name: '30 Gesichter in 30 Gruppen sehen aus wie Dora Probe' }).waitFor();
+    const order = async () => (await queue.getByRole('button').allInnerTexts()).map((text) => text.trim().split(/\s+/).slice(0, 2).join(' '));
+    const orderBefore = await order();
+    assert.deepEqual(orderBefore, ['Ben Muster', 'Dora Probe']);
+    await page.waitForTimeout(800);
+    // A held Enter on the main button asks once; the repeats must not answer the question.
+    const acceptDora = doraCard.getByRole('button', { name: 'Alle 30 Gesichter „Dora Probe“ zuordnen', exact: true });
+    await acceptDora.focus();
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await doraCard.getByRole('group', { name: 'Zuordnung bestätigen' }).waitFor();
+    assert.equal(accepts.filter((item) => item.person_id === 4).length, 0, 'A held Enter assigned the faces');
+    await page.keyboard.press('Escape');
+    await doraCard.getByRole('group', { name: 'Zuordnung bestätigen' }).waitFor({ state: 'detached' });
+    const doraSeen = await doraCard.locator('[data-seen] [data-batch-face]').evaluateAll((tiles) => tiles.map((item) => Number(item.dataset.batchFace)));
+    assert.ok(doraSeen.length >= 2 && doraSeen.length < 30, `${doraSeen.length} faces counted as seen`);
+    const left = 30 - doraSeen.length;
+    // From now on the server lists Dora first. Earlier, unrelated reloads (background events) keep the
+    // order, so the check below shows that the partial accept pins it, not that nothing reloaded.
+    serverSortsByCount = true;
+    await doraCard.getByRole('button', { name: `Nur gesehene zuordnen (${doraSeen.length} Gesichter)`, exact: true }).click();
+    await doraCard.getByRole('heading', { name: `${left} Gesichter in ${left} Gruppen sehen aus wie Dora Probe` }).waitFor();
+    await doraCard.getByText('Die Zuordnung wird gespeichert …').waitFor();
+    assert.equal(await doraCard.locator('.person-batch-card__actions .primary-button').isDisabled(), true, 'The card was not locked while saving');
+    assert.deepEqual(await order(), orderBefore, 'The partly accepted person moved');
+    assert.deepEqual(accepts.at(-1), { person_id: 4, token: '1.4.only', face_ids: doraSeen, record_history: true });
+    readsWhenDoraAccepted = reads.length;
+    releaseDoraWrite();
+    await page.getByText(`${doraSeen.length} Gesichter „Dora Probe“ zugeordnet.`).waitFor();
+    const reloadedAfterDora = () => reads.slice(readsWhenDoraAccepted).some((read) => read.personId === undefined);
+    for (let attempt = 0; attempt < 50 && !reloadedAfterDora(); attempt += 1) await page.waitForTimeout(100);
+    assert.ok(reloadedAfterDora(), 'The batch did not reload after the partial accept');
+    await page.waitForTimeout(400);
+    assert.deepEqual(await order(), orderBefore, 'The reload moved the partly accepted person');
+    await doraCard.getByRole('heading', { name: `${left} Gesichter in ${left} Gruppen sehen aus wie Dora Probe` }).waitFor();
+    assert.equal(await doraCard.locator('.person-batch-card__actions .primary-button').isDisabled(), false, 'The card stayed locked');
+    // Leaving the card releases the order again.
+    await queue.getByRole('button', { name: /Ben Muster/ }).click();
+    await page.locator('[data-person-batch="2"]').waitFor();
+
     // The per-group view stays one click away.
     await modes.getByRole('button', { name: /Einzelne Gruppen/ }).click();
-    await page.locator('.person-batch-review').waitFor({ state: 'detached' });
+    await page.locator('.person-batch-review').waitFor({ state: 'hidden' });
   } finally {
     await page.close();
   }

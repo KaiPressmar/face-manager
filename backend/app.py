@@ -42,6 +42,7 @@ from .api.images import create_images_router
 from .api.person_batch import create_person_batch_router
 from .api.persons import create_persons_router
 from .api.reclustering import create_reclustering_router
+from .api.face_review_groups import create_face_review_groups_router
 from .api.import_sources import create_import_sources_router, normalized_source_path
 from .api.map import router as map_router
 from .api.semantic_search import create_semantic_search_router
@@ -123,6 +124,7 @@ from .services.preview_cache import (
     read_verified_preview_geometry,
 )
 from .services.preview_requests import PreviewBatch, PreviewQueueFull, PreviewRequest, PreviewRequests
+from .services.thumbnail_cache_headers import REVALIDATE, photo_thumbnail_cache_control, photo_thumbnail_version
 from .services.preview_cache_budget import (
     DEFAULT_PREVIEW_CACHE_LIMIT_MIB,
     get_preview_cache_policy,
@@ -173,6 +175,7 @@ from .services.shared_libraries import shared_library_preview
 from .services.shared_sync_import import SharedImportAnalysis
 from .services.pipeline import ImportCancelled, ImportProcessor
 from .services.image_path_cleanup import CleanupReviewChanged, ImagePathCleanup
+from .services.rename_candidate_warmup import RenameCandidateWarmup
 from .services.library_backup_status import last_library_export, record_library_export
 from .services.person_suggestion_worker import PersonSuggestionWorker
 from .services.background_activities import BackgroundActivity, background_activities
@@ -199,8 +202,10 @@ from .services.person_suggestions import (
     invalidate_person_suggestion_epoch,
     is_person_suggestion_epoch_current,
     refresh_person_suggestions_in_background,
+    remember_published_person_suggestion_inputs, suggestion_read_patience,
 )
 from .services.person_face_scoring import person_face_scores_published, refresh_person_face_scores_in_background
+from .services.person_face_score_store import discard_snapshot as discard_stored_face_scores
 from .services.storage import (
     CLUSTERING_RECIPE_VERSION,
     DEFAULT_AUTOMATIC_UPDATE_CHECKS,
@@ -587,7 +592,8 @@ def notify_clusters_changed(reason: str, *, source: str | None = None) -> None:
 
 def _publish_background_cluster_progress(source: str) -> None:
     """Invalidate and broadcast a committed background-work checkpoint."""
-    invalidate_image_query_cache()
+    # Regrouping only moves faces between groups: keep the folder tree.
+    invalidate_image_query_cache(folders=source != "recluster")
     notify_clusters_changed("background_progress", source=source)
 
 
@@ -794,6 +800,10 @@ image_path_cleanup = ImagePathCleanup(
         "path-check", _source_scan_idle, cost=WorkCost(cpu=0, memory_mib=32, io=1),
     ),
 )
+rename_candidate_warmup = RenameCandidateWarmup(
+    is_backend_idle_for_path_cleanup,
+    work_slot=lambda: photo_work.slot("rename-candidates", _source_scan_idle, cost=WorkCost(memory_mib=64)),
+)
 
 
 def run_startup_repairs(reason: str = "startup") -> dict | None:
@@ -990,7 +1000,7 @@ SUGGESTION_READ_PATIENCE_SECONDS = 10.0
 
 def _person_suggestion_work_due() -> bool:
     return (_review_changes_settled() and is_backend_idle_for_reclustering() and photo_work.may_start_background(
-        "person-suggestions", SUGGESTION_READ_PATIENCE_SECONDS))
+        "person-suggestions", suggestion_read_patience(SUGGESTION_READ_PATIENCE_SECONDS)))
 
 
 def _review_work_may_continue(worker) -> bool:
@@ -1014,7 +1024,9 @@ def _refresh_person_suggestion_work() -> bool:
 person_suggestion_worker = PersonSuggestionWorker(
     _person_suggestion_work_due, _refresh_person_suggestion_work, lambda: event_hub.publish("person-suggestions", {}),
     work_slot=lambda: photo_work.slot("person-suggestions", _person_suggestion_work_due,
-                                      read_patience=SUGGESTION_READ_PATIENCE_SECONDS),
+                                      read_patience=suggestion_read_patience(SUGGESTION_READ_PATIENCE_SECONDS),
+                                      hold_turn=1.0),
+    prepare=remember_published_person_suggestion_inputs, retry_seconds=0.25,
 )
 _next_face_calibration_check = 0.0
 
@@ -1333,6 +1345,7 @@ def _stop_background_workers(assist_thread: threading.Thread | None, timeout: fl
         photo_data_backfill, embedding_refresh, photo_source_monitor,
     )
     idle_recluster_scheduler.stop()
+    rename_candidate_warmup.stop(timeout=1.0)
     for worker in workers:
         worker.request_stop()
     photo_work.wake_waiters()
@@ -1397,6 +1410,7 @@ async def lifespan(_app: FastAPI):
         image_path_cleanup.resume()
         pending_renames = list_interrupted_image_renames()["pending_count"]
         image_path_cleanup.schedule("startup", delay_seconds=0.0 if pending_renames else 60.0)
+        rename_candidate_warmup.start()
         _wake_photo_indexes()
         photo_work_watch = asyncio.create_task(_watch_photo_work())
 
@@ -1464,6 +1478,8 @@ def configure_cors(application: FastAPI) -> None:
         expose_headers=[
             PREVIEW_PROOF_HEADER, PREVIEW_ORIGINAL_HEADER,
             PERSON_SUGGESTIONS_PENDING_HEADER, PERSON_SUGGESTIONS_REVIEWABLE_HEADER, ASSIGNMENT_LIBRARY_ID_HEADER,
+            "X-Person-Suggestions-Total", "X-Person-Suggestions-Generation", "X-Person-Suggestions-Next-Cursor",
+            "X-Total-Count",
         ],
     )
 
@@ -2611,6 +2627,7 @@ def api_import_database(
                 ensure_database_is_idle()
 
         invalidate_person_suggestion_epoch()
+        discard_stored_face_scores()
         if recovering_from_external:
             shared_library_preview.retire_external_library()
         else:
@@ -3067,6 +3084,12 @@ def _assignment_snapshot(read):
     return {**result, "assignment_library_id": library_id}
 
 
+app.include_router(create_face_review_groups_router(
+    assignment_snapshot=_assignment_snapshot, get_faces_for_review_group=get_faces_for_review_group,
+    normalize_face_review_group=normalize_face_review_group,
+))
+
+
 app.include_router(create_suggestions_router(
     safe_cluster_mutation=safe_cluster_mutation,
     handle_sqlite_write_contention=_handle_sqlite_write_contention,
@@ -3081,6 +3104,7 @@ app.include_router(create_person_batch_router(
     safe_cluster_mutation=safe_cluster_mutation, handle_sqlite_write_contention=_handle_sqlite_write_contention,
     shared_library_preview=shared_library_preview, notify_clusters_changed=notify_clusters_changed,
     mark_cluster_assignments_dirty=mark_cluster_assignments_dirty, reset_import_resources=reset_import_resources,
+    wake_person_suggestions=person_suggestion_worker.wake,
 ))
 app.include_router(create_reclustering_router(safe_cluster_mutation, idle_recluster_scheduler, schedule_full_recluster))
 
@@ -3109,16 +3133,6 @@ def api_cluster_faces(cluster_id: int):
             raise HTTPException(status_code=404, detail="Die Gesichtsgruppe wurde nicht gefunden.")
         return {**cluster, "faces": get_cluster_faces(cluster_id)}
     return _assignment_snapshot(read)
-
-
-@app.get("/api/face-review-groups/{group_key}/faces")
-def api_face_review_group_faces(group_key: str):
-    """Return faces for one non-cluster review queue."""
-    try:
-        normalize_face_review_group(group_key)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return _assignment_snapshot(partial(get_faces_for_review_group, group_key))
 
 
 @app.post("/api/clusters/{cluster_id}/assign-person")
@@ -3777,11 +3791,11 @@ async def get_image(image_id: int, request: Request = None):
         raise
 
 
-def _thumbnail_response(thumbnail_path: str | Path, request: Request) -> Response:
+def _thumbnail_response(thumbnail_path: str | Path, request: Request, cache_control: str = REVALIDATE) -> Response:
     # The cached filename includes the source version and, for crops, the box.
     digest = hashlib.sha256(Path(thumbnail_path).name.encode("utf-8")).hexdigest()
     etag = f'"{digest}"'
-    headers = {"Cache-Control": "private, no-cache", "ETag": etag}
+    headers = {"Cache-Control": cache_control, "ETag": etag}
     validators = request.headers.get("if-none-match", "").split(",")
     if any(value.strip().removeprefix("W/") in {etag, "*"} for value in validators):
         return Response(status_code=304, headers=headers)
@@ -3942,9 +3956,10 @@ async def _serve_thumbnail(preview_id: int, request: Request, *, face: bool = Fa
         _registered_preview, preview_id, face,
     )
     library.get_generation(generation)
+    cache_control = REVALIDATE if face else photo_thumbnail_cache_control(request, content_hash)
     if thumbnail is not None:
         try:
-            response = await run_in_threadpool(_thumbnail_response, thumbnail, request)
+            response = await run_in_threadpool(_thumbnail_response, thumbnail, request, cache_control)
         except OSError:
             # It may have been evicted between the cached lookup and read.
             pass
@@ -3967,7 +3982,7 @@ async def _serve_thumbnail(preview_id: int, request: Request, *, face: bool = Fa
         thumbnail = await _run_source_work(partial(_render_legacy_preview, derivative, image_id, generation))
     library.get_generation(generation)
     try:
-        response = await run_in_threadpool(_thumbnail_response, thumbnail, request)
+        response = await run_in_threadpool(_thumbnail_response, thumbnail, request, cache_control)
     except OSError as exc:
         raise HTTPException(
             status_code=503,
@@ -4146,6 +4161,7 @@ def _group_image_rows(
                 "filename": r["filename"],
                 "created_at": r["created_at"],
                 "content_hash": r["content_hash"],
+                "thumbnail_version": photo_thumbnail_version(r["content_hash"]),
                 "location_count": r["location_count"],
                 "is_favorite": bool("is_favorite" in r.keys() and r["is_favorite"]),
                 "faces": [],

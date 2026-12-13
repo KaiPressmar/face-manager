@@ -14,6 +14,9 @@ export interface BatchFocus {
   face: number;
 }
 
+/** Faces shown per group before „weitere anzeigen“; hidden faces keep the group's selection. */
+export const FACES_PER_GROUP = 24;
+
 export type FocusMove = "next-face" | "previous-face" | "next-group" | "previous-group" | "first" | "last";
 
 export function batchGroupKey(group: BatchGroupLike) {
@@ -204,4 +207,99 @@ export function isSettledEntry(entry: { token: string; face_count: number; group
   if (!settled || settled.token !== entry.token) return false;
   if (entry.face_count > settled.faces.size) return false;
   return entry.groups.every((group) => group.face_ids.every((id) => settled.faces.has(id)));
+}
+
+/**
+ * Faces the reviewer could actually look at: the shown part of a group that was on screen,
+ * or all faces of a group that was expanded. `seenKeys` and `expandedKeys` hold group keys.
+ */
+export function viewedBatchFaces(groups: readonly BatchGroupLike[], seenKeys: ReadonlySet<string>,
+  expandedKeys: ReadonlySet<string> = new Set(), perGroup = FACES_PER_GROUP) {
+  const viewed = new Set<number>();
+  for (const group of groups) {
+    const key = batchGroupKey(group);
+    const expanded = expandedKeys.has(key);
+    if (!expanded && !seenKeys.has(key)) continue;
+    (expanded ? group.face_ids : group.face_ids.slice(0, perGroup)).forEach((id) => viewed.add(id));
+  }
+  return viewed;
+}
+
+/**
+ * Selected faces of the loaded groups the reviewer has not looked at: groups that never were on
+ * screen, and faces behind „weitere anzeigen“. Faces of groups not loaded yet are counted by the caller.
+ */
+export function countUnseenFaces(groups: readonly BatchGroupLike[], seenKeys: ReadonlySet<string>,
+  expandedKeys: ReadonlySet<string>, excluded: ReadonlySet<number>, unavailable: ReadonlySet<number> = new Set(),
+  perGroup = FACES_PER_GROUP) {
+  const viewed = viewedBatchFaces(groups, seenKeys, expandedKeys, perGroup);
+  return selectedBatchFaces(groups, excluded, unavailable).filter((id) => !viewed.has(id)).length;
+}
+
+/** The groups reduced to the faces in `allowed`; groups without any of them disappear. */
+export function restrictToFaces<T extends BatchGroupLike>(groups: readonly T[], allowed: ReadonlySet<number>): T[] {
+  return groups.flatMap((group) => {
+    const kept = group.face_ids.filter((id) => allowed.has(id));
+    if (!kept.length) return [];
+    return [kept.length === group.face_ids.length ? group : { ...group, face_ids: kept }];
+  });
+}
+
+/** What `applyPartialAccept` changes of a listed person. */
+export interface PartialAcceptable {
+  person_id: number;
+  face_count: number;
+  group_count: number;
+  groups: BatchGroupLike[];
+  nextGroupOffset: number;
+}
+
+/**
+ * Proposed faces of the person that stay open after an accept of `accepted`: neither accepted,
+ * nor deliberately left out (excluded) or without a preview among the loaded faces.
+ */
+export function openFacesAfterAccept(person: Pick<PartialAcceptable, "face_count" | "groups">, accepted: readonly number[],
+  excluded: ReadonlySet<number>, unavailable: ReadonlySet<number> = new Set()) {
+  const taken = new Set(accepted);
+  let leftOut = 0;
+  const counted = new Set<number>();
+  for (const group of person.groups) {
+    for (const id of group.face_ids) {
+      if (counted.has(id)) continue;
+      counted.add(id);
+      if (!taken.has(id) && (excluded.has(id) || unavailable.has(id))) leftOut += 1;
+    }
+  }
+  return Math.max(0, person.face_count - taken.size - leftOut);
+}
+
+/**
+ * After a partial accept the person keeps its place in the queue with fewer faces and groups.
+ * Only the entry of `personId` changes; the list keeps its order.
+ */
+export function applyPartialAccept<T extends PartialAcceptable>(persons: readonly T[], personId: number,
+  accepted: readonly number[]): T[] {
+  const taken = new Set(accepted);
+  return persons.map((person) => {
+    if (person.person_id !== personId) return person;
+    const groups = withoutFaces(person.groups, taken);
+    const vanished = person.groups.length - groups.length;
+    return {
+      ...person, groups, face_count: Math.max(0, person.face_count - taken.size),
+      group_count: Math.max(groups.length, person.group_count - vanished),
+      nextGroupOffset: Math.max(0, person.nextGroupOffset - vanished),
+    };
+  });
+}
+
+/**
+ * Keep the displayed order of persons across a reload: persons in `pinned` come first in that
+ * order, all others follow in their given order.
+ */
+export function orderByPinned<T extends { person_id: number }>(persons: readonly T[], pinned: readonly number[] | null): T[] {
+  if (!pinned?.length) return [...persons];
+  const rank = new Map(pinned.map((id, index) => [id, index]));
+  const known = persons.filter((person) => rank.has(person.person_id))
+    .sort((left, right) => rank.get(left.person_id)! - rank.get(right.person_id)!);
+  return [...known, ...persons.filter((person) => !rank.has(person.person_id))];
 }

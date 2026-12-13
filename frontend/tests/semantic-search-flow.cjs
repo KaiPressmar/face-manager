@@ -206,7 +206,7 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     const picker = page.getByRole('dialog', { name: 'Bilderordner hinzufügen' });
     await picker.getByLabel('Pfad zum Bilderordner').fill('/fotos/aktuell');
     await picker.getByRole('button', { name: 'Zur Liste hinzufügen' }).click();
-    await picker.getByRole('button', { name: 'Bilder hinzufügen', exact: true }).click();
+    await picker.getByRole('button', { name: 'Ordner importieren', exact: true }).click();
     await page.getByText('1 Ordner eingereiht', { exact: true }).waitFor();
     showDiagnostics = true;
     await page.route('**/api/visual-search/status', (route) => route.fulfill({ json: {

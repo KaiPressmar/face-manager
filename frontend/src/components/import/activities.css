@@ -201,6 +201,7 @@
   border-color: transparent;
   border-radius: var(--radius-sm);
   background: transparent;
+  font-family: system-ui, sans-serif;
   letter-spacing: normal;
   text-transform: none;
 }
@@ -366,4 +367,18 @@
 .photo-index-activity__details dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+/* Announces busy/idle transitions to assistive technology without showing anything. */
+.activity-center__live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }

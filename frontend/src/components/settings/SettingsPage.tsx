@@ -38,10 +38,15 @@ import {
   type ReviewedImagePathCleanupStatus,
 } from "../../utils/libraryMaintenance";
 import RestoreConfirmation from "./RestoreConfirmation";
+import ConfirmActionDialog from "../shared/ConfirmActionDialog";
+import GlossaryHint from "../shared/GlossaryHint";
+import { REVIEW_TERMS } from "../shared/reviewTerms";
 import ArchiveRepair from "./ArchiveRepair";
 import UbuntuUpdateOutcome from "../shared/UbuntuUpdateOutcome";
 import { publishWorkspaceLibraryId, subscribeToTopic } from "../../utils/events";
 import "./settings-maintenance-navigation.css";
+import "./settings-advanced-tag.css";
+import "./settings-card-title-row.css";
 
 const THEME_OPTIONS: { value: ThemeMode; label: string; description: string }[] = [
   {
@@ -156,13 +161,15 @@ function visibleSeparator(value: string) {
   return value.replaceAll(" ", "·");
 }
 
-const SETTINGS_NAV_ITEMS: { section: SettingsSection; label: string }[] = [
-  { section: "erkennung", label: "Erkennung und Gruppierung" },
-  { section: "dateinamen", label: "Dateinamen" },
+const SETTINGS_NAV_ITEMS: { section: SettingsSection; label: string; advanced?: boolean }[] = [
   { section: "darstellung", label: "Darstellung" },
+  { section: "dateinamen", label: "Dateinamen" },
+  { section: "erkennung", label: "Erkennung und Gruppierung", advanced: true },
   { section: "updates", label: "Updates" },
   { section: "daten", label: "Daten und Wartung" },
 ];
+
+const ADVANCED_LABEL = "Für Fortgeschrittene";
 
 const MAINTENANCE_DESTINATIONS = [
   { id: "settings-backup", label: "Sicherung" },
@@ -399,7 +406,9 @@ const SettingsPage: React.FC<{
   const [settingsLoadError, setSettingsLoadError] = useState<{ text: string; recoveryRequired: boolean } | null>(null);
   const [settingsLoadAttempt, setSettingsLoadAttempt] = useState(0);
   const settingsPageRef = useRef<HTMLDivElement>(null);
-  const [selectedSection, setSelectedSection] = useState<SettingsSection>(activeSection ?? "erkennung");
+  const [confirmRecluster, setConfirmRecluster] = useState(false);
+  const reclusterButtonRef = useRef<HTMLButtonElement>(null);
+  const [selectedSection, setSelectedSection] = useState<SettingsSection>(activeSection ?? "darstellung");
   const sharedMaintenanceAvailable = sharedLibrary.resource?.available !== false
     && Boolean(sharedLibrary.resource || sharedLibrary.readError);
   const logLevelChanged = settings !== null && fileLogLevelInput !== settings.file_log_level;
@@ -550,9 +559,13 @@ const SettingsPage: React.FC<{
     let frame: number | undefined;
     const update = () => {
       frame = undefined;
-      const threshold = scroller.getBoundingClientRect().top + Math.min(96, scroller.clientHeight / 4);
-      let visible: SettingsSection = "erkennung";
+      const scrollerTop = scroller.getBoundingClientRect().top;
+      let visible: SettingsSection = "darstellung";
       for (const { section, element } of sections) {
+        // A section scrolled into view rests below the sticky switcher (its scroll margin), so that
+        // resting place counts as "reached" even when it lies further down than the default band.
+        const margin = Number.parseFloat(getComputedStyle(element).scrollMarginTop) || 0;
+        const threshold = scrollerTop + Math.max(Math.min(96, scroller.clientHeight / 4), margin + 8);
         if (element.getBoundingClientRect().top > threshold) break;
         visible = section;
       }
@@ -993,8 +1006,8 @@ const SettingsPage: React.FC<{
                 const item = SETTINGS_NAV_ITEMS.find(({ section }) => section === event.target.value);
                 if (item) goToSection(item.section, false);
               }}>
-              {SETTINGS_NAV_ITEMS.map(({ section, label }) => (
-                <option key={section} value={section}>{label}</option>
+              {SETTINGS_NAV_ITEMS.map(({ section, label, advanced }) => (
+                <option key={section} value={section}>{advanced ? `${label} (${ADVANCED_LABEL.toLowerCase()})` : label}</option>
               ))}
             </select>
           </label>
@@ -1009,125 +1022,53 @@ const SettingsPage: React.FC<{
                 onClick={() => goToSection(item.section, true)}
               >
                 {item.label}
+                {item.advanced && <span className="settings-advanced-tag">{ADVANCED_LABEL}</span>}
               </button>
             ))}
           </nav>
 
           <div className="settings-sections">
-            <section className="settings-group" id="settings-erkennung">
+            <section className="settings-group" id="settings-darstellung">
               <header className="settings-group__header">
-                <h2 tabIndex={-1}>Erkennung und Gruppierung</h2>
-                <p>Wie vorsichtig Gesichter automatisch zu Gruppen zusammengefasst werden.</p>
+                <h2 tabIndex={-1}>Darstellung</h2>
               </header>
               <div className="settings-group__cards">
-            <section className="settings-card settings-card--clustering">
-              <h2 className="settings-card__title">Wie vorsichtig soll gruppiert werden?</h2>
+            <section className="settings-card">
+              <h2 className="settings-card__title">Darstellung auswählen</h2>
               <p className="settings-card__copy">
-                Eine höhere Strenge vermeidet falsche Zuordnungen, kann aber mehr
-                einzelne Gesichtsgruppen erzeugen. Eine niedrigere Strenge fasst mehr
-                Gesichter automatisch. Im Zweifel empfehlen wir die automatische
-                Optimierung.
+                Wähle das Erscheinungsbild. Im Modus „System“ übernimmt Face
+                Manager automatisch die Einstellung des Betriebssystems.
               </p>
 
-              <div className="settings-clustering-control">
-                <label className="settings-field">
-                  <span className="settings-clustering-control__label">
-                    <strong>Strenge</strong>
-                    <output>{Math.round(Number(strictnessInput) * 100)} %</output>
-                  </span>
-                  <input
-                    className="settings-clustering-slider"
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.01"
-                    value={strictnessInput}
-                    onChange={(event) => scheduleStrictnessSave(event.target.value)}
-                    onPointerUp={flushStrictnessSave}
-                    onBlur={flushStrictnessSave}
-                    aria-label="Strenge der Gruppierung"
-                    disabled={isAutoTuning}
-                  />
-                  <span className="settings-clustering-scale">
-                    <span>Mehr zusammenfassen</span>
-                    <span>Vorsichtiger trennen</span>
-                  </span>
-                </label>
-
-                <div className="settings-clustering-actions">
-                  <button
-                    className="primary-button settings-auto-tune-button"
-                    type="button"
-                    onClick={handleAutoTuneThreshold}
-                    disabled={isAutoTuning || isSavingClustering}
-                    title="Passende Einstellung aus deinen bestätigten Personen und stabilen Gesichtsgruppen bestimmen"
+              <div
+                className="settings-theme-options"
+                role="radiogroup"
+                aria-label="Darstellung"
+              >
+                {THEME_OPTIONS.map((option) => (
+                  <label
+                    key={option.value}
+                    className={
+                      themeMode === option.value
+                        ? "settings-theme-option settings-theme-option--active"
+                        : "settings-theme-option"
+                    }
                   >
-                    {isAutoTuning ? "Optimiere…" : "Automatisch optimieren"}
-                  </button>
-                  <button
-                    className="settings-text-button"
-                    type="button"
-                    onClick={handleResetStrictness}
-                    disabled={isAutoTuning || isSavingClustering}
-                  >
-                    Standard wiederherstellen
-                  </button>
-                </div>
-
-                <span
-                  className={`settings-save-state settings-save-state--${clusteringSaveState}`}
-                  role="status"
-                >
-                  {clusteringSaveState === "pending"
-                    ? "Änderung wird gespeichert…"
-                    : clusteringSaveState === "error"
-                      ? "Speichern fehlgeschlagen"
-                      : "Gespeichert · Änderungen werden automatisch übernommen"}
-                </span>
+                    <input type="radio" name="settings-theme" checked={themeMode === option.value}
+                      aria-label={option.label} aria-describedby={`settings-theme-${option.value}-description`}
+                      onChange={() => setThemeMode(option.value)} />
+                    <strong>{option.label}</strong>
+                    <span id={`settings-theme-${option.value}-description`}>{option.description}</span>
+                  </label>
+                ))}
               </div>
-
-              {settings && (
-                <details className="settings-clustering-details">
-                  <summary>Was wird dabei angepasst?</summary>
-                  <p>
-                    Face Manager stimmt mehrere Sicherheitsregeln gemeinsam ab:
-                    wie ähnlich Gesichter sein müssen, wann eine Gesichtsgruppe zu uneinheitlich
-                    ist und wann eine vorhandene Person vorgeschlagen werden darf.
-                    Unsichere Gesichter bleiben weiterhin nicht zugewiesen.
-                  </p>
-                  <div className="settings-clustering-details__values">
-                    <span>Ähnlichkeit {settings.clustering_profile.neighbor_threshold.toFixed(2)}</span>
-                    <span>Einheitlichkeit der Gruppe {settings.clustering_profile.cohesion_threshold.toFixed(2)}</span>
-                    <span>Zuordnung zu Personen {settings.clustering_profile.person_anchor_threshold.toFixed(2)}</span>
-                    <span>{Math.round(settings.clustering_profile.cluster_support_ratio * 100)} % erforderliche Übereinstimmung</span>
-                  </div>
-                </details>
-              )}
-
-              <div className="settings-clustering-recluster">
-                <div>
-                  <h3>Bestehende Gesichtsgruppen neu ordnen</h3>
-                  <p>
-                    Die Einstellung oben gilt sofort für neue Gesichter. Bereits
-                    vorhandene Gruppen ändern sich erst bei einer neuen Sortierung.
-                  </p>
+              <AccentSettings />
+              {themeSaveFailed ? (
+                <div className="settings-feedback settings-feedback--error">
+                  <p role="alert">Die Darstellung wurde geändert. Die Auswahl konnte nicht gespeichert werden.</p>
+                  <button className="secondary-button" type="button" onClick={retryThemeSave}>Erneut speichern</button>
                 </div>
-                <button
-                  className="secondary-button"
-                  type="button"
-                  onClick={handleRecluster}
-                  disabled={isReclustering || isAutoTuning || isSavingClustering}
-                >
-                  {isReclustering ? "Wird gestartet…" : "Gesichtsgruppen jetzt neu ordnen"}
-                </button>
-              </div>
-              <p className="settings-clustering-recluster__note">
-                Dabei werden nicht zugewiesene Gesichter und die Untergruppen
-                bestätigter Personen geprüft. Bestätigte Personen bleiben geschützt.
-                Nach manuellen Zuordnungen läuft diese Prüfung ansonsten automatisch,
-                sobald Face Manager gerade nichts anderes verarbeitet.
-              </p>
-              {sectionFeedback("erkennung")}
+              ) : <p className="settings-card__copy">Die Auswahl gilt sofort und wird automatisch gespeichert.</p>}
             </section>
               </div>
             </section>
@@ -1361,47 +1302,131 @@ const SettingsPage: React.FC<{
               </div>
             </section>
 
-            <section className="settings-group" id="settings-darstellung">
+            <section className="settings-group" id="settings-erkennung">
               <header className="settings-group__header">
-                <h2 tabIndex={-1}>Darstellung</h2>
+                <h2 tabIndex={-1}>Erkennung und Gruppierung</h2>
+                <span className="settings-advanced-tag">{ADVANCED_LABEL}</span>
+                <p>Wie vorsichtig Gesichter automatisch zu Gruppen zusammengefasst werden.</p>
               </header>
               <div className="settings-group__cards">
-            <section className="settings-card">
-              <h2 className="settings-card__title">Darstellung auswählen</h2>
+            <section className="settings-card settings-card--clustering">
+              <div className="settings-card__title-row">
+                <h2 className="settings-card__title">{REVIEW_TERMS.groupingPrecision.label}</h2>
+                <GlossaryHint term="groupingPrecision" />
+              </div>
               <p className="settings-card__copy">
-                Wähle das Erscheinungsbild. Im Modus „System“ übernimmt Face
-                Manager automatisch die Einstellung des Betriebssystems.
+                Genauer trennen vermeidet falsche Zuordnungen, erzeugt aber mehr kleine Gesichtsgruppen.
+                Im Zweifel empfehlen wir die automatische Optimierung.
               </p>
 
-              <div
-                className="settings-theme-options"
-                role="radiogroup"
-                aria-label="Darstellung"
-              >
-                {THEME_OPTIONS.map((option) => (
-                  <label
-                    key={option.value}
-                    className={
-                      themeMode === option.value
-                        ? "settings-theme-option settings-theme-option--active"
-                        : "settings-theme-option"
-                    }
+              <div className="settings-clustering-control">
+                <label className="settings-field">
+                  <span className="settings-clustering-control__label">
+                    <strong>Genauigkeit</strong>
+                    <output>{Math.round(Number(strictnessInput) * 100)} %</output>
+                  </span>
+                  <input
+                    className="settings-clustering-slider"
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.01"
+                    value={strictnessInput}
+                    onChange={(event) => scheduleStrictnessSave(event.target.value)}
+                    onPointerUp={flushStrictnessSave}
+                    onBlur={flushStrictnessSave}
+                    aria-label="Genauigkeit der Gruppierung"
+                    disabled={isAutoTuning}
+                  />
+                  <span className="settings-clustering-scale">
+                    <span>Mehr zusammenfassen</span>
+                    <span>Vorsichtiger trennen</span>
+                  </span>
+                </label>
+
+                <div className="settings-clustering-actions">
+                  <button
+                    className="primary-button settings-auto-tune-button"
+                    type="button"
+                    onClick={handleAutoTuneThreshold}
+                    disabled={isAutoTuning || isSavingClustering}
+                    title="Passende Einstellung aus deinen bestätigten Personen und stabilen Gesichtsgruppen bestimmen"
                   >
-                    <input type="radio" name="settings-theme" checked={themeMode === option.value}
-                      aria-label={option.label} aria-describedby={`settings-theme-${option.value}-description`}
-                      onChange={() => setThemeMode(option.value)} />
-                    <strong>{option.label}</strong>
-                    <span id={`settings-theme-${option.value}-description`}>{option.description}</span>
-                  </label>
-                ))}
-              </div>
-              <AccentSettings />
-              {themeSaveFailed ? (
-                <div className="settings-feedback settings-feedback--error">
-                  <p role="alert">Die Darstellung wurde geändert. Die Auswahl konnte nicht gespeichert werden.</p>
-                  <button className="secondary-button" type="button" onClick={retryThemeSave}>Erneut speichern</button>
+                    {isAutoTuning ? "Optimiere…" : "Automatisch optimieren"}
+                  </button>
+                  <button
+                    className="settings-text-button"
+                    type="button"
+                    onClick={handleResetStrictness}
+                    disabled={isAutoTuning || isSavingClustering}
+                  >
+                    Standard wiederherstellen
+                  </button>
                 </div>
-              ) : <p className="settings-card__copy">Die Auswahl gilt sofort und wird automatisch gespeichert.</p>}
+
+                <span
+                  className={`settings-save-state settings-save-state--${clusteringSaveState}`}
+                  role="status"
+                >
+                  {clusteringSaveState === "pending"
+                    ? "Änderung wird gespeichert…"
+                    : clusteringSaveState === "error"
+                      ? "Speichern fehlgeschlagen"
+                      : "Gespeichert · Änderungen werden automatisch übernommen"}
+                </span>
+              </div>
+
+              {settings && (
+                <details className="settings-clustering-details">
+                  <summary>Was wird dabei angepasst?</summary>
+                  <p>
+                    Face Manager stimmt mehrere Sicherheitsregeln gemeinsam ab:
+                    wie ähnlich Gesichter sein müssen, wann eine Gesichtsgruppe zu uneinheitlich
+                    ist und wann eine vorhandene Person vorgeschlagen werden darf.
+                    Unsichere Gesichter bleiben weiterhin nicht zugewiesen.
+                  </p>
+                  <div className="settings-clustering-details__values">
+                    <span>Ähnlichkeit {settings.clustering_profile.neighbor_threshold.toFixed(2)}</span>
+                    <span>Einheitlichkeit der Gruppe {settings.clustering_profile.cohesion_threshold.toFixed(2)}</span>
+                    <span>Zuordnung zu Personen {settings.clustering_profile.person_anchor_threshold.toFixed(2)}</span>
+                    <span>{Math.round(settings.clustering_profile.cluster_support_ratio * 100)} % erforderliche Übereinstimmung</span>
+                  </div>
+                </details>
+              )}
+
+              <div className="settings-clustering-recluster">
+                <div>
+                  <h3>Bestehende Gesichtsgruppen neu ordnen</h3>
+                  <p>
+                    Die Einstellung oben gilt sofort für neue Gesichter. Bereits
+                    vorhandene Gruppen ändern sich erst bei einer neuen Sortierung.
+                  </p>
+                </div>
+                <button
+                  ref={reclusterButtonRef}
+                  className="secondary-button"
+                  type="button"
+                  onClick={() => setConfirmRecluster(true)}
+                  disabled={isReclustering || isAutoTuning || isSavingClustering}
+                >
+                  {isReclustering ? "Wird gestartet…" : "Gesichtsgruppen jetzt neu ordnen"}
+                </button>
+              </div>
+              <p className="settings-clustering-recluster__note">
+                Dabei werden nicht zugewiesene Gesichter und die Untergruppen
+                bestätigter Personen geprüft. Bestätigte Personen bleiben geschützt.
+                Nach manuellen Zuordnungen läuft diese Prüfung ansonsten automatisch,
+                sobald Face Manager gerade nichts anderes verarbeitet.
+              </p>
+              {sectionFeedback("erkennung")}
+              {confirmRecluster && <ConfirmActionDialog title="Gesichtsgruppen jetzt neu ordnen?"
+                confirmLabel="Jetzt neu ordnen" returnFocusRef={reclusterButtonRef}
+                onClose={() => setConfirmRecluster(false)} onConfirm={handleRecluster}>
+                <p>Das kann bei großen Bibliotheken (mehrere zehntausend Fotos) mehrere Minuten bis Stunden dauern.
+                  Du kannst währenddessen weiterarbeiten. Bestätigte Personen bleiben geschützt.</p>
+                <p>Wenn du die Neuordnung unterbrichst, indem du Gesichter zuordnest, wird sie nicht von selbst
+                  neu gestartet.</p>
+              </ConfirmActionDialog>}
             </section>
               </div>
             </section>

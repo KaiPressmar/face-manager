@@ -86,6 +86,9 @@ export function workspaceSelectionLimited(state: unknown) {
   return (state as { faceManagerSelectionLimited?: boolean } | null)?.faceManagerSelectionLimited === true;
 }
 
+/** Addresses of earlier versions still open the right page; the address bar is rewritten to the current one. */
+const LEGACY_PAGE_SEGMENTS: Record<string, string> = { karte: "weltkarte" };
+
 const PAGES_BY_SEGMENT = Object.fromEntries(
   Object.entries(PAGE_SEGMENTS).map(([page, segment]) => [segment, page]),
 ) as Record<string, AppPage>;
@@ -143,6 +146,8 @@ export function navigationHash(entry: NavigationEntry): string {
     return `${base}/${entry.settingsSection}`;
   }
   if (entry.page === "people" && entry.geoSelection) return `${base}/auswahl`;
+  // Bilder with one person preselected, e.g. from the profile. Only the unique `person.name` is used.
+  if (entry.page === "people" && entry.personName) return `${base}/person/${encodeURIComponent(entry.personName)}`;
   if (entry.page === "map" && entry.mapAlbumId) return `${base}/album/${entry.mapAlbumId}`;
   if (entry.page === "map" && entry.mapPhotoId !== undefined) return `${base}/foto/${entry.mapPhotoId}`;
   return base;
@@ -165,8 +170,10 @@ function assignmentRoute(mode?: string, caseId?: string, personScoped = false): 
 /** Restore a useful view after refresh or a directly opened hash URL. */
 export function parseNavigationHash(hash: string, state?: NavigationEntry | null): NavigationEntry {
   const segments = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-  if (!Object.prototype.hasOwnProperty.call(PAGES_BY_SEGMENT, segments[0])) return { page: "people" };
-  const page = PAGES_BY_SEGMENT[segments[0]];
+  const pageSegment = Object.prototype.hasOwnProperty.call(LEGACY_PAGE_SEGMENTS, segments[0])
+    ? LEGACY_PAGE_SEGMENTS[segments[0]] : segments[0];
+  if (!Object.prototype.hasOwnProperty.call(PAGES_BY_SEGMENT, pageSegment)) return { page: "people" };
+  const page = PAGES_BY_SEGMENT[pageSegment];
 
   if (page === "people" && segments[1] === "import" && /^[a-f0-9]{32}$/.test(segments[2] ?? "")) {
     const importJobId = segments[2];
@@ -182,6 +189,15 @@ export function parseNavigationHash(hash: string, state?: NavigationEntry | null
   // in browser history state so neither the URL nor a copied link contains it.
   if (page === "people" && segments[1] === "auswahl" && state?.page === "people" && state.geoSelection) {
     return { page, geoSelection: state.geoSelection, geoSelectionEpoch: state.geoSelectionEpoch };
+  }
+  if (page === "people" && segments[1] === "person" && segments[2]) {
+    try {
+      const personName = decodeURIComponent(segments[2]);
+      if (personName.trim()) return { page, personName };
+    } catch {
+      // A damaged address opens the plain photo list.
+    }
+    return { page };
   }
   if (page === "map" && segments[1] === "album" && /^[a-f0-9]{32}$/.test(segments[2] ?? "")) {
     return { page, mapAlbumId: segments[2] };

@@ -21,6 +21,7 @@ function moveTo(view: HTMLElement, position: ReturnType<typeof scrollFraction>) 
 export interface ComparisonPhoto {
   id: number;
   filename?: string | null;
+  thumbnail_version?: string | null;
   /** Loaded favorite state; only used when the dialog offers favorites. */
   is_favorite?: boolean;
 }
@@ -62,13 +63,11 @@ function PhotoPane({ photo, index, zoom, onZoom, onScroll, viewRef, favorites }:
   return <section className="photo-comparison__pane" aria-label={name}>
     <header>
       <h3 title={name}>{name}</h3>
-      {favorites && <FavoriteToggle imageId={photo.id} loaded={photo.is_favorite} filename={name} variant="inline" />}
-      <label>Zoom <select value={zoom} onChange={(event) => onZoom(Number(event.target.value))}
-        aria-label={`Zoom für ${name}`}>
-        {zoomLevels.map((level) => <option key={level} value={level}>
-          {level === 1 ? "Einpassen" : `${level * 100} %`}
-        </option>)}
-      </select></label>
+      {favorites && <FavoriteToggle imageId={photo.id} loaded={photo.is_favorite} filename={name} variant="inline" showLabel />}
+      <div className="photo-comparison__zoom" role="group" aria-label={`Zoom für ${name}`}>
+        {zoomLevels.map((level) => <button key={level} type="button" aria-pressed={zoom === level}
+          onClick={() => onZoom(level)}>{level === 1 ? "Einpassen" : `${level * 100} %`}</button>)}
+      </div>
     </header>
     <div className="photo-comparison__viewport" ref={(element) => {
       view.current = element;
@@ -79,7 +78,7 @@ function PhotoPane({ photo, index, zoom, onZoom, onScroll, viewRef, favorites }:
       onScroll();
     }}>
       {!unavailable && <img key={`${preview}/${retry}`} alt={name}
-        src={preview ? imageThumbnailUrl(photo.id, retry || undefined) : imageFileUrl(photo.id, retry || undefined)}
+        src={preview ? imageThumbnailUrl(photo, retry || undefined) : imageFileUrl(photo.id, retry || undefined)}
         style={size ? { width: size.width * fit * zoom, height: size.height * fit * zoom } : { visibility: "hidden" }}
         onLoad={(event) => setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
         onError={() => {
@@ -145,6 +144,7 @@ export default function PhotoComparisonDialog({ photos, onClose, favorites = fal
             if (viewports.current[0] && viewports.current[1]) moveTo(viewports.current[1], scrollFraction(viewports.current[0]));
           }
         }} /> Zoom und Ausschnitt koppeln</label>
+        <small className="photo-comparison__hint">Pfeiltasten verschieben den Ausschnitt</small>
         <button type="button" className="secondary-button" onClick={onClose}>Schließen</button>
       </header>
       <div className="photo-comparison__panes">

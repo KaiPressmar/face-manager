@@ -29,17 +29,23 @@ interface FaceOverlayProps {
    *  faces sit at similar heights, so alternating lanes keeps their badges
    *  from stacking on top of each other. */
   stackIndex?: number;
+  /** False draws only the box, e.g. while a count chip stands in for many unnamed labels. */
+  showLabel?: boolean;
   /** Emphasize the face whose crop currently owns the gallery position. */
   highlighted?: boolean;
   disabled?: boolean;
   onNavigateToCluster: NavigateToFaceGroup;
 }
 
+/** Vertical step between stacked badges. Interactive badges are at least 24px high (hologram.css), plus a gap. */
+export const LABEL_LANE_SPACING = 26;
+
 const FaceOverlay: React.FC<FaceOverlayProps> = ({
   face,
   naturalWidth,
   naturalHeight,
   stackIndex = 0,
+  showLabel = true,
   highlighted = false,
   disabled = false,
   onNavigateToCluster,
@@ -77,7 +83,7 @@ const FaceOverlay: React.FC<FaceOverlayProps> = ({
   // below the box when the face sits at the very top.
   const anchorRight = left + width / 2 > 50;
   const flipBelow = top < 12;
-  const laneOffset = Math.max(0, stackIndex) * 21;
+  const laneOffset = Math.max(0, stackIndex) * LABEL_LANE_SPACING;
   // Gap between the box edge and the badge, i.e. the leader line's length.
   const leaderLength = (flipBelow ? 6 : 25) + laneOffset;
 
@@ -132,9 +138,9 @@ const FaceOverlay: React.FC<FaceOverlayProps> = ({
         aria-hidden="true"
       />
 
-      <span className="hologram-leader" style={leaderPosition} aria-hidden="true" />
+      {showLabel && <span className="hologram-leader" style={leaderPosition} aria-hidden="true" />}
 
-      <button
+      {showLabel && <button
         type="button"
         className={`hologram-label${canNavigate ? " hologram-label--interactive" : ""}`}
         style={labelPosition}
@@ -148,7 +154,7 @@ const FaceOverlay: React.FC<FaceOverlayProps> = ({
         }
       >
         <span>{labelText}</span>
-      </button>
+      </button>}
     </div>
   );
 };

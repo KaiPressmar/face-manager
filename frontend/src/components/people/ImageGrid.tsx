@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import Masonry from "react-masonry-css";
 import FaceOverlay, { type NavigateToFaceGroup } from "./FaceOverlay";
-import { assignLabelLanes } from "../../utils/faceLabels";
+import { assignLabelLanes, collapsedUnnamedFaces } from "../../utils/faceLabels";
 import { usePersonLabeler, usePersonStoreReady } from "../../utils/personNames";
 import FullscreenImageGallery from "./FullscreenImageGallery";
 import {
@@ -27,7 +27,7 @@ import type { VisualSearchScope } from "../visual-search/VisualSearchDialog";
 
 /** Which face markers to draw on a picture. */
 export type FaceOverlayMode = "all" | "assigned" | "none";
-/** Visual density of the responsive masonry grid. */
+/** Visual density of the photo grid. */
 export type ImageGridSize = "xsmall" | "small" | "medium" | "large";
 
 function needsImageGeometry(image: FaceImage) {
@@ -41,6 +41,8 @@ interface ImageGridProps {
   interactionsDisabled: boolean;
   gallerySelectionStale: boolean;
   isUpdating: boolean;
+  /** The photos belong to an earlier query: shown dimmed and inert until the new result arrives. */
+  isStale?: boolean;
   hasMore: boolean;
   hasUnloadedPhotos: boolean;
   totalPhotos?: number;
@@ -60,7 +62,7 @@ interface ImageGridProps {
   onToggleSelection: (id: number, extend: boolean) => void;
   /** Offered in the context menu for the selection (or the clicked photo) while an album is open. */
   onRemoveFromAlbum?: (ids: number[]) => void;
-  onSelectLoaded: () => void;
+  onSelectShown: () => void;
   onEndSelection: () => void;
   onAddToAlbum: (ids: number[]) => void;
   /** Replaces the generic empty message, e.g. for the favorites filter. */
@@ -98,9 +100,10 @@ const BREAKPOINT_COLUMNS: Record<ImageGridSize, Record<string, number>> = {
   },
 };
 
+/** Photos before and after the focused one that stay mounted, so keyboard focus can move on. */
+const FOCUS_NEIGHBOURS = 3;
 const COLUMN_PRELOAD_VIEWPORTS = 1.5;
 const GRID_PRELOAD_VIEWPORTS = 2.5;
-const WINDOWED_GRID_THRESHOLD = 240;
 const ImageCard = React.memo(function ImageCard({
   img,
   previewUrl,
@@ -132,12 +135,12 @@ const ImageCard = React.memo(function ImageCard({
   copyImagePath: (event: React.MouseEvent<HTMLButtonElement>, image: FaceImage) => Promise<void>;
   revealImage: (event: React.MouseEvent<HTMLButtonElement>, image: FaceImage) => Promise<void>;
   previews: Map<string, CachedPreview>;
-  onPreviewRatioChanged?: () => void;
+  onPreviewRatioChanged: () => void;
 }) {
-  // Masonry moves cards between columns on resize. Retain their preview state
-  // across those remounts, but render thumbnail load/retry updates in each card.
+  // Cards unmount when they leave the window or change columns on resize. Retain their
+  // preview state across those remounts, but render thumbnail load/retry updates in each card.
   const [{ preview, retry, failureEpoch }, setCachedPreview] = useState<CachedPreview>(() => previews.get(previewUrl) ?? {});
-  const previewSrc = imageThumbnailUrl(img.id, retry);
+  const previewSrc = imageThumbnailUrl(img, retry);
   const requestEpoch = useMemo(() => photoMediaRequestEpoch(), [previewSrc]);
   const cardRef = useRef<HTMLDivElement>(null);
   const personLabelsReady = usePersonStoreReady();
@@ -146,7 +149,7 @@ const ImageCard = React.memo(function ImageCard({
     previews.set(previewUrl, next);
     const oldSize = galleryDimensions(img, preview);
     const newSize = galleryDimensions(img, next.preview);
-    if ((oldSize?.h ?? 1) / (oldSize?.w ?? 1) !== (newSize?.h ?? 1) / (newSize?.w ?? 1)) onPreviewRatioChanged?.();
+    if ((oldSize?.h ?? 1) / (oldSize?.w ?? 1) !== (newSize?.h ?? 1) / (newSize?.w ?? 1)) onPreviewRatioChanged();
     setCachedPreview(next);
   }, [img, onPreviewRatioChanged, preview, previewUrl, previews]);
   const retryPreview = useCallback(() => {
@@ -180,9 +183,7 @@ const ImageCard = React.memo(function ImageCard({
     <div
       ref={cardRef}
       data-image-id={img.id}
-      className={`image-gallery-card${selected ? " image-gallery-card--selected" : ""}${
-        onPreviewRatioChanged ? "" : " image-gallery-card--animate-ratio"
-      }`}
+      className={`image-gallery-card${selected ? " image-gallery-card--selected" : ""}`}
       style={{ aspectRatio }}
     >
       {preview === "error" ? (
@@ -247,6 +248,7 @@ const ImageCard = React.memo(function ImageCard({
         <button
           type="button"
           disabled={interactionsDisabled}
+          tabIndex={-1}
           title="Vollständigen Dateipfad kopieren"
           aria-label={`Dateipfad von ${img.filename || "Bild"} kopieren`}
           onClick={(event) => void copyImagePath(event, img)}
@@ -257,6 +259,7 @@ const ImageCard = React.memo(function ImageCard({
         <button
           type="button"
           disabled={interactionsDisabled}
+          tabIndex={-1}
           title="Datei im Explorer oder Dateimanager anzeigen"
           aria-label={`Speicherort von ${img.filename || "Bild"} öffnen`}
           onClick={(event) => void revealImage(event, img)}
@@ -291,18 +294,27 @@ const ImageCard = React.memo(function ImageCard({
             (face) =>
               faceOverlayMode === "all" || Boolean(face.person_name),
           );
-          const lanes = assignLabelLanes(visibleFaces, sourceSize.w, 3, labelOf);
-          return visibleFaces.map((face) => (
-            <FaceOverlay
-              key={face.id}
-              face={face}
-              naturalWidth={sourceSize.w}
-              naturalHeight={sourceSize.h}
-              stackIndex={lanes.get(face.id) ?? 0}
-              disabled={interactionsDisabled}
-              onNavigateToCluster={onNavigateToCluster}
-            />
-          ));
+          // Many unnamed faces would cover each other with identical labels: one chip counts them.
+          const collapsed = collapsedUnnamedFaces(visibleFaces);
+          const lanes = assignLabelLanes(collapsed ? visibleFaces.filter((face) => !collapsed.has(face.id)) : visibleFaces,
+            sourceSize.w, 3, labelOf);
+          return <>
+            {visibleFaces.map((face) => (
+              <FaceOverlay
+                key={face.id}
+                face={face}
+                naturalWidth={sourceSize.w}
+                naturalHeight={sourceSize.h}
+                stackIndex={lanes.get(face.id) ?? 0}
+                showLabel={!collapsed?.has(face.id)}
+                disabled={interactionsDisabled}
+                onNavigateToCluster={onNavigateToCluster}
+              />
+            ))}
+            {collapsed && <button type="button" className="hologram-count-chip" disabled={interactionsDisabled}
+              aria-label={`${collapsed.size} Gesichter ohne Namen, ${img.filename || "Bild"} in Galerie öffnen`}
+              onClick={() => onOpen(img.id)}>{collapsed.size} Gesichter</button>}
+          </>;
         })()}
     </div>
   );
@@ -323,6 +335,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   interactionsDisabled,
   gallerySelectionStale,
   isUpdating,
+  isStale = false,
   hasMore,
   hasUnloadedPhotos,
   totalPhotos,
@@ -341,7 +354,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   photoSelection,
   onToggleSelection,
   onRemoveFromAlbum,
-  onSelectLoaded,
+  onSelectShown,
   onEndSelection,
   onAddToAlbum,
   emptyState,
@@ -428,14 +441,13 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   const onLoadMoreRef = useRef(onLoadMore);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const breakpointCols = BREAKPOINT_COLUMNS[gridSize];
-  const windowed = images.length > WINDOWED_GRID_THRESHOLD;
-  const previousWindowing = useRef(windowed);
   const [viewport, setViewport] = useState({ width: 0, bandTop: 0, height: 0, columns: 1 });
   const [previewRevision, updatePreviewRevision] = useState(0);
   const onPreviewRatioChanged = useCallback(() => updatePreviewRevision((value) => value + 1), []);
-  const positioned = useMemo(() => windowed && viewport.width > 0
+  // Every size uses the positioned grid: the DOM follows the list order, which is also the tab order.
+  const positioned = useMemo(() => viewport.width > 0
     ? positionPhotos(images, viewport.width, viewport.columns, previews.current) : null,
-  [images, previewRevision, viewport.columns, viewport.width, windowed]);
+  [images, previewRevision, viewport.columns, viewport.width]);
   const windowPhotos = useMemo(() => {
     if (!positioned) return [];
     const overscan = Math.max(650, viewport.height);
@@ -443,12 +455,20 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     const visible = photosInWindow(positioned.columns, viewport.bandTop - overscan,
       viewport.bandTop + PHOTO_WINDOW_BAND + viewport.height + overscan);
     const pinned = new Set([focusedPhotoId, galleryImageId === null ? closingGalleryOpener : galleryOpenerId.current]);
+    // Tab and Shift+Tab continue in list order: keep the neighbours of the focused photo mounted, too.
+    const focused = focusedPhotoId === null ? undefined : positioned.byId.get(focusedPhotoId);
+    if (focused) {
+      for (let offset = -FOCUS_NEIGHBOURS; offset <= FOCUS_NEIGHBOURS; offset += 1) {
+        const neighbour = images[focused.index + offset];
+        if (neighbour) pinned.add(neighbour.id);
+      }
+    }
     pinned.forEach((id) => {
       const photo = id === null ? undefined : positioned.byId.get(id);
       if (photo && !visible.includes(photo)) visible.push(photo);
     });
     return visible.sort((left, right) => left.index - right.index);
-  }, [closingGalleryOpener, focusedPhotoId, galleryImageId, positioned, viewport.height, viewport.bandTop]);
+  }, [closingGalleryOpener, focusedPhotoId, galleryImageId, images, positioned, viewport.height, viewport.bandTop]);
   /** Class of the focused photo control that opened the gallery, or null when focus was elsewhere. */
   const galleryOpenedFromPhoto = useRef<string | null>(null);
   const openGallery = useCallback((id: number) => {
@@ -469,7 +489,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
     const focusPhoto = galleryOpenedFromPhoto.current && galleryImageId !== galleryOpenerId.current
       ? galleryImageId : null;
     galleryFocusPhoto.current = focusPhoto;
-    if (windowed) setClosingGalleryOpener(focusPhoto ?? galleryOpenerId.current);
+    setClosingGalleryOpener(focusPhoto ?? galleryOpenerId.current);
     setGallerySelection(null);
   };
   useEffect(() => {
@@ -530,16 +550,6 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   }, [galleryImageId, galleryOpen, images, listedGalleryIndex]);
 
   useLayoutEffect(() => {
-    if (windowed === previousWindowing.current || (windowed && !positioned)) return;
-    previousWindowing.current = windowed;
-    if (active && focusedPhotoId !== null && document.activeElement === document.body) {
-      gridRef.current?.querySelector<HTMLButtonElement>(
-        `[data-image-id="${focusedPhotoId}"] .image-gallery-card__open`,
-      )?.focus({ preventScroll: true });
-    }
-  }, [active, focusedPhotoId, positioned, windowed]);
-
-  useLayoutEffect(() => {
     if (!active) return;
     const grid = gridRef.current;
     const scrollContainer = grid?.closest<HTMLElement>(".page-content");
@@ -553,23 +563,18 @@ const ImageGrid: React.FC<ImageGridProps> = ({
       const viewportHeight = scrollContainer.clientHeight;
       const gridRect = grid.getBoundingClientRect();
       const top = (containerRect.top - gridRect.top) / scale;
-      if (windowed) {
-        const breakpoint = Object.keys(breakpointCols).map(Number)
-          .filter((width) => window.innerWidth <= width).sort((left, right) => left - right)[0];
-        const columns = breakpointCols[breakpoint] ?? breakpointCols.default;
-        const width = grid.clientWidth;
-        const bandTop = photoWindowBand(top);
-        setViewport((current) => current.width === width && current.bandTop === bandTop &&
-          current.height === viewportHeight && current.columns === columns ? current
-          : { width, bandTop, height: viewportHeight, columns });
-      }
+      const breakpoint = Object.keys(breakpointCols).map(Number)
+        .filter((width) => window.innerWidth <= width).sort((left, right) => left - right)[0];
+      const columns = breakpointCols[breakpoint] ?? breakpointCols.default;
+      const width = grid.clientWidth;
+      const bandTop = photoWindowBand(top);
+      setViewport((current) => current.width === width && current.bandTop === bandTop &&
+        current.height === viewportHeight && current.columns === columns ? current
+        : { width, bandTop, height: viewportHeight, columns });
 
-      if (isLoading || isLoadingMore || !hasMore || (windowed && !positioned)) return;
+      if (isLoading || isLoadingMore || !hasMore || !positioned) return;
       const gridRemaining = (gridRect.bottom - containerRect.bottom) / scale;
-      const shortestColumnRemaining = positioned
-        ? positioned.shortestColumn - top - viewportHeight
-        : (Math.min(...Array.from(grid.querySelectorAll(".masonry-column"), (column) =>
-          column.lastElementChild?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY)) - containerRect.bottom) / scale;
+      const shortestColumnRemaining = positioned.shortestColumn - top - viewportHeight;
       if (shortestColumnRemaining <= viewportHeight * COLUMN_PRELOAD_VIEWPORTS ||
         gridRemaining <= viewportHeight * GRID_PRELOAD_VIEWPORTS) {
         onLoadMoreRef.current();
@@ -594,7 +599,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
       resizeObserver?.disconnect();
       window.cancelAnimationFrame(frame);
     };
-  }, [active, breakpointCols, hasMore, images.length, isLoading, isLoadingMore, positioned, windowed]);
+  }, [active, breakpointCols, hasMore, images.length, isLoading, isLoadingMore, positioned]);
 
   useEffect(() => {
     const image = images[listedGalleryIndex];
@@ -704,7 +709,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
   }
 
   const renderCard = (img: FaceImage) => {
-    const previewUrl = imageThumbnailUrl(img.id);
+    const previewUrl = imageThumbnailUrl(img);
     return <ImageCard
       key={previewUrl}
       img={img}
@@ -721,13 +726,14 @@ const ImageGrid: React.FC<ImageGridProps> = ({
       copyImagePath={copyImagePath}
       revealImage={revealImage}
       previews={previews.current}
-      onPreviewRatioChanged={windowed ? onPreviewRatioChanged : undefined}
+      onPreviewRatioChanged={onPreviewRatioChanged}
     />;
   };
 
   return (
     <>
-      <div ref={gridRef} className="image-grid-viewport" aria-busy={isUpdating || isLoadingMore}
+      <div ref={gridRef} className={`image-grid-viewport${isStale ? " image-grid-viewport--stale" : ""}`}
+        aria-busy={isUpdating || isLoadingMore || isStale}
         onContextMenu={(event) => {
           if (openPhotoMenu(event.target, event.clientX, event.clientY)) event.preventDefault();
         }}
@@ -738,7 +744,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
           } else if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "a" &&
               event.target instanceof Element && event.target.closest("[data-image-id]")) {
             event.preventDefault();
-            onSelectLoaded();
+            onSelectShown();
           } else if (photoSelection && event.key === "Escape") {
             event.preventDefault();
             onEndSelection();
@@ -761,7 +767,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
         onBlurCapture={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) setFocusedPhotoId(null);
         }}>
-        {windowed ? <div className="image-window" style={{ height: positioned?.height }}>
+        <div className="image-window" style={{ height: positioned?.height }}>
           {positioned && windowPhotos.map(({ image, column, top }) => (
             <div className="image-window__card" key={image.id} style={{
               top, left: column * (positioned.columnWidth + CARD_GAP), width: positioned.columnWidth,
@@ -769,13 +775,7 @@ const ImageGrid: React.FC<ImageGridProps> = ({
               {renderCard(image)}
             </div>
           ))}
-        </div> : <Masonry
-          breakpointCols={breakpointCols}
-          className="masonry-grid"
-          columnClassName="masonry-column"
-        >
-          {images.map(renderCard)}
-        </Masonry>}
+        </div>
         {photoMenu && menuImage && active && !interactionsDisabled && <div ref={photoMenuRef}
           className="photo-context-menu" role="menu" aria-label="Fotoaktionen"
           style={{ left: photoMenu.x, top: photoMenu.y }}

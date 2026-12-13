@@ -714,7 +714,7 @@ def _resolve_person_id(cur, person_name: str) -> int:
             (normalized_person_name,),
         )
         person_id = cur.lastrowid
-        sync_person_name_parts(cur, person_id)
+        sync_person_name_parts(cur, person_id, entered=True)
         return person_id
 
     placeholders = ",".join("?" for _ in duplicate_person_ids)
@@ -1223,11 +1223,15 @@ def invalidate_query_cache_tags(*tags: str) -> None:
     app_cache.invalidate_tags(*tags)
 
 
-def invalidate_image_query_cache():
-    """Clear cached image query results after image-related writes."""
+def invalidate_image_query_cache(*, folders: bool = True):
+    """Clear cached image query results after image-related writes.
+
+    ``folders=False`` keeps the folder tree, for writes that only move faces
+    between groups (regrouping), which never change folders or photo counts.
+    """
     invalidate_query_cache_tags(
         QUERY_CACHE_TAG_IMAGES,
-        QUERY_CACHE_TAG_FOLDERS,
+        *((QUERY_CACHE_TAG_FOLDERS,) if folders else ()),
         QUERY_CACHE_TAG_PERSONS,
         QUERY_CACHE_TAG_RENAMES,
         QUERY_CACHE_TAG_CLUSTERS,
@@ -1423,11 +1427,10 @@ def build_folder_tree():
     return app_cache.get_or_set(
         ("folder_tree",),
         load_tree,
-        ttl_seconds=300,  # tag invalidation covers every folder change
-        tags={
-            QUERY_CACHE_TAG_FOLDERS,
-            QUERY_CACHE_TAG_IMAGES,
-        },
+        # Every folder or photo-count change clears the folders tag
+        # (invalidate_image_query_cache or a full clear).
+        ttl_seconds=300,
+        tags={QUERY_CACHE_TAG_FOLDERS},
     )
 
 

@@ -34,6 +34,7 @@ const visualSearchFlow = require('./visual-search-flow.cjs');
 const semanticSearchFlow = require('./semantic-search-flow.cjs');
 const ubuntuStatusFlow = require('./ubuntu-status-flow.cjs');
 const faceliftWorkspacesFlow = require('./facelift-workspaces-flow.cjs');
+const settingsOrderFlow = require('./settings-order-flow.cjs');
 let chromium;
 try {
   ({ chromium } = require('playwright'));
@@ -135,7 +136,7 @@ async function previewFlow(browser, errors) {
   try {
     let firstPreview = true;
     let originalAttempts = 0;
-    await page.route('**/api/images/*/thumbnail', (route) => {
+    await page.route(/\/api\/images\/\d+\/thumbnail(?:\?.*)?$/, (route) => {
       if (!firstPreview) return route.continue();
       firstPreview = false;
       return route.fulfill({ status: 422, body: 'Invalid preview fixture' });
@@ -269,6 +270,7 @@ async function firstAssignmentFlow(browser, errors) {
     assert.equal(await page.locator('.cluster-detail-topbar').isVisible(), false);
     await page.reload();
     await openTab.waitFor();
+    await page.getByRole('button', { name: 'Mehr Prüfbereiche' }).click();
     await page.getByRole('button', { name: /^Alle Zuordnungen/ }).click();
     await page.goBack();
     await openTab.waitFor();
@@ -597,6 +599,53 @@ async function collectSourcesFlow(browser, errors) {
   }
 }
 
+async function collectSingleSourceFlow(browser, errors) {
+  // A typed path is imported by the finish button directly, without "Zur Liste hinzufügen" first (#321).
+  const page = await newPage(browser, 390, 844, errors);
+  const queuedPaths = [];
+  const source = '/fixtures/einzeln';
+  try {
+    await page.route('**/api/images?**', (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      return route.fulfill({ json: {
+        items: [], total: 0, offset: Number(query.get('offset')), limit: Number(query.get('limit')),
+        has_more: false, available_persons: [],
+      } });
+    });
+    await page.route('**/api/imports', (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      queuedPaths.push(route.request().postDataJSON().folder_path);
+      return route.fulfill({ status: 202, json: { id: source, status: 'queued' } });
+    });
+    await page.goto(`${webBase}/#/bilder`);
+    await page.getByRole('heading', { name: 'Deine Fotos an einem Ort' }).waitFor();
+    await page.getByRole('button', { name: 'Bilderordner auswählen' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Bilderordner hinzufügen' });
+    const finish = dialog.getByRole('button', { name: 'Ordner importieren', exact: true });
+    assert.equal(await finish.isDisabled(), true, 'The finish button is enabled without a path');
+    assert.equal(await dialog.getByRole('button', { name: 'Bilder hinzufügen', exact: true }).count(), 0);
+    await dialog.getByRole('textbox', { name: 'Pfad zum Bilderordner' }).fill(source);
+    await finish.click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.deepEqual(queuedPaths, [source]);
+    console.log('PASS collecting photos: a typed path is imported by the finish button');
+  } finally {
+    await page.close();
+  }
+}
+
+// The photo grids of the map selection load the next page when scrolled to the end (and keep the
+// "Weitere Fotos laden" button as a fallback), so tests wait for the loaded count instead of clicking blindly.
+async function loadAllMapPhotos(page, total) {
+  const more = page.getByRole('button', { name: 'Weitere Fotos laden', exact: true });
+  const loaded = () => page.locator('.gps-page__photo').count();
+  for (let attempt = 0; attempt < 20 && await loaded() < total; attempt += 1) {
+    if (await more.isVisible()) await more.click({ timeout: 1500 }).catch(() => {});
+    await page.waitForTimeout(250);
+  }
+  assert.equal(await loaded(), total, 'Map photo grid did not load every photo');
+}
+
 async function mapFlow(browser, errors) {
   const page = await newPage(browser, 1440, 1000, errors);
   const stalePageFetched = gate();
@@ -617,7 +666,7 @@ async function mapFlow(browser, errors) {
     }
     const markers = page.locator('.gps-map__marker');
     await markers.first().waitFor();
-    assert.equal(await page.locator('.gps-page__photo').count(), 36);
+    assert.ok(await page.locator('.gps-page__photo').count() >= 36, 'The first page of the map selection is empty');
 
     const selectArea = page.getByRole('button', { name: 'Bereich wählen', exact: true });
     await selectArea.press('Enter');
@@ -647,8 +696,7 @@ async function mapFlow(browser, errors) {
     await page.getByRole('button', { name: 'Filter zurücksetzen', exact: true }).click();
     await waitForCount(85);
     await markers.first().waitFor();
-    await page.getByRole('button', { name: 'Weitere Fotos laden', exact: true }).click();
-    await page.waitForFunction(() => document.querySelectorAll('.gps-page__photo').length === 72);
+    await loadAllMapPhotos(page, 85);
 
     await page.getByLabel('Kartenausschnitt', { exact: true }).selectOption('Europa');
     await waitForCount(29);
@@ -751,15 +799,20 @@ async function mapFlow(browser, errors) {
     await waitForCount(29);
     await page.getByRole('alert').waitFor({ state: 'hidden' });
 
-    await viewportRegion.selectOption('Welt');
-    await waitForCount(85);
     await page.route('**/api/map/images?**', (route) => {
       if (!new URL(route.request().url()).searchParams.has('before_id')) return route.continue();
       return route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Testfehler weitere Fotos"}' });
     });
-    await page.getByRole('button', { name: 'Weitere Fotos laden', exact: true }).click();
+    await viewportRegion.selectOption('Welt');
+    await waitForCount(85);
+    // The failing route is registered before the grid shows the full selection, so neither the automatic
+    // nor the manual load of the next page can succeed.
+    const loadedBeforeFailure = await page.locator('.gps-page__photo').count();
+    const moreButton = page.getByRole('button', { name: 'Weitere Fotos laden', exact: true });
+    if (await moreButton.isVisible()) await moreButton.click({ timeout: 1500 }).catch(() => {});
     await page.getByRole('alert').filter({ hasText: 'Testfehler weitere Fotos' }).waitFor();
-    assert.equal(await page.locator('.gps-page__photo').count(), 36);
+    assert.ok(await page.locator('.gps-page__photo').count() >= loadedBeforeFailure
+      && await page.locator('.gps-page__photo').count() < 85, 'A failed page load changed the loaded photos');
     await page.unroute('**/api/map/images?**');
     await page.route('**/api/map/images?**', async (route) => {
       if (!new URL(route.request().url()).searchParams.has('before_id')) {
@@ -881,8 +934,12 @@ async function existingFlow(browser, errors) {
     await page.getByRole('button', { name: /Benennungsschema ändern/ }).click();
     await page.waitForURL('**/einstellungen/dateinamen');
     await page.getByRole('navigation', { name: 'Hauptnavigation' }).getByRole('link', { name: 'Personen' }).click();
-    await page.getByRole('button', { name: 'Gesichter prüfen', exact: true }).click();
+    await page.getByRole('button', { name: /^Gesichter prüfen/ }).click();
     await page.getByRole('button', { name: /^Ohne Namen / }).click();
+    // Face crops load in the development build too (StrictMode remounts the tiles).
+    await page.waitForFunction(() => [...document.querySelectorAll('.face-grid-tile__image')]
+      .some((image) => image.complete && image.naturalWidth > 0), null, { timeout: 15000 });
+    await page.getByRole('button', { name: 'Mehr Prüfbereiche' }).click();
     await page.getByRole('button', { name: /^Alle Zuordnungen/ }).click();
     const personTree = page.getByRole('group', { name: 'Personen und Gesichtsgruppen', exact: true });
     const anna = personTree.locator('.cluster-person-tree__item').filter({
@@ -912,7 +969,7 @@ async function existingFlow(browser, errors) {
     await page.keyboard.press('Escape');
     await personDialog.waitFor({ state: 'hidden' });
 
-    await page.getByText('Aussortieren oder lösen', { exact: true }).click();
+    await page.getByText('Aus der Auswahl nehmen', { exact: true }).click();
     await page.getByRole('button', { name: 'Gesichtsgruppe umbenennen' }).click();
     const renameDialog = page.getByRole('dialog', { name: 'Gesichtsgruppe umbenennen' });
     await renameDialog.waitFor();
@@ -1355,16 +1412,25 @@ async function pagedLibraryFacesFlow(browser, errors) {
     await page.goto(`${webBase}/#/bilder`);
     const cards = page.locator('[data-image-id]');
     await cards.first().waitFor();
-    // The first card can appear before the masonry layout and scroll listener settle.
-    const scrollUntil = (count) => page.waitForFunction((expected) => {
-      const pane = document.querySelector('[data-workspace-page="people"] > .page-content');
+    // The grid only mounts cards near the viewport: walk the scroll pane until a card is mounted.
+    const paneSelector = '[data-workspace-page="people"] > .page-content';
+    const scrollToEnd = (id) => page.waitForFunction(({ selector, id }) => {
+      const pane = document.querySelector(selector);
       if (!pane) return false;
-      if (pane.querySelectorAll('[data-image-id]').length >= expected) return true;
+      if (pane.querySelector(`[data-image-id="${id}"]`)) return true;
       pane.scrollTop = pane.scrollHeight;
       pane.dispatchEvent(new Event('scroll'));
       return false;
-    }, count, { polling: 150 });
-    await scrollUntil(targetIndex + 1);
+    }, { selector: paneSelector, id }, { polling: 150 });
+    const scrollToCard = (id) => page.waitForFunction(({ selector, id }) => {
+      const pane = document.querySelector(selector);
+      if (!pane) return false;
+      if (pane.querySelector(`[data-image-id="${id}"]`)) return true;
+      pane.scrollTop = pane.scrollTop >= pane.scrollHeight - pane.clientHeight ? 0 : pane.scrollTop + pane.clientHeight / 2;
+      pane.dispatchEvent(new Event('scroll'));
+      return false;
+    }, { selector: paneSelector, id }, { polling: 150 });
+    await scrollToCard(target.id);
     const card = page.locator(`[data-image-id="${target.id}"]`);
     await card.scrollIntoViewIfNeeded();
     const box = card.locator('.hologram-box');
@@ -1380,7 +1446,7 @@ async function pagedLibraryFacesFlow(browser, errors) {
     assert.ok(detailRequests >= 2, 'Geometry was not retried after the transient failure');
     await gallery.getByRole('button', { name: 'Galerie schließen' }).click();
 
-    await scrollUntil(photos.length);
+    await scrollToEnd(photos.at(-1).id);
     const pendingRefresh = page.waitForRequest((request) => {
       const url = new URL(request.url());
       return url.pathname === '/api/images' && url.searchParams.get('limit') === '200';
@@ -1396,13 +1462,18 @@ async function pagedLibraryFacesFlow(browser, errors) {
       return element.scrollTop;
     });
     assert.ok(desiredScroll > 100);
+    const lastRefreshPage = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/images' && url.searchParams.get('offset') === '200' && refreshing;
+    });
     releaseRefresh();
-    await page.getByRole('button', { name: 'Aktualisiertes Foto in Galerie öffnen' }).waitFor();
+    await lastRefreshPage;
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
     assert.ok(Math.abs(await viewport.evaluate((element) => element.scrollTop) - desiredScroll) <= 3,
       'The photo refresh returned to the scroll position from before the request');
     assert.deepEqual(refreshPages, [[0, 200], [200, 40]]);
-    assert.equal(await cards.count(), photos.length);
+    await scrollToCard(1205);
+    await page.getByRole('button', { name: 'Aktualisiertes Foto in Galerie öffnen' }).waitFor();
     console.log('PASS paged library faces: lazy metadata, gallery, and scroll during refresh beyond 200 photos');
   } finally {
     releaseRefresh();
@@ -1483,8 +1554,7 @@ async function liveWorkflowFlow(browser, errors) {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(`${webBase}/#/weltkarte`);
     await page.getByRole('status').filter({ hasText: /^85 Fotos$/ }).waitFor();
-    await page.getByRole('button', { name: 'Weitere Fotos laden', exact: true }).click();
-    await page.waitForFunction(() => document.querySelectorAll('.gps-page__photo').length === 72);
+    await loadAllMapPhotos(page, 85);
     const removedPhoto = await page.locator('.gps-page__photo').first().getAttribute('aria-label');
     const keptPhoto = await page.locator('.gps-page__photo').nth(36).getAttribute('aria-label');
     const keptTile = page.getByRole('button', { name: keptPhoto, exact: true });
@@ -1501,7 +1571,7 @@ async function liveWorkflowFlow(browser, errors) {
     });
     await publishLibraryChange('delete_image');
     await page.getByRole('status').filter({ hasText: /^84 Fotos$/ }).waitFor();
-    assert.equal(await page.locator('.gps-page__photo').count(), 72, 'Library refresh discarded the loaded extent');
+    assert.equal(await page.locator('.gps-page__photo').count(), 84, 'Library refresh discarded the loaded extent');
     assert.equal(await page.getByRole('button', { name: removedPhoto, exact: true }).count(), 0, 'Library refresh kept a deleted photo');
     assert.ok(await gallery.isVisible(), 'Library refresh closed the open map gallery');
     await page.keyboard.press('Escape');
@@ -1545,7 +1615,7 @@ async function liveWorkflowFlow(browser, errors) {
       hasText: 'Diese Gesichtsgruppe ist nicht mehr verfügbar. Die Übersicht ist geöffnet.',
     }).waitFor();
     await page.waitForURL('**/#/gesichter-pruefen');
-    const groupRequest = page.waitForRequest('**/api/face-review-groups/unknown_person/faces');
+    const groupRequest = page.waitForRequest((request) => /\/api\/face-review-groups\/unknown_person\/faces/.test(request.url()));
     await page.getByRole('button', { name: /^Aussortiert / }).click();
     await groupRequest;
 
@@ -1880,6 +1950,64 @@ async function assertMarkerTouchSize(page, context) {
   assert.equal(overlaps, false, `${context}: adjacent clusters have overlapping touch targets`);
 }
 
+// A focused control must be reachable: its centre must not lie under a bar or overlay (WCAG 2.4.11).
+async function assertFocusNotObscured(page, context = 'focused element') {
+  const result = await page.evaluate(() => {
+    const element = document.activeElement;
+    if (!element || element === document.body) return { skipped: true };
+    const box = element.getBoundingClientRect();
+    if (box.width === 0 || box.height === 0) return { skipped: true };
+    const x = Math.min(innerWidth - 1, Math.max(0, box.left + box.width / 2));
+    const y = Math.min(innerHeight - 1, Math.max(0, box.top + box.height / 2));
+    const hit = document.elementFromPoint(x, y);
+    return { skipped: false, inside: Boolean(hit && (element.contains(hit) || hit.contains(element))),
+      label: `${element.tagName.toLowerCase()}.${String(element.className).slice(0, 40)}` };
+  });
+  if (!result.skipped) assert.ok(result.inside, `${context}: ${result.label} is covered by another element`);
+}
+
+// #320: at 200 % zoom / landscape phones the bars leave room for the content and every control stays reachable.
+async function shortWindowChecks(page) {
+  await page.setViewportSize({ width: 640, height: 360 });
+  await page.goto(`${webBase}/#/bilder`);
+  const firstPhoto = page.locator('[data-image-id]').first();
+  await firstPhoto.waitFor();
+  const firstRowTop = await firstPhoto.evaluate((element) => element.getBoundingClientRect().top);
+  // Name what sits above the photos when the check fails, so a stray notice or banner is easy to find.
+  const aboveFirstRow = () => firstPhoto.evaluate((photo) => {
+    const top = photo.getBoundingClientRect().top;
+    return [...document.querySelectorAll('[data-workspace-page="people"] .page-content > *, [data-workspace-page="people"] .page-content > * > *')]
+      .map((element) => ({ element, box: element.getBoundingClientRect() }))
+      .filter(({ box }) => box.height > 0 && box.bottom <= top + 1)
+      .map(({ element, box }) => `${element.tagName.toLowerCase()}.${String(element.className).split(' ')[0]}@${Math.round(box.top)}+${Math.round(box.height)}`)
+      .join(', ');
+  });
+  if (firstRowTop >= 230) assert.fail(`First photo row starts at ${firstRowTop}px in a 640x360 window; above it: ${await aboveFirstRow()}`);
+  if (process.env.UI_SMOKE_LAYOUT_TRACE) console.log('TRACE first photo row', firstRowTop, await aboveFirstRow());
+  const nothingScrolls = await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1);
+  assert.ok(nothingScrolls, 'The page itself scrolls in a 640x360 window');
+  await guards.assertNoHorizontalOverflow(page, { widths: [320, 390], context: 'short window' });
+  await page.setViewportSize({ width: 640, height: 360 });
+  const nav = page.getByRole('navigation', { name: 'Hauptnavigation' });
+  for (const name of ['Bilder', 'Personen', 'Karte']) {
+    const box = await nav.getByRole('link', { name }).boundingBox();
+    assert.ok(box && box.height >= 24 && box.y >= 0 && box.y + box.height <= 360, `Navigation target ${name} is not reachable`);
+  }
+  await page.getByRole('button', { name: /^Mehr/ }).waitFor();
+  for (const name of [/^Hilfe$/, /^Aktivitäten/]) {
+    const box = await page.getByRole('button', { name }).first().boundingBox();
+    assert.ok(box && box.height >= 24 && box.y + box.height <= 360, `${name} is not reachable at 640x360`);
+  }
+  await page.getByRole('button', { name: 'Hilfe', exact: true }).focus();
+  for (let stop = 0; stop < 10; stop += 1) {
+    await page.keyboard.press('Tab');
+    await assertFocusNotObscured(page, `Tab stop ${stop + 1} at 640x360`);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${webBase}/#/einstellungen`);
+  await page.locator('.page-pane--active').waitFor();
+}
+
 async function responsiveFlow(browser, errors) {
   const page = await newPage(browser, 390, 844, errors);
   try {
@@ -1947,6 +2075,7 @@ async function responsiveFlow(browser, errors) {
       assert.ok(width.page <= width.viewport + 1, `${route}: ${width.page}px document overflows ${width.viewport}px viewport`);
       await screenshot(page, `mobile-${route}`);
     }
+    await shortWindowChecks(page);
     const section = page.getByRole('combobox', { name: 'Einstellungsbereich' });
     await section.selectOption('daten');
     await page.waitForURL('**/#/einstellungen/daten');
@@ -2002,7 +2131,7 @@ async function reviewInboxFlow(browser, errors) {
   const acceptRequests = [];
   let listing = [proposal];
   try {
-    await page.route('**/api/person-suggestions', async (route) => {
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, async (route) => {
       await initialListing.ready;
       await route.fulfill({ json: listing });
     });
@@ -2559,7 +2688,7 @@ async function suggestionRefreshFlow(browser, errors) {
   let pending = false;
   const accepted = new Set();
   try {
-    await page.route('**/api/person-suggestions', (route) => route.fulfill({
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) => route.fulfill({
       headers: { 'X-Person-Suggestions-Pending': pending ? '1' : '0', 'X-Assignment-Library-Id': 'fixture' },
       json: pending ? [] : proposals.filter((item) => !accepted.has(item.cluster_id)),
     }));
@@ -2586,7 +2715,7 @@ async function suggestionRefreshFlow(browser, errors) {
     assert.ok(startingScroll > 100);
     await row.click();
     await action.and(detail.locator('button:enabled')).waitFor();
-    const pendingResponse = page.waitForResponse((response) => response.url().endsWith('/api/person-suggestions')
+    const pendingResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/person-suggestions'
       && response.headers()['x-person-suggestions-pending'] === '1');
     await action.click();
     await (await pendingResponse).finished();
@@ -2633,6 +2762,7 @@ async function suggestionRefreshFlow(browser, errors) {
       semanticSearch: (browser, errors) => semanticSearchFlow(browser, errors, newPage, webBase),
       firstAssignmentFlow,
       collectSourcesFlow,
+      collectSingleSourceFlow,
       returningPhotoSourceFlow,
       activityNotice: (browser, errors) => activityNoticeFlow(browser, errors, newPage, webBase),
       localRecoveryFlow,
@@ -2650,6 +2780,7 @@ async function suggestionRefreshFlow(browser, errors) {
       clusterSafety: (browser, errors) => clusterSafetyFlow(browser, errors, newPage, webBase),
       existingFlow,
       settingsFlow,
+      settingsOrder: (browser, errors) => settingsOrderFlow(browser, errors, newPage, webBase),
       appearanceSettings: (browser, errors) => appearanceSettingsFlow(browser, errors, newPage, webBase),
       ubuntuStatus: (browser, errors) => ubuntuStatusFlow(browser, errors, newPage, webBase),
       settingsRestore: (browser, errors) => settingsRestoreFlow(browser, errors, newPage, webBase),

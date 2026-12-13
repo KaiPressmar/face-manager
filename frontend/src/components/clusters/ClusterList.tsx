@@ -6,7 +6,9 @@ import { comparePersons, matchesPerson, personAccessibleName } from "../../utils
 import { usePersonStore } from "../../utils/personNames";
 import { initialPersonClusterRange, personRangeAroundActive } from "../../utils/personClusterWindow";
 import { extendRangeDown, extendRangeUp, type SectionRange } from "../../utils/sectionWindow";
-import { OPEN_GROUP_SIZES, OPEN_GROUP_SORTS, type OpenGroupSize, type OpenGroupSort } from "./openGroupFilters";
+import { groupNumberLabel, groupTitle, OPEN_GROUP_SIZES, OPEN_GROUP_SORTS, type OpenGroupSize, type OpenGroupSort } from "./openGroupFilters";
+import { groupLimitText, groupSelectionBlock, planGroupSelection, selectGroupsLabel } from "./groupSelectionLimits";
+import GlossaryHint from "../shared/GlossaryHint";
 import "./cluster-list.css";
 
 const UNKNOWN_PERSON_LABEL = "Noch zu prüfen";
@@ -15,8 +17,7 @@ const REVIEW_GROUP_LABELS: Record<string, string> = {
   not_face: "Keine Gesichter",
 };
 const LIST_BATCH_SIZE = 100;
-/** Most groups one action may change, so a mistaken click stays recoverable. */
-export const MAX_GROUP_SELECTION = 500;
+export { MAX_GROUP_SELECTION } from "./groupSelectionLimits";
 
 export interface ArchiveSectionSummary {
   key: string;
@@ -56,8 +57,9 @@ interface ClusterListProps {
   openTotal?: number;
   /** Person proposed for an open group; makes the list searchable by person name. */
   suggestedNames?: ReadonlyMap<number, string>;
-  /** Groups chosen for one shared action. */
+  /** Groups chosen for one shared action, and their faces. */
   groupSelection?: ReadonlySet<number>;
+  groupSelectionFaces?: number;
   onToggleGroup?: (clusterId: number) => void;
   onSelectGroups?: (clusterIds: number[], selected: boolean) => void;
   selectionPanel?: React.ReactNode;
@@ -176,6 +178,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
   openTotal,
   suggestedNames,
   groupSelection,
+  groupSelectionFaces = 0,
   onToggleGroup,
   onSelectGroups,
   selectionPanel,
@@ -273,6 +276,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
     const suggested = suggestedNames?.get(cluster.cluster_id);
     return (
       (suggested ? matchesPersonSearch(suggested) : false) ||
+      matchesSearch(groupTitle(cluster)) ||
       matchesSearch(UNKNOWN_PERSON_LABEL) ||
       matchesSearch(clusterLabel) ||
       matchesSearch(String(cluster.cluster_id)) ||
@@ -389,7 +393,9 @@ const ClusterList: React.FC<ClusterListProps> = ({
 
   const renderClusterCard = (cluster: ClusterSummary) => {
     const isSelected = selected === cluster.cluster_id;
-    const displayLabel = cluster.cluster_label?.trim() || `Gesichtsgruppe ${cluster.cluster_id}`;
+    // Groups without an own name are titled by their size; the internal number is only a tooltip.
+    const ownLabel = cluster.cluster_label?.trim();
+    const displayLabel = groupTitle(cluster);
     const portrait = mode === "open" && cluster.representative_face_id != null
       ? faceCropUrl(cluster.representative_face_id)
       : undefined;
@@ -404,6 +410,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
           clusterRefs.current[cluster.cluster_id] = node;
         }}
         aria-pressed={isSelected}
+        title={ownLabel ? undefined : groupNumberLabel(cluster.cluster_id)}
         onClick={() => onSelect(cluster.cluster_id)}
       >
         {portrait && (
@@ -421,21 +428,26 @@ const ClusterList: React.FC<ClusterListProps> = ({
           <strong>
             {displayLabel}
           </strong>
-          <small>
-            {countWithLabel(cluster.face_count, "Gesicht", "Gesichter")}{Boolean(newFaceCounts?.[cluster.cluster_id]) && ` · ${formatCount(newFaceCounts?.[cluster.cluster_id] ?? 0)} neu`}
-            {suggested && ` · Vorschlag: ${personInfo(suggested).label ?? suggested}`}
-            {isPlacementPending(cluster) && " · Wird einsortiert …"}
-          </small>
+          {(() => {
+            const details = [
+              ownLabel && countWithLabel(cluster.face_count, "Gesicht", "Gesichter"),
+              newFaceCounts?.[cluster.cluster_id] && `${formatCount(newFaceCounts[cluster.cluster_id])} neu`,
+              suggested && `Vorschlag: ${personInfo(suggested).label ?? suggested}`,
+              isPlacementPending(cluster) && "Wird einsortiert …",
+            ].filter(Boolean);
+            return details.length > 0 && <small>{details.join(" · ")}</small>;
+          })()}
         </span>
       </button>
     );
     if (mode !== "open" || !onToggleGroup) return card;
     const checked = groupSelection?.has(cluster.cluster_id) ?? false;
+    const blocked = checked ? null : groupSelectionBlock(cluster.face_count, groupSelection?.size ?? 0, groupSelectionFaces);
     return (
-      <div key={cluster.cluster_id} className="cluster-open-row" data-checked={checked || undefined}>
-        <label className="cluster-open-row__check">
+      <div key={cluster.cluster_id} className="cluster-open-row" data-cluster-id={cluster.cluster_id} data-checked={checked || undefined}>
+        <label className="cluster-open-row__check" title={blocked ? groupLimitText(blocked) : undefined}>
           <input type="checkbox" checked={checked}
-            disabled={!checked && (groupSelection?.size ?? 0) >= MAX_GROUP_SELECTION}
+            disabled={blocked !== null}
             aria-label={`${displayLabel} für eine gemeinsame Aktion auswählen`}
             onChange={() => onToggleGroup(cluster.cluster_id)} />
         </label>
@@ -482,7 +494,8 @@ const ClusterList: React.FC<ClusterListProps> = ({
           </label>}
           {onOpenSize && <label>
             <span>Größe</span>
-            <select value={openSize} onChange={(event) => onOpenSize(event.currentTarget.value as OpenGroupSize)}>
+            <select value={openSize} title={OPEN_GROUP_SIZES.find((option) => option.value === openSize)?.label}
+              onChange={(event) => onOpenSize(event.currentTarget.value as OpenGroupSize)}>
               {OPEN_GROUP_SIZES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>}
@@ -490,15 +503,20 @@ const ClusterList: React.FC<ClusterListProps> = ({
 
         <div className="cluster-nav-search__meta">
           {mode === "open" && <span>{countWithLabel(unknownClusters.length, "offene Gesichtsgruppe", "offene Gesichtsgruppen")}
-            {openTotal !== undefined && openTotal > safeClusters.length && ` von ${formatCount(openTotal)}`}</span>}
+            {openTotal !== undefined && openTotal > safeClusters.length && ` von ${formatCount(openTotal)}`}
+            {" "}<GlossaryHint term="faceGroup" /></span>}
           {mode === "open" && onSelectGroups && unknownClusters.length > 0 && (() => {
             const visibleIds = unknownClusters.map((cluster) => cluster.cluster_id);
-            const allChosen = visibleIds.every((id) => groupSelection?.has(id));
-            const limited = visibleIds.slice(0, MAX_GROUP_SELECTION);
+            const chosen = groupSelection ?? new Set<number>();
+            const allChosen = visibleIds.every((id) => chosen.has(id));
+            // Both limits of one action apply while choosing; the label says how many groups it takes.
+            const plan = planGroupSelection(unknownClusters, chosen, groupSelectionFaces);
             return <button type="button" className="cluster-selection-status__link"
-              onClick={() => onSelectGroups(allChosen ? visibleIds : limited, !allChosen)}>
-              {allChosen ? "Sichtbare abwählen" : visibleIds.length > MAX_GROUP_SELECTION
-                ? `Erste ${formatCount(MAX_GROUP_SELECTION)} sichtbaren auswählen` : `Alle ${formatCount(visibleIds.length)} sichtbaren auswählen`}
+              disabled={!allChosen && plan.add.length === 0}
+              title={!allChosen && plan.limitedBy ? groupLimitText(plan.limitedBy) : undefined}
+              // The page applies the same plan to all visible groups, so it can name the limit that stopped it.
+              onClick={() => onSelectGroups(visibleIds, !allChosen)}>
+              {allChosen ? "Sichtbare abwählen" : selectGroupsLabel(visibleIds.length, plan, chosen.size)}
             </button>;
           })()}
           {mode === "people" && <span>{countWithLabel(personEntries.length, "Person", "Personen")}</span>}
@@ -517,7 +535,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
                 onSelectReviewGroup(group.group_key);
               }}>
               <span>{group.sectionLabel}</span>
-              <strong>{group.cluster_count}</strong>
+              <strong>{formatCount(group.cluster_count)}</strong>
             </button>
           ))}
         </section>
@@ -666,7 +684,7 @@ const ClusterList: React.FC<ClusterListProps> = ({
                             flexShrink: 0,
                           }}
                         >
-                          {section.faceCount}
+                          {formatCount(section.faceCount)}
                         </span>
                       </button>
                     );

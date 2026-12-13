@@ -33,7 +33,8 @@ try { manifest = JSON.parse(fs.readFileSync(path.join(process.env.UI_SCALE_DATA_
 const profilePersonId = manifest.special?.outlier_person_id ?? 1;
 
 const LIMITS = { longTaskMs: 1000, domNodes: 25000, cards: 100, ttfcMs: 5000, requestP95Ms: 3000 };
-const CARD_SELECTORS = ['.cluster-group-card', 'input[type=checkbox][aria-label^="Gesichtsgruppe "]', '.cluster-person-browser__cluster-card',
+const OPEN_ROW_CHECK = '.cluster-open-row__check input[type=checkbox]';
+const CARD_SELECTORS = ['.cluster-group-card', OPEN_ROW_CHECK, '.cluster-person-browser__cluster-card',
   '.review-queue-row__control', '.person-batch-group__toggle'];
 const TAB_SELECTOR = '.person-review-navigation button, .person-review-navigation summary, .person-batch-queue button';
 const ACTIVE = '.page-pane--active ';
@@ -135,7 +136,11 @@ async function runViewport(browser, width, height) {
     if (/nicht mehr verfügbar|nicht mehr offen/i.test(text)) await violate('stale-after-undo', view, `${label}: "nicht mehr verfügbar" error shown without reload`);
   };
   const undo = async () => {
-    const button = page.getByRole('button', { name: 'Rückgängig', exact: true });
+    // The notice offers the undo of the change it reports (also in the compact view); the change history's
+    // own „Rückgängig“ is the fallback.
+    const notice = active('.review-status-line').getByRole('button', { name: /rückgängig$/i }).first();
+    const hasNotice = await notice.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false);
+    const button = hasNotice ? notice : page.getByRole('button', { name: 'Rückgängig', exact: true });
     await button.click();
     await page.getByText(/^Rückgängig gemacht/).first().waitFor({ state: 'visible' });
   };
@@ -173,8 +178,12 @@ async function runViewport(browser, width, height) {
   // ---- views ----
   await step('ohne-namen', async () => {
     await page.goto(`${webBase}/#/gesichter-pruefen/ohne-namen`);
-    await waitPresent(active('input[type=checkbox][aria-label^="Gesichtsgruppe "]'));
+    await waitPresent(active(OPEN_ROW_CHECK));
     if (width > 480) await waitPresent(active('.cluster-detail-topbar'));
+    // Hidden views keep no image rows: outside the open group only the list's portraits may load (#317).
+    const images = await page.evaluate(() => [...document.querySelectorAll('img')]
+      .filter((image) => !image.closest('.page-pane--active .cluster-workspace__main')).length);
+    if (images > 150) await violate('hidden-images', 'ohne-namen', `${images} images outside the open group (limit 150)`);
   });
   await step('vorschlaege-pro-person', async () => {
     await tab(/^Vorschläge/).click();
@@ -194,13 +203,13 @@ async function runViewport(browser, width, height) {
     await waitPresent(active('button.person-directory__tile'));
   });
   await checkDialog('person-profil-dialog', async () => {
-    await active('.person-directory__manage').click();
+    await active('button.person-directory__manage').click();
   }, async () => {
     await page.keyboard.press('Escape');
     await page.getByRole('dialog').first().waitFor({ state: 'detached' }).catch(() => {});
   });
   await step('person-auffaelligste-zuerst', async () => {
-    await page.getByRole('link', { name: 'Auffälligste zuerst' }).first().click();
+    await page.getByRole('link', { name: 'Unsicherste zuerst' }).first().click();
     await waitPresent(active('.person-outliers__photo'));
   });
   await step('person-gesichter-korrigieren', async () => {
@@ -209,7 +218,6 @@ async function runViewport(browser, width, height) {
   });
   await step('aussortiert', async () => {
     await page.goto(`${webBase}/#/gesichter-pruefen`);
-    if (width <= 480) await page.locator(`${ACTIVE}summary`).filter({ hasText: 'Weitere Prüfbereiche' }).click();
     await tab(/^Aussortiert/).click();
     await active('').getByText(/Unbekannte Personen|Keine Gesichter/).first().waitFor({ state: 'visible' });
   });
@@ -221,30 +229,34 @@ async function runViewport(browser, width, height) {
   });
 
   // ---- actions on "Ohne Namen" ----
-  const rowByIndex = (index) => active('input[type=checkbox][aria-label^="Gesichtsgruppe "]').nth(index);
+  const rowByIndex = (index) => active(OPEN_ROW_CHECK).nth(index);
+  // Unnamed groups of the same size share their label: follow a row by its group id.
+  const rowGroupId = (index) => rowByIndex(index).evaluate((input) => input.closest('[data-cluster-id]').dataset.clusterId);
+  const rowOf = (groupId) => page.locator(`${ACTIVE}.cluster-open-row[data-cluster-id="${groupId}"]`);
+  const selectedGroups = () => active('').getByRole('region', { name: 'Ausgewählte Gruppen' });
   const gotoOpen = async () => {
     await page.goto(`${webBase}/#/gesichter-pruefen/ohne-namen`);
-    await waitPresent(active('input[type=checkbox][aria-label^="Gesichtsgruppe "]'));
+    await waitPresent(active(OPEN_ROW_CHECK));
   };
   const assignPerson = async (query, optionName) => {
-    const combo = active('').getByRole('combobox', { name: 'Person suchen oder neuen Namen eingeben' });
+    const combo = selectedGroups().getByRole('combobox', { name: 'Person für die ausgewählten Gruppen suchen oder neuen Namen eingeben' });
     await combo.fill(query);
     await page.getByRole('option', { name: optionName }).first().click();
   };
   await gotoOpen();
   let groupLabel;
   await step('aktion-gruppe-zuordnen', async () => {
-    groupLabel = await rowByIndex(3).getAttribute('aria-label');
+    groupLabel = await rowGroupId(3);
     await rowByIndex(3).check();
     await assignPerson('Max', /^Max, Max Muster/);
-    await active('.cluster-action-button--primary, .cluster-action-button').filter({ hasText: /zuordnen/ }).first().click();
+    await selectedGroups().locator('.cluster-action-button--primary').filter({ hasText: /zuordnen/ }).click();
     await page.getByText(/zugeordnet/).first().waitFor({ state: 'visible' });
-    await page.locator(`${ACTIVE}input[aria-label="${groupLabel}"]`).waitFor({ state: 'detached' });
+    await rowOf(groupLabel).waitFor({ state: 'detached' });
   });
   await step('undo-gruppe-zuordnen', async () => {
     await undo();
     try {
-      await page.locator(`${ACTIVE}input[aria-label="${groupLabel}"]`).waitFor({ state: 'visible', timeout: 15000 });
+      await rowOf(groupLabel).waitFor({ state: 'visible', timeout: 15000 });
     } catch {
       await violate('stale-after-undo', 'undo-gruppe-zuordnen', `group "${groupLabel}" did not reappear in the list after undo`);
     }
@@ -254,15 +266,15 @@ async function runViewport(browser, width, height) {
     await rowByIndex(4).check();
     await rowByIndex(5).check();
     await rowByIndex(6).check();
-    groupLabel = await rowByIndex(4).getAttribute('aria-label');
-    await active('.cluster-action-button').filter({ hasText: /^Unbekannt/ }).first().click();
+    groupLabel = await rowGroupId(4);
+    await selectedGroups().locator('.cluster-action-button').filter({ hasText: /^Unbekannt/ }).first().click();
     await page.getByText(/aussortiert|als unbekannt|Unbekannt/i).first().waitFor({ state: 'visible' });
-    await page.locator(`${ACTIVE}input[aria-label="${groupLabel}"]`).waitFor({ state: 'detached' });
+    await rowOf(groupLabel).waitFor({ state: 'detached' });
   });
   await step('undo-mehrere-aussortieren', async () => {
     await undo();
     try {
-      await page.locator(`${ACTIVE}input[aria-label="${groupLabel}"]`).waitFor({ state: 'visible', timeout: 15000 });
+      await rowOf(groupLabel).waitFor({ state: 'visible', timeout: 15000 });
     } catch {
       await violate('stale-after-undo', 'undo-mehrere-aussortieren', `group "${groupLabel}" did not reappear after undo of sort-out`);
     }
@@ -288,7 +300,14 @@ async function runViewport(browser, width, height) {
     await chip.click();
     await active('.person-batch-face__toggle').first().waitFor({ state: 'visible' });
     await active('').getByRole('button', { name: new RegExp(`^Alle .* „${chipName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}“ zuordnen`) }).click();
-    await page.getByText(/zugeordnet/).first().waitFor({ state: 'visible' });
+    // With faces not yet loaded the page asks first („N von M Gesichtern hast du noch nicht gesehen“). The
+    // documented answer is its preselected primary button: „Nur … geladene zuordnen“.
+    // The notice of this accept, not an older „Rückgängig gemacht: … zugeordnet.“ still on screen.
+    const done = active('.review-status-line').filter({ hasText: /^[\d.]+ Gesichte?r? „.*“ zugeordnet\./ }).first();
+    const confirm = active('[data-batch-confirm]');
+    await Promise.race([done.waitFor({ state: 'visible' }), confirm.waitFor({ state: 'visible' })]);
+    if (await confirm.isVisible()) await confirm.locator('.primary-button').click();
+    await done.waitFor({ state: 'visible' });
   });
   await step('undo-batch-annehmen', async () => {
     await undo();

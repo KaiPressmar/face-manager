@@ -15,7 +15,8 @@ import type { HelpMapAction } from "../shared/helpTopics";
 import { updatePhotoAlbum, usePhotoAlbums, type PhotoAlbum } from "../../utils/photoAlbums";
 import { applyTripSelection, photoIdsForTrip, selectedTripDays, type TravelHome, type TripSelection } from "./journeyTrips";
 import { fitAlbumJourney } from "./MapAlbumArtwork";
-import { fetchJourney, fetchMapSelection, fetchMapYears, hasMapCoordinates, omitInferredPhotos, type Journey, type JourneyDetail } from "./mapData";
+import { fetchJourney, fetchMapSelection, fetchMapYears, hasMapCoordinates, MAP_PHOTO_PAGE_SIZE, omitInferredPhotos, type Journey, type JourneyDetail } from "./mapData";
+import { useAutoLoadMore } from "./useAutoLoadMore";
 import { describeMapDates, formatMapDate, parseMapDate } from "./mapDates";
 import { readMapDraftSource } from "./mapDraftSource";
 import { mapViewportWidth, subscribeToMapViewport } from "./mapViewport";
@@ -30,7 +31,7 @@ import "./map.css";
 import "./cartography.css";
 import "./map-workspace.css";
 
-const PAGE_SIZE = 36;
+const PAGE_SIZE = MAP_PHOTO_PAGE_SIZE;
 const MAX_IMAGE_REQUEST_SIZE = 200;
 const MAP_LIBRARY_EVENTS = new Set([
   "database_import", "delete_image", "image_path_cleanup", "image_rename", "import_completed", "albums_changed",
@@ -1037,6 +1038,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
       }
     }
   };
+  const moreSentinel = useAutoLoadMore(canLoadMore && !moreLoading && !moreError && canLoadImages, () => void loadMore());
 
   const viewportControl = !isJourney && <label className="gps-page__field gps-page__viewport-field"><span>Kartenausschnitt</span>
     <select value={regionChoice} aria-label="Kartenausschnitt" aria-describedby={region ? "gps-viewport-help" : undefined} onChange={(event) => {
@@ -1471,7 +1473,9 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
         <div className="gps-page__grid">{images.map((image, index) =>
           <MapPhotoTile key={image.id} image={image} inferred={inferredIds?.has(image.id)}
             onOpen={(event) => openGallery(event.currentTarget, index)} />)}</div>
+        {imageResult?.data && imageTotal > 0 && <p className="gps-page__loaded-count" role="status">{images.length.toLocaleString("de-DE")} von {imageTotal.toLocaleString("de-DE")} Fotos geladen</p>}
         {moreError && <p className="gps-page__error" role="alert">{moreError}</p>}
+        {nextCursor && <div ref={moreSentinel as React.Ref<HTMLDivElement>} className="gps-page__sentinel" aria-hidden="true" />}
         {nextCursor && <button type="button" className="gps-page__more" disabled={moreLoading || !canLoadMore} onClick={() => void loadMore()}>{moreLoading ? "Weitere Fotos werden geladen …" : moreError ? "Weitere Fotos erneut laden" : "Weitere Fotos laden"}</button>}
         </>}
         {isJourney && journey && <div hidden={Boolean(journeyStop)}>

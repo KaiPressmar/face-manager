@@ -87,7 +87,7 @@ module.exports = async function personProfileReviewFlow(browser, errors, newPage
     const corrections = navigation.getByRole('link', { name: 'Gesichter korrigieren', exact: true });
     const suggestions = navigation.getByRole('link', { name: 'Vorschläge', exact: true });
     const positive = page.getByRole('region', { name: 'Passende Gesichter', exact: true });
-    const negative = page.getByRole('region', { name: 'Auffällige Zuordnungen', exact: true });
+    const negative = page.getByRole('region', { name: 'Mögliche Fehler', exact: true });
     const card = (region, destination) => region.locator(`a[href="${destination}"]`);
     const proposalDetail = page.getByRole('region', { name: 'Gruppe prüfen', exact: true });
 
@@ -106,11 +106,21 @@ module.exports = async function personProfileReviewFlow(browser, errors, newPage
     assert.ok(assignmentReads.some(({ personId, includeArchive }) => personId === anna.id && includeArchive === 'false'));
 
     await page.setViewportSize({ width: 320, height: 568 });
-    const reveal = page.getByText('Vorschläge und Prüfhinweise', { exact: true });
+    const reveal = page.getByText('Vorschläge und mögliche Fehler', { exact: true });
     await reveal.waitFor();
     await card(positive, proposalPath(anna)).waitFor({ state: 'hidden' });
     await reveal.click();
     await card(positive, proposalPath(anna)).waitFor();
+    // Each card explains its title with „?“; the explanation stays inside a 320 px window (#321).
+    const fitHint = page.getByRole('region', { name: 'Passt das Gesicht?', exact: true })
+      .getByRole('button', { name: 'Was bedeutet „Passt das Gesicht?“?' });
+    await fitHint.click();
+    const fitText = page.locator(`[id="${await fitHint.getAttribute('aria-controls')}"]`);
+    await fitText.getByText(/am wenigsten zu ihren übrigen Gesichtern passen/).waitFor();
+    const fitBox = await fitText.boundingBox();
+    assert.ok(fitBox && fitBox.x >= 0 && fitBox.x + fitBox.width <= 320, 'The card explanation leaves a 320 px window');
+    await fitHint.press('Escape');
+    await fitText.waitFor({ state: 'hidden' });
     await page.setViewportSize({ width: 390, height: 844 });
 
     const correctionPath = `${profilePath(anna)}/korrigieren`;
@@ -154,4 +164,94 @@ module.exports = async function personProfileReviewFlow(browser, errors, newPage
   } finally {
     await page.close();
   }
+  await waitingBoxes(browser, errors, newPage, webBase);
+  await declinedProposals(browser, errors, newPage, webBase);
 };
+
+/** Boxes that wait for background work explain themselves after two seconds and keep the earlier result. */
+async function waitingBoxes(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1024, 800, errors);
+  const [anna, ben] = people;
+  try {
+    // Anna has an earlier suggestion and a newer check is pending; Ben has nothing yet and his check is pending.
+    await page.route((url) => url.pathname === '/api/person-suggestions', (route) => {
+      const personId = Number(new URL(route.request().url()).searchParams.get('person_id'));
+      return route.fulfill({
+        headers: { 'X-Assignment-Library-Id': libraryId, 'X-Person-Suggestions-Pending': '1', 'X-Person-Suggestions-Reviewable': '1' },
+        json: personId === anna.id ? [proposal(anna)] : [],
+      });
+    });
+    await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
+    await page.route((url) => url.pathname === '/api/assignment-review', (route) => route.fulfill({ json: {
+      library_id: libraryId, items: [], total: 0, has_more: false, complete: false, scanned_count: 0, person: null,
+      face: null, history_available: true, history_blocked_reason: null, archive: { items: [], total: 0, has_more: false,
+        checked_backups: 0, skipped_conflicts: 0, dismissed_count: 0, latest_batch: null },
+      background_status: { pending: true, checked_faces: 0, suggestions: 0, complete: false },
+    } }));
+    await page.route(/\/api\/faces\/\d+\/crop\?/, (route) => route.fulfill({ contentType: 'image/svg+xml', body: portrait }));
+    const explanation = /Die Prüfung läuft noch im Hintergrund und kann bei großen Bibliotheken einige Minuten dauern\./;
+    const findings = page.getByRole('region', { name: 'Mögliche Fehler', exact: true });
+    const positive = page.getByRole('region', { name: 'Passende Gesichter', exact: true });
+
+    await page.goto(`${webBase}/${profilePath(ben)}`);
+    // Short waits stay quiet: the plain note is no status, the explanation comes after two seconds as one.
+    await findings.getByText('Hinweise werden aktualisiert …').waitFor();
+    assert.equal(await findings.getByRole('status').count(), 0, 'A short wait was announced');
+    await findings.getByRole('status').filter({ hasText: explanation }).waitFor({ timeout: 6000 });
+    assert.equal(await findings.getByText('Hinweise werden aktualisiert …').count(), 0);
+
+    // An earlier result stays visible; only a note says it is being updated.
+    await page.goto(`${webBase}/${profilePath(anna)}`);
+    const earlier = positive.locator(`a[href="${proposalPath(anna)}"]`);
+    await earlier.waitFor();
+    await positive.getByRole('status').filter({ hasText: 'Wird im Hintergrund aktualisiert.' }).waitFor({ timeout: 6000 });
+    assert.equal(await earlier.isVisible(), true, 'The earlier suggestion disappeared while the check ran');
+    console.log('PASS profile review: waiting boxes explain themselves after two seconds and keep the earlier result');
+  } finally {
+    await page.close();
+  }
+}
+
+/** Faces declined with „Nicht diese Person“ are listed in the profile and can be proposed again. */
+async function declinedProposals(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1024, 800, errors);
+  const [anna] = people;
+  let declined = [{ face_id: 9101, dismissed_at: '2026-12-10 10:00:00' }, { face_id: 9102, dismissed_at: '2026-12-09 10:00:00' }];
+  const restores = [];
+  try {
+    await page.route((url) => url.pathname === '/api/person-suggestions', (route) => route.fulfill({
+      headers: { 'X-Person-Suggestions-Pending': '0', 'X-Person-Suggestions-Reviewable': '1' }, json: [],
+    }));
+    await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
+    await page.route(/\/api\/faces\/\d+\/crop\?/, (route) => route.fulfill({ contentType: 'image/svg+xml', body: portrait }));
+    await page.route(/\/api\/person-batch-suggestions\/dismissals\?/, (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      assert.equal(params.get('person_id'), String(anna.id));
+      return route.fulfill({ json: { person_id: anna.id, person_name: anna.name, total: declined.length, offset: 0, limit: 48, items: declined } });
+    });
+    await page.route('**/api/person-batch-suggestions/dismiss', (route) => {
+      assert.equal(route.request().method(), 'DELETE');
+      const body = route.request().postDataJSON();
+      restores.push(body);
+      declined = declined.filter((item) => !body.face_ids.includes(item.face_id));
+      return route.fulfill({ json: { status: 'ok', restored_count: body.face_ids.length } });
+    });
+    await page.goto(`${webBase}/${profilePath(anna)}`);
+    const box = page.locator('.person-dismissals');
+    const summary = box.getByText('Abgelehnte Vorschläge (2)', { exact: true });
+    await summary.click();
+    await box.getByText(/Das gilt dauerhaft und steht nicht im Änderungsverlauf/).waitFor();
+    await box.getByRole('button', { name: 'Gesicht 1 wieder vorschlagen', exact: true }).click();
+    await box.getByRole('status').filter({ hasText: '1 Gesicht wird „Anna“ wieder vorgeschlagen' }).or(
+      box.getByRole('status').filter({ hasText: '1 Gesicht wird „Anna Beispiel“ wieder vorgeschlagen' })).waitFor();
+    assert.deepEqual(restores, [{ person_id: anna.id, face_ids: [9101] }]);
+    await box.getByText('Abgelehnte Vorschläge (1)', { exact: true }).waitFor();
+    await box.getByRole('button', { name: /^Alle 1 Gesicht wieder vorschlagen$/ }).click();
+    assert.deepEqual(restores.at(-1), { person_id: anna.id, face_ids: [9102] });
+    // With nothing left to review the box says so once and then goes away with the next reload of the profile.
+    await box.getByRole('status').filter({ hasText: 'wieder vorgeschlagen' }).waitFor();
+    console.log('PASS profile review: declined batch suggestions are listed and can be proposed again');
+  } finally {
+    await page.close();
+  }
+}

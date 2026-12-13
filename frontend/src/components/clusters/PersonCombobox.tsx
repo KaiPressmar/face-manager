@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { isExactPersonMatch, personKey, searchPersons } from "../../utils/personNameCore";
+import { isExactPersonMatch, orderWithRecent, personKey, searchPersons } from "../../utils/personNameCore";
+import { recentPersonIds } from "../../utils/recentPersons";
 
 /** A selectable person. `name` is the unique full name and the identity key. */
 export interface PersonOption {
@@ -52,14 +53,14 @@ export default function PersonCombobox({
   const [activePersonId, setActivePersonId] = useState<number | null>(null);
   const search = personKey(value);
   const matchingOptions = useMemo(() => {
-    if (!search) return people;
+    if (!search) return orderWithRecent(people, recentPersonIds());
     const matches = searchPersons(people, value);
     const exactIndex = matches.findIndex((person) => personKey(person.name) === search);
     const exact = exactIndex >= 0 ? exactIndex : matches.findIndex((person) => isExactMatch(person, search));
     return exact > 0
       ? [matches[exact], ...matches.slice(0, exact), ...matches.slice(exact + 1)]
       : matches;
-  }, [people, search, value]);
+  }, [people, search, value, open]);
   const options = maxOptions === undefined ? matchingOptions : matchingOptions.slice(0, maxOptions);
 
   const expanded = open && !disabled && options.length > 0;

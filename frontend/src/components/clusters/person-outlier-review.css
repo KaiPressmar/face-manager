@@ -25,6 +25,12 @@
   justify-content: space-between;
 }
 
+.person-outliers__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .person-outliers__heading .face-action-history {
   margin: 0;
 }

@@ -1,0 +1,58 @@
+/* One reserved line for review notices: a message appearing or leaving never moves what is below. */
+.review-status-line {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  min-block-size: 3.25rem;
+  margin: 0 0 8px;
+  padding-block: 4px;
+  border-inline-start: 2px solid transparent;
+  font-size: var(--font-control);
+}
+
+.review-status-line.review-workflow-feedback {
+  padding-block: 4px;
+}
+
+.review-status-line__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The live region stays in the page while empty, but takes no room. */
+.review-status-line__text:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.review-status-line .secondary-button {
+  padding-block: 6px;
+}
+
+.review-status-line[data-kind="saving"],
+.review-status-line[data-kind="refreshing"] {
+  border-inline-start-color: var(--theme-border);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+/* On a phone the list must start within the first screen: the line keeps room for one line of text
+   only. A notice with a button grows it by the button's extra height, and only while it is shown. */
+.review-page[data-compact-review] .review-status-line {
+  min-block-size: 1.75rem;
+  margin-block-end: 4px;
+  padding-block: 2px;
+}
+
+/* In the phone's group list an empty line takes no room, so the first group starts within the first
+   screen. The open group (detail view) keeps the reserved line: there a notice never moves the faces. */
+.review-page[data-compact-review]:not([data-compact-detail]) .review-status-line:not([data-kind]) {
+  min-block-size: 0;
+  margin-block-end: 0;
+  padding-block: 0;
+}

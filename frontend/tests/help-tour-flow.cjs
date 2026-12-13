@@ -8,7 +8,8 @@ const topicNames = [
   'Fortschritt und Hilfe finden',
 ];
 const introHeadings = [
-  'Bilder hinzufügen', 'Importe verfolgen', 'Gesichtern Namen geben', 'Fotos auf der Karte finden',
+  'Bilder hinzufügen', 'Importe verfolgen', 'Bilder finden', 'Gesichtern Namen geben', 'Personenprofil',
+  'Fotos auf der Karte finden', 'Einstellungen',
 ];
 const emptyPhotoNote = 'Sobald deine Bibliothek Fotos enthält, findest du den Zeitraum bei den Filtern.';
 const getHelp = (page) => page.getByRole('button', { name: 'Hilfe', exact: true });
@@ -22,7 +23,7 @@ const modalCount = (page) => page.locator('[role="dialog"][aria-modal="true"]').
 async function chooseTopic(page, name) {
   const menu = getMenu(page);
   await menu.waitFor();
-  await menu.getByRole('combobox', { name: 'Thema', exact: true }).selectOption({ label: name });
+  await menu.getByRole('combobox', { name: 'Hilfethema', exact: true }).selectOption({ label: name });
   return menu;
 }
 
@@ -69,9 +70,31 @@ async function checkDesktopTour(browser, errors, newPage, webBase) {
     await page.goto(`${webBase}/#/bilder`);
     await invitation.waitFor();
     assert.equal(await modalCount(page), 0, 'The invitation opened a modal');
+    // The invitation floats over the page: closing it must not move the content (#321).
+    const searchTop = async () => {
+      await page.locator('[data-image-id]').first().waitFor();
+      await page.waitForTimeout(400);
+      return page.locator('.photo-library-search').first().evaluate((element) => element.getBoundingClientRect().top);
+    };
+    const topWithInvitation = await searchTop();
+    await page.getByRole('button', { name: 'Hinweis für diese Sitzung schließen', exact: true }).click();
+    await invitation.waitFor({ state: 'hidden' });
+    assert.equal(await searchTop(), topWithInvitation, 'The invitation shifted the page content');
+    assert.equal(hash(page), '#/bilder');
+    await page.reload();
+    await invitation.waitFor();
+    assert.equal(await searchTop(), topWithInvitation, 'The invitation shifted the page content after reload');
+    // As long as the tour has not been done, "Rundtour starten" is the main action of the help card.
+    await help.click();
+    const freshMenu = getMenu(page);
+    await freshMenu.waitFor();
+    assert.equal(await freshMenu.getByRole('button', { name: 'Tipps anzeigen', exact: true }).getAttribute('class'), null,
+      'Tipps anzeigen is primary although the tour has not been done');
+    assert.match(await freshMenu.getByRole('button', { name: 'Rundtour starten', exact: true }).getAttribute('class') ?? '', /help-tour__primary/);
+    await page.keyboard.press('Escape');
+    await freshMenu.waitFor({ state: 'hidden' });
     await help.focus();
     assert.ok(await focused(help), 'The invitation trapped focus');
-    await page.getByRole('button', { name: 'Später', exact: true }).click();
     await invitation.waitFor({ state: 'hidden' });
     assert.equal(hash(page), '#/bilder');
 
@@ -81,8 +104,9 @@ async function checkDesktopTour(browser, errors, newPage, webBase) {
     await help.press('Enter');
     const menu = getMenu(page);
     await menu.waitFor();
-    const select = menu.getByRole('combobox', { name: 'Thema', exact: true });
+    const select = menu.getByRole('combobox', { name: 'Hilfethema', exact: true });
     const menuControls = menu.locator('button:visible:enabled, select:visible:enabled');
+    assert.equal(await menu.getByRole('button', { name: 'Tipps anzeigen', exact: true }).getAttribute('class'), null);
     await menuControls.first().focus();
     await page.keyboard.press('Shift+Tab');
     assert.ok(await focused(menuControls.last()), 'Shift+Tab did not wrap inside Help');
@@ -107,6 +131,10 @@ async function checkDesktopTour(browser, errors, newPage, webBase) {
         await intro.getByRole('heading', { name: introHeadings[index - 1], exact: true }).waitFor();
         await intro.getByRole('button', { name: 'Weiter', exact: true }).click();
         await heading.waitFor();
+      }
+      if (introHeadings[index] === 'Importe verfolgen') {
+        assert.equal(await intro.getByRole('button', { name: 'Aktivitäten öffnen', exact: true }).count(), 0,
+          'The Aktivitäten step offers an action that would close the tour');
       }
       assert.equal(hash(page), '#/bilder', 'The intro navigated unexpectedly');
       if (index < introHeadings.length - 1) await intro.getByRole('button', { name: 'Weiter', exact: true }).click();
@@ -298,11 +326,28 @@ async function checkIntroductionResume(browser, errors, newPage, webBase) {
     await page.reload();
     await page.getByRole('button', { name: 'Einführung fortsetzen', exact: true }).click();
     await intro.getByRole('heading', { name: 'Importe verfolgen', exact: true }).waitFor();
+    // Progress beyond the old four steps is remembered (step_1 .. step_7).
+    for (const heading of introHeadings.slice(2, 6)) {
+      await intro.getByRole('button', { name: 'Weiter', exact: true }).click();
+      await intro.getByRole('heading', { name: heading, exact: true }).waitFor();
+    }
+    await intro.getByRole('heading', { name: 'Fotos auf der Karte finden', exact: true }).waitFor();
+    await intro.getByRole('button', { name: 'Schließen', exact: true }).click();
+    await page.reload();
+    await page.getByText('Du kannst bei Schritt 6 weitermachen.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Einführung fortsetzen', exact: true }).click();
+    await intro.getByRole('heading', { name: 'Fotos auf der Karte finden', exact: true }).waitFor();
+    await intro.getByRole('button', { name: 'Weiter', exact: true }).click();
+    await intro.getByRole('heading', { name: 'Einstellungen', exact: true }).waitFor();
     await intro.getByRole('button', { name: 'Einführung überspringen', exact: true }).click();
     await page.reload();
     assert.equal(await page.getByText('Einführung fortsetzen?', { exact: true }).count(), 0);
     await getHelp(page).click();
-    await getMenu(page).getByRole('button', { name: 'Rundtour starten', exact: true }).click();
+    // Once the tour is done or skipped, the tips are the main action of the help card.
+    const doneMenu = getMenu(page);
+    assert.match(await doneMenu.getByRole('button', { name: 'Tipps anzeigen', exact: true }).getAttribute('class') ?? '', /help-tour__primary/);
+    assert.equal(await doneMenu.getByRole('button', { name: 'Rundtour starten', exact: true }).getAttribute('class'), null);
+    await doneMenu.getByRole('button', { name: 'Rundtour starten', exact: true }).click();
     await intro.getByRole('heading', { name: 'Bilder hinzufügen', exact: true }).waitFor();
   } finally {
     await page.close();

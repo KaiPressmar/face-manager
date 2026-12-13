@@ -4,13 +4,14 @@ import type { TopbarAction } from "./components/layout/Topbar";
 import type { HelpAdvance, HelpDestination, HelpMapAction, HelpTopic } from "./components/shared/helpTopics";
 import PeopleWorkspace from "./components/people/PeoplePage";
 import PersonWorkspaceNavigation from "./components/clusters/PersonWorkspaceNavigation";
+import ReviewNavigation from "./components/clusters/ReviewNavigation";
 import type { PersonSort } from "./components/clusters/ReviewPersonSort";
 import { VisualSearchNavigationContext, type VisualSearchOpenOptions } from "./components/visual-search/VisualSearchNavigation";
 import type { FaceReviewGroupKey } from "./utils/api";
 import { useSharedLibrary } from "./hooks/useSharedLibrary";
 import { useDesktopCommands } from "./hooks/useDesktopCommands";
 import { useAppNavigation } from "./hooks/useAppNavigation";
-import { useUiPreferences } from "./hooks/useUiPreferences";
+import { INTRODUCTION_STEP_COUNT, useUiPreferences, type IntroductionStep } from "./hooks/useUiPreferences";
 import { usePhotoWorkInteraction } from "./hooks/usePhotoWorkInteraction";
 import { useTheme } from "./theme/ThemeContext";
 import { WorkspaceNavigationContext } from "./hooks/useWorkspaceNavigation";
@@ -189,11 +190,13 @@ const App: React.FC = () => {
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [topbarAction, setTopbarAction] = useState<TopbarAction>();
   const helpSequence = useRef(0);
-  const introStep = /^step_([1-4])$/.exec(introProgress);
+  // The invitation can be closed for this session with "×" without recording a decision.
+  const [invitationClosed, setInvitationClosed] = useState(false);
+  const introStep = /^step_([1-7])$/.exec(introProgress);
   const introResumable = Boolean(introStep);
   const introIndex = introStep ? Number(introStep[1]) - 1 : 0;
   const setIntroStep = (index: number) => {
-    setPreference("help_introduction_v2", `step_${Math.max(1, Math.min(4, index + 1))}` as "step_1" | "step_2" | "step_3" | "step_4");
+    setPreference("help_introduction_v2", `step_${Math.max(1, Math.min(INTRODUCTION_STEP_COUNT, index + 1))}` as IntroductionStep);
   };
 
   const dismissIntroduction = () => {
@@ -548,10 +551,14 @@ const App: React.FC = () => {
                 />
               </Suspense>
             </div>}
-            {active && outliers && personId !== undefined && <Suspense fallback={<p role="status">Auffällige Gesichter werden geladen …</p>}>
+            {active && outliers && personId !== undefined && <Suspense fallback={<p role="status">Gesichter werden geladen …</p>}>
               <PersonOutlierReview key={personId} personId={personId}
                 onNavigateReview={handleNavigateReview} onNavigateToCluster={handleNavigateToCluster} />
             </Suspense>}
+            {/* „Mögliche Fehler“ keeps the review tabs, so every other area is one click away (#315). */}
+            {active && assignments && personId === undefined && <ReviewNavigation current="assignments"
+              sharedLibraryConfigured={sharedLibrary.configured}
+              onSelect={(target) => handleNavigateReview({ reviewView: target })} />}
             {active && assignments && !outliers && <Suspense fallback={<p role="status">Zuordnungen werden geladen …</p>}>
               <AssignmentReview key={`${clusterNavigationTarget?.personId ?? "all"}/${clusterNavigationTarget?.assignmentFaceId ?? "all"}`}
                 personId={clusterNavigationTarget?.personId} faceId={clusterNavigationTarget?.assignmentFaceId}
@@ -660,7 +667,7 @@ const App: React.FC = () => {
             return (
               <PagePane key={target} page={target} active={active}>
                 {active && target === "people" && initialNotesChecked && !preferencesLoading &&
-                  (introResumable || (!introSeen && introProgress === "not_started")) && !queuedDialog && !helpView && !importDialogOpen && (
+                  (introResumable || (!introSeen && introProgress === "not_started")) && !invitationClosed && !queuedDialog && !helpView && !importDialogOpen && (
                   <aside className="help-invitation" aria-labelledby="help-invitation-title">
                     <div>
                       <strong id="help-invitation-title">{introResumable ? "Einführung fortsetzen?" : "Möchtest du Face Manager kennenlernen?"}</strong>
@@ -673,6 +680,8 @@ const App: React.FC = () => {
                       <button type="button" onClick={() => { dismissIntroduction(); setPreference("help_introduction_v2", "skipped"); focusHelpButton(); }}>
                         {introResumable ? "Einführung überspringen" : "Später"}</button>
                     </div>
+                    <button type="button" className="help-invitation__close" aria-label="Hinweis für diese Sitzung schließen"
+                      onClick={() => { setInvitationClosed(true); focusHelpButton(); }}>×</button>
                   </aside>
                 )}
                 <ErrorBoundary title={pageErrorTitles[target]}>{renderPage(target, active)}</ErrorBoundary>
@@ -688,6 +697,7 @@ const App: React.FC = () => {
           onReturnToTopics={cancelHelpTripChoice}
           onShowWorkspace={(target) => { if (target !== page) navigation.openOverview(target); }}
           introductionStep={introIndex} introductionResumable={introResumable}
+          introductionDone={introProgress === "completed" || introProgress === "skipped"}
           onIntroductionStep={setIntroStep}
           onIntroductionCompleted={() => setPreference("help_introduction_v2", "completed")}
           onIntroductionSkipped={() => setPreference("help_introduction_v2", "skipped")} />

@@ -10,12 +10,12 @@ export async function fetchPersonOutliers(personId: number, { offset = 0, limit 
   { offset?: number; limit?: number; signal?: AbortSignal } = {}): Promise<PersonOutlierPage> {
   const query = new URLSearchParams({ limit: String(Math.min(MAX_PAGE, Math.max(1, limit))), offset: String(offset) });
   return requestJson(`${API_BASE}/persons/${personId}/outliers?${query}`, { signal },
-    "Die auffälligen Gesichter konnten nicht geladen werden.");
+    "Die unsicheren Gesichter konnten nicht geladen werden.");
 }
 
 export function fetchPersonOutlierGroups(personId: number, signal?: AbortSignal): Promise<OutlierGroupPage> {
   return requestJson(`${API_BASE}/persons/${personId}/outlier-groups`, { signal },
-    "Die auffälligen Gruppen konnten nicht geladen werden.");
+    "Die unsicheren Gruppen konnten nicht geladen werden.");
 }
 
 /** Loads the first `count` faces again, in as many requests as the server page limit needs. */

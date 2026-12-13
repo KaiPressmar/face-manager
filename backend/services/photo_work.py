@@ -18,6 +18,9 @@ _ADMISSION_WAIT_SECONDS = 0.125
 _WORKER_STATUS_SECONDS = 5.0
 _IMPORT_READ_YIELD_SECONDS = 1.0
 _MIB = 1024 * 1024
+_WAITABLE_BLOCKERS = frozenset({
+    "fair_turn", "worker_capacity", "cpu_capacity", "source_io", "gpu_capacity", "memory_capacity",
+})
 _MEMORY_RESERVE_MIB = 256
 
 
@@ -65,17 +68,31 @@ def _cgroup_cpu_limit() -> int | None:
     return min(limits, default=None)
 
 
+def _cgroup_inactive_file(path: Path, unified: bool) -> int:
+    """Reclaimable page cache of one group, 0 when it cannot be read reliably."""
+    # v1 `inactive_file` covers only the group itself; `total_inactive_file` includes children.
+    key = "inactive_file" if unified else "total_inactive_file"
+    for line in _read_file(path / "memory.stat").splitlines():
+        fields = line.split()
+        if len(fields) == 2 and fields[0] == key:
+            return int(fields[1]) if fields[1].isdecimal() and len(fields[1]) <= 20 else 0
+    return 0
+
+
 def _cgroup_memory_headroom() -> int | None:
     remaining = []
     for path, unified in _cgroup_paths("memory"):
         usage = _read_file(path / ("memory.current" if unified else "memory.usage_in_bytes")).split()
         if len(usage) != 1 or not usage[0].isdecimal() or len(usage[0]) > 20:
             continue
+        # Page cache counts as usage but the kernel gives it back on demand.
+        used = int(usage[0])
+        used -= min(_cgroup_inactive_file(path, unified), used)
         ceilings = ("memory.max", "memory.high") if unified else ("memory.limit_in_bytes",)
         for name in ceilings:
             limit = _read_file(path / name).split()
             if len(limit) == 1 and limit[0].isdecimal() and len(limit[0]) <= 20:
-                remaining.append(max(0, (int(limit[0]) - int(usage[0])) // _MIB))
+                remaining.append(max(0, (int(limit[0]) - used) // _MIB))
     return min(remaining, default=None)
 
 
@@ -496,17 +513,26 @@ class PhotoWork:
              cost: WorkCost = WorkCost(), foreground_job: bool = False,
              index: bool = False, prepare_index: bool = False,
              sharing_import: Callable[[], bool] = lambda: False,
-             yield_to_foreground: bool = False, read_patience: float | None = None) -> Iterator[bool]:
+             yield_to_foreground: bool = False, read_patience: float | None = None,
+             hold_turn: float = 0.0) -> Iterator[bool]:
         """Reserve one quantum, leaving a queue entry only during an actual wait.
 
         With ``read_patience``, background work that only foreground reads kept
         waiting for that many seconds starts anyway and must yield to them.
+
+        With ``hold_turn`` (for work someone waits for that retries on a short
+        timer), a request turned away for lack of capacity keeps its place in
+        the fair queue for that many seconds. Otherwise other short quanta take
+        the free slot between two attempts, because one attempt waits only
+        briefly. The place belongs to the name, so a retry resumes it.
         """
         started = None
         units = cost.units()
         reclustering = name == "recluster" and not foreground_job
         deadline = monotonic() + _ADMISSION_WAIT_SECONDS
-        ticket = object()
+        ticket = ("held-turn", name) if hold_turn > 0 and not foreground_job else object()
+        held = isinstance(ticket, tuple)
+        blocker = None
         self._refresh_memory_limit()
         try:
             while True:
@@ -521,12 +547,19 @@ class PhotoWork:
                     if not foreground_job and blocker is None:
                         # Give the first *fitting* live contender its turn; a
                         # waiter for a saturated resource cannot hold other work.
+                        expired = []
                         for earlier, (expires, contender) in self._waiting_turns.items():
-                            if earlier is ticket:
+                            if earlier == ticket:
                                 break
-                            if real_now < expires and self._work_blocker_locked(contender, now) is None:
+                            if real_now >= expires:
+                                if isinstance(earlier, tuple):
+                                    expired.append(earlier)
+                                continue
+                            if self._work_blocker_locked(contender, now) is None:
                                 blocker = "fair_turn"
                                 break
+                        for earlier in expired:
+                            del self._waiting_turns[earlier]
                     if blocker is None:
                         started = now
                         self._background += 1
@@ -541,9 +574,7 @@ class PhotoWork:
                         break
                     self._record_denial_locked(name, now, blocker)
                     remaining = deadline - real_now
-                    if (foreground_job or remaining <= 0 or blocker not in {
-                        "fair_turn", "worker_capacity", "cpu_capacity", "source_io", "gpu_capacity", "memory_capacity",
-                    }):
+                    if foreground_job or remaining <= 0 or blocker not in _WAITABLE_BLOCKERS:
                         break
                     registered = ticket in self._waiting_turns
                     self._waiting_turns[ticket] = (deadline, request)
@@ -552,7 +583,14 @@ class PhotoWork:
                     self._lock.wait(remaining)
         finally:
             with self._lock:
-                if self._waiting_turns.pop(ticket, None) is not None:
+                keep_place = held and started is None and blocker in _WAITABLE_BLOCKERS
+                if keep_place and ticket in self._waiting_turns:
+                    self._waiting_turns[ticket] = (monotonic() + hold_turn, self._waiting_turns[ticket][1])
+                elif keep_place:
+                    # Turned away without a wait (the admission time was spent).
+                    self._waiting_turns[ticket] = (monotonic() + hold_turn, request)
+                    self._notify_change_locked()
+                elif self._waiting_turns.pop(ticket, None) is not None:
                     self._notify_change_locked()
         try:
             yield started is not None

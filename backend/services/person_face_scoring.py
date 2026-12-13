@@ -8,11 +8,12 @@ one person from the same photo copy or burst count as one neighbour. The same
 pass ranks each person's own faces from least to most typical.
 
 The results are derived data. They are kept in memory, keyed by the library
-epoch and the suggestion generation, and are rebuilt within seconds after a
-restart; storing them would add large background writes that compete with
-interactive ones. Only dismissals, which are human decisions, are stored, per
-face so that they survive regrouping. Nothing here moves a face on its own: an
-assignment happens only when a person accepts an explicit selection.
+epoch and the suggestion generation, and a copy is kept in a file outside the
+library (``person_face_score_store``) so that the first pass after a restart can
+reuse it when nothing it depends on changed. Only dismissals, which are human
+decisions, are stored in the library, per face so that they survive regrouping.
+Nothing here moves a face on its own: an assignment happens only when a person
+accepts an explicit selection.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from .background_pass import YieldingPass
 from .capture_evidence import capture_evidence
 from .comparable_embeddings import comparable_embedding, comparable_embedding_condition
 from .face_action_history import record_face_action
-from . import person_suggestions
+from . import person_face_score_store, person_suggestions
 from .face_geometry import face_boxes_overlap
 from .person_suggestions import (
     _interactive_person_suggestion_lock,
@@ -858,19 +859,26 @@ def refresh_person_face_scores(can_publish=None, *, may_continue=None, may_progr
         if current is None:
             can_continue.stop_yielding_to_reads()  # Nothing to review until this pass publishes.
         inputs = read_suggestion_inputs(read, epoch, generation, can_continue)
+        computed = False
         if inputs is None:
             snapshot = None
         elif current is not None and current.epoch == epoch and current.inputs == inputs.digest:
             snapshot = replace(current, generation=generation)  # Only irrelevant changes since then.
+        elif current is None and (stored := person_face_score_store.load_snapshot(epoch, generation, inputs.digest)):
+            snapshot = stored  # Scored by an earlier run from the same inputs.
         else:
             snapshot = _compute(read, can_continue, generation, epoch, clock)
             snapshot = snapshot and replace(snapshot, inputs=inputs.digest)
+            computed = snapshot is not None
     published = snapshot is not None and _publish(snapshot, can_continue, epoch)
     logger.info(
         "Face score pass for generation %s %s after %.1f s (paused %.1f s%s)",
-        generation, "published" if published else "discarded", monotonic() - started, can_continue.paused_seconds,
+        generation, ("published" if computed else "reused") if published else "discarded",
+        monotonic() - started, can_continue.paused_seconds,
         f", {can_continue.stop_reason}" if can_continue.stop_reason else "",
     )
+    if published and computed and epoch == get_person_suggestion_epoch():
+        person_face_score_store.save_snapshot(snapshot)  # Outside every lock; only the next start reads it.
     return published
 
 
@@ -1192,6 +1200,46 @@ def dismiss_person_batch(person_id, face_ids) -> int:
         cur.execute("""
             INSERT OR IGNORE INTO person_batch_dismissal(face_id, person_id)
             SELECT id, ? FROM face WHERE id IN (SELECT value FROM json_each(?))
+        """, (person_id, _json_ids(face_ids)))
+        return cur.rowcount
+
+
+def list_person_batch_dismissals(person_id, *, limit: int = 100, offset: int = 0) -> dict:
+    """Faces the reviewer declined for this person with „Nicht diese Person“, newest first."""
+    if not _valid_proposal_id(person_id):
+        raise ValueError("Wähle eine gültige Person aus.")
+    with closing(get_conn()) as conn:
+        person = conn.execute("SELECT name FROM person WHERE id = ?", (person_id,)).fetchone()
+        if person is None:
+            raise LookupError("Die Person wurde nicht gefunden.")
+        total = conn.execute(
+            "SELECT COUNT(*) FROM person_batch_dismissal WHERE person_id = ?", (person_id,),
+        ).fetchone()[0]
+        rows = conn.execute("""
+            SELECT face_id, dismissed_at FROM person_batch_dismissal WHERE person_id = ?
+            ORDER BY dismissed_at DESC, face_id LIMIT ? OFFSET ?
+        """, (person_id, limit, offset)).fetchall()
+    return {
+        "person_id": person_id, "person_name": person[0], "total": total, "offset": offset, "limit": limit,
+        "items": [{"face_id": row[0], "dismissed_at": row[1]} for row in rows],
+    }
+
+
+def restore_person_batch_dismissals(person_id, face_ids) -> int:
+    """Propose these faces to the person again. Only the dismissal itself is removed.
+
+    Other decisions (assignments, rejections, separations) stay as they are; the next scoring
+    pass takes the faces up again.
+    """
+    face_ids = _normalize_selection(person_id, face_ids)
+    with closing(get_conn()) as conn, conn:
+        cur = conn.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        if cur.execute("SELECT 1 FROM person WHERE id = ?", (person_id,)).fetchone() is None:
+            raise LookupError("Die Person wurde nicht gefunden.")
+        cur.execute("""
+            DELETE FROM person_batch_dismissal WHERE person_id = ?
+              AND face_id IN (SELECT value FROM json_each(?))
         """, (person_id, _json_ids(face_ids)))
         return cur.rowcount
 

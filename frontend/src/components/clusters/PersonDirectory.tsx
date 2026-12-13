@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ClusterNavigationTarget } from "../../App";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
 import { faceCropUrl, imageThumbnailUrl, type FaceImage } from "../../utils/api";
@@ -7,19 +7,31 @@ import { useFavoritesRefresh } from "../../utils/favorites";
 import { countWithLabel } from "../../utils/germanFormatting";
 import { navigationHash } from "../../utils/navigation";
 import { pathBasename } from "../../utils/pathDisplay";
+import { undoRecordedPersonChange } from "../../utils/personChangeUndo";
 import {
-  fetchPersonDirectory, fetchPersonPhotos, fetchPersonProfile, type PersonDirectoryEntry,
+  fetchPersonPhotos, fetchPersonProfile, type PersonDirectoryEntry,
 } from "../../utils/personDirectoryApi";
+import { fetchPersonDirectoryListing, type PersonReviewCounts } from "../../utils/personDirectoryListApi";
 import { personInitials } from "../../utils/personNameCore";
 import { usePersons } from "../../utils/personNames";
 import type { NavigateToFaceGroup } from "../people/FaceOverlay";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
 import FavoriteToggle, { FavoriteHeartIcon } from "../shared/FavoriteToggle";
-import PersonManagement from "./PersonManagement";
+import { REVIEW_TERMS } from "../shared/reviewTerms";
+import PersonBatchDismissals from "./PersonBatchDismissals";
+import {
+  DIRECTORY_SORTS, type DirectorySort, directorySortParam, isDirectorySort, readDirectorySort, sessionSortStorage, writeDirectorySort,
+} from "./personDirectorySort";
+import PersonManagement, { type PersonChangeOutcome } from "./PersonManagement";
 import PersonReviewOverview from "./PersonReviewOverview";
 import "./person-directory.css";
 
 const PAGE_SIZE = 32;
+/** The first portraits are the ones in sight when the directory opens: they load eagerly. */
+const EAGER_PORTRAITS = 8;
+/** A change notice goes stale quickly. */
+const NOTICE_LIFETIME_MS = 60_000;
+const HIGH_FETCH_PRIORITY = { fetchpriority: "high" } as React.ImgHTMLAttributes<HTMLImageElement>;
 const SHORT_PROFILE_QUERY = "(max-width: 550px) and (max-height: 650px)";
 
 interface Page<T> {
@@ -119,13 +131,23 @@ function usePagedResults<T extends { id: number }>(
   };
 }
 
-function Preview({ src, fallback, eager = false }: { src?: string; fallback: ReactNode; eager?: boolean }) {
-  const [failed, setFailed] = useState<string>();
+function Preview({ src, fallback, eager = false, layered = false }: {
+  src?: string; fallback: ReactNode; eager?: boolean;
+  /** The fallback (initials) stays underneath until the image has loaded, then the image fades in. */
+  layered?: boolean;
+}) {
+  const [state, setState] = useState<{ src: string; status: "loaded" | "failed" }>();
+  const status = state && state.src === src ? state.status : undefined;
+  const image = src && status !== "failed" ? (
+    <img src={src} alt="" loading={eager ? "eager" : "lazy"} decoding="async" {...(eager ? HIGH_FETCH_PRIORITY : {})}
+      data-loaded={status === "loaded" || undefined}
+      ref={(element) => { if (element?.complete && element.naturalWidth > 0 && status === undefined) setState({ src, status: "loaded" }); }}
+      onLoad={() => setState({ src, status: "loaded" })} onError={() => setState({ src, status: "failed" })} />
+  ) : null;
   return (
-    <span className="person-directory__preview">
-      {src && src !== failed ? (
-        <img src={src} alt="" loading={eager ? "eager" : "lazy"} decoding="async" onError={() => setFailed(src)} />
-      ) : <span className="person-directory__preview-fallback" aria-hidden="true">{fallback}</span>}
+    <span className={layered ? "person-directory__preview person-directory__preview--layered" : "person-directory__preview"}>
+      {(layered || !image) && <span className="person-directory__preview-fallback" aria-hidden="true">{fallback}</span>}
+      {image}
     </span>
   );
 }
@@ -133,7 +155,7 @@ function Preview({ src, fallback, eager = false }: { src?: string; fallback: Rea
 function Portrait({ person, eager }: { person: PersonDirectoryEntry; eager?: boolean }) {
   const initials = personInitials(person);
   return <Preview src={person.representative_face_id == null ? undefined : faceCropUrl(person.representative_face_id)}
-    fallback={initials} eager={eager} />;
+    fallback={initials} eager={eager} layered />;
 }
 
 interface PersonDirectoryProps {
@@ -164,8 +186,12 @@ export default function PersonDirectory({
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [needsReviewOnly, setNeedsReviewOnly] = useState(false);
+  const [sort, setSort] = useState<DirectorySort>(() => readDirectorySort(sessionSortStorage()));
+  const [reviewCounts, setReviewCounts] = useState<PersonReviewCounts>();
+  const [notice, setNotice] = useState<{ message: string; actionId?: string; error?: boolean }>();
   const reviewNameCount = usePersons().filter((candidate) => candidate.needsReview).length;
   const searchId = useId();
+  const sortId = useId();
   const root = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
@@ -197,18 +223,23 @@ export default function PersonDirectory({
     return () => window.clearTimeout(timer);
   }, [search]);
 
-  const loadPeople = useCallback((offset: number, signal: AbortSignal) =>
-    fetchPersonDirectory({ search: query, offset, limit: PAGE_SIZE, signal, needsReview: needsReviewOnly }), [query, needsReviewOnly]);
+  const loadPeople = useCallback(async (offset: number, signal: AbortSignal) => {
+    const result = await fetchPersonDirectoryListing({
+      search: query, offset, limit: PAGE_SIZE, signal, needsReview: needsReviewOnly, sort: directorySortParam(sort),
+    });
+    if (result.review_counts && !signal.aborted) setReviewCounts(result.review_counts);
+    return result;
+  }, [query, needsReviewOnly, sort]);
   const loadPhotos = useCallback((offset: number, signal: AbortSignal) =>
     fetchPersonPhotos(personId!, { offset, limit: PAGE_SIZE, signal, favoritesOnly }), [personId, favoritesOnly]);
-  const people = usePagedResults(`${libraryRevision}:${pagingKey}:${query}:${needsReviewOnly ? "review" : "all"}`, version + manualRevision, active && !profileOpen,
+  const people = usePagedResults(`${libraryRevision}:${pagingKey}:${query}:${needsReviewOnly ? "review" : "all"}:${sort}`, version + manualRevision, active && !profileOpen,
     loadPeople, savedPaging?.query === query ? savedPaging.people : 0);
   const photos = usePagedResults(`${libraryRevision}:${pagingKey}:${personId}:${favoritesOnly ? "favorites" : "all"}`, version + photoRevision, active && profileOpen,
     loadPhotos, savedPaging && savedPaging.personId === personId ? savedPaging.photos : 0);
 
   const { checkpoint } = useWorkspaceNavigation("person-directory", {
     capture: () => ({
-      search, query, lastPerson: lastPerson.current, favoriteFilter,
+      search, query, sort, lastPerson: lastPerson.current, favoriteFilter,
       paging: {
         query, personId,
         people: Math.max(people.page?.items.length ?? 0, savedPaging?.query === query ? savedPaging.people : 0),
@@ -218,6 +249,7 @@ export default function PersonDirectory({
     restore: (saved) => {
       setSearch(saved?.search ?? "");
       setQuery(saved?.query ?? "");
+      if (isDirectorySort(saved?.sort)) setSort(saved.sort);
       lastPerson.current = saved?.lastPerson;
       setSavedPaging(saved?.paging);
       setFavoriteFilter(saved?.favoriteFilter);
@@ -310,11 +342,46 @@ export default function PersonDirectory({
     }
   }, [nextPhotoId]);
 
+  // The directory reports the open groups of unnamed faces itself; a count from the caller wins.
+  const openCount = reviewCount ?? reviewCounts?.open_groups ?? 0;
+  const withSuggestion = reviewCount === undefined ? reviewCounts?.suggestions ?? 0 : 0;
   const review = (
     <button type="button" className="person-directory__review primary-button" data-help-anchor="review-entry" onClick={onReview}
-      aria-label={reviewCount ? `Gesichter prüfen, ${countWithLabel(reviewCount, "offener Vorgang", "offene Vorgänge")}` : undefined}>
-      Gesichter prüfen{Boolean(reviewCount) && <span aria-hidden="true">{reviewCount?.toLocaleString("de-DE")}</span>}
+      aria-label={openCount ? `Gesichter prüfen, ${countWithLabel(openCount, "offene Gruppe", "offene Gruppen")}`
+        + (withSuggestion ? `, davon ${withSuggestion.toLocaleString("de-DE")} mit Vorschlag` : "") : undefined}
+      title={openCount ? `${countWithLabel(openCount, "Gruppe", "Gruppen")} unbenannter Gesichter warten auf eine Prüfung`
+        + (withSuggestion ? `, ${withSuggestion.toLocaleString("de-DE")} davon mit Vorschlag` : "") : undefined}>
+      Gesichter prüfen{openCount > 0 && <span aria-hidden="true">{openCount.toLocaleString("de-DE")}</span>}
     </button>
+  );
+
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = window.setTimeout(() => setNotice(undefined), NOTICE_LIFETIME_MS);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+  const undoChange = async (actionId: string) => {
+    setNotice((current) => current && { ...current, actionId: undefined });
+    try {
+      await undoRecordedPersonChange(actionId);
+      setNotice({ message: "Rückgängig gemacht." });
+      setLocalRevision((value) => value + 1);
+    } catch (failure) {
+      setNotice({ message: failure instanceof Error ? failure.message : "Die Änderung konnte nicht rückgängig gemacht werden.", error: true });
+    }
+  };
+  const changeSort = (value: string) => {
+    if (!isDirectorySort(value)) return;
+    setSort(value);
+    writeDirectorySort(sessionSortStorage(), value);
+  };
+  const noticeBox = notice && (
+    <div className="person-directory__notice" role={notice.error ? "alert" : "status"}>
+      <p>{notice.message}</p>
+      {notice.actionId && <button type="button" className="secondary-button" onClick={() => void undoChange(notice.actionId!)}>
+        Rückgängig</button>}
+      <button type="button" className="secondary-button" onClick={() => setNotice(undefined)}>Schließen</button>
+    </div>
   );
 
   const openPerson = (id: number) => {
@@ -356,6 +423,13 @@ export default function PersonDirectory({
             </div>
             {review}
           </div>
+          {noticeBox}
+          <div className="person-directory__sort">
+            <label htmlFor={sortId}>Sortieren nach</label>
+            <select id={sortId} className="app-select" value={sort} onChange={(event) => changeSort(event.target.value)}>
+              {DIRECTORY_SORTS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </div>
           {(reviewNameCount > 0 || needsReviewOnly) && (
             <p className="person-directory__name-hint" role="status">
               {needsReviewOnly
@@ -364,21 +438,21 @@ export default function PersonDirectory({
               {" "}
               <button type="button" className="secondary-button" aria-pressed={needsReviewOnly}
                 onClick={() => setNeedsReviewOnly((value) => !value)}>
-                {needsReviewOnly ? "Alle Personen zeigen" : "Prüfen"}
+                {needsReviewOnly ? "Alle Personen zeigen" : REVIEW_TERMS.nameParts.label}
               </button>
             </p>
           )}
           <div aria-busy={people.loading || query !== search.trim()}>
             {people.page?.items.length ? (
               <ul className="person-directory__grid">
-                {people.page.items.map((entry) => (
+                {people.page.items.map((entry, index) => (
                   <li key={entry.id}>
                     <button type="button" className="person-directory__tile" data-directory-person={entry.id}
                       onClick={() => openPerson(entry.id)}>
-                      <Portrait person={entry} />
+                      <Portrait person={entry} eager={index < EAGER_PORTRAITS} />
                       <strong title={(entry.label ?? entry.name) !== entry.name ? entry.name : undefined}>{entry.label ?? entry.name}</strong>
                       {(entry.label ?? entry.name) !== entry.name && <small className="person-directory__full-name">{entry.name}</small>}
-                      {entry.name_needs_review && <em className="person-directory__review-mark">Namen prüfen</em>}
+                      {entry.name_needs_review && <em className="person-directory__review-mark">{REVIEW_TERMS.nameParts.label}</em>}
                       <span>{countWithLabel(entry.photo_count, "Foto", "Fotos")}</span>
                     </button>
                   </li>
@@ -411,10 +485,13 @@ export default function PersonDirectory({
                 <p>{favoritesOnly
                   ? photos.page ? countWithLabel(photos.page.total, "Favorit", "Favoriten") : "Favoriten werden geladen …"
                   : countWithLabel(photos.page?.total ?? person.photo_count, "Foto", "Fotos")}</p>
+                <a className="person-directory__manage person-directory__show-photos"
+                  href={navigationHash({ page: "people", personName: person.name })}>In Bilder anzeigen</a>
                 <button type="button" className="person-directory__manage" onClick={() => setManaging(true)}>Person verwalten</button>
               </div>}
             </div>
           </header>
+          {noticeBox}
           {activeProfile?.error ? (
             <div className="person-directory__paging">
               <p role="alert">{activeProfile.error}</p>
@@ -427,9 +504,10 @@ export default function PersonDirectory({
             : !person ? <p role="status">Personenprofil wird geladen …</p> : (
             <>
               {active && <details key={person.id} open={!shortProfile} className="person-directory__review-overview">
-                <summary hidden={!shortProfile}>Vorschläge und Prüfhinweise</summary>
+                <summary hidden={!shortProfile}>Vorschläge und mögliche Fehler</summary>
                 <PersonReviewOverview personId={person.id} onNavigate={onNavigateReview} />
               </details>}
+              {active && <PersonBatchDismissals key={`dismissals-${person.id}`} personId={person.id} personLabel={person.label ?? person.name} />}
               <section className="person-directory__photos" aria-label="Fotos" aria-busy={photos.loading}>
                 <div className="person-directory__photo-tools" role="group" aria-label="Fotofilter">
                   <button type="button" className={`secondary-button person-directory__favorites${favoritesOnly ? " person-directory__favorites--active" : ""}`}
@@ -465,8 +543,9 @@ export default function PersonDirectory({
                   loadMore={photos.loadMore} itemLabel="Fotos" />
               </section>
               {active && managing && (
-                <PersonManagement person={person} onClose={() => setManaging(false)} onChanged={(nextId?: number) => {
+                <PersonManagement person={person} onClose={() => setManaging(false)} onChanged={(nextId?: number, outcome?: PersonChangeOutcome) => {
                   setManaging(false);
+                  if (outcome) setNotice({ message: outcome.message, actionId: outcome.historyActionId });
                   setLocalRevision((value) => value + 1);
                   if (nextId === undefined) onBack();
                   else if (nextId !== person.id) onOpenPerson(nextId);

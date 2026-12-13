@@ -120,12 +120,35 @@ class SingleFlightTest(unittest.TestCase):
         self.finish(leader, *(thread for thread, _ in waiters))
 
         self.assertIs(outcome["error"], error)
-        for _, result in waiters:
-            self.assertIs(result["error"], error)
+        copies = [result["error"] for _, result in waiters]
+        for copied in copies:
+            self.assertIs(type(copied), sqlite3.OperationalError)
+            self.assertIsNot(copied, error)
+            self.assertIs(copied.__cause__, error)
+            self.assertEqual(copied.args, error.args)
+        self.assertEqual(len({id(copied) for copied in copies}), len(copies))
         self.assertEqual(calls, ["photos"])
         self.assertEqual(cache._inflight, {})
         self.assertIsNone(cache.get("photos"))
         self.assertEqual(cache.get_or_set("photos", lambda: "reloaded"), "reloaded")
+
+    def test_waiters_share_the_original_error_when_it_cannot_be_copied(self):
+        class Uncopyable(Exception):
+            def __init__(self, first, second):
+                super().__init__(first)
+                self.second = second
+
+        cache = AppCache()
+        error = Uncopyable("first", "second")
+        leader, outcome, release, _, done = self.start_blocked_load(cache, "photos", error=error)
+        waiters = self.join_waiters(cache, "photos", 2, done)
+        release.set()
+        self.finish(leader, *(thread for thread, _ in waiters))
+
+        self.assertIs(outcome["error"], error)
+        for _, result in waiters:
+            self.assertIs(result["error"], error)
+        self.assertEqual(cache._inflight, {})
 
     def test_waiters_load_again_when_the_leader_is_interrupted(self):
         class Interrupted(BaseException):
@@ -272,6 +295,22 @@ class AppCacheTest(unittest.TestCase):
                     worker.join(2)
                 self.assertFalse(worker.is_alive())
                 self.assertEqual(cache.get("photos"), "current")
+
+    def test_peek_reads_without_computing_counting_or_extending_the_entry(self):
+        now = [100.0]
+        with patch("backend.services.cache.time.monotonic", lambda: now[0]):
+            cache = AppCache(default_ttl_seconds=10, max_bytes=1024 * 1024, max_entries=10)
+            self.assertIsNone(cache.peek("missing"))
+            cache.set("key", ["value"], tags={"images"})
+            now[0] += 9
+            self.assertEqual(cache.peek("key"), ["value"])
+            now[0] += 2  # A peek does not refresh the lifetime.
+            self.assertIsNone(cache.peek("key"))
+            cache.set("key", ["value"], tags={"images"})
+            cache.invalidate_tags("images")
+            self.assertIsNone(cache.peek("key"))
+        stats = cache.get_stats()
+        self.assertEqual((stats.hits, stats.misses), (0, 0))
 
     def test_invalidate_tags_removes_only_matching_entries(self):
         cache = AppCache(default_ttl_seconds=60, max_bytes=1024 * 1024, max_entries=10)

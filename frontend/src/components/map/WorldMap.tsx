@@ -826,8 +826,11 @@ const WorldMap: React.FC<Props> = ({
         {selectionRects.map((rectangle) => <rect key={rectangle.x} {...rectangle} className="gps-map__selection" />)}
         {activeRect && <rect {...activeRect} className="gps-map__selection gps-map__selection--drag" />}
         {grid && markers.map(({ marker, x, y }) => {
-          const radius = clamp(11 + Math.log10(marker.count + 1) * 3, 12, 18);
-          const photoCount = `${marker.count} Foto${marker.count === 1 ? "" : "s"}`;
+          const countLabel = marker.count.toLocaleString("de-DE");
+          // Large counts widen the circle (up to 22) and shrink the digits so they stay inside.
+          const radius = Math.min(22, Math.max(clamp(11 + Math.log10(marker.count + 1) * 3, 12, 18), countLabel.length * 3.2 + 4));
+          const countFontSize = Math.min(11, (radius * 2 - 6) / (countLabel.length * 0.6));
+          const photoCount = `${countLabel} Foto${marker.count === 1 ? "" : "s"}`;
           const markerKey = locationMarkerKey(marker);
           return <g key={markerKey} data-map-marker={markerKey} className="gps-map__marker"
             transform={`translate(${x} ${y}) scale(${scaleX} ${scaleY})`} role="button" tabIndex={!selectionMode && markerKey === tabStop ? 0 : -1}
@@ -839,7 +842,7 @@ const WorldMap: React.FC<Props> = ({
             <circle r={MARKER_HIT_RADIUS} className="gps-map__marker-hit" fill="transparent" />
             <circle r={radius + 2} className="gps-map__marker-halo" />
             <circle r={radius} className="gps-map__marker-core" />
-            <text textAnchor="middle" dominantBaseline="central" fontSize={11}>{marker.count}</text>
+            <text textAnchor="middle" dominantBaseline="central" fontSize={countFontSize}>{countLabel}</text>
           </g>;
         })}
         {stopPositions.map(({ stops, x, y }) => {

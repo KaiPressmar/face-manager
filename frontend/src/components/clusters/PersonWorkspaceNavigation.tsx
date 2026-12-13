@@ -1,13 +1,14 @@
 import type { MouseEvent } from "react";
 import type { ReviewView } from "../../utils/navigation";
 import { navigationHash } from "../../utils/navigation";
+import { REVIEW_TERMS } from "../shared/reviewTerms";
 import "./person-workspace-navigation.css";
 
 const sections = [
   ["directory", "Fotos"],
   ["suggestions", "Vorschläge"],
-  ["assignments", "Prüfhinweise"],
-  ["outliers", "Auffälligste zuerst"],
+  ["assignments", REVIEW_TERMS.toReview.label],
+  ["outliers", REVIEW_TERMS.leastCertainFirst.label],
   ["people", "Gesichter korrigieren"],
 ] as const;
 

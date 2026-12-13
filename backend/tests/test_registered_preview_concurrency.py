@@ -65,7 +65,7 @@ class RegisteredPreviewConcurrencyTest(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def request(etag=None):
         headers = [] if etag is None else [(b"if-none-match", etag.encode("ascii"))]
-        return Request({"type": "http", "headers": headers})
+        return Request({"type": "http", "headers": headers, "query_string": b""})
 
     def expected_previews(self):
         """Render reference bytes in a separate cache using the normal writers."""

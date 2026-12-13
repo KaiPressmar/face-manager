@@ -251,6 +251,15 @@
   color: var(--theme-selected-text);
 }
 
+/* Unselected chips keep a visible edge (3:1 against the panel); a selected chip is marked by its fill. */
+.app-shell .filter-bar .person-filter__chip:not(.person-filter__chip--active) {
+  border-color: var(--theme-control-border);
+}
+
+.app-shell .filter-bar .person-filter__chip:not(:disabled):hover:not(.person-filter__chip--active) {
+  border-color: var(--theme-text-secondary);
+}
+
 .app-shell .filter-bar .person-filter__chip:not(.person-filter__chip--more)::before {
   content: "";
   display: inline-block;

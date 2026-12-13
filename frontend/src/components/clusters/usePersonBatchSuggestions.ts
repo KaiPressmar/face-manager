@@ -8,8 +8,9 @@ import {
 import { type ClustersEvent, getConnectionStatus, subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
 import type { EchoFilter } from "../../utils/refreshCoalescing";
 import {
-  appendGroups, blockingConflictFaces, excludedBatchFaces, isSettledEntry, keepExclusions, MAX_BATCH_ACCEPT_FACES,
-  planAcceptChunks, selectedBatchFaces, toggleFaceExclusion, toggleGroupExclusion, withoutFaces,
+  appendGroups, applyPartialAccept, blockingConflictFaces, excludedBatchFaces, isSettledEntry, keepExclusions,
+  MAX_BATCH_ACCEPT_FACES, openFacesAfterAccept, orderByPinned, planAcceptChunks, restrictToFaces, selectedBatchFaces,
+  toggleFaceExclusion, toggleGroupExclusion, withoutFaces,
 } from "./personBatchSelection";
 
 export const BATCH_PERSON_PAGE = 10;
@@ -100,6 +101,10 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
   // Accepted persons stay hidden while the batch still lists only faces the reviewer left out.
   const settled = useRef(new Map<number, { token: string; faces: ReadonlySet<number> }>());
   const skipped = useRef<number[]>([]);
+  // Persons whose accept only covered part of their faces stay listed (with fewer faces) while it is written.
+  const keptInFlight = useRef(new Set<number>());
+  /** Displayed order while the reviewer keeps working on a partly accepted person (#315). */
+  const pinned = useRef<{ personId: number; order: number[] } | null>(null);
   const writes = useRef<Promise<void>>(Promise.resolve());
   const request = useRef<AbortController>();
   const followup = useRef(false);
@@ -116,6 +121,9 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
       return next;
     });
   }, []);
+
+  /** Accepts running for persons that are no longer listed. */
+  const unlistedInFlight = useCallback(() => inFlight.current.size - keptInFlight.current.size, []);
 
   /** True while the listed person only holds faces settled by an earlier accept of the same snapshot. */
   const hidden = useCallback((item: PersonBatchEntry) => {
@@ -135,7 +143,13 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
       const persons: BatchPerson[] = [];
       const exclusions: Record<number, ReadonlySet<number>> = { ...current.exclusions };
       for (const item of items) {
-        if (inFlight.current.has(item.person_id) || hidden(item)) continue;
+        if (inFlight.current.has(item.person_id)) {
+          // A partly accepted person stays where it is until its write has finished.
+          const kept = keptInFlight.current.has(item.person_id) ? previous.get(item.person_id) : undefined;
+          if (kept) persons.push(kept);
+          continue;
+        }
+        if (hidden(item)) continue;
         const before = previous.get(item.person_id);
         if (before && before.token === item.token && item.person_id === current.activeId) {
           // Same snapshot: keep the loaded pages and the reviewer's place.
@@ -157,7 +171,10 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
         persons.push(active);
       }
       const skippedOrder = new Map(skipped.current.map((id, index) => [id, index]));
-      persons.sort((left, right) => (skippedOrder.get(left.person_id) ?? -1) - (skippedOrder.get(right.person_id) ?? -1));
+      if (pinned.current && !persons.some((person) => person.person_id === pinned.current?.personId)) pinned.current = null;
+      const ordered = orderByPinned(persons, pinned.current?.order ?? null);
+      ordered.sort((left, right) => (skippedOrder.get(left.person_id) ?? -1) - (skippedOrder.get(right.person_id) ?? -1));
+      persons.splice(0, persons.length, ...ordered);
       const activeId = current.activeId !== null && persons.some((person) => person.person_id === current.activeId)
         ? current.activeId : persons[0]?.person_id ?? null;
       return { ...current, ...meta, loaded: true, loading: false, error: null, persons, activeId, exclusions };
@@ -174,7 +191,7 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
     stale.current = false;
     update((current) => ({ ...current, loading: true }));
     try {
-      const loadedPersons = stateRef.current.persons.length + inFlight.current.size;
+      const loadedPersons = stateRef.current.persons.length + unlistedInFlight();
       const result = await fetchPersonBatchSuggestions({
         personId: scope, limit: Math.min(50, Math.max(BATCH_PERSON_PAGE, loadedPersons)), groupLimit: BATCH_GROUP_PAGE,
       }, controller.signal);
@@ -183,7 +200,7 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
       const hiddenCount = items.filter((item) => !inFlight.current.has(item.person_id) && hidden(item)).length;
       merge(items, {
         pending: result.pending, reviewable: result.reviewable,
-        total: Math.max(0, result.total - inFlight.current.size - hiddenCount),
+        total: Math.max(0, result.total - unlistedInFlight() - hiddenCount),
       });
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -200,7 +217,7 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
         }
       }
     }
-  }, [hidden, merge, scope, update]);
+  }, [hidden, merge, scope, unlistedInFlight, update]);
 
   const scheduleReload = useCallback((delay = RELOAD_DELAY_MS, force = false) => {
     // Out of sight a settled list only becomes outdated. A list that still waits for the
@@ -247,7 +264,7 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
 
   const loadMoreGroups = useCallback(async (id: number) => {
     const person = stateRef.current.persons.find((item) => item.person_id === id);
-    if (!person || person.loadingGroups || person.nextGroupOffset >= person.group_count) return;
+    if (!person || person.loadingGroups || person.nextGroupOffset >= person.group_count || inFlight.current.has(id)) return;
     const patch = (change: Partial<BatchPerson>) => update((current) => ({
       ...current, persons: current.persons.map((item) => item.person_id === id ? { ...item, ...change } : item),
     }));
@@ -278,7 +295,7 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
     const current = stateRef.current;
     try {
       const result = await fetchPersonBatchSuggestions({
-        personId: scope, limit: BATCH_PERSON_PAGE, offset: current.persons.length + inFlight.current.size,
+        personId: scope, limit: BATCH_PERSON_PAGE, offset: current.persons.length + unlistedInFlight(),
         groupLimit: BATCH_GROUP_PAGE,
       });
       if (!result.reviewable) return;
@@ -291,12 +308,15 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
     } catch (error) {
       callbacks.current.onMessage("error", error instanceof Error ? error.message : "Weitere Personen konnten nicht geladen werden.");
     }
-  }, [hidden, scope, update]);
+  }, [hidden, scope, unlistedInFlight, update]);
 
   /** Undo and redo change what an earlier accept settled; listed persons must not stay hidden. */
   const forgetSettled = useCallback(() => { settled.current.clear(); }, []);
 
-  const setActive = useCallback((id: number) => update((current) => ({ ...current, activeId: id })), [update]);
+  const setActive = useCallback((id: number) => {
+    if (pinned.current && pinned.current.personId !== id) pinned.current = null;
+    update((current) => ({ ...current, activeId: id }));
+  }, [update]);
 
   const toggleFace = useCallback((id: number, faceId: number) => update((current) => ({
     ...current, exclusions: { ...current.exclusions, [id]: toggleFaceExclusion(current.exclusions[id] ?? EMPTY_SET, faceId) },
@@ -316,6 +336,7 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
   }), [update]);
 
   const skip = useCallback((id: number) => {
+    pinned.current = null;
     skipped.current = [...skipped.current.filter((item) => item !== id), id];
     update((current) => {
       const person = current.persons.find((item) => item.person_id === id);
@@ -357,38 +378,51 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
 
   /**
    * Accept the person's selection: by default every proposed face except the
-   * excluded ones, also in groups not loaded yet; with "viewed" only the loaded
-   * groups. The queue moves on at once; the write runs in order behind earlier
-   * ones and is split into several calls when it exceeds the server limit.
+   * excluded ones, also in groups not loaded yet; with "viewed" only the faces the
+   * reviewer has looked at (`viewedFaces`, default: all loaded ones). The queue
+   * moves on at once, unless faces stay open: a partly accepted person keeps its place
+   * with the remaining faces. The write runs in order behind earlier ones and is split
+   * into several calls when it exceeds the server limit.
    */
-  const accept = useCallback((id: number, scope: BatchAcceptScope = "all") => {
+  const accept = useCallback((id: number, scope: BatchAcceptScope = "all", viewedFaces?: ReadonlySet<number>) => {
     const current = stateRef.current;
     const person = current.persons.find((item) => item.person_id === id);
-    if (!person) return false;
+    if (!person || inFlight.current.has(id)) return false;
     const excluded = current.exclusions[id] ?? EMPTY_SET;
     const unavailable = current.unavailable;
-    const loadedSelection = selectedBatchFaces(person.groups, excluded, unavailable);
+    const pool = scope === "viewed" && viewedFaces ? restrictToFaces(person.groups, viewedFaces) : person.groups;
+    const loadedSelection = selectedBatchFaces(pool, excluded, unavailable);
     const complete = person.nextGroupOffset >= person.group_count;
     if ((!loadedSelection.length && (scope === "viewed" || complete))
       || blockingConflictFaces(person.conflict?.conflicts, new Set(loadedSelection)).size) return false;
     const name = person.person_name;
+    // Faces left open (unseen ones) keep the person in the queue; everything else settles it.
+    const partial = scope === "viewed" && openFacesAfterAccept(person, loadedSelection, excluded, unavailable) > 0;
     inFlight.current.add(id);
+    if (partial) {
+      keptInFlight.current.add(id);
+      pinned.current = { personId: id, order: current.persons.map((item) => item.person_id) };
+    } else if (pinned.current) {
+      pinned.current = null;
+    }
     update((latest) => {
+      const waiting = { ...latest.progress, [id]: { personName: name, phase: "waiting" as const, done: 0, total: 0 } };
+      if (partial) return { ...latest, persons: applyPartialAccept(latest.persons, id, loadedSelection), progress: waiting };
       const index = latest.persons.findIndex((item) => item.person_id === id);
       const persons = latest.persons.filter((item) => item.person_id !== id);
       const next = latest.persons[index + 1] ?? persons[0];
-      return {
-        ...latest, persons, activeId: next?.person_id ?? null, total: Math.max(0, latest.total - 1),
-        progress: { ...latest.progress, [id]: { personName: name, phase: "waiting", done: 0, total: 0 } },
-      };
+      return { ...latest, persons, activeId: next?.person_id ?? null, total: Math.max(0, latest.total - 1), progress: waiting };
     });
     const restore = (change: Partial<BatchPerson>) => update((latest) => {
-      const persons = [{ ...person, ...change }, ...latest.persons.filter((item) => item.person_id !== id)];
-      return { ...latest, persons, activeId: id, total: latest.total + 1 };
+      const restored = { ...person, ...change };
+      const listed = latest.persons.some((item) => item.person_id === id);
+      const persons = listed ? latest.persons.map((item) => item.person_id === id ? restored : item)
+        : [restored, ...latest.persons];
+      return { ...latest, persons, activeId: listed ? latest.activeId : id, total: listed ? latest.total : latest.total + 1 };
     });
     writes.current = writes.current.then(async () => {
       const write = echo.begin("accept_person_batch_suggestions");
-      let groups: PersonBatchGroup[] = person.groups;
+      let groups: PersonBatchGroup[] = pool;
       const accepted: number[] = [];
       let total = 0;
       try {
@@ -414,23 +448,30 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
           accepted.push(...chunk);
           historyAction = result.history_action;
         }
-        // Everything this review covered is settled: accepted, or deliberately left out.
+        // Everything this review covered is settled: accepted, or deliberately left out. Faces of a
+        // partial accept that were never looked at stay proposals.
         const reviewed = new Set<number>(accepted);
-        for (const group of groups) for (const faceId of group.face_ids) reviewed.add(faceId);
+        for (const group of scope === "all" ? groups : person.groups) {
+          for (const faceId of group.face_ids) {
+            if (scope === "all" || excluded.has(faceId) || unavailable.has(faceId)) reviewed.add(faceId);
+          }
+        }
         settled.current.set(id, { token: person.token, faces: reviewed });
         callbacks.current.onAccepted({
           personName: name, count: accepted.length, historyAction: chunks.length === 1 ? historyAction : null, parts: chunks.length,
         });
+        // The remaining groups are read again so that paging continues on the server's order.
+        if (partial) await refreshPerson(id);
       } catch (error) {
         inFlight.current.delete(id);
-        const partial = accepted.length > 0;
-        const done = partial
+        const partialWrite = accepted.length > 0;
+        const done = partialWrite
           ? `${accepted.length.toLocaleString("de-DE")} von ${total.toLocaleString("de-DE")} Gesichtern wurden „${name}“ bereits zugeordnet. `
           : "";
-        if (partial) callbacks.current.onAccepted({ personName: name, count: accepted.length, historyAction: null, parts: 0 });
+        if (partialWrite) callbacks.current.onAccepted({ personName: name, count: accepted.length, historyAction: null, parts: 0 });
         // After a partial accept, the server's group order no longer matches the loaded pages.
         const remaining = (list: PersonBatchGroup[]) => withoutFaces(list, accepted);
-        const afterPartial = partial ? {
+        const afterPartial = partialWrite ? {
           face_count: Math.max(0, person.face_count - accepted.length),
           group_count: remaining(groups).length,
           nextGroupOffset: complete ? person.nextGroupOffset : 0,
@@ -449,6 +490,7 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
         }
       } finally {
         inFlight.current.delete(id);
+        keptInFlight.current.delete(id);
         setProgress(id, null);
         echo.settle(write, ["batch"]);
         // The caller usually leaves this view after accepting; learn the new state either way.
@@ -511,6 +553,8 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
         request.current?.abort();
         request.current = undefined;
         inFlight.current.clear();
+        keptInFlight.current.clear();
+        pinned.current = null;
         settled.current.clear();
         skipped.current = [];
         setState(INITIAL);
@@ -563,6 +607,8 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
     request.current?.abort();
     request.current = undefined;
     inFlight.current.clear();
+    keptInFlight.current.clear();
+    pinned.current = null;
     settled.current.clear();
     skipped.current = [];
     setState(INITIAL);

@@ -97,7 +97,7 @@ def _rename_person_in_transaction(cur, person_id, normalized_name, expected_targ
         clear_person_rejection(cur, moved_faces, canonical_person_id)
         cur.execute("DELETE FROM person WHERE id = ?", (person_id,))
     # A merge target keeps its parts; a renamed person is split again.
-    sync_person_name_parts(cur, canonical_person_id)
+    sync_person_name_parts(cur, canonical_person_id, entered=canonical_person_id == person_id)
     return canonical_person_id
 
 
@@ -404,11 +404,36 @@ _PERSON_DIRECTORY_STATS = """
     ORDER BY person_name_sort_key(p.name), person_name_key(p.name), p.id
 """
 
+# The same page, in the order of the sorted CTE (re-read through the face counts).
+_PERSON_DIRECTORY_STATS_BY_FACES = _PERSON_DIRECTORY_STATS.replace(
+    "ORDER BY person_name_sort_key(p.name), person_name_key(p.name), p.id",
+    "ORDER BY COALESCE((SELECT face_total FROM face_counts WHERE counted_person_id = p.id), 0) DESC, "
+    "person_name_sort_key(p.name), person_name_key(p.name), p.id",
+)
+
+
+PERSON_DIRECTORY_SORTS = ("name", "faces")
+
+# People with the most active faces first; the name order breaks ties and orders those without faces.
+_PERSON_DIRECTORY_FACE_COUNTS = """
+    face_counts AS (
+        SELECT c.person_id AS counted_person_id, COUNT(*) AS face_total
+        FROM face f JOIN cluster c ON c.id = f.cluster_id
+        WHERE f.review_status = ? AND c.person_id IS NOT NULL
+        GROUP BY c.person_id
+    )
+"""
+
 
 def list_person_directory(
-    search: str = "", limit: int = 24, offset: int = 0, *, needs_review: bool = False,
+    search: str = "", limit: int = 24, offset: int = 0, *, needs_review: bool = False, sort: str = "name",
 ) -> dict:
-    """Return one page of profiles, aggregating faces only for the requested people."""
+    """Return one page of profiles, aggregating faces only for the requested people.
+
+    ``sort`` is ``name`` (default) or ``faces`` (most faces first); an unknown value sorts by name.
+    """
+    by_faces = sort == "faces"
+    sort = "faces" if by_faces else "name"
     tokens = tuple(dict.fromkeys(token for token in (search_key(word) for word in (search or "").split()) if token))
     limit = max(1, min(limit, MAX_PERSON_DIRECTORY_PAGE_SIZE))
     offset = max(0, offset)
@@ -423,15 +448,28 @@ def list_person_directory(
         with closing(get_conn()) as conn:
             conn.execute("BEGIN")
             total = conn.execute(f"SELECT COUNT(*) FROM person {where}", filter_params).fetchone()[0]
-            rows = conn.execute(
-                f"""WITH directory_people AS (
-                        SELECT {_PERSON_NAME_COLUMNS} FROM person {where}
-                        ORDER BY person_name_sort_key(name), person_name_key(name), id
-                        LIMIT ? OFFSET ?
-                    )
-                    {_PERSON_DIRECTORY_STATS}""",
-                (*filter_params, limit, offset, FACE_REVIEW_STATUS_ACTIVE),
-            ).fetchall()
+            if by_faces:
+                rows = conn.execute(
+                    f"""WITH {_PERSON_DIRECTORY_FACE_COUNTS},
+                        directory_people AS (
+                            SELECT {_PERSON_NAME_COLUMNS} FROM person
+                            LEFT JOIN face_counts ON face_counts.counted_person_id = person.id {where}
+                            ORDER BY COALESCE(face_total, 0) DESC, person_name_sort_key(name), person_name_key(name), id
+                            LIMIT ? OFFSET ?
+                        )
+                        {_PERSON_DIRECTORY_STATS_BY_FACES}""",
+                    (FACE_REVIEW_STATUS_ACTIVE, *filter_params, limit, offset, FACE_REVIEW_STATUS_ACTIVE),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    f"""WITH directory_people AS (
+                            SELECT {_PERSON_NAME_COLUMNS} FROM person {where}
+                            ORDER BY person_name_sort_key(name), person_name_key(name), id
+                            LIMIT ? OFFSET ?
+                        )
+                        {_PERSON_DIRECTORY_STATS}""",
+                    (*filter_params, limit, offset, FACE_REVIEW_STATUS_ACTIVE),
+                ).fetchall()
         items = [_person_name_item(row, labels) for row in rows]
         return {
             "items": items, "total": total, "offset": offset, "limit": limit,
@@ -439,10 +477,38 @@ def list_person_directory(
         }
 
     return app_cache.get_or_set(
-        ("person_directory", tokens, needs_review, limit, offset),
+        ("person_directory", tokens, needs_review, limit, offset) + (("faces",) if by_faces else ()),
         load_page,
         ttl_seconds=QUERY_CACHE_TTL_SECONDS,
         tags={QUERY_CACHE_TAG_IMAGES, QUERY_CACHE_TAG_PERSONS},
+    )
+
+
+def person_review_counts() -> dict:
+    """Count open review work from stored rows only, without building the cluster overview.
+
+    ``open_groups`` are groups with active faces and no person; ``suggestions``
+    are published person suggestions for such groups. Both are hints for the
+    "Gesichter prüfen" entry, not a replacement for the review lists.
+    """
+    from .person_suggestions import _PUBLISHED_PERSON_SUGGESTIONS
+
+    def load_counts():
+        with closing(get_conn()) as conn:
+            conn.execute("BEGIN")
+            groups = conn.execute(
+                """SELECT COUNT(DISTINCT f.cluster_id) FROM face f JOIN cluster c ON c.id = f.cluster_id
+                   WHERE f.review_status = ? AND c.person_id IS NULL""",
+                (FACE_REVIEW_STATUS_ACTIVE,),
+            ).fetchone()[0]
+            suggestions = conn.execute(f"SELECT COUNT(*) FROM ({_PUBLISHED_PERSON_SUGGESTIONS})").fetchone()[0]
+        return {"open_groups": int(groups), "suggestions": int(suggestions)}
+
+    return app_cache.get_or_set(
+        ("person_review_counts",),
+        load_counts,
+        ttl_seconds=QUERY_CACHE_TTL_SECONDS,
+        tags={QUERY_CACHE_TAG_CLUSTERS, QUERY_CACHE_TAG_IMAGES, QUERY_CACHE_TAG_PERSONS},
     )
 
 

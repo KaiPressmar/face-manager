@@ -16,6 +16,7 @@ from ..db.schema import get_conn
 from .cache import app_cache
 from .face_thumbnails import delete_face_thumbnail
 from .filesystem_paths import filesystem_path, is_confirmed_missing
+from .location_alias_merge import merge_alias_locations
 from .source_availability import load_photo_source_expectation, probe_photo_source
 from .storage import invalidate_image_query_cache
 
@@ -24,6 +25,9 @@ _LOCATION_FIELDS = (
     "id, image_id, path, directory, filename, content_hash, file_size, "
     "modified_at_ns, file_device, file_inode, file_changed_at_ns"
 )
+# Automatic runs also fold symlink-alias duplicate locations (#297). Manual
+# checks and reviews only report; they never change locations.
+_ALIAS_MERGE_REASONS = frozenset({"startup", "import_completed", "database_restore"})
 _STALE_REVIEW = "Die Vorschau hat sich geändert. Prüfe die Auswirkungen erneut."
 
 
@@ -104,6 +108,7 @@ class ImagePathCleanup:
             "unavailable_paths": 0,
             "removed_paths": 0,
             "removed_images": 0,
+            "merged_alias_paths": 0,
             "started_at": None,
             "completed_at": None,
             "error": None,
@@ -255,8 +260,12 @@ class ImagePathCleanup:
                 if self._before_scan is not None:
                     self._before_scan()
                 next_review = self._scan(generation)
+                if self._state["reason"] in _ALIAS_MERGE_REASONS:
+                    self._merge_aliases()
             with self._lock:
-                if self._stop_event.is_set() and not self._state["removed_paths"]:
+                if self._stop_event.is_set() and not (
+                    self._state["removed_paths"] or self._state["merged_alias_paths"]
+                ):
                     return
                 self._review = next_review
                 self._state["review"] = next_review.summary() if next_review else None
@@ -269,7 +278,7 @@ class ImagePathCleanup:
                         "unavailable_paths": self._state["unavailable_paths"],
                     }
                 snapshot = dict(self._state)
-            if snapshot["removed_paths"]:
+            if snapshot["removed_paths"] or snapshot["merged_alias_paths"]:
                 invalidate_image_query_cache()
                 app_cache.clear()
             self._notify(snapshot)
@@ -352,6 +361,28 @@ class ImagePathCleanup:
             return _CleanupReview(token_urlsafe(24), generation, staged, impact)
         finally:
             conn.close()
+
+    def _merge_aliases(self) -> None:
+        """Remove alias duplicate locations; a failure must not fail the path check."""
+        merged = 0
+        try:
+            while not self._stop_event.is_set():
+                if not self._wait_until_idle():
+                    return
+                with self._work_slot() as admitted:
+                    if not admitted:
+                        self._stop_event.wait(0.25)
+                        continue
+                    conn = get_conn()
+                    try:
+                        merged = merge_alias_locations(conn, should_stop=self._stop_event.is_set)
+                    finally:
+                        conn.close()
+                break
+        except Exception:
+            logger.exception("Could not merge symlink alias image locations")
+        with self._lock:
+            self._state["merged_alias_paths"] = merged
 
     def _apply_review(self, review: _CleanupReview) -> None:
         removed_paths, removed_images, face_ids = self._remove_missing(review, self._stop_event)

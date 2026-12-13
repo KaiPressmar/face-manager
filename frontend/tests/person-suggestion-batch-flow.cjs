@@ -19,7 +19,7 @@ module.exports = async function personSuggestionBatchFlow(browser, errors, newPa
   const lastPreview = new Promise((resolve) => { releaseLastPreview = resolve; });
 
   try {
-    await page.route('**/api/person-suggestions', (route) => route.fulfill({
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) => route.fulfill({
       headers: {
         'X-Person-Suggestions-Pending': submissions.length === 1 ? '1' : '0',
         'X-Person-Suggestions-Reviewable': '1',
@@ -144,7 +144,7 @@ async function personSuggestionDetailConflictFlow(browser, errors, newPage, webB
   let releaseLastPreview;
   const lastPreview = new Promise((resolve) => { releaseLastPreview = resolve; });
   try {
-    await page.route('**/api/person-suggestions', (route) => route.fulfill({ json: saved ? [] : [proposal] }));
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) => route.fulfill({ json: saved ? [] : [proposal] }));
     await page.route('**/api/review-suggestions', (route) => route.fulfill({ json: [] }));
     await page.route(/\/api\/faces\/110[0-3]\/crop\?/, async (route) => {
       if (new URL(route.request().url()).pathname.endsWith('/1103/crop')) await lastPreview;

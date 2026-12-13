@@ -333,6 +333,7 @@ class SettingsApiTest(unittest.TestCase):
             sort_direction="desc",
             limit=100,
             offset=0,
+            allow_prefix=False,
         )
         count_filename_rename_candidates.assert_called_once_with(
             folders=["/photos"],
@@ -377,6 +378,7 @@ class SettingsApiTest(unittest.TestCase):
             sort_direction="desc",
             limit=25,
             offset=0,
+            allow_prefix=True,
         )
         count_filename_rename_candidates.assert_not_called()
         list_available_image_persons.assert_called_once_with(["/photos"])

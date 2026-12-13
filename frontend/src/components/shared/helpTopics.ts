@@ -37,9 +37,13 @@ export const introduction: readonly HelpStep[] = [
   },
   {
     title: "Importe verfolgen",
-    text: "Unter Aktivitäten siehst du, wie weit ein Import ist und welche Fotos hinzugefügt wurden. Währenddessen kannst du weiterarbeiten.",
+    text: "Hier siehst du, wie weit ein Import ist und welche Fotos hinzugefügt wurden. Währenddessen kannst du weiterarbeiten. Klicke auf „Aktivitäten“, wenn du Details sehen willst.",
     anchors: ["activities"],
-    action: openActivities,
+  },
+  {
+    title: "Bilder finden",
+    text: "Im Suchfeld findest du Fotos nach Dateiname oder Ordner. Mit „Filter und Sortierung“ grenzt du nach Personen, Alben oder Aufnahmezeitraum ein.",
+    anchors: ["photo-search", "photo-filters"],
   },
   {
     title: "Gesichtern Namen geben",
@@ -48,10 +52,20 @@ export const introduction: readonly HelpStep[] = [
     action: openReview,
   },
   {
+    title: "Personenprofil",
+    text: "Wähle in der Personenübersicht eine Person. Im Profil siehst du ihre Fotos und kannst Namen pflegen, Vorschläge prüfen und Gesichter korrigieren, die nicht zu ihr gehören.",
+    anchors: ["nav-people"],
+  },
+  {
     title: "Fotos auf der Karte finden",
     text: "Auf der Karte findest du Fotos mit gespeichertem Aufnahmeort. Aus einer Auswahl kannst du ein Reisealbum oder eine Seite fürs Fotobuch gestalten.",
     anchors: ["nav-map"],
     action: { destination: "map", label: "Karte öffnen" },
+  },
+  {
+    title: "Einstellungen",
+    text: "Unter „Mehr“ findest du „Einstellungen“. Dort wählst du zuerst die Darstellung. Weiter unten sicherst du deine Bibliothek, prüfst Updates und findest die Erkennungseinstellungen „Für Fortgeschrittene“.",
+    anchors: ["nav-settings", "nav-more"],
   },
 ];
 
@@ -62,8 +76,8 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Ordner importieren",
-        text: "Öffne „Bilder hinzufügen“ über das Plus in der Kopfleiste und nutze „Ordner auswählen“. Prüfe die Liste und starte den Import. In den Aktivitäten kannst du den Fortschritt verfolgen.",
-        note: "Mit Strg+O öffnest du die Importauswahl. In der Desktop-App kannst du Ordner aus dem Dateimanager ablegen. Einen eingegebenen Pfad übernimmst du mit „Zur Liste hinzufügen“.",
+        text: "Öffne „Bilder hinzufügen“ über das Plus in der Kopfleiste und nutze „Ordner auswählen“. Prüfe die Liste und starte den Import mit „Ordner importieren“ (bei mehreren Ordnern steht dort die Anzahl). In den Aktivitäten kannst du den Fortschritt verfolgen.",
+        note: "Mit Strg+O öffnest du die Importauswahl. In der Desktop-App kannst du Ordner aus dem Dateimanager ablegen. Einen eingegebenen Pfad kannst du mit „Ordner importieren“ direkt starten oder mit „Zur Liste hinzufügen“ erst sammeln.",
         action: openImport,
         anchors: ["import"],
       },
@@ -75,7 +89,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Aufnahmezeitraum eingrenzen",
-        text: "Öffne „Filter und Sortierung“ und wähle unter „Zeitraum“ ein Start- und Enddatum. Du kannst auch nur eine Grenze setzen, um Fotos ab oder bis zu einem bestimmten Datum zu sehen.",
+        text: "Öffne „Filter und Sortierung“ und wähle unter „Zeitraum“ ein Start- und Enddatum. Du kannst auch nur eine Grenze setzen, um Fotos ab oder bis zu einem bestimmten Datum zu sehen. Unter „Nur Monat anzeigen (nach Aufnahmedatum)“ wählst du Monat und Jahr und zeigst mit „Nur diesen Monat anzeigen“ nur diesen Monat an. Die „Zeitleiste“ springt dagegen zu einem Monat des Dateidatums, nach dem die Fotoliste sortiert ist; es kann vom Aufnahmedatum abweichen.",
         emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du den Zeitraum bei den Filtern.",
         anchors: ["photo-dates", "photo-filters"],
       },
@@ -91,6 +105,13 @@ export const helpTopics: Record<HelpTopic, Topic> = {
         note: "In der Galerie setzt oder entfernst du das Herz mit der Taste F. Auch auf der Karte und im Personenprofil kannst du dich auf Favoriten beschränken.",
         emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, findest du den Favoritenfilter neben den Alben.",
         anchors: ["photo-favorites", "photo-search"],
+      },
+      {
+        title: "Mehrere Fotos auswählen",
+        text: "Wähle „Fotos auswählen“ und markiere Fotos. Unter „Mehr“ wählst du mit „Bisher gezeigte N wählen“ die aktuell geladenen Fotos. „Alle N Treffer wählen“ nimmt alle Treffer der Suche oder des Filters dazu, auch wenn sie noch nicht angezeigt werden.",
+        note: "Bei sehr vielen Treffern begrenzt Face Manager die Auswahl und nennt die Zahl im Button.",
+        emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, kannst du Fotos auswählen.",
+        anchors: ["photo-search"],
       },
       {
         title: "Fotos auf einem anderen Gerät öffnen",
@@ -112,21 +133,21 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Gesichter prüfen",
-        text: "Öffne „Personen“, um nach Namen zu suchen. Unter „Fotos“ und „Gesichter korrigieren“ siehst du passende neue Gesichter und auffällige bestehende Zuordnungen. „Vorschläge“ und „Prüfhinweise“ öffnen die vollständigen Ansichten für diese Person. „Auffälligste zuerst“ zeigt die Gesichter, die am wenigsten zur Person passen, und lässt dich sie zur richtigen Person verschieben oder entfernen. Für die ganze Bibliothek wählst du in der Personenübersicht „Gesichter prüfen“.",
+        text: "Öffne „Personen“, um nach Namen zu suchen. Unter „Fotos“ und „Gesichter korrigieren“ siehst du passende neue Gesichter und mögliche Fehler bei bestehenden Zuordnungen. „Vorschläge“ und „Zu prüfen“ öffnen die vollständigen Ansichten für diese Person. „Unsicherste zuerst“ zeigt die Gesichter, die am wenigsten zur Person passen, und lässt dich sie zur richtigen Person verschieben oder entfernen. Für die ganze Bibliothek wählst du in der Personenübersicht „Gesichter prüfen“; seltener gebrauchte Bereiche wie „Mögliche Fehler“ und „Alle Zuordnungen“ stehen dort unter „Mehr“. Ein „?“ neben einem Begriff erklärt ihn in einem Satz.",
         anchors: ["review-entry", "suggestions", "nav-people"],
         advance: { destination: "suggestions", label: "Vorschläge öffnen und weiter" },
       },
       {
         title: "Namensvorschläge prüfen",
-        text: "Unter „Vorschläge“ zeigt „Pro Person“ alle Gesichter, die zu einer Person passen, vorausgewählt auf einer Karte. Wähle Unpassendes per Klick oder Leertaste ab, mit X eine ganze Gruppe, und ordne den Rest mit Enter zu. „Nicht diese Person“ schlägt die abgewählten Gesichter nicht erneut vor. Unter „Auffällige Zuordnungen“ vergleichst und korrigierst du bestehende Zuordnungen anhand der Originalfotos.",
-        note: "J und K springen zur nächsten oder vorigen Gruppe. Liegen viele der ausgewählten Gesichter in Gruppen, die noch nicht geladen sind, fragt Face Manager vor dem Zuordnen nach und bietet „Nur geladene zuordnen“ an. Nach dem Zuordnen macht „Zuordnung rückgängig“ (oder Strg+Z) die Änderung rückgängig. Unter „Einzelne Gruppen“ prüfst du Vorschläge Gruppe für Gruppe und nutzt „Person suchen“ oder „Sortierung“. Bei einem Widerspruch führt „Ersten Widerspruch anzeigen“ zum ersten betroffenen Ausschnitt.",
+        text: "Unter „Vorschläge“ zeigt „Pro Person“ alle Gesichter, die zu einer Person passen, vorausgewählt auf einer Karte. Wähle Unpassendes per Klick oder Leertaste ab, mit X eine ganze Gruppe, und ordne den Rest mit Enter zu. „Nicht diese Person“ schlägt die abgewählten Gesichter nicht erneut vor. Unter „Mehr“ und „Mögliche Fehler“ vergleichst und korrigierst du bestehende Zuordnungen anhand der Originalfotos.",
+        note: "J und K springen zur nächsten oder vorigen Gruppe. Hast du viele der ausgewählten Gesichter noch nicht gesehen, etwa weil sie weiter unten oder in noch nicht geladenen Gruppen liegen, fragt Face Manager vor dem Zuordnen nach und bietet „Nur gesehene zuordnen“ an. Nach dem Zuordnen macht „Zuordnung rückgängig“ (oder Strg+Z) die Änderung rückgängig. Unter „Einzelne Gruppen“ prüfst du Vorschläge Gruppe für Gruppe und nutzt „Person suchen“ oder „Sortierung“. Bei einem Widerspruch führt „Ersten Widerspruch anzeigen“ zum ersten betroffenen Ausschnitt.",
         anchors: ["suggestions"],
         advance: { destination: "unnamed", label: "Ohne Namen öffnen und weiter" },
       },
       {
         title: "Gesichter zuordnen",
-        text: "Öffne unter „Ohne Namen“ eine Gruppe. Markiere die passenden Gesichter, suche die Person oder lege sie neu an. Prüfe vor dem Bestätigen, wie viele Gesichter ausgewählt sind. Gib den Namen frei ein, zum Beispiel „Anna Müller“. Unter „Person verwalten“ pflegst du Vorname, Nachname und Spitzname getrennt. Überall erscheint ein kurzer Name: der Spitzname oder Vorname, bei gleichen Vornamen mit dem Anfang des Nachnamens, etwa „Anna M.“. Der vollständige Name steht im Tooltip und im Profil.",
-        note: "Mit „Größe“ und „Reihenfolge“ findest du etwa einzelne Gesichter schneller. Über die Häkchen vor den Gruppen ordnest du mehrere Gruppen auf einmal zu oder sortierst sie aus. Mit J und K springst du zur nächsten oder vorigen Gruppe, Leertaste oder X wählt die ganze Gruppe aus, Strg+Z oder „Zuordnung rückgängig“ in der Erfolgsmeldung macht die letzte Änderung rückgängig. Schlägt Face Manager für die ausgewählten Gesichter eine Person vor, übernimmst du sie mit Enter. Passt beim Tippen im Namensfeld genau eine vorhandene Person, nimmt Enter diese Person. Fehlt ein Gesicht? Öffne das Foto, wähle „Gesicht markieren“ und zeichne einen Rahmen oder tippe zwei Ecken an.",
+        text: "Öffne unter „Ohne Namen“ eine Gesichtsgruppe, also Gesichter, die Face Manager als ähnlich erkannt hat. Markiere die passenden Gesichter, suche die Person oder lege sie neu an. Prüfe vor dem Bestätigen, wie viele Gesichter ausgewählt sind. Ohne Auswahl gilt der Name für die ganze Gruppe; mit einer Auswahl nur für die markierten Gesichter. Gib den Namen frei ein, zum Beispiel „Anna Müller“. Auch Namen mit Verwandtschaftswort wie „Tante Berta“ nimmt Face Manager an, ohne sie zur Namensprüfung zu markieren. Unter „Person verwalten“ pflegst du Vorname, Nachname und Spitzname getrennt. Überall erscheint ein kurzer Name: der Spitzname oder Vorname, bei gleichen Vornamen mit dem Anfang des Nachnamens, etwa „Anna M.“. Der vollständige Name steht im Tooltip und im Profil.",
+        note: "Mit „Größe“ und „Reihenfolge“ findest du etwa einzelne Gesichter schneller. Über die Häkchen vor den Gruppen ordnest du mehrere Gruppen auf einmal zu oder sortierst sie aus. Unter „Aus der Auswahl nehmen“ entfernst du markierte Gesichter aus der Gruppe oder legst sie als unbekannt oder ‚kein Gesicht‘ ab; abgelegte Gesichter findest du unter „Aussortiert“. Mit J und K springst du zur nächsten oder vorigen Gruppe, Leertaste oder X wählt die ganze Gruppe aus, Strg+Z oder „Zuordnung rückgängig“ in der Erfolgsmeldung macht die letzte Änderung rückgängig. Schlägt Face Manager für die Gruppe oder Auswahl eine Person vor, übernimmst du sie mit „Das ist …“ oder mit Enter. Passt beim Tippen im Namensfeld genau eine vorhandene Person, nimmt Enter diese Person. Fehlt ein Gesicht? Öffne das Foto, wähle „Gesicht markieren“ und zeichne einen Rahmen oder tippe zwei Ecken an.",
         anchors: ["unnamed"],
       },
     ],
@@ -220,7 +241,8 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Daten und Wartung öffnen",
-        text: "Unter „Daten und Wartung“ kannst du eine Sicherung erstellen oder wiederherstellen und die Speicherorte deiner Bibliothek prüfen.",
+        text: "Die Einstellungen beginnen mit „Darstellung“ (Farbschema und Akzentfarbe), danach folgen „Dateinamen“, „Erkennung und Gruppierung“ (nur „Für Fortgeschrittene“), „Updates“ und „Daten und Wartung“. Unter „Daten und Wartung“ kannst du eine Sicherung erstellen oder wiederherstellen und die Speicherorte deiner Bibliothek prüfen.",
+        note: "„Gesichtsgruppen jetzt neu ordnen“ fragt vorher nach. Bei großen Bibliotheken kann es Minuten bis Stunden dauern. Du kannst währenddessen weiterarbeiten. Ordnest du Gesichter zu, unterbricht das die Neuordnung, und sie startet nicht von selbst neu.",
         anchors: ["maintenance"],
         advance: { destination: "maintenance", label: "Daten und Wartung öffnen und weiter" },
       },
@@ -237,10 +259,15 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Aktivitäten ansehen",
-        text: "Unter „Aktuell“ findest du laufende Aufgaben und unter „Zuletzt beendet“ die Ergebnisse. Ausgelassene Bildformate stehen im Importergebnis. Unter „Betroffene Pfade ansehen“ siehst du die beim Import erfassten Fehler.",
-        note: "Öffne nach dem Import „Fotos ansehen“ oder „Neue Gesichter prüfen“. Unter „Hardware“ siehst du, ob Face Manager den Prozessor oder die Grafikkarte zur Erkennung verwendet.",
+        text: "Unter „Aktuell“ findest du laufende Aufgaben und unter „Zuletzt beendet“ die Ergebnisse. Ausgelassene Bildformate stehen im Importergebnis. Unter „Betroffene Pfade ansehen“ siehst du die beim Import erfassten Fehler. Screenreader melden, wenn Hintergrundaufgaben starten oder alle abgeschlossen sind.",
+        note: "Öffne nach dem Import „Fotos ansehen“ oder „Neue Gesichter prüfen“. Hintergrundaufgaben wie das Ordnen von Gesichtsgruppen oder das Vorbereiten von Bildvorschauen kannst du mit „Anhalten“ stoppen; nur Importe brechen mit „Abbrechen“ ab. Ändert eine Zuordnung von dir eine laufende Gruppierung, steht dort „Pausiert wegen deiner Änderung – wird automatisch fortgesetzt“. Unter „Rechenleistung“ siehst du, ob Face Manager den Prozessor oder die Grafikkarte zur Erkennung verwendet.",
         anchors: ["activities"],
         action: openActivities,
+      },
+      {
+        title: "Navigation und Hilfe",
+        text: "Wähle einen Bereich in der Hauptnavigation, um seine Übersicht zu öffnen. Die Pfeile neben dem Bereichsnamen führen zu früheren Ansichten. Unter „Hilfe“ findest du diese Tipps und die Rundtour jederzeit wieder.",
+        anchors: ["help"],
       },
     ],
   },

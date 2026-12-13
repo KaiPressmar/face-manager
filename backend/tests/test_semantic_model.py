@@ -5,11 +5,14 @@ from io import BytesIO
 from pathlib import Path
 import shutil
 import sqlite3
+import sys
 import tempfile
+import types
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
+import numpy as np
 from fastapi import HTTPException
 
 from backend.api import semantic_search
@@ -173,6 +176,65 @@ class SemanticModelTest(unittest.TestCase):
         asset.assert_not_called()
         session.assert_not_called()
         self.assertEqual(reservations, [("semantic-text-model", 1280), ("semantic-image-model", 512)])
+
+    def test_prepare_text_loads_the_text_tower_once_and_search_reuses_it(self):
+        reservations = []
+
+        @contextmanager
+        def reserve(name, memory_mib):
+            reservations.append(name)
+            yield True
+
+        class Tokens:
+            ids = [1, 2, 3]
+
+        class Tokenizer:
+            enabled = []
+
+            @classmethod
+            def from_str(cls, content):
+                return cls()
+
+            def token_to_id(self, token):
+                return 0
+
+            def enable_truncation(self, **kwargs):
+                self.enabled.append("truncation")
+
+            def enable_padding(self, **kwargs):
+                self.enabled.append("padding")
+
+            def encode_batch(self, texts):
+                return [Tokens() for _ in texts]
+
+        class Input:
+            shape = [1, 64]
+
+        class Session:
+            runs = 0
+
+            def get_inputs(self):
+                return [Input()]
+
+            def run(self, outputs, inputs):
+                type(self).runs += 1
+                return [np.ones((1, 768), dtype=np.float32)]
+
+        encoder = semantic_model.SemanticEncoder(self.root, reserve)
+        fake_tokenizers = types.SimpleNamespace(Tokenizer=Tokenizer)
+        with (
+            patch.dict(sys.modules, {"tokenizers": fake_tokenizers}),
+            patch.object(semantic_model, "_verified_asset", return_value=b"{}") as asset,
+            patch.object(semantic_model, "_create_session", return_value=Session()) as create,
+        ):
+            encoder.prepare_text()
+            encoder.prepare_text()
+            self.assertEqual(Session.runs, 0)  # Preparing runs no inference.
+            self.assertEqual(encoder.encode_text(["Hund"]).shape, (1, 768))
+        self.assertEqual(reservations, ["semantic-text-model"])
+        create.assert_called_once()
+        self.assertEqual(asset.call_count, 2)  # Tokenizer and text tower, once each.
+        self.assertIsNone(encoder._image)  # The image tower stays unloaded.
 
     def test_pinned_download_checks_length_digest_and_preserves_a_valid_model(self):
         class FakeResponse(BytesIO):

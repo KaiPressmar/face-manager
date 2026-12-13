@@ -1,8 +1,11 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
-  faceCropUrl, type PersonSuggestion, type PersonSuggestionDecision, type PersonSuggestionPhotoConflict, type ReviewSuggestion,
+  faceCropUrl, type PersonSuggestion, type PersonSuggestionDecision, type PersonSuggestionPhotoConflict,
+  type PersonSuggestionSummary, type ReviewSuggestion,
 } from "../../utils/api";
+import { formatCount } from "../../utils/germanFormatting";
+import { hasSuggestionFaces, type PersonSuggestionDetail } from "./usePersonSuggestionDetail";
 import type { ReviewProposal } from "../../utils/navigation";
 import { comparePersons, matchesPerson, usePersonLabeler, usePersonStore } from "../../utils/personNames";
 import ReviewPersonSort, { type PersonSort } from "./ReviewPersonSort";
@@ -11,7 +14,22 @@ import "./review-workflow.css";
 interface Props {
   openProposal?: ReviewProposal;
   onNavigateProposal: (target?: ReviewProposal) => void;
-  personSuggestions: PersonSuggestion[];
+  /** Loaded pages of the list; their items carry previews, not every face. */
+  personSuggestions: PersonSuggestionSummary[];
+  /** Listed person suggestions in all, loaded or not. */
+  personSuggestionTotal?: number;
+  /** Further pages can be loaded. */
+  morePersonSuggestions?: boolean;
+  loadingMorePersonSuggestions?: boolean;
+  loadMoreError?: string | null;
+  /** Asks for at least `count` loaded person suggestions. */
+  onLoadMorePersonSuggestions?: (count: number) => void;
+  /** Search and sorting by person need the whole list. */
+  onNeedAllPersonSuggestions?: (needed: boolean) => void;
+  /** The opened person proposal read with all its faces. */
+  openPersonSuggestion?: PersonSuggestionDetail;
+  /** False while another view covers the inbox: it keeps its state but renders nothing (#317). */
+  shown?: boolean;
   personScoped?: boolean;
   reviewSuggestions: ReviewSuggestion[];
   busy: boolean;
@@ -23,7 +41,7 @@ interface Props {
   onOpenFace?: (faceId: number, proposalToken: string, opener: HTMLButtonElement) => void;
   onAcceptSelectedPeople: (decisions: PersonSuggestionDecision[],
     onPhotoConflict: ReportPhotoConflict) => Promise<boolean>;
-  onDismissPerson: (item: PersonSuggestion) => Promise<boolean>;
+  onDismissPerson: (item: PersonSuggestionSummary) => Promise<boolean>;
   onAcceptReview: (suggestions: ReviewSuggestion[]) => Promise<boolean>;
   onDismissReview: (item: ReviewSuggestion) => Promise<boolean>;
   onOpenNewFaces: () => void;
@@ -50,8 +68,8 @@ const personKey = (item: Pick<PersonSuggestion, "cluster_id" | "proposal_token">
 const archiveKey = (item: ReviewSuggestion) =>
   JSON.stringify([item.library_id, item.cluster_id, item.review_status, item.face_count, item.support_count, item.preview_face_ids]);
 
-function groupByPerson(suggestions: PersonSuggestion[]) {
-  const groups = new Map<number, PersonSuggestion[]>();
+function groupByPerson(suggestions: PersonSuggestionSummary[]) {
+  const groups = new Map<number, PersonSuggestionSummary[]>();
   for (const suggestion of suggestions) {
     const group = groups.get(suggestion.person_id);
     if (group) group.push(suggestion);
@@ -73,7 +91,7 @@ function focusFirstConflict(container: HTMLElement | null) {
 }
 
 function personDecision(
-  item: PersonSuggestion, face_ids: number[], scope: PersonSuggestionDecision["scope"],
+  item: Pick<PersonSuggestion, "cluster_id" | "person_id" | "proposal_token">, face_ids: number[], scope: PersonSuggestionDecision["scope"],
 ): PersonSuggestionDecision {
   return { cluster_id: item.cluster_id, person_id: item.person_id, proposal_token: item.proposal_token, face_ids, scope };
 }
@@ -179,8 +197,12 @@ const archiveLabel = (item: ReviewSuggestion) =>
   item.review_status === "not_face" ? "Kein Gesicht" : "Unbekannte Person";
 
 type Proposal =
-  | { kind: "person"; item: PersonSuggestion }
+  | { kind: "person"; item: PersonSuggestionSummary }
   | { kind: "archive"; item: ReviewSuggestion };
+
+/** A person proposal can be reviewed in detail only with all its faces. */
+const reviewable = (proposal: Proposal | undefined): proposal is Proposal =>
+  !!proposal && (proposal.kind === "archive" || hasSuggestionFaces(proposal.item));
 
 const itemKey = (proposal: Proposal) => proposal.kind === "person" ? personKey(proposal.item) : archiveKey(proposal.item);
 const targetMatches = (proposal: Proposal, target: ReviewProposal) =>
@@ -473,7 +495,9 @@ function QueuePhotos({ ids, loads, attempts, onLoad }: {
 
 const ReviewInbox: React.FC<Props> = ({
   openProposal, onNavigateProposal,
-  personSuggestions, personScoped, reviewSuggestions, busy, personSuggestionsBlocked, loading, error, onRetry, onOpenCluster, onOpenFace,
+  personSuggestions, personSuggestionTotal, morePersonSuggestions = false, loadingMorePersonSuggestions = false, loadMoreError,
+  onLoadMorePersonSuggestions, onNeedAllPersonSuggestions, openPersonSuggestion, shown = true,
+  personScoped, reviewSuggestions, busy, personSuggestionsBlocked, loading, error, onRetry, onOpenCluster, onOpenFace,
   onAcceptSelectedPeople, onDismissPerson, onAcceptReview, onDismissReview, onOpenNewFaces,
 }) => {
   const labelOf = usePersonLabeler();
@@ -494,6 +518,9 @@ const ReviewInbox: React.FC<Props> = ({
   const queueRef = useRef<HTMLDivElement>(null);
   const batchRef = useRef<HTMLElement>(null);
   const jumpToConflictRef = useRef<HTMLButtonElement>(null);
+  const loadMoreRef = useRef<HTMLButtonElement>(null);
+  /** Row to focus once „Weitere … anzeigen“ has loaded the next page. */
+  const pendingQueueFocus = useRef<number | null>(null);
   const returnToBatchOpener = useRef<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const openerRef = useRef<{ button: HTMLButtonElement; next: HTMLButtonElement | undefined; scrollTop: number } | null>(null);
@@ -529,16 +556,62 @@ const ReviewInbox: React.FC<Props> = ({
   const shownPersonGroups = groupByPerson(shownPeople);
   const batchPerson = batchPersonId === null ? undefined : personGroups.get(batchPersonId)?.[0];
   const shownArchive = personScoped || query ? [] : reviewSuggestions.slice(0, visibleReviewCount);
-  const current = openProposal ? proposals.find((proposal) => targetMatches(proposal, openProposal)) : undefined;
-  const detail = openProposal && detailSnapshot && targetMatches(detailSnapshot, openProposal) ? detailSnapshot : current;
+  // The list is ordered by person: only the person loaded last can continue on the next page.
+  const lastLoadedPersonId = personSuggestions[personSuggestions.length - 1]?.person_id;
+  const partialPersonId = morePersonSuggestions ? lastLoadedPersonId : undefined;
+  const queueContinues = morePersonSuggestions && (batchPersonId === null ? !query : batchPersonId === lastLoadedPersonId);
+  const canShowMorePeople = visibleCount < personQueue.length || queueContinues;
+  const listedCurrent = openProposal ? proposals.find((proposal) => targetMatches(proposal, openProposal)) : undefined;
+  const openedPerson = openProposal?.kind === "person" && openPersonSuggestion && openPersonSuggestion.status !== "idle"
+    ? openPersonSuggestion : undefined;
+  // An opened person proposal is read on its own with all its faces; the list row only tells whether it is current.
+  const current: Proposal | undefined = !openedPerson ? listedCurrent
+    : openedPerson.status === "ready" && openedPerson.item ? { kind: "person", item: openedPerson.item }
+      : openedPerson.status === "missing" ? undefined : listedCurrent;
+  const snapshotMatches = openProposal && detailSnapshot && targetMatches(detailSnapshot, openProposal) && reviewable(detailSnapshot);
+  const detail = snapshotMatches ? detailSnapshot : reviewable(current) ? current : undefined;
 
   useLayoutEffect(() => {
     if (!openProposal) {
       if (detailSnapshot) setDetailSnapshot(undefined);
-    } else if (current && (!detailSnapshot || !targetMatches(detailSnapshot, openProposal))) {
+    } else if (reviewable(current) && (!detailSnapshot || !targetMatches(detailSnapshot, openProposal) || !reviewable(detailSnapshot))) {
       setDetailSnapshot(current);
     }
   }, [openProposal, current, detailSnapshot]);
+
+  // Search and sorting by person must see every suggestion, not just the loaded pages.
+  const needsAll = !personScoped && (!!query || personSort !== "default");
+  useEffect(() => {
+    onNeedAllPersonSuggestions?.(needsAll);
+  }, [needsAll, onNeedAllPersonSuggestions]);
+  useEffect(() => () => onNeedAllPersonSuggestions?.(false), [onNeedAllPersonSuggestions]);
+
+  const requestMorePeople = () => onLoadMorePersonSuggestions?.(personSuggestions.length + CARD_BATCH_SIZE);
+  // Fetch the next page shortly before the shown rows run out, so „Weitere … anzeigen“ answers at once.
+  const prefetchMore = queueContinues && !loadMoreError && !loadingMorePersonSuggestions
+    && visibleCount + CARD_BATCH_SIZE > personQueue.length;
+  useEffect(() => {
+    const button = loadMoreRef.current;
+    if (!prefetchMore || !button || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) requestMorePeople();
+    }, { rootMargin: "400px 0px" });
+    observer.observe(button);
+    return () => observer.disconnect();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- requestMorePeople only reads the current length
+  }, [prefetchMore, personSuggestions.length]);
+
+  useLayoutEffect(() => {
+    const index = pendingQueueFocus.current;
+    if (index === null) return;
+    const next = personQueue[index];
+    if (!next) {
+      if (!queueContinues || loadMoreError) pendingQueueFocus.current = null;
+      return;
+    }
+    pendingQueueFocus.current = null;
+    focusQueueRow(`person:${next.cluster_id}:${next.person_id}`);
+  });
 
   useLayoutEffect(() => {
     if (batch) batchRef.current?.focus();
@@ -667,7 +740,7 @@ const ReviewInbox: React.FC<Props> = ({
       next: buttons[index + 1] ?? buttons[index - 1],
       scrollTop: rootRef.current?.closest<HTMLElement>(".page-content")?.scrollTop ?? 0,
     };
-    setDetailSnapshot(proposal);
+    setDetailSnapshot(reviewable(proposal) ? proposal : undefined);
     onNavigateProposal({ kind: proposal.kind, clusterId: proposal.item.cluster_id });
   };
   const toggleBatch = (kind: ReviewProposal["kind"], personId: number | null = null) => {
@@ -772,6 +845,9 @@ const ReviewInbox: React.FC<Props> = ({
     );
   };
 
+  // Hidden behind another view: keep every state above, render nothing (no hidden images, #317).
+  if (!shown) return null;
+
   return (
     <div ref={rootRef} className="review-inbox" aria-busy={busy || (loading && !proposals.length && !error)}>
       <div ref={queueRef} hidden={!!openProposal} className="review-queue">
@@ -798,13 +874,13 @@ const ReviewInbox: React.FC<Props> = ({
             : personSuggestionsBlocked ? "Vorschläge werden nach geänderten Prüfdaten aktualisiert."
               : "Vorschläge werden aktualisiert. Vorhandene Vorschläge kannst du weiter prüfen."}
         </p>}
-        {!query && !proposals.length && !loading && !error && (
+        {!query && !proposals.length && !loading && !loadingMorePersonSuggestions && !morePersonSuggestions && !error && (
           <section className="review-inbox-empty">
             <h2 ref={headingRef} tabIndex={-1}>{personScoped ? "Keine passenden Gesichter vorgeschlagen" : "Keine Vorschläge offen"}</h2>
             {!personScoped && <button className="primary-button" onClick={onOpenNewFaces} type="button">Ohne Namen öffnen</button>}
           </section>
         )}
-        {query && !groupedOrder.length && !loading && !error &&
+        {query && !groupedOrder.length && !loading && !loadingMorePersonSuggestions && !morePersonSuggestions && !error &&
           <p role="status">Keine Vorschläge für diese Suche.</p>}
         {batch && (
           <section ref={batchRef} tabIndex={-1} className="review-inbox-bulk" aria-label="Sammelbestätigung">
@@ -872,12 +948,15 @@ const ReviewInbox: React.FC<Props> = ({
             <div className="review-queue__items">
               {[...shownPersonGroups].map(([personId, items]) => {
                 const total = personGroups.get(personId)?.length ?? items.length;
-                if (total === 1) return row({ kind: "person", item: items[0] });
+                // The person loaded last may continue on the next page.
+                const partial = personId === partialPersonId;
+                if (total === 1 && !partial) return row({ kind: "person", item: items[0] });
                 const name = labelOf(items[0].person_name);
                 return (
                   <section key={personId} className="review-queue__person" aria-label={`Vorschläge für ${name}`}>
                     <header className="review-queue__person-heading">
-                      <div><h3>{name}</h3><span>{total} Vorschläge</span></div>
+                      <div><h3>{name}</h3><span>{partial ? `mindestens ${formatCount(total)}` : formatCount(total)}
+                        {total === 1 && !partial ? " Vorschlag" : " Vorschläge"}</span></div>
                       {!batch && personGroups.get(personId)?.some((item) => batchEligible({ kind: "person", item })) && (
                         <button type="button" className="secondary-button" disabled={blocked}
                           data-batch-opener={`person-${personId}`}
@@ -893,14 +972,25 @@ const ReviewInbox: React.FC<Props> = ({
                 );
               })}
             </div>
-            {visibleCount < personQueue.length && (
-              <button className="review-inbox-load-more" type="button"
+            {canShowMorePeople && (
+              <button ref={loadMoreRef} className="review-inbox-load-more" type="button"
+                disabled={visibleCount >= personQueue.length && loadingMorePersonSuggestions}
                 onClick={() => {
                   const next = personQueue[visibleCount];
                   const showMore = batchPersonId === null ? setVisiblePersonCount : setVisibleBatchPersonCount;
-                  showMore((count) => count + CARD_BATCH_SIZE);
-                  focusQueueRow(`person:${next.cluster_id}:${next.person_id}`);
-                }}>Weitere Personenvorschläge anzeigen</button>
+                  if (visibleCount + CARD_BATCH_SIZE > personQueue.length && queueContinues) requestMorePeople();
+                  if (visibleCount < personQueue.length) showMore((count) => count + CARD_BATCH_SIZE);
+                  if (next) focusQueueRow(`person:${next.cluster_id}:${next.person_id}`);
+                  else pendingQueueFocus.current = visibleCount;
+                }}>{visibleCount >= personQueue.length && loadingMorePersonSuggestions ? "Weitere Personenvorschläge werden geladen …"
+                  : loadMoreError && visibleCount >= personQueue.length ? "Weitere Personenvorschläge erneut laden"
+                    : "Weitere Personenvorschläge anzeigen"}</button>
+            )}
+            {loadMoreError && <p className="review-workflow-feedback" role="alert">{loadMoreError}</p>}
+            {personSuggestionTotal !== undefined && batchPersonId === null && !query && personSuggestionTotal > shownPeople.length && (
+              <p className="review-queue__count">
+                {formatCount(shownPeople.length)} von {formatCount(personSuggestionTotal)} Personenvorschlägen angezeigt
+              </p>
             )}
           </section>
         )}
@@ -945,8 +1035,11 @@ const ReviewInbox: React.FC<Props> = ({
           <button type="button" className="review-person-detail__back" onClick={() => onNavigateProposal()}>
             <span aria-hidden="true">← </span>Zu den Vorschlägen
           </button>
-          <p role={error ? "alert" : "status"}>{error ?? (loading ? "Vorschlag wird geladen …" : "Dieser Vorschlag ist nicht mehr offen.")}</p>
-          {error && <button type="button" className="secondary-button" onClick={onRetry}>Erneut laden</button>}
+          <p role={error || openedPerson?.status === "error" ? "alert" : "status"}>{error
+            ?? (openedPerson?.status === "error" ? "Der Vorschlag konnte nicht geladen werden."
+              : loading || (current && !reviewable(current)) ? "Vorschlag wird geladen …" : "Dieser Vorschlag ist nicht mehr offen.")}</p>
+          {(error || openedPerson?.status === "error") &&
+            <button type="button" className="secondary-button" onClick={onRetry}>Erneut laden</button>}
         </section>
       ))}
     </div>

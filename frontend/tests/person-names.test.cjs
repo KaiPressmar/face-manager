@@ -97,3 +97,14 @@ test('assignment target: matches without an exact person never default to creati
   assert.deepEqual(resolveAssignmentTarget(people, 'Neue Person'), { exact: undefined, candidates: [] });
   assert.deepEqual(resolveAssignmentTarget(people, '   '), { exact: undefined, candidates: [] });
 });
+
+test('recent people come first in recency order, the rest keeps its order', () => {
+  const { orderWithRecent, pushRecentPersonId } = load('src/utils/personNameCore.ts');
+  const people = [anna, hanni, oma];
+  assert.deepEqual(orderWithRecent(people, [3, 1]).map((p) => p.id), [3, 1, 2]);
+  assert.deepEqual(orderWithRecent(people, [99, 2, 2]).map((p) => p.id), [2, 1, 3]);
+  assert.deepEqual(orderWithRecent(people, []).map((p) => p.id), [1, 2, 3]);
+  assert.deepEqual(orderWithRecent(people, [99]).map((p) => p.id), [1, 2, 3]);
+  assert.deepEqual(pushRecentPersonId([1, 2, 3, 4, 5], 3), [3, 1, 2, 4, 5]);
+  assert.deepEqual(pushRecentPersonId([1, 2, 3, 4, 5], 9), [9, 1, 2, 3, 4]);
+});

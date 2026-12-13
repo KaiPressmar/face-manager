@@ -47,6 +47,12 @@
   justify-content: space-between;
 }
 
+.assignment-review__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .assignment-review__heading .face-action-history {
   margin: 0;
 }

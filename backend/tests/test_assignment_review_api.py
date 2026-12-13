@@ -89,7 +89,7 @@ class AssignmentReviewApiTest(unittest.TestCase):
     def test_suggestion_preview_validates_query_and_reports_snapshot_status(self):
         with closing(TestClient(app.app)) as client:
             response = client.get("/api/person-suggestions?person_id=1&limit=3")
-            for query in ("person_id=0", "person_id=9223372036854775808", "limit=0", "limit=51"):
+            for query in ("person_id=0", "person_id=9223372036854775808", "limit=0", "limit=201"):
                 with self.subTest(query=query):
                     self.assertEqual(client.get(f"/api/person-suggestions?{query}").status_code, 422)
 

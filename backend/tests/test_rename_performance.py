@@ -3,8 +3,9 @@ import hashlib
 import os
 import stat
 import tempfile
+import threading
 import unittest
-from contextlib import closing, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -15,6 +16,7 @@ from backend.services import filename_rename, storage
 from backend.services.filesystem_paths import filesystem_path
 from backend.services.filename_format import filename_validation_error
 from backend.services.pipeline import ImportProcessor
+from backend.services.rename_candidate_warmup import RenameCandidateWarmup
 
 
 RENAME_FILE_INFO = SimpleNamespace(
@@ -648,6 +650,139 @@ class RenameCandidateQueryTest(unittest.TestCase):
         rows, total = image_listing.list_images_page(persons=["ÄNNE", "unbekannt"])
         self.assertEqual({row["image_id"] for row in rows}, {unknown_id})
         self.assertEqual(total, 1)
+
+    def test_cold_first_page_builds_only_the_head_of_a_large_library(self):
+        with closing(schema.get_conn()) as conn:
+            cluster = self._cluster(conn, "Kai")
+            for index in range(600):
+                self._photo(conn, f"photo-{index:04d}.jpg", [cluster], f"2026-01-{index % 28 + 1:02d}T00:00:00")
+            conn.commit()
+        storage.app_cache.clear()
+        built = []
+        original = filename_rename._build_filename_rename_candidates_from_rows
+
+        def counting(rows, **kwargs):
+            built.append(len({row["location_id"] for row in rows}))
+            return original(rows, **kwargs)
+
+        with patch.object(filename_rename, "_build_filename_rename_candidates_from_rows", counting), \
+                patch.object(filename_rename, "_build_full_list_in_background"):
+            page, total = filename_rename.list_filename_rename_candidates(limit=100, offset=0, allow_prefix=True)
+        self.assertEqual((len(page), total), (100, None))
+        self.assertEqual(len(built), 1)
+        self.assertLess(built[0], 200)  # The head plus ties, not all 600 photos.
+
+
+class RenameCandidateWarmupTest(unittest.TestCase):
+    def setUp(self):
+        self.now = 1000.0
+        self.cached = False
+        self.last_used = float("-inf")
+        self.idle = True
+        self.admitted = True
+        self.built = 0
+
+    def warmup(self, **options):
+        def warm():
+            self.built += 1
+            self.cached = True
+
+        @contextmanager
+        def slot():
+            yield self.admitted
+
+        return RenameCandidateWarmup(
+            lambda: self.idle, work_slot=slot, warm=warm, is_cached=lambda: self.cached,
+            last_used=lambda: self.last_used, clock=lambda: self.now, **options,
+        )
+
+    def test_builds_once_after_start_when_idle_even_if_never_used(self):
+        warmup = self.warmup()
+        self.assertTrue(warmup.warm_once())
+        self.assertFalse(warmup.warm_once())  # Already cached.
+        self.assertEqual(self.built, 1)
+
+    def test_waits_for_idle_and_a_free_work_slot(self):
+        warmup = self.warmup()
+        self.idle = False
+        self.assertFalse(warmup.warm_once())
+        self.idle, self.admitted = True, False
+        self.assertFalse(warmup.warm_once())
+        self.assertEqual(self.built, 0)
+        self.admitted = True
+        self.assertTrue(warmup.warm_once())
+
+    def test_rebuilds_after_an_invalidation_only_while_the_page_was_used_recently(self):
+        warmup = self.warmup(recent_use_seconds=600)
+        self.assertTrue(warmup.warm_once())
+        self.cached = False  # An image, person or setting change cleared the list.
+        self.assertFalse(warmup.warm_once())
+        self.last_used = self.now - 10
+        self.assertTrue(warmup.warm_once())
+        self.cached = False
+        self.now += 601
+        self.assertFalse(warmup.warm_once())
+        self.assertEqual(self.built, 2)
+
+    def test_thread_builds_in_the_background_and_survives_failures(self):
+        built = threading.Event()
+        calls = []
+
+        def warm():
+            calls.append(1)
+            if len(calls) == 1:
+                raise OSError("disk unavailable")
+            built.set()
+
+        warmup = RenameCandidateWarmup(
+            lambda: True, warm=warm, is_cached=lambda: built.is_set(),
+            startup_delay_seconds=0, poll_seconds=0.01,
+        )
+        with self.assertLogs("face_manager.rename_candidate_warmup", level="WARNING"):
+            warmup.start()
+            warmup.start()  # Idempotent.
+            self.assertTrue(built.wait(2))
+        self.assertTrue(warmup.stop())
+        self.assertEqual(len(calls), 2)
+
+    def test_stop_during_the_startup_delay_never_builds(self):
+        warm = MagicMock()
+        warmup = RenameCandidateWarmup(lambda: True, warm=warm, is_cached=lambda: False, startup_delay_seconds=30)
+        warmup.start()
+        self.assertTrue(warmup.stop())
+        warm.assert_not_called()
+
+    def test_default_list_warm_up_fills_the_cache_that_the_count_reads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(schema, "DB_PATH", str(Path(directory) / "database.sqlite")):
+                storage.app_cache.clear()
+                self.addCleanup(storage.app_cache.clear)
+                schema.init_db()
+                with closing(schema.get_conn()) as conn:
+                    person = conn.execute("INSERT INTO person(name) VALUES ('Kai')").lastrowid
+                    cluster = conn.execute("INSERT INTO cluster(person_id) VALUES (?)", (person,)).lastrowid
+                    photo = Path(directory) / "a.jpg"
+                    photo.touch()
+                    image_id = conn.execute(
+                        "INSERT INTO image(path,directory,filename) VALUES (?,?,?)",
+                        (str(photo), directory, "a.jpg")).lastrowid
+                    conn.execute("INSERT INTO face(image_id,cluster_id) VALUES (?,?)", (image_id, cluster))
+                    conn.execute(
+                        "INSERT INTO image_location(image_id,path,directory,filename) VALUES (?,?,?,?)",
+                        (image_id, str(photo), directory, "a.jpg"))
+                    conn.commit()
+                used_before = filename_rename.last_candidate_request_at()
+                self.assertFalse(filename_rename.default_filename_rename_candidates_cached())
+                self.assertEqual(filename_rename.warm_default_filename_rename_candidates(), 1)
+                self.assertTrue(filename_rename.default_filename_rename_candidates_cached())
+                # Warming is not use of the page: it must not keep itself alive.
+                self.assertEqual(filename_rename.last_candidate_request_at(), used_before)
+                with patch.object(filename_rename, "_load_all_filename_rename_candidates") as load:
+                    self.assertEqual(filename_rename.count_filename_rename_candidates(), 1)
+                load.assert_not_called()
+                self.assertGreater(filename_rename.last_candidate_request_at(), used_before)
+                storage.invalidate_image_query_cache()
+                self.assertFalse(filename_rename.default_filename_rename_candidates_cached())
 
 
 if __name__ == "__main__":

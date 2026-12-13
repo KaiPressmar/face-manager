@@ -148,7 +148,7 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     await page.getByRole('button', { name: 'Bilder hinzufügen', exact: true }).click();
     const picker = page.getByRole('dialog', { name: 'Bilderordner hinzufügen' });
     await picker.getByRole('textbox', { name: 'Pfad zum Bilderordner' }).fill('/fixture/Reisefotos');
-    await picker.getByRole('button', { name: 'Bilder hinzufügen', exact: true }).click();
+    await picker.getByRole('button', { name: 'Ordner importieren', exact: true }).click();
     const notice = page.locator('.topbar-import-notice');
     await notice.waitFor();
     await page.getByRole('button', { name: 'Auswahl', exact: true }).click();
@@ -242,6 +242,8 @@ async function verifyPhotoMapRoute(page, webBase, photo, screenshot) {
   await page.getByRole('button', { name: 'In Bilder öffnen', exact: true }).click();
   await page.locator(`[data-image-id="${photo.id}"] .image-gallery-card__open`).click();
   const gallery = page.getByRole('dialog');
+  // The gallery looks up the location after a short debounce; wait for it before holding the next lookup back.
+  await gallery.getByRole('button', { name: 'Auf Karte zeigen', exact: true }).waitFor();
   let allowPhotoLocation;
   const photoLocationReady = new Promise((resolve) => { allowPhotoLocation = resolve; });
   await page.route('**/api/map/images/selection?limit=1', async (request) => {
@@ -755,9 +757,15 @@ async function checkMapRefresh(page) {
   assert.ok(await berlin.evaluate((element) => document.activeElement === element), 'Finishing place search lost keyboard focus');
   const tiles = page.locator('.gps-page__photo');
   const results = page.locator('#gps-map-results');
-  const more = results.getByRole('button', { name: 'Weitere Fotos laden', exact: true });
-  await more.click();
-  await page.waitForFunction(() => document.querySelectorAll('#gps-map-results .gps-page__photo').length === 72);
+  // Photos load in pages of 72 and the next page follows by itself when the end of the list scrolls into view.
+  const loadedCount = results.locator('.gps-page__loaded-count');
+  await loadedCount.waitFor();
+  assert.match(await loadedCount.textContent(), /^72 von \d+ Fotos geladen$/, 'The first page holds 72 photos');
+  await results.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await loadedCount.filter({ hasText: /^(\d+) von \1 Fotos geladen$/ }).waitFor();
+  const loadedPhotos = await tiles.count();
+  assert.ok(loadedPhotos > 72, 'The fixture needs more than one page of located photos');
+  assert.equal(await loadedCount.getAttribute('role'), 'status');
   const initialScroll = await results.evaluate((element) => {
     element.scrollTop = 250;
     return element.scrollTop;
@@ -780,7 +788,7 @@ async function checkMapRefresh(page) {
       data: '{"reason":"albums_changed"}',
     })));
     await Promise.all([request, refreshingPlaces]);
-    assert.equal(await tiles.count(), 72, 'A background refresh cleared the previous map photos');
+    assert.equal(await tiles.count(), loadedPhotos, 'A background refresh cleared the previous map photos');
     assert.ok(await page.locator('.gps-map__marker').first().isVisible());
     assert.ok(await placeSearch.isVisible(), 'A background refresh closed the photo place search');
     assert.equal(await placeSearch.inputValue(), 'Berlin');
@@ -790,8 +798,8 @@ async function checkMapRefresh(page) {
     releasePlaces();
     release();
     await berlin.getByText(/7 Fotos/).waitFor();
-    await more.and(page.locator(':enabled')).waitFor();
-    assert.equal(await tiles.count(), 72, 'A background refresh discarded loaded map pages');
+    await loadedCount.filter({ hasText: /^(\d+) von \1 Fotos geladen$/ }).waitFor();
+    assert.equal(await tiles.count(), loadedPhotos, 'A background refresh discarded loaded map pages');
     assert.equal(await results.evaluate((element) => element.scrollTop), initialScroll);
     const period = page.getByLabel('Zeitraum', { exact: true });
     await period.selectOption('this-year');

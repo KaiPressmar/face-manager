@@ -23,13 +23,22 @@ class PersonSuggestionWorker:
         interval_seconds: float = 5.0,
         name: str = "person-suggestions",
         work_slot: Callable[[], AbstractContextManager[bool]] = lambda: nullcontext(True),
+        prepare: Callable[[Callable[[], bool]], object] | None = None,
+        retry_seconds: float | None = None,
     ) -> None:
         self._is_ready = is_ready
         self._refresh = refresh
         self._on_publish = on_publish
         self._interval = max(0.01, interval_seconds)
+        # After the work slot turned the ready worker away. Short quanta of other
+        # background work take turns in the slot; waiting a whole interval lets
+        # them keep it for many seconds (the slot waits only briefly for a turn).
+        self._retry = self._interval if retry_seconds is None else min(self._interval, max(0.01, retry_seconds))
         self._name = name
         self._work_slot = work_slot
+        # Reads each start needs before its first pass, outside the work slot;
+        # given a callable that turns false once the worker stops.
+        self._prepare = prepare
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._stop = threading.Event()
@@ -84,13 +93,20 @@ class PersonSuggestionWorker:
     def _run(self) -> None:
         publish_pending = False
         try:
+            if self._prepare is not None:
+                try:
+                    self._prepare(lambda: not self._stop.is_set())
+                except Exception:
+                    logger.exception("Could not prepare %s", self._name)
             while True:
                 self._wake.clear()
                 if self._stop.is_set():
                     return
+                turned_away = False
                 try:
                     if self._is_ready() and not self._stop.is_set():
                         with self._work_slot() as admitted:
+                            turned_away = not admitted
                             if admitted:
                                 self.active = True
                                 try:
@@ -103,7 +119,7 @@ class PersonSuggestionWorker:
                             publish_pending = False
                 except Exception:
                     logger.exception("Could not refresh %s", self._name)
-                self._wake.wait(self._interval)
+                self._wake.wait(self._retry if turned_away else self._interval)
         finally:
             with self._lock:
                 self._thread = None

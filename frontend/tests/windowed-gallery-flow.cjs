@@ -70,7 +70,11 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
       }
       return route.fulfill({ contentType: 'image/svg+xml', body: thumbnail });
     });
+    await page.route(/\/api\/images\/\d+\/favorite$/, (route) => route.fulfill({
+      json: { image_id: Number(/images\/(\d+)\//.exec(route.request().url())[1]), favorite: route.request().method() === 'PUT' } }));
+    let locationLookups = 0;
     await page.route('**/api/map/images/selection?limit=1', (route) => {
+      locationLookups++;
       const [id] = route.request().postDataJSON().selection.image_ids;
       const item = { id, captured_at: '2019-12-02', latitude: id === 1002 ? 0 : null, longitude: id === 1002 ? 0 : null };
       return route.fulfill({ json: { items: [item], total: 1, limit: 1, offset: 0, next_cursor: null } });
@@ -103,7 +107,12 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     const details = gallery.getByRole('button', { name: 'Bilddetails', exact: true });
     const detailsPanel = gallery.getByRole('region', { name: 'Bilddetails', exact: true });
     assert.equal(await gallery.getByRole('button', { name: /^Speicherort öffnen/ }).count(), 0);
+    const footer = gallery.locator('.gallery-footer');
+    await footer.getByText('Esc Galerie schließen').waitFor();
     await details.click();
+    assert.equal(await details.getAttribute('aria-keyshortcuts'), 'Escape');
+    await footer.getByText('Esc Details schließen').waitFor();
+    assert.equal(await gallery.getByText('Ort', { exact: true }).count(), 0, 'A photo without GPS shows no location row');
     const openLocation = gallery.getByRole('button', { name: 'Speicherort öffnen: /fixture/1.jpg', exact: true });
     for (const [width, height] of [[440, 640], [320, 315], [1200, 420], [800, 650], [1680, 900]]) {
       await page.setViewportSize({ width, height });
@@ -113,7 +122,9 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
       if (width === 800) await assertRenderedLabel(gallery, 'Ähnliche Fotos');
     }
     await page.keyboard.press('ArrowRight');
-    await showOnMap.waitFor();
+    await detailsPanel.getByText(/^0° N, 0° O/).waitFor();
+    assert.equal(await detailsPanel.getByRole('button', { name: 'Auf Karte zeigen', exact: true }).count(), 1);
+    assert.equal(await showOnMap.count(), 1, 'Only one "Auf Karte zeigen" is shown while the details are open');
     for (const [width, height] of [[440, 640], [320, 315], [1200, 420], [800, 650], [1680, 900]]) {
       await page.setViewportSize({ width, height });
       await detailsPanel.waitFor();
@@ -133,9 +144,28 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     await page.keyboard.press('Escape');
     await details.and(page.locator(':focus')).waitFor();
     await openLocation.waitFor({ state: 'hidden' });
+    await footer.getByText('Esc Galerie schließen').waitFor();
     await page.keyboard.press('Escape');
     await gallery.waitFor({ state: 'hidden' });
     await first.and(page.locator(':focus')).waitFor();
+
+    // Holding an arrow key must not send one location lookup per photo (#317).
+    await first.press('Enter');
+    await gallery.waitFor();
+    assert.ok(await gallery.getByRole('button', { name: 'Galerie schließen', exact: true })
+      .evaluate((element) => document.activeElement === element), 'Opening the gallery focuses the close button');
+    await page.waitForTimeout(500);
+    const lookupsBefore = locationLookups;
+    for (let press = 0; press < 20; press++) await page.keyboard.press('ArrowRight');
+    await gallery.getByText(/^Foto 21 von/).waitFor();
+    await page.waitForTimeout(800);
+    assert.ok(locationLookups - lookupsBefore <= 2, `20 arrow presses sent ${locationLookups - lookupsBefore} location lookups`);
+    // F announces the change politely.
+    await page.keyboard.press('f');
+    await gallery.getByRole('status').filter({ hasText: /Favoriten/ }).waitFor();
+    await page.keyboard.press('Escape');
+    await gallery.waitFor({ state: 'hidden' });
+    await page.locator(paneSelector).evaluate((element) => { element.scrollTop = 0; });
 
     const second = page.getByRole('button', { name: 'Foto 2 in Galerie öffnen', exact: true });
     await second.click();
@@ -345,6 +375,8 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
     const publishRefresh = () => page.evaluate(() => window.galleryEvents.dispatchEvent(
       new MessageEvent('clusters', { data: JSON.stringify({ reason: 'image_deleted' }) }),
     ));
+    // Only the photos near the viewport are in the page; Foto 5 is a few screens below at 320 px.
+    await scroll(1500);
     await page.getByRole('button', { name: 'Foto 5 in Galerie öffnen', exact: true }).click();
     const refreshedOriginal = gallery.locator(`.gallery-image:not(.gallery-image--preview)[src*="/images/${refreshedId}/file"]`);
     await refreshedOriginal.waitFor();
@@ -380,7 +412,182 @@ module.exports = async function windowedGalleryFlow(browser, errors, newPage, we
   } finally {
     await page.close();
   }
+  await photoNavigationFlow(browser, errors, newPage, webBase);
 };
+
+// Jumping through a long list, selecting all hits, reading-order grid, face labels.
+async function photoNavigationFlow(browser, errors, newPage, webBase) {
+  const page = await newPage(browser, 1024, 650, errors);
+  const thumbnail = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="blue"/></svg>';
+  const face = (id, index, name = null) => ({ id, bbox_x: 5 + index * 17, bbox_y: 45, bbox_w: 12, bbox_h: 12, cluster_id: 7,
+    person_name: name, review_status: 'active' });
+  const photos = Array.from({ length: 400 }, (_, index) => ({
+    id: index + 2001, filename: `Bild ${index + 1}`, directory: '/fixture', image_path: `/fixture/b${index + 1}.jpg`,
+    content_hash: null, created_at: null, image_width: 100, image_height: 100, location_count: 1, locations: [], faces: [],
+  }));
+  photos[0].faces = [0, 1, 2, 3, 4].map((index) => face(9000 + index, index));
+  photos[1].faces = [face(9100, 0), face(9101, 1), face(9102, 2, 'Anna')];
+  // Jan 100, Feb 150, Mar 150 (newest first): offsets 0, 150, 300 in list order.
+  const timeline = { sort_by: 'date', sort_direction: 'desc', total: 400, generation: '1:a', buckets: [
+    { month: '2026-03', count: 150, offset: 0 }, { month: '2026-02', count: 150, offset: 150 },
+    { month: '2026-01', count: 100, offset: 300 } ] };
+  const listRequests = [];
+  let holdSelection = null;
+  try {
+    await page.addInitScript(() => {
+      window.EventSource = class extends EventTarget {
+        static CONNECTING = 0;
+        constructor() { super(); window.galleryEvents = this; }
+        close() {}
+      };
+    });
+    await page.route('**/api/images?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const offset = Number(params.get('offset'));
+      const limit = Number(params.get('limit'));
+      const source = params.get('search') === 'wenige' ? photos.slice(0, 30) : photos;
+      listRequests.push({ offset, limit, search: params.get('search'), sort: params.get('sort_direction') });
+      if (holdSelection && limit === 200 && offset === 200) await holdSelection;
+      const items = source.slice(offset, offset + limit);
+      return route.fulfill({ json: { items, offset, limit, total: source.length,
+        has_more: offset + items.length < source.length, available_persons: [] } });
+    });
+    let timelineReads = 0;
+    await page.route('**/api/images/timeline?**', (route) => {
+      timelineReads += 1;
+      return route.fulfill({ json: timeline });
+    });
+    await page.route(/\/api\/images\/\d+\/thumbnail(\?.*)?$/, (route) => route.fulfill({ contentType: 'image/svg+xml', body: thumbnail }));
+    await page.goto(`${webBase}/#/bilder`);
+    const cardIds = () => page.evaluate(() => [...document.querySelectorAll('.image-window__card [data-image-id]')]
+      .map((card) => Number(card.dataset.imageId)));
+    await page.locator('[data-image-id="2001"]').waitFor();
+    assert.equal(listRequests[0].limit, 120, 'The first page shows 120 photos');
+
+    // Reading-order DOM: cards follow the list, not the columns, for few and many photos.
+    const ordered = (ids) => ids.every((id, index) => index === 0 || id > ids[index - 1]);
+    assert.ok(ordered(await cardIds()) && (await cardIds()).length >= 8);
+    assert.equal(await page.locator('.masonry-column').count(), 0);
+    assert.ok(await page.locator('[data-image-id="2003"] button:not(:disabled):not([tabindex="-1"])').count() <= 2,
+      'A photo card keeps at most two tab stops');
+    await page.locator('[data-image-id="2003"] .image-gallery-card__open').focus();
+    const focusedIds = [];
+    for (let step = 0; step < 6; step += 1) {
+      await page.keyboard.press('Tab');
+      focusedIds.push(await page.evaluate(() => Number(document.activeElement?.closest('[data-image-id]')?.dataset.imageId)));
+    }
+    assert.ok(focusedIds.every((id, index) => index === 0 || id >= focusedIds[index - 1]) && focusedIds.at(-1) <= 2007,
+      `Tab left the reading order: ${focusedIds}`);
+
+    // Face labels: one chip instead of five identical badges; named faces keep their badge; targets are 24px high.
+    const crowded = page.locator('[data-image-id="2001"]');
+    await crowded.locator('.hologram-count-chip').waitFor();
+    assert.equal((await crowded.locator('.hologram-count-chip').innerText()).trim(), '5 Gesichter');
+    assert.equal(await crowded.locator('.hologram-label').count(), 0);
+    const named = page.locator('[data-image-id="2002"]');
+    await named.locator('.hologram-label').first().waitFor();
+    assert.equal(await named.locator('.hologram-label').count(), 3);
+    const heights = await named.locator('.hologram-label--interactive').evaluateAll((labels) =>
+      labels.map((label) => label.getBoundingClientRect().height));
+    assert.ok(heights.length > 0 && heights.every((height) => height >= 23.5), `Interactive labels are ${heights} px high`);
+    await crowded.locator('.hologram-count-chip').click();
+    const gallery = page.getByRole('dialog', { name: 'Bildansicht' });
+    await gallery.waitFor();
+    await page.keyboard.press('Escape');
+    await gallery.waitFor({ state: 'hidden' });
+
+    // The face marker choice is remembered across reloads.
+    const filtersToggle = page.getByRole('button', { name: 'Filter und Sortierung', exact: true });
+    await filtersToggle.click();
+    await page.locator('summary', { hasText: 'Ansicht' }).click();
+    const overlayMode = page.getByRole('combobox', { name: 'Gesichtsmarkierungen' });
+    await overlayMode.selectOption('none');
+    await page.waitForFunction(() => document.querySelectorAll('.hologram-label, .hologram-count-chip').length === 0);
+    await page.reload();
+    await page.locator('[data-image-id="2001"]').waitFor();
+    assert.equal(await page.locator('.hologram-label, .hologram-count-chip').count(), 0);
+    await filtersToggle.click();
+    await page.locator('summary', { hasText: 'Ansicht' }).click();
+    assert.equal(await overlayMode.inputValue(), 'none');
+    await overlayMode.selectOption('all');
+    await filtersToggle.click();
+
+    // Timeline: jump to February of the file date; the list continues from there and can return to the start.
+    await filtersToggle.click();
+    await page.locator('summary', { hasText: 'Zeitleiste' }).click();
+    const hint = page.getByText('Dateidatum', { exact: false }).first();
+    await hint.waitFor();
+    const february = page.getByRole('button', { name: 'Februar 2026, 150 Fotos, ab hier anzeigen', exact: true });
+    await february.click();
+    const chip = page.getByRole('button', { name: /^Ab Februar 2026 · Zum Anfang$/ });
+    await chip.waitFor();
+    await page.locator('[data-image-id="2151"]').waitFor();
+    assert.equal((await cardIds())[0], 2151, 'The list starts at the first photo of February');
+    const jumped = listRequests.filter((request) => request.offset === 150);
+    assert.equal(jumped.length >= 1 && jumped[0].limit === 120, true);
+    assert.ok(timelineReads >= 2, 'The offset is read again right before the jump');
+    // Scroll-driven loading continues behind the loaded photos.
+    const pane = page.locator(paneSelector);
+    await page.waitForFunction(({ paneSelector, last }) => {
+      const element = document.querySelector(paneSelector);
+      if (element.querySelector(`[data-image-id="${last}"]`)) return true;
+      element.scrollTop = element.scrollHeight;
+      return false;
+    }, { paneSelector, last: 2001 + 150 + 119 + 1 }, { polling: 150 });
+    assert.ok(listRequests.some((request) => request.offset === 270), 'Load more continues at base offset + loaded photos');
+    // A refresh while jumped never restarts at the first photo of the list.
+    const before = listRequests.length;
+    await page.evaluate(() => window.galleryEvents.dispatchEvent(
+      new MessageEvent('clusters', { data: JSON.stringify({ reason: 'image_deleted' }) })));
+    await page.waitForFunction(() => true);
+    await page.waitForTimeout(1800);
+    assert.deepEqual(listRequests.slice(before).filter((request) => request.limit > 1 && request.offset < 150), [],
+      'A background refresh read the list from its start while it was jumped');
+    await pane.evaluate((element) => { element.scrollTop = 0; });
+    await chip.click();
+    await page.locator('[data-image-id="2001"]').waitFor();
+    await chip.waitFor({ state: 'hidden' });
+    assert.equal((await cardIds())[0], 2001);
+
+    // Select the photos shown so far, then every hit with progress and cancel.
+    await page.getByRole('button', { name: 'Fotos auswählen', exact: true }).click();
+    const more = page.getByRole('button', { name: 'Mehr', exact: true });
+    const menu = page.getByRole('group', { name: 'Weitere Auswahlaktionen' });
+    await more.click();
+    await menu.getByRole('button', { name: 'Bisher gezeigte Fotos wählen (120)', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: '120 ausgewählt' }).waitFor();
+    await more.click();
+    await menu.getByRole('button', { name: 'Auswahl aufheben', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: '0 ausgewählt' }).waitFor();
+    let release;
+    holdSelection = new Promise((resolve) => { release = resolve; });
+    listRequests.length = 0;
+    await more.click();
+    await menu.getByRole('button', { name: 'Alle 400 Treffer wählen', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: '200 von 400 werden gewählt …' }).waitFor();
+    await page.getByRole('button', { name: 'Abbrechen', exact: true }).click();
+    release();
+    await page.getByRole('status').filter({ hasText: '0 ausgewählt' }).waitFor();
+    holdSelection = null;
+    await more.click();
+    await menu.getByRole('button', { name: 'Alle 400 Treffer wählen', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: '400 ausgewählt' }).waitFor();
+    await page.getByRole('status').filter({ hasText: '400 Treffer gewählt.' }).waitFor();
+    const fetched = listRequests.filter((request) => request.limit === 200).map((request) => request.offset);
+    assert.deepEqual([...new Set(fetched)], [0, 200], 'All hits are read in two pages of 200 with the list filters');
+    await page.getByRole('button', { name: 'Auswahl beenden', exact: true }).click();
+
+    // A short list uses the same positioned grid.
+    await page.getByRole('searchbox', { name: 'Fotos suchen' }).fill('wenige');
+    await page.waitForFunction(() => document.querySelectorAll('.image-window__card').length > 0
+      && document.querySelector('.filter-bar__result')?.textContent?.includes('30'));
+    assert.ok(ordered(await cardIds()));
+    assert.equal(await page.locator('.masonry-column').count(), 0);
+    console.log('PASS photo navigation: reading-order grid, face label chip, timeline jump, select all hits and remembered face markers');
+  } finally {
+    await page.close();
+  }
+}
 
 async function assertPhotoFits(gallery, width, height, { unobscured = false, minWidth = 0, minHeight = 0 } = {}) {
   await gallery.page().waitForFunction(({ width, height, unobscured, minWidth, minHeight }) => {

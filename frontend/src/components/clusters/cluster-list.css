@@ -102,9 +102,11 @@
   font-weight: 400;
 }
 
+/* Two columns while both choices fit (also in a 320 px list); one below the other at high zoom, so
+   „Kleinste zuerst“ and „11+ Gesichter“ are never cut off. The minimum is in rem so it grows with zoom. */
 .cluster-open-filters {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.75rem), 1fr));
   gap: 6px;
   margin-block-start: 6px;
 }
@@ -229,4 +231,8 @@
   .cluster-group-selection__actions .cluster-action-button {
     min-height: 44px;
   }
+}
+
+.cluster-group-selection__limit {
+  color: var(--theme-text-secondary);
 }

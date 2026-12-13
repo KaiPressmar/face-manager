@@ -1,7 +1,8 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import {
-  deletePerson, invalidatePersonsCache, previewPersonName, renamePerson, updatePersonNames, type PersonNamePreview,
+  deletePerson, type FaceHistoryAction, invalidatePersonsCache, previewPersonName, renamePerson, updatePersonNames,
+  type PersonNamePreview,
 } from "../../utils/api";
 import type { PersonDirectoryEntry } from "../../utils/personDirectoryApi";
 import { matchesPerson } from "../../utils/personNameCore";
@@ -16,12 +17,21 @@ type Person = Pick<PersonDirectoryEntry, "id" | "name" | "photo_count" | "assign
 const cleanPart = (value: string): string | null => value.normalize("NFC").trim().replace(/\s+/g, " ") || null;
 const PREVIEW_DELAY_MS = 200;
 
+/** What a saved change tells the user; `historyActionId` is set when the change can be undone. */
+export interface PersonChangeOutcome {
+  message: string;
+  historyActionId?: string;
+}
+
 interface Props {
   person: Person;
   reviewScope?: { sourceName: string; mergeTarget?: PersonOption };
   onClose: () => void;
-  onChanged: (personId?: number) => void;
+  onChanged: (personId?: number, outcome?: PersonChangeOutcome) => void;
 }
+
+/** The answer of a name change; servers that journal the change add `history_action`. */
+type ChangeResult = { person_id: number; history_action?: FaceHistoryAction | null };
 
 type Mode = "rename" | "merge" | "remove";
 type ArchiveDestination = Parameters<typeof deletePerson>[1];
@@ -160,14 +170,16 @@ export default function PersonManagement({ person, reviewScope, onClose, onChang
     setListRevision((value) => value + 1);
   };
 
-  const write = async (action: () => Promise<number | undefined>) => {
+  const write = async (action: () => Promise<ChangeResult | undefined>, describe: (result?: ChangeResult) => string) => {
     if (saving.current) return;
     saving.current = true;
     setError(null);
     setBusy(true);
     try {
-      const nextId = await action();
-      if (mounted.current) onChanged(nextId);
+      const result = await action();
+      if (mounted.current) {
+        onChanged(result?.person_id, { message: describe(result), historyActionId: result?.history_action?.id });
+      }
     } catch (failure) {
       const conflict = (failure as { conflict?: { id: number } }).conflict;
       const conflictTarget = conflict ? people?.find(({ id }) => id === conflict.id) : undefined;
@@ -188,20 +200,24 @@ export default function PersonManagement({ person, reviewScope, onClose, onChang
     setError(null);
     if (confirmation?.kind === "merge") {
       const { target } = confirmation;
-      void write(async () => (await renamePerson(person.id, target.name, target.id, expectedLibraryId, reviewScope?.sourceName ?? person.name)).person_id);
+      void write(() => renamePerson(person.id, target.name, target.id, expectedLibraryId, reviewScope?.sourceName ?? person.name),
+        () => `„${person.name}“ wurde mit „${target.name}“ zusammengeführt.`);
     } else if (confirmation?.kind === "remove") {
       const { destination } = confirmation;
       void write(async () => {
         await deletePerson(person.id, destination, expectedLibraryId);
         return undefined;
-      });
+      }, () => `„${person.name}“ wurde entfernt. Die Gesichter sind jetzt unter „${DESTINATIONS[destination]}“.`);
     } else if (mode === "rename" && canSaveNames) {
       if (match) setConfirmation({ kind: "merge", target: match });
-      else void write(async () => (await updatePersonNames(person.id, {
-        first_name: firstPart, last_name: lastPart, nickname: nicknamePart,
-        expectedName: original.name, name: nameChanged ? proposedName : undefined,
-        confirmReview: needsReview, expectedLibraryId, expectedSourceName: reviewScope?.sourceName ?? person.name,
-      })).person_id);
+      else {
+        const shownAs = preview?.label || (nameChanged ? proposedName : person.label || person.name);
+        void write(() => updatePersonNames(person.id, {
+          first_name: firstPart, last_name: lastPart, nickname: nicknamePart,
+          expectedName: original.name, name: nameChanged ? proposedName : undefined,
+          confirmReview: needsReview, expectedLibraryId, expectedSourceName: reviewScope?.sourceName ?? person.name,
+        }), () => `Name gespeichert. Angezeigt als „${shownAs}“.`);
+      }
     } else if (mode === "merge" && target) {
       setConfirmation({ kind: "merge", target });
     } else if (mode === "remove" && destination) {

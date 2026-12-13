@@ -24,13 +24,20 @@ test('existing actions keep their wording', () => {
   assert.equal(describeFaceHistoryAction(entry('rename_person', { previous_name: 'Ben' }), label), 'Person umbenannt: „Ben“ → „Anna Müller“');
 });
 
-test('the source people are listed briefly', () => {
+test('the source people are listed briefly, by the full name the entry recorded', () => {
   assert.equal(describeHistorySource(undefined, label), '');
   assert.equal(describeHistorySource([], label), '');
-  assert.equal(describeHistorySource(['Ben Beispiel'], label), 'Von „Ben“');
-  assert.equal(describeHistorySource(['Ben Beispiel', 'Cem Test', 'Ben Beispiel'], label), 'Von „Ben“ und „Cem“');
+  assert.equal(describeHistorySource(['Ben Beispiel'], label), 'Von „Ben Beispiel“');
+  assert.equal(describeHistorySource(['Ben Beispiel', 'Cem Test', 'Ben Beispiel'], label), 'Von „Ben Beispiel“ und „Cem Test“');
   assert.equal(describeHistorySource(['A', 'B', 'C'], label), 'Von „A“, „B“ und 1 weiteren');
   assert.equal(describeHistorySource(['A', 'B', 'C', 'D'], label), 'Von „A“, „B“ und 2 weiteren');
+});
+
+test('a nickname set later does not rewrite what older entries say about their source', () => {
+  // Today the person is shown as „Annchen“; the entry still names the person it recorded.
+  const nickname = (name) => (name === 'Anna Müller' ? 'Annchen' : label(name));
+  assert.equal(describeHistorySource(['Anna Müller'], nickname), 'Von „Anna Müller“');
+  assert.equal(describeHistorySource(['Anna Müller', 'Ben Beispiel'], undefined), 'Von „Anna Müller“ und „Ben Beispiel“');
 });
 
 test('"Mehr anzeigen" asks the server for ten more entries, up to the fifty it keeps', () => {

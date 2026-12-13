@@ -50,6 +50,20 @@ class UiPreferencesTest(unittest.TestCase):
         self.assertEqual(self.read(), {**imported, "map_style": "standard"})
         self.assertTrue((self.root / "ui-preferences.sqlite").is_file())
 
+    def test_tour_steps_and_face_overlay_mode_are_accepted(self):
+        for value in ("not_started", *(f"step_{number}" for number in range(1, 8)), "completed", "skipped"):
+            with self.subTest(tour=value):
+                self.assertEqual(self.update({"help_introduction_v2": value})["help_introduction_v2"], value)
+        for value in ("all", "assigned", "none"):
+            with self.subTest(overlay=value):
+                self.assertEqual(self.update({"photo_face_overlay_mode": value})["photo_face_overlay_mode"], value)
+        for bad_values in ({"help_introduction_v2": "step_0"}, {"help_introduction_v2": "step_8"},
+                           {"photo_face_overlay_mode": "some"}, {"photo_face_overlay_mode": True},
+                           {"photo_face_overlay_mode": None}):
+            with self.subTest(bad_values=bad_values), self.assertRaises(HTTPException) as raised:
+                self.update(bad_values)
+            self.assertEqual(raised.exception.status_code, 422)
+
     def test_invalid_patch_does_not_write_valid_fields(self):
         for bad_values in (
             {"map_style": "street"}, {"image_grid_size": "tiny"}, {"map_country_names": "true"},

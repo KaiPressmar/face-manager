@@ -6,6 +6,21 @@ interface LabelledFace {
   review_status?: "active" | "unknown_person" | "not_face";
 }
 
+/** Unnamed faces beyond this many get one count chip instead of badges that would sit on top of each other. */
+export const UNNAMED_LABEL_LIMIT = 3;
+
+/**
+ * Ids of the unnamed faces that a picture shows as one "N Gesichter" chip, or null when
+ * there are few enough to label each. Named faces always keep their own badge.
+ */
+export function collapsedUnnamedFaces(
+  faces: Pick<LabelledFace, "id" | "person_name">[],
+  limit = UNNAMED_LABEL_LIMIT,
+): Set<number> | null {
+  const unnamed = faces.filter((face) => !face.person_name);
+  return unnamed.length > limit ? new Set(unnamed.map((face) => face.id)) : null;
+}
+
 /** Maps a person's full name to its short display name. */
 export type PersonLabeler = (name: string) => string;
 

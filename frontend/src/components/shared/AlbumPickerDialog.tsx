@@ -53,7 +53,8 @@ interface AlbumPickerProps {
   initialName?: string;
   journey?: AlbumJourney;
   onClose: () => void;
-  onSaved?: (album: PhotoAlbum) => void;
+  /** `created` tells a new album from photos added to an existing one. */
+  onSaved?: (album: PhotoAlbum, info: { created: boolean }) => void;
 }
 
 export default function AlbumPickerDialog({
@@ -82,10 +83,11 @@ export default function AlbumPickerDialog({
     setPending(true);
     setSaveError("");
     try {
-      const album = photos && destination
-        ? await addPhotoAlbumImages(destination, photos)
-        : await createPhotoAlbum(name.trim(), photos, journey);
-      onSaved?.(album);
+      const created = !(photos && destination);
+      const album = created
+        ? await createPhotoAlbum(name.trim(), photos, journey)
+        : await addPhotoAlbumImages(destination, photos!);
+      onSaved?.(album, { created });
       onClose();
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : "Das Album konnte nicht gespeichert werden.");

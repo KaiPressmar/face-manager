@@ -108,3 +108,42 @@
 .photo-comparison__pane header .favorite-toggle.favorite-toggle--active { color: var(--theme-favorite); }
 
 .photo-comparison__pane header .favorite-toggle__error { flex-basis: 100%; }
+
+.photo-comparison__zoom {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.photo-comparison__zoom button {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--theme-control-border, var(--border-solid));
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: .8125rem;
+  cursor: pointer;
+}
+
+.photo-comparison__zoom button[aria-pressed="true"] {
+  border-color: var(--accent-border, var(--text));
+  background: var(--accent-soft, var(--surface-3, var(--surface-2)));
+  color: var(--accent-text, var(--text));
+  font-weight: 700;
+}
+
+.photo-comparison__zoom button:focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 2px;
+}
+
+.photo-comparison__pane header .favorite-toggle--inline {
+  min-height: 36px;
+  padding: 4px 10px;
+  border-color: var(--theme-control-border, var(--border-solid));
+  font-size: .8125rem;
+}
+
+.photo-comparison__hint { color: var(--text-muted); font-size: .8125rem; }

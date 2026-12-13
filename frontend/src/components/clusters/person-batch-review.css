@@ -58,6 +58,11 @@
   min-width: 0;
 }
 
+/* Kept mounted while another view is shown (#321). */
+.person-batch-review[hidden] {
+  display: none;
+}
+
 /* Same quiet, left-aligned empty state as the per-group suggestions. */
 .person-batch-review .review-inbox-empty {
   padding: 16px 0;
@@ -448,6 +453,11 @@
   flex: 1 1 100%;
   margin: 0;
   font-weight: 600;
+}
+
+.person-batch-card__why {
+  color: var(--text-muted);
+  font-weight: 400;
 }
 
 .person-batch-card__confirm .primary-button,

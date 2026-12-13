@@ -72,6 +72,15 @@ export function invalidateSharedReads() {
   sharedReads.invalidate();
 }
 
+/**
+ * GET `${API_BASE}/${path}` shared with callers that ask for the same path and
+ * query at the same time. Only requests in flight are shared, results are never
+ * cached; every caller gets the same parsed object, so callers must not mutate it.
+ */
+function sharedRead<T>(path: string, signal: AbortSignal | undefined, read: (res: Response) => Promise<T>): Promise<T> {
+  return sharedReads.run(path, signal, async (shared) => read(await apiFetch(`${API_BASE}/${path}`, { signal: shared })));
+}
+
 export async function apiFetch(input: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers);
   headers.set("x-face-manager-display-platform", DISPLAY_PLATFORM);
@@ -162,10 +171,11 @@ export function invalidateLibraryMediaUrls() {
   libraryMediaRevision += 1;
 }
 
-function imageMediaUrl(imageId: number, endpoint: "file" | "thumbnail", retryToken?: number) {
+function imageMediaUrl(imageId: number, endpoint: "file" | "thumbnail", retryToken?: number, version?: string | null) {
   const url = `${API_BASE}/images/${imageId}/${endpoint}`;
-  if (!libraryMediaRevision && retryToken === undefined) return url;
+  if (!version && !libraryMediaRevision && retryToken === undefined) return url;
   const query = new URLSearchParams();
+  if (version) query.set("v", version);
   if (libraryMediaRevision) query.set("library", String(libraryMediaRevision));
   if (retryToken !== undefined) query.set("retry", String(retryToken));
   return `${url}?${query}`;
@@ -175,8 +185,20 @@ export function imageFileUrl(imageId: number, retryToken?: number) {
   return imageMediaUrl(imageId, "file", retryToken);
 }
 
-export function imageThumbnailUrl(imageId: number, retryToken?: number) {
-  return imageMediaUrl(imageId, "thumbnail", retryToken);
+/** A photo from a payload that names its thumbnail version. */
+export interface VersionedThumbnail {
+  id: number;
+  thumbnail_version?: string | null;
+}
+
+/**
+ * Thumbnail URL of a photo. Passing the photo payload (not just its id) adds
+ * the server's `thumbnail_version`, which lets the browser keep the preview
+ * until the photo's content changes; plain ids keep revalidating every visit.
+ */
+export function imageThumbnailUrl(image: number | VersionedThumbnail, retryToken?: number) {
+  if (typeof image === "number") return imageMediaUrl(image, "thumbnail", retryToken);
+  return imageMediaUrl(image.id, "thumbnail", retryToken, image.thumbnail_version);
 }
 
 export function faceCropUrl(faceId: number) {
@@ -348,6 +370,8 @@ export interface FaceImage {
   directory?: string;
   created_at: string | null;
   content_hash: string | null;
+  /** Version for a browser-cacheable thumbnail URL; absent without a content hash. */
+  thumbnail_version?: string | null;
   image_width?: number | null;
   image_height?: number | null;
   /** Personal favorite marker; read through utils/favorites for the live state. */
@@ -465,7 +489,12 @@ export interface FaceReviewGroupSummary {
 
 export interface FaceReviewGroupDetails extends FaceReviewGroupSummary {
   faces: ClusterFace[];
+  /** Faces of the whole queue when `faces` is one page of it. */
+  total?: number;
 }
+
+/** Most faces one archive page holds; the server serves no more. */
+export const FACE_REVIEW_GROUP_PAGE_SIZE = 500;
 
 export interface FetchImagesParams {
   folders?: string[];
@@ -589,6 +618,8 @@ export interface AutoClusterTask {
   stage: "preparing" | "processing" | "refining" | "saving" | "finalizing" | "completed" | "failed" | "cancelled" | null;
   last_error: string | null;
   elapsed_seconds: number | null;
+  /** Why a cancelled task stopped: replaced by a newer pass, stopped by the user, or the app shut down. */
+  cancel_reason?: "superseded" | "user" | "shutdown" | null;
 }
 
 export interface AutoClusterTaskState {
@@ -648,21 +679,23 @@ export async function fetchLibraryIdentity(signal: AbortSignal): Promise<string>
   return payload.library_id;
 }
 
-export async function fetchUnseenReleaseNotes(): Promise<UnseenReleaseNotes> {
-  const res = await apiFetch(`${API_BASE}/changelog/current`);
-  if (!res.ok) {
-    throw new Error("Die Versionshinweise sind nicht verfügbar.");
-  }
-  return await res.json();
+export function fetchUnseenReleaseNotes(signal?: AbortSignal): Promise<UnseenReleaseNotes> {
+  return sharedRead("changelog/current", signal, async (res) => {
+    if (!res.ok) {
+      throw new Error("Die Versionshinweise sind nicht verfügbar.");
+    }
+    return await res.json();
+  });
 }
 
-export async function fetchFullChangelog(): Promise<ReleaseNotes[]> {
-  const res = await apiFetch(`${API_BASE}/changelog`);
-  if (!res.ok) {
-    throw new Error("Das Änderungsprotokoll ist nicht verfügbar.");
-  }
-  const payload = await res.json();
-  return Array.isArray(payload?.versions) ? payload.versions : [];
+export function fetchFullChangelog(signal?: AbortSignal): Promise<ReleaseNotes[]> {
+  return sharedRead("changelog", signal, async (res) => {
+    if (!res.ok) {
+      throw new Error("Das Änderungsprotokoll ist nicht verfügbar.");
+    }
+    const payload = await res.json();
+    return Array.isArray(payload?.versions) ? payload.versions : [];
+  });
 }
 
 export async function acknowledgeCurrentReleaseNotes(): Promise<void> {
@@ -671,8 +704,14 @@ export async function acknowledgeCurrentReleaseNotes(): Promise<void> {
   }, "Die Versionshinweise konnten nicht bestätigt werden.");
 }
 
-export async function checkForUpdates(force = false): Promise<AvailableUpdate> {
-  return requestJson(`${API_BASE}/updates/check?force=${force ? "true" : "false"}`, undefined, "Die Update-Prüfung ist fehlgeschlagen.");
+export function checkForUpdates(force = false): Promise<AvailableUpdate> {
+  const fallback = "Die Update-Prüfung ist fehlgeschlagen.";
+  // A check the person asked for always asks the server itself.
+  if (force) return requestJson(`${API_BASE}/updates/check?force=true`, undefined, fallback);
+  return sharedRead("updates/check?force=false", undefined, async (res) => {
+    if (!res.ok) throw new Error(await readApiError(res, fallback));
+    return await res.json();
+  });
 }
 
 export async function skipUpdate(version: string): Promise<void> {
@@ -691,12 +730,13 @@ export async function startUpdateDownload(version: string): Promise<UpdateDownlo
   }, "Die Installationsdatei konnte nicht geladen werden.");
 }
 
-export async function fetchUpdateDownloadState(signal?: AbortSignal): Promise<UpdateDownloadState> {
-  const res = await apiFetch(`${API_BASE}/updates/download`, { signal });
-  if (!res.ok) {
-    throw new Error("Der Downloadstatus ist nicht verfügbar.");
-  }
-  return await res.json();
+export function fetchUpdateDownloadState(signal?: AbortSignal): Promise<UpdateDownloadState> {
+  return sharedRead("updates/download", signal, async (res) => {
+    if (!res.ok) {
+      throw new Error("Der Downloadstatus ist nicht verfügbar.");
+    }
+    return await res.json();
+  });
 }
 
 export async function openUpdateRelease(version: string): Promise<void> {
@@ -715,15 +755,16 @@ export async function installDownloadedUpdate(version: string): Promise<void> {
   }, "Das Update konnte nicht gestartet werden.");
 }
 
-export async function fetchSettings(): Promise<AppSettings> {
-  const res = await apiFetch(`${API_BASE}/settings`);
-  if (!res.ok) {
-    const recoveryRequired = await requiresLibraryRecovery(res);
-    const message = await readApiError(res, "Die Einstellungen sind nicht verfügbar.");
-    if (recoveryRequired) throw new LibraryRecoveryRequired(message);
-    throw new Error(message);
-  }
-  return await res.json();
+export function fetchSettings(signal?: AbortSignal): Promise<AppSettings> {
+  return sharedRead("settings", signal, async (res) => {
+    if (!res.ok) {
+      const recoveryRequired = await requiresLibraryRecovery(res);
+      const message = await readApiError(res, "Die Einstellungen sind nicht verfügbar.");
+      if (recoveryRequired) throw new LibraryRecoveryRequired(message);
+      throw new Error(message);
+    }
+    return await res.json();
+  });
 }
 
 export interface SharedLibraryDecision {
@@ -851,12 +892,13 @@ export async function updateSettings(
   }, "Die Einstellungen konnten nicht gespeichert werden.");
 }
 
-export async function fetchImagePathCleanup(): Promise<ImagePathCleanupStatus> {
-  const res = await apiFetch(`${API_BASE}/maintenance/image-paths`);
-  if (!res.ok) {
-    throw new Error("Die Pfadprüfung ist nicht verfügbar.");
-  }
-  return await res.json();
+export function fetchImagePathCleanup(signal?: AbortSignal): Promise<ImagePathCleanupStatus> {
+  return sharedRead("maintenance/image-paths", signal, async (res) => {
+    if (!res.ok) {
+      throw new Error("Die Pfadprüfung ist nicht verfügbar.");
+    }
+    return await res.json();
+  });
 }
 
 export async function startImagePathCleanup(removeMissing: boolean): Promise<ImagePathCleanupStatus> {
@@ -941,6 +983,56 @@ export async function fetchFaceImage(faceId: number, proposalToken: string, sign
   return requestJson(`${API_BASE}/faces/${faceId}/image?${query}`, { signal }, "Das Foto konnte nicht geöffnet werden.");
 }
 
+function appendImageSelectionParams(params: URLSearchParams, selection?: GeoPhotoSelection) {
+  if (selection?.bounds) {
+    Object.entries(selection.bounds).forEach(([key, value]) => params.set(key, String(value)));
+  }
+  if (selection?.from_date) params.set("from_date", selection.from_date);
+  if (selection?.to_date) params.set("to_date", selection.to_date);
+  if (selection?.album_id) params.set("album_id", selection.album_id);
+  if (selection?.favorites_only) params.set("favorites_only", "true");
+}
+
+/**
+ * Photos per month of their file date ("Dateidatum"), in the order of the photo list.
+ * `offset` is the list offset of a bucket's first photo; `month` is null for photos without a file date.
+ */
+export interface ImageTimeline {
+  sort_by: "date" | "folder";
+  sort_direction: "desc" | "asc";
+  total: number;
+  buckets: { month: string | null; count: number; offset: number }[];
+  /** Changes when the library or the buckets change, so remembered offsets can be refetched. */
+  generation: string;
+}
+
+/** Month buckets for the same filters as `fetchImages`. Explicit photo lists have no timeline. */
+export async function fetchImageTimeline({
+  folders = [],
+  persons = [],
+  search,
+  faceStatuses = [],
+  selection,
+  sortBy = "date",
+  sortDirection = "desc",
+  signal,
+}: Omit<FetchImagesParams, "limit" | "offset" | "prefetch"> = {}): Promise<ImageTimeline> {
+  if (selection?.image_ids !== undefined) throw new Error("Für diese Auswahl gibt es keine Zeitleiste.");
+  const params = new URLSearchParams();
+  folders.forEach((folder) => params.append("folders", folder));
+  persons.forEach((person) => params.append("persons", person));
+  if (search) params.set("search", search);
+  faceStatuses.forEach((status) => params.append("face_statuses", status));
+  params.set("sort_by", sortBy);
+  params.set("sort_direction", sortDirection);
+  params.set("all_photos", "true");
+  if (selection?.import_job_id) params.set("import_job_id", selection.import_job_id);
+  appendImageSelectionParams(params, selection);
+  const res = await apiFetch(`${API_BASE}/images/timeline?${params}`, { signal });
+  if (!res.ok) throw new Error(await readApiError(res, "Die Zeitleiste konnte nicht geladen werden."));
+  return await res.json();
+}
+
 export async function fetchImages({
   folders = [],
   persons = [],
@@ -974,13 +1066,7 @@ export async function fetchImages({
       signal,
     });
   } else {
-    if (selection?.bounds) {
-      Object.entries(selection.bounds).forEach(([key, value]) => params.set(key, String(value)));
-    }
-    if (selection?.from_date) params.set("from_date", selection.from_date);
-    if (selection?.to_date) params.set("to_date", selection.to_date);
-    if (selection?.album_id) params.set("album_id", selection.album_id);
-    if (selection?.favorites_only) params.set("favorites_only", "true");
+    appendImageSelectionParams(params, selection);
     res = await apiFetch(`${API_BASE}/images?${params}`, {
       signal,
       headers: prefetch ? { Purpose: "prefetch" } : undefined,
@@ -1163,11 +1249,14 @@ async function loadFaceReviewGroups(signal: AbortSignal, prefetch = false): Prom
   return payload.map(normalizeReviewGroupItem).filter((item) => item.face_count >= 0);
 }
 
+/** Faces of an archive queue; with `page` only that slice (in a fixed photo order) and the queue's `total`. */
 export async function fetchFaceReviewGroupFaces(
   groupKey: FaceReviewGroupKey,
   signal?: AbortSignal,
+  page?: { offset: number; limit: number },
 ): Promise<FaceReviewGroupDetails | null> {
-  const res = await apiFetch(`${API_BASE}/face-review-groups/${groupKey}/faces`, { signal });
+  const query = page ? `?${new URLSearchParams({ limit: String(page.limit), offset: String(page.offset) })}` : "";
+  const res = await apiFetch(`${API_BASE}/face-review-groups/${groupKey}/faces${query}`, { signal });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error("Die Gesichter im Archiv konnten nicht geladen werden.");
   const payload = await res.json();
@@ -1187,6 +1276,7 @@ export async function fetchFaceReviewGroupFaces(
         0,
     ),
     faces: normalizeClusterFaceItems(payload.faces, payload.assignment_library_id),
+    ...(Number.isSafeInteger(payload.total) && payload.total >= 0 ? { total: payload.total as number } : {}),
   };
 }
 
@@ -1242,6 +1332,73 @@ async function loadPersonSuggestions(query: string, signal: AbortSignal) {
   };
 }
 
+/** A listed suggestion: list pages leave `face_ids` out; `fetchPersonSuggestion` has them. */
+export type PersonSuggestionSummary = Omit<PersonSuggestion, "face_ids"> & { face_ids?: number[] };
+
+export interface PersonSuggestionPage {
+  items: PersonSuggestionSummary[];
+  /** Every listed suggestion (of the person, when scoped), independent of paging. */
+  total: number;
+  /** Published generation of the list; when it changes between pages, paging starts over. */
+  generation: string | null;
+  /** Pass back as `cursor` for the next page; null on the last page. */
+  nextCursor: string | null;
+  pending: boolean;
+  reviewable?: boolean;
+  libraryId: string | null;
+}
+
+/** Most suggestions one list request may ask for. */
+export const PERSON_SUGGESTION_PAGE_MAX = 200;
+
+/**
+ * One page of the suggestion list without the faces of each proposal
+ * (`fields=summary`). Ordered by person name, then confidence; follow
+ * `nextCursor` for more.
+ */
+export function fetchPersonSuggestionPage(
+  { personId, limit = 50, cursor }: { personId?: number; limit?: number; cursor?: string | null } = {},
+  signal?: AbortSignal,
+): Promise<PersonSuggestionPage> {
+  const params = new URLSearchParams({ fields: "summary", limit: String(Math.max(1, Math.min(PERSON_SUGGESTION_PAGE_MAX, limit))) });
+  if (personId !== undefined) params.set("person_id", String(personId));
+  if (cursor) params.set("cursor", cursor);
+  return sharedRead(`person-suggestions?${params}`, signal, async (res) => {
+    if (!res.ok) throw new Error("Die Personenvorschläge konnten nicht geladen werden.");
+    return parsePersonSuggestionPage(res.headers, await res.json());
+  });
+}
+
+export function parsePersonSuggestionPage(headers: Headers, payload: unknown): PersonSuggestionPage {
+  const items: PersonSuggestionSummary[] = Array.isArray(payload)
+    ? payload.filter((item) => typeof item?.proposal_token === "string" && Array.isArray(item.preview_face_ids)
+      && (item.face_ids === undefined || Array.isArray(item.face_ids)))
+    : [];
+  const total = Number(headers.get("X-Person-Suggestions-Total"));
+  const reviewable = headers.get("X-Person-Suggestions-Reviewable");
+  return {
+    items,
+    // Without the header (an older server) the answer is the whole list.
+    total: headers.has("X-Person-Suggestions-Total") && Number.isSafeInteger(total) && total >= 0 ? total : items.length,
+    generation: headers.get("X-Person-Suggestions-Generation"),
+    nextCursor: headers.get("X-Person-Suggestions-Next-Cursor") || null,
+    pending: headers.get("X-Person-Suggestions-Pending") === "1",
+    reviewable: reviewable === null ? undefined : reviewable === "1",
+    libraryId: headers.get("X-Assignment-Library-Id"),
+  };
+}
+
+/** One listed suggestion with all its faces; null when it is no longer listed. */
+export function fetchPersonSuggestion(clusterId: number, signal?: AbortSignal): Promise<PersonSuggestion | null> {
+  return sharedRead(`person-suggestions/${clusterId}`, signal, async (res) => {
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error("Der Personenvorschlag konnte nicht geladen werden.");
+    const item = await res.json();
+    return typeof item?.proposal_token === "string" && Array.isArray(item.face_ids) && item.cluster_id === clusterId
+      ? item as PersonSuggestion : null;
+  });
+}
+
 export async function acceptPersonSuggestions(
   assignments: PersonSuggestionDecision[],
 ): Promise<number> {
@@ -1280,7 +1437,7 @@ export async function acceptPersonSuggestionsWithHistory(
   return { accepted_count: Number(payload?.accepted_count || 0), history_action: payload?.history_action };
 }
 
-export async function dismissPersonSuggestion(item: PersonSuggestion): Promise<void> {
+export async function dismissPersonSuggestion(item: Pick<PersonSuggestion, "cluster_id" | "proposal_token">): Promise<void> {
   await requestOk(`${API_BASE}/person-suggestions/${item.cluster_id}/dismiss`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1903,12 +2060,13 @@ export async function selectImportFolder(): Promise<string | null> {
   return payload.folder_path;
 }
 
-export async function fetchImportQueue(): Promise<ImportQueueState> {
-  const res = await apiFetch(`${API_BASE}/imports`);
-  if (!res.ok) {
-    throw new Error("Der Status der laufenden Bildimporte ist nicht erreichbar.");
-  }
-  return await res.json();
+export function fetchImportQueue(signal?: AbortSignal): Promise<ImportQueueState> {
+  return sharedRead("imports", signal, async (res) => {
+    if (!res.ok) {
+      throw new Error("Der Status der laufenden Bildimporte ist nicht erreichbar.");
+    }
+    return await res.json();
+  });
 }
 
 export async function removeImportJob(jobId: string) {
@@ -2066,7 +2224,7 @@ export interface ApplyImageRenameResult {
   error_count: number;
 }
 
-export async function fetchImageRenameCandidates(
+export function fetchImageRenameCandidates(
   {
     folders = [],
     persons = [],
@@ -2085,16 +2243,15 @@ export async function fetchImageRenameCandidates(
   params.set("limit", String(limit));
   params.set("offset", String(offset));
   params.set("include_total", "false");
-  const res = await apiFetch(`${API_BASE}/image-renames?${params.toString()}`, {
-    signal,
+  return sharedRead(`image-renames?${params.toString()}`, signal, async (res) => {
+    if (!res.ok) {
+      throw new Error("Die Umbenennungsvorschau konnte nicht geladen werden.");
+    }
+    return await res.json();
   });
-  if (!res.ok) {
-    throw new Error("Die Umbenennungsvorschau konnte nicht geladen werden.");
-  }
-  return await res.json();
 }
 
-export async function fetchImageRenameCandidateCount({
+export function fetchImageRenameCandidateCount({
   folders = [],
   persons = [],
   sortBy = "date",
@@ -2106,14 +2263,13 @@ export async function fetchImageRenameCandidateCount({
   persons.forEach((person) => params.append("persons", person));
   params.set("sort_by", sortBy);
   params.set("sort_direction", sortDirection);
-  const res = await apiFetch(`${API_BASE}/image-renames/count?${params.toString()}`, {
-    signal,
+  return sharedRead(`image-renames/count?${params.toString()}`, signal, async (res) => {
+    if (!res.ok) {
+      throw new Error("Die Anzahl der Umbenennungsvorschläge konnte nicht geladen werden.");
+    }
+    const payload = (await res.json()) as { total: number };
+    return payload.total;
   });
-  if (!res.ok) {
-    throw new Error("Die Anzahl der Umbenennungsvorschläge konnte nicht geladen werden.");
-  }
-  const payload = (await res.json()) as { total: number };
-  return payload.total;
 }
 
 export async function applyImageRenames(
@@ -2171,6 +2327,7 @@ export interface MapImage {
   captured_at: string | null;
   created_at: string | null;
   is_favorite?: boolean;
+  thumbnail_version?: string | null;
 }
 
 export interface MapPointsResponse {

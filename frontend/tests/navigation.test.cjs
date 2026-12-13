@@ -46,6 +46,34 @@ test('photo map links restore one valid photo ID without embedding its metadata'
   assert.deepEqual(parseNavigationHash('#/weltkarte/foto/9007199254740999'), { page: 'map' });
 });
 
+test('the legacy map address opens the world map and is rewritten to the current address', () => {
+  assert.deepEqual(parseNavigationHash('#/karte'), { page: 'map' });
+  assert.deepEqual(parseNavigationHash('#/karte/'), { page: 'map' });
+  assert.deepEqual(parseNavigationHash('#/karte/foto/107'), { page: 'map', mapPhotoId: 107 });
+  const albumId = 'a'.repeat(32);
+  assert.deepEqual(parseNavigationHash(`#/karte/album/${albumId}`), { page: 'map', mapAlbumId: albumId });
+  assert.equal(navigationHash(parseNavigationHash('#/karte/foto/107')), '#/weltkarte/foto/107');
+  assert.deepEqual(parseNavigationHash('#/weltkarte/foto/107'), { page: 'map', mapPhotoId: 107 });
+  // Unknown segments, including object prototype names, still fall back to the photo list.
+  assert.deepEqual(parseNavigationHash('#/karten'), { page: 'people' });
+  assert.deepEqual(parseNavigationHash('#/constructor'), { page: 'people' });
+});
+
+test('photo list links can preselect one person by name', () => {
+  for (const personName of ['Anna', 'Dr. Anna Müller / Schmidt', '100% Ärger #1', 'Tante Berta?']) {
+    const entry = { page: 'people', personName };
+    const hash = navigationHash(entry);
+    assert.match(hash, /^#\/bilder\/person\/[^/]+$/);
+    assert.deepEqual(parseNavigationHash(hash), entry);
+  }
+  assert.equal(navigationHash({ page: 'people', personName: 'Anna Schmidt' }), '#/bilder/person/Anna%20Schmidt');
+  assert.deepEqual(parseNavigationHash('#/bilder/person/%E0%A4%A'), { page: 'people' });
+  assert.deepEqual(parseNavigationHash('#/bilder/person/'), { page: 'people' });
+  assert.equal(navigationHash({ page: 'people', personName: '' }), '#/bilder');
+  // Other photo routes keep priority over the person filter.
+  assert.equal(navigationHash({ page: 'people', importJobId: 'a'.repeat(32), personName: 'Anna' }), `#/bilder/import/${'a'.repeat(32)}`);
+});
+
 test('browser metadata identifies each workspace and bounds durable selection size', () => {
   const ordinary = { from_date: '2025-01-01', album_id: 'a'.repeat(32), bounds: { west: 0, east: 1, south: 2, north: 3 } };
   const route = { page: 'people', geoSelection: { ...ordinary, image_ids: [2, 100, 301] } };

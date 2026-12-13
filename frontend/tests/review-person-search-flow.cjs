@@ -40,7 +40,7 @@ module.exports = async function reviewPersonSearchFlow(browser, errors, newPage,
   };
   try {
     await page.route('**/api/persons', (route) => route.fulfill({ json: people }));
-    await page.route('**/api/person-suggestions', (route) => route.fulfill({
+    await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) => route.fulfill({
       headers: {
         'X-Assignment-Library-Id': libraryId,
         'X-Person-Suggestions-Pending': '0',
@@ -121,7 +121,7 @@ module.exports = async function reviewPersonSearchFlow(browser, errors, newPage,
     assert.equal(await caseRows.count(), 1);
     assert.deepEqual(findingReads.at(-1), { personId: latePerson.id, sort: 'default', offset: 0, includeArchive: null });
     const personNavigation = page.getByRole('navigation', { name: 'Bereiche der Person' });
-    assert.equal(await personNavigation.getByRole('link', { name: 'Prüfhinweise', exact: true }).getAttribute('aria-current'), 'page');
+    assert.equal(await personNavigation.getByRole('link', { name: 'Zu prüfen', exact: true }).getAttribute('aria-current'), 'page');
     assert.equal(await personNavigation.getByRole('link', { name: 'Fotos', exact: true }).getAttribute('href'),
       `${reviewRoot}/person/${latePerson.id}`);
     await page.goBack();

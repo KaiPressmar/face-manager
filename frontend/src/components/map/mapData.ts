@@ -33,6 +33,9 @@ export interface Journey {
   indexing: boolean;
 }
 
+/** Photos per request in the "Fotos der Kartenauswahl" grids. */
+export const MAP_PHOTO_PAGE_SIZE = 72;
+
 export type JourneyDetail = "trip" | "city";
 
 export function hasMapCoordinates({ latitude, longitude }: { latitude: unknown; longitude: unknown }): boolean {

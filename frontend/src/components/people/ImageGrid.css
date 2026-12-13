@@ -244,10 +244,6 @@
   background: var(--theme-group);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .image-gallery-card--animate-ratio { transition: aspect-ratio 0.2s ease; }
-}
-
 .image-gallery-card > img {
   display: block;
   width: 100%;
@@ -310,8 +306,8 @@
 
 .image-gallery-card__selection {
   inset-inline-start: 8px;
-  inline-size: 25px;
-  block-size: 25px;
+  inline-size: 28px;
+  block-size: 28px;
   font-size: 1rem;
   font-weight: 750;
 }
@@ -667,3 +663,92 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* A new search keeps the previous photos on screen, dimmed and inert. The delay keeps quick searches from flashing. */
+.image-grid-viewport--stale {
+  pointer-events: none;
+  animation: photo-grid-stale .2s ease .15s forwards;
+}
+
+@keyframes photo-grid-stale { to { opacity: .5; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .image-grid-viewport--stale { animation-duration: .01s; }
+}
+
+/* Status line under the filter bar: present before its first message so it is announced, and no jump when it fills. */
+.photo-status-slot:empty:not(.photo-status-slot--reserved) { display: none; }
+.photo-status-slot--reserved { min-block-size: 2.5rem; }
+.photo-status-slot .image-grid-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 10px; }
+
+.photo-jump-chip { display: flex; }
+
+/* "Mehr" in the selection toolbar keeps rarely used actions out of the way. */
+.photo-selection-more { position: relative; }
+
+.photo-selection-more__panel {
+  position: absolute;
+  z-index: 6;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-start: 0;
+  display: grid;
+  gap: 2px;
+  inline-size: max-content;
+  max-inline-size: min(18rem, calc(100vw - 16px));
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--control-radius);
+  background: var(--theme-panel);
+  box-shadow: var(--shadow-dialog);
+}
+
+.photo-selection-more__panel[hidden] { display: none; }
+
+.app-shell--photos .photo-selection-toolbar .photo-selection-more__panel .secondary-button {
+  justify-content: flex-start;
+  text-align: start;
+}
+
+.library-date-filter__month {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  flex-basis: 100%;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 0 0;
+  border: 0;
+  border-block-start: 1px solid var(--theme-border);
+}
+
+.library-date-filter__month legend { padding: 0 6px 0 0; font-size: .8125rem; font-weight: 650; }
+
+.library-date-filter__month select {
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+}
+
+.library-timeline[open] { inline-size: min(34rem, 100%); }
+
+.library-timeline__panel { display: grid; gap: 8px; padding: 8px 0; font-size: .8125rem; }
+.library-timeline__hint { margin: 0; }
+
+.library-timeline__years {
+  display: grid;
+  gap: 4px;
+  max-block-size: 16rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.library-timeline__year { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.library-timeline__year > strong { min-inline-size: 3.2rem; font-variant-numeric: tabular-nums; }
+.library-timeline__year > div { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.library-timeline__year button { min-height: 32px; padding: .2rem .5rem; font-size: .8125rem; }
+.library-timeline__year small { margin-inline-start: 4px; opacity: .85; font-variant-numeric: tabular-nums; }

@@ -1,5 +1,5 @@
 /**
- * Pure logic of the "Auffälligste zuerst" view: no React, no network. The
+ * Pure logic of the "Unsicherste zuerst" view: no React, no network. The
  * component stays thin and these rules are covered by unit tests.
  */
 

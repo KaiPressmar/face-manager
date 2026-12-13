@@ -1,0 +1,157 @@
+/* Tab bar of „Gesichter prüfen“ (ReviewNavigation), shared with „Mögliche Fehler“. */
+.person-review-navigation {
+  display: flex;
+  justify-content: start;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px var(--toolbar-gap, 8px);
+  flex: none;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.person-review-navigation__primary,
+.person-review-navigation__more,
+.person-review-navigation__secondary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* A tab and its „?“ stay together. */
+.person-review-navigation__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.person-review-navigation__secondary[hidden] {
+  display: none;
+}
+
+.person-review-navigation :is(button, a):where(:not(.glossary-hint__button)) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 40px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--font-control);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.person-review-navigation :is(button, a):where(:not(.glossary-hint__button)):hover,
+.person-review-navigation [aria-current="page"],
+.person-review-navigation__more-toggle[aria-expanded="true"] {
+  color: var(--text);
+  background: var(--theme-group);
+}
+.person-review-navigation [aria-current="page"],
+.person-review-navigation__more-toggle[data-current] {
+  border-bottom-color: var(--theme-action);
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+}
+.person-review-navigation b {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: .8em;
+}
+
+.review-page[data-compact-detail] .person-review-navigation {
+  display: none;
+}
+@media (pointer: coarse) {
+  .person-review-navigation :is(button, a):where(:not(.glossary-hint__button)) {
+    min-height: 44px;
+  }
+}
+
+@media (min-width: 900px) {
+  .person-review-navigation:not([data-narrow]) .person-review-navigation__more {
+    padding-inline-start: var(--toolbar-gap, 8px);
+    border-inline-start: 1px solid var(--theme-border);
+  }
+}
+
+/* „Mehr“ opens the further areas in the row, so nothing floats over the page or leaves the window. */
+.person-review-navigation__chevron::after {
+  content: "▾";
+  display: inline-block;
+  margin-inline-start: 2px;
+  font-size: .85em;
+}
+.person-review-navigation__more-toggle[aria-expanded="true"] .person-review-navigation__chevron::after {
+  rotate: 180deg;
+}
+
+/* Narrow: all tabs and „Mehr“ share the rows, so the bar stays as low as possible on a phone. */
+.person-review-navigation[data-narrow] {
+  gap: 2px;
+}
+
+.person-review-navigation[data-narrow] :is(.person-review-navigation__primary, .person-review-navigation__more) {
+  display: contents;
+}
+
+/* A tab keeps its label and count on one line when they fit, and the tabs share the rest of the row. At
+   high zoom a tab that no longer fits moves to the next row; only a word wider than the whole bar is broken. */
+.person-review-navigation[data-narrow] :is(.person-review-navigation__primary, .person-review-navigation__more)
+  > :is(button, a, .person-review-navigation__tab) {
+  flex: 1 1 auto;
+  width: max-content;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+.person-review-navigation[data-narrow] .person-review-navigation__more-toggle {
+  flex-grow: 0;
+}
+
+/* On a phone the tabs need every pixel to keep „Mehr“ in the second row; the explanations of „Vorschläge“
+   and „Aussortiert“ stay in the wider layout, the explanations of the unclear terms stay everywhere. */
+.person-review-navigation[data-narrow] .person-review-navigation__tab .glossary-hint {
+  display: none;
+}
+.person-review-navigation[data-narrow] .person-review-navigation__tab > button:where(:not(.glossary-hint__button)) {
+  flex: 1 1 auto;
+}
+
+.person-review-navigation[data-narrow] :is(button, a):where(:not(.glossary-hint__button)) {
+  min-width: 0;
+  padding-inline: 5px;
+  text-align: start;
+}
+
+/* Narrow tabs may wrap the count below the label, but never break a word or a number apart. */
+.person-review-navigation[data-narrow] :is(button, a):where(:not(.glossary-hint__button)) {
+  flex-wrap: wrap;
+  column-gap: 4px;
+  row-gap: 0;
+  overflow-wrap: normal;
+  hyphens: manual;
+}
+
+/* The opened areas get their own row below the tabs. */
+.person-review-navigation[data-narrow] .person-review-navigation__secondary {
+  flex-basis: 100%;
+  gap: 2px;
+}
+
+/* Count placeholder while loading: read out as „wird geladen“, shown as a glyph. */
+.person-review-navigation .review-nav-busy {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

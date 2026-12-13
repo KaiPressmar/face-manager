@@ -62,8 +62,16 @@ button:disabled {
   box-shadow: 0 0 0 3px var(--theme-focus-on-action);
 }
 
+/* Page and section headings receive focus from the app (never from Tab) so that screen readers announce the
+   new view. A ring around the whole heading and its subtitle only gets in the way. */
+:root:root :is(h1, h2, h3)[tabindex="-1"]:focus,
+:root:root :is(h1, h2, h3)[tabindex="-1"]:focus-visible {
+  outline: none;
+}
+
 @media (forced-colors: active) {
   :focus-visible { outline-color: Highlight; }
+  :root:root :is(h1, h2, h3)[tabindex="-1"]:focus-visible { outline: 2px solid Highlight; }
   :is(.primary-button, .neon-button, .cluster-action-button--primary):focus-visible { box-shadow: none; }
 }
 

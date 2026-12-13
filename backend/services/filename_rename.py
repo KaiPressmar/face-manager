@@ -10,10 +10,13 @@ import os
 import sqlite3
 import stat
 import sys
+import threading
+import time
 import unicodedata
 from collections import defaultdict
 from contextlib import closing, contextmanager
 from functools import lru_cache
+from typing import NamedTuple
 from uuid import uuid4
 
 from ..db.schema import calculate_file_hash, get_conn
@@ -56,7 +59,7 @@ def _rename_filename_limit(directory: str) -> int:
         return 255
 
 
-RENAME_CANDIDATE_CACHE_TTL_SECONDS = 120.0
+RENAME_CANDIDATE_CACHE_TTL_SECONDS = 600.0
 # Measuring tens of thousands of nested candidates costs about as much as
 # building them, so the entry is charged a flat budget instead.
 _RENAME_CANDIDATE_CACHE_BYTES = 32 * 1024 * 1024
@@ -110,6 +113,77 @@ def _load_all_filename_rename_candidates(
     return _dedupe_alias_candidates(candidates)
 
 
+class _CandidateListSpec(NamedTuple):
+    """One filter, sort and name format: the identity of a cached candidate list."""
+
+    suffix_format: str
+    block_separator: str
+    joiner: str
+    name_form: str
+    folders: list
+    persons: list
+    sort_by: str
+    sort_direction: str
+
+    @property
+    def cache_key(self) -> tuple:
+        return (
+            "filename_rename_candidate_list",
+            self.suffix_format,
+            self.block_separator,
+            self.joiner,
+            self.name_form,
+            tuple(self.folders),
+            tuple(self.persons),
+            self.sort_by,
+            self.sort_direction,
+        )
+
+
+_last_candidate_request = float("-inf")
+
+
+def last_candidate_request_at() -> float:
+    """Return when (``time.monotonic``) a candidate list was last requested."""
+    return _last_candidate_request
+
+
+def _note_candidate_request() -> None:
+    global _last_candidate_request
+    _last_candidate_request = time.monotonic()
+
+
+def _candidate_list_spec(suffix_format, folders, persons, sort_by, sort_direction) -> _CandidateListSpec:
+    return _CandidateListSpec(
+        suffix_format or get_filename_person_suffix_format(),
+        get_filename_person_block_separator(),
+        get_filename_person_joiner(),
+        get_filename_person_name_form(),
+        folders or [],
+        _normalize_person_filters(persons),
+        "folder" if sort_by == "folder" else "date",
+        "asc" if sort_direction == "asc" else "desc",
+    )
+
+
+def _cached_candidate_list(spec: _CandidateListSpec) -> list[dict]:
+    return app_cache.get_or_set(
+        spec.cache_key,
+        lambda: _load_all_filename_rename_candidates(
+            block_separator=spec.block_separator,
+            joiner=spec.joiner,
+            name_form=spec.name_form,
+            folders=spec.folders,
+            persons=spec.persons,
+            sort_by=spec.sort_by,
+            sort_direction=spec.sort_direction,
+        ),
+        ttl_seconds=RENAME_CANDIDATE_CACHE_TTL_SECONDS,
+        tags=set(_RENAME_CANDIDATE_CACHE_TAGS),
+        size_bytes=_RENAME_CANDIDATE_CACHE_BYTES,
+    )
+
+
 def _filename_rename_candidate_list(
     suffix_format, folders, persons, sort_by, sort_direction,
 ) -> list[dict]:
@@ -121,40 +195,164 @@ def _filename_rename_candidate_list(
     independent of the offset and the total stable across pages. Image,
     person, rename and setting changes invalidate it.
     """
-    suffix_format = suffix_format or get_filename_person_suffix_format()
-    block_separator = get_filename_person_block_separator()
-    joiner = get_filename_person_joiner()
-    name_form = get_filename_person_name_form()
-    folders = folders or []
-    persons = _normalize_person_filters(persons)
-    sort_by = "folder" if sort_by == "folder" else "date"
-    sort_direction = "asc" if sort_direction == "asc" else "desc"
-    cache_key = (
-        "filename_rename_candidate_list",
-        suffix_format,
-        block_separator,
-        joiner,
-        name_form,
-        tuple(folders),
-        tuple(persons),
-        sort_by,
-        sort_direction,
-    )
-    return app_cache.get_or_set(
-        cache_key,
-        lambda: _load_all_filename_rename_candidates(
-            block_separator=block_separator,
-            joiner=joiner,
-            name_form=name_form,
-            folders=folders,
-            persons=persons,
-            sort_by=sort_by,
-            sort_direction=sort_direction,
-        ),
-        ttl_seconds=RENAME_CANDIDATE_CACHE_TTL_SECONDS,
-        tags=set(_RENAME_CANDIDATE_CACHE_TAGS),
-        size_bytes=_RENAME_CANDIDATE_CACHE_BYTES,
-    )
+    _note_candidate_request()
+    return _cached_candidate_list(_candidate_list_spec(
+        suffix_format, folders, persons, sort_by, sort_direction,
+    ))
+
+
+def warm_default_filename_rename_candidates() -> int:
+    """Build the unfiltered, newest-first list (the page's start) into the cache."""
+    return len(_cached_candidate_list(_candidate_list_spec(None, [], [], "date", "desc")))
+
+
+def default_filename_rename_candidates_cached() -> bool:
+    spec = _candidate_list_spec(None, [], [], "date", "desc")
+    return app_cache.peek(spec.cache_key) is not None
+
+
+_background_builds: set[tuple] = set()
+_background_builds_lock = threading.Lock()
+
+
+def _build_full_list_in_background(spec: _CandidateListSpec) -> None:
+    """Finish the complete list off the request thread (single flight per list)."""
+    key = spec.cache_key
+    with _background_builds_lock:
+        if key in _background_builds:
+            return
+        _background_builds.add(key)
+
+    def build() -> None:
+        try:
+            _cached_candidate_list(spec)
+        except Exception:
+            logger.warning("Could not build the filename candidate list in the background", exc_info=True)
+        finally:
+            with _background_builds_lock:
+                _background_builds.discard(key)
+
+    threading.Thread(target=build, name="rename-candidate-list", daemon=True).start()
+
+
+# A first page is cut from an exact ordered prefix of the library while the
+# full list builds. Beyond this many rows the full list is the better deal.
+_PREFIX_MAX_ROWS = 2000
+_PREFIX_CHUNK = 300
+_PREFIX_SLACK = 50
+
+
+def _ordered_date_prefix_locations(conn, spec: _CandidateListSpec, wanted: int):
+    """Return (location_id, image_id) of the first ``wanted`` rows of the date order, ties included.
+
+    Walks the ``created_at`` index lazily and checks each chunk against the
+    filters, so only the head of the library is touched. ``None`` when fewer
+    rows have a date: undated locations sort last and the head is not exact.
+    """
+    cte, params = _matching_images_cte(folders=spec.folders, persons=spec.persons)
+    folder_conditions, folder_params = _descendant_filter(spec.folders)
+    folder_scope = f"AND ({' OR '.join(folder_conditions)})" if folder_conditions else ""
+    direction = "ASC" if spec.sort_direction == "asc" else "DESC"
+    try:
+        cursor = conn.execute(
+            f"""
+            SELECT location.id, location.image_id, location.created_at
+            FROM image_location location INDEXED BY idx_image_location_created_at
+            WHERE location.created_at IS NOT NULL {folder_scope}
+              AND EXISTS (
+                SELECT 1
+                FROM face named_face
+                JOIN cluster named_cluster ON named_cluster.id = named_face.cluster_id
+                JOIN person named_person ON named_person.id = named_cluster.person_id
+                WHERE named_face.image_id = location.image_id
+              )
+            ORDER BY location.created_at {direction}
+            """,
+            folder_params,
+        )
+    except sqlite3.OperationalError:
+        return None
+    selected: list[tuple[int, int]] = []
+    boundary = None
+    try:
+        while True:
+            chunk = cursor.fetchmany(_PREFIX_CHUNK)
+            if not chunk:
+                break
+            matching = {row[0] for row in conn.execute(
+                f"{cte} SELECT image_id FROM matching_images "
+                "WHERE image_id IN (SELECT value FROM json_each(?))",
+                [*params, json.dumps(sorted({row[1] for row in chunk}))],
+            )}
+            for location_id, image_id, created_at in chunk:
+                if image_id not in matching:
+                    continue
+                if len(selected) >= wanted:
+                    if created_at != boundary:
+                        return selected
+                else:
+                    boundary = created_at
+                selected.append((location_id, image_id))
+    finally:
+        cursor.close()
+    return selected if len(selected) >= wanted else None
+
+
+def _filename_rename_prefix_page(spec: _CandidateListSpec, limit: int, offset: int) -> list[dict] | None:
+    """Return the page ``offset``..``offset + limit`` of the list without building all of it.
+
+    The rows are the exact head of the full list: the date order is cut at a
+    row of the ``created_at`` index (ties included), the cut rows go through
+    the same filters, file check, preview and alias de-duplication, and
+    alias siblings of these photos are loaded even when they sort later, so
+    a pair that straddles the cut is still reduced to one candidate.
+    ``None`` means the head cannot be cut exactly or cheaply; use the full list.
+    """
+    wanted = offset + limit
+    if spec.sort_by != "date" or wanted > _PREFIX_MAX_ROWS:
+        return None
+    window = wanted + max(_PREFIX_SLACK, wanted // 4)
+    conn = get_conn()
+    try:
+        while window <= 4 * _PREFIX_MAX_ROWS:
+            prefix = _ordered_date_prefix_locations(conn, spec, window)
+            if prefix is None:
+                return None
+            head = {location_id for location_id, _ in prefix}
+            folder_conditions, folder_params = _descendant_filter(spec.folders)
+            folder_scope = f"AND ({' OR '.join(folder_conditions)})" if folder_conditions else ""
+            rows = conn.execute(
+                f"""
+                WITH matching_locations AS (
+                    SELECT
+                        location.id AS location_id,
+                        location.image_id,
+                        location.path,
+                        location.directory,
+                        location.filename,
+                        location.created_at,
+                        location.person_name_suffix
+                    FROM image_location location
+                    WHERE location.image_id IN (SELECT value FROM json_each(?))
+                    {folder_scope}
+                )
+                {_rename_face_rows_select("matching_locations", spec.sort_by, spec.sort_direction)}
+                """,
+                [json.dumps(sorted({image_id for _, image_id in prefix})), *folder_params],
+            ).fetchall()
+            candidates = _dedupe_alias_candidates(_build_filename_rename_candidates_from_rows(
+                rows,
+                block_separator=spec.block_separator,
+                joiner=spec.joiner,
+                name_form=spec.name_form,
+            ))
+            head_candidates = [candidate for candidate in candidates if candidate["location_id"] in head]
+            if len(head_candidates) >= wanted:
+                return head_candidates[offset:wanted]
+            window *= 2
+        return None
+    finally:
+        conn.close()
 
 
 def list_filename_rename_candidates(
@@ -165,11 +363,24 @@ def list_filename_rename_candidates(
     sort_direction: str = "desc",
     limit: int | None = 100,
     offset: int = 0,
+    *,
+    allow_prefix: bool = False,
 ):
-    """List image locations whose filenames should be updated with person names."""
-    candidates = _filename_rename_candidate_list(
-        suffix_format, folders, persons, sort_by, sort_direction,
-    )
+    """List image locations whose filenames should be updated with person names.
+
+    With ``allow_prefix`` a caller that does not need the total gets a first
+    page from an exact ordered prefix while the complete list is not cached
+    yet (the total is then ``None`` and the full list builds in the background).
+    """
+    _note_candidate_request()
+    spec = _candidate_list_spec(suffix_format, folders, persons, sort_by, sort_direction)
+    if allow_prefix and limit is not None and app_cache.peek(spec.cache_key) is None:
+        page_limit = max(1, min(int(limit), MAX_IMAGE_PAGE_SIZE))
+        page = _filename_rename_prefix_page(spec, page_limit, max(0, int(offset)))
+        if page is not None:
+            _build_full_list_in_background(spec)
+            return page, None
+    candidates = _cached_candidate_list(spec)
     total = len(candidates)
     if limit is None:
         return list(candidates), total
@@ -255,6 +466,15 @@ def _fetch_filename_rename_candidate_rows(
             {folder_scope}
         )
         {paging_cte}
+        {_rename_face_rows_select(from_table, sort_by, sort_direction)}
+        """,
+        query_params,
+    ).fetchall()
+
+
+def _rename_face_rows_select(from_table: str, sort_by: str, sort_direction: str) -> str:
+    """Select the face rows of already chosen image locations in list order."""
+    return f"""
         SELECT
             {from_table}.location_id,
             {from_table}.image_id,
@@ -275,9 +495,7 @@ def _fetch_filename_rename_candidate_rows(
         JOIN cluster c ON f.cluster_id = c.id
         JOIN person p ON c.person_id = p.id
         ORDER BY {_filename_rename_location_order(f'{from_table}.', sort_by, sort_direction)}, f.bbox_x ASC, f.id ASC
-        """,
-        query_params,
-    ).fetchall()
+    """
 
 
 def _filename_person_names(location_rows, name_form: str) -> tuple[list[str], list[str]]:

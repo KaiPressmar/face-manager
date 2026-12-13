@@ -1,0 +1,7 @@
+/* A settings card title with its „?“ explanation (GlossaryHint) next to it. */
+.settings-card__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}

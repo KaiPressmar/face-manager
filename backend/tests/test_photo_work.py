@@ -1,3 +1,4 @@
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
@@ -134,6 +135,51 @@ class PhotoWorkTest(unittest.TestCase):
             self.assertTrue(reading)
         with work.slot("recluster") as grouping:
             self.assertTrue(grouping)
+
+    def test_held_turn_keeps_a_retrying_pass_ahead_of_short_background_quanta(self):
+        with patch.object(photo_work, "_ADMISSION_WAIT_SECONDS", .01):
+            with self.work.slot("assignment-review") as review:
+                self.assertTrue(review)
+                with self.work.slot("person-suggestions", hold_turn=5) as turned_away:
+                    self.assertFalse(turned_away)
+            # The slot is free. Another quantum arriving before the retry must not take it.
+            with self.work.slot("thumbnail-warmup") as intruder:
+                self.assertFalse(intruder)
+            with self.work.slot("person-suggestions", hold_turn=5) as retry:
+                self.assertTrue(retry)
+            self.assertFalse(self.work._waiting_turns)
+            with self.work.slot("thumbnail-warmup") as later:
+                self.assertTrue(later)
+
+    def test_turn_is_not_held_by_default_or_after_the_hold_ran_out(self):
+        with patch.object(photo_work, "_ADMISSION_WAIT_SECONDS", .01):
+            with self.work.slot("assignment-review") as review:
+                self.assertTrue(review)
+                with self.work.slot("person-suggestions") as plain:
+                    self.assertFalse(plain)
+            with self.work.slot("thumbnail-warmup") as first:
+                self.assertTrue(first)  # Without a hold the turn is gone.
+            self.assertFalse(self.work._waiting_turns)
+            with self.work.slot("assignment-review") as review:
+                with self.work.slot("person-suggestions", hold_turn=.05) as held:
+                    self.assertFalse(held)
+            self.assertIn(("held-turn", "person-suggestions"), self.work._waiting_turns)
+            time.sleep(.08)
+            with self.work.slot("thumbnail-warmup") as expired:
+                self.assertTrue(expired)
+            self.assertFalse(self.work._waiting_turns)
+
+    def test_held_turn_is_released_when_the_pass_is_no_longer_eligible(self):
+        with patch.object(photo_work, "_ADMISSION_WAIT_SECONDS", .01):
+            with self.work.slot("assignment-review") as review:
+                self.assertTrue(review)
+                with self.work.slot("person-suggestions", hold_turn=5) as turned_away:
+                    self.assertFalse(turned_away)
+            with self.work.slot("person-suggestions", lambda: False, hold_turn=5) as closed:
+                self.assertFalse(closed)
+            self.assertFalse(self.work._waiting_turns)
+            with self.work.slot("thumbnail-warmup") as other:
+                self.assertTrue(other)
 
     def test_incompatible_waiter_does_not_hold_a_free_cpu_lane(self):
         source_only = WorkCost(cpu=0, memory_mib=32, io=1)
@@ -326,6 +372,81 @@ class PhotoWorkTest(unittest.TestCase):
                 with work.background_slot(lambda: True) as first, work.background_slot(lambda: True) as second:
                     self.assertTrue(first)
                     self.assertFalse(second)
+
+    def _headroom_in(self, root: Path, membership: Path):
+        cgroup_paths = photo_work._cgroup_paths
+        with patch.object(photo_work, "_cgroup_paths", side_effect=lambda kind: cgroup_paths(kind, root, membership)):
+            return photo_work._cgroup_memory_headroom()
+
+    @staticmethod
+    def _write(path: Path, text: object):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(text), encoding="ascii")
+
+    @unittest.skipUnless(photo_work.sys.platform == "linux", "cgroups are Linux-specific")
+    def test_cgroup_v2_headroom_ignores_reclaimable_page_cache(self):
+        mib = photo_work._MIB
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write(root / "membership", "0::/job\n")
+            group = root / "job"
+            self._write(group / "memory.max", 4096 * mib)
+            self._write(group / "memory.current", 1500 * mib)
+            self._write(group / "memory.stat", f"anon 1\nactive_file {900 * mib}\ninactive_file {1000 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 3596)
+            # Unreadable or missing values subtract nothing.
+            for text in ("", "anon 1\n", "inactive_file\n", "inactive_file abc\n", f"inactive_file {'9' * 21}\n",
+                         f"total_inactive_file {1000 * mib}\n"):
+                self._write(group / "memory.stat", text)
+                self.assertEqual(self._headroom_in(root, root / "membership"), 2596, text)
+            (group / "memory.stat").unlink()
+            self.assertEqual(self._headroom_in(root, root / "membership"), 2596)
+            # More cache than usage never grows the headroom beyond the limit.
+            self._write(group / "memory.stat", f"inactive_file {9000 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 4096)
+
+    @unittest.skipUnless(photo_work.sys.platform == "linux", "cgroups are Linux-specific")
+    def test_cgroup_v1_headroom_uses_total_inactive_file_only(self):
+        mib = photo_work._MIB
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write(root / "membership", "4:memory:/job\n")
+            group = root / "memory" / "job"
+            self._write(group / "memory.limit_in_bytes", 4096 * mib)
+            self._write(group / "memory.usage_in_bytes", 1500 * mib)
+            self._write(group / "memory.stat", f"inactive_file {200 * mib}\ntotal_inactive_file {1000 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 3596)
+            self._write(group / "memory.stat", f"inactive_file {1000 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 2596)
+
+    @unittest.skipUnless(photo_work.sys.platform == "linux", "cgroups are Linux-specific")
+    def test_cgroup_headroom_subtracts_cache_per_group_and_keeps_the_tightest_limit(self):
+        mib = photo_work._MIB
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write(root / "membership", "0::/parent/child\n")
+            child, parent = root / "parent" / "child", root / "parent"
+            self._write(child / "memory.max", "max")
+            self._write(child / "memory.current", 500 * mib)
+            self._write(parent / "memory.max", 2000 * mib)
+            self._write(parent / "memory.current", 1800 * mib)
+            self._write(root / "memory.max", "max")
+            self._write(root / "memory.current", 1900 * mib)
+            # Cache of the child must not be credited to the parent.
+            self._write(child / "memory.stat", f"inactive_file {400 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 200)
+            self._write(parent / "memory.stat", f"inactive_file {1000 * mib}\n")
+            self.assertEqual(self._headroom_in(root, root / "membership"), 1200)
+
+    @unittest.skipUnless(photo_work.sys.platform == "linux", "cgroups are Linux-specific")
+    def test_cgroup_headroom_without_limit_is_unchanged_by_page_cache(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write(root / "membership", "0::/job\n")
+            self._write(root / "job" / "memory.max", "max")
+            self._write(root / "job" / "memory.current", 100 * photo_work._MIB)
+            self._write(root / "job" / "memory.stat", f"inactive_file {50 * photo_work._MIB}\n")
+            self.assertIsNone(self._headroom_in(root, root / "membership"))
 
     def test_import_retries_a_denied_slot_when_release_precedes_wait(self):
         from contextlib import contextmanager

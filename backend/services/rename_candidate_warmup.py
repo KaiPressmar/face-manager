@@ -1,0 +1,101 @@
+"""Build the filename candidate list while the backend is idle.
+
+The first call after a start (or after any image, person or setting change)
+builds the whole candidate list: one SQL read plus a file check and a name
+preview per photo. For a large library that is more than a second. The page
+and the count both wait for it, so the unfiltered, newest-first list is built
+ahead of time in a low-priority thread:
+
+* once, shortly after the start, and
+* again after an invalidation, but only while the page was used recently,
+  so a library nobody renames from is not rebuilt after every change.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
+
+from . import filename_rename
+
+logger = logging.getLogger("face_manager.rename_candidate_warmup")
+
+
+class RenameCandidateWarmup:
+    def __init__(
+        self,
+        is_idle: Callable[[], bool],
+        *,
+        work_slot: Callable[[], AbstractContextManager[bool]] = lambda: nullcontext(True),
+        warm: Callable[[], object] = filename_rename.warm_default_filename_rename_candidates,
+        is_cached: Callable[[], bool] = filename_rename.default_filename_rename_candidates_cached,
+        last_used: Callable[[], float] = filename_rename.last_candidate_request_at,
+        clock: Callable[[], float] = time.monotonic,
+        startup_delay_seconds: float = 20.0,
+        poll_seconds: float = 15.0,
+        recent_use_seconds: float = 1800.0,
+    ) -> None:
+        self._is_idle = is_idle
+        self._work_slot = work_slot
+        self._warm = warm
+        self._is_cached = is_cached
+        self._last_used = last_used
+        self._clock = clock
+        self._startup_delay = max(0.0, startup_delay_seconds)
+        self._poll = max(0.01, poll_seconds)
+        self._recent_use = recent_use_seconds
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._first_warm_done = False
+
+    def start(self) -> None:
+        """Start the daemon thread once; later calls do nothing."""
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stop.clear()
+            self._thread = threading.Thread(target=self._run, name="rename-candidate-warmup", daemon=True)
+            self._thread.start()
+
+    def stop(self, timeout: float = 2.0) -> bool:
+        self._stop.set()
+        with self._lock:
+            thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout)
+        return thread is None or not thread.is_alive()
+
+    def due(self) -> bool:
+        """Whether the default list should be built now (ignoring idleness)."""
+        if self._is_cached():
+            return False
+        if not self._first_warm_done:
+            return True
+        return self._clock() - self._last_used() < self._recent_use
+
+    def warm_once(self) -> bool:
+        """Build the list if it is due, the backend is idle and a slot is free."""
+        if not self.due() or not self._is_idle():
+            return False
+        with self._work_slot() as admitted:
+            if not admitted or self._stop.is_set():
+                return False
+            self._warm()
+        self._first_warm_done = True
+        return True
+
+    def _run(self) -> None:
+        if self._stop.wait(self._startup_delay):
+            return
+        while not self._stop.is_set():
+            wait = self._poll
+            try:
+                self.warm_once()
+            except Exception:
+                logger.warning("Could not warm the filename candidate list", exc_info=True)
+                wait = self._poll * 4
+            self._stop.wait(wait)

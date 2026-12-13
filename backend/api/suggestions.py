@@ -1,18 +1,22 @@
 """HTTP endpoints for reviewing person and review-queue suggestions."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Body, HTTPException, Query, Response
+from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
+from fastapi import Path as ApiPath
 from fastapi.responses import JSONResponse
 
 from . import library
+from ..services.http_compress import compressed_json_response
 from ..services.person_suggestions import (
+    PERSON_SUGGESTION_PAGE_LIMIT,
     PersonSuggestionPhotoConflict,
     StalePersonSuggestionError,
     accept_person_suggestion_assignments,
+    decode_person_suggestion_cursor,
     dismiss_person_suggestion,
     get_person_suggestion_epoch,
-    get_person_suggestion_snapshot,
+    get_person_suggestion_page,
 )
 from ..services.review_suggestions import (
     accept_review_suggestions,
@@ -23,6 +27,27 @@ from ..services.review_suggestions import (
 PERSON_SUGGESTIONS_PENDING_HEADER = "X-Person-Suggestions-Pending"
 PERSON_SUGGESTIONS_REVIEWABLE_HEADER = "X-Person-Suggestions-Reviewable"
 ASSIGNMENT_LIBRARY_ID_HEADER = "X-Assignment-Library-Id"
+# Every listed suggestion, independent of paging.
+PERSON_SUGGESTIONS_TOTAL_HEADER = "X-Person-Suggestions-Total"
+# The published generation the list belongs to: when it changes between pages, start over.
+PERSON_SUGGESTIONS_GENERATION_HEADER = "X-Person-Suggestions-Generation"
+# Present while more pages follow; pass it back as ``cursor``.
+PERSON_SUGGESTIONS_NEXT_CURSOR_HEADER = "X-Person-Suggestions-Next-Cursor"
+_ID = Annotated[int, ApiPath(ge=1, le=2**63 - 1)]
+
+
+def _person_suggestion_headers(page) -> dict[str, str]:
+    headers = {
+        PERSON_SUGGESTIONS_PENDING_HEADER: "1" if page["pending"] else "0",
+        PERSON_SUGGESTIONS_REVIEWABLE_HEADER: "1" if page["reviewable"] else "0",
+        PERSON_SUGGESTIONS_TOTAL_HEADER: str(page["total"]),
+        PERSON_SUGGESTIONS_GENERATION_HEADER: str(page["generation"]),
+        ASSIGNMENT_LIBRARY_ID_HEADER: page["library_id"],
+        "Cache-Control": "no-store",
+    }
+    if page["next_cursor"]:
+        headers[PERSON_SUGGESTIONS_NEXT_CURSOR_HEADER] = page["next_cursor"]
+    return headers
 
 
 def create_suggestions_router(
@@ -38,23 +63,44 @@ def create_suggestions_router(
 
     @router.get("/api/person-suggestions")
     def api_person_suggestions(
-        response: Response,
+        request: Request,
         person_id: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
-        limit: Annotated[int | None, Query(ge=1, le=50)] = None,
+        limit: Annotated[int | None, Query(ge=1, le=PERSON_SUGGESTION_PAGE_LIMIT)] = None,
+        cursor: Annotated[str | None, Query(min_length=1, max_length=2048)] = None,
+        fields: Literal["full", "summary"] = "full",
     ):
-        """List conservative, reviewable matches for existing people."""
+        """List conservative, reviewable matches for existing people.
+
+        Without parameters the whole list with every ``face_ids``. ``fields=summary``
+        leaves ``face_ids`` out; ``limit`` and the next-cursor header page through the list.
+        """
+        try:
+            after = decode_person_suggestion_cursor(cursor) if cursor is not None else None
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Die Seitenangabe ist ungültig. Lade die Vorschläge neu.") from exc
         generation = library.get_generation()
         # No library writer lock: the snapshot reads in its own transaction and
         # takes the epoch under the suggestion lock, and the generation check
         # rejects a library swap. Holding the writer lock here made quick accepts
         # and undos after a refresh report a busy library.
-        suggestions, pending, library_id, reviewable = get_person_suggestion_snapshot(person_id=person_id, limit=limit)
+        page = get_person_suggestion_page(person_id=person_id, limit=limit, after=after, summary=fields == "summary")
         library.get_generation(generation)
-        response.headers[PERSON_SUGGESTIONS_PENDING_HEADER] = "1" if pending else "0"
-        response.headers[PERSON_SUGGESTIONS_REVIEWABLE_HEADER] = "1" if reviewable else "0"
-        response.headers[ASSIGNMENT_LIBRARY_ID_HEADER] = library_id
-        response.headers["Cache-Control"] = "no-store"
-        return suggestions
+        return compressed_json_response(request, page["items"], _person_suggestion_headers(page))
+
+    @router.get("/api/person-suggestions/{cluster_id}")
+    def api_person_suggestion(response: Response, cluster_id: _ID):
+        """One listed suggestion with all its ``face_ids``, for example to accept a selection of them."""
+        generation = library.get_generation()
+        page = get_person_suggestion_page(cluster_id=cluster_id)
+        library.get_generation(generation)
+        headers = _person_suggestion_headers(page)
+        if not page["items"]:
+            raise HTTPException(
+                status_code=404, detail="Dieser Vorschlag ist nicht mehr aktuell. Lade die Vorschläge neu.",
+                headers=headers,
+            )
+        response.headers.update(headers)
+        return page["items"][0]
 
     @router.post("/api/person-suggestions/accept")
     @safe_cluster_mutation(interactive=True, cancel_reclustering=False)

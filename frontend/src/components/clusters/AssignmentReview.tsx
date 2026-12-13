@@ -17,6 +17,7 @@ import FaceActionHistory from "./FaceActionHistory";
 import { listPersons, usePersonLabeler, usePersons } from "../../utils/personNames";
 import PersonAssignment, { type PersonOption } from "./PersonAssignment";
 import PersonCombobox from "./PersonCombobox";
+import GlossaryHint from "../shared/GlossaryHint";
 import PersonManagement from "./PersonManagement";
 import ReviewPersonSort, { type PersonSort } from "./ReviewPersonSort";
 import { assignmentReviewKinds, caseTitle } from "./assignmentReviewLabels";
@@ -50,6 +51,9 @@ const rememberedCaseLocations = new Map<string, PageLocation>();
 const emptyOptions: PersonOption[] = [];
 const ARCHIVE_SELECTION_LIMIT = 200;
 const REFERENCE_SELECTION_LIMIT = 32;
+/** Empty scan windows continue by themselves, but only briefly: at most this many steps or this long. */
+const AUTO_SCAN_STEPS = 8;
+const AUTO_SCAN_MS = 3000;
 
 const origins: Record<AssignmentReviewFace["assignment_origin"], string> = {
   unknown: "Herkunft der Zuordnung unbekannt",
@@ -272,7 +276,7 @@ function References({ personId, revision, disabled, onOpen, onChange, onCorrect 
   return (
     <details className="assignment-review__references" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>{onCorrect ? "Gesichter im Profil" : "Referenzgesichter"}</summary>
-      <p className="assignment-review__scope">Bestätigte Referenzgesichter dienen als Vergleich für künftige Prüfhinweise. Wähle dafür gut erkennbare Gesichter, deren Zuordnung du sicher bestätigen kannst.</p>
+      <p className="assignment-review__scope">Bestätigte Referenzgesichter dienen als Vergleich für künftige Prüfungen. Wähle dafür gut erkennbare Gesichter, deren Zuordnung du sicher bestätigen kannst.</p>
       {loading && <p role="status">Referenzgesichter werden geladen …</p>}
       {error && <div className="review-workflow-feedback" role="alert">{error}
         <button type="button" className="secondary-button" onClick={() => void load()}>Erneut laden</button>
@@ -326,6 +330,8 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
   const personRequest = useRef<AbortController>();
   const readState = useRef<ReviewResult>();
   const coverage = useRef<(number | undefined)[]>([undefined]);
+  const autoScan = useRef({ steps: 0, started: 0, scanned: 0 });
+  const [autoScanned, setAutoScanned] = useState<number>();
   const offsets = useRef({ current: 0, archive: 0 });
   const modeRef = useRef<ReviewMode>(routeMode);
   const sortRef = useRef(personSort);
@@ -551,6 +557,28 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
   const reviewPending = reviewMode === "findings" && faceId === undefined && result?.background_status?.pending === true;
   const comparisonLimited = result && (result.comparison_limited ?? (!result.complete && result.next_scan_after == null && !reviewPending));
   const moreCoverage = result?.next_scan_after != null;
+  const autoContinue = reviewMode === "findings" && tab === "current" && !!result && result.items.length === 0
+    && moreCoverage && !loading && !busy && !stale && !readError && !reviewPending;
+  useEffect(() => {
+    const auto = autoScan.current;
+    if (!autoContinue || !result) {
+      if (!loading) {
+        auto.steps = 0;
+        setAutoScanned(undefined);
+      }
+      return;
+    }
+    const now = Date.now();
+    if (auto.steps === 0) { auto.started = now; auto.scanned = 0; }
+    if (auto.steps >= AUTO_SCAN_STEPS || now - auto.started > AUTO_SCAN_MS) {
+      setAutoScanned(undefined);
+      return;
+    }
+    auto.steps += 1;
+    auto.scanned += result.scanned_count;
+    setAutoScanned(auto.scanned);
+    void load("nextCoverage");
+  }, [autoContinue, load, loading, result]);
   const guardedCase = opened && namedEvidence && opened.kind !== "archive" ? opened : undefined;
   const correctionDisabled = disabled || (guardedCase !== undefined && !result?.history_available);
   const multipleConflictingFaces = guardedCase?.kind === "same_photo" && selected.length > 1;
@@ -816,7 +844,10 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
 
   return <section className="assignment-review" data-case-open={opened ? "" : undefined}>
     <header className="assignment-review__heading">
-      <h1 ref={titleRef} tabIndex={-1} data-workspace-entry-heading>Zuordnungen prüfen</h1>
+      <span className="assignment-review__title">
+        <h1 ref={titleRef} tabIndex={-1} data-workspace-entry-heading>Zuordnungen prüfen</h1>
+        {!opened && <GlossaryHint term={globalReview ? "possibleErrors" : "toReview"} />}
+      </span>
       {opened && <button type="button" className="secondary-button assignment-review__back" onClick={closeCase}>
         <span aria-hidden="true">← </span>Zu den Hinweisen
       </button>}
@@ -855,7 +886,7 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
       <ReviewPersonSort value={personSort} disabled={busy} onChange={changePersonSort} />
     </div>}
     {!opened && personId !== undefined && <button type="button" className="secondary-button"
-      onClick={() => onNavigateReview({ reviewView: "assignments" })}>Alle Prüfhinweise der Bibliothek</button>}
+      onClick={() => onNavigateReview({ reviewView: "assignments" })}>Alle möglichen Fehler der Bibliothek</button>}
     {result && <>
       {result.history_blocked_reason && <p className="assignment-review__scope">{result.history_blocked_reason}</p>}
       {!opened && reviewMode === "findings" && <div className="assignment-review__tabs" role="group" aria-label="Bereiche der Zuordnungsprüfung">
@@ -885,7 +916,7 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
           {result.history_available && " Im geöffneten Vergleich kannst du einzelne Gesichter auswählen."}
         </p>}
         {tab === "current" && reviewPending && <p className="assignment-review__scope" role="status">
-          Auffällige Zuordnungen werden im Hintergrund gesucht.
+          Mögliche Fehler werden im Hintergrund gesucht.
         </p>}
         {tab === "archive" && <>
           {(selectedArchive.length > 0 || readyArchive.length > 1) && <div className="assignment-review__actions">
@@ -908,11 +939,12 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
           </button>}
         </>}
         {cases.length === 0 ? <p className="assignment-review__empty">
-          {tab === "current" ? showWeakPairs ? "In diesem Prüfbereich wurden keine unsicheren Zweiergruppen gefunden."
+          {tab === "current" && autoScanned !== undefined && loading ? `Weitere Gesichter werden geprüft … ${faceCount(autoScanned)} geprüft.`
+            : tab === "current" ? showWeakPairs ? "In diesem Prüfbereich wurden keine unsicheren Zweiergruppen gefunden."
             : reviewPending ? "Sobald Hinweise gefunden werden, erscheinen sie hier."
             : comparisonLimited ? "Im geprüften Teil wurden keine Hinweise gefunden."
               : moreCoverage || coverage.current.length > 1 ? "In diesem Prüfbereich wurden keine Hinweise gefunden."
-                : "Für diese Auswahl gibt es derzeit keine Prüfhinweise." : "Keine offenen Hinweise aus Sicherungen gefunden."}
+                : "Für diese Auswahl gibt es derzeit nichts zu prüfen." : "Keine offenen Hinweise aus Sicherungen gefunden."}
         </p> : <ul ref={caseListRef} className="assignment-review__cases">
           {cases.map((item) => {
             const token = item.archive_token;
@@ -941,6 +973,8 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
                 <span>{item.person_name && `${labelOf(item.person_name)} · `}{item.target_person_name && `${labelOf(item.target_person_name)} · `}
                   {item.kind === "profile_comparison" ? faceCount(item.cohort_face_count + item.comparison_face_count)
                     : faceCount(item.faces.length)}</span>
+                {item.kind !== "archive" && item.kind !== "profile_comparison" && item.faces[0]?.filename
+                  && <span className="assignment-review__case-file">{item.faces[0].filename}</span>}
                 {item.kind === "archive" && <span>{archiveLabel(item.restore_status)}</span>}</span>
             </button>
             {token && <label className="assignment-review__archive-mark">
@@ -971,7 +1005,7 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
             {coverage.current.length > 1 && <button type="button" className="secondary-button" disabled={disabled}
               onClick={() => void load("previousCoverage")}>Vorheriger Prüfbereich</button>}
             {moreCoverage && <button type="button" className="secondary-button" disabled={disabled}
-              onClick={() => void load("nextCoverage")}>Nächster Prüfbereich</button>}
+              onClick={() => { autoScan.current.steps = 0; void load("nextCoverage"); }}>Nächster Prüfbereich</button>}
           </div>}
         </div>}
         {personId !== undefined && result.person && <References personId={personId} revision={referenceRevision}
@@ -1200,7 +1234,7 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
     <footer className="assignment-review__footer">
       <div className="assignment-review__actions">
         {!globalReview && <button type="button" className="secondary-button"
-          onClick={() => onNavigateReview({ reviewView: "assignments" })}>Alle auffälligen Zuordnungen ansehen</button>}
+          onClick={() => onNavigateReview({ reviewView: "assignments" })}>Alle möglichen Fehler ansehen</button>}
         {globalReview && <button type="button" className="secondary-button"
           onClick={() => onNavigateReview({ reviewView: "directory" })}>Personenverzeichnis</button>}
       </div>

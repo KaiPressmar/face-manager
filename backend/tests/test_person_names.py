@@ -227,6 +227,32 @@ class PersonNameDatabaseTest(unittest.TestCase):
         self.assertEqual((person["first_name"], person["last_name"], person["name_needs_review"]),
                          ("Anna Maria", "Müller", 1))
 
+    def test_typed_kinship_name_is_not_flagged_but_other_doubts_stay(self):
+        self.assertTrue(split_person_name("Tante Berta").needs_review)
+        self.assertFalse(split_person_name("Tante Berta", entered=True).needs_review)
+        self.assertFalse(split_person_name("Oma", entered=True).needs_review)
+        self.assertTrue(split_person_name("Oma Anna Maria Müller", entered=True).needs_review)
+        self.assertEqual(split_person_name("Tante Berta", entered=True)[:3], split_person_name("Tante Berta")[:3])
+        person_id = self.create("Tante Berta")
+        person = self.person(person_id)
+        self.assertEqual((person["first_name"], person["nickname"], person["name_needs_review"]),
+                         ("Berta", "Tante Berta", 0))
+        other_id = self.create("Oma Anna Maria Müller")
+        self.assertEqual(self.person(other_id)["name_needs_review"], 1)
+
+    def test_rename_to_a_kinship_name_is_not_flagged_but_migration_still_flags(self):
+        person_id = self.create("Anna Müller")
+        with patch.object(app, "notify_clusters_changed"), patch.object(app.person_suggestion_worker, "wake"):
+            person_endpoints()["api_rename_person"](person_id, {"expected_name": "Anna Müller", "name": "Tante Berta"})
+        person = self.person(person_id)
+        self.assertEqual((person["name"], person["nickname"], person["name_needs_review"]),
+                         ("Tante Berta", "Tante Berta", 0))
+        # A name written by an older version or another path is re-split without the entered mode.
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE person SET name = 'Oma Gerda' WHERE id = ?", (person_id,))
+        schema.init_db(scan_sources=False)
+        self.assertEqual(self.person(person_id)["name_needs_review"], 1)
+
     def test_parts_only_patch_does_not_fire_name_triggers(self):
         person_id = self.create("Anna Maria Müller")
         self.install_name_probe()

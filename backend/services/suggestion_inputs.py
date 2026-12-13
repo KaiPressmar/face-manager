@@ -13,6 +13,7 @@ for a regroup.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 
 from ..db import schema
@@ -43,6 +44,7 @@ class SuggestionInputs:
     database: str
     epoch: str
     generation: int
+    # Stable across processes; the per-face hashes in ``named`` are not and stay in memory.
     digest: int
     settings: tuple
     # Named face id -> (hash of its inputs, person id, group id).
@@ -91,7 +93,9 @@ def read_suggestion_inputs(conn, epoch: str, generation: int, can_continue=None)
     cached = _cache
     if cached is not None and cached.describes(epoch, generation):
         return cached
-    digest = 0
+    # Unlike hash(), which differs per process for text, the digest stays the same across
+    # restarts, so stored face scores (see person_face_score_store) can be reused.
+    digest = hashlib.blake2b(digest_size=16)
     named = {}
     cursor = conn.execute(_face_query(conn, named=False), (FACE_REVIEW_STATUS_ACTIVE,))
     while True:
@@ -101,7 +105,7 @@ def read_suggestion_inputs(conn, epoch: str, generation: int, can_continue=None)
         if not rows:
             break
         rows = tuple(map(tuple, rows))
-        digest = hash((digest, rows))
+        digest.update(repr(rows).encode())
         for row in rows:
             if row[2] is not None:
                 named[row[0]] = (hash(row), row[2], row[1])
@@ -114,8 +118,9 @@ def read_suggestion_inputs(conn, epoch: str, generation: int, can_continue=None)
         _table_rows(conn, "cluster_person_suggestion", "cluster_id, person_id, eligible_face_ids",
                     "WHERE status = 'dismissed'"),
     )
+    digest.update(repr((settings, decisions)).encode())
     inputs = SuggestionInputs(
-        schema.DB_PATH, epoch, generation, hash((digest, settings, decisions)), settings, named, rejections,
+        schema.DB_PATH, epoch, generation, int.from_bytes(digest.digest(), "big"), settings, named, rejections,
     )
     _cache = inputs
     return inputs
