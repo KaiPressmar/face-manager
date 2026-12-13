@@ -883,7 +883,7 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
             setLayout(event.target.value as AlbumLayout); setPageIndex(0);
           }}><option value="map">Karte auf einer Seite</option><option value="bleed">Randlose Karte</option>
             {opening.journey && <option value="list">Karte mit Stoppliste</option>}</select></label>
-          <label><span id="gps-album-format">Format</span><select aria-labelledby="gps-album-format" value={format} onChange={(event) => {
+          <label className="gps-album-dialog__format-field"><span id="gps-album-format">Format</span><select aria-labelledby="gps-album-format" value={format} onChange={(event) => {
             const next = event.target.value as AlbumFormat;
             setFormat(next);
             if (next !== "custom" && !albumOutputSize(next, dpi)) setDpi(300);

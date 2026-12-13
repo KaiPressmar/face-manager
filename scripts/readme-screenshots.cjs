@@ -348,6 +348,16 @@ const scenes = {
     await openProPerson(page);
     await capture(page, 'people-suggestion-batch');
   },
+  async 'people-suggestion-batch-confirm'(browser) {
+    // Assigning the whole person asks first, because many faces were never looked at; „Zurück“ leaves the library as it was.
+    const page = await newPage(browser, DESKTOP);
+    await openProPerson(page);
+    await page.getByRole('button', { name: /^Alle \d+ Gesichter „Eileen“ zuordnen/ }).first().click();
+    const unseen = page.getByRole('button', { name: /^Alle \d+ zuordnen$/ });
+    await unseen.waitFor();
+    await capture(page, 'people-suggestion-batch-confirm');
+    await page.getByRole('button', { name: 'Zurück', exact: true }).click();
+  },
   async 'people-suggestion-batch-compact'(browser) {
     const page = await newPage(browser, COMPACT);
     await openProPerson(page);
@@ -900,6 +910,14 @@ const scenes = {
     await boxes.nth(1).check();
     await boxes.nth(2).check();
     await capture(page, 'people-unnamed');
+  },
+  async 'people-assignment-success'(browser) {
+    // Assign the first group; the page jumps to the next one and shows the success message with „Zuordnung rückgängig“.
+    const page = await newPage(browser, DESKTOP);
+    await open(page, '#/gesichter-pruefen/ohne-namen');
+    await page.getByRole('button', { name: /Das ist Eileen/ }).first().click();
+    await page.getByRole('button', { name: 'Zuordnung rückgängig' }).waitFor();
+    await capture(page, 'people-assignment-success');
   },
   async 'people-history'(browser) {
     // Three undoable changes: a Pro Person batch, a move to Grace and a face back to „Ohne Namen“.

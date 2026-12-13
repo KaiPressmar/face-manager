@@ -358,7 +358,7 @@ Neue Entwürfe starten als einseitige Landschaftskarte mit **Sand & Salbei** in 
 
 Unter **Layout** liefert **Karte auf einer Seite** eine einzelne Seite mit Platz für einen Titel. **Randlose Karte** füllt die gesamte Bildfläche mit der Karte. Für Reisen bietet **Karte mit Stoppliste** Platz für eine nummerierte Liste.
 
-![Fotobuch-Editor mit Druckvorschau der Albumkarte und der Aktion PNG speichern](docs/screenshots/photobook.webp)
+![Fotobuch-Editor mit Druckvorschau der Reisekarte und der Aktion PNG speichern](docs/screenshots/photobook.webp)
 
 ### Ausschnitt und Beschriftung gestalten
 
@@ -409,7 +409,7 @@ Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit 
 
 ![Abgeschlossener Import in den Aktivitäten mit Fotozugriff und Hinweis auf ein übersprungenes Bildformat](docs/screenshots/activities.webp)
 
-![Aktivitäten mit der aktuellen Phase, dem letzten Fortschritt und der Wartezeit der Fotoindizes](docs/screenshots/photo-index-activities.webp)
+![Aktivitäten mit der aktuellen Phase, dem Fortschritt und dem letzten Fortschrittszeitpunkt der beiden Fotoindizes beim Vorbereiten der Bibliothek](docs/screenshots/photo-index-activities.webp)
 
 [Fotoindizes im schmalen Fenster](docs/screenshots/photo-index-activities-compact.webp)
 
