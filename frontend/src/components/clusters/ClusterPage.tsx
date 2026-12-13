@@ -191,6 +191,8 @@ function ArchiveLoadMore({ loading, loaded, missing, onLoad }: {
   );
 }
 /** Naming the open group without marks asks first above this many faces: one Enter must not name a huge group. */
+// One history step holds at most this many faces (face_action_history.MAX_GROUPED_FACES).
+const MAX_HISTORY_STEP_FACES = 50_000;
 const WHOLE_GROUP_CONFIRM_FACES = 200;
 const LIVE_REFRESH_BATCH_MS = 2500;
 const FINAL_REFRESH_DELAY_MS = 120;
@@ -372,11 +374,12 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     echo,
     onAccepted: ({ personName, count, historyAction, parts }) => {
       rememberAssignedPerson(personName);
-      // Several saved steps have no single undo; the change history lists each of them.
+      // Parts of one accept are one step; only several separate steps have no single undo.
       setWorkflowFeedback({ kind: "success", undoActionId: historyAction?.id,
         undoLabel: parts > 1 ? undefined : "Zuordnung rückgängig",
         message: `${countWithLabel(count, "Gesicht", "Gesichter")} „${labelOf(personName)}“ zugeordnet.`
-          + (parts > 1 ? ` Rückgängig machen kannst du das im Änderungsverlauf in ${parts} Schritten.` : "") });
+          + (parts > 1 ? ` Rückgängig machen kannst du das im Änderungsverlauf in ${parts} Schritten.`
+            + (count > MAX_HISTORY_STEP_FACES ? ` Ein Schritt umfasst höchstens ${MAX_HISTORY_STEP_FACES.toLocaleString("de-DE")} Gesichter.` : "") : "") });
       setAssignmentRevision((revision) => revision + 1);
     },
     onMessage: (kind, message) => setWorkflowFeedback({ kind, message }),

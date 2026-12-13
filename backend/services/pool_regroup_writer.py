@@ -26,7 +26,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from time import monotonic, sleep
 
-from .assignment_review_metadata import enforce_unnamed_pair_separations, preserve_metadata_during_regrouping
+from .assignment_review_metadata import preserve_metadata_during_regrouping
 from .face_action_history import pause_face_action_watch
 from .inbox_placement import clear_inbox_placement
 
@@ -248,19 +248,6 @@ def _apply_step(cur, step: WriteStep, plan: PoolWritePlan, state: _WriteState):
     return owned, len(movers), target
 
 
-def _separated_pair_in(cur, cluster_ids) -> bool:
-    """Cheap pre-check: does any recorded separation sit inside one of these groups?"""
-    if not _has_separations(cur):
-        return False
-    return cur.execute("""
-        SELECT 1 FROM face_pair_separation s
-        CROSS JOIN face a ON a.id = s.first_face_id
-        CROSS JOIN face b ON b.id = s.second_face_id
-        WHERE a.cluster_id = b.cluster_id AND a.cluster_id IN (SELECT value FROM json_each(?))
-        LIMIT 1
-    """, (json.dumps(sorted(cluster_ids)),)).fetchone() is not None
-
-
 def _has_separations(cur) -> bool:
     return _table_exists(cur, "face_pair_separation")
 
@@ -285,21 +272,45 @@ def apply_write_transaction(cur, steps: Sequence[WriteStep], plan: PoolWritePlan
         if step.kind == "move":  # evicted faces are counted at their final move
             written += len(owned)
             skipped += len(step.face_ids) - len(owned)
-    if targets and _separated_pair_in(cur, targets):
+    if targets and _has_separations(cur):
         # Like the one-shot write, every face this run still owns may be isolated,
-        # the ones already in place included; faces placed by others never move.
-        # All faces of these groups this run still owns, also those written by earlier chunks.
-        in_targets = [face_id for face_id, (cluster_id, _) in state.expected.items() if cluster_id in targets]
-        movable = sorted(_owned_faces(cur, in_targets, state))
-        enforce_unnamed_pair_separations(cur, sorted(targets), movable_face_ids=movable)
-        for face_id, cluster_id in cur.execute(
-            "SELECT id, cluster_id FROM face WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(movable),),
-        ).fetchall():
-            if cluster_id != state.expected[int(face_id)][0]:
-                # A face isolated by a separation sits alone in a new, unlabelled group.
-                state.expected[int(face_id)] = (cluster_id, None)
-                state.touched.add(cluster_id)
+        # also those written by earlier chunks; faces placed by others never move.
+        for face_id, cluster_id in _isolate_separated_faces(cur, targets, state).items():
+            # A face isolated by a separation sits alone in a new, unlabelled group.
+            state.expected[face_id] = (cluster_id, None)
+            state.touched.add(cluster_id)
     return written, moved, skipped
+
+
+def _isolate_separated_faces(cur, cluster_ids, state: _WriteState) -> dict[int, int]:
+    """``enforce_unnamed_pair_separations`` for the run's own faces, without scanning all faces.
+
+    Same rule: per conflicting pair the second face moves out if this run owns
+    it, else the first; a face is isolated at most once.
+    """
+    conflicts = cur.execute("""
+        SELECT a.id, b.id FROM face_pair_separation s
+        CROSS JOIN face a ON a.id = s.first_face_id
+        CROSS JOIN face b ON b.id = s.second_face_id AND b.cluster_id = a.cluster_id
+        JOIN cluster c ON c.id = a.cluster_id
+        WHERE c.person_id IS NULL AND a.review_status = ? AND b.review_status = ?
+          AND c.id IN (SELECT value FROM json_each(?))
+        ORDER BY a.id, b.id
+    """, (_ACTIVE, _ACTIVE, json.dumps(sorted(cluster_ids)))).fetchall()
+    if not conflicts:
+        return {}
+    candidates = {int(face_id) for pair in conflicts for face_id in pair}
+    owned = _owned_faces(cur, sorted(candidates), state)
+    isolated: dict[int, int] = {}
+    for first, second in conflicts:
+        if first in isolated or second in isolated:
+            continue
+        face_id = second if second in owned else first if first in owned else None
+        if face_id is not None:
+            cur.execute("INSERT INTO cluster(label, person_id) VALUES (NULL, NULL)")
+            isolated[face_id] = int(cur.lastrowid)
+            cur.execute("UPDATE face SET cluster_id = ? WHERE id = ?", (isolated[face_id], face_id))
+    return isolated
 
 
 def _transactions(steps: Sequence[WriteStep], budget: int):

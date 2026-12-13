@@ -270,16 +270,21 @@ async function runViewport(browser, width, height) {
     await settleNetwork();
     const before = await tileAt();
     const scrollFrom = netLog.length;
+    const scrollStart = Date.now();
     for (let wheel = 0; wheel < 20; wheel += 1) {
       await page.mouse.wheel(0, 360);
-      await page.waitForTimeout(100);
+      // Keep the cadence of 20 steps in 2 s even when dispatching a step is slow.
+      await page.waitForTimeout(Math.max(0, scrollStart + (wheel + 1) * 100 - Date.now()));
     }
     const stopped = Date.now();
+    // Crops are only requested once scrolling has settled (CROP_SETTLE_MS); then wait for the last one.
+    await page.waitForTimeout(500);
     await settleNetwork(500);
     const crops = netLog.slice(scrollFrom).filter((entry) => isCrop(entry) && fromServer(entry));
     const drain = Math.max(0, ...crops.map((entry) => entry.doneAt - stopped));
     const after = await tileAt();
-    console.log(`[${tag}] fast scroll: ${crops.length} crop requests, last arrived ${drain} ms after the wheel stopped (${before} -> ${after})`);
+    console.log(`[${tag}] fast scroll (${stopped - scrollStart} ms): ${crops.length} crop requests, last arrived ${drain} ms after`
+      + ` the wheel stopped (${before} -> ${after}); ${crops.filter((entry) => entry.at < stopped).length} started while scrolling`);
     if (!after || after === before) await violate('step-failed', 'schnell-scrollen', 'the face grid did not scroll');
     await record('scroll-crops', 'schnell-scrollen', crops.length, BUDGETS.scrollCrops);
     await record('scroll-drain', 'schnell-scrollen', drain, BUDGETS.scrollDrainMs, ' ms');
@@ -485,15 +490,28 @@ async function productionReads(browser) {
       ]) {
         const page = await context.newPage();
         page.setDefaultTimeout(60000);
-        const seen = [];
-        page.on('request', (request) => { if (new URL(request.url()).pathname === apiPath) seen.push(request.method()); });
+        // Reads started before the first answer arrived are duplicates; later ones are status polling
+        // (e.g. every second while a path check runs) and are only reported.
+        const reads = [];
+        let firstAnswer = Infinity;
+        let firstStatus;
+        page.on('request', (request) => {
+          if (request.method() === 'GET' && new URL(request.url()).pathname === apiPath) reads.push(Date.now());
+        });
+        page.on('response', (response) => {
+          if (response.request().method() !== 'GET' || new URL(response.url()).pathname !== apiPath || firstAnswer < Infinity) return;
+          firstAnswer = Date.now();
+          response.json().then((body) => { firstStatus = body?.status; }, () => {});
+        });
         await page.goto(`${base}/#/${hash}`);
         await ready(page).waitFor({ state: 'visible' });
         await page.waitForTimeout(3000);
-        const reads = seen.filter((method) => method === 'GET').length;
-        metrics.push({ name: 'production-reads', view: `${view}@production ${apiPath}`, value: reads, limit: BUDGETS.productionReads, unit: '' });
-        if (reads > BUDGETS.productionReads) {
-          violations.push({ check: 'production-reads', view: `${view}@production`, detail: `${reads} GET ${apiPath} on one page load` });
+        const duplicates = reads.filter((at) => at <= firstAnswer).length;
+        console.log(`[production] ${view}: ${reads.length} GET ${apiPath} in the first seconds, ${duplicates} before the first answer`
+          + `${firstStatus ? ` (status ${firstStatus})` : ''}`);
+        metrics.push({ name: 'production-reads', view: `${view}@production ${apiPath}`, value: duplicates, limit: BUDGETS.productionReads, unit: '' });
+        if (duplicates > BUDGETS.productionReads) {
+          violations.push({ check: 'production-reads', view: `${view}@production`, detail: `${duplicates} concurrent GET ${apiPath} on one page load` });
         }
         await page.close();
       }
