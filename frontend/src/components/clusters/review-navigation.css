@@ -30,7 +30,7 @@
   display: none;
 }
 
-.person-review-navigation :is(button, a):not(.glossary-hint__button) {
+.person-review-navigation :is(button, a):where(:not(.glossary-hint__button)) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -47,13 +47,14 @@
   overflow-wrap: anywhere;
 }
 
-.person-review-navigation :is(button, a):not(.glossary-hint__button):hover,
+.person-review-navigation :is(button, a):where(:not(.glossary-hint__button)):hover,
 .person-review-navigation [aria-current="page"],
 .person-review-navigation__more-toggle[aria-expanded="true"] {
   color: var(--text);
   background: var(--theme-group);
 }
-.person-review-navigation [aria-current="page"] {
+.person-review-navigation [aria-current="page"],
+.person-review-navigation__more-toggle[data-current] {
   border-bottom-color: var(--theme-action);
   background: var(--theme-selected);
   color: var(--theme-selected-text);
@@ -69,7 +70,7 @@
   display: none;
 }
 @media (pointer: coarse) {
-  .person-review-navigation :is(button, a):not(.glossary-hint__button) {
+  .person-review-navigation :is(button, a):where(:not(.glossary-hint__button)) {
     min-height: 44px;
   }
 }
@@ -92,39 +93,45 @@
   rotate: 180deg;
 }
 
+/* Narrow: all tabs and „Mehr“ share the rows, so the bar stays as low as possible on a phone. */
 .person-review-navigation[data-narrow] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 
-.person-review-navigation[data-narrow] .person-review-navigation__primary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
+.person-review-navigation[data-narrow] :is(.person-review-navigation__primary, .person-review-navigation__more) {
+  display: contents;
 }
 
-/* A tab starts at the width of its longest word, so „Personenverzeichnis“ is never hyphenated, and the
-   tabs share the rest of the row. At high zoom a tab that no longer fits moves to the next row; only a
-   word wider than the whole bar is broken. */
-.person-review-navigation[data-narrow] .person-review-navigation__primary > :is(button, a, .person-review-navigation__tab) {
+/* A tab keeps its label and count on one line when they fit, and the tabs share the rest of the row. At
+   high zoom a tab that no longer fits moves to the next row; only a word wider than the whole bar is broken. */
+.person-review-navigation[data-narrow] :is(.person-review-navigation__primary, .person-review-navigation__more)
+  > :is(button, a, .person-review-navigation__tab) {
   flex: 1 1 auto;
-  width: min-content;
+  width: max-content;
   max-width: 100%;
   overflow-wrap: break-word;
 }
-.person-review-navigation[data-narrow] .person-review-navigation__tab > button:not(.glossary-hint__button) {
+.person-review-navigation[data-narrow] .person-review-navigation__more-toggle {
+  flex-grow: 0;
+}
+
+/* On a phone the tabs need every pixel to keep „Mehr“ in the second row; the explanations of „Vorschläge“
+   and „Aussortiert“ stay in the wider layout, the explanations of the unclear terms stay everywhere. */
+.person-review-navigation[data-narrow] .person-review-navigation__tab .glossary-hint {
+  display: none;
+}
+.person-review-navigation[data-narrow] .person-review-navigation__tab > button:where(:not(.glossary-hint__button)) {
   flex: 1 1 auto;
 }
 
-.person-review-navigation[data-narrow] :is(button, a):not(.glossary-hint__button) {
+.person-review-navigation[data-narrow] :is(button, a):where(:not(.glossary-hint__button)) {
   min-width: 0;
   padding-inline: 5px;
   text-align: start;
 }
 
 /* Narrow tabs may wrap the count below the label, but never break a word or a number apart. */
-.person-review-navigation[data-narrow] :is(button, a):not(.glossary-hint__button) {
+.person-review-navigation[data-narrow] :is(button, a):where(:not(.glossary-hint__button)) {
   flex-wrap: wrap;
   column-gap: 4px;
   row-gap: 0;
@@ -132,7 +139,9 @@
   hyphens: manual;
 }
 
-.person-review-navigation[data-narrow] .person-review-navigation__more {
+/* The opened areas get their own row below the tabs. */
+.person-review-navigation[data-narrow] .person-review-navigation__secondary {
+  flex-basis: 100%;
   gap: 2px;
 }
 

@@ -79,9 +79,15 @@ export default function ReviewNavigation({ current, counts, sharedLibraryConfigu
   ];
   if (sharedLibraryConfigured) more.push(["shared", <a key="shared" aria-current={current === "shared" ? "page" : undefined}
     href={navigationHash({ page: "review", reviewView: "shared" })} onClick={() => setMoreOpen(false)}>Abgleich prüfen</a>]);
-  // The area shown now stays visible next to „Mehr“, so the reviewer sees where they are.
-  const shownMore = more.find(([target]) => target === current)?.[1];
-  const menu = more.filter(([target]) => target !== current).map(([, item]) => item);
+  // The area shown now stays visible next to „Mehr“, so the reviewer sees where they are. On a phone there is
+  // no room for it beside the tabs: „Mehr“ is marked instead and lists it as the current area.
+  const currentMore = more.find(([target]) => target === current);
+  const shownMore = isNarrow ? undefined : currentMore?.[1];
+  const menu = more.filter(([target]) => isNarrow || target !== current).map(([, item]) => item);
+  const moreLabel = isNarrow && currentMore
+    ? `Mehr Prüfbereiche, geöffnet: ${currentMore[0] === "assignments" ? REVIEW_TERMS.possibleErrors.label
+      : currentMore[0] === "people" ? "Alle Zuordnungen" : "Abgleich prüfen"}`
+    : "Mehr Prüfbereiche";
 
   return (
     <nav ref={navRef} className="person-review-navigation" data-narrow={isNarrow || undefined} aria-label="Prüfbereiche">
@@ -104,7 +110,8 @@ export default function ReviewNavigation({ current, counts, sharedLibraryConfigu
         }}>
         {shownMore}
         {menu.length > 0 && <button ref={moreRef} type="button" className="person-review-navigation__more-toggle"
-          aria-label="Mehr Prüfbereiche" aria-expanded={moreOpen} aria-controls={moreId}
+          aria-label={moreLabel} data-current={(isNarrow && currentMore) ? true : undefined}
+          aria-expanded={moreOpen} aria-controls={moreId}
           onClick={() => setMoreOpen((open) => !open)}>
           Mehr<span aria-hidden="true" className="person-review-navigation__chevron" />
         </button>}

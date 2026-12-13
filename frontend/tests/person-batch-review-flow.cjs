@@ -235,6 +235,29 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     assert.deepEqual(dismissals, [{ person_id: 2, face_ids: [3101] }]);
     await page.setViewportSize({ width: 1180, height: 812 });
 
+    // Leaving Pro Person keeps the reviewer's place: marks and seen groups survive „Einzelne Gruppen“
+    // and another area (#321), while the hidden card holds no face images (#317).
+    await tile(3102).click();
+    assert.equal(await checked(3102), false);
+    await page.waitForTimeout(800);
+    assert.ok(await benCard.locator('[data-seen]').count() > 0, 'Ben\'s group was not counted as seen');
+    await modes.getByRole('button', { name: /Einzelne Gruppen/ }).click();
+    await page.locator('.person-batch-review').waitFor({ state: 'hidden' });
+    // Hidden, the review keeps its place but holds no face images (#317).
+    assert.equal(await page.locator('.person-batch-review img').count(), 0, 'The hidden batch kept its face images');
+    // Switching to another area and back keeps the reviewer's marks and what was seen (#321).
+    const reviewTabs = page.getByRole('navigation', { name: 'Prüfbereiche' });
+    await reviewTabs.getByRole('button', { name: /^Ohne Namen/ }).click();
+    await page.waitForURL('**/#/gesichter-pruefen/ohne-namen');
+    await reviewTabs.getByRole('button', { name: /^Vorschläge/ }).click();
+    await modes.getByRole('button', { name: /Pro Person/ }).click();
+    await benCard.waitFor();
+    assert.ok(await benCard.locator('[data-seen]').count() > 0, 'Coming back lost which groups were seen');
+    assert.equal(await checked(3102), false, 'Coming back re-selected a face the reviewer had unchecked');
+    await benCard.locator('img').first().waitFor();
+    await tile(3102).click();
+    assert.equal(await checked(3102), true);
+
     // More faces than one call carries: saved in steps with progress; a conflict stops it midway.
     await queue.getByRole('button', { name: /Carla Test/ }).click();
     const carlaCard = page.locator('[data-person-batch="3"]');
@@ -276,7 +299,6 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     const order = async () => (await queue.getByRole('button').allInnerTexts()).map((text) => text.trim().split(/\s+/).slice(0, 2).join(' '));
     const orderBefore = await order();
     assert.deepEqual(orderBefore, ['Ben Muster', 'Dora Probe']);
-    serverSortsByCount = true;
     await page.waitForTimeout(800);
     // A held Enter on the main button asks once; the repeats must not answer the question.
     const acceptDora = doraCard.getByRole('button', { name: 'Alle 30 Gesichter „Dora Probe“ zuordnen', exact: true });
@@ -292,6 +314,9 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     const doraSeen = await doraCard.locator('[data-seen] [data-batch-face]').evaluateAll((tiles) => tiles.map((item) => Number(item.dataset.batchFace)));
     assert.ok(doraSeen.length >= 2 && doraSeen.length < 30, `${doraSeen.length} faces counted as seen`);
     const left = 30 - doraSeen.length;
+    // From now on the server lists Dora first. Earlier, unrelated reloads (background events) keep the
+    // order, so the check below shows that the partial accept pins it, not that nothing reloaded.
+    serverSortsByCount = true;
     await doraCard.getByRole('button', { name: `Nur gesehene zuordnen (${doraSeen.length} Gesichter)`, exact: true }).click();
     await doraCard.getByRole('heading', { name: `${left} Gesichter in ${left} Gruppen sehen aus wie Dora Probe` }).waitFor();
     await doraCard.getByText('Die Zuordnung wird gespeichert …').waitFor();
@@ -313,25 +338,8 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     await page.locator('[data-person-batch="2"]').waitFor();
 
     // The per-group view stays one click away.
-    const benAgain = page.locator('[data-person-batch="2"]');
-    await tile(3102).click();
-    assert.equal(await checked(3102), false);
-    await page.waitForTimeout(800);
-    assert.ok(await benAgain.locator('[data-seen]').count() > 0, 'Ben\'s group was not counted as seen');
     await modes.getByRole('button', { name: /Einzelne Gruppen/ }).click();
     await page.locator('.person-batch-review').waitFor({ state: 'hidden' });
-    // Hidden, the review keeps its place but holds no face images (#317).
-    assert.equal(await page.locator('.person-batch-review img').count(), 0, 'The hidden batch kept its face images');
-    // Switching to another area and back keeps the reviewer's marks and what was seen (#321).
-    const reviewTabs = page.getByRole('navigation', { name: 'Prüfbereiche' });
-    await reviewTabs.getByRole('button', { name: /^Ohne Namen/ }).click();
-    await page.waitForURL('**/#/gesichter-pruefen/ohne-namen');
-    await reviewTabs.getByRole('button', { name: /^Vorschläge/ }).click();
-    await modes.getByRole('button', { name: /Pro Person/ }).click();
-    await benAgain.waitFor();
-    assert.ok(await benAgain.locator('[data-seen]').count() > 0, 'Coming back lost which groups were seen');
-    assert.equal(await checked(3102), false, 'Coming back re-selected a face the reviewer had unchecked');
-    await benAgain.locator('img').first().waitFor();
   } finally {
     await page.close();
   }

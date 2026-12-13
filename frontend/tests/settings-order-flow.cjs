@@ -63,7 +63,22 @@ async function settingsOrder(browser, errors, newPage, webBase) {
     await page.reload();
     await page.getByRole('combobox', { name: 'Einstellungsbereich' }).waitFor();
     assert.equal(await page.getByRole('combobox', { name: 'Einstellungsbereich' }).inputValue(), 'darstellung');
-    console.log('PASS settings: Darstellung first, expert marker, recluster confirmation and address-bar sections');
+
+    // „Wie genau soll gruppiert werden?“ explains itself with „?“, also at 320 px (#321).
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto(`${webBase}/#/einstellungen/erkennung`);
+    await page.getByRole('heading', { name: 'Wie genau soll gruppiert werden?', exact: true }).waitFor();
+    const precision = page.getByRole('button', { name: 'Was bedeutet „Wie genau soll gruppiert werden?“?' });
+    await precision.press('Enter');
+    const precisionText = page.locator(`[id="${await precision.getAttribute('aria-controls')}"]`);
+    await precisionText.getByText(/nur sehr ähnliche Gesichter/).waitFor();
+    const precisionBox = await precisionText.boundingBox();
+    assert.ok(precisionBox && precisionBox.x >= 0 && precisionBox.x + precisionBox.width <= 320, 'The explanation leaves a 320 px window');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'The explanation scrolls a 320 px window sideways');
+    await page.keyboard.press('Escape');
+    await precisionText.waitFor({ state: 'hidden' });
+    assert.equal(await page.getByRole('slider', { name: 'Genauigkeit der Gruppierung' }).count(), 1);
+    console.log('PASS settings: Darstellung first, expert marker, recluster confirmation, address-bar sections and grouping explanation');
   } finally {
     await page.close();
   }

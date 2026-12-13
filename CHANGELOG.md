@@ -28,6 +28,7 @@ Requests, nicht in diese Versionshinweise.
 
 - Große Bibliotheken mit über 100.000 Gesichtern laden „Ohne Namen“, „Vorschläge“ und „Pro Person“ deutlich schneller und mit viel weniger Daten. Nach dem Übernehmen eines Vorschlags lädt nur noch der geänderte Teil neu, und nach einem Neustart ist „Pro Person“ sofort bereit, solange sich die Bibliothek nicht geändert hat.
 - Die Namensauswahl zeigt zuletzt benutzte Personen oben. Ist ein Prüfbereich leer, geht es automatisch zum nächsten weiter, und Hinweise zu mehreren Fotos nennen den Dateinamen.
+- „Gesichter prüfen“ verwendet verständlichere Begriffe wie „Mögliche Fehler“, „Passt das Gesicht?“ und „Zu prüfen“ und erklärt sie über ein „?“. Seltener gebrauchte Bereiche liegen unter „Mehr“, und bei „Pro Person“ bleiben Abwahl und Position erhalten, wenn du zwischendurch einen anderen Bereich öffnest.
 - Unter „Ohne Namen“ gilt ein Name ohne Markierung für die ganze Gruppe. Bei mehr als 200 Gesichtern fragt die App vorher nach.
 - Unter „Bilder“ folgt die Tastatur der Lesereihenfolge des Rasters, und auch bei Zehntausenden Fotos bleibt das Raster flüssig. Viele unbenannte Gesichter auf einem Foto fasst ein einziger Hinweis zusammen, die gewählte Gesichtsmarkierung bleibt gespeichert, und während einer neuen Suche bleiben die bisherigen Treffer abgedunkelt sichtbar.
 - In der Galerie wechselst du mit den Pfeiltasten ohne Verzögerung zwischen Fotos. Nach dem Anlegen eines Albums führt „Album anzeigen“ direkt dorthin, und weniger häufige Aktionen der Auswahlleiste liegen unter „Mehr“.
@@ -44,7 +45,7 @@ Requests, nicht in diese Versionshinweise.
 - Unter „Ohne Namen“ zeigen Überschrift, Gesichter und Aktionen nach einer Zuordnung oder nach dem Umsortieren der Liste wieder dieselbe Gruppe.
 - Hintergrundaufgaben bleiben in Containern oder Diensten mit Speicherlimit nicht mehr dauerhaft auf „Pausiert“ stehen.
 - Fotos, die über verknüpfte Ordner (Symlinks) mehrfach gefunden wurden, erscheinen nach dem Start, einem Import oder einer Wiederherstellung nur noch einmal.
-- Selbst eingegebene Namen wie „Tante Berta“ landen nicht mehr unter „Namen prüfen“.
+- Selbst eingegebene Namen wie „Tante Berta“ landen nicht mehr unter „Namensteile prüfen“.
 - Scheitert nach einer Zuordnung unter „Ohne Namen“ das Neuladen der Liste, bleibt keine verschwundene Gruppe mehr ausgewählt.
 - Unter „Ohne Namen“ erscheint dieselbe Gruppe nicht mehr doppelt in der Liste.
 

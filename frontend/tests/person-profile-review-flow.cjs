@@ -111,6 +111,16 @@ module.exports = async function personProfileReviewFlow(browser, errors, newPage
     await card(positive, proposalPath(anna)).waitFor({ state: 'hidden' });
     await reveal.click();
     await card(positive, proposalPath(anna)).waitFor();
+    // Each card explains its title with „?“; the explanation stays inside a 320 px window (#321).
+    const fitHint = page.getByRole('region', { name: 'Passt das Gesicht?', exact: true })
+      .getByRole('button', { name: 'Was bedeutet „Passt das Gesicht?“?' });
+    await fitHint.click();
+    const fitText = page.locator(`[id="${await fitHint.getAttribute('aria-controls')}"]`);
+    await fitText.getByText(/am wenigsten zu ihren übrigen Gesichtern passen/).waitFor();
+    const fitBox = await fitText.boundingBox();
+    assert.ok(fitBox && fitBox.x >= 0 && fitBox.x + fitBox.width <= 320, 'The card explanation leaves a 320 px window');
+    await fitHint.press('Escape');
+    await fitText.waitFor({ state: 'hidden' });
     await page.setViewportSize({ width: 390, height: 844 });
 
     const correctionPath = `${profilePath(anna)}/korrigieren`;

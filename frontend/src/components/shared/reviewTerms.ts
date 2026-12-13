@@ -61,8 +61,8 @@ export const REVIEW_TERMS = {
   },
   groupingPrecision: {
     label: "Wie genau soll gruppiert werden?",
-    explanation: "Genauer: Nur sehr ähnliche Gesichter kommen in eine Gruppe; das gibt weniger Fehler, aber mehr kleine Gruppen. "
-      + "Großzügiger: weniger, größere Gruppen, in denen öfter fremde Gesichter landen.",
+    explanation: "Weiter rechts („Vorsichtiger trennen“) kommen nur sehr ähnliche Gesichter in eine Gruppe: weniger Fehler, "
+      + "aber mehr kleine Gruppen. Weiter links („Mehr zusammenfassen“) entstehen weniger, größere Gruppen mit öfter fremden Gesichtern.",
   },
 } as const satisfies Record<string, ReviewTerm>;
 

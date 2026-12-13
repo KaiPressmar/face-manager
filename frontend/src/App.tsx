@@ -551,11 +551,11 @@ const App: React.FC = () => {
                 />
               </Suspense>
             </div>}
-            {active && outliers && personId !== undefined && <Suspense fallback={<p role="status">Auffällige Gesichter werden geladen …</p>}>
+            {active && outliers && personId !== undefined && <Suspense fallback={<p role="status">Gesichter werden geladen …</p>}>
               <PersonOutlierReview key={personId} personId={personId}
                 onNavigateReview={handleNavigateReview} onNavigateToCluster={handleNavigateToCluster} />
             </Suspense>}
-            {/* „Auffällige Zuordnungen“ keeps the review tabs, so every other area is one click away (#315). */}
+            {/* „Mögliche Fehler“ keeps the review tabs, so every other area is one click away (#315). */}
             {active && assignments && personId === undefined && <ReviewNavigation current="assignments"
               sharedLibraryConfigured={sharedLibrary.configured}
               onSelect={(target) => handleNavigateReview({ reviewView: target })} />}
