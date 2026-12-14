@@ -143,6 +143,38 @@ def _named_changes(cur, state, epoch: str) -> _NamedChanges | None:
     return changes
 
 
+# When the listing was last read; a regroup prepares named changes only while it is watched.
+_listing_read_at = float("-inf")
+LISTING_WATCH_SECONDS = 30.0
+PREPARE_INTERVAL_SECONDS = 1.0
+_prepared_at = float("-inf")
+
+
+def prepare_named_changes_for_listing() -> None:
+    """Compare named faces with the published ones now, so the next listing read need not.
+
+    A regroup commits one person at a time, and each commit moves the generation.
+    The first listing read after it would compare every named face (``_named_changes``),
+    which takes seconds in a large library while the regroup computes. The writer
+    calls this after its commit instead, but only while someone reads the listing,
+    and at most once per PREPARE_INTERVAL_SECONDS, so quick pool commits stay quick.
+    """
+    global _prepared_at
+    now = monotonic()
+    if now - _listing_read_at > LISTING_WATCH_SECONDS or now - _prepared_at < PREPARE_INTERVAL_SECONDS:
+        return
+    with _person_suggestion_epoch_lock:
+        epoch = _person_suggestion_epoch
+    try:
+        with closing(get_conn()) as conn:
+            conn.execute("BEGIN")
+            state = _person_suggestion_generation(conn)
+            if not (state["unchanged_references"] or state["continuing_review"]):
+                _named_changes(conn, state, epoch)
+    finally:
+        _prepared_at = monotonic()
+
+
 class StalePersonSuggestionError(ValueError):
     """A proposal changed after it was shown to the user."""
 
@@ -808,6 +840,8 @@ def get_person_suggestion_page(
     After other changes the published proposals stay reviewable while the next
     pass waits (see ``_NamedChanges``); accepting one checks those changes.
     """
+    global _listing_read_at
+    _listing_read_at = monotonic()
     with _person_suggestion_epoch_lock:
         epoch = _person_suggestion_epoch
     with closing(get_conn()) as conn:

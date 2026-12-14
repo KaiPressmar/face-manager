@@ -205,6 +205,7 @@ from .services.person_suggestions import (
     get_person_suggestion_epoch,
     invalidate_person_suggestion_epoch,
     is_person_suggestion_epoch_current,
+    prepare_named_changes_for_listing,
     refresh_person_suggestions_in_background,
     remember_published_person_suggestion_inputs,
 )
@@ -625,6 +626,7 @@ _publish_recluster_progress_throttled = TrailingThrottle(
 def _notify_recluster_commit(_processed_faces: int, _total_faces: int) -> None:
     """Publish reclustering only after a group transaction is visible."""
     _publish_recluster_progress_throttled()
+    prepare_named_changes_for_listing()
 
 
 _shared_analysis = SharedImportAnalysis(

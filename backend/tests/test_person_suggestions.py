@@ -437,6 +437,44 @@ class PersonSuggestionTest(unittest.TestCase):
         [refreshed] = self._refresh()
         self.assertEqual((refreshed["cluster_id"], refreshed["person_id"]), (bob_open, bob))
 
+    def test_a_regroup_commit_prepares_named_changes_only_while_the_listing_is_read(self):
+        anna, anna_group = self._group("Anna")
+        bob, bob_group = self._group("Bob")
+        _, anna_open = self._group()
+        _, bob_open = self._group()
+        self._faces(anna_group, [(1, 0)] * 2)
+        bob_faces = self._faces(bob_group, [(0, 1)] * 3)
+        self._faces(anna_open, [(1, 0)] * 3)
+        self._faces(bob_open, [(0, 1)] * 3)
+        self._refresh()
+        clock = patch.object(person_suggestions, "_listing_read_at", float("-inf"))
+        throttle = patch.object(person_suggestions, "_prepared_at", float("-inf"))
+        for change in (clock, throttle):
+            change.start()
+            self.addCleanup(change.stop)
+
+        def regroup_bob():
+            with closing(schema.get_conn()) as conn, conn:
+                regrouped = conn.execute("INSERT INTO cluster(person_id) VALUES (?)", (bob,)).lastrowid
+                conn.execute("UPDATE face SET cluster_id = ? WHERE id = ?", (regrouped, bob_faces[0]))
+
+        # Nobody reads the listing: a commit compares nothing.
+        regroup_bob()
+        with patch.object(person_suggestions, "current_named_inputs", side_effect=AssertionError):
+            person_suggestions.prepare_named_changes_for_listing()
+
+        # While the listing is read, the commit compares, and the next read uses that.
+        self.assertEqual([item["person_id"] for item in person_suggestions.list_person_suggestions()], [anna])
+        regroup_bob()
+        person_suggestions._prepared_at = float("-inf")
+        person_suggestions.prepare_named_changes_for_listing()
+        with patch.object(person_suggestions, "current_named_inputs", side_effect=AssertionError):
+            [listed] = person_suggestions.list_person_suggestions()
+            self.assertEqual((listed["cluster_id"], listed["person_id"]), (anna_open, anna))
+            # Within the interval a quick next commit waits for the following one.
+            regroup_bob()
+            person_suggestions.prepare_named_changes_for_listing()
+
     def test_a_generation_that_moved_on_before_startup_is_not_learned(self):
         _, reference = self._group("Anna")
         _, open_group = self._group()
