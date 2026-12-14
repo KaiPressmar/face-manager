@@ -98,3 +98,15 @@ test('a name typed for marked faces does not carry over to the whole group', () 
   assert.equal(widened.epoch, 1, 'Clearing the marks starts a fresh name field');
   assert.equal(nextScopeEpoch(widened, false), widened, 'An unchanged scope keeps the field');
 });
+
+test('the person reference hint explains missing single-face proposals', () => {
+  const { personReferenceHint } = load('src/components/clusters/personReferenceHint.ts');
+  const few = { person_id: 4, captures: 3, needed: 7 };
+  const base = 'Für Einzelvorschläge braucht Face Manager mindestens 7 Gesichter von Anna aus verschiedenen Aufnahmen '
+    + '(bisher 3; Kopien und Serienbilder zählen einmal).';
+  assert.equal(personReferenceHint(few, 'Anna', 0), base);
+  assert.equal(personReferenceHint(few, 'Anna', 2), `${base} Passende Gruppen findest du unter „Einzelne Gruppen“.`);
+  assert.equal(personReferenceHint({ ...few, captures: 7 }, 'Anna', 2), null);
+  assert.equal(personReferenceHint(null, 'Anna', 2), null);
+  assert.equal(personReferenceHint(undefined, 'Anna', 2), null);
+});

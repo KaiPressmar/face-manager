@@ -81,7 +81,7 @@ class PersonFaceScoreStoreTest(unittest.TestCase):
         self.assertTrue(store.save_snapshot(original))
         with gzip.open(store.store_path(), "rt") as handle:
             header = json.loads(handle.readline())
-        self.assertEqual((store.FORMAT, header["format"]), (1, 1))
+        self.assertEqual((store.FORMAT, header["format"]), (2, 2))
         loaded = store.load_snapshot("e", 1, original.inputs)
         self.assertIsNone(loaded.index)
         self.assertEqual(loaded.proposals, original.proposals)

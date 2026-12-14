@@ -1553,6 +1553,13 @@ export interface PersonBatchEntry {
   groups: PersonBatchGroup[];
 }
 
+/** How many independent captures of the person can vote for single-face proposals (person-scoped requests). */
+export interface PersonBatchReferences {
+  person_id: number;
+  captures: number;
+  needed: number;
+}
+
 export interface PersonBatchSuggestions {
   library_id: string | null;
   generation: number | null;
@@ -1562,6 +1569,15 @@ export interface PersonBatchSuggestions {
   offset: number;
   limit: number;
   items: PersonBatchEntry[];
+  references?: PersonBatchReferences;
+}
+
+function normalizeBatchReferences(raw: any): PersonBatchReferences | undefined {
+  const count = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null);
+  const captures = count(raw?.captures);
+  const needed = count(raw?.needed);
+  if (!Number.isSafeInteger(raw?.person_id) || raw.person_id <= 0 || captures === null || needed === null || !needed) return undefined;
+  return { person_id: raw.person_id, captures, needed };
 }
 
 export interface PersonBatchQuery {
@@ -1620,7 +1636,9 @@ export function fetchPersonBatchSuggestions(query: PersonBatchQuery = {}, signal
     const payload = await res.json();
     const items = (Array.isArray(payload?.items) ? payload.items : []).map(normalizeBatchEntry)
       .filter((item: PersonBatchEntry | null): item is PersonBatchEntry => item !== null);
+    const references = normalizeBatchReferences(payload?.references);
     return {
+      ...(references && { references }),
       library_id: typeof payload?.library_id === "string" ? payload.library_id : res.headers.get("X-Assignment-Library-Id"),
       generation: Number.isSafeInteger(payload?.generation) ? payload.generation : null,
       pending: payload?.pending === true || res.headers.get("X-Person-Batch-Suggestions-Pending") === "1",

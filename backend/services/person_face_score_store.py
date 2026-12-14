@@ -32,7 +32,7 @@ from ..config import APP_VERSION
 from ..db import schema
 from . import person_mixed_groups
 
-FORMAT = 1
+FORMAT = 2
 FILE_NAME = "person-face-scores.v1.json.gz"
 # Large libraries need a few MB; anything far beyond that is not worth reading at start.
 MAX_FILE_BYTES = 64 * 1024 * 1024
@@ -91,6 +91,8 @@ def _records(snapshot):
         yield ["foreign_groups", person_id, [_row(item) for item in items]]
     for person_id, core in snapshot.cores.items():
         yield ["cores", person_id, _row(core)]
+    if snapshot.reference_captures:
+        yield ["captures", None, sorted(snapshot.reference_captures.items())]
     named = list(snapshot.named.items())
     for start in range(0, len(named), _NAMED_PER_LINE):
         yield ["named", None, named[start:start + _NAMED_PER_LINE]]
@@ -173,7 +175,7 @@ def _lines(handle):
 
 def _decode(lines, header, epoch, generation, inputs):
     scoring = _scoring()
-    proposals, outliers, foreign_groups, named, cores = {}, {}, {}, {}, {}
+    proposals, outliers, foreign_groups, named, cores, captures = {}, {}, {}, {}, {}, {}
     count = 1  # The header.
     for kind, person_id, items in lines:
         if kind == "end":
@@ -183,6 +185,9 @@ def _decode(lines, header, epoch, generation, inputs):
         count += 1
         if kind == "named":
             named.update((int(face_id), tuple(key)) for face_id, key in items)
+            continue
+        if kind == "captures":
+            captures.update((int(pid), int(count)) for pid, count in items)
             continue
         person_id = int(person_id)
         if kind == "proposals":
@@ -205,7 +210,8 @@ def _decode(lines, header, epoch, generation, inputs):
     digests = {person_id: scoring._digest(person_id, [item.face_id for item in items])
                for person_id, items in proposals.items()}
     return scoring._Snapshot(epoch, generation, proposals, digests, outliers, dict(header["stats"]),
-                             foreign_groups=foreign_groups, named=named, inputs=inputs, cores=cores)
+                             foreign_groups=foreign_groups, named=named, inputs=inputs, cores=cores,
+                             reference_captures=captures)
 
 
 def load_snapshot(epoch: str, generation: int, inputs: int):

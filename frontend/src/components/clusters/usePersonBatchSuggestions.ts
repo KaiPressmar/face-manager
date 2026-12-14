@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   acceptPersonBatchSuggestions, dismissPersonBatchSuggestions, fetchPersonBatchSuggestions,
-  type FaceHistoryAction, type PersonBatchEntry, type PersonBatchGroup, PersonSuggestionPhotoConflict,
+  type FaceHistoryAction, type PersonBatchEntry, type PersonBatchReferences, type PersonBatchGroup, PersonSuggestionPhotoConflict,
   StalePersonBatch,
 } from "../../utils/api";
 import { type ClustersEvent, getConnectionStatus, subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
@@ -50,6 +50,8 @@ export interface BatchState {
   reviewable: boolean;
   total: number;
   persons: BatchPerson[];
+  /** Voting captures of the scoped person; only set for a person-scoped, reviewable answer. */
+  references: PersonBatchReferences | null;
   activeId: number | null;
   exclusions: Readonly<Record<number, ReadonlySet<number>>>;
   unavailable: ReadonlySet<number>;
@@ -80,7 +82,7 @@ const EMPTY_SET: ReadonlySet<number> = new Set();
 
 const INITIAL: BatchState = {
   loaded: false, loading: false, error: null, pending: false, reviewable: false, total: 0,
-  persons: [], activeId: null, exclusions: {}, unavailable: EMPTY_SET, progress: {},
+  persons: [], references: null, activeId: null, exclusions: {}, unavailable: EMPTY_SET, progress: {},
 };
 
 function toPerson(entry: PersonBatchEntry): BatchPerson {
@@ -202,6 +204,9 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
         pending: result.pending, reviewable: result.reviewable,
         total: Math.max(0, result.total - unlistedInFlight() - hiddenCount),
       });
+      const references = result.reviewable && scope !== undefined && result.references?.person_id === scope
+        ? result.references : null;
+      update((current) => ({ ...current, references }));
     } catch (error) {
       if (controller.signal.aborted) return;
       update((current) => ({

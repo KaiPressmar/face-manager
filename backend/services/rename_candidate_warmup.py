@@ -6,7 +6,7 @@ preview per photo. For a large library that is more than a second. The page
 and the count both wait for it, so the unfiltered, newest-first list is built
 ahead of time in a low-priority thread:
 
-* once, shortly after the start (without waiting for an idle backend, so the
+* once, right at the start (without waiting for an idle backend, so the
   first count of a large library is a cache hit), and
 * again after an invalidation, but only while the page was used recently,
   so a library nobody renames from is not rebuilt after every change.
@@ -39,7 +39,7 @@ class RenameCandidateWarmup:
         last_used: Callable[[], float] = filename_rename.last_candidate_request_at,
         startup_reads: Callable[[], object] | None = startup_read_warmup.warm_startup_reads,
         clock: Callable[[], float] = time.monotonic,
-        startup_delay_seconds: float = 0.25,
+        startup_delay_seconds: float = 0.0,
         first_build_patience_seconds: float = 1.0,
         poll_seconds: float = 15.0,
         recent_use_seconds: float = 1800.0,

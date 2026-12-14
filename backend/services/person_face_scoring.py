@@ -426,6 +426,8 @@ class _Snapshot:
     index: score_index.ScoreIndex | None = field(default=None, compare=False, repr=False)
     # Persons with flagged groups: the core they were compared with.
     cores: dict[int, _Core] = field(default_factory=dict)
+    # Independent captures (copies and bursts once) that can vote for each person.
+    reference_captures: dict[int, int] = field(default_factory=dict)
     # Ranks the outliers while ``outliers`` is None.
     outlier_job: _OutlierJob | None = field(default=None, compare=False, repr=False)
 
@@ -930,6 +932,14 @@ def _named_exclusions(prepared) -> frozenset:
     return frozenset(pair for pair in prepared.excluded if pair[0] in named_ids)
 
 
+def _reference_captures(refs) -> dict[int, int]:
+    """Per person, how many independent captures (copies and bursts once) can vote for them."""
+    keys, first = np.unique(refs.dedupe_keys, return_index=True)
+    owners = refs.persons[refs.person_index[first]]
+    people, counts = np.unique(owners[owners > 0], return_counts=True)
+    return {int(person): int(count) for person, count in zip(people, counts)}
+
+
 def _compute(conn, can_continue, generation, epoch, clock):
     """Score one generation inside the caller's read transaction, then release it.
 
@@ -981,6 +991,7 @@ def _finish(prepared, index, outliers, can_continue, generation, epoch, clock, s
         stats["rescored_faces"] = index.rescored
     return _Snapshot(epoch, generation, dict(proposals), digests, outliers, stats, foreign_groups=foreign_groups,
                      named=named.fingerprints, index=index, cores=named.cores,
+                     reference_captures=_reference_captures(refs),
                      outlier_job=None if outliers is not None else _OutlierJob(named, refs, prepared.columns))
 
 
@@ -1308,6 +1319,11 @@ def get_person_batch_suggestions(
         }
         if not reviewable:
             return result
+        if person_id is not None:
+            result["references"] = {
+                "person_id": person_id, "captures": snapshot.reference_captures.get(person_id, 0),
+                "needed": MIN_VOTES,
+            }
         selected = {person_id: snapshot.proposals.get(person_id, [])} if person_id is not None else snapshot.proposals
         pairs = {(item.face_id, pid) for pid, items in selected.items() for item in items}
         clusters = {}

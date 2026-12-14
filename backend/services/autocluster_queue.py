@@ -451,6 +451,12 @@ class AutoClusterQueue:
             task = self._task.to_dict() if self._task is not None else None
         return {"task": task}
 
+    def running_reason(self) -> Optional[str]:
+        """Reason of the task that is running now; ``None`` when none runs (queued, paused, ended)."""
+        with self._lock:
+            task = self._task
+            return task.reason if task is not None and task.status == "running" else None
+
     def blocks_background_work(self) -> bool:
         """Whether other background work must wait for clustering now.
 

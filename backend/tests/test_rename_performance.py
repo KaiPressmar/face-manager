@@ -783,6 +783,23 @@ class RenameCandidateWarmupTest(unittest.TestCase):
         self.assertTrue(warmup.stop())
         self.assertEqual(len(calls), 2)
 
+    def test_first_build_starts_without_delay_before_the_other_library_workers(self):
+        import inspect
+
+        from backend import app
+
+        # The first rename count waits for this build; every later start-up worker competes with it.
+        delay = inspect.signature(RenameCandidateWarmup).parameters["startup_delay_seconds"].default
+        self.assertEqual(delay, 0)
+        source = inspect.getsource(app.lifespan)
+        warmup = source.index("rename_candidate_warmup.start()")
+        self.assertLess(source.index("_publish_imports(library_replaced=True)"), warmup)
+        self.assertLess(source.index("run_startup_repairs()"), warmup)
+        for worker in ("face_thumbnail_warmup_queue", "person_suggestion_worker", "assignment_review_worker",
+                       "shared_library_preview", "geo_backfill"):
+            with self.subTest(worker=worker):
+                self.assertLess(warmup, source.index(f"{worker}.start()"))
+
     def test_stop_during_the_startup_delay_never_builds(self):
         warm = MagicMock()
         warmup = RenameCandidateWarmup(
