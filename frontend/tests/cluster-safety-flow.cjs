@@ -245,7 +245,9 @@ async function openStackFollowsSelection(browser, errors, newPage, webBase) {
     await page.getByRole('status').filter({ hasText: 'Rückgängig gemacht: 14 Gesichter „Ben Beispiel“ zugeordnet.' }).waitFor();
     assert.deepEqual(writes[1], { library_id: libraryId, revision: 2, action_id: 'assign-44' });
     await page.getByRole('button', { name: /^Gruppe 44 / }).first().waitFor();
-    assert.notEqual(await page.evaluate(() => document.activeElement?.localName), 'body', 'Undo from the notice dropped focus');
+    // The history moves focus in the next animation frame after its notice renders.
+    await page.waitForFunction(() => document.activeElement && document.activeElement.localName !== 'body', null, { timeout: 2000 })
+      .catch(() => assert.fail('Undo from the notice dropped focus'));
 
     await page.getByRole('combobox', { name: 'Reihenfolge', exact: true }).selectOption('smallest');
     await expectShown('Gruppe 45', 'After sorting the stack showed another group than the header');
