@@ -251,11 +251,87 @@ def evaluate_group_suggestions(conn, truth: Truth) -> dict:
             "face_precision": round(sum(sum(v) for v in groups.values()) / faces, 4), "faces": faces}
 
 
+def evaluate_import(conn, truth: Truth, share: float, seed: int) -> dict:
+    """New photos arriving: faces of held-back photos join the pool as an import assigns them.
+
+    The faces of ``share`` of the photos with unnamed faces are held back; the rest is loaded into the
+    same incremental index an import uses (``FaceClustering``), then the held-back faces are added photo
+    by photo. A face that joins an existing group is right when that group's majority identity is its own.
+    """
+    from backend.db.schema import FACE_REVIEW_STATUS_ACTIVE
+    from backend.models.clustering import FaceClustering
+    from backend.services.capture_evidence import capture_evidence
+    from backend.services.comparable_embeddings import comparable_embedding_condition
+    from backend.services.face_geometry import face_boxes_overlap
+    from backend.services.storage import get_clustering_profile
+
+    rows = conn.execute(f"""
+        SELECT f.id, f.embedding, f.cluster_id, f.image_id, f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h,
+               i.content_hash, i.visual_hash, i.directory, i.captured_at, i.captured_at_utc, i.capture_time_source
+        FROM face f JOIN cluster c ON c.id = f.cluster_id JOIN image i ON i.id = f.image_id
+        WHERE c.person_id IS NULL AND f.review_status = ? AND length(f.embedding) = 2048
+          AND {comparable_embedding_condition()}
+        ORDER BY f.id""", (FACE_REVIEW_STATUS_ACTIVE,)).fetchall()
+    rows = [row for row in rows if row["id"] in truth.ident_of]
+    images = sorted({row["image_id"] for row in rows})
+    rng = np.random.default_rng(seed)
+    held = set(rng.choice(images, size=max(1, int(len(images) * share)), replace=False).tolist())
+    loaded = [row for row in rows if row["image_id"] not in held]
+    arriving = sorted((row for row in rows if row["image_id"] in held), key=lambda row: (row["image_id"], row["id"]))
+
+    def metadata(items):
+        boxes = [tuple(row[key] for key in ("bbox_x", "bbox_y", "bbox_w", "bbox_h")) for row in items]
+        return dict(capture_ids=[capture_evidence(row) for row in items],
+                    photo_ids=[row["image_id"] if face_boxes_overlap(box, box) else None
+                               for row, box in zip(items, boxes)], boxes=boxes)
+
+    clusterer = FaceClustering(capacity=len(rows) + 16)
+    clusterer.load_existing(np.vstack([np.frombuffer(row["embedding"], dtype=np.float32) for row in loaded]),
+                            np.array([row["cluster_id"] for row in loaded]), **metadata(loaded))
+    majority = defaultdict(Counter)
+    for row in loaded:
+        majority[row["cluster_id"]][truth.ident_of[row["id"]]] += 1
+    present = {truth.ident_of[row["id"]] for row in loaded}
+    threshold = get_clustering_profile(conn)["neighbor_threshold"]
+    started = perf_counter()
+    outcome, wrong = Counter(), Counter()
+    for image_id in sorted({row["image_id"] for row in arriving}):
+        faces = [row for row in arriving if row["image_id"] == image_id]
+        for row in faces:
+            ids, _ = clusterer.add_and_assign(np.frombuffer(row["embedding"], dtype=np.float32)[None, :], threshold,
+                                              allow_person_matches=False, **metadata([row]))
+            cluster_id, ident = int(ids[0]), truth.ident_of[row["id"]]
+            if cluster_id in majority:
+                if majority[cluster_id].most_common(1)[0][0] == ident:
+                    outcome["joined_right_group"] += 1
+                else:
+                    outcome["joined_wrong_group"] += 1
+                    other = majority[cluster_id].most_common(1)[0][0]
+                    persons = (int(truth.ident_person[ident]), int(truth.ident_person[other]))
+                    if persons[0] > 0 and persons[1] > 0 and persons in truth.relatives:
+                        wrong[truth.relatives[persons]] += 1
+                    elif int(truth.lookalike_person[ident]) in persons or int(truth.lookalike_person[other]) in persons:
+                        wrong["lookalike"] += 1
+                    elif row["id"] in truth.low_quality:
+                        wrong["low_quality"] += 1
+                    else:
+                        wrong["unrelated"] += 1
+            else:
+                outcome["new_group_identity_known" if ident in present else "new_group_new_identity"] += 1
+    total = sum(outcome.values())
+    joined = outcome["joined_right_group"] + outcome["joined_wrong_group"]
+    return {"held_back_photos": len(held), "arriving_faces": total, **dict(outcome),
+            "join_precision": round(outcome["joined_right_group"] / joined, 4) if joined else None,
+            "wrong_by_cause": dict(wrong.most_common()), "seconds": round(perf_counter() - started, 1)}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("data_dir", type=Path)
     parser.add_argument("--json", type=Path, help="also write the result here")
     parser.add_argument("--no-regroup", action="store_true", help="score the stored grouping without regrouping first")
+    parser.add_argument("--import-share", type=float, default=0.1,
+                        help="share of photos held back and added like an import (0 skips that part)")
     parser.add_argument("--keep", type=Path, help="work in this folder and keep it (default: a temporary folder)")
     args = parser.parse_args()
     source = args.data_dir.expanduser().resolve()
@@ -288,6 +364,9 @@ def main() -> int:
     changed = sum(1 for face_id, person_id in before.items() if person_id is not None and after.get(face_id) != person_id)
     result["named_faces_moved_by_regroup"] = changed
     result["pool"] = evaluate_pool(rows, truth)
+    if args.import_share > 0:
+        with closing(schema.get_conn()) as conn:
+            result["import"] = evaluate_import(conn, truth, args.import_share, int(result["manifest"].get("seed", 0)))
     named_by_person = Counter(person_id for person_id in after.values() if person_id is not None)
 
     started = perf_counter()

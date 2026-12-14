@@ -58,6 +58,7 @@ def summary_row(name: str, result: dict) -> list[str]:
         value(outliers.get("precision_at_wrong")),
         f"{outliers.get('two_people_split_flagged', 0)}/{outliers.get('two_people_under_one_name', 0)}",
         f"{groups.get('groups_mostly_right', 0)}/{groups.get('suggested_groups', 0)}",
+        value(result.get("import", {}).get("join_precision")),
         str(result.get("named_faces_moved_by_regroup", "?")),
     ]
 
@@ -86,7 +87,7 @@ def main() -> int:
             except subprocess.CalledProcessError:
                 failed.append(name)
     header = ["scenario", "pool", "P", "R", "false", "merges", "top purity", "proposals", "prec", "recall",
-              "wrong (top causes)", "outlier P@w", "split", "groups ok", "named moved"]
+              "wrong (top causes)", "outlier P@w", "split", "groups ok", "import P", "named moved"]
     rows = [header] + [summary_row(name, results[name]) for name in names if name in results]
     widths = [max(len(row[i]) for row in rows) for i in range(len(header))]
     for row in rows:
