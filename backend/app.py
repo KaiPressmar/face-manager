@@ -17,7 +17,7 @@ from pathlib import Path
 from queue import Full, Queue
 from time import monotonic, sleep
 from uuid import uuid4
-from typing import Annotated, Literal
+from typing import Annotated, Callable, Literal
 
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -1088,12 +1088,26 @@ def _run_person_suggestion_pass() -> bool:
     return groups() | faces()
 
 
+# Review passes are long, CPU-heavy reads. After a start they first wait (at most this
+# long) for the warm-up of the first page reads, which would otherwise share the CPU.
+STARTUP_READS_HOLD_SECONDS = 5.0
+
+
+def _wait_for_startup_reads(running: Callable[[], bool]) -> None:
+    rename_candidate_warmup.wait_for_startup_reads(STARTUP_READS_HOLD_SECONDS, running)
+
+
+def _prepare_person_suggestions(running: Callable[[], bool]) -> bool:
+    _wait_for_startup_reads(running)
+    return running() and remember_published_person_suggestion_inputs(running)
+
+
 person_suggestion_worker = PersonSuggestionWorker(
     _person_suggestion_work_due, _refresh_person_suggestion_work, lambda: event_hub.publish("person-suggestions", {}),
     work_slot=lambda: photo_work.slot("person-suggestions", _person_suggestion_work_due,
                                       read_patience=suggestion_read_patience_for_next_pass(SUGGESTION_READ_PATIENCE_SECONDS),
                                       hold_turn=1.0),
-    prepare=remember_published_person_suggestion_inputs, retry_seconds=0.25,
+    prepare=_prepare_person_suggestions, retry_seconds=0.25,
     next_check=lambda: next_suggestion_check(
         lambda: idle_recluster_scheduler.seconds_until_settled(REVIEW_QUIET_SECONDS)),
 )
@@ -1122,6 +1136,7 @@ assignment_review_worker = PersonSuggestionWorker(
     work_slot=lambda: photo_work.slot(
         "assignment-review", _person_suggestion_work_ready, cost=WorkCost(memory_mib=128),
     ),
+    prepare=_wait_for_startup_reads,
 )
 
 geo_backfill.work_slot = lambda: photo_work.slot(
