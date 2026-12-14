@@ -447,6 +447,38 @@ class AutoClusterQueueTest(unittest.TestCase):
         self.assertTrue(queue.dismiss(task["id"]))
         self.assertIsNone(queue.snapshot()["task"])
 
+    def test_running_reason_names_only_a_running_task(self):
+        gate_open = threading.Event()
+        started = threading.Event()
+        release = threading.Event()
+
+        def repair(progress_callback=None, cancel_token=None):
+            started.set()
+            while not release.is_set():
+                if cancel_token.wait_if_paused() or cancel_token.is_set():
+                    return 0
+                time.sleep(0.01)
+            return 1
+
+        queue = self._new_queue(count_callable=lambda: 5, repair_callable=repair, ready_gate=gate_open.is_set)
+        self.assertIsNone(queue.running_reason())
+        task = queue.start("clustering_recipe:9", kind="full_recluster")
+        self.assertEqual(task["status"], "queued")
+        self.assertIsNone(queue.running_reason())
+
+        gate_open.set()
+        queue.notify_ready()
+        self.assertTrue(started.wait(2))
+        self.assertEqual(queue.running_reason(), "clustering_recipe:9")
+        queue.pause(task["id"])
+        self.assertIsNone(queue.running_reason())
+        queue.resume(task["id"])
+        self.assertEqual(queue.running_reason(), "clustering_recipe:9")
+
+        release.set()
+        self.assertTrue(_wait_for(lambda: self._status(queue) == "completed"))
+        self.assertIsNone(queue.running_reason())
+
     def test_running_task_reports_refining_saving_and_finalizing(self):
         phases = []
 

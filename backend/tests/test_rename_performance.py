@@ -737,6 +737,62 @@ class RenameCandidateWarmupTest(unittest.TestCase):
         self.assertTrue(built.wait(3))
         self.assertTrue(warmup.stop())
 
+    def test_first_build_does_not_wait_for_a_work_slot(self):
+        built = threading.Event()
+        slot_requests = []
+
+        @contextmanager
+        def slot():
+            slot_requests.append(1)
+            yield True
+
+        warmup = RenameCandidateWarmup(
+            lambda: True, work_slot=slot, warm=built.set, is_cached=lambda: built.is_set(),
+            startup_reads=None, poll_seconds=30,
+        )
+        warmup.start()
+        self.assertTrue(built.wait(3))
+        self.assertTrue(warmup.stop())
+        self.assertEqual(slot_requests, [])  # Other start-up work may hold the only slot.
+
+    def test_background_work_waits_for_the_start_up_reads_but_never_stalls(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        warmup = RenameCandidateWarmup(
+            lambda: True, warm=lambda: None, is_cached=lambda: True, startup_reads=release.wait, poll_seconds=30,
+        )
+        self.assertFalse(warmup.wait_for_startup_reads(30))  # Not started: nothing to wait for.
+        warmup.start()
+        started = time.monotonic()
+        self.assertFalse(warmup.wait_for_startup_reads(0.2))  # The hold is bounded.
+        self.assertFalse(warmup.wait_for_startup_reads(30, keep_waiting=lambda: False))  # A stopping worker.
+        self.assertLess(time.monotonic() - started, 2)
+        waited = []
+        waiter = threading.Thread(target=lambda: waited.append(warmup.wait_for_startup_reads(30)))
+        waiter.start()
+        time.sleep(0.05)
+        self.assertEqual(waited, [])
+        release.set()
+        waiter.join(3)
+        self.assertEqual(waited, [True])
+        self.assertTrue(warmup.wait_for_startup_reads(0))
+        self.assertTrue(warmup.stop())
+
+    def test_review_workers_start_after_the_start_up_reads(self):
+        from backend import app
+
+        calls = []
+        with patch.object(app.rename_candidate_warmup, "wait_for_startup_reads",
+                          side_effect=lambda timeout, running: calls.append(("wait", timeout))), \
+                patch.object(app, "remember_published_person_suggestion_inputs",
+                             side_effect=lambda running: calls.append("remember") or True):
+            self.assertTrue(app._prepare_person_suggestions(lambda: True))
+            self.assertFalse(app._prepare_person_suggestions(lambda: False))  # Stopped while waiting.
+            app.assignment_review_worker._prepare(lambda: True)
+        hold = ("wait", app.STARTUP_READS_HOLD_SECONDS)
+        self.assertEqual(calls, [hold, "remember", hold, hold])
+        self.assertIs(app.person_suggestion_worker._prepare, app._prepare_person_suggestions)
+
     def test_thread_runs_the_other_start_up_reads_after_the_list(self):
         order = []
         warmup = RenameCandidateWarmup(
@@ -782,6 +838,23 @@ class RenameCandidateWarmupTest(unittest.TestCase):
             self.assertTrue(built.wait(2))
         self.assertTrue(warmup.stop())
         self.assertEqual(len(calls), 2)
+
+    def test_first_build_starts_without_delay_before_the_other_library_workers(self):
+        import inspect
+
+        from backend import app
+
+        # The first rename count waits for this build; every later start-up worker competes with it.
+        delay = inspect.signature(RenameCandidateWarmup).parameters["startup_delay_seconds"].default
+        self.assertEqual(delay, 0)
+        source = inspect.getsource(app.lifespan)
+        warmup = source.index("rename_candidate_warmup.start()")
+        self.assertLess(source.index("_publish_imports(library_replaced=True)"), warmup)
+        self.assertLess(source.index("run_startup_repairs()"), warmup)
+        for worker in ("face_thumbnail_warmup_queue", "person_suggestion_worker", "assignment_review_worker",
+                       "shared_library_preview", "geo_backfill"):
+            with self.subTest(worker=worker):
+                self.assertLess(warmup, source.index(f"{worker}.start()"))
 
     def test_stop_during_the_startup_delay_never_builds(self):
         warm = MagicMock()

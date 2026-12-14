@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
@@ -246,6 +247,96 @@ class ScaleLibraryTest(unittest.TestCase):
         self.assertEqual(len(result["/api/image-renames?limit=25"][1]["items"]), 25)
         self.assertGreater(len(result["/api/person-suggestions"][1]), 0)
         self.assertGreater(len(result["/api/clusters-overview"][1]["clusters"]), 100)
+
+
+class HardScaleLibraryTest(unittest.TestCase):
+    """``--difficulty hard`` and ``--shapes``: harder distributions with every face's real identity."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._folder.cleanup)
+        cls.root = Path(cls._folder.name) / "hard"
+        run(GENERATOR, cls.root, "--size", "small", "--difficulty", "hard")
+        cls.manifest = json.loads((cls.root / "scale-library.json").read_text(encoding="utf-8"))
+        cls.truth = np.load(cls.root / "truth.npz")
+        cls.conn = sqlite3.connect(cls.root / "database.sqlite")
+        cls.addClassCleanup(cls.conn.close)
+
+    def test_truth_covers_every_face_and_names_the_persons(self):
+        face_ids = [row[0] for row in self.conn.execute("SELECT id FROM face ORDER BY id")]
+        self.assertEqual(sorted(self.truth["face_id"].tolist()), face_ids)
+        ident_of = dict(zip(self.truth["face_id"].tolist(), self.truth["ident"].tolist()))
+        persons = self.truth["ident_person"]
+        merged_holders = {int(first) for first, _second in self.truth["merged"].tolist()}
+        same_person = {pair for first, second in self.truth["duplicates"].tolist()
+                       for pair in ((int(first), int(second)), (int(second), int(first)))}
+        mixed = set(self.truth["face_id"][self.truth["mixed"]].tolist())
+        foreign = set()
+        for cluster_id in self.manifest["special"]["outlier_cluster_ids"]:
+            foreign.update(row[0] for row in self.conn.execute("SELECT id FROM face WHERE cluster_id = ?", (cluster_id,)))
+        wrong = Counter()
+        for face_id, person_id in self.conn.execute(
+                "SELECT f.id, c.person_id FROM face f JOIN cluster c ON c.id = f.cluster_id WHERE c.person_id IS NOT NULL"):
+            truth = int(persons[ident_of[face_id]])
+            if truth != person_id and (truth, person_id) not in same_person:
+                wrong[person_id] += 1
+                # Only the planted errors put someone else's face under a name.
+                self.assertTrue(face_id in mixed or face_id in foreign or person_id in merged_holders, face_id)
+        self.assertGreater(sum(wrong.values()), 0)
+        self.assertGreater(len(mixed), 0)
+
+    def test_hard_shapes_are_present(self):
+        self.assertEqual(self.manifest["difficulty"], "hard")
+        twins = [row for row in self.truth["relatives"].tolist() if row[3]]
+        self.assertGreaterEqual(len(twins), 1)
+        self.assertGreaterEqual(len(self.truth["relatives"]), len(twins) + 2)
+        self.assertGreater(int(self.truth["low_quality"].sum()), 0)
+        self.assertEqual(len(self.truth["duplicates"]), 1)
+        self.assertEqual(len(self.truth["merged"]), 2)
+        self.assertGreater(self.manifest["unnamed_cluster_sizes"][">100"], 0)
+        self.assertEqual(sum(self.manifest["unnamed_cluster_sizes"].values()), self.manifest["unnamed_clusters"])
+
+    def test_scenario_shapes_override_the_configuration(self):
+        root = Path(self._folder.name) / "fresh"
+        shapes = Path(self._folder.name) / "fresh.json"
+        shapes.write_text(json.dumps({"named_cap": 0, "foreign_faces": 0, "mixed_persons": 0, "merged_persons": 0,
+                                      "duplicate_persons": 0, "rejections": 0, "separations": 0,
+                                      "history_entries": 0}), encoding="utf-8")
+        run(GENERATOR, root, "--size", "small", "--difficulty", "hard", "--shapes", shapes)
+        with closing(sqlite3.connect(root / "database.sqlite")) as conn:
+            named = conn.execute(
+                "SELECT COUNT(*) FROM face f JOIN cluster c ON c.id = f.cluster_id WHERE c.person_id IS NOT NULL").fetchone()[0]
+        self.assertEqual(named, 0)
+        self.assertTrue((root / "truth.npz").is_file())
+        shapes.write_text(json.dumps({"no_such_field": 1}), encoding="utf-8")
+        result = subprocess.run([sys.executable, GENERATOR, Path(self._folder.name) / "bad", "--size", "small",
+                                 "--shapes", shapes], capture_output=True, text=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no_such_field", result.stderr)
+
+    def test_more_persons_than_listed_names_get_unique_names(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("scale_library_names", GENERATOR)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        try:
+            spec.loader.exec_module(module)
+            names = module.person_names(240)
+        finally:
+            sys.modules.pop(spec.name, None)
+        self.assertEqual(len(names), 240)
+        self.assertEqual(len(set(names)), 240)
+
+    def test_evaluation_scores_the_library_without_changing_it(self):
+        before = (self.root / "database.sqlite").read_bytes()
+        result = json.loads(run(ROOT / "scripts" / "evaluate-scale-clustering.py", self.root))
+        self.assertEqual((self.root / "database.sqlite").read_bytes(), before)
+        self.assertEqual(result["named_faces_moved_by_regroup"], 0)
+        self.assertGreater(result["pool"]["bcubed_precision"], 0.9)
+        self.assertGreater(result["pro_person"]["precision"], 0.8)
+        self.assertGreater(result["group_suggestions"]["suggested_groups"], 0)
 
 
 if __name__ == "__main__":

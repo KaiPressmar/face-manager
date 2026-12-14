@@ -53,6 +53,7 @@ import FaceGroupGallery from "./FaceGroupGallery";
 import ClusterList, { isPlacementPending } from "./ClusterList";
 import PersonBatchReview from "./PersonBatchReview";
 import { usePersonBatchSuggestions } from "./usePersonBatchSuggestions";
+import { personReferenceHint } from "./personReferenceHint";
 import { usePersonSuggestionDetail } from "./usePersonSuggestionDetail";
 import { arrangeOpenGroups, groupNumberLabel, groupTitle, type OpenGroupSize, type OpenGroupSort } from "./openGroupFilters";
 import { groupLimitText, groupSelectionBlock, MAX_GROUP_ACTION_FACES, planGroupSelection } from "./groupSelectionLimits";
@@ -406,6 +407,9 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
     ? "person" : "groups";
   const suggestionMode: "person" | "groups" = proposalDetail ? "groups" : suggestionModeChoice
     ?? (groupsInUse ? "groups" : autoSuggestionMode);
+  const referenceHint = personReferenceHint(
+    batch.state.references, suggestionPersonName ? labelOf(suggestionPersonName) : "dieser Person", perGroupCount,
+  );
   const offerPersonMode = !proposalDetail && suggestionModeChoice === undefined && groupsInUse && batchHasItems;
   const noteGroupsInUse = () => {
     if (!groupsInUse && suggestionModeChoice === undefined && suggestionMode === "groups" && !batchHasItems) setGroupsInUse(true);
@@ -3104,6 +3108,8 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
       )}
 
       <div ref={suggestionPane} hidden={!suggestionPaneShown}>
+        {!proposalDetail && suggestionPersonId !== undefined && referenceHint &&
+          <p className="review-workflow-feedback__hint" role="status">{referenceHint}</p>}
         {showSuggestionModes && <div className="person-batch-mode" role="group" aria-label="Vorschläge anzeigen">
           <button type="button" aria-pressed={suggestionMode === "person"} onClick={() => setSuggestionModeChoice("person")}>
             Pro Person {batchHasItems ? <b>{formatCount(batch.state.total)}</b>

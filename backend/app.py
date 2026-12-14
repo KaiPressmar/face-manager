@@ -17,7 +17,7 @@ from pathlib import Path
 from queue import Full, Queue
 from time import monotonic, sleep
 from uuid import uuid4
-from typing import Annotated, Literal
+from typing import Annotated, Callable, Literal
 
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -204,11 +204,13 @@ from .services.person_suggestions import (
     PersonSuggestionBusyError,
     get_person_suggestion_epoch,
     invalidate_person_suggestion_epoch,
+    allow_listing_changes_reuse,
     is_person_suggestion_epoch_current,
+    prepare_named_changes_for_listing,
     refresh_person_suggestions_in_background,
     remember_published_person_suggestion_inputs,
 )
-from .services.person_face_scoring import refresh_person_face_scores_in_background
+from .services.person_face_scoring import person_face_scores_published, refresh_person_face_scores_in_background
 from .services.person_face_score_store import discard_snapshot as discard_stored_face_scores
 from .services.storage import (
     CLUSTERING_RECIPE_VERSION,
@@ -625,6 +627,7 @@ _publish_recluster_progress_throttled = TrailingThrottle(
 def _notify_recluster_commit(_processed_faces: int, _total_faces: int) -> None:
     """Publish reclustering only after a group transaction is visible."""
     _publish_recluster_progress_throttled()
+    prepare_named_changes_for_listing()
 
 
 _shared_analysis = SharedImportAnalysis(
@@ -870,6 +873,9 @@ def schedule_full_recluster(
     return task
 
 
+CLUSTERING_RECIPE_REASON = f"clustering_recipe:{CLUSTERING_RECIPE_VERSION}"
+
+
 def _apply_version_clustering_upgrade(
     progress_callback=None, cancel_token=None, stage_callback=None, regroup_activity=None,
 ) -> int:
@@ -911,7 +917,7 @@ def _apply_version_clustering_upgrade(
             # ordinary review activity, not a failure: the recipe stays pending and the
             # idle scheduler resumes it once changes settle.
             logger.info("Clustering recipe %s stays pending after concurrent changes", CLUSTERING_RECIPE_VERSION)
-            idle_recluster_scheduler.mark_dirty(f"clustering_recipe:{CLUSTERING_RECIPE_VERSION}")
+            idle_recluster_scheduler.mark_dirty(CLUSTERING_RECIPE_REASON)
             return rebuilt_faces
         logger.info("Applied clustering recipe %s to %s remaining faces", CLUSTERING_RECIPE_VERSION, rebuilt_faces)
     return rebuilt_faces
@@ -945,7 +951,7 @@ def schedule_version_clustering_upgrade() -> bool:
             _version_clustering_pending = False
             return True
 
-        reason = f"clustering_recipe:{CLUSTERING_RECIPE_VERSION}"
+        reason = CLUSTERING_RECIPE_REASON
         active = auto_cluster_queue.snapshot().get("task")
         if active and active.get("reason") == reason and active.get("status") in {"queued", "running", "paused"}:
             _version_clustering_pending = False
@@ -1022,9 +1028,33 @@ def _person_suggestion_work_ready() -> bool:
 SUGGESTION_READ_PATIENCE_SECONDS = 10.0
 
 
+# Monotonic start and end of the latest suggestion pass of this process.
+_suggestion_pass_times = [float("-inf"), float("-inf")]
+
+
+# Between passes, generations without a review write come from background work.
+allow_listing_changes_reuse(idle_recluster_scheduler.changes_settled)
+
+
+def _recipe_regroup_holds_off_suggestions() -> bool:
+    """Each person the recipe regroup commits makes a suggestion pass obsolete, so none starts while it runs.
+
+    The first publication still runs, so the person page is not empty during the
+    upgrade. A review write since the last pass started (#294-2) gets one pass,
+    at most every IDLE_RECLUSTER_DEBOUNCE_SECONDS after the previous one ended.
+    """
+    if auto_cluster_queue.running_reason() != CLUSTERING_RECIPE_REASON or not person_face_scores_published():
+        return False
+    started, ended = _suggestion_pass_times
+    now = monotonic()
+    reviewed = started == float("-inf") or not idle_recluster_scheduler.changes_settled(now - started)
+    return not reviewed or now - ended < IDLE_RECLUSTER_DEBOUNCE_SECONDS
+
+
 def _person_suggestion_work_due() -> bool:
-    return (_review_changes_settled() and _clustering_lets_review_work_run() and photo_work.may_start_background(
-        "person-suggestions", suggestion_read_patience_for_next_pass(SUGGESTION_READ_PATIENCE_SECONDS)))
+    return (_review_changes_settled() and _clustering_lets_review_work_run()
+            and not _recipe_regroup_holds_off_suggestions() and photo_work.may_start_background(
+                "person-suggestions", suggestion_read_patience_for_next_pass(SUGGESTION_READ_PATIENCE_SECONDS)))
 
 
 def _review_work_may_continue(worker) -> bool:
@@ -1034,6 +1064,14 @@ def _review_work_may_continue(worker) -> bool:
 
 
 def _refresh_person_suggestion_work() -> bool:
+    _suggestion_pass_times[:] = [monotonic(), float("-inf")]
+    try:
+        return _run_person_suggestion_pass()
+    finally:
+        _suggestion_pass_times[1] = monotonic()
+
+
+def _run_person_suggestion_pass() -> bool:
     worker = person_suggestion_worker
     groups = partial(refresh_person_suggestions_in_background,
                      _person_suggestion_work_ready, lambda: _review_work_may_continue(worker))
@@ -1050,12 +1088,26 @@ def _refresh_person_suggestion_work() -> bool:
     return groups() | faces()
 
 
+# Review passes are long, CPU-heavy reads. After a start they first wait (at most this
+# long) for the warm-up of the first page reads, which would otherwise share the CPU.
+STARTUP_READS_HOLD_SECONDS = 5.0
+
+
+def _wait_for_startup_reads(running: Callable[[], bool]) -> None:
+    rename_candidate_warmup.wait_for_startup_reads(STARTUP_READS_HOLD_SECONDS, running)
+
+
+def _prepare_person_suggestions(running: Callable[[], bool]) -> bool:
+    _wait_for_startup_reads(running)
+    return running() and remember_published_person_suggestion_inputs(running)
+
+
 person_suggestion_worker = PersonSuggestionWorker(
     _person_suggestion_work_due, _refresh_person_suggestion_work, lambda: event_hub.publish("person-suggestions", {}),
     work_slot=lambda: photo_work.slot("person-suggestions", _person_suggestion_work_due,
                                       read_patience=suggestion_read_patience_for_next_pass(SUGGESTION_READ_PATIENCE_SECONDS),
                                       hold_turn=1.0),
-    prepare=remember_published_person_suggestion_inputs, retry_seconds=0.25,
+    prepare=_prepare_person_suggestions, retry_seconds=0.25,
     next_check=lambda: next_suggestion_check(
         lambda: idle_recluster_scheduler.seconds_until_settled(REVIEW_QUIET_SECONDS)),
 )
@@ -1084,6 +1136,7 @@ assignment_review_worker = PersonSuggestionWorker(
     work_slot=lambda: photo_work.slot(
         "assignment-review", _person_suggestion_work_ready, cost=WorkCost(memory_mib=128),
     ),
+    prepare=_wait_for_startup_reads,
 )
 
 geo_backfill.work_slot = lambda: photo_work.slot(
@@ -1428,6 +1481,8 @@ async def lifespan(_app: FastAPI):
         if not schedule_version_clustering_upgrade():
             run_startup_repairs()
             idle_recluster_scheduler.resume_pending()
+        # Before the other workers: the first rename count waits for this list.
+        rename_candidate_warmup.start()
         face_thumbnail_warmup_queue.start()
         person_suggestion_worker.start()
         assignment_review_worker.start()
@@ -1441,7 +1496,6 @@ async def lifespan(_app: FastAPI):
         image_path_cleanup.resume()
         pending_renames = list_interrupted_image_renames()["pending_count"]
         image_path_cleanup.schedule("startup", delay_seconds=0.0 if pending_renames else 60.0)
-        rename_candidate_warmup.start()
         _wake_photo_indexes()
         photo_work_watch = asyncio.create_task(_watch_photo_work())
 

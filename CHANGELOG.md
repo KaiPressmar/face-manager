@@ -19,6 +19,8 @@ Requests, nicht in diese Versionshinweise.
 - „Pro Person“ fragt vor dem Zuordnen nach, wenn viele der ausgewählten Gesichter in Gruppen liegen, die du noch nicht gesehen hast, und bietet an, nur die geladenen zuzuordnen. Mit „Zu den Gesichtern“ springst du per Tastatur direkt zur ersten Gruppe, und die Aktionsleiste verdeckt in niedrigen Fenstern oder bei starker Vergrößerung keine Gesichter mehr.
 - Nach einer Zuordnung nimmst du sie direkt in der Erfolgsmeldung mit „Zuordnung rückgängig“ zurück. Unter „Ohne Namen“ ist danach „Ganze Gruppe auswählen“ der nächsten Gruppe sofort bereit, und passt beim Tippen genau eine Person, übernimmt Enter ihren Namen.
 - Unter „Vorschläge“ springt die Ansicht nicht mehr von „Einzelne Gruppen“ zu „Pro Person“, während du dort arbeitest. Ein Hinweis bietet den Wechsel an.
+- Hat eine Person erst wenige zugeordnete Gesichter, erklärt „Pro Person“, warum es noch keine Vorschläge gibt, wie viele Gesichter aus verschiedenen Aufnahmen noch fehlen und wo passende Gruppen zu finden sind.
+- Nach einem Update ist das Neuordnen aller Gesichtsgruppen in großen Bibliotheken deutlich schneller fertig.
 - In großen Bibliotheken laden „Bilder“, „Dateinamen“ und die Ordneransicht spürbar schneller, auch direkt nach dem Start, und Zuordnen oder Rückgängigmachen direkt nach dem Aktualisieren der Vorschläge meldet seltener „Bibliothek ist kurz beschäftigt“.
 - Zahlen erscheinen überall einheitlich, zum Beispiel „30.000“ statt „30,000“. Die Galerie zeigt die Gesamtzahl der Fotos, etwa „Foto 269 von 71.183“.
 - Die Schaltfläche für das Farbschema hat ein gut erkennbares Symbol. „Fotos vergleichen“ ist bei der Fotoauswahl immer sichtbar und nennt, dass dafür genau zwei Fotos nötig sind.

@@ -58,6 +58,10 @@ class PersonSuggestionTest(unittest.TestCase):
         schema.init_db()
         self.image_number = 0
         self.photos = Path(directory.name)
+        # Importing the app lets listings reuse recent changes; these tests opt in where they mean to.
+        reuse = patch.object(person_suggestions, "_review_writes_settled", lambda _seconds: False)
+        reuse.start()
+        self.addCleanup(reuse.stop)
 
     def _group(self, name=None):
         with closing(schema.get_conn()) as conn, conn:
@@ -436,6 +440,81 @@ class PersonSuggestionTest(unittest.TestCase):
             self.assertFalse(person_suggestions.get_person_suggestion_snapshot()[3])
         [refreshed] = self._refresh()
         self.assertEqual((refreshed["cluster_id"], refreshed["person_id"]), (bob_open, bob))
+
+    def test_a_regroup_commit_prepares_named_changes_only_while_the_listing_is_read(self):
+        anna, anna_group = self._group("Anna")
+        bob, bob_group = self._group("Bob")
+        _, anna_open = self._group()
+        _, bob_open = self._group()
+        self._faces(anna_group, [(1, 0)] * 2)
+        bob_faces = self._faces(bob_group, [(0, 1)] * 3)
+        self._faces(anna_open, [(1, 0)] * 3)
+        self._faces(bob_open, [(0, 1)] * 3)
+        self._refresh()
+        clock = patch.object(person_suggestions, "_listing_read_at", float("-inf"))
+        throttle = patch.object(person_suggestions, "_prepared_at", float("-inf"))
+        for change in (clock, throttle):
+            change.start()
+            self.addCleanup(change.stop)
+
+        def regroup_bob():
+            with closing(schema.get_conn()) as conn, conn:
+                regrouped = conn.execute("INSERT INTO cluster(person_id) VALUES (?)", (bob,)).lastrowid
+                conn.execute("UPDATE face SET cluster_id = ? WHERE id = ?", (regrouped, bob_faces[0]))
+
+        # Nobody reads the listing: a commit compares nothing.
+        regroup_bob()
+        with patch.object(person_suggestions, "current_named_inputs", side_effect=AssertionError):
+            person_suggestions.prepare_named_changes_for_listing()
+
+        # While the listing is read, the commit compares, and the next read uses that.
+        self.assertEqual([item["person_id"] for item in person_suggestions.list_person_suggestions()], [anna])
+        regroup_bob()
+        person_suggestions._prepared_at = float("-inf")
+        person_suggestions.prepare_named_changes_for_listing()
+        with patch.object(person_suggestions, "current_named_inputs", side_effect=AssertionError):
+            [listed] = person_suggestions.list_person_suggestions()
+            self.assertEqual((listed["cluster_id"], listed["person_id"]), (anna_open, anna))
+            # Within the interval a quick next commit waits for the following one.
+            regroup_bob()
+            person_suggestions.prepare_named_changes_for_listing()
+
+    def test_a_listing_reuses_recent_named_changes_only_without_a_review_write(self):
+        anna, anna_group = self._group("Anna")
+        bob, bob_group = self._group("Bob")
+        _, anna_open = self._group()
+        _, bob_open = self._group()
+        self._faces(anna_group, [(1, 0)] * 2)
+        bob_faces = self._faces(bob_group, [(0, 1)] * 3)
+        self._faces(anna_open, [(1, 0)] * 3)
+        self._faces(bob_open, [(0, 1)] * 3)
+        [anna_proposal, bob_proposal] = sorted(self._refresh(), key=lambda item: item["person_id"] != anna)
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE person_suggestion_state SET generation = generation + 1")
+        self.assertEqual(len(person_suggestions.list_person_suggestions()), 2)  # computes the changes
+
+        # A regroup of Bob follows; the listing may keep the recent changes while no review write did.
+        with closing(schema.get_conn()) as conn, conn:
+            regrouped = conn.execute("INSERT INTO cluster(person_id) VALUES (?)", (bob,)).lastrowid
+            conn.execute("UPDATE face SET cluster_id = ? WHERE id = ?", (regrouped, bob_faces[0]))
+        settled = Mock(return_value=True)
+        with patch.object(person_suggestions, "_review_writes_settled", settled), \
+                patch.object(person_suggestions, "current_named_inputs", side_effect=AssertionError):
+            self.assertEqual(len(person_suggestions.list_person_suggestions()), 2)
+        settled.assert_called()
+        # An accept always compares the current state.
+        with patch.object(person_suggestions, "_review_writes_settled", settled):
+            with self.assertRaises(person_suggestions.StalePersonSuggestionError):
+                person_suggestions.accept_person_suggestion_assignments([self._decision(bob_proposal)])
+        # After a review write, or once the changes are too old, the listing compares again.
+        with patch.object(person_suggestions, "_review_writes_settled", Mock(return_value=False)):
+            self.assertEqual([item["person_id"] for item in person_suggestions.list_person_suggestions()], [anna])
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE person_suggestion_state SET generation = generation + 1")
+        with patch.object(person_suggestions, "_review_writes_settled", settled), \
+                patch.object(person_suggestions, "LISTING_CHANGES_MAX_AGE_SECONDS", -1.0):
+            self.assertEqual([item["person_id"] for item in person_suggestions.list_person_suggestions()], [anna])
+        self.assertEqual(person_suggestions.accept_person_suggestion_assignments([self._decision(anna_proposal)]), 1)
 
     def test_a_generation_that_moved_on_before_startup_is_not_learned(self):
         _, reference = self._group("Anna")

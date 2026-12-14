@@ -398,6 +398,38 @@ class PersonFaceScoringTest(unittest.TestCase):
         )
         return clara, block, core, strangers
 
+    def test_scoped_response_counts_independent_reference_captures(self):
+        dora, cluster = self._group("Dora")
+        faces = self._faces(cluster, [_vector(4, self.rng) for _ in range(7)])
+        images = [row[0] for row in self._sql(
+            "SELECT image_id FROM face WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id", (json.dumps(faces),),
+        )]
+        # Faces 0 and 1 are copies, 2 and 3 a burst (same folder, one second apart), 4 is rejected.
+        self._sql("UPDATE image SET visual_hash = 'same' WHERE id IN (?, ?)", (images[0], images[1]))
+        self._sql("UPDATE image SET captured_at_utc = '2024-05-01T12:00:00Z' WHERE id = ?", (images[2],))
+        self._sql("UPDATE image SET captured_at_utc = '2024-05-01T12:00:01Z' WHERE id = ?", (images[3],))
+        self._sql("INSERT INTO face_person_rejection(face_id, person_id) VALUES (?, ?)", (faces[4], dora))
+        result = self._refresh()
+        self.assertNotIn("references", result)
+        scoped = scoring.get_person_batch_suggestions(person_id=dora)
+        self.assertEqual(scoped["references"], {"person_id": dora, "captures": 4, "needed": scoring.MIN_VOTES})
+        anna = scoring.get_person_batch_suggestions(person_id=self.anna)
+        self.assertEqual(anna["references"]["captures"], 12)
+
+    def test_foreign_faces_do_not_count_as_reference_captures(self):
+        clara, _block, _core, _strangers = self._clara_with_foreign_block()
+        self._refresh()
+        scoped = scoring.get_person_batch_suggestions(person_id=clara)
+        self.assertEqual(scoped["references"]["captures"], 21)
+
+    def test_references_survive_the_score_store(self):
+        self._refresh()
+        snapshot = scoring._current_snapshot()
+        self.assertEqual(snapshot.reference_captures[self.anna], 12)
+        self.assertTrue(score_store.save_snapshot(snapshot))
+        stored = score_store.load_snapshot(snapshot.epoch, snapshot.generation, snapshot.inputs)
+        self.assertEqual(stored.reference_captures, snapshot.reference_captures)
+
     def test_coherent_foreign_block_ranks_first_and_cannot_vouch_for_itself(self):
         clara, block, core, strangers = self._clara_with_foreign_block()
         _, open_group = self._group()
