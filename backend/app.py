@@ -204,6 +204,7 @@ from .services.person_suggestions import (
     PersonSuggestionBusyError,
     get_person_suggestion_epoch,
     invalidate_person_suggestion_epoch,
+    allow_listing_changes_reuse,
     is_person_suggestion_epoch_current,
     prepare_named_changes_for_listing,
     refresh_person_suggestions_in_background,
@@ -1029,6 +1030,10 @@ SUGGESTION_READ_PATIENCE_SECONDS = 10.0
 
 # Monotonic start and end of the latest suggestion pass of this process.
 _suggestion_pass_times = [float("-inf"), float("-inf")]
+
+
+# Between passes, generations without a review write come from background work.
+allow_listing_changes_reuse(idle_recluster_scheduler.changes_settled)
 
 
 def _recipe_regroup_holds_off_suggestions() -> bool:

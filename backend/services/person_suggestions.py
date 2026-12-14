@@ -124,11 +124,15 @@ class _NamedChanges:
 _named_changes_cache: tuple | None = None
 
 
-def _named_changes(cur, state, epoch: str) -> _NamedChanges | None:
+def _named_changes(cur, state, epoch: str, *, listing: bool = False) -> _NamedChanges | None:
     """Changes since publication when published proposals stay reviewable through them.
 
     Returns None when they do not: without the published inputs (after a
     restart) or after a settings change, proposals wait for the next pass.
+    A ``listing`` read may use changes up to LISTING_CHANGES_MAX_AGE_SECONDS
+    old while no review write followed them (see ``allow_listing_changes_reuse``):
+    later generations then come from background work such as a regroup, and an
+    accept always compares the current state.
     """
     global _named_changes_cache
     published = _published_basis(state, epoch)
@@ -136,11 +140,28 @@ def _named_changes(cur, state, epoch: str) -> _NamedChanges | None:
         return None
     generation = int(state["generation"])
     cached = _named_changes_cache
-    if cached is not None and cached[0] is published and cached[1] == generation:
-        return cached[2]
+    if cached is not None and cached[0] is published:
+        if cached[1] == generation:
+            return cached[2]
+        age = monotonic() - cached[3]
+        if listing and cached[1] < generation and age <= LISTING_CHANGES_MAX_AGE_SECONDS \
+                and _review_writes_settled(age):
+            return cached[2]
+    computed_at = monotonic()
     changes = _NamedChanges(published, current_named_inputs(cur), current_rejections(cur))
-    _named_changes_cache = (published, generation, changes)
+    _named_changes_cache = (published, generation, changes, computed_at)
     return changes
+
+
+LISTING_CHANGES_MAX_AGE_SECONDS = 10.0
+# Whether no review write happened in the last given seconds; by default never assumed.
+_review_writes_settled = lambda _seconds: False  # noqa: E731
+
+
+def allow_listing_changes_reuse(review_writes_settled) -> None:
+    """Let listing reads reuse recent named changes while ``review_writes_settled(age)`` holds."""
+    global _review_writes_settled
+    _review_writes_settled = review_writes_settled
 
 
 # When the listing was last read; a regroup prepares named changes only while it is watched.
@@ -854,7 +875,7 @@ def get_person_suggestion_page(
         }
         changes = None
         if not (state["unchanged_references"] or state["continuing_review"]):
-            changes = _named_changes(conn, state, epoch)
+            changes = _named_changes(conn, state, epoch, listing=True)
             if changes is None:
                 return page
         page["reviewable"] = True
