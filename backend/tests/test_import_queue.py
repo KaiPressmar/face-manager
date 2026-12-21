@@ -416,21 +416,26 @@ class ImportQueueTest(unittest.TestCase):
         self.assertIsNone(self.queue.single_running_job_id())
         running = self.queue.enqueue("/photos/running")
         self.wait_for(lambda: self.queue.snapshot()["jobs"][0]["stage"] == "processing")
-        self.assertEqual(self.queue.single_running_job_id(), running["id"])
+
+        # A nonblocking lookup may skip a dispatcher's brief lock acquisition.
+        # Hold the reentrant condition while asserting exact, uncontended states.
+        with self.queue._condition:
+            self.assertEqual(self.queue.single_running_job_id(), running["id"])
 
         with patch.object(self.queue._condition, "acquire", return_value=False) as acquire:
             self.assertIsNone(self.queue.single_running_job_id())
         acquire.assert_called_once_with(False)
 
-        queued = self.queue.enqueue("/photos/queued")
-        self.assertIsNone(self.queue.single_running_job_id())
-        self.queue.pause(queued["id"])
-        self.assertEqual(self.queue.single_running_job_id(), running["id"])
+        with self.queue._condition:
+            queued = self.queue.enqueue("/photos/queued")
+            self.assertIsNone(self.queue.single_running_job_id())
+            self.queue.pause(queued["id"])
+            self.assertEqual(self.queue.single_running_job_id(), running["id"])
 
-        self.queue._progress_callback(running["id"])({"stage": "finalizing"})
-        self.assertIsNone(self.queue.single_running_job_id())
-        self.queue._progress_callback(running["id"])({"stage": "unknown"})
-        self.assertIsNone(self.queue.single_running_job_id())
+            self.queue._progress_callback(running["id"])({"stage": "finalizing"})
+            self.assertIsNone(self.queue.single_running_job_id())
+            self.queue._progress_callback(running["id"])({"stage": "unknown"})
+            self.assertIsNone(self.queue.single_running_job_id())
 
     def test_overall_eta_uses_parallel_critical_path_instead_of_sum(self):
         self.queue.stop()
