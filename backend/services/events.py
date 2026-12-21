@@ -196,9 +196,9 @@ def publish_cluster_change(
     reason: str, *, source: str | None = None, revision: int | None = None, persons_revision: str | None = None,
 ) -> None:
     """Carry the active library identity and person list revision in every coalesced cluster event."""
-    from .person_suggestions import get_person_suggestion_epoch
+    from .library_epoch import get_library_epoch
 
-    payload = {"reason": reason, "library_id": get_person_suggestion_epoch()}
+    payload = {"reason": reason, "library_id": get_library_epoch()}
     if persons_revision is not None:
         payload["persons_revision"] = persons_revision
     if source is not None:

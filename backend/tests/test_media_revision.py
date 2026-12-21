@@ -16,7 +16,7 @@ from PIL import Image
 from backend import app
 from backend.api.media_revision_header import MediaRevisionHeaderMiddleware, install_media_revision_header
 from backend.db import migrations, schema
-from backend.services import media_revision, person_suggestions, storage
+from backend.services import library_epoch, media_revision, storage
 from backend.services.media_revision import (
     MEDIA_REVISION_HEADER, crop_cache_control, current_media_token, forget_media_token,
 )
@@ -124,7 +124,7 @@ class MediaRevisionSchemaTest(MediaRevisionLibraryCase):
 
     async def test_token_names_epoch_counter_and_renderer(self):
         token = self.token()
-        epoch = person_suggestions.get_person_suggestion_epoch()
+        epoch = library_epoch.get_library_epoch()
         self.assertTrue(token.startswith(f"{epoch[:8]}.1."))
         with patch.object(media_revision, "CROP_RENDER_TAG", "other-renderer"):
             self.assertNotEqual(self.token(), token)
@@ -179,7 +179,7 @@ class MediaRevisionMutationTest(MediaRevisionLibraryCase):
             lambda: self.sql("UPDATE image SET raw_width = 200, raw_height = 160 WHERE id = 2"))
 
     async def test_restore_or_library_switch(self):
-        before, after = await self.assert_change_ends_cached_crops(person_suggestions.invalidate_person_suggestion_epoch)
+        before, after = await self.assert_change_ends_cached_crops(library_epoch.invalidate_library_epoch)
         self.assertEqual(before.split(".")[1:], after.split(".")[1:], "only the epoch distinguishes the libraries")
 
     async def test_restored_backup_with_an_equal_counter(self):
@@ -190,7 +190,7 @@ class MediaRevisionMutationTest(MediaRevisionLibraryCase):
         self.sql("UPDATE face SET bbox_x = 11 WHERE id = 1")
         self.assertNotEqual(self.token(), old)
         # Restore the older backup: the counter goes back, the epoch does not.
-        person_suggestions.invalidate_person_suggestion_epoch()
+        library_epoch.invalidate_library_epoch()
         backup.replace(self.db_path)
         restored = self.token()
         self.assertEqual(self.revision(), 1)
@@ -199,7 +199,7 @@ class MediaRevisionMutationTest(MediaRevisionLibraryCase):
 
     async def test_app_restart(self):
         def restart():
-            with patch.object(person_suggestions, "_person_suggestion_epoch", "f" * 32):
+            with patch.object(library_epoch, "_epoch", "f" * 32):
                 self.restarted = self.token()
         before = self.token()
         restart()
@@ -286,7 +286,7 @@ class MediaTokenCacheTest(MediaRevisionLibraryCase):
 
     async def test_epoch_change_skips_the_cache(self):
         first = current_media_token()
-        person_suggestions.invalidate_person_suggestion_epoch()
+        library_epoch.invalidate_library_epoch()
         self.assertNotEqual(current_media_token(), first)
 
     async def test_unreadable_library_gives_no_token_and_creates_nothing(self):

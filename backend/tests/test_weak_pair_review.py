@@ -14,7 +14,7 @@ from backend.db import schema
 from backend.services import assignment_review as review
 from backend.services.assignment_review_metadata import dismiss_evidence
 from backend.services.face_action_history import FaceActionConflict, face_action_history, replay_face_action
-from backend.services.person_suggestions import get_person_suggestion_epoch
+from backend.services.library_epoch import get_library_epoch
 from backend.services.reclustering import recluster_all_active_faces
 
 
@@ -32,7 +32,7 @@ class WeakPairReviewTest(unittest.TestCase):
         schema.init_db(scan_sources=False)
         self.conn = schema.get_conn()
         self.addCleanup(self.conn.close)
-        self.epoch = get_person_suggestion_epoch()
+        self.epoch = get_library_epoch()
 
     def face(self, cluster_id, number, similarity, *, visual=None):
         filename = f"image-{number}.jpg"

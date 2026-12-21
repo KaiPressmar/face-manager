@@ -242,11 +242,11 @@ def _measure(conn):
 
 def refresh_face_calibration(can_continue, *, now=None):
     """Complete one due shadow evaluation without persisting face evidence."""
-    from .person_suggestions import get_person_suggestion_epoch, person_suggestion_epoch_guard
+    from .library_epoch import get_library_epoch, library_epoch_guard
 
     if not can_continue():
         return False
-    library = get_person_suggestion_epoch()
+    library = get_library_epoch()
     now = int(time() if now is None else now)
     with closing(get_conn()) as conn:
         conn.execute("BEGIN")
@@ -262,7 +262,7 @@ def refresh_face_calibration(can_continue, *, now=None):
         return False
 
     # can_continue takes scheduler and queue locks: never call it under the epoch lock.
-    with person_suggestion_epoch_guard() as current_library:
+    with library_epoch_guard() as current_library:
         if library != current_library:
             return False
         with closing(get_conn()) as conn, conn:

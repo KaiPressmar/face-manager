@@ -14,7 +14,7 @@ from backend.services import background_pass, person_face_scoring as scoring, re
 from backend.services import person_face_score_store as score_store
 from backend.services import face_action_history as history
 from backend.services.capture_evidence import CaptureEvidence
-from backend.services.person_suggestions import get_person_suggestion_epoch
+from backend.services.library_epoch import get_library_epoch, invalidate_library_epoch
 from backend.tests.router_endpoints import person_batch_endpoints
 
 
@@ -236,7 +236,7 @@ class PersonFaceScoringTest(unittest.TestCase):
             "SELECT provenance FROM face_assignment_metadata WHERE face_id IN (?, ?, ?)", (*self.pair, *self.single),
         )}, {"accepted"})
 
-        library = get_person_suggestion_epoch()
+        library = get_library_epoch()
         snapshot = history.face_action_history(library)
         history.replay_face_action(accepted["history_action"]["id"], snapshot["revision"], library)
         self.assertEqual(
@@ -645,7 +645,7 @@ class PersonFaceScoringTest(unittest.TestCase):
     def _restart(self):
         """Forget what a new process would not know: the published scores and the epoch."""
         scoring.reset_person_face_scores()
-        scoring.person_suggestions.invalidate_person_suggestion_epoch()
+        invalidate_library_epoch()
 
     def test_a_restart_reuses_the_stored_scores_without_rescoring(self):
         before = self._refresh()
@@ -656,14 +656,14 @@ class PersonFaceScoringTest(unittest.TestCase):
             after = self._refresh()
         loaded = scoring._current_snapshot()
         self.assertEqual((after["pending"], after["reviewable"]), (False, True))
-        self.assertEqual(loaded.epoch, get_person_suggestion_epoch())
+        self.assertEqual(loaded.epoch, get_library_epoch())
         self.assertEqual(loaded.generation, stored.generation)
         for name in ("proposals", "digests", "outliers", "foreign_groups", "named", "stats", "inputs"):
             self.assertEqual(getattr(loaded, name), getattr(stored, name), name)
         # Tokens carry the new epoch; the listing is otherwise the same.
         anna = self._entry(after, self.anna)
         self.assertNotEqual(anna["token"], self._entry(before, self.anna)["token"])
-        self.assertTrue(anna["token"].startswith(get_person_suggestion_epoch() + "."))
+        self.assertTrue(anna["token"].startswith(get_library_epoch() + "."))
         self.assertEqual(anna["groups"], self._entry(before, self.anna)["groups"])
         with ExitStack() as stack:
             endpoints = self._endpoints(stack)
@@ -792,7 +792,7 @@ class PersonFaceScoringTest(unittest.TestCase):
         scoring.reset_person_face_scores()
 
         def replace_library(*args):
-            scoring.person_suggestions.invalidate_person_suggestion_epoch()
+            invalidate_library_epoch()
             return rank(*args)
 
         with patch.object(scoring, "_rank_outliers", side_effect=replace_library):
@@ -802,7 +802,7 @@ class PersonFaceScoringTest(unittest.TestCase):
 
     def test_a_replaced_library_discards_the_pass(self):
         def replace_library(*args):
-            scoring.person_suggestions.invalidate_person_suggestion_epoch()
+            invalidate_library_epoch()
             return compute(*args)
 
         compute = scoring._compute

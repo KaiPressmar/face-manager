@@ -25,7 +25,7 @@ from ..services.person_directory import (
     update_person_names,
 )
 from ..services.person_names import clean_person_name_part
-from ..services.person_suggestions import get_person_suggestion_epoch
+from ..services.library_epoch import get_library_epoch
 from ..services.storage import normalize_face_review_group
 
 _PERSON_NAME_CONFLICT_MESSAGE = (
@@ -76,7 +76,7 @@ def _person_change_response(person_id: int, history_action: dict | None) -> dict
 
 
 def _require_person_management_library(expected_library_id: str) -> None:
-    if expected_library_id != get_person_suggestion_epoch():
+    if expected_library_id != get_library_epoch():
         raise HTTPException(
             status_code=409,
             detail="Die Bibliothek hat sich geändert. Öffne das Personenprofil erneut.",
@@ -129,7 +129,7 @@ def create_persons_router(
     @router.get("/api/person-directory/{person_id}")
     def api_person_profile(person_id: Annotated[int, ApiPath(ge=1, le=2**63 - 1)]):
         generation = library.get_generation()
-        library_id = get_person_suggestion_epoch()
+        library_id = get_library_epoch()
         profile = get_person_directory_entry(person_id)
         library.get_generation(generation)
         if profile is None:

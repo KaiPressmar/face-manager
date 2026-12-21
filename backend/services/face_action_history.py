@@ -730,11 +730,11 @@ def _redo_merge(cur, before, after):
 
 def replay_face_action(action_id, revision, library_id, *, redo=False):
     """Apply one matching head once, returning the new history snapshot."""
-    from .person_suggestions import person_suggestion_epoch_guard
+    from .library_epoch import library_epoch_guard
     from .storage import invalidate_image_query_cache, mark_persons_dirty_for_recluster
 
     # Undo and redo are interactive: report a busy publisher instead of queueing behind it.
-    with person_suggestion_epoch_guard(interactive=True) as current_library, closing(get_conn()) as conn, conn:
+    with library_epoch_guard(interactive=True) as current_library, closing(get_conn()) as conn, conn:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
         if library_id != current_library:

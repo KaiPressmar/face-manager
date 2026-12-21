@@ -50,7 +50,7 @@ class AssignmentReviewApiTest(unittest.TestCase):
                 INSERT INTO face(id, image_id, cluster_id, bbox_x, bbox_y, bbox_w, bbox_h)
                 VALUES (1, 1, 1, 15, 30, 80, 80), (2, 2, 1, 200, 30, 80, 80), (3, 3, 2, 50, 30, 80, 80);
             """)
-        self.library_id = app.get_person_suggestion_epoch()
+        self.library_id = app.get_library_epoch()
 
     def change(self, sql):
         with closing(schema.get_conn()) as conn, conn:

@@ -16,7 +16,7 @@ from backend import app
 from backend.db import schema
 from backend.services import cluster_overview, storage
 from backend.services.cache import app_cache
-from backend.services.person_suggestions import get_person_suggestion_epoch
+from backend.services.library_epoch import get_library_epoch
 
 
 class ClusterOverviewTest(unittest.TestCase):
@@ -53,7 +53,7 @@ class ClusterOverviewTest(unittest.TestCase):
 
     def legacy_overview(self):
         app_cache.clear()
-        result = {**storage.get_cluster_overview(), "assignment_library_id": get_person_suggestion_epoch()}
+        result = {**storage.get_cluster_overview(), "assignment_library_id": get_library_epoch()}
         app_cache.clear()
         return jsonable_encoder(result)
 

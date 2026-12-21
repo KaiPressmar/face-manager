@@ -11,7 +11,7 @@ import numpy as np
 from backend.db import schema
 from backend.services import face_calibration as calibration
 from backend.services.assignment_review_metadata import record_person_rejection, set_trusted_person
-from backend.services.person_suggestions import invalidate_person_suggestion_epoch
+from backend.services.library_epoch import invalidate_library_epoch
 from backend.services.storage import get_clustering_profile
 
 
@@ -153,7 +153,7 @@ class FaceCalibrationTest(unittest.TestCase):
         self.conn.commit()
 
         def measure_then_switch(_):
-            invalidate_person_suggestion_epoch()
+            invalidate_library_epoch()
             return {"evaluation_complete": 0}
 
         with (patch.object(calibration, "_MIN_CHANGED_CAPTURES", 1),

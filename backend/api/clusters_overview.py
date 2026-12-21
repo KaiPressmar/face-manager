@@ -5,7 +5,7 @@ from fastapi import APIRouter, Request
 from . import library
 from ..services.cluster_overview import cluster_overview_json, cluster_summaries_json
 from ..services.http_compress import json_response
-from ..services.person_suggestions import get_person_suggestion_epoch
+from ..services.library_epoch import get_library_epoch
 
 
 def create_clusters_overview_router():
@@ -24,7 +24,7 @@ def create_clusters_overview_router():
         loads them like any other group otherwise.
         """
         generation = library.get_generation()
-        encoded = cluster_overview_json(get_person_suggestion_epoch(), include_first_cluster=first_cluster)
+        encoded = cluster_overview_json(get_library_epoch(), include_first_cluster=first_cluster)
         library.get_generation(generation)
         return json_response(request, encoded)
 

@@ -16,7 +16,7 @@ from ..services.filename_rename import (
     recover_interrupted_image_renames,
     rename_image_locations_to_match_people,
 )
-from ..services.person_suggestions import get_person_suggestion_epoch
+from ..services.library_epoch import get_library_epoch
 from ..services.image_listing import list_available_image_persons
 
 
@@ -136,7 +136,7 @@ def create_image_renames_router(get_display_platform, notify_clusters_changed, s
     @router.post("/preview")
     def api_preview_image_rename_candidates(request: Request, data: dict = Body(...)):
         generation = library.get_generation()
-        library_id = get_person_suggestion_epoch()
+        library_id = get_library_epoch()
         preview = preview_image_location_renames(**_image_rename_selection(data))
         library.get_generation(generation)
         if get_display_platform(request) == "windows":
@@ -170,7 +170,7 @@ def create_image_renames_router(get_display_platform, notify_clusters_changed, s
     def api_apply_image_rename_candidates(data: dict = Body(...)):
         """Rename selected image paths and update the database."""
         library.get_generation()
-        if "expected_library_id" in data and data["expected_library_id"] != get_person_suggestion_epoch():
+        if "expected_library_id" in data and data["expected_library_id"] != get_library_epoch():
             raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Prüfe die Dateinamenvorschläge erneut.")
         selection = _image_rename_selection(data)
         targets = data.get("confirmed_targets")

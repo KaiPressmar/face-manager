@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..db.errors import sqlite_is_busy
 from ..services.desktop import normalize_import_folder_path, to_display_path
 from ..services.location_aliases import canonical_source_path
-from ..services.person_suggestions import get_person_suggestion_epoch
+from ..services.library_epoch import get_library_epoch
 from . import library
 
 
@@ -86,7 +86,7 @@ def _edit(library_id: str):
     generation = library.get_generation()
     with library.write_lock:
         library.get_generation(generation)
-        if library_id != get_person_suggestion_epoch():
+        if library_id != get_library_epoch():
             raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Ordnerliste neu.")
         try:
             yield
@@ -122,7 +122,7 @@ def create_import_sources_router(sources, display_platform):
     @router.get("")
     def list_sources(request: Request, response: Response, include_folders: bool = False):
         generation = library.get_generation()
-        identity = get_person_suggestion_epoch()
+        identity = get_library_epoch()
         entries = sources.list(include_folders=include_folders)
         library.get_generation(generation)
         response.headers["Cache-Control"] = "no-store"

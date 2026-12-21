@@ -347,6 +347,7 @@ def main() -> int:
     schema.init_db(scan_sources=False)
     from backend.services import person_face_scoring as scoring
     from backend.services import person_suggestions
+    from backend.services.library_epoch import get_library_epoch, invalidate_library_epoch
     from backend.services.reclustering import recluster_all_active_faces
 
     result = {"library": source.name, "manifest": json.loads((source / "scale-library.json").read_text())}
@@ -370,11 +371,11 @@ def main() -> int:
     named_by_person = Counter(person_id for person_id in after.values() if person_id is not None)
 
     started = perf_counter()
-    person_suggestions.invalidate_person_suggestion_epoch()
+    invalidate_library_epoch()
     with closing(schema.get_conn()) as conn:
         conn.execute("BEGIN")
         snapshot = scoring._compute(conn, lambda: True, scoring._generation(conn),
-                                    person_suggestions.get_person_suggestion_epoch(), monotonic)
+                                    get_library_epoch(), monotonic)
     scoring._complete(snapshot, lambda: True)
     timings["scoring_seconds"] = round(perf_counter() - started, 1)
     result["pro_person"] = evaluate_proposals(snapshot, truth, rows, named_by_person)

@@ -13,7 +13,7 @@ from backend.db import schema
 from backend.models.clustering import FaceClustering
 from backend.services import inbox_placement, person_directory, reclustering, storage
 from backend.services.face_action_history import face_action_history, replay_face_action
-from backend.services.person_suggestions import get_person_suggestion_epoch
+from backend.services.library_epoch import get_library_epoch
 
 FILLER_FACES = 20_000
 NOISE = 0.004
@@ -107,7 +107,7 @@ class InboxPlacementTest(unittest.TestCase):
             )}
 
     def _replay(self, *, redo=False):
-        library_id = get_person_suggestion_epoch()
+        library_id = get_library_epoch()
         history = face_action_history(library_id)
         head = history["redo" if redo else "undo"]
         return replay_face_action(head["id"], history["revision"], library_id, redo=redo)

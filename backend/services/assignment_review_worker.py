@@ -97,9 +97,9 @@ _KEPT_SETS = 2  # The previous set keeps serving pages a reader pinned before a 
 
 
 def _set_key(profile_comparisons):
-    from .person_suggestions import get_person_suggestion_epoch
+    from .library_epoch import get_library_epoch
 
-    return schema.DB_PATH, get_person_suggestion_epoch(), profile_comparisons
+    return schema.DB_PATH, get_library_epoch(), profile_comparisons
 
 
 def _forget_sets(profile_comparisons=None):

@@ -205,7 +205,7 @@ class FavoriteEventTest(FavoritesTestCase):
             second = favorite_api.set_favorites(favorite_api._FavoritesBody(favorite=False, image_ids=[2, 1, 9]))
         self.assertGreater(first["revision"], 10**15)  # Microseconds since the epoch
         self.assertEqual(second["revision"], first["revision"] + 1)
-        library_id = app.get_person_suggestion_epoch()
+        library_id = app.get_library_epoch()
         self.assertEqual(event.call_args_list[0].args, ("favorites", {
             "library_id": library_id, "revision": first["revision"], "image_ids": [1], "favorite": True,
         }))
@@ -251,7 +251,7 @@ class FavoriteEventTest(FavoritesTestCase):
         frame = asyncio.run(asyncio.wait_for(read_until_favorites(), 3))
         payload = json.loads(frame.split("data: ", 1)[1])
         self.assertEqual(payload, {
-            "library_id": app.get_person_suggestion_epoch(), "revision": result["revision"],
+            "library_id": app.get_library_epoch(), "revision": result["revision"],
             "image_ids": [1], "favorite": True,
         })
 

@@ -137,7 +137,7 @@ class DatabaseRestoreTest(unittest.TestCase):
 
     def test_stale_theme_save_does_not_overwrite_restored_library(self):
         with (
-            patch.object(app, "get_person_suggestion_epoch", return_value="new-library"),
+            patch.object(app, "get_library_epoch", return_value="new-library"),
             patch.object(app.auto_cluster_queue, "request_cancel"),
             patch.object(app, "set_ui_theme", return_value="dark") as set_ui_theme,
         ):
@@ -534,7 +534,7 @@ class DatabaseRestoreTest(unittest.TestCase):
             worker = patches.enter_context(patch.object(app, "person_suggestion_worker"))
             worker.stop.return_value = True
             original_replace = app.os.replace
-            old_epoch = app.get_person_suggestion_epoch()
+            old_epoch = app.get_library_epoch()
 
             def assert_drained_then_replace(source, destination):
                 worker.stop.assert_called_once()
@@ -546,7 +546,7 @@ class DatabaseRestoreTest(unittest.TestCase):
 
             self.assertEqual(app.api_import_database(incoming.read_bytes()), {"status": "imported"})
             self.assertEqual(marker_at(current), "new")
-            self.assertNotEqual(app.get_person_suggestion_epoch(), old_epoch)
+            self.assertNotEqual(app.get_library_epoch(), old_epoch)
             worker.start.assert_called_once()
 
     def test_library_identity_survives_coalescing_of_the_restore_event(self):

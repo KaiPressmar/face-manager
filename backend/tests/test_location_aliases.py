@@ -220,7 +220,7 @@ class ImportSourceValidationTest(AliasLibraryCase):
         app = FastAPI()
         app.include_router(create_import_sources_router(self.sources, lambda request: "linux"))
         self.client = TestClient(app)
-        epoch = patch("backend.api.import_sources.get_person_suggestion_epoch", return_value="library")
+        epoch = patch("backend.api.import_sources.get_library_epoch", return_value="library")
         epoch.start()
         self.addCleanup(epoch.stop)
 

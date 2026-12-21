@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from backend import app
 from backend.db import schema
-from backend.services import person_directory, person_suggestions, storage
+from backend.services import library_epoch, person_directory, person_suggestions, storage
 from backend.services.assignment_review import list_assignment_review_references
 
 
@@ -63,7 +63,7 @@ class InteractiveWriteContentionTest(unittest.TestCase):
                 "cluster_id", "review_status", "person_name", "assignment_origin", "is_trusted",
             )}
             references.append(("POST", reference_path, {
-                "library_id": app.get_person_suggestion_epoch(), "person_id": 1, "face_ids": [face_id],
+                "library_id": app.get_library_epoch(), "person_id": 1, "face_ids": [face_id],
                 "expected_faces": [{"id": face_id, **expected}], "trusted": trusted,
             }))
 
@@ -84,7 +84,7 @@ class InteractiveWriteContentionTest(unittest.TestCase):
               patch.object(person_suggestions, "get_conn", side_effect=short_wait),
               patch("backend.error_logging.set_runtime_file_log_level") as set_runtime_level,
               patch.object(app.shared_library_preview, "local_face_history_allowed", return_value=nullcontext(True))):
-            with person_suggestions._person_suggestion_epoch_lock:
+            with library_epoch._epoch_lock:
                 blocked = submit(client, "POST", "/api/person-suggestions/accept", selection)
                 self.assertEqual(blocked.status_code, 503, blocked.text)
             writer.execute("BEGIN IMMEDIATE")
