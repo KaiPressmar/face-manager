@@ -21,7 +21,7 @@ from ..services.assignment_review_worker import (
     cached_assignment_review,
 )
 from ..services.person_directory import get_person_directory_entry
-from ..services.person_suggestions import get_person_suggestion_epoch
+from ..services.library_epoch import get_library_epoch
 
 ASSIGNMENT_REVIEW_PAGE = 24
 # Without a finished background scan, a request checks only this many faces,
@@ -124,7 +124,7 @@ def create_assignment_review_router(shared_library_preview, shared_face_history_
         person_sort: Literal["asc", "desc"] | None = None,
     ):
         generation = library.get_generation()
-        library_id = get_person_suggestion_epoch()
+        library_id = get_library_epoch()
         if include_weak_pairs and (person_id is not None or face_id is not None):
             raise HTTPException(status_code=422, detail="Zweiergruppen können in der allgemeinen Prüfung geöffnet werden.")
         if include_weak_pairs and include_profile_comparisons:

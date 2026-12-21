@@ -12,7 +12,7 @@ from backend.services import reclustering
 from backend.services import person_directory
 from backend.services import assignment_review_metadata as metadata
 from backend.services import face_action_history as history
-from backend.services import person_suggestions, review_suggestions, storage
+from backend.services import library_epoch, person_suggestions, review_suggestions, storage
 from backend.services.pipeline import ImportProcessor
 
 
@@ -48,7 +48,7 @@ class AssignmentReviewActionsTest(unittest.TestCase):
             return {tuple(row) for row in conn.execute("SELECT face_id, person_id FROM face_person_rejection")}
 
     def _replay(self, *, redo=False):
-        library = person_suggestions.get_person_suggestion_epoch()
+        library = library_epoch.get_library_epoch()
         current = history.face_action_history(library)
         action = current["redo" if redo else "undo"]
         return history.replay_face_action(action["id"], current["revision"], library, redo=redo)
@@ -111,7 +111,7 @@ class AssignmentReviewActionsTest(unittest.TestCase):
         }
         storage.set_trusted_assignment_examples([1], 1)
         before = self._state()
-        library = person_suggestions.get_person_suggestion_epoch()
+        library = library_epoch.get_library_epoch()
         before_history = history.face_action_history(library)
         self.assertEqual(before[1][-1], 1)
         actions = {

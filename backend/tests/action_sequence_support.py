@@ -32,7 +32,7 @@ from fastapi.testclient import TestClient
 from backend import app
 from backend.tests.background_support import stop_background_tasks
 from backend.db import schema
-from backend.services import person_face_scoring, person_suggestions
+from backend.services import library_epoch, person_face_scoring
 from backend.services.cache import app_cache
 from backend.services.person_names import sync_person_name_parts
 
@@ -228,7 +228,7 @@ class SequenceRun:
         database.start()
         self._stack.append(database.stop)
         app_cache.clear()
-        person_suggestions.invalidate_person_suggestion_epoch()
+        library_epoch.invalidate_library_epoch()
         person_face_scoring.reset_person_face_scores()
         schema.init_db(scan_sources=False)
         with closing(schema.get_conn()) as conn, conn:

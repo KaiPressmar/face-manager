@@ -38,16 +38,14 @@ from .background_pass import YieldingPass
 from .capture_evidence import capture_evidence
 from .comparable_embeddings import comparable_embedding, comparable_embedding_condition
 from .face_action_history import record_face_action
-from . import person_face_score_index as score_index, person_face_score_store, person_suggestions
+from .library_epoch import get_library_epoch, library_epoch_guard
+from . import person_face_score_index as score_index, person_face_score_store
 from .person_mixed_groups import split_mixed_units
 from .face_geometry import face_boxes_overlap
 from .person_suggestions import (
-    _interactive_person_suggestion_lock,
     _named_photo_conflict,
     _same_photo_keys,
     _validate_proposal_photo_choices,
-    get_person_suggestion_epoch,
-    person_suggestion_epoch_guard,
 )
 from .suggestion_inputs import cached_inputs, read_suggestion_inputs
 from .storage import (
@@ -447,7 +445,7 @@ logger = logging.getLogger("face_manager.person_face_scoring")
 
 
 def _current_snapshot(epoch=None) -> _Snapshot | None:
-    epoch = epoch or get_person_suggestion_epoch()
+    epoch = epoch or get_library_epoch()
     with _state_lock:
         snapshot = _snapshot
     return snapshot if snapshot is not None and snapshot.epoch == epoch else None
@@ -1149,10 +1147,10 @@ def refresh_person_face_scores(can_publish=None, *, may_continue=None, may_progr
     clock = clock or monotonic
     if may_continue is None and can_publish is not None and not can_publish():
         return False
-    epoch = get_person_suggestion_epoch()
+    epoch = get_library_epoch()
     # A pass that rescores only affected faces takes seconds; someone who just decided waits for it.
     can_continue = YieldingPass(can_publish, may_continue, may_progress=may_progress,
-                                obsolete=lambda: epoch != get_person_suggestion_epoch(),
+                                obsolete=lambda: epoch != get_library_epoch(),
                                 max_pause_seconds=INCREMENTAL_MAX_PAUSE_SECONDS if next_pass_is_incremental() else None)
     started = monotonic()
     with closing(get_conn()) as read:
@@ -1195,7 +1193,7 @@ def refresh_person_face_scores(can_publish=None, *, may_continue=None, may_progr
         if on_proposals is not None:
             on_proposals()
         _publish_ranked_outliers(snapshot, can_continue, epoch, started)
-    elif computed and epoch == get_person_suggestion_epoch():
+    elif computed and epoch == get_library_epoch():
         person_face_score_store.save_snapshot(snapshot)  # Outside every lock; only the next start reads it.
     return True
 
@@ -1207,7 +1205,7 @@ def _publish_ranked_outliers(pending, can_continue, epoch, started) -> bool:
     complete = None if outliers is None else _publish_outliers(pending, outliers, can_continue, epoch)
     logger.info("Face score outliers for generation %s %s after %.1f s", pending.generation,
                 "published" if complete is not None else "pending", monotonic() - started)
-    if complete is not None and complete.inputs is not None and epoch == get_person_suggestion_epoch():
+    if complete is not None and complete.inputs is not None and epoch == get_library_epoch():
         person_face_score_store.save_snapshot(complete)  # Only complete snapshots are stored.
     return complete is not None
 
@@ -1217,7 +1215,7 @@ def _publish(snapshot, can_continue, epoch) -> bool:
     # Readiness takes scheduler and queue locks: check it before the epoch lock.
     if not can_continue.wait_until_publishable(strict=False):
         return False
-    with person_suggestion_epoch_guard() as current_epoch:
+    with library_epoch_guard() as current_epoch:
         if current_epoch != epoch:
             return False
         with _state_lock:
@@ -1232,7 +1230,7 @@ def _publish_outliers(pending, outliers, can_continue, epoch) -> _Snapshot | Non
     global _snapshot
     if not can_continue.wait_until_publishable(strict=False):
         return None
-    with person_suggestion_epoch_guard() as current_epoch:
+    with library_epoch_guard() as current_epoch:
         if current_epoch != epoch:
             return None
         with _state_lock:
@@ -1337,7 +1335,7 @@ def get_person_batch_suggestions(
     group_limit: int = 40, group_offset: int = 0,
 ) -> dict:
     """Return one paged entry per person with their proposed faces grouped by cluster."""
-    epoch = get_person_suggestion_epoch()
+    epoch = get_library_epoch()
     snapshot = _current_snapshot(epoch)
     with closing(get_conn()) as conn:
         conn.execute("BEGIN")
@@ -1491,9 +1489,7 @@ def accept_person_batch(person_id, token, face_ids, *, record_history: bool = Fa
     parsed = _parse_token(token)
     if parsed is None or parsed[1] != person_id:
         raise StalePersonBatchError()
-    with _interactive_person_suggestion_lock():
-        # The epoch lock is held and not reentrant: read the epoch directly.
-        epoch = person_suggestions._person_suggestion_epoch
+    with library_epoch_guard(interactive=True) as epoch:
         snapshot = _current_snapshot(epoch)
         if snapshot is None or parsed[0] != epoch or snapshot.digests.get(person_id) != parsed[2]:
             raise StalePersonBatchError()
@@ -1602,7 +1598,7 @@ def restore_person_batch_dismissals(person_id, face_ids) -> int:
 
 def _person_review_state(person_id):
     """Read the snapshot and the person's current faces for the read-only outlier views."""
-    epoch = get_person_suggestion_epoch()
+    epoch = get_library_epoch()
     snapshot = _current_snapshot(epoch)
     with closing(get_conn()) as conn:
         conn.execute("BEGIN")

@@ -6,7 +6,7 @@ import json
 import logging
 import sqlite3
 from collections import defaultdict
-from contextlib import closing, contextmanager
+from contextlib import closing
 from itertools import groupby, islice
 from time import monotonic
 from uuid import uuid4
@@ -22,7 +22,7 @@ from .capture_evidence import capture_evidence, distinct_capture_indexes, same_c
 from .comparable_embeddings import comparable_embedding
 from .face_action_history import record_face_action
 from .face_geometry import face_boxes_overlap
-from .lock_monitor import MonitoredLock
+from .library_epoch import get_library_epoch, library_epoch_guard
 from .storage import (
     _CAPTURE_FIELDS,
     _FACE_BOX_FIELDS,
@@ -44,10 +44,6 @@ from .suggestion_inputs import (
     suggestion_settings,
 )
 
-# Held while a snapshot is published or a library is replaced. Never evaluate
-# readiness callbacks under it: they take scheduler and queue locks.
-_person_suggestion_epoch_lock = MonitoredLock("person_suggestion_epoch_lock")
-_person_suggestion_epoch = uuid4().hex
 # Inputs of the published generation, while this process knows them (see suggestion_inputs).
 _published_inputs: SuggestionInputs | None = None
 logger = logging.getLogger("face_manager.person_suggestions")
@@ -184,8 +180,8 @@ def prepare_named_changes_for_listing() -> None:
     now = monotonic()
     if now - _listing_read_at > LISTING_WATCH_SECONDS or now - _prepared_at < PREPARE_INTERVAL_SECONDS:
         return
-    with _person_suggestion_epoch_lock:
-        epoch = _person_suggestion_epoch
+    with library_epoch_guard():
+        epoch = get_library_epoch()
     try:
         with closing(get_conn()) as conn:
             conn.execute("BEGIN")
@@ -212,53 +208,12 @@ class PersonSuggestionPhotoConflict(StalePersonSuggestionError):
         self.conflicts = sorted(conflicts)
 
 
-class PersonSuggestionBusyError(RuntimeError):
-    """The background publisher currently owns the proposal snapshot."""
-
-
-@contextmanager
-def _interactive_person_suggestion_lock():
-    if not _person_suggestion_epoch_lock.acquire(timeout=.15):
-        raise PersonSuggestionBusyError()
-    try:
-        yield
-    finally:
-        _person_suggestion_epoch_lock.release()
-
-
-def invalidate_person_suggestion_epoch() -> None:
-    """Invalidate issued tokens and in-flight work before replacing a library."""
-    global _person_suggestion_epoch
-    with _person_suggestion_epoch_lock:
-        _person_suggestion_epoch = uuid4().hex
-
-
-def get_person_suggestion_epoch() -> str:
-    """Return the active library epoch for other snapshot-aware endpoints.
-
-    Reading the string is atomic. Callers often hold the library writer or
-    state lock, so this must never wait for a publisher holding the epoch lock;
-    use ``person_suggestion_epoch_guard`` to keep the epoch stable instead.
-    """
-    return _person_suggestion_epoch
-
-
-@contextmanager
-def person_suggestion_epoch_guard(*, interactive: bool = False):
-    """Hold the library epoch stable before acquiring a SQLite writer slot.
-
-    An interactive caller raises ``PersonSuggestionBusyError`` after a short wait.
-    """
-    with _interactive_person_suggestion_lock() if interactive else _person_suggestion_epoch_lock:
-        yield _person_suggestion_epoch
-
-
 def is_person_suggestion_epoch_current(proposal_token: str) -> bool:
     """Check the library part of a token without asserting proposal validity."""
     if not isinstance(proposal_token, str):
         return False
     epoch, _, snapshot = proposal_token.partition(".")
-    return bool(snapshot) and epoch == _person_suggestion_epoch
+    return bool(snapshot) and epoch == get_library_epoch()
 
 
 def _same_photo_keys(row):
@@ -593,8 +548,8 @@ def refresh_pending_person_suggestions(can_publish=None, *, may_continue=None) -
     # Readiness takes scheduler and queue locks: never evaluate it under the epoch lock.
     if may_continue is None and can_publish is not None and not can_publish():
         return False
-    epoch = _person_suggestion_epoch
-    can_continue = YieldingPass(can_publish, may_continue, obsolete=lambda: epoch != _person_suggestion_epoch)
+    epoch = get_library_epoch()
+    can_continue = YieldingPass(can_publish, may_continue, obsolete=lambda: epoch != get_library_epoch())
     started = monotonic()
     published = _refresh_pending_person_suggestions(can_continue, epoch)
     if published is not None:
@@ -648,8 +603,8 @@ def _refresh_pending_person_suggestions(can_continue, epoch) -> bool | None:
     if not can_continue.wait_until_publishable(strict=False):
         return False
     global _published_inputs
-    with _person_suggestion_epoch_lock:
-        if epoch != _person_suggestion_epoch:
+    with library_epoch_guard() as current_epoch:
+        if epoch != current_epoch:
             return False
         with closing(get_conn()) as write, write:
             write.execute("BEGIN IMMEDIATE")
@@ -713,10 +668,10 @@ def remember_published_person_suggestion_inputs(may_continue=None) -> bool:
     Learning them at once keeps proposals of unchanged people reviewable. Once the
     generation moved on, its inputs can no longer be read and nothing changes.
     """
-    epoch = _person_suggestion_epoch
+    epoch = get_library_epoch()
 
     def can_continue():
-        return epoch == _person_suggestion_epoch and (may_continue is None or may_continue())
+        return epoch == get_library_epoch() and (may_continue is None or may_continue())
 
     with sqlite_busy_timeout(100), closing(get_conn()) as read:
         try:
@@ -772,7 +727,7 @@ _UNCHANGED_SUGGESTION_MEMBERSHIP = """
 
 
 def _proposal_token(row, epoch: str | None = None) -> str:
-    return f"{epoch or _person_suggestion_epoch}.{row['snapshot_token']}"
+    return f"{epoch or get_library_epoch()}.{row['snapshot_token']}"
 
 
 # The order of the listing; the unique cluster id makes it total for keyset paging.
@@ -872,8 +827,8 @@ def get_person_suggestion_page(
     """
     global _listing_read_at
     _listing_read_at = monotonic()
-    with _person_suggestion_epoch_lock:
-        epoch = _person_suggestion_epoch
+    with library_epoch_guard():
+        epoch = get_library_epoch()
     with closing(get_conn()) as conn:
         conn.execute("BEGIN")
         state = _person_suggestion_generation(conn)
@@ -942,14 +897,14 @@ def _changes_since_publication(cur, state):
     """None while the published generation is current or followed only by tracked accepts."""
     if state["unchanged_references"] or state["continuing_review"]:
         return None
-    return _named_changes(cur, state, _person_suggestion_epoch)
+    return _named_changes(cur, state, get_library_epoch())
 
 
 def dismiss_person_suggestion(cluster_id: int, proposal_token: str | None = None) -> None:
     """Dismiss the exact proposal the client reviewed."""
     if not proposal_token:
         raise StalePersonSuggestionError()
-    with _interactive_person_suggestion_lock(), closing(get_conn()) as conn, conn:
+    with library_epoch_guard(interactive=True), closing(get_conn()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         state = _person_suggestion_generation(conn)
         changes = _changes_since_publication(conn, state)
@@ -1137,7 +1092,7 @@ def accept_person_suggestion_assignments(assignments: list[dict], *, record_hist
         seen_clusters.add(cluster_id)
         normalized.append((person_id, cluster_id, token, scope, face_ids))
 
-    with _interactive_person_suggestion_lock(), closing(get_conn()) as conn, conn:
+    with library_epoch_guard(interactive=True), closing(get_conn()) as conn, conn:
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
         state = _person_suggestion_generation(cur)

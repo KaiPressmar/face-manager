@@ -16,7 +16,7 @@ from backend.db import schema
 from backend.services import face_action_history as history
 from backend.services import person_face_score_index as score_index
 from backend.services import person_face_scoring as scoring
-from backend.services.person_suggestions import get_person_suggestion_epoch
+from backend.services.library_epoch import get_library_epoch, invalidate_library_epoch
 
 PERSONS = 6
 START = datetime(2024, 5, 1, 12, 0, 0)
@@ -111,7 +111,7 @@ class IncrementalScoringTest(unittest.TestCase):
         with closing(schema.get_conn()) as conn:
             conn.execute("BEGIN")
             generation = scoring._generation(conn)
-            snapshot = scoring._compute(conn, lambda: True, generation, get_person_suggestion_epoch(), monotonic)
+            snapshot = scoring._compute(conn, lambda: True, generation, get_library_epoch(), monotonic)
         self.assertTrue(scoring._complete(snapshot, lambda: True))
         return snapshot
 
@@ -275,7 +275,7 @@ class IncrementalScoringTest(unittest.TestCase):
     def _undo(self, library, rng, accepted):
         if not accepted:
             return self._accept(library, rng, accepted)
-        epoch = get_person_suggestion_epoch()
+        epoch = get_library_epoch()
         snapshot = history.face_action_history(epoch)
         try:
             history.replay_face_action(accepted.pop(), snapshot["revision"], epoch)
@@ -503,7 +503,7 @@ class IncrementalScoringTest(unittest.TestCase):
         library = self._small_library(np.random.default_rng(15), named_per_person=45, unnamed=200)
         stored = scoring._current_snapshot()
         scoring.reset_person_face_scores()
-        scoring.person_suggestions.invalidate_person_suggestion_epoch()
+        invalidate_library_epoch()
         self.assertFalse(scoring.next_pass_is_incremental())
         with patch.object(scoring, "_score", side_effect=AssertionError):
             self.assertTrue(scoring.refresh_person_face_scores())  # Loaded from the store, without an index.

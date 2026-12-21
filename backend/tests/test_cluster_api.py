@@ -120,7 +120,7 @@ class ClusterApiTest(unittest.TestCase):
                     scheduler.stop()
 
     @patch("backend.app.assign_faces_to_person")
-    @patch("backend.app.get_person_suggestion_epoch", return_value="current-library")
+    @patch("backend.app.get_library_epoch", return_value="current-library")
     def test_batch_assignment_rejects_ids_from_prior_library(self, epoch, assign):
         with self.assertRaises(HTTPException) as rejected:
             app.api_batch_update_faces({
@@ -139,7 +139,7 @@ class ClusterApiTest(unittest.TestCase):
             with (
                 self.subTest(action=action),
                 patch.object(app, writer) as mutate,
-                patch.object(app, "get_person_suggestion_epoch", return_value="restored-library"),
+                patch.object(app, "get_library_epoch", return_value="restored-library"),
             ):
                 with self.assertRaises(HTTPException) as rejected:
                     app.api_batch_update_faces({
@@ -377,7 +377,7 @@ class ClusterApiTest(unittest.TestCase):
         self.assertEqual(publish.call_count, 3)
         cluster_events = [call.args[1] for call in publish.call_args_list if call.args[0] == "clusters"]
         self.assertIn(
-            {"reason": "import_completed", "library_id": app.get_person_suggestion_epoch()},
+            {"reason": "import_completed", "library_id": app.get_library_epoch()},
             [{key: event.get(key) for key in ("reason", "library_id")} for event in cluster_events],
         )
 

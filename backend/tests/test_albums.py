@@ -77,7 +77,7 @@ class AlbumsTest(unittest.TestCase):
             topic, payload = event.call_args.args
             self.assertEqual(topic, "clusters")
             self.assertEqual({key: payload[key] for key in ("reason", "library_id")}, {
-                "reason": "albums_changed", "library_id": app.get_person_suggestion_epoch(),
+                "reason": "albums_changed", "library_id": app.get_library_epoch(),
             })
         album_id = album["id"]
         self.assertEqual((album["name"], album["photo_count"], album["cover_image_id"]), ("Urlaub", 2, 3))

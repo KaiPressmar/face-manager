@@ -82,7 +82,7 @@ class PersonListRevisionTest(unittest.TestCase):
 
     def test_publish_cluster_change_adds_the_revision_to_the_payload(self):
         with patch.object(events.event_hub, "publish") as publish, \
-                patch("backend.services.person_suggestions.get_person_suggestion_epoch", return_value="lib"):
+                patch("backend.services.library_epoch.get_library_epoch", return_value="lib"):
             events.publish_cluster_change("assign_person", persons_revision="abc")
             events.publish_cluster_change("assign_person")
         self.assertEqual(publish.call_args_list[0].args[1], {"reason": "assign_person", "library_id": "lib", "persons_revision": "abc"})

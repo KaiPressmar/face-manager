@@ -91,7 +91,7 @@ class PersonDirectoryTest(unittest.TestCase):
             **name_fields, "label": "Anna",
         })
         self.assertEqual(person_endpoints()["api_person_profile"](10), {
-            **second["items"][0], "assignment_library_id": app.get_person_suggestion_epoch(),
+            **second["items"][0], "assignment_library_id": app.get_library_epoch(),
         })
         self.assertEqual(second["items"][0], {
             "id": 10, "name": "Ben", "representative_face_id": 2, "photo_count": 2,
@@ -140,7 +140,7 @@ class PersonDirectoryTest(unittest.TestCase):
 
             renamed = person_endpoints()["api_rename_person"](10, {
                 "name": "Benn", "expected_target_person_id": None,
-                "expected_library_id": app.get_person_suggestion_epoch(),
+                "expected_library_id": app.get_library_epoch(),
             })
             self.assertEqual(renamed["person_id"], 10)
             self.assertEqual(person_endpoints()["api_person_profile"](10)["name"], "Benn")
@@ -154,7 +154,7 @@ class PersonDirectoryTest(unittest.TestCase):
 
     def test_person_management_rejects_a_replaced_library_even_when_ids_match(self):
         previous_library = person_endpoints()["api_person_profile"](10)["assignment_library_id"]
-        with patch("backend.api.persons.get_person_suggestion_epoch", return_value="replacement-library"):
+        with patch("backend.api.persons.get_library_epoch", return_value="replacement-library"):
             with self.assertRaises(HTTPException) as stale_rename:
                 person_endpoints()["api_rename_person"](10, {
                     "name": "Zoë %", "expected_target_person_id": 20, "expected_library_id": previous_library,

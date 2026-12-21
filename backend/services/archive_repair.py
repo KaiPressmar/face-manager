@@ -654,7 +654,7 @@ _scan_cache_lock = threading.Lock()
 
 
 def _scan_fingerprint(connection):
-    from .person_suggestions import get_person_suggestion_epoch
+    from .library_epoch import get_library_epoch
 
     database = _database_file(connection)
     if database is None:
@@ -667,7 +667,7 @@ def _scan_fingerprint(connection):
                (SELECT COUNT(*) FROM archive_repair_dismissal),
                (SELECT COALESCE(MAX(rowid), 0) FROM archive_repair_dismissal)
     """).fetchone()
-    return str(database), get_person_suggestion_epoch(), tuple(state), _read_lineage(connection), sources
+    return str(database), get_library_epoch(), tuple(state), _read_lineage(connection), sources
 
 
 def _cached_scan(connection, **scope):

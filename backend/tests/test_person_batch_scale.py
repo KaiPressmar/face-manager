@@ -13,7 +13,7 @@ import numpy as np
 from backend.db import schema
 from backend.services import face_action_history as history
 from backend.services import person_face_scoring as scoring
-from backend.services.person_suggestions import get_person_suggestion_epoch
+from backend.services.library_epoch import get_library_epoch
 from backend.services.photo_work import PhotoWork
 
 PROPOSED_FACES = 3000
@@ -79,7 +79,7 @@ class PersonBatchScaleTest(unittest.TestCase):
         self.assertEqual(accepted, PROPOSED_FACES)
         self.assertLess(accept_seconds, ACCEPT_BUDGET_SECONDS)
 
-        library = get_person_suggestion_epoch()
+        library = get_library_epoch()
         revision = history.face_action_history(library)["revision"]
         started = time.perf_counter()
         history.replay_face_action(action["id"], revision, library)
@@ -158,7 +158,7 @@ class MergedHistoryScaleTest(unittest.TestCase):
                 )
                 self.assertLess(time.perf_counter() - started, ACCEPT_BUDGET_SECONDS)
         self.assertEqual(entry["face_count"], total)
-        library = get_person_suggestion_epoch()
+        library = get_library_epoch()
         snapshot = history.face_action_history(library)
         self.assertEqual([row["face_count"] for row in snapshot["entries"]], [total])
         started = time.perf_counter()

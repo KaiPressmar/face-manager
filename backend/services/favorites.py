@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from ..db.errors import sqlite_is_busy
 from ..db.schema import get_conn
 from .events import event_hub
-from .person_suggestions import get_person_suggestion_epoch
+from .library_epoch import get_library_epoch
 from .storage import QUERY_CACHE_TAG_IMAGES, invalidate_query_cache_tags
 
 FAVORITES_TOPIC = "favorites"
@@ -96,7 +96,7 @@ def announce_favorites(result: dict) -> int:
     invalidate_query_cache_tags(QUERY_CACHE_TAG_IMAGES)
     revision = _next_revision()
     event_hub.publish(FAVORITES_TOPIC, {
-        "library_id": get_person_suggestion_epoch(),
+        "library_id": get_library_epoch(),
         "revision": revision,
         # Every ID is sent so other windows update hearts they keep loaded.
         "image_ids": image_ids,

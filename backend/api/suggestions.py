@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from . import library
 from ..services.http_compress import compressed_json_response
+from ..services.library_epoch import get_library_epoch
 from ..services.person_suggestions import (
     PERSON_SUGGESTION_PAGE_LIMIT,
     PersonSuggestionPhotoConflict,
@@ -15,7 +16,6 @@ from ..services.person_suggestions import (
     accept_person_suggestion_assignments,
     decode_person_suggestion_cursor,
     dismiss_person_suggestion,
-    get_person_suggestion_epoch,
     get_person_suggestion_page,
     read_person_suggestion_work_state,
 )
@@ -102,7 +102,7 @@ def create_suggestions_router(
     def api_person_suggestion_status(response: Response):
         """Report durable outstanding group work without triggering a refresh."""
         library_generation = library.get_generation()
-        library_id = get_person_suggestion_epoch()
+        library_id = get_library_epoch()
         generation, pending = read_person_suggestion_work_state()
         state = "idle"
         if pending:
@@ -185,7 +185,7 @@ def create_suggestions_router(
     def api_review_suggestions():
         """List conservative proposals learned from explicit review decisions."""
         with library.write_lock:
-            library_id = get_person_suggestion_epoch()
+            library_id = get_library_epoch()
             return [dict(item, library_id=library_id) for item in list_review_suggestions()]
 
     @router.post("/api/review-suggestions/accept")
@@ -195,7 +195,7 @@ def create_suggestions_router(
         expected_statuses = data.get("expected_review_statuses")
         expected_face_ids = data.get("expected_face_ids")
         if (
-            data.get("library_id") != get_person_suggestion_epoch()
+            data.get("library_id") != get_library_epoch()
             or not isinstance(expected_statuses, dict)
             or not isinstance(expected_face_ids, dict)
         ):
@@ -221,7 +221,7 @@ def create_suggestions_router(
     def api_dismiss_review_suggestion(cluster_id: int, data: dict | None = Body(default=None)):
         payload = data or {}
         category = payload.get("review_status")
-        if payload.get("library_id") != get_person_suggestion_epoch() or category not in ("unknown_person", "not_face"):
+        if payload.get("library_id") != get_library_epoch() or category not in ("unknown_person", "not_face"):
             raise HTTPException(status_code=409, detail="Lade die Aussortiervorschläge neu und versuche es erneut.")
         try:
             dismiss_review_suggestion(cluster_id, category)

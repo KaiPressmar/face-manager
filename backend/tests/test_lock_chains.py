@@ -18,13 +18,13 @@ from backend.api import library
 from backend.db import schema
 from backend.services import face_calibration as calibration
 from backend.services import person_face_scoring as scoring
-from backend.services import person_suggestions, storage
+from backend.services import library_epoch, person_suggestions, storage
 from backend.services.assignment_review_metadata import set_trusted_person
 from backend.services.autocluster_queue import AutoClusterQueue
 from backend.services.cache import app_cache
 from backend.services.idle_recluster import IdleReclusterScheduler
 
-_epoch_lock = person_suggestions._person_suggestion_epoch_lock
+_epoch_lock = library_epoch._epoch_lock
 
 
 @contextmanager
@@ -114,7 +114,7 @@ class InteractiveRequestLockTest(LibraryTestCase):
     def move_body(self):
         return {
             "action": "move_to_unnamed", "review_source_person_id": 1, "face_ids": [2],
-            "expected_library_id": app.get_person_suggestion_epoch(), "expected_faces": [self.reviewed_face(2)],
+            "expected_library_id": app.get_library_epoch(), "expected_faces": [self.reviewed_face(2)],
         }
 
     def assigned_people(self):
@@ -213,7 +213,7 @@ class PersonSuggestionReadLockTest(LibraryTestCase):
         self.assertEqual({name: response.headers[name] for name in headers}, {
             "X-Person-Suggestions-Pending": "0",
             "X-Person-Suggestions-Reviewable": "1",
-            "X-Assignment-Library-Id": app.get_person_suggestion_epoch(),
+            "X-Assignment-Library-Id": app.get_library_epoch(),
             "Cache-Control": "no-store",
         })
 

@@ -198,7 +198,7 @@ class FaceActionHistoryTest(unittest.TestCase):
         self.assertEqual(rejected.exception.status_code, 409)
         self.assertEqual(self.faces()[0][3], "Anna")
         batch = app.api_batch_update_faces({"action": "mark_not_face", "face_ids": [1]})
-        with patch("backend.app.get_person_suggestion_epoch", return_value="a-new-library"):
+        with patch("backend.app.get_library_epoch", return_value="a-new-library"):
             with self.assertRaises(HTTPException) as moved:
                 app.api_undo_face_action(app._FaceActionReplay(
                     action_id=batch["history_action"]["id"], library_id=history["library_id"], revision=history["revision"] + 1,

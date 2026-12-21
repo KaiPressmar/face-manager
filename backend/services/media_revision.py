@@ -10,7 +10,7 @@ whenever the bytes behind an existing crop URL could change:
   box is rewritten, a face is deleted (also when its photo is removed or
   re-detected, which keeps a reused id safe), a face is marked by hand, or an
   existing photo's content hash, orientation or raw size changes;
-- the epoch (``get_person_suggestion_epoch``) is new at every app start and
+- the epoch (``get_library_epoch``) is new at every app start and
   whenever a backup is restored or another library is opened, so ids issued by
   another timeline of the library never meet a cached crop;
 - ``CROP_RENDER_TAG`` changes with the crop renderer.
@@ -44,7 +44,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..db import schema
 from .face_thumbnails import FACE_THUMBNAIL_MAX_SIZE, FACE_THUMBNAIL_QUALITY
-from .person_suggestions import get_person_suggestion_epoch
+from .library_epoch import get_library_epoch
 from .thumbnail_cache_headers import IMMUTABLE, REVALIDATE
 
 logger = logging.getLogger("face_manager.media_revision")
@@ -88,14 +88,14 @@ def _open_existing_library() -> sqlite3.Connection:
 
 
 def _read_token() -> tuple[str, str | None]:
-    epoch = get_person_suggestion_epoch()
+    epoch = get_library_epoch()
     try:
         with closing(_open_existing_library()) as conn:
             revision = read_media_revision(conn)
     except Exception:  # noqa: BLE001 - best effort during restore, recovery or migration
         logger.debug("Media revision unavailable", exc_info=True)
         return epoch, None
-    if revision is None or get_person_suggestion_epoch() != epoch:
+    if revision is None or get_library_epoch() != epoch:
         # The library was replaced while reading: the counter may belong to either one.
         return epoch, None
     return epoch, format_media_token(epoch, revision)
@@ -108,7 +108,7 @@ def current_media_token(*, max_age: float = _TOKEN_MAX_AGE_SECONDS) -> str | Non
     """
     global _cached
     cached = _cached
-    if cached is not None and cached[0] == get_person_suggestion_epoch() and time.monotonic() - cached[2] < max_age:
+    if cached is not None and cached[0] == get_library_epoch() and time.monotonic() - cached[2] < max_age:
         return cached[1]
     started = time.monotonic()
     epoch, token = _read_token()
@@ -124,7 +124,7 @@ def current_media_token(*, max_age: float = _TOKEN_MAX_AGE_SECONDS) -> str | Non
 async def media_token(*, fresh: bool = False) -> str | None:
     """Return the token without blocking the event loop when the cache is current."""
     cached = _cached
-    if not fresh and cached is not None and cached[0] == get_person_suggestion_epoch() \
+    if not fresh and cached is not None and cached[0] == get_library_epoch() \
             and time.monotonic() - cached[2] < _TOKEN_MAX_AGE_SECONDS:
         return cached[1]
     return await run_in_threadpool(current_media_token, max_age=0.0 if fresh else _TOKEN_MAX_AGE_SECONDS)

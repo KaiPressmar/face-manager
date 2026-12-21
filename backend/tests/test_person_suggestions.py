@@ -16,7 +16,7 @@ from backend.db import schema
 from backend.services.capture_evidence import capture_evidence, same_capture
 from backend.services import reclustering
 from backend.services import face_action_history as history
-from backend.services import background_pass, person_suggestions, storage, suggestion_inputs
+from backend.services import background_pass, library_epoch, person_suggestions, storage, suggestion_inputs
 from backend.services.pipeline import ImagePreparer, ImportProcessor, SourceChangedError
 
 
@@ -232,7 +232,7 @@ class PersonSuggestionTest(unittest.TestCase):
 
         proposals = self._refresh()
         self.assertEqual([item["person_id"] for item in proposals], [anna, bob, bob])
-        library_id = person_suggestions.get_person_suggestion_epoch()
+        library_id = library_epoch.get_library_epoch()
         self.assertEqual(person_suggestions.get_person_suggestion_snapshot(person_id=bob),
                          (proposals[1:], False, library_id, True))
         self.assertEqual(person_suggestions.get_person_suggestion_snapshot(person_id=bob, limit=1),
@@ -250,7 +250,7 @@ class PersonSuggestionTest(unittest.TestCase):
         [selected_second, *_] = self._faces(second, [(0, 1)] * 3)
         [selected_third, *_] = self._faces(third, [(0, 1)] * 3)
         proposals = {proposal["cluster_id"]: proposal for proposal in self._refresh()}
-        library_id = person_suggestions.get_person_suggestion_epoch()
+        library_id = library_epoch.get_library_epoch()
 
         self.assertEqual(person_suggestions.accept_person_suggestion_assignments([
             self._decision(proposals[first], [selected_first]),
@@ -411,7 +411,7 @@ class PersonSuggestionTest(unittest.TestCase):
         self._faces(other_open, [(1, 0)] * 3)
         self._refresh()
         restart = (patch.object(person_suggestions, "_published_inputs", None),
-                   patch.object(person_suggestions, "_person_suggestion_epoch", "restarted"),
+                   patch.object(library_epoch, "_epoch", "restarted"),
                    patch.object(suggestion_inputs, "_cache", None))
         for change in restart:
             change.start()
@@ -568,7 +568,7 @@ class PersonSuggestionTest(unittest.TestCase):
             with closing(schema.get_conn()) as conn, conn:
                 conn.execute("UPDATE person_suggestion_state SET generation = 7, processed_generation = 7")
             idle = client.get(endpoint)
-            identity = person_suggestions.get_person_suggestion_epoch()
+            identity = library_epoch.get_library_epoch()
             self.assertEqual(idle.json(), {"library_id": identity, "generation": 7, "state": "idle"})
             self.assertEqual(idle.headers["cache-control"], "no-store")
             active.assert_not_called()
@@ -713,7 +713,7 @@ class PersonSuggestionTest(unittest.TestCase):
         for cluster in (changed, assignable, dismissible, next_assignment):
             self._faces(cluster, [(1, 0)] * 3)
         proposals = {proposal["cluster_id"]: proposal for proposal in self._refresh()}
-        library_id = person_suggestions.get_person_suggestion_epoch()
+        library_id = library_epoch.get_library_epoch()
 
         self._import_photo(self.photos / "first-photo.jpg", changed, "darkred")
         self._import_photo(self.photos / "second-photo.jpg", changed, "navy")
@@ -755,7 +755,7 @@ class PersonSuggestionTest(unittest.TestCase):
         with closing(schema.get_conn()) as conn, conn:
             ImportProcessor._attach_location(conn.cursor(), image_id, ImagePreparer.hash_image(alternate))
         initial = self._refresh()
-        library_id = person_suggestions.get_person_suggestion_epoch()
+        library_id = library_epoch.get_library_epoch()
         generation = self._state()
         membership = self._membership()
 
@@ -920,7 +920,7 @@ class PersonSuggestionTest(unittest.TestCase):
             person_suggestions.accept_person_suggestion_assignments([first_choice, second_choice], record_history=True)
         self.assertEqual(conflict.exception.conflicts, [(first_ids[0], second_ids[0])])
         self.assertEqual(self._membership(), initial)
-        self.assertIsNone(history.face_action_history(person_suggestions.get_person_suggestion_epoch())["undo"])
+        self.assertIsNone(history.face_action_history(library_epoch.get_library_epoch())["undo"])
         second_choice["face_ids"] = [second_ids[1]]
         count, action = person_suggestions.accept_person_suggestion_assignments([first_choice, second_choice], record_history=True)
         self.assertEqual((count, action["face_count"]), (2, 3))
@@ -1007,7 +1007,7 @@ class PersonSuggestionTest(unittest.TestCase):
         assigned = self._membership()
         self.assertEqual([assigned[face_id][1] for face_id in selected], [anna, bob])
         self.assertEqual({face_id for face_id in assigned if assigned[face_id] != initial[face_id]}, set(selected))
-        library = person_suggestions.get_person_suggestion_epoch()
+        library = library_epoch.get_library_epoch()
         snapshot = history.face_action_history(library)
         undo = history.replay_face_action(action["id"], snapshot["revision"], library)
         self.assertEqual(self._membership(), initial)
@@ -1096,13 +1096,13 @@ class PersonSuggestionTest(unittest.TestCase):
         self._faces(open_group, [(1, 0)] * 3)
         [before] = self._refresh()
         old_state = self._state()
-        person_suggestions.invalidate_person_suggestion_epoch()
+        library_epoch.invalidate_library_epoch()
         [after] = person_suggestions.list_person_suggestions()
         self.assertEqual(self._state(), old_state)
         self.assertNotEqual(before["proposal_token"], after["proposal_token"])
         self.assertFalse(person_suggestions.is_person_suggestion_epoch_current(before["proposal_token"]))
         self.assertTrue(person_suggestions.is_person_suggestion_epoch_current(after["proposal_token"]))
-        self.assertFalse(person_suggestions.is_person_suggestion_epoch_current(person_suggestions.get_person_suggestion_epoch()))
+        self.assertFalse(person_suggestions.is_person_suggestion_epoch_current(library_epoch.get_library_epoch()))
         with self.assertRaises(person_suggestions.StalePersonSuggestionError):
             person_suggestions.accept_person_suggestion_assignments([self._decision(before)])
 
@@ -1111,7 +1111,7 @@ class PersonSuggestionTest(unittest.TestCase):
 
         def rotate_epoch(conn, can_continue):
             proposals = collect(conn, can_continue)
-            person_suggestions.invalidate_person_suggestion_epoch()
+            library_epoch.invalidate_library_epoch()
             return proposals
 
         with patch.object(person_suggestions, "_collect_person_proposals", side_effect=rotate_epoch):

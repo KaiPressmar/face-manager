@@ -750,7 +750,7 @@ class ImportSourcesTest(unittest.TestCase):
         self.assertEqual(self.sources.list(), [])
 
     def test_library_token_rejects_stale_dialog(self):
-        with patch("backend.api.import_sources.get_person_suggestion_epoch", return_value="current"):
+        with patch("backend.api.import_sources.get_library_epoch", return_value="current"):
             with self.assertRaises(HTTPException) as stale:
                 with _edit("previous"):
                     self.fail("A stale dialog could mutate the source registry")

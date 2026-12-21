@@ -200,10 +200,8 @@ from .services.filename_rename import (
     quarantine_restored_rename_intents,
     recover_interrupted_image_renames,
 )
+from .services.library_epoch import LibraryEpochBusyError, get_library_epoch, invalidate_library_epoch
 from .services.person_suggestions import (
-    PersonSuggestionBusyError,
-    get_person_suggestion_epoch,
-    invalidate_person_suggestion_epoch,
     allow_listing_changes_reuse,
     is_person_suggestion_epoch_current,
     prepare_named_changes_for_listing,
@@ -463,7 +461,7 @@ def _handle_sqlite_write_contention():
     """Report a busy write after its transaction has rolled back."""
     try:
         yield
-    except PersonSuggestionBusyError as error:
+    except LibraryEpochBusyError as error:
         raise _library_write_busy() from error
     except sqlite3.OperationalError as error:
         _raise_if_sqlite_write_busy(error)
@@ -1316,7 +1314,7 @@ def _photo_media_source_returned(generation: int, root: str) -> None:
         if len(_photo_media_sources) > 128:
             del _photo_media_sources[next(iter(_photo_media_sources))]
         event_hub.publish("photo-source-recovered", {
-            "roots": dict(_photo_media_sources), "library_id": get_person_suggestion_epoch(),
+            "roots": dict(_photo_media_sources), "library_id": get_library_epoch(),
         })
 
 photo_source_monitor = PhotoSourceMonitor(
@@ -2210,7 +2208,7 @@ def api_change_saved_filter(
 def api_get_settings():
     """Return persisted application settings used by the frontend."""
     generation = library.get_generation()
-    identity = get_person_suggestion_epoch()
+    identity = get_library_epoch()
 
     def load_settings():
         block_separator = get_filename_person_block_separator()
@@ -2300,7 +2298,7 @@ def _update_library_settings(data: dict, expected_library_id: str | None = None)
     from .error_logging import set_runtime_file_log_level
     from .services.storage import library_settings_transaction
 
-    identity = get_person_suggestion_epoch()
+    identity = get_library_epoch()
     if expected_library_id is not None and expected_library_id != identity:
         raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Einstellungen neu.")
 
@@ -2405,7 +2403,7 @@ def api_auto_tune_cluster_threshold(
     expected_library_id: Annotated[str | None, Header(alias="X-Library-ID")] = None,
 ):
     """Calibrate and persist the threshold without starting reclustering."""
-    if expected_library_id is not None and expected_library_id != get_person_suggestion_epoch():
+    if expected_library_id is not None and expected_library_id != get_library_epoch():
         raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Einstellungen neu.")
     try:
         result = auto_tune_cluster_distance_threshold()
@@ -2715,7 +2713,7 @@ def api_import_database(
                 library.set_recovery_required(False)
                 ensure_database_is_idle()
 
-        invalidate_person_suggestion_epoch()
+        invalidate_library_epoch()
         discard_stored_face_scores()
         if recovering_from_external:
             shared_library_preview.retire_external_library()
@@ -2789,7 +2787,7 @@ def api_import_database(
     finally:
         if restore_gate:
             if changed or library.recovery_required:
-                invalidate_person_suggestion_epoch()
+                invalidate_library_epoch()
                 background_activities.discard(PHOTO_METADATA_ACTIVITY)
             face_thumbnail_warmup_queue.invalidate_library()
             with library.state_lock:
@@ -3071,7 +3069,7 @@ async def api_events():
 def api_library_identity(response: Response):
     """Return the current library epoch even when the latest event was coalesced."""
     generation = library.get_generation()
-    identity = get_person_suggestion_epoch()
+    identity = get_library_epoch()
     library.get_generation(generation)
     response.headers["Cache-Control"] = "no-store"
     return {"library_id": identity}
@@ -3167,7 +3165,7 @@ app.include_router(create_clusters_overview_router())
 
 def _assignment_snapshot(read):
     generation = library.get_generation()
-    library_id = get_person_suggestion_epoch()
+    library_id = get_library_epoch()
     result = read()
     library.get_generation(generation)
     return {**result, "assignment_library_id": library_id}
@@ -3330,7 +3328,7 @@ _SHARED_FACE_HISTORY_BLOCK = "Rückgängig und Wiederholen sind bei schreibend a
 @app.get("/api/faces/action-history")
 def api_face_action_history(limit: Annotated[int, Query(ge=1, le=50)] = 10):
     generation = library.get_generation()
-    library_id = get_person_suggestion_epoch()
+    library_id = get_library_epoch()
     with shared_library_preview.local_face_history_allowed() as allowed:
         result = face_action_history(library_id, blocked_reason=None if allowed else _SHARED_FACE_HISTORY_BLOCK, limit=limit)
     library.get_generation(generation)
@@ -3345,7 +3343,7 @@ class _FaceActionReplay(BaseModel):
 
 def _replay_face_action(selection: _FaceActionReplay, *, redo: bool):
     library.get_generation()
-    if selection.library_id != get_person_suggestion_epoch():
+    if selection.library_id != get_library_epoch():
         raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade den Änderungsverlauf neu.")
     with shared_library_preview.local_face_history_allowed() as allowed:
         if not allowed:
@@ -3402,7 +3400,7 @@ def api_batch_update_faces(data: dict = Body(...)):
     try:
         library.get_generation()
         expected_library_id = data.get("expected_library_id")
-        if expected_library_id is not None and expected_library_id != get_person_suggestion_epoch():
+        if expected_library_id is not None and expected_library_id != get_library_epoch():
             raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Gesichtsauswahl neu.")
         expected_faces = _expected_face_assignments(data.get("expected_faces"))
         review_person = None
@@ -3540,7 +3538,7 @@ class _AssignmentReviewReferences(BaseModel):
 
 
 def _require_assignment_review_library(library_id: str) -> None:
-    if library_id != get_person_suggestion_epoch():
+    if library_id != get_library_epoch():
         raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Zuordnungsprüfung neu.")
 
 
