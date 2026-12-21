@@ -17,7 +17,8 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await picker.waitFor({ state: 'hidden' });
   };
   // Rarely used selection actions live in the toolbar's "Mehr" menu.
-  const more = page.getByRole('button', { name: 'Mehr', exact: true });
+  const more = page.getByRole('group', { name: 'Fotoauswahl', exact: true })
+    .getByRole('button', { name: 'Mehr', exact: true });
   const moreAction = async (name) => {
     if (await more.getAttribute('aria-expanded') !== 'true') await more.click();
     await page.getByRole('group', { name: 'Weitere Auswahlaktionen' }).getByRole('button', { name, exact: true }).click();
@@ -29,6 +30,26 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     const totalResponse = await page.request.get(`${webBase}/api/images?limit=3&all_photos=true&sort_by=date&sort_direction=desc`);
     assert.ok(totalResponse.ok());
     const { total, items: firstPhotos } = await totalResponse.json();
+    // Hold the first thumbnail before the gallery can cache it. The comparison
+    // should distinguish waiting for that thumbnail from actually displaying it.
+    const fallbackId = firstPhotos[0].id;
+    const mediaRoute = new RegExp(`/api/images/${fallbackId}/(file|thumbnail)(?:\\?.*)?$`);
+    let releasePreview;
+    let releaseFailedRetry;
+    const pendingPreview = new Promise((resolve) => { releasePreview = resolve; });
+    const pendingFailedRetry = new Promise((resolve) => { releaseFailedRetry = resolve; });
+    let originalAttempts = 0;
+    await page.route(mediaRoute, async (route) => {
+      const { pathname, searchParams } = new URL(route.request().url());
+      if (pathname.endsWith('/thumbnail')) {
+        if (searchParams.has('retry')) return route.fulfill({ status: 404 });
+        await pendingPreview;
+        return route.continue();
+      }
+      originalAttempts += 1;
+      if (originalAttempts === 2) await pendingFailedRetry;
+      return originalAttempts <= 2 ? route.fulfill({ status: 404 }) : route.continue();
+    });
     await page.goto(`${webBase}/#/bilder`);
     await cards.nth(1).waitFor();
     const chosen = (await photoIds()).slice(0, 2).sort((left, right) => left - right);
@@ -70,26 +91,54 @@ async function albumLibraryFlow(browser, errors, newPage, webBase) {
     await selectCard(0);
     await selectCard(1);
     await page.getByRole('status').filter({ hasText: '2 ausgewählt' }).waitFor();
-    await moreAction('Fotos vergleichen');
     const comparison = page.getByRole('dialog', { name: 'Fotos vergleichen' });
-    const zoom = comparison.getByRole('group', { name: /^Zoom für/ });
-    const zoomPressed = async (pane, label) => pane.getByRole('button', { name: label, exact: true }).getAttribute('aria-pressed');
-    await comparison.waitFor();
-    await page.waitForFunction(() => {
-      const images = [...document.querySelectorAll('.photo-comparison img')];
-      return images.length === 2 && images.every((image) => image.complete && image.naturalWidth > 0);
-    });
-    await zoom.first().getByRole('button', { name: '150 %', exact: true }).click();
-    assert.equal(await zoomPressed(zoom.last(), 'Einpassen'), 'true');
-    await comparison.getByRole('checkbox', { name: 'Zoom und Ausschnitt koppeln' }).check();
-    await zoom.first().getByRole('button', { name: '200 %', exact: true }).click();
-    assert.equal(await zoomPressed(zoom.last(), '200 %'), 'true');
-    await page.setViewportSize({ width: 320, height: 640 });
-    assert.equal(await comparison.evaluate(node => node.scrollWidth - node.clientWidth), 0);
-    await page.keyboard.press('Escape');
-    await comparison.waitFor({ state: 'hidden' });
-    await more.and(page.locator(':focus')).waitFor();
-    await page.setViewportSize({ width: 1280, height: 900 });
+    // One pane can fall back and retry without interrupting the other original.
+    try {
+      await moreAction('Fotos vergleichen');
+      const affected = comparison.getByRole('region').filter({ has: page.locator(`img[src*="/images/${fallbackId}/"]`) });
+      const affectedName = await affected.getByRole('heading').textContent();
+      const affectedPane = comparison.getByRole('region', { name: affectedName, exact: true });
+      const sibling = comparison.getByRole('region').filter({ hasNot: page.getByRole('heading', { name: affectedName, exact: true }) });
+      const fallbackReady = affectedPane.getByText('Original nicht verfügbar · Vorschau', { exact: true });
+      await affectedPane.getByText('Original nicht verfügbar. Vorschau wird geladen …', { exact: true }).waitFor();
+      assert.equal(await fallbackReady.count(), 0, 'The pane reported a preview before it loaded');
+      await sibling.getByRole('img').waitFor();
+      releasePreview();
+      await fallbackReady.waitFor();
+
+      const retryOriginal = affectedPane.getByRole('button', { name: 'Original erneut laden' });
+      await retryOriginal.press('Enter');
+      await affectedPane.getByText('Original wird geladen …', { exact: true }).waitFor();
+      await retryOriginal.and(page.locator(':focus')).waitFor();
+      await sibling.getByRole('img').waitFor();
+      releaseFailedRetry();
+      await affectedPane.getByText('Original und Vorschau sind nicht verfügbar.', { exact: true }).waitFor();
+      await retryOriginal.and(page.locator(':focus')).waitFor();
+      await retryOriginal.press('Enter');
+      await affectedPane.getByRole('img').waitFor();
+      await affectedPane.getByLabel(/^Bildausschnitt für/).and(page.locator(':focus')).waitFor();
+      assert.equal(originalAttempts, 3);
+
+      const zoom = comparison.getByRole('group', { name: /^Zoom für/ });
+      const zoomPressed = (pane, label) => pane.getByRole('button', { name: label, exact: true }).getAttribute('aria-pressed');
+      await zoom.first().getByRole('button', { name: '150 %', exact: true }).click();
+      assert.equal(await zoomPressed(zoom.last(), 'Einpassen'), 'true');
+      await comparison.getByRole('checkbox', { name: 'Zoom und Ausschnitt koppeln' }).check();
+      await zoom.first().getByRole('button', { name: '200 %', exact: true }).click();
+      assert.equal(await zoomPressed(zoom.last(), '200 %'), 'true');
+      await page.setViewportSize({ width: 320, height: 640 });
+      assert.equal(await comparison.evaluate(node => node.scrollWidth - node.clientWidth), 0);
+
+      await page.keyboard.press('Escape');
+      await comparison.waitFor({ state: 'hidden' });
+      await more.and(page.locator(':focus')).waitFor();
+      await page.setViewportSize({ width: 1280, height: 900 });
+    } finally {
+      releasePreview();
+      releaseFailedRetry();
+      await page.unroute(mediaRoute);
+    }
+
     await page.getByRole('status').filter({ hasText: '2 ausgewählt' }).waitFor();
     // Scroll down first: closing the toolbar after saving must not move the photos on screen.
     const pane = page.locator('[data-workspace-page="people"] > .page-content');
