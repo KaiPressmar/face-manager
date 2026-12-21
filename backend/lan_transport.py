@@ -11,7 +11,7 @@ from typing import Callable
 
 from aioquic.asyncio import QuicConnectionProtocol
 from aioquic.asyncio.server import QuicServer
-from aioquic.buffer import Buffer
+from aioquic.buffer import Buffer, encode_uint_var
 from aioquic.h3.connection import H3_ALPN, H3Connection
 from aioquic.h3.events import DataReceived, HeadersReceived, WebTransportStreamDataReceived
 from aioquic.h3.exceptions import H3Error
@@ -245,11 +245,9 @@ class _LanProtocol(QuicConnectionProtocol):
             for stream_id in self._quic._streams:
                 if stream_id % 4 == 0 and stream_id != self._session_stream:
                     self._quic.reset_stream(stream_id, 0)
-            capsule = Buffer(capacity=16)
-            capsule.push_uint_var(_CLOSE_SESSION_CAPSULE)
-            capsule.push_uint_var(4)
-            capsule.push_uint32(_SESSION_ENDED)
-            self._http.send_data(self._session_stream, capsule.data, end_stream=True)
+            payload = _SESSION_ENDED.to_bytes(4, "big")
+            capsule = encode_uint_var(_CLOSE_SESSION_CAPSULE) + encode_uint_var(len(payload)) + payload
+            self._http.send_data(self._session_stream, capsule, end_stream=True)
         except (H3Error, ValueError, AssertionError):
             # The peer can close its CONNECT stream just before we revoke it.
             self.close()
