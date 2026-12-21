@@ -1,8 +1,8 @@
 # Hinweise zu Software und Daten von Dritten
 
-Face Manager steht unter der [MIT-Lizenz](LICENSE). Die Anwendung nutzt Software, Modelle und Daten von Dritten, die eigenen Lizenzbedingungen unterliegen. Diese Datei nennt die wichtigsten Komponenten und ihre Lizenzen. Sie ist keine Rechtsberatung. Maßgeblich sind die Lizenztexte, die den jeweiligen Paketen beiliegen.
+Der eigene Quellcode von Face Manager steht unter der [MIT-Lizenz](LICENSE). Die Anwendung nutzt Software, Modelle und Daten von Dritten, die eigenen Bedingungen unterliegen. Diese Datei nennt die wichtigsten Komponenten und ihre Lizenzen. Maßgeblich sind die Bedingungen der konkret verwendeten Dateien und ihrer Quellen.
 
-Die Angaben mit „geprüft“ stammen aus den Metadaten und Lizenzdateien der installierten Pakete, aus den auf PyPI veröffentlichten Metadaten und Wheels der Release-Versionen bzw. aus `frontend/package-lock.json`. Wo es auf die Quelle ankommt, steht sie in der Spalte „Stand“. Angaben mit „nicht geprüft“ stammen aus der Dokumentation der Projekte und wurden nicht an einem installierten Paket bestätigt. Die Pakete der Installer werden bei jedem Release neu aufgelöst. Die tatsächlich enthaltenen Versionen stehen im Paketinventar des jeweiligen Release (`scripts/inventory-dependencies.py`).
+Die Angaben mit „geprüft“ stammen aus Paketmetadaten, Lizenzdateien, veröffentlichten Wheels bzw. aus `frontend/package-lock.json`. Wo es auf die Quelle ankommt, steht sie in der Spalte „Stand“. Angaben mit „nicht geprüft“ stammen aus der Dokumentation der Projekte und wurden nicht an einem installierten Paket bestätigt. Das Quellinventar (`scripts/inventory-dependencies.py`) enthält die deklarierten Python-Anforderungen und das Frontend-Lockfile, aber keine Liste der tatsächlich gebündelten Python-Paketversionen oder nativen Bibliotheken. Ubuntu-Pakete enthalten mit `/opt/face-manager/bundle-manifest.json` eine separate Liste der eingebauten Python-Paketversionen.
 
 ## Python-Laufzeitabhängigkeiten
 
@@ -85,7 +85,8 @@ Entwicklungswerkzeuge werden nicht als Programme mitgeliefert. Lizenzhinweise f�
 
 **Online-Kartenkacheln (optional, nach Aktivierung).**
 - OpenFreeMap-Vektorkacheln mit Daten der OpenStreetMap-Mitwirkenden (ODbL) und dem OpenMapTiles-Schema. [OpenFreeMap](https://openfreemap.org/tos/) · [OpenStreetMap](https://www.openstreetmap.org/copyright)
-- EOX Terrain Light und EOxCloudless (EOX IT Services GmbH, geänderte Copernicus-Sentinel-Daten 2016 und 2017, CC BY 4.0). [EOX](https://maps.eox.at/#data) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- EOX Terrain Light: Geländekarte von EOX mit Daten der OpenStreetMap-Mitwirkenden und weiteren Quellen. [EOX-Quellen und Namensnennung](https://maps.eox.at/#data)
+- EOxCloudless (EOX IT Services GmbH, geänderte Copernicus-Sentinel-Daten 2016 und 2017, CC BY 4.0). [EOxCloudless](https://cloudless.eox.at/documentation/faq) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
 Die Namensnennung erscheint in der Karte und in exportierten Bildern.
 
