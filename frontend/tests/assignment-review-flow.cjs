@@ -72,6 +72,7 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
   let showExactCopy = false;
   let showUnnamedCopy = false;
   let exercisePaging = false;
+  let activityPhase = 'idle';
   let pageInvalidated = false;
   const splitAction = { ...undoAction, id: 'weak-split', action: 'split_weak_pair', face_count: 2 };
   const confirmAction = { ...splitAction, id: 'weak-confirm', action: 'confirm_weak_pair' };
@@ -79,6 +80,13 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
   let history = { library_id: libraryId, revision: 0, undo: null, redo: null, entries: [] };
 
   try {
+    const identity = await (await page.request.get(webBase + '/api/library-identity')).json();
+    await page.route('**/api/assignment-review/activity', (route) => route.fulfill({ json: {
+      library_id: identity.library_id, phase: activityPhase, checked_faces: activityPhase === 'running' ? 12 : 0,
+    } }));
+    await page.route('**/api/assignment-review/status', (route) => route.fulfill({ json: {
+      pending: activityPhase !== 'idle', checked_faces: 0, suggestions: 0, complete: activityPhase === 'idle',
+    } }));
     await page.route((url) => url.pathname === '/api/assignment-review', (route) => {
       const params = new URL(route.request().url()).searchParams;
       const focus = Number(params.get('face_id'));
@@ -106,7 +114,9 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
         page_source: pageInvalidated ? 'cache' : 'window', page_generation: pageInvalidated ? 102 : 101,
         complete: Boolean(focus) || includeWeakPairs || includeComparisons, comparison_limited: Boolean(scanAfter),
         next_scan_after: scanAfter || focus || includeWeakPairs || includeComparisons ? null : 1000,
-        background_status: includeWeakPairs || includeComparisons ? undefined : { pending: Boolean(focus), checked_faces: 0, suggestions: 0, complete: false },
+        background_status: includeWeakPairs || includeComparisons ? undefined : {
+          pending: Boolean(focus) || activityPhase !== 'idle', checked_faces: 0, suggestions: 0, complete: false,
+        },
         person: params.has('person_id') || focus ? person : null,
         face: [first, second, archiveOnly].find((item) => item.face_id === focus) ?? null,
         history_available: !includeWeakPairs || weakHistoryAvailable,
@@ -320,7 +330,7 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     await page.goto(`${webBase}/#/gesichter-pruefen/zuordnungen/gesicht/${first.face_id}`);
     await page.getByRole('heading', { name: `Zuordnung zu ${person.name}` }).waitFor();
     assert.equal(await profileNav.count(), 0, 'A single-face review displayed the profile navigation');
-    assert.equal(await page.getByText('Mögliche Fehler werden im Hintergrund gesucht.', { exact: true }).count(), 0,
+    assert.equal(await page.getByRole('button', { name: 'In Aktivitäten ansehen', exact: true }).count(), 0,
       'Exact face review advertised an unrelated library-wide background scan');
     const directFace = page.getByRole('checkbox', { name: `Gesicht ${first.face_id} auswählen`, exact: true });
     assert.equal(await directFace.isChecked(), false);
@@ -580,6 +590,29 @@ module.exports = async function assignmentReviewFlow(browser, errors, newPage, w
     assert.equal(new URL(page.url()).hash, scopedCase);
     assert.equal(await hints.getAttribute('aria-current'), 'page');
     assert.equal(await photos.getAttribute('href'), profile);
+
+    exercisePaging = false;
+    activityPhase = 'waiting';
+    await page.goto(`${webBase}/#/gesichter-pruefen/zuordnungen`);
+    await currentTab.click();
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.getByText('Die Prüfung steht noch aus.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'In Aktivitäten ansehen' }).press('Enter');
+    const activities = page.getByRole('region', { name: 'Aktivitäten', exact: true });
+    const reviewTask = activities.locator('[data-activity-task="library:assignment-review"]');
+    await reviewTask.and(page.locator(':focus')).waitFor();
+    await reviewTask.getByText('Wartet', { exact: true }).waitFor();
+    activityPhase = 'running';
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await reviewTask.getByText('Gesichter werden auf mögliche Fehler geprüft. 12 Gesichter geprüft.', { exact: true }).waitFor();
+    await reviewTask.getByRole('link', { name: 'Mögliche Fehler ansehen' }).click();
+    await page.waitForURL('**/#/gesichter-pruefen/zuordnungen');
+    await activities.waitFor({ state: 'hidden' });
+    activityPhase = 'idle';
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.getByRole('button', { name: 'Aktivitäten', exact: false }).first().click();
+    await activities.waitFor();
+    await reviewTask.waitFor({ state: 'hidden' });
     console.log('PASS assignment review: profile links and direct case, archive, partial scan, weak pair, neutral comparison and exact copy warnings');
   } finally {
     await page.close();

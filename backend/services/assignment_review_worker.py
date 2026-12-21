@@ -3,7 +3,8 @@
 import json
 import logging
 import threading
-from contextlib import closing, nullcontext
+from collections import Counter
+from contextlib import closing, contextmanager, nullcontext
 from time import monotonic, time
 
 from ..db import schema
@@ -92,6 +93,7 @@ class _ResultSet:
 
 _sets_lock = threading.Lock()
 _sets = {}
+_running_windows = Counter()
 _last_set_id = 0
 _KEPT_SETS = 2  # The previous set keeps serving pages a reader pinned before a swap.
 
@@ -165,6 +167,20 @@ def _current(state, generation):
     return state is not None and state["generation"] == generation and state["revision"] == _REVISION
 
 
+@contextmanager
+def _track_review_window(key, generation):
+    work = (key, generation)
+    with _sets_lock:
+        _running_windows[work] += 1
+    try:
+        yield
+    finally:
+        with _sets_lock:
+            _running_windows[work] -= 1
+            if not _running_windows[work]:
+                del _running_windows[work]
+
+
 def refresh_assignment_review(can_continue, *, profile_comparisons=False, may_continue=None):
     """Scan one bounded window and publish only if its library evidence is still current.
 
@@ -179,6 +195,7 @@ def refresh_assignment_review(can_continue, *, profile_comparisons=False, may_co
     started = monotonic()
     if not can_continue():
         return False
+    key = _set_key(profile_comparisons)
     with closing(get_conn()) as conn:
         conn.execute("BEGIN")
         generation, state = _read_state(conn, scan)
@@ -189,9 +206,10 @@ def refresh_assignment_review(can_continue, *, profile_comparisons=False, may_co
         if profile_comparisons:
             result = profile_comparison_window(scan_after=cursor, include_dismissed=True, connection=conn)
         else:
-            result = assignment_review_window(
-                scan_after=cursor, scan_size=_WINDOW_SIZE, include_dismissed=True, connection=conn,
-            )
+            with _track_review_window(key, generation):
+                result = assignment_review_window(
+                    scan_after=cursor, scan_size=_WINDOW_SIZE, include_dismissed=True, connection=conn,
+                )
     if not gate.wait_until_publishable():
         return False
 
@@ -262,6 +280,22 @@ def assignment_review_status(*, connection=None):
         if connection is None:
             conn.execute("BEGIN")
         return _status(conn, *_read_state(conn, scan), hints)
+
+
+def assignment_review_activity():
+    """Read durable progress without counting or loading cached hints."""
+    key = _set_key(False)
+    _, library_id, _ = key
+    scan, _ = _worker_tables(False)
+    with closing(get_conn()) as conn:
+        conn.execute("BEGIN")
+        generation, state = _read_state(conn, scan)
+        current = _current(state, generation)
+        phase = "idle"
+        if not current or not state["done"]:
+            with _sets_lock:
+                phase = "running" if _running_windows[(key, generation)] else "waiting"
+    return {"library_id": library_id, "phase": phase, "checked_faces": state["checked_faces"] if current else 0}
 
 
 def cached_assignment_review(*, person_id=None, offset=0, limit=40, profile_comparisons=False, connection=None,

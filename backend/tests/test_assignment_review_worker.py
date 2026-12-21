@@ -10,6 +10,7 @@ from backend.db import schema
 from backend.services import assignment_review as review
 from backend.services import assignment_review_worker as worker
 from backend.services import background_pass
+from backend.services import library_epoch
 from backend.services.assignment_review_metadata import dismiss_evidence, record_person_rejection
 
 
@@ -31,6 +32,72 @@ class AssignmentReviewWorkerTest(unittest.TestCase):
                 VALUES (1, 1, 1), (2, 1, 2), (3, 2, 3);
             """)
             record_person_rejection(conn, [2], 1)
+
+    def test_activity_reports_only_regular_calculation_and_durable_progress(self):
+        def assert_activity(phase, checked_faces):
+            self.assertEqual(worker.assignment_review_activity(), {
+                "library_id": library_epoch.get_library_epoch(), "phase": phase, "checked_faces": checked_faces,
+            })
+
+        scan_window = review.assignment_review_window
+
+        def scan(**arguments):
+            assert_activity("running", 0)
+            return scan_window(**arguments)
+
+        def await_publication():
+            assert_activity("waiting", 0)
+            return True
+
+        assert_activity("waiting", 0)
+        self.assertFalse(worker.refresh_assignment_review(lambda: False))
+        assert_activity("waiting", 0)
+        with (
+            patch.object(worker, "_WINDOW_SIZE", 1),
+            patch.object(review, "assignment_review_window", side_effect=scan),
+            patch.object(worker.YieldingPass, "wait_until_publishable", side_effect=await_publication),
+        ):
+            self.assertTrue(worker.refresh_assignment_review(lambda: True))
+        assert_activity("waiting", 1)
+        self.assertTrue(worker.refresh_assignment_review(lambda: True))
+        assert_activity("idle", 3)
+
+        profile_window = review.profile_comparison_window
+
+        def scan_profile(**arguments):
+            assert_activity("idle", 3)
+            return profile_window(**arguments)
+
+        with patch.object(review, "profile_comparison_window", side_effect=scan_profile):
+            self.assertTrue(worker.refresh_assignment_review(lambda: True, profile_comparisons=True))
+        assert_activity("idle", 3)
+
+    def test_activity_is_scoped_to_library_and_drops_the_window_after_failure(self):
+        def fail_window(**_arguments):
+            self.assertEqual(worker.assignment_review_activity()["phase"], "running")
+            with patch.object(library_epoch, "get_library_epoch", return_value="replacement"):
+                self.assertEqual(worker.assignment_review_activity(), {
+                    "library_id": "replacement", "phase": "waiting", "checked_faces": 0,
+                })
+            raise RuntimeError("could not scan")
+
+        with patch.object(review, "assignment_review_window", side_effect=fail_window):
+            with self.assertRaisesRegex(RuntimeError, "could not scan"):
+                worker.refresh_assignment_review(lambda: True)
+        self.assertEqual(worker.assignment_review_activity()["phase"], "waiting")
+
+    def test_activity_does_not_report_calculation_for_an_outdated_generation(self):
+        scan_window = review.assignment_review_window
+
+        def scan(**arguments):
+            self.assertEqual(worker.assignment_review_activity()["phase"], "running")
+            with closing(schema.get_conn()) as conn, conn:
+                conn.execute("UPDATE person_suggestion_state SET generation = generation + 1 WHERE id = 1")
+            self.assertEqual(worker.assignment_review_activity()["phase"], "waiting")
+            return scan_window(**arguments)
+
+        with patch.object(review, "assignment_review_window", side_effect=scan):
+            self.assertFalse(worker.refresh_assignment_review(lambda: True))
 
     def test_resume_publish_scope_dismissal_and_invalidation(self):
         with patch.object(worker, "_WINDOW_SIZE", 1):
