@@ -109,7 +109,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Mehrere Fotos auswählen",
         text: "Wähle „Fotos auswählen“ und markiere Fotos. Unter „Mehr“ wählst du mit „Bisher gezeigte N wählen“ die aktuell geladenen Fotos. „Alle N Treffer wählen“ nimmt alle Treffer der Suche oder des Filters dazu, auch wenn sie noch nicht angezeigt werden.",
-        note: "Bei sehr vielen Treffern begrenzt Face Manager die Auswahl und nennt die Zahl im Button.",
+        note: "Bei sehr vielen Treffern begrenzt Face Manager die Auswahl und nennt die Zahl im Button. Mit genau zwei markierten Fotos öffnet „Fotos vergleichen“ den direkten Vergleich. Ist ein Original nicht erreichbar, bleibt das andere Foto nutzbar; „Original erneut laden“ versucht es nur für das betroffene Bild erneut.",
         emptyLibraryNote: "Sobald deine Bibliothek Fotos enthält, kannst du Fotos auswählen.",
         anchors: ["photo-search"],
       },
