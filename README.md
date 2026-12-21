@@ -499,6 +499,8 @@ Bevor eine neue Version von Face Manager deine Bibliothek aktualisiert, legt sie
 
 Unter **Einstellungen → Daten und Wartung** kannst du die Bibliothek sichern oder eine frühere Sicherung wiederherstellen. Die Vorschau zeigt, wie viele Fotos, Personen und Alben in der gewählten Datei stehen. Die Darstellung wird aus der Sicherung übernommen. Die Größe des Vorschau-Speichers bleibt eine Einstellung deines Geräts. Nach der Bestätigung kannst du den vorherigen Stand speichern. Offene Importe aus der Sicherung lassen sich unter **Aktivitäten** fortsetzen. Sichere deine Originalfotos separat.
 
+Wird die Bibliothek im laufenden Betrieb als beschädigt erkannt, ersetzt Face Manager sie nicht durch eine leere Bibliothek.
+
 Fehlt die interne Rückrollkopie nach einer unterbrochenen Wiederherstellung, führt **Wiederherstellung öffnen** zur Auswahl einer externen Sicherung. Prüfe die Vorschau und bestätige anschließend die Wiederherstellung. Face Manager bewahrt die Dateien des unterbrochenen Vorgangs im Datenordner auf.
 
 <details>
