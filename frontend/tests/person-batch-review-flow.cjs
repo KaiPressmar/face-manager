@@ -23,6 +23,7 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
   let serverSortsByCount = false;
   let batchReady = false;
   let suggestionState = "waiting";
+  let blocker;
   const entry = (item, groupOffset, groupLimit) => {
     const groups = item.groups.map(([cluster_id, ids]) => [cluster_id, ids.filter((id) => !item.gone.has(id))])
       .filter(([, ids]) => ids.length)
@@ -49,10 +50,18 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
 
   try {
     const library = await (await page.request.get(webBase + '/api/library-identity')).json();
+    await page.addInitScript(() => {
+      window.EventSource = class TestEventSource extends window.EventSource {
+        constructor(url, options) {
+          super(url, options);
+          window.suggestionTestEvents = this;
+        }
+      };
+    });
     await page.route('**/api/person-suggestions/status', (route) => route.fulfill({
       json: { library_id: library.library_id, generation: 1, state: 'idle',
         face_work: { batch: suggestionState, outliers: 'idle' },
-        ...(suggestionState === 'waiting' && { reason: 'import' }) },
+        ...(suggestionState === 'waiting' && { reason: 'import', blocking_import_job_id: blocker }) },
     }));
     // Per-group proposals stay empty, so the batch is the only content of "Vorschläge".
     await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) => route.fulfill({
@@ -136,9 +145,31 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     const suggestionTask = panel.locator('[data-activity-task="library:person-suggestions"]');
     await suggestionTask.and(page.locator(':focus')).waitFor();
     await suggestionTask.getByText('Wartet, bis die Importe abgeschlossen sind.', { exact: true }).waitFor();
+    assert.equal(await suggestionTask.getByRole('button', { name: 'Import ansehen', exact: true }).count(), 0);
+    blocker = 'fixture-blocking-import';
+    await page.evaluate((id) => {
+      window.suggestionTestEvents.dispatchEvent(new MessageEvent('imports', { data: JSON.stringify({
+        jobs: [{ id, status: 'running', folder_path: '/Bilder/Reise', stage: 'processing', total_images: 10,
+          processed_images: 2, added_images: 2, processed_faces: 0, eta_seconds: null }],
+        active_job_ids: [id], active_job_id: id, running_count: 1, queued_count: 0, overall_eta_seconds: null,
+      }) }));
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, blocker);
+    await suggestionTask.getByRole('button', { name: 'Import ansehen', exact: true }).click();
+    const importTask = panel.locator(`[data-activity-task="import:${blocker}"]`);
+    await importTask.and(page.locator(':focus')).waitFor();
+    await panel.getByRole('button', { name: 'Aktivitäten schließen' }).click();
+    await pending.getByRole('button', { name: 'Import in Aktivitäten ansehen' }).press('Enter');
+    await importTask.and(page.locator(':focus')).waitFor();
     suggestionState = 'idle';
+    await page.evaluate(() => {
+      window.suggestionTestEvents.dispatchEvent(new MessageEvent('imports', { data: JSON.stringify({
+        jobs: [], active_job_ids: [], active_job_id: null, running_count: 0, queued_count: 0, overall_eta_seconds: null,
+      }) }));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
     await suggestionTask.waitFor({ state: 'hidden' });
-    await panel.getByRole('button', { name: 'Aktivitäten schließen' }).and(page.locator(':focus')).click();
+    await panel.getByRole('button', { name: 'Aktivitäten schließen' }).click();
     batchReady = true;
     await pending.getByRole('button', { name: 'Status erneut prüfen' }).click();
     const modes = page.getByRole('group', { name: 'Vorschläge anzeigen' });

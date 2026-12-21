@@ -563,8 +563,10 @@ class PersonSuggestionTest(unittest.TestCase):
     def test_work_status_only_reports_real_pending_work_in_the_current_library(self):
         active = Mock(return_value=True)
         import_blocked = Mock(return_value=False)
+        import_job_id = Mock(return_value=None)
         endpoint = "/api/person-suggestions/status"
-        with self._client(suggestion_worker_active=active, suggestion_import_blocked=import_blocked) as client:
+        with self._client(suggestion_worker_active=active, suggestion_import_blocked=import_blocked,
+                          suggestion_import_job_id=import_job_id) as client:
             with closing(schema.get_conn()) as conn, conn:
                 conn.execute("UPDATE person_suggestion_state SET generation = 7, processed_generation = 7")
             idle = client.get(endpoint)
@@ -579,12 +581,29 @@ class PersonSuggestionTest(unittest.TestCase):
             self.assertEqual(client.get(endpoint).json(), {"library_id": identity, "generation": 8, "state": "running"})
             active.return_value = False
             self.assertEqual(client.get(endpoint).json(), {"library_id": identity, "generation": 8, "state": "waiting"})
+            import_job_id.assert_not_called()
             import_blocked.return_value = True
-            self.assertEqual(client.get(endpoint).json(),
-                             {"library_id": identity, "generation": 8, "state": "waiting", "reason": "import"})
+            waiting = {"library_id": identity, "generation": 8, "state": "waiting", "reason": "import"}
+            self.assertEqual(client.get(endpoint).json(), waiting)
+            import_job_id.return_value = "current-import"
+            self.assertEqual(client.get(endpoint).json(), {**waiting, "blocking_import_job_id": "current-import"})
+            import_job_id.return_value = None
+            self.assertEqual(client.get(endpoint).json(), waiting)
             with patch.object(library, "get_generation", side_effect=[11, HTTPException(409, "Bibliothekswechsel")]) as fence:
                 self.assertEqual(client.get(endpoint).status_code, 409)
             fence.assert_called_with(11)
+
+    def test_work_status_links_one_import_while_only_face_work_is_waiting(self):
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE person_suggestion_state SET processed_generation = generation")
+        face_work = {"batch": "waiting", "outliers": "running"}
+        with self._client(suggestion_import_blocked=lambda: True, suggestion_import_job_id=lambda: "active-import",
+                          face_suggestion_work=lambda *_: face_work) as client:
+            result = client.get("/api/person-suggestions/status").json()
+        self.assertEqual(result["state"], "idle")
+        self.assertEqual(result["face_work"], face_work)
+        self.assertEqual(result["reason"], "import")
+        self.assertEqual(result["blocking_import_job_id"], "active-import")
 
     def test_summary_pages_reach_every_person_in_listing_order(self):
         full = self._many_suggestions()

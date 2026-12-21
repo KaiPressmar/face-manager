@@ -44,8 +44,8 @@ import { useBoundedPanel } from "../layout/useBoundedPanel";
 import PhotoIndexActivity from "./PhotoIndexActivity";
 import LoadingStatus from "../shared/LoadingStatus";
 import { useSemanticModelActivity } from "../visual-search/useSemanticSearchStatus";
-import { SHOW_ACTIVITY_EVENT } from "./activityNavigation";
-import { SUGGESTION_ACTIVITY_ID, suggestionWorkLabel, useSuggestionActivity } from "../clusters/SuggestionActivity";
+import { SHOW_ACTIVITY_EVENT, showActivity } from "./activityNavigation";
+import { SUGGESTION_ACTIVITY_ID, suggestionBlockerActivityId, suggestionWorkLabel, useSuggestionActivity } from "../clusters/SuggestionActivity";
 import { ASSIGNMENT_REVIEW_ACTIVITY_ID, assignmentReviewActivityLabel, useAssignmentReviewActivity } from "../clusters/AssignmentReviewActivity";
 import { semanticModelTask } from "./semanticModelTask";
 import { useOperationActivities } from "./operationActivity";
@@ -91,6 +91,7 @@ export type BackgroundTaskView = {
   elapsedSeconds: number | null;
   finishedAt: string | null;
   details?: { href: string; label: string };
+  blockingImportActivityId?: string;
   importResults?: { photos: number; faces: number; ready: boolean };
 };
 
@@ -185,18 +186,20 @@ function updateDownloadTask(task: UpdateDownloadState | null): BackgroundTaskVie
   };
 }
 
-function suggestionTask(activity: ReturnType<typeof useSuggestionActivity>): BackgroundTaskView | null {
+function suggestionTask(activity: ReturnType<typeof useSuggestionActivity>, jobs: readonly ImportJob[]): BackgroundTaskView | null {
   if (!activity) return null;
   const phase = activity.face_work;
   const running = activity.state === "running" || phase?.batch === "running" || phase?.outliers === "running";
   const work = phase?.batch === "running" ? "batch" : phase?.outliers === "running" ? "outliers"
     : activity.state !== "idle" ? "groups" : phase?.batch === "waiting" ? "batch" : "outliers";
+  const blocker = suggestionBlockerActivityId(activity, work);
   return {
     id: SUGGESTION_ACTIVITY_ID, sourceId: "person-suggestions", kind: "library",
     title: "Gesichtsvorschläge", status: running ? "In Arbeit" : "Wartet",
     summary: suggestionWorkLabel(activity, work) ?? "",
     tone: running ? "active" : "waiting", controlState: running ? "running" : "queued",
     progress: null, etaSeconds: null, elapsedSeconds: null, finishedAt: null,
+    blockingImportActivityId: jobs.some((job) => job.status === "running" && `import:${job.id}` === blocker) ? blocker : undefined,
     details: {
       href: navigationHash({ page: "review", reviewView: "suggestions" }),
       label: "Vorschläge ansehen",
@@ -859,9 +862,9 @@ const BackgroundTasksStatus: React.FC<{
 
   const localActivities = useMemo(() => [
     pathCleanupTask(pathCleanup), updateDownloadTask(updateDownload), semanticModelTask(modelActivity),
-    suggestionTask(suggestionActivity), assignmentReviewTask(assignmentReviewActivity), ...operationActivities,
+    suggestionTask(suggestionActivity, queue?.jobs ?? []), assignmentReviewTask(assignmentReviewActivity), ...operationActivities,
   ].filter((task): task is BackgroundTaskView => task !== null),
-  [pathCleanup, updateDownload, modelActivity, suggestionActivity, assignmentReviewActivity, operationActivities]);
+  [pathCleanup, updateDownload, modelActivity, suggestionActivity, queue, assignmentReviewActivity, operationActivities]);
   const attentionNotes = localActivities.filter((task) => task.controlState === "terminal" && task.tone === "attention");
   const passiveNotes = localActivities.filter((task) => task.controlState === "terminal" && task.tone !== "attention");
 
@@ -1427,6 +1430,7 @@ const TaskRow: React.FC<{
   onOpenDetails,
 }) => {
   const duration = formatFriendlyDuration(history ? task.elapsedSeconds : task.etaSeconds);
+  const { blockingImportActivityId } = task;
   const pause = !history && ["queued", "waiting_for_source", "running"].includes(task.controlState) ? onPause : undefined;
   const cancel = !history && task.controlState !== "cancelling" && task.controlState !== "restarting" ? onCancel : undefined;
   // Background upkeep is stopped, not "cancelled": only imports are the user's own work to abort.
@@ -1495,6 +1499,9 @@ const TaskRow: React.FC<{
       )}
       <div className="activity-task__actions">
         {task.details && <a href={task.details.href} onClick={onOpenDetails}>{task.details.label}</a>}
+        {blockingImportActivityId && <button type="button" onClick={() => showActivity(blockingImportActivityId)}>
+          Import ansehen
+        </button>}
         {history && onRetry && (
           <button type="button" disabled={busy} onClick={onRetry}>
             {task.retryScope === "issues" ? "Ausgelassene Pfade erneut prüfen" : "Ordner erneut prüfen"}
