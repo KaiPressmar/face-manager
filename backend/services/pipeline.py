@@ -197,6 +197,16 @@ def configure_processing_slots(slot_count: int) -> None:
         _PROCESSING_SLOT_SEMAPHORE = threading.BoundedSemaphore(bounded)
 
 
+def acquire_face_processing_slot(cancel_event: threading.Event) -> threading.BoundedSemaphore:
+    """Wait for a slot and return the exact budget the caller must release."""
+    while True:
+        if _control_cancelled(cancel_event):
+            raise ImportCancelled()
+        semaphore = _PROCESSING_SLOT_SEMAPHORE
+        if semaphore.acquire(timeout=0.2):
+            return semaphore
+
+
 @contextmanager
 def try_face_processing_slot():
     """Share the import budget without waiting for a background worker."""
@@ -710,7 +720,7 @@ class ImportProcessor:
             return self._write_slot()
 
         conn = get_conn()
-        processing_slot_acquired = False
+        processing_slot = None
         candidates = None
         marker_conn = None
         uncleared_markers: list[InflightMarker] = []
@@ -823,8 +833,7 @@ class ImportProcessor:
                         if not shared:
                             image_np = decode_input(hashed)
                         if not processing_started:
-                            self._acquire_processing_slot(cancel_event)
-                            processing_slot_acquired = True
+                            processing_slot = acquire_face_processing_slot(cancel_event)
                             progress_callback(
                                 {
                                     "stage": "processing",
@@ -1009,8 +1018,8 @@ class ImportProcessor:
                 if candidates is not None:
                     candidates.close()
             finally:
-                if processing_slot_acquired:
-                    self._release_processing_slot()
+                if processing_slot is not None:
+                    processing_slot.release()
                 decode_workers.release(decode_pool)
                 conn.close()
                 if marker_conn is not None:
@@ -1053,21 +1062,6 @@ class ImportProcessor:
                 # import path can still continue or retry its own notice.
                 logger.info("Could not announce shared analysis lookahead: %s", exc)
                 return
-
-    @staticmethod
-    def _acquire_processing_slot(cancel_event: threading.Event) -> None:
-        """Acquire the shared processing slot with cancellation checks."""
-        while True:
-            if _control_cancelled(cancel_event):
-                raise ImportCancelled()
-            acquired = _PROCESSING_SLOT_SEMAPHORE.acquire(timeout=0.2)
-            if acquired:
-                return
-
-    @staticmethod
-    def _release_processing_slot() -> None:
-        """Release one shared processing slot."""
-        _PROCESSING_SLOT_SEMAPHORE.release()
 
     @classmethod
     def _find_images(
