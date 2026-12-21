@@ -121,7 +121,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Mit Bild oder nach Inhalt suchen",
-        text: "Wähle unter „Sucharten“ die Option „Mit Bild suchen“, um zum Beispiel für einen Ausschnitt ähnliche Fotos zu finden, oder „Fotos nach Inhalt suchen“, um Fotos mit Begriffen zu finden. In der Galerie kannst du mit „Ähnliche Fotos“ vom geöffneten Bild ausgehen. Mit „Weitere Treffer anzeigen“ siehst du bis zu 200 Treffer.",
+        text: "Wähle unter „Sucharten“ die Option „Mit Bild suchen“, um zum Beispiel für einen Ausschnitt ähnliche Fotos zu finden, oder „Fotos nach Inhalt suchen“, um Fotos mit Begriffen zu finden. Für die Inhaltssuche lädst du einmal das Modellpaket und aktivierst dann die Suche. Klappt der direkte Download nicht, findest du unter „Modellpaket manuell installieren“ die passende ZIP-Datei. In der Galerie kannst du mit „Ähnliche Fotos“ vom geöffneten Bild ausgehen. Mit „Weitere Treffer anzeigen“ siehst du bis zu 200 Treffer.",
         note: "Nach dem Einschalten erfasst Face Manager deine Fotos im Hintergrund. Bereits erfasste Fotos sind sofort durchsuchbar.",
         anchors: ["visual-photo-search", "photo-search"],
       },

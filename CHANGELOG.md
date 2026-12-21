@@ -40,6 +40,7 @@ Requests, nicht in diese Versionshinweise.
 - In der Galerie wechselst du mit den Pfeiltasten ohne Verzögerung zwischen Fotos. Nach dem Anlegen eines Albums führt „Album anzeigen“ direkt dorthin, und weniger häufige Aktionen der Auswahlleiste liegen unter „Mehr“.
 - Die Fotoliste der Karte lädt beim Scrollen automatisch nach, und die Markierungen auf der Karte sind auch auf kleinen Bildschirmen gut zu treffen.
 - Die Suche nach Inhalt und nach ähnlichen Fotos antwortet nach der ersten Suche deutlich schneller. Die Inhaltssuche bereitet sich schon beim Öffnen vor, sodass auch die erste Suche nach dem Start zügig antwortet.
+- Beim Laden des Modells für die Inhaltssuche siehst du Quelle und Größe. Falls der direkte Download nicht klappt, kannst du die passende ZIP-Datei separat herunterladen und offline installieren.
 - Vorschaubilder in „Bilder“, in der Bildansicht und auf der Karte, Gesichtsausschnitte, Personenporträts, Albumcover und Suchtreffer erscheinen beim erneuten Öffnen oder nach einem Neuladen sofort, ohne erneute Anfrage an den Server. Geänderte Fotos und Gesichtsmarkierungen erscheinen weiterhin sofort aktuell.
 - Die Einstellungen beginnen mit „Darstellung“, selten benötigte Optionen stehen unter „Für Fortgeschrittene“, und das vollständige Neugruppieren fragt vorher nach. Ein Link auf einen Einstellungsbereich öffnet ihn direkt.
 - Die Rundtour führt in sieben Schritten durch die App und merkt sich, wo du warst. Fokusrahmen, Beschriftungen für Bildschirmleser und Tastaturbedienung sind in Hilfe, Personenauswahl und Galerie verbessert.

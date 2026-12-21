@@ -15,6 +15,7 @@ from . import library
 from .visual_search import VisualSearchOptions, _with_photo_names
 from ..models.semantic_model import (
     SEMANTIC_ARCHIVE_BYTES,
+    SEMANTIC_ARCHIVE_URL,
     SemanticModelBusy,
     SemanticModelDownloadError,
     SemanticModelError,
@@ -56,7 +57,10 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
 
     def with_model_status(status: dict) -> dict:
         health = semantic_model_health(data_root)
-        return {**status, "model_installed": health == "ready", "model_health": health, "model_bytes": SEMANTIC_ARCHIVE_BYTES}
+        return {
+            **status, "model_installed": health == "ready", "model_health": health,
+            "model_bytes": SEMANTIC_ARCHIVE_BYTES, "model_download_url": SEMANTIC_ARCHIVE_URL,
+        }
 
     @router.get("/status")
     def status():

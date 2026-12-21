@@ -83,7 +83,7 @@ Beim Entfernen zeigt dir Face Manager den Umfang der Änderung. **Aus Album entf
 
 Unter **Sucharten → Mit Bild suchen** kannst du zum Beispiel einen Ausschnitt aus einem Chat auswählen und ihn mit ähnlichen Fotos aus deiner Bibliothek vergleichen. In der Galerie startest du mit **Ähnliche Fotos** direkt vom geöffneten Bild aus. Die optionale Bildanalyse speichert ihre Ergebnisse auf deinem Gerät und arbeitet im Hintergrund. Du kannst bereits erfasste Fotos durchsuchen und den Index unter **Daten und Wartung** verwalten. Face Manager zeigt zuerst die 24 ähnlichsten Fotos. Mit **Weitere Treffer anzeigen** blendest du bis zu 200 Treffer ein, und **Alle … Treffer in Bilder öffnen** übernimmt sie in **Bilder**.
 
-Unter **Sucharten → Fotos nach Inhalt suchen** findest du Fotos anhand von Begriffen. Wähle **Modell herunterladen und installieren** oder eine vorhandene ZIP-Datei und aktiviere die Inhaltssuche. Face Manager wertet deine Fotos lokal aus. Unter **Modell reparieren** kannst du das geprüfte Paket erneut installieren. Während der Vorbereitung siehst du, wie viele Fotos im Suchbereich bereits erfasst sind. Die Treffer sind nach Übereinstimmung sortiert. Mit **Weitere Treffer anzeigen** siehst du bis zu 200 passende Fotos.
+Unter **Sucharten → Fotos nach Inhalt suchen** findest du Fotos anhand von Begriffen. Mit **Modell herunterladen und installieren** lädt Face Manager das einmalig benötigte Paket von GitHub. Falls der direkte Download nicht klappt, kannst du unter **Modellpaket manuell installieren** das passende ZIP separat herunterladen und anschließend auf dem Rechner ohne Internetverbindung installieren. Aktiviere danach die Inhaltssuche. Face Manager wertet deine Fotos lokal aus. Unter **Modell reparieren** kannst du das geprüfte Paket erneut installieren. Während der Vorbereitung siehst du, wie viele Fotos im Suchbereich bereits erfasst sind. Die Treffer sind nach Übereinstimmung sortiert. Mit **Weitere Treffer anzeigen** siehst du bis zu 200 passende Fotos.
 
 Unter **Aktivitäten → Fotoindizes** siehst du den Fortschritt beider Suchen, die aktuelle Phase und den Grund, falls eine Suche wartet. Du kannst den Aufbau der Indizes vorübergehend beschleunigen. Suchst du von einem noch nicht vorbereiteten Foto aus nach ähnlichen Bildern, bereitet Face Manager dieses Ausgangsfoto mit Vorrang vor.
 
@@ -471,7 +471,7 @@ Auf dem zweiten Gerät kannst du Bilder, Personen und die Weltkarte ansehen und 
 
 [Geräteübersicht im schmalen Fenster](docs/screenshots/wlan-access-compact.webp) · [Weltkarte und Favoriten im Handy-Browser](docs/screenshots/wlan-mobile.webp)
 
-Die Startseite wird über das Internet geladen. Fotos, Personennamen, Kartenorte und Änderungen werden anschließend direkt und verschlüsselt zwischen den Geräten im Heimnetz übertragen. Eine eigene Domain und Änderungen an der FRITZ!Box sind für diesen Ablauf unnötig. Verwende auf Android einen aktuellen Chrome und auf iPhone oder iPad Safari ab iOS bzw. iPadOS 26.4. Eine isolierte Gastverbindung oder die Firewall am Rechner kann den Zugriff blockieren. Nach einem Neuladen des Browser-Tabs öffnest du einen neuen Link am Rechner. [Startseite für den WLAN-Zugriff](https://kaipressmar.github.io/face-manager/) · [Technischer Plan und Abnahme](docs/plans/wlan-browser-access.md#automatisches-https-im-fritzbox-heimnetz)
+Die Startseite wird von GitHub Pages über das Internet geladen. [GitHub protokolliert dabei die IP-Adresse](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection). Fotos, Personennamen, Kartenorte und Änderungen werden anschließend direkt und verschlüsselt zwischen den Geräten im Heimnetz übertragen. Eine eigene Domain und Änderungen an der FRITZ!Box sind für diesen Ablauf unnötig. Verwende auf Android einen aktuellen Chrome und auf iPhone oder iPad Safari ab iOS bzw. iPadOS 26.4. Eine isolierte Gastverbindung oder die Firewall am Rechner kann den Zugriff blockieren. Nach einem Neuladen des Browser-Tabs öffnest du einen neuen Link am Rechner. [Startseite für den WLAN-Zugriff](https://kaipressmar.github.io/face-manager/) · [Technischer Plan und Abnahme](docs/plans/wlan-browser-access.md#automatisches-https-im-fritzbox-heimnetz)
 
 </details>
 
@@ -480,6 +480,8 @@ Die Startseite wird über das Internet geladen. Fotos, Personennamen, Kartenorte
 ## Daten und Datenschutz
 
 Die Fotoanalyse läuft auf deinem Gerät. Namen, Zuordnungen und Merkmale erkannter Gesichter speichert Face Manager in einer lokalen Bibliothek. Die Bibliothek verweist auf deine Fotoordner. Face Manager ergänzt fehlende Fotodaten aus überprüfbaren Originalen und füllt aktivierte Fotosuchen und den Vorschau-Speicher im Hintergrund wieder auf. Wenn du einen Ordner verschiebst, verbinde ihn über **Bilder → Ordner verwalten → Speicherort ändern** mit seinem neuen Pfad.
+
+Gesichtsmerkmale, die zur eindeutigen Identifizierung verwendet werden, können biometrische Daten im Sinne der [DSGVO (Art. 4 Nr. 14 und Art. 9)](https://eur-lex.europa.eu/eli/reg/2016/679/oj?locale=de) sein. Außerhalb rein persönlicher oder familiärer Tätigkeiten muss der Betreiber die Voraussetzungen für die Verarbeitung und eine Freigabe prüfen. Lokale Verarbeitung allein schafft keine Ausnahme. Veröffentliche keine Bibliotheken, Sicherungen oder identifizierbaren Screenshots in GitHub-Issues.
 
 Bevor eine neue Version von Face Manager deine Bibliothek aktualisiert, legt sie im Datenordner unter `pre-migration-backups` eine Kopie an. Die drei neuesten Kopien bleiben erhalten. Hat eine neuere Version die Bibliothek bereits gespeichert, öffnet eine ältere Version sie nicht und lässt sie unverändert. Installiere dann die aktuelle Version.
 
@@ -504,7 +506,9 @@ Karte, Reiseverlauf und Fotobuch-Export verwenden lokal mitgelieferte Karten- un
 
 ## Lizenz
 
-Face Manager steht unter der [MIT-Lizenz](LICENSE). Software und Daten von Dritten sind in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) aufgeführt. Das Gesichtsmodell lädt Face Manager von InsightFace herunter. Es unterliegt den Nutzungsbedingungen von InsightFace, die vortrainierte Modelle nur für nicht-kommerzielle Forschungszwecke freigeben. Die MIT-Lizenz von Face Manager gilt nicht für diese Gewichte. [Hinweis von InsightFace](https://github.com/deepinsight/insightface#license)
+Der eigene Quellcode von Face Manager steht unter der [MIT-Lizenz](LICENSE). Für Bibliotheken, Modelle, Karten und Fotos von Dritten gelten eigene Bedingungen; sie sind in den [Drittanbieterhinweisen](THIRD_PARTY_NOTICES.md) beschrieben.
+
+**Gesichtserkennung:** Face Manager bezieht das vortrainierte Modell `buffalo_l` beim ersten Einsatz der Gesichtserkennung von InsightFace. Die öffentliche Freigabe der Gewichte gilt laut [InsightFace für nichtkommerzielle Forschung](https://github.com/deepinsight/insightface/tree/v0.7#license), nicht allgemein für private, gemeinnützige oder geschäftliche Fotoverwaltung. Das gilt auch beim manuellen Download. Für andere Zwecke ist eine gesonderte Freigabe vom Rechteinhaber zu klären. Die MIT-Lizenz von Face Manager ersetzt sie nicht.
 
 <a id="run-from-source"></a>
 

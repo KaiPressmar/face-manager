@@ -17,10 +17,12 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
   let releaseBoost;
   const boostResponse = new Promise((resolve) => { releaseBoost = resolve; });
   const zip = Buffer.from('mock pack for the upload contract');
+  const modelDownloadUrl = 'https://media.githubusercontent.com/media/example/project/model-assets/model.zip';
   const status = () => ({
     enabled, paused, state: enabled ? paused ? 'paused' : 'indexing' : 'disabled',
     indexed: enabled ? indexed : 0, total: 85, unavailable: 0, limit: 50000, encoder_version: 'fixture',
     model_installed: installed, model_bytes: 377366538, model_health: installed ? 'ready' : 'missing',
+    model_download_url: modelDownloadUrl,
     ...(showDiagnostics && { phase: 'waiting', blocked_reason: 'model_memory', waiting_seconds: 154,
       last_commit_at: 1700000000, unavailable: 2 }),
   });
@@ -106,6 +108,10 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     await opener.press('Enter');
     await dialog.getByRole('button', { name: 'Modell herunterladen und installieren' }).click();
     await dialog.getByText('Das Modellpaket ist gerade nicht erreichbar.', { exact: true }).waitFor();
+    await dialog.getByText('Modellpaket manuell installieren', { exact: true }).click();
+    const manualDownload = dialog.getByRole('link', { name: 'passende ZIP-Paket von GitHub laden' });
+    assert.equal(await manualDownload.getAttribute('href'), modelDownloadUrl);
+    assert.ok(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
     await dialog.locator('input[type="file"]').setInputFiles({ name: 'Modell.zip', mimeType: 'application/zip', buffer: zip });
     await dialog.getByRole('button', { name: 'Modellpaket installieren' }).click();
     await dialog.getByText('Modell reparieren', { exact: true }).click();

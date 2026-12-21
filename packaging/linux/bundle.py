@@ -71,6 +71,7 @@ REQUIRED_FILES = {
     f"{PREFIX}/launch.py",
     f"{PREFIX}/backend/desktop_main.py",
     f"{PREFIX}/frontend/dist/index.html",
+    f"{PREFIX}/frontend/dist/LICENSES.txt",
     f"{PREFIX}/vendor/onnxruntime/capi/libonnxruntime_providers_cuda.so",
     f"{PREFIX}/vendor/onnxruntime/capi/libonnxruntime_providers_shared.so",
     MANIFEST,

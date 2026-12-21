@@ -5,6 +5,7 @@ export interface SemanticSearchStatus extends VisualSearchStatus {
   model_installed: boolean;
   model_health?: "missing" | "damaged" | "ready";
   model_bytes: number;
+  model_download_url: string;
 }
 
 export interface SemanticSearchResult extends VisualSearchResult {
