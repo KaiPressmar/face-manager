@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import { VisualIndexStatusProvider } from "./components/visual-search/VisualIndexStatus";
 import { SuggestionActivityProvider } from "./components/clusters/SuggestionActivity";
+import { AssignmentReviewActivityProvider } from "./components/clusters/AssignmentReviewActivity";
 import { SemanticSearchStatusProvider } from "./components/visual-search/useSemanticSearchStatus";
 import { UiPreferencesProvider } from "./hooks/useUiPreferences";
 import { ThemeProvider } from "./theme/ThemeContext";
@@ -29,9 +30,11 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <UiPreferencesProvider>
         <SemanticSearchStatusProvider>
           <SuggestionActivityProvider>
-            <VisualIndexStatusProvider>
-              <App />
-            </VisualIndexStatusProvider>
+            <AssignmentReviewActivityProvider>
+              <VisualIndexStatusProvider>
+                <App />
+              </VisualIndexStatusProvider>
+            </AssignmentReviewActivityProvider>
           </SuggestionActivityProvider>
         </SemanticSearchStatusProvider>
       </UiPreferencesProvider>

@@ -46,6 +46,7 @@ import LoadingStatus from "../shared/LoadingStatus";
 import { useSemanticModelActivity } from "../visual-search/useSemanticSearchStatus";
 import { SHOW_ACTIVITY_EVENT } from "./activityNavigation";
 import { SUGGESTION_ACTIVITY_ID, suggestionWorkLabel, useSuggestionActivity } from "../clusters/SuggestionActivity";
+import { ASSIGNMENT_REVIEW_ACTIVITY_ID, assignmentReviewActivityLabel, useAssignmentReviewActivity } from "../clusters/AssignmentReviewActivity";
 import { semanticModelTask } from "./semanticModelTask";
 import { useOperationActivities } from "./operationActivity";
 import TaskActionIcon from "./TaskActionIcon";
@@ -199,6 +200,22 @@ function suggestionTask(activity: ReturnType<typeof useSuggestionActivity>): Bac
     details: {
       href: navigationHash({ page: "review", reviewView: "suggestions" }),
       label: "Vorschläge ansehen",
+    },
+  };
+}
+
+function assignmentReviewTask(activity: ReturnType<typeof useAssignmentReviewActivity>): BackgroundTaskView | null {
+  if (!activity) return null;
+  const running = activity.phase === "running";
+  return {
+    id: ASSIGNMENT_REVIEW_ACTIVITY_ID, sourceId: "assignment-review", kind: "library",
+    title: "Mögliche Fehler", status: running ? "In Arbeit" : "Wartet",
+    summary: assignmentReviewActivityLabel(activity),
+    tone: running ? "active" : "waiting", controlState: running ? "running" : "queued",
+    progress: null, etaSeconds: null, elapsedSeconds: null, finishedAt: null,
+    details: {
+      href: navigationHash({ page: "review", reviewView: "assignments" }),
+      label: "Mögliche Fehler ansehen",
     },
   };
 }
@@ -622,6 +639,7 @@ const BackgroundTasksStatus: React.FC<{
 }> = ({ diagnostics, sharedLibrary, sharedLibraryReadError, open, focusRequest, onOpenChange }) => {
   const modelActivity = useSemanticModelActivity();
   const suggestionActivity = useSuggestionActivity();
+  const assignmentReviewActivity = useAssignmentReviewActivity();
   const operationActivities = useOperationActivities();
   const [queue, setQueue] = useState<ImportQueueState | null>(null);
   const queueRevision = useRef(0);
@@ -841,9 +859,9 @@ const BackgroundTasksStatus: React.FC<{
 
   const localActivities = useMemo(() => [
     pathCleanupTask(pathCleanup), updateDownloadTask(updateDownload), semanticModelTask(modelActivity),
-    suggestionTask(suggestionActivity), ...operationActivities,
+    suggestionTask(suggestionActivity), assignmentReviewTask(assignmentReviewActivity), ...operationActivities,
   ].filter((task): task is BackgroundTaskView => task !== null),
-  [pathCleanup, updateDownload, modelActivity, suggestionActivity, operationActivities]);
+  [pathCleanup, updateDownload, modelActivity, suggestionActivity, assignmentReviewActivity, operationActivities]);
   const attentionNotes = localActivities.filter((task) => task.controlState === "terminal" && task.tone === "attention");
   const passiveNotes = localActivities.filter((task) => task.controlState === "terminal" && task.tone !== "attention");
 

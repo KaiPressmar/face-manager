@@ -56,6 +56,22 @@ class AssignmentReviewApiTest(unittest.TestCase):
         with closing(schema.get_conn()) as conn, conn:
             conn.execute(sql)
 
+    def test_activity_route_uses_the_current_library_and_is_not_cached(self):
+        with closing(TestClient(app.app)) as client:
+            awaiting = client.get("/api/assignment-review/activity")
+            self.assertTrue(refresh_assignment_review(lambda: True))
+            finished = client.get("/api/assignment-review/activity")
+            with patch.object(assignment_review_api, "get_library_epoch", return_value="replacement"):
+                stale = client.get("/api/assignment-review/activity")
+
+        for response, phase, checked_faces in ((awaiting, "waiting", 0), (finished, "idle", 3)):
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertEqual(response.json(), {
+                "library_id": self.library_id, "phase": phase, "checked_faces": checked_faces,
+            })
+        self.assertEqual(stale.status_code, 409)
+
     def test_profile_comparison_scope_does_not_run_the_archive_scan(self):
         with patch.object(assignment_review_api, "preview_archive_repair", side_effect=AssertionError("unexpected archive scan")):
             result = api_assignment_review(person_id=1, include_profile_comparisons=True)

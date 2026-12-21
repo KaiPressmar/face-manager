@@ -18,6 +18,8 @@ import { listPersons, usePersonLabeler, usePersons } from "../../utils/personNam
 import PersonAssignment, { type PersonOption } from "./PersonAssignment";
 import PersonCombobox from "./PersonCombobox";
 import GlossaryHint from "../shared/GlossaryHint";
+import { showActivity } from "../import/activityNavigation";
+import { ASSIGNMENT_REVIEW_ACTIVITY_ID, assignmentReviewActivityLabel, useAssignmentReviewActivity } from "./AssignmentReviewActivity";
 import PersonManagement from "./PersonManagement";
 import ReviewPersonSort, { type PersonSort } from "./ReviewPersonSort";
 import { assignmentReviewKinds, caseTitle } from "./assignmentReviewLabels";
@@ -555,6 +557,7 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
   const canAssignPerson = namedEvidence !== undefined && selected.length > 0;
   const latestArchive = result?.archive.latest_batch;
   const reviewPending = reviewMode === "findings" && faceId === undefined && result?.background_status?.pending === true;
+  const reviewActivity = useAssignmentReviewActivity();
   const comparisonLimited = result && (result.comparison_limited ?? (!result.complete && result.next_scan_after == null && !reviewPending));
   const moreCoverage = result?.next_scan_after != null;
   const autoContinue = reviewMode === "findings" && tab === "current" && !!result && result.items.length === 0
@@ -915,9 +918,12 @@ export default function AssignmentReview({ personId, faceId, routeMode = "findin
           Vergleiche die Originalfotos beider Teilgruppen.
           {result.history_available && " Im geöffneten Vergleich kannst du einzelne Gesichter auswählen."}
         </p>}
-        {tab === "current" && reviewPending && <p className="assignment-review__scope" role="status">
-          Mögliche Fehler werden im Hintergrund gesucht.
-        </p>}
+        {tab === "current" && reviewPending && <div className="assignment-review__actions">
+          <p className="assignment-review__scope" role="status">{reviewActivity ? assignmentReviewActivityLabel(reviewActivity)
+            : "Die Hintergrundprüfung ist noch nicht abgeschlossen."}</p>
+          {reviewActivity && <button type="button" className="secondary-button"
+            onClick={() => showActivity(ASSIGNMENT_REVIEW_ACTIVITY_ID)}>In Aktivitäten ansehen</button>}
+        </div>}
         {tab === "archive" && <>
           {(selectedArchive.length > 0 || readyArchive.length > 1) && <div className="assignment-review__actions">
             {selectedArchive.length > 0 && <button type="button" className="primary-button" disabled={historyActionDisabled}

@@ -3,7 +3,7 @@
 from contextlib import closing
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Path as ApiPath, Query
+from fastapi import APIRouter, HTTPException, Path as ApiPath, Query, Response
 
 from . import library
 from ..db.schema import get_conn
@@ -16,6 +16,7 @@ from ..services.assignment_review import (
     list_weak_pair_review,
 )
 from ..services.assignment_review_worker import (
+    assignment_review_activity,
     assignment_review_page_generation,
     assignment_review_status,
     cached_assignment_review,
@@ -107,6 +108,16 @@ def create_assignment_review_router(shared_library_preview, shared_face_history_
         status = assignment_review_status()
         library.get_generation(generation)
         return status
+
+    @router.get("/activity")
+    def api_assignment_review_activity(response: Response):
+        generation = library.get_generation()
+        activity = assignment_review_activity()
+        library.get_generation(generation)
+        if activity["library_id"] != get_library_epoch():
+            raise HTTPException(409, "Die Bibliothek wird gewechselt. Bitte versuche es erneut.")
+        response.headers["Cache-Control"] = "no-store"
+        return activity
 
     @router.get("")
     def api_assignment_review(
