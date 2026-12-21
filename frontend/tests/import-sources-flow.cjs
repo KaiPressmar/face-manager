@@ -237,13 +237,13 @@ async function checkWaitingImport(page) {
   await publish();
   const activities = page.getByRole('button', { name: /Aktivitäten/ }).first();
   await activities.click();
-  await page.evaluate(() => window.importSourcesEvents.dispatchEvent(new MessageEvent('background-activities', {
-    data: JSON.stringify({ activities: [{ id: 'scan-1', kind: 'import_source_scan', status: 'running',
+  await page.evaluate((sourceId) => window.importSourcesEvents.dispatchEvent(new MessageEvent('background-activities', {
+    data: JSON.stringify({ activities: [{ id: sourceId, kind: 'import_source_scan', status: 'running',
       processed: 6, total: 0, unavailable: 0, finished_at: null }] }),
-  })));
+  })), knownSourceId);
   const scan = page.locator('.activity-task').filter({ hasText: 'Bilderordner prüfen' });
   await scan.getByText('6 Dateien geprüft', { exact: true }).waitFor();
-  assert.equal(await scan.getByRole('link', { name: 'Bilder öffnen' }).getAttribute('href'), '#/bilder');
+  assert.equal(await scan.getByRole('link', { name: 'Bilderordner ansehen' }).getAttribute('href'), '#/bilder/ordner/' + knownSourceId);
   const activity = page.locator('.activity-task').filter({ hasText: 'Bilder aus „Fotos“ hinzufügen' });
   await activity.getByText('Ordner nicht erreichbar', { exact: true }).waitFor();
   const requested = [];
