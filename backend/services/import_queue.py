@@ -1168,6 +1168,22 @@ class ImportQueue:
                 or (include_paused and any(job.status == "paused" for job in self._jobs.values()))
             )
 
+    def single_running_job_id(self) -> str | None:
+        """Identify a lone running import without delaying a status request."""
+        if not self._condition.acquire(False):
+            return None
+        try:
+            if self._pending or len(self._active_job_ids) != 1:
+                return None
+            job_id = next(iter(self._active_job_ids))
+            job = self._jobs.get(job_id)
+            if (job is None or job.status != "running"
+                    or job.stage not in self.STAGE_LABELS or job.stage == "finalizing"):
+                return None
+            return job_id
+        finally:
+            self._condition.release()
+
     def retry_waiting_sources(self, root: str | None = None) -> None:
         """Probe existing waiting jobs now. Leave paused jobs and new work alone."""
         with self._condition:

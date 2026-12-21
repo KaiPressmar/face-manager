@@ -417,6 +417,8 @@ Verbinde oder mounte einen fehlenden Fotospeicher und wähle bei Bedarf **Jetzt 
 
 Bei Gesichtsvorschlägen unterscheidet **Aktivitäten**, ob die Berechnung noch wartet oder bereits läuft. Über **Vorschläge ansehen** öffnest du die passende Prüfung. Sicherungen, Wiederherstellungen und Sammelumbenennungen erscheinen während der Arbeit ebenfalls hier. Die Dateiauswahl bleibt im zugehörigen Dialog; bei einem Browser-Download meldet die App den Start, nicht einen bestätigten Speicherort.
 
+Warten Vorschläge eindeutig auf einen einzelnen laufenden Import, führt **Import in Aktivitäten ansehen** zu seiner Fortschrittsanzeige. Stehen mehrere Importe an, bleibt der Hinweis allgemein.
+
 **Mögliche Fehler** zeigt in der Prüfansicht und in **Aktivitäten**, ob Face Manager auf die nächste Prüfung wartet oder gerade Gesichter prüft. Bereits vorhandene Hinweise bleiben zum Prüfen verfügbar.
 
 Unter **Aktivitäten** zeigt **Rechenleistung**, ob die Gesichtserkennung den Prozessor (**CPU**) oder die Grafikkarte (**GPU**) nutzt. Face Manager prüft die Gesichtsmodelldateien anhand fester Prüfsummen. Falls sie fehlen oder verändert sind, kannst du unter **Einstellungen → Daten und Wartung → Modelle** ein berechtigtes Paket installieren. Einen Wechsel zum Prozessor zeigt die App als **CPU-Ersatzbetrieb** an. Unter Ubuntu zeigt Face Manager bereits vor der ersten Analyse den Prozessor und die erkannten PCI-Grafikgeräte. Mit **Hardware prüfen** startest du eine manuelle Prüfung der Gesichtserkennung.

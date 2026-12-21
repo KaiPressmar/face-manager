@@ -410,6 +410,32 @@ class ImportQueueTest(unittest.TestCase):
         self.assertEqual(snapshot["running_count"], 2)
         self.assertEqual(snapshot["max_concurrent_jobs"], 2)
         self.assertEqual(self.processor.max_active_count, 2)
+        self.assertIsNone(self.queue.single_running_job_id())
+
+    def test_only_one_running_import_without_other_work_can_be_linked(self):
+        self.assertIsNone(self.queue.single_running_job_id())
+        running = self.queue.enqueue("/photos/running")
+        self.wait_for(lambda: self.queue.snapshot()["jobs"][0]["stage"] == "processing")
+
+        # A nonblocking lookup may skip a dispatcher's brief lock acquisition.
+        # Hold the reentrant condition while asserting exact, uncontended states.
+        with self.queue._condition:
+            self.assertEqual(self.queue.single_running_job_id(), running["id"])
+
+        with patch.object(self.queue._condition, "acquire", return_value=False) as acquire:
+            self.assertIsNone(self.queue.single_running_job_id())
+        acquire.assert_called_once_with(False)
+
+        with self.queue._condition:
+            queued = self.queue.enqueue("/photos/queued")
+            self.assertIsNone(self.queue.single_running_job_id())
+            self.queue.pause(queued["id"])
+            self.assertEqual(self.queue.single_running_job_id(), running["id"])
+
+            self.queue._progress_callback(running["id"])({"stage": "finalizing"})
+            self.assertIsNone(self.queue.single_running_job_id())
+            self.queue._progress_callback(running["id"])({"stage": "unknown"})
+            self.assertIsNone(self.queue.single_running_job_id())
 
     def test_overall_eta_uses_parallel_critical_path_instead_of_sum(self):
         self.queue.stop()
@@ -767,7 +793,9 @@ class ImportQueueTest(unittest.TestCase):
             self.queue.pause(job["id"])
             reached_checkpoint.set()
             try:
+                self.assertIsNone(self.queue.single_running_job_id())
                 self.assertEqual(self.queue.resume(job["id"])["status"], "queued")
+                self.assertIsNone(self.queue.single_running_job_id())
                 self.assertEqual(len(attempts), 1)
             finally:
                 leave_checkpoint.set()

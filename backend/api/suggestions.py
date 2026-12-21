@@ -63,6 +63,7 @@ def create_suggestions_router(
     reset_import_resources,
     suggestion_worker_active=lambda: False,
     suggestion_import_blocked=lambda: False,
+    suggestion_import_job_id=lambda: None,
     face_suggestion_work=None,
 ):
     router = APIRouter()
@@ -112,6 +113,8 @@ def create_suggestions_router(
             result["face_work"] = face_suggestion_work(library_id, generation)
         if (state == "waiting" or "waiting" in result.get("face_work", {}).values()) and suggestion_import_blocked():
             result["reason"] = "import"
+            if (job_id := suggestion_import_job_id()) is not None:
+                result["blocking_import_job_id"] = job_id
         library.get_generation(library_generation)
         response.headers["Cache-Control"] = "no-store"
         return result

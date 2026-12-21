@@ -681,6 +681,17 @@ def _source_scan_idle() -> bool:
     return not import_queue.has_work(include_paused=False)
 
 
+def _suggestion_blocking_import_job_id() -> str | None:
+    # Keep finalization stable while trying the queue lock, in the same order
+    # as a source resume. The precise link is optional; neither lock may wait.
+    if not library.write_lock.acquire(blocking=False):
+        return None
+    try:
+        return None if _imports_finalizing else import_queue.single_running_job_id()
+    finally:
+        library.write_lock.release()
+
+
 def _source_scan_generation(expected=None):
     if photo_work.installing:
         raise HTTPException(409, "Face Manager wird für das Update geschlossen.")
@@ -3192,6 +3203,7 @@ app.include_router(create_suggestions_router(
     suggestion_worker_active=lambda: person_suggestion_worker.active,
     face_suggestion_work=read_face_suggestion_work,
     suggestion_import_blocked=lambda: bool(_imports_finalizing) or import_queue.has_work(include_paused=False),
+    suggestion_import_job_id=_suggestion_blocking_import_job_id,
 ))
 
 

@@ -735,3 +735,26 @@ class PhotoWorkRequestTest(unittest.IsolatedAsyncioTestCase):
             with patch.object(app, "_imports_finalizing", 1):
                 self.assertFalse(app._visual_analysis_may_run())
                 self.assertEqual(app.photo_work_status()["index_blocked_reason"], "import_finalizing")
+
+    def test_link_to_one_import_never_waits_for_the_library_writer(self):
+        from backend import app
+
+        writer = Mock()
+        with (patch.object(app.library, "write_lock", writer),
+              patch.object(app.import_queue, "single_running_job_id", return_value="active-import") as lookup):
+            writer.acquire.return_value = False
+            self.assertIsNone(app._suggestion_blocking_import_job_id())
+            writer.acquire.assert_called_once_with(blocking=False)
+            writer.release.assert_not_called()
+            lookup.assert_not_called()
+
+            writer.acquire.return_value = True
+            with patch.object(app, "_imports_finalizing", 2):
+                self.assertIsNone(app._suggestion_blocking_import_job_id())
+            writer.release.assert_called_once_with()
+            lookup.assert_not_called()
+
+            with patch.object(app, "_imports_finalizing", 0):
+                self.assertEqual(app._suggestion_blocking_import_job_id(), "active-import")
+            lookup.assert_called_once_with()
+            self.assertEqual(writer.release.call_count, 2)

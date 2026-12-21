@@ -22,7 +22,7 @@ import {
 import { personLabel, refreshPersons, usePersonLabeler, usePersons, usePersonStoreReady } from "../../utils/personNames";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import { showActivity } from "../import/activityNavigation";
-import { SUGGESTION_ACTIVITY_ID, suggestionWorkLabel, useSuggestionActivity } from "./SuggestionActivity";
+import { SUGGESTION_ACTIVITY_ID, suggestionBlockerActivityId, suggestionWorkLabel, useSuggestionActivity } from "./SuggestionActivity";
 import GlossaryHint from "../shared/GlossaryHint";
 import type { NavigateToFaceGroup } from "../people/FaceOverlay";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
@@ -62,7 +62,9 @@ function isTextInput(target: EventTarget | null) {
 export default function PersonOutlierReview({ personId, onNavigateReview, onNavigateToCluster }: Props) {
   const labelOf = usePersonLabeler();
   const activity = useSuggestionActivity();
-  const rankingPhase = activity && (suggestionWorkLabel(activity, "outliers") ?? suggestionWorkLabel(activity, "batch"));
+  const outliersPhase = activity && suggestionWorkLabel(activity, "outliers");
+  const rankingPhase = outliersPhase ?? (activity && suggestionWorkLabel(activity, "batch"));
+  const blockingImport = suggestionBlockerActivityId(activity, outliersPhase ? "outliers" : "batch");
   const people = usePersons();
   const peopleReady = usePersonStoreReady();
   const wanted = useRef(OUTLIER_PAGE_SIZE);
@@ -379,7 +381,9 @@ export default function PersonOutlierReview({ personId, onNavigateReview, onNavi
       <p role="status">{rankingPhase ?? (outliersPending && data?.pending !== true && !groupsPending
         ? OUTLIERS_PENDING_TEXT : "Die Reihenfolge steht zur Aktualisierung an.")}</p>
       {rankingPhase && <button type="button" className="secondary-button"
-        onClick={() => showActivity(SUGGESTION_ACTIVITY_ID)}>In Aktivitäten ansehen</button>}
+        onClick={() => showActivity(blockingImport ?? SUGGESTION_ACTIVITY_ID)}>
+        {blockingImport ? "Import in Aktivitäten ansehen" : "In Aktivitäten ansehen"}
+      </button>}
     </div>}
 
     {data && groups.length > 0 && <section className="person-outliers__groups" aria-labelledby={`${feedbackId}-groups`}>

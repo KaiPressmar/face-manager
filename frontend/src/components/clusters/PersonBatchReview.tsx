@@ -9,7 +9,7 @@ import {
   viewedBatchFaces,
 } from "./personBatchSelection";
 import { showActivity } from "../import/activityNavigation";
-import { SUGGESTION_ACTIVITY_ID, suggestionWorkLabel, useSuggestionActivity } from "./SuggestionActivity";
+import { SUGGESTION_ACTIVITY_ID, suggestionBlockerActivityId, suggestionWorkLabel, useSuggestionActivity } from "./SuggestionActivity";
 import LoadingStatus from "../shared/LoadingStatus";
 import type { BatchPerson, PersonBatchController } from "./usePersonBatchSuggestions";
 import "./person-batch-review.css";
@@ -464,6 +464,7 @@ const PersonBatchReview: React.FC<Props> = ({ batch, busy, personScoped, onOpenF
   const { state, active } = batch;
   const suggestionActivity = useSuggestionActivity();
   const batchPhase = suggestionActivity && suggestionWorkLabel(suggestionActivity, "batch");
+  const blockingImport = suggestionBlockerActivityId(suggestionActivity, "batch");
   const rootRef = useRef<HTMLDivElement>(null);
   const previousActive = useRef<number | null>(null);
 
@@ -498,11 +499,17 @@ const PersonBatchReview: React.FC<Props> = ({ batch, busy, personScoped, onOpenF
           {state.pending && <button type="button" className="secondary-button" disabled={state.loading}
             onClick={() => void batch.reload()}>Status erneut prüfen</button>}
           {state.pending && suggestionActivity && <button type="button" className="secondary-button"
-            onClick={() => showActivity(SUGGESTION_ACTIVITY_ID)}>In Aktivitäten ansehen</button>}
+            onClick={() => showActivity(blockingImport ?? SUGGESTION_ACTIVITY_ID)}>
+            {blockingImport ? "Import in Aktivitäten ansehen" : "In Aktivitäten ansehen"}
+          </button>}
         </div>
       </section>}
-      {state.reviewable && state.pending && state.persons.length > 0 && <p className="review-workflow-feedback" role="status">
-        {batchPhase ?? "Die Vorschläge stehen zur Aktualisierung an."} Du kannst die angezeigten weiter prüfen.</p>}
+      {state.reviewable && state.pending && state.persons.length > 0 && <div className="review-workflow-feedback">
+        <span role="status">{batchPhase ?? "Die Vorschläge stehen zur Aktualisierung an."} Du kannst die angezeigten weiter prüfen.</span>
+        {blockingImport && <button type="button" className="secondary-button" onClick={() => showActivity(blockingImport)}>
+          Import in Aktivitäten ansehen
+        </button>}
+      </div>}
       {state.reviewable && state.persons.length === 0 && !state.error && <section className="review-inbox-empty">
         <h2 tabIndex={-1} data-batch-heading>{personScoped ? "Keine Sammelvorschläge für diese Person" : "Keine Sammelvorschläge offen"}</h2>
         <div className="person-batch-review__empty-actions">
