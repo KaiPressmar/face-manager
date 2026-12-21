@@ -175,7 +175,7 @@ from .services.image_geometry_pending import PendingImageGeometry
 from .services.lock_monitor import slow_requests
 from .services.shared_libraries import shared_library_preview
 from .services.shared_sync_import import SharedImportAnalysis
-from .services.pipeline import ImportCancelled, ImportProcessor
+from .services.pipeline import ImportCancelled, ImportProcessor, acquire_face_processing_slot
 from .services.image_path_cleanup import CleanupReviewChanged, ImagePathCleanup
 from .services.rename_candidate_warmup import RenameCandidateWarmup
 from .services.library_backup_status import last_library_export, record_library_export
@@ -1402,7 +1402,7 @@ def _assist_shared_imports(stop: threading.Event) -> None:
         binding = bindings[next_folder % len(bindings)]
         next_folder += 1
         try:
-            _import_processor._acquire_processing_slot(stop)
+            processing_slot = acquire_face_processing_slot(stop)
             try:
                 with photo_work.slot(
                     "shared-analysis", _reclustering_writer_available,
@@ -1413,7 +1413,7 @@ def _assist_shared_imports(stop: threading.Event) -> None:
                         if progress["more"]:
                             delay = 0.25
             finally:
-                _import_processor._release_processing_slot()
+                processing_slot.release()
         except ImportCancelled:
             return
         except Exception:

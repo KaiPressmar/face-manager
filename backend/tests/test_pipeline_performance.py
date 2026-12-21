@@ -14,7 +14,7 @@ import numpy as np
 from PIL import Image, PngImagePlugin
 
 from backend.db import schema
-from backend.services import reclustering
+from backend.services import pipeline, reclustering
 from backend.services import person_suggestions, storage
 from backend.services.face_image_quality import LIMITED_COMPARISON_QUALITY
 from backend.services.face_thumbnails import get_cached_face_thumbnail
@@ -285,6 +285,40 @@ class HashedImageIteratorTest(unittest.TestCase):
 
 
 class ParallelImportIntegrationTest(unittest.TestCase):
+    def test_import_releases_its_processing_slot_after_budget_reconfiguration(self):
+        original_budget = threading.BoundedSemaphore(1)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            photos = root / "photos"
+            photos.mkdir()
+            Image.new("RGB", (32, 32), "red").save(photos / "photo.png")
+            model = Mock()
+            model.detect_and_embed.return_value = []
+            resources = ImportResources()
+
+            def reconfigure_during_processing(progress):
+                if progress.get("stage") == "processing" and progress.get("current_file") is None:
+                    self.assertFalse(original_budget.acquire(blocking=False))
+                    pipeline.configure_processing_slots(2)
+
+            with (
+                patch.object(schema, "DB_PATH", str(root / "library.sqlite")),
+                patch.object(resources, "get_model", return_value=model),
+                patch.object(pipeline, "_PROCESSING_SLOT_COUNT", 1),
+                patch.object(pipeline, "_PROCESSING_SLOT_SEMAPHORE", original_budget),
+            ):
+                schema.init_db(scan_sources=False)
+                ImportProcessor(resources).process(str(photos), reconfigure_during_processing, threading.Event())
+                self.assertEqual(pipeline._PROCESSING_SLOT_COUNT, 2)
+                self.assertTrue(original_budget.acquire(blocking=False))
+                original_budget.release()
+                with (
+                    pipeline.try_face_processing_slot() as first,
+                    pipeline.try_face_processing_slot() as second,
+                    pipeline.try_face_processing_slot() as third,
+                ):
+                    self.assertEqual((first, second, third), (True, True, False))
+
     def test_clusterer_invalidation_does_not_wait_for_the_index_loader(self):
         resources = ImportResources()
         loading = threading.Event()
