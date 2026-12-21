@@ -23,6 +23,7 @@ import { hasGeoPhotoSelection, type GeoPhotoSelection } from "./utils/geoPhotoSe
 import { useReviewShortcuts } from "./utils/reviewShortcuts";
 import WhatsNewModal from "./components/shared/WhatsNewModal";
 import UpdateAvailableModal from "./components/shared/UpdateAvailableModal";
+import InitialModelSetup from "./components/setup/InitialModelSetup";
 import {
   acknowledgeCurrentReleaseNotes,
   checkForUpdates,
@@ -183,7 +184,7 @@ const App: React.FC = () => {
   const updateRequest = useRef(0);
   const [initialNotesChecked, setInitialNotesChecked] = useState(false);
   const { values: { help_introduction_seen: introSeen, help_introduction_v2: introProgress,
-    photo_work_idle_acceleration: idleAcceleration }, loading: preferencesLoading,
+    photo_work_idle_acceleration: idleAcceleration, model_setup_v1_dismissed: modelSetupDismissed }, loading: preferencesLoading,
     failure: preferenceFailure, setPreference, retry: retryPreferences } = useUiPreferences();
   usePhotoWorkInteraction(idleAcceleration);
   const libraryNeedsRecovery = preferenceFailure === "library-recovery";
@@ -717,6 +718,10 @@ const App: React.FC = () => {
           },
         )}
       </Layout>
+      {navigation.ready && initialNotesChecked && page === "people" && emptyPhotoLibrary && !folderRoute &&
+        !preferencesLoading && !preferenceFailure && !modelSetupDismissed && !queuedDialog && !helpView && !importDialogOpen && (
+        <InitialModelSetup onClose={() => setPreference("model_setup_v1_dismissed", true)} />
+      )}
       {helpView && <Suspense fallback={null}>
         <HelpTour currentTopic={helpTopicForPage[page]} startIntroduction={helpView === "introduction"}
           choosingTrip={choosingHelpTrip} emptyPhotoLibrary={page === "people" && emptyPhotoLibrary}

@@ -6,6 +6,7 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
   const page = await newPage(browser, 1240, 780, errors);
   const requests = [];
   let enabled = false;
+  let modelInstalled = false;
   let paused = false;
   let prepare = false;
   let indexCleared = false;
@@ -83,6 +84,13 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
       }
       return route.fulfill({ json: { ...response, status: status() } });
     });
+    await page.route('**/api/setup/visual-model', (route) => route.fulfill({ json: { installed: modelInstalled } }));
+    await page.route('**/api/setup/visual-model/download', (route) => {
+      assert.equal(route.request().method(), 'POST');
+      assert.equal(route.request().headers()['x-model-setup'], '1');
+      modelInstalled = true;
+      return route.fulfill({ json: { installed: true } });
+    });
 
     await page.goto(`${webBase}/#/bilder`);
     await page.getByRole('button', { name: `${source.filename} in Galerie öffnen`, exact: true }).click();
@@ -97,6 +105,8 @@ module.exports = async function visualSearchFlow(browser, errors, newPage, webBa
     await openSimilarity.and(page.locator(':focus')).waitFor();
 
     await openSimilarity.press('Enter');
+    assert.equal(await enable.isDisabled(), true);
+    await dialog.getByRole('button', { name: 'Modell für ähnliche Fotos herunterladen', exact: true }).click();
     await enable.click();
     await dialog.getByText('Die Vorbereitung startet', { exact: false }).waitFor();
     prepare = true;

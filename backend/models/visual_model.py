@@ -82,19 +82,46 @@ class VisualEncoder:
         return self._session.run(["embedding"], {"pixel_values": pixels})[0][0]
 
 
+def _model_files(data_root: Path) -> tuple[Path, Path, dict]:
+    model_dir = data_root / "visual-model" / VISUAL_ENCODER_VERSION
+    recipe = json.loads((_ASSETS / "mobilenet.json").read_text(encoding="utf-8"))
+    return model_dir / "mobilenet.onnx", model_dir / "mobilenet.weights", recipe
+
+
+def _weights_installed(weights: Path, recipe: dict) -> bool:
+    try:
+        return weights.is_file() and _file_sha256(weights) == recipe["weights_sha256"]
+    except OSError:
+        return False
+
+
+def visual_model_installed(data_root: Path) -> bool:
+    _, weights, recipe = _model_files(data_root)
+    return _weights_installed(weights, recipe)
+
+
+def download_visual_model(data_root: Path) -> None:
+    """Fetch the optional checkpoint only on an explicit setup request."""
+    _, weights, recipe = _model_files(data_root)
+    if not _weights_installed(weights, recipe):
+        weights.parent.mkdir(parents=True, exist_ok=True)
+        _install_weights(weights, recipe)
+
+
+class VisualModelUnavailable(RuntimeError):
+    """The optional weights must be installed before opening an encoder."""
+
+
 def load_visual_encoder(data_root: Path) -> VisualEncoder:
-    """Prepare the verified model only after the optional index is enabled."""
+    """Open installed, verified weights without downloading in the background."""
+    graph, weights, recipe = _model_files(data_root)
+    if not _weights_installed(weights, recipe):
+        raise VisualModelUnavailable("Installiere das Modell für ähnliche Fotos unter „Modelle einrichten“.")
+
     import onnxruntime as ort
 
-    model_dir = data_root / "visual-model" / VISUAL_ENCODER_VERSION
-    model_dir.mkdir(parents=True, exist_ok=True)
-    graph = model_dir / "mobilenet.onnx"
-    weights = model_dir / "mobilenet.weights"
-    recipe = json.loads((_ASSETS / "mobilenet.json").read_text(encoding="utf-8"))
-    if not weights.is_file() or _file_sha256(weights) != recipe["weights_sha256"]:
-        _install_weights(weights, recipe)
     if not graph.is_file() or graph.read_bytes() != (_ASSETS / graph.name).read_bytes():
-        with tempfile.TemporaryDirectory(dir=model_dir) as temp_dir:
+        with tempfile.TemporaryDirectory(dir=graph.parent) as temp_dir:
             temp_graph = Path(temp_dir) / graph.name
             shutil.copyfile(_ASSETS / graph.name, temp_graph)
             temp_graph.replace(graph)

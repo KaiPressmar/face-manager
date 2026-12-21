@@ -81,17 +81,16 @@ def run_gpu_diagnostic():
 
 def _check_installed_models():
     from backend.models.face_model import (
-        CPU_PROVIDER, FaceModel, _BUFFALO_WEIGHTS, _check_accelerated_sessions,
+        CPU_PROVIDER, FaceModel, FaceModelUnavailable, ModelWeightsInvalid, _check_accelerated_sessions,
         get_runtime_provider_details,
     )
 
-    # Do not start an InsightFace download from a diagnostic action.
-    cache = Path.home() / ".insightface" / "models" / "buffalo_l"
-    if not all((cache / name).is_file() for name in _BUFFALO_WEIGHTS.values()):
-        return _error("diagnostic_models_missing")
     try:
-        # A rejected model is replaced by the next import, not by a diagnostic.
-        model = FaceModel(repair_weights=False)
+        model = FaceModel()
+    except ModelWeightsInvalid:
+        return get_runtime_provider_details()
+    except FaceModelUnavailable:
+        return _error("diagnostic_models_missing")
     except Exception:
         return get_runtime_provider_details()
     if model.execution_provider == CPU_PROVIDER:

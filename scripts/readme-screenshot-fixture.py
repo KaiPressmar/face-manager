@@ -222,7 +222,7 @@ def install_search_models(root: Path, models: Path | None) -> None:
     with files["semantic"].open("rb") as archive:
         semantic_model.install_semantic_model(root, archive)
     visual_model._CHECKPOINT_URL = files["visual"].as_uri()
-    visual_model.load_visual_encoder(root)
+    visual_model.download_visual_model(root)
     print(f"Installed the search models in {root}")
 
 

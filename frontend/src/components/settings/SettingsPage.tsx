@@ -22,6 +22,7 @@ import AccentSettings from "./AccentSettings";
 import SharedLibrarySettings from "./SharedLibrarySettings";
 import SemanticSearchSettings from "./SemanticSearchSettings";
 import VisualSearchSettings from "./VisualSearchSettings";
+import FaceModelSettings from "./FaceModelSettings";
 import type { SharedLibraryController } from "../../hooks/useSharedLibrary";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { useUbuntuUpdateOutcome } from "../../hooks/useUbuntuUpdateOutcome";
@@ -177,7 +178,7 @@ const MAINTENANCE_DESTINATIONS = [
   { id: "settings-sicherung", label: "Sicherung" },
   { id: "shared-library-title", label: "Gemeinsame Ordner" },
   { id: "settings-speicherorte", label: "Speicherorte und Vorschauen" },
-  { id: "settings-visual-search", label: "Bildähnlichkeit" },
+  { id: "settings-models", label: "Modelle" },
   { id: "settings-archivkorrektur", label: "Aussortierte Gesichter" },
   { id: "settings-diagnostics", label: "Diagnose" },
 ];
@@ -1592,10 +1593,12 @@ const SettingsPage: React.FC<{
                 disabled={isImporting || cachePolicySaving} onSavingChange={setCachePolicySaving} />}
             </div>
 
-            {active && <>
+            {active && <div className="settings-maintenance-group">
+              <h3 id="settings-models" tabIndex={-1}>Modelle</h3>
+              <FaceModelSettings />
               <VisualSearchSettings key={`${settings?.library_id}-visual`} />
               <SemanticSearchSettings key={`${settings?.library_id}-semantic`} />
-            </>}
+            </div>}
 
             <ArchiveRepair active={active} />
 

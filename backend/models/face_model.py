@@ -2,12 +2,9 @@ import hashlib
 import json
 import logging
 import os
-import re
-import shutil
 import sys
 from contextlib import contextmanager
 from copy import copy
-from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
 from threading import Lock
@@ -20,14 +17,15 @@ from insightface.app import FaceAnalysis
 from insightface.app.common import Face
 from insightface.model_zoo.model_zoo import ModelRouter, get_model
 from insightface.model_zoo.scrfd import SCRFD
-from insightface.utils import ensure_available
 from onnxruntime.capi.onnxruntime_pybind11_state import EPFail, Fail, InvalidArgument, RuntimeException
 
-from ..config import get_build_variant, get_data_root
+from ..config import get_build_variant
 from ..error_logging import configure_error_logging
-from .embedding_space import (
-    CANONICAL_EMBEDDING_SPACE, PINNED_WEIGHT_SHA256, PREPROCESSING_VERSION, embedding_space_for,
+from ..services.face_model_setup import (
+    FaceModelUnavailable, ModelWeightsInvalid, resolve_face_model_weights, weight_sha256,
+    weight_identity as _weight_identity,
 )
+from .embedding_space import CANONICAL_EMBEDDING_SPACE, PREPROCESSING_VERSION, embedding_space_for
 
 configure_error_logging()
 logger = logging.getLogger("face_manager.face_model")
@@ -46,128 +44,10 @@ _openvino_lock = Lock()
 _openvino_registered = False
 _openvino_dll_directory = None
 _SHARED_PREPROCESSING_VERSION = PREPROCESSING_VERSION
-_BUFFALO_WEIGHTS = {"detection": "det_10g.onnx", "recognition": "w600k_r50.onnx"}
-_BUFFALO_UNUSED = {"1k3d68.onnx", "2d106det.onnx", "genderage.onnx"}
-_WEIGHT_HASH_CACHE_FILE = "model-weight-hashes.json"
-_weight_hash_lock = Lock()
 
 
 class FaceDetectionBusy(RuntimeError):
     """The active detection model is serving another operation."""
-
-
-class ModelWeightsInvalid(RuntimeError):
-    """The standard model files do not match their published checksums."""
-
-
-def _weight_identity(info):
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
-
-
-def _hash_weight_file(path: Path) -> tuple[str, tuple]:
-    """Hash one weight file and return the identity it had while being read."""
-    with path.open("rb") as source:
-        identity = _weight_identity(os.fstat(source.fileno()))
-        digest = hashlib.sha256()
-        while block := source.read(1024 * 1024):
-            digest.update(block)
-        if _weight_identity(os.fstat(source.fileno())) != identity or _weight_identity(path.stat()) != identity:
-            raise RuntimeError("Model weights changed while fingerprinting")
-    return digest.hexdigest(), identity
-
-
-def _read_weight_hash_cache(cache_file: Path) -> dict:
-    try:
-        cache = json.loads(cache_file.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError):
-        logger.warning("Ignoring unreadable model checksum cache %s", cache_file, exc_info=True)
-        return {}
-    return cache if isinstance(cache, dict) else {}
-
-
-def _write_weight_hash_cache(cache_file: Path, cache: dict) -> None:
-    temporary = cache_file.with_name(cache_file.name + ".tmp")
-    try:
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
-        temporary.write_text(json.dumps(cache, sort_keys=True), encoding="utf-8")
-        os.replace(temporary, cache_file)
-    except OSError:
-        # Only the next start pays for hashing again.
-        logger.warning("Could not save the model checksum cache", exc_info=True)
-        temporary.unlink(missing_ok=True)
-
-
-def _weight_sha256(path: Path) -> str:
-    """Return a weight file's SHA-256, reusing it while the file is unchanged."""
-    key = str(path.resolve())
-    cache_file = get_data_root() / _WEIGHT_HASH_CACHE_FILE
-    with _weight_hash_lock:
-        cache = _read_weight_hash_cache(cache_file)
-        entry = cache.get(key)
-        identity = list(_weight_identity(path.stat()))
-        if (isinstance(entry, dict) and entry.get("identity") == identity
-                and isinstance(entry.get("sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", entry["sha256"])):
-            return entry["sha256"]
-        digest, hashed_identity = _hash_weight_file(path)
-        cache = {name: value for name, value in cache.items() if Path(name).exists()}
-        cache[key] = {"identity": list(hashed_identity), "sha256": digest}
-        _write_weight_hash_cache(cache_file, cache)
-        return digest
-
-
-def _pinned_weights_match(weights: dict[str, Path]) -> bool:
-    """Check the standard detection and recognition files against their pins."""
-    for task in FACE_MODELS:
-        try:
-            digest = _weight_sha256(weights[task])
-        except (OSError, RuntimeError):
-            logger.warning("Could not verify model file %s", weights[task].name, exc_info=True)
-            return False
-        if digest != PINNED_WEIGHT_SHA256[task]:
-            logger.error("Model file %s does not match its published checksum", weights[task].name)
-            return False
-    return True
-
-
-def _set_aside_model_pack(directory: Path) -> Path:
-    """Move a rejected pack aside, keeping only the newest rejected copy."""
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    target = directory.with_name(f"{directory.name}.invalid-{stamp}")
-    counter = 1
-    while target.exists():
-        counter += 1
-        target = directory.with_name(f"{directory.name}.invalid-{stamp}-{counter}")
-    directory.rename(target)
-    # A source that keeps serving other files must not fill the disk with copies.
-    earlier = re.compile(rf"{re.escape(directory.name)}\.invalid-\d{{8}}-\d{{6}}(-\d+)?")
-    for path in directory.parent.iterdir():
-        if path != target and earlier.fullmatch(path.name) and path.is_dir() and not path.is_symlink():
-            try:
-                shutil.rmtree(path)
-            except OSError:
-                logger.warning("Could not remove an earlier rejected model copy %s", path, exc_info=True)
-    return target
-
-
-def _verified_model_weights(directory: Path, *, repair: bool) -> dict[str, Path] | None:
-    """Return the standard weights after checking them, or ``None`` for a custom pack.
-
-    A rejected standard pack is set aside and downloaded once more.
-    """
-    weights = _canonical_buffalo_weights(directory)
-    if weights is None or _pinned_weights_match(weights):
-        return weights
-    if not repair:
-        raise ModelWeightsInvalid("The standard face model files do not match their checksums")
-    rejected = _set_aside_model_pack(directory)
-    logger.warning("Moved rejected face model files to %s and downloading them again", rejected)
-    directory = Path(ensure_available("models", "buffalo_l"))
-    weights = _canonical_buffalo_weights(directory)
-    if weights is None or not _pinned_weights_match(weights):
-        raise ModelWeightsInvalid("The downloaded face model files do not match their checksums")
-    return weights
 
 
 def _configure_bundled_cuda_search_path() -> None:
@@ -315,17 +195,6 @@ def _enable_assignment_check(options) -> bool:
     return True
 
 
-def _canonical_buffalo_weights(directory: Path) -> dict[str, Path] | None:
-    """Recognize the standard pack without changing model choice for custom packs."""
-    try:
-        files = {path.name for path in directory.glob("*.onnx")}
-    except OSError:
-        return None
-    names = _BUFFALO_WEIGHTS.values()
-    return ({task: directory / name for task, name in _BUFFALO_WEIGHTS.items()}
-            if files.issuperset(names) and files <= set(names) | _BUFFALO_UNUSED else None)
-
-
 def _small_photo_retry_available(app, provider):
     detector = getattr(app, "det_model", None)
     return (provider == CPU_PROVIDER and isinstance(detector, SCRFD)
@@ -388,33 +257,40 @@ class FaceModel:
     """Detect faces and create normalized recognition embeddings."""
 
     def _new_face_analysis(self, weights, providers, *, session_options=None):
-        if weights is None:
-            return FaceAnalysis(name="buffalo_l", allowed_modules=list(FACE_MODELS), providers=providers)
-
-        # The upstream constructor creates ONNX sessions before checking its
-        # allowed_modules list. Build its usual model wrappers for exactly the
-        # two standard assets, then let the same app prepare and run them.
+        # Build upstream wrappers without the constructor's implicit download.
+        # Only the existing local custom cache uses model discovery.
         ort.set_default_logger_severity(3)
         app = FaceAnalysis.__new__(FaceAnalysis)
-        app.model_dir = str(weights["detection"].parent)
+        standard = isinstance(weights, dict)
+        app.model_dir = str((weights["detection"] if standard else weights[0]).parent)
         app.models = {}
         if session_options is None and providers and providers[0] == CUDA_PROVIDER:
             candidate_options = ort.SessionOptions()
             if _enable_assignment_check(candidate_options):
                 app._face_manager_checks_assignment = True
                 session_options = candidate_options
-        for task, path in weights.items():
-            with self._measure(f"{self._stage}_{task}_session"):
+        files = weights.items() if standard else ((None, path) for path in weights)
+        for expected_task, path in files:
+            with self._measure(f"{self._stage}_{expected_task or 'custom'}_session"):
                 if session_options is None:
-                    model = get_model(str(path), providers=providers)
+                    model = get_model(str(path), providers=providers, download=False)
                 else:
                     options = {"sess_options": session_options}
                     if providers is not None:
                         options["providers"] = providers
                     model = ModelRouter(str(path)).get_model(**options)
-                if model is None or model.taskname != task:
+                task = model.taskname if model is not None else None
+                if expected_task is not None and task != expected_task:
                     raise RuntimeError("The standard model does not match its expected task")
-                app.models[task] = model
+                if task in FACE_MODELS:
+                    app.models.setdefault(task, model)
+                    if len(app.models) == len(FACE_MODELS):
+                        break
+        if len(app.models) != len(FACE_MODELS):
+            raise FaceModelUnavailable(
+                "Im vorhandenen lokalen Modellpaket fehlen unterstützte Dateien für die Gesichtserkennung. "
+                "Öffne „Einstellungen → Daten und Wartung → Modelle“."
+            )
         app.det_model = app.models["detection"]
         return app
 
@@ -425,7 +301,7 @@ class FaceModel:
         with self._measure(f"{self._stage}_prepare"):
             # A negative context only switches these two standard wrappers to
             # CPU, rebuilding sessions that are already explicitly CPU-only.
-            safe_ctx = 0 if self._weights is not None and providers == [CPU_PROVIDER] else ctx_id
+            safe_ctx = 0 if isinstance(self._weights, dict) and providers == [CPU_PROVIDER] else ctx_id
             app.prepare(ctx_id=safe_ctx, det_size=DETECTION_SIZE)
         try:
             app._face_manager_weight_assets = tuple(
@@ -437,12 +313,8 @@ class FaceModel:
             app._face_manager_weight_assets = None
         return app
 
-    def __init__(self, *, repair_weights: bool = True):
-        """Load only the detection and recognition InsightFace modules.
-
-        Args:
-            repair_weights: Download a rejected standard pack once more.
-        """
+    def __init__(self):
+        """Load the two supported InsightFace modules from verified local files."""
         global _active_model, _last_provider_error
         self._lock = Lock()
         self._provider_lock = Lock()
@@ -458,13 +330,16 @@ class FaceModel:
 
         try:
             with self._measure("model_assets"):
-                directory = Path(ensure_available("models", "buffalo_l"))
-                self._weights = _verified_model_weights(directory, repair=repair_weights)
+                self._weights = resolve_face_model_weights()
             with self._measure("provider_probe"):
                 self._remaining_providers = iter(self._accelerated_providers())
             self._activate(self._load_next_provider())
         except ModelWeightsInvalid:
             self._publish("error", "model_weights_invalid")
+            _last_provider_error = self._provider_snapshot()
+            raise
+        except FaceModelUnavailable:
+            self._publish("error", "model_setup_required")
             _last_provider_error = self._provider_snapshot()
             raise
         except Exception:
@@ -526,7 +401,6 @@ class FaceModel:
             self._publish("fallback", failures[-1] if failures else "gpu_unavailable", provider)
 
     def _load_next_provider(self):
-        cpu_app = None
         for provider in self._remaining_providers:
             self._stage = "cuda" if provider == CUDA_PROVIDER else "intel"
             self._publish("checking", f"checking_{self._stage}")
@@ -544,30 +418,8 @@ class FaceModel:
                     options = ort.SessionOptions()
                     options.add_provider_for_devices([device], {})
                     verify_assignment = _enable_assignment_check(options)
-                    if self._weights is not None:
-                        app = self._create_face_analysis(None, 0, session_options=options)
-                        app._face_manager_checks_assignment = verify_assignment
-                    else:
-                        # Keep the established discovery and session swap for
-                        # custom packs whose filenames we cannot identify.
-                        cpu_app = self._create_face_analysis([CPU_PROVIDER], -1)
-                        original = {task: cpu_app.models[task].session for task in FACE_MODELS}
-                        sessions = {
-                            task: ort.InferenceSession(cpu_app.models[task].model_file, sess_options=options)
-                            for task in FACE_MODELS
-                        }
-                        for task, session in sessions.items():
-                            cpu_app.models[task].session = session
-                        cpu_app._face_manager_checks_assignment = verify_assignment
-                        try:
-                            with self._measure("intel_warmup"):
-                                _check_accelerated_sessions(cpu_app, provider)
-                        except Exception:
-                            for task, session in original.items():
-                                cpu_app.models[task].session = session
-                            cpu_app._face_manager_checks_assignment = False
-                            raise
-                        return cpu_app, provider
+                    app = self._create_face_analysis(None, 0, session_options=options)
+                    app._face_manager_checks_assignment = verify_assignment
                 with self._measure(f"{self._stage}_warmup"):
                     _check_accelerated_sessions(app, provider)
                 return app, provider
@@ -578,7 +430,7 @@ class FaceModel:
         self._stage = "cpu"
         self._publish("checking", "checking_cpu")
         try:
-            return cpu_app or self._create_face_analysis([CPU_PROVIDER], -1), CPU_PROVIDER
+            return self._create_face_analysis([CPU_PROVIDER], -1), CPU_PROVIDER
         except Exception:
             self._publish("error", "cpu_startup_failed")
             raise
@@ -594,16 +446,18 @@ class FaceModel:
     @property
     def embedding_space(self) -> str:
         """Name the space of the embeddings this model writes."""
-        if self._weights is not None:
-            # The standard pack was checked against its pins at startup.
+        if isinstance(self._weights, dict):
             return CANONICAL_EMBEDDING_SPACE
-        if self._custom_embedding_space is None:
-            assets = getattr(self._active[0], "_face_manager_weight_assets", None)
-            if assets is None:
-                raise RuntimeError("The embedding space requires identifiable model weights")
-            digests = {task: _weight_sha256(path) for task, path, _ in assets}
-            self._custom_embedding_space = embedding_space_for(digests["detection"], digests["recognition"])
-        return self._custom_embedding_space
+        assets = getattr(self._active[0], "_face_manager_weight_assets", None)
+        cached = self._custom_embedding_space
+        if cached is not None and cached[0] == assets:
+            return cached[1]
+        if assets is None or any(_weight_identity(path.stat()) != identity for _, path, identity in assets):
+            raise RuntimeError("A custom embedding space requires unchanged, identifiable model weights")
+        digests = {task: weight_sha256(path) for task, path, _ in assets}
+        space = embedding_space_for(digests["detection"], digests["recognition"])
+        self._custom_embedding_space = assets, space
+        return space
 
     def shared_pipeline_signature(self) -> str:
         """Fingerprint the model assets and preprocessing used for shared results."""

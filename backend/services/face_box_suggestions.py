@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 
 from ..models.face_model import DETECTION_SIZE, SUGGESTION_SCORE_THRESHOLD, FaceDetectionBusy
+from .face_model_setup import FaceModelUnavailable
 from .face_geometry import face_boxes_overlap
 from .filesystem_paths import filesystem_path
 from .pipeline import _file_identity, _matches_imported_identity, try_face_processing_slot
@@ -153,6 +154,8 @@ def suggest_face_boxes(
                     raise ValueError("Unexpected face detector output")
             except FaceDetectionBusy as exc:
                 raise FaceBoxSuggestionBusy("Die Gesichtserkennung ist gerade ausgelastet. Bitte versuche es erneut.") from exc
+            except FaceModelUnavailable as exc:
+                raise FaceBoxSuggestionUnavailable(str(exc)) from exc
             except Exception as exc:
                 raise FaceBoxSuggestionUnavailable("Die Gesichtssuche konnte nicht ausgeführt werden.") from exc
         height, width = pixels.shape[:2]

@@ -241,7 +241,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Daten und Wartung öffnen",
-        text: "Die Einstellungen beginnen mit „Darstellung“ (Farbschema und Akzentfarbe), danach folgen „Dateinamen“, „Erkennung und Gruppierung“ (nur „Für Fortgeschrittene“), „Updates“ und „Daten und Wartung“. Unter „Daten und Wartung“ kannst du eine Sicherung erstellen oder wiederherstellen und die Speicherorte deiner Bibliothek prüfen.",
+        text: "Unter „Daten und Wartung“ kannst du eine Sicherung erstellen oder wiederherstellen und die Speicherorte deiner Bibliothek prüfen. Dort findest du unter „Modelle“ auch die Einrichtung für Gesichtserkennung, ähnliche Fotos und Inhaltssuche.",
         note: "„Gesichtsgruppen jetzt neu ordnen“ fragt vorher nach. Bei großen Bibliotheken kann es Minuten bis Stunden dauern. Du kannst währenddessen weiterarbeiten. Ordnest du Gesichter zu, unterbricht das die Neuordnung, und sie startet nicht von selbst neu.",
         anchors: ["maintenance"],
         advance: { destination: "maintenance", label: "Daten und Wartung öffnen und weiter" },

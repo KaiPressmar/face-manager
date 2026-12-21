@@ -12,6 +12,8 @@ import {
   type VisualSearchMatch, type VisualSearchResult,
 } from "./visualSearchApi";
 import { useVisualIndexStatus } from "./VisualIndexStatus";
+import { VisualModelSetup } from "../setup/ModelPackageControls";
+import { useModelPackage } from "../setup/useModelPackage";
 import { focusRevealedMatch, revealedCountLabel, useRevealedMatches } from "./useRevealedMatches";
 import "./visual-search.css";
 
@@ -51,6 +53,7 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
   const [preview, setPreview] = useState<{ file: File; url: string }>();
   const [useScope, setUseScope] = useState(false);
   const { status, error: statusError, busy: indexChangePending, change: changeIndex, refresh: refreshStatus } = useVisualIndexStatus();
+  const model = useModelPackage("visual");
   const [settingsError, setSettingsError] = useState("");
   const [settingsAction, setSettingsAction] = useState<SettingsAction>();
   const [confirmClear, setConfirmClear] = useState(false);
@@ -224,10 +227,13 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
         </button>
       </p>}
       {settingsError && <p className="visual-search-dialog__error" role="alert">{settingsError}</p>}
+      {status && !model.installed && <section className="visual-search-dialog__setup">
+        <h3>Modell für ähnliche Fotos einrichten</h3>
+        <VisualModelSetup model={model} showInstalled={false} onInstalled={refreshStatus} />
+      </section>}
       {status && !status.enabled && <section className="visual-search-dialog__setup">
         <h3>Visuelle Suche aktivieren</h3>
-        <p>Beim Aktivieren wird ein Modell (ca. 14 MB) heruntergeladen. Die Fotos bleiben auf diesem Gerät.</p>
-        <button type="button" className="neon-button" disabled={indexChangePending || Boolean(settingsAction)}
+        <button type="button" className="neon-button" disabled={!model.installed || indexChangePending || Boolean(settingsAction)}
           onClick={() => void changeSettings("enable")}>{settingsAction === "enable" ? "Wird aktiviert …" : "Visuelle Suche aktivieren"}</button>
       </section>}
 
