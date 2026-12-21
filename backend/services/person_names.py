@@ -57,6 +57,16 @@ def person_label_key(value: str | None) -> str:
     return _WHITESPACE.sub(" ", unicodedata.normalize("NFC", value or "").casefold()).strip()
 
 
+def normalize_person_name_key(name: str | None) -> str:
+    """Normalize a person name for case-insensitive deduplication."""
+    return (name or "").strip().casefold()
+
+
+def person_name_sort_key(name: str | None) -> str:
+    """Group accented names with their base letters in the person directory."""
+    return search_key(name)
+
+
 def person_search_text(first_name, last_name, nickname, name) -> str:
     """Return accent- and case-insensitive text covering every name part."""
     text = " ".join(part for part in (first_name, last_name, nickname, name) if part)

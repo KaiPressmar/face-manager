@@ -55,6 +55,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
+- Eine beschädigte Bibliothek wird im laufenden Betrieb nicht mehr automatisch durch eine leere ersetzt.
 - Der Fotovergleich zeigt für jedes Bild getrennt, ob das Original oder die Vorschau lädt. Ist ein Foto nicht erreichbar, kannst du es erneut laden, ohne den Vergleich zu schließen.
 - In sehr kleinen Fenstern sind das erste Foto im Personenprofil und die ersten Prüfhinweise wieder ohne Scrollen erreichbar.
 - Unter „Ohne Namen“ zeigen Überschrift, Gesichter und Aktionen nach einer Zuordnung oder nach dem Umsortieren der Liste wieder dieselbe Gruppe.

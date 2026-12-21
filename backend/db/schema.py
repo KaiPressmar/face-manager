@@ -5,19 +5,20 @@ import os
 import shutil
 import sqlite3
 import threading
-import unicodedata
-from contextlib import contextmanager
-from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ..services.library_recovery import has_pending_restore
-from ..services.person_names import person_search_text, sync_person_name_parts
+from ..services.person_names import (
+    normalize_person_name_key,
+    person_name_sort_key as person_name_sort_key,
+    sync_person_name_parts,
+)
 from ..config import DB_PATH
 from ..error_logging import configure_error_logging
 from ..services.face_geometry import face_boxes_overlap
 from ..services.photo_index_changes import initialize_photo_index_changes
 from ..services.search_keys import register_search_key_functions
+from .connection import open_library_connection, sqlite_busy_timeout as sqlite_busy_timeout
 from .import_sources import create_import_source_tables
 from .migrations import (
     SCHEMA_VERSION,
@@ -41,7 +42,6 @@ _IMAGE_CONTENT_HASH_INDEX_SQL = (
     "ON image(content_hash) WHERE content_hash IS NOT NULL"
 )
 DATABASE_RECOVERY_LOCK = threading.Lock()
-_connection_busy_timeout = ContextVar[int | None]("connection_busy_timeout", default=None)
 FACE_REVIEW_STATUS_ACTIVE = "active"
 FACE_REVIEW_STATUS_UNKNOWN_PERSON = "unknown_person"
 FACE_REVIEW_STATUS_NOT_FACE = "not_face"
@@ -56,18 +56,6 @@ RECOVERABLE_DATABASE_ERROR_MARKERS = (
     "not a database",
     "file is not a database",
 )
-
-
-def normalize_person_name_key(name: str | None) -> str:
-    """Normalize person names consistently in Python and SQLite."""
-    """Normalize a person name for case-insensitive deduplication."""
-    return (name or "").strip().casefold()
-
-
-def person_name_sort_key(name: str | None) -> str:
-    """Group accented names with their base letters in the person directory."""
-    decomposed = unicodedata.normalize("NFD", normalize_person_name_key(name))
-    return "".join(char for char in decomposed if not unicodedata.combining(char))
 
 
 def _repair_person_name_duplicates(cur):
@@ -234,36 +222,8 @@ def _repair_cluster_integrity(cur):
     )
 
 
-@contextmanager
-def sqlite_busy_timeout(milliseconds: int):
-    """Set the wait budget for SQLite connections opened by this operation."""
-    token = _connection_busy_timeout.set(milliseconds)
-    try:
-        yield
-    finally:
-        _connection_busy_timeout.reset(token)
-
-
-def _open_connection():
-    """Open a configured SQLite connection without recovery side effects."""
-    from ..services.catalog_visibility import register_catalog_functions
-
-    Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
-    budget = _connection_busy_timeout.get()
-    conn = sqlite3.connect(DB_PATH, timeout=30 if budget is None else budget / 1000)
-    try:
-        conn.row_factory = sqlite3.Row
-        register_catalog_functions(conn)
-        conn.create_function("person_name_key", 1, normalize_person_name_key, deterministic=True)
-        conn.create_function("person_name_sort_key", 1, person_name_sort_key, deterministic=True)
-        conn.create_function("person_search_text", 4, person_search_text, deterministic=True)
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute(f"PRAGMA busy_timeout = {5000 if budget is None else budget}")
-        conn.execute("PRAGMA foreign_keys = ON")
-    except BaseException:
-        conn.close()
-        raise
-    return conn
+def _open_connection() -> sqlite3.Connection:
+    return open_library_connection(DB_PATH)
 
 
 def _is_recoverable_database_error(exc: sqlite3.DatabaseError) -> bool:
@@ -320,19 +280,9 @@ def recover_database(exc: sqlite3.DatabaseError, context: str) -> Path | None:
     return archived_path
 
 
-def get_conn():
-    """Open a configured SQLite connection.
-
-    Returns:
-        SQLite connection with row mapping, WAL, and foreign keys enabled.
-    """
-    try:
-        return _open_connection()
-    except sqlite3.DatabaseError as exc:
-        if not _is_recoverable_database_error(exc) or has_pending_restore(Path(DB_PATH)):
-            raise
-        recover_database(exc, "connection open")
-        return _open_connection()
+def get_conn() -> sqlite3.Connection:
+    """Open a configured connection, leaving file recovery to initialization."""
+    return _open_connection()
 
 
 def _split_image_path(image_path: str):

@@ -249,7 +249,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Sicherung erstellen",
         text: "Wähle in der Desktop-Anwendung im Dateidialog aus, wo du die Sicherung speichern möchtest. Anschließend springst du mit „Sicherungsordner öffnen“ direkt dorthin. Prüfe beim Wiederherstellen anhand der Vorschau, ob du die richtige Bibliothek gewählt hast.",
-        note: "Die Sicherung enthält unter anderem Namen, Zuordnungen und Einstellungen. Sichere deine Fotodateien separat.",
+        note: "Die Sicherung enthält unter anderem Namen, Zuordnungen und Einstellungen. Sichere deine Fotodateien separat. Eine beschädigte Bibliothek wird im laufenden Betrieb nicht durch eine leere ersetzt.",
         anchors: ["backup"],
       },
     ],
