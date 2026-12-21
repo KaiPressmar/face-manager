@@ -65,6 +65,8 @@ Wähle unter **Bilder hinzufügen** mehrere Ordner auf einmal aus und starte mit
 
 Markiere zwei Fotos und wähle **Fotos vergleichen**. Bei einem Profilvergleich führt **Originalfotos vergleichen** direkt zu den beiden Bildern. Im Vergleich kannst du beide Originale einzeln zoomen oder **Zoom und Ausschnitt koppeln**. Das Rechtsklickmenü am Foto enthält die Aktionen für die aktuelle Auswahl. Unter **Gespeicherte Filter** kannst du wiederkehrende Foto- und Prüfsuchen benennen und erneut aufrufen.
 
+Ist ein Original nicht erreichbar, lädt der Vergleich für dieses Bild eine Vorschau. Das andere Foto bleibt nutzbar. Mit **Original erneut laden** versuchst du es für das betroffene Bild erneut.
+
 ![Zwei Originalfotos von Grace Hopper im Vergleich mit getrenntem Zoom und optionaler Kopplung](docs/screenshots/photo-comparison.webp)
 
 [Fotovergleich im schmalen Fenster](docs/screenshots/photo-comparison-compact.webp)
