@@ -261,6 +261,12 @@ def _add_media_revision(conn: sqlite3.Connection) -> None:
         conn.execute(f"CREATE TRIGGER {name} {condition} {_MEDIA_REVISION_BUMP}")
 
 
+def _add_import_folder_exclusions(conn: sqlite3.Connection) -> None:
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(import_source)")}
+    if "excluded_folders" not in columns:
+        conn.execute("ALTER TABLE import_source ADD COLUMN excluded_folders TEXT NOT NULL DEFAULT '[]'")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(2, "Record the embedding space of stored faces", _add_face_embedding_space),
     Migration(3, "Track photos whose analysis ended the app", _add_import_crash_tracking),
@@ -271,6 +277,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(7, "Ignore metadata retries that only relabel a missing capture time",
               _ignore_relabelled_missing_capture_times),
     Migration(8, "Count changes to face crops so browsers can keep them", _add_media_revision),
+    Migration(9, "Remember excluded subfolders of managed import sources", _add_import_folder_exclusions),
 )
 SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else BASELINE_SCHEMA_VERSION
 

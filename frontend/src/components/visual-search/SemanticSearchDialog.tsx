@@ -1,3 +1,4 @@
+import LoadingStatus from "../shared/LoadingStatus";
 import { useContext, useEffect, useId, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { imageThumbnailUrl } from "../../utils/api";
@@ -44,7 +45,7 @@ export default function SemanticSearchDialog({ scope, onClose }: {
   const partialResult = result && (result.coverage?.indexed !== undefined
     ? result.coverage.indexed < result.coverage.total : result.status.indexed < result.status.total);
   const { visible, hasMore, showMore, firstNewId } = useRevealedMatches(result?.items, result);
-  useModalFocus(dialog, onClose, !control.busy);
+  useModalFocus(dialog, onClose);
   // Load the search model and photo vectors while the user types, so the first search is quick.
   useEffect(() => { void warmSemanticSearch(); }, []);
   useEffect(() => {
@@ -89,9 +90,9 @@ export default function SemanticSearchDialog({ scope, onClose }: {
     <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby={title} className="visual-search-dialog">
       <header className="visual-search-dialog__header">
         <h2 id={title}>Fotos nach Inhalt suchen</h2>
-        <button ref={closeButton} type="button" className="secondary-button" disabled={control.busy} data-initial-focus={!canSearch || undefined} onClick={onClose}>Schließen</button>
+        <button ref={closeButton} type="button" className="secondary-button" data-initial-focus={!canSearch || undefined} onClick={onClose}>Schließen</button>
       </header>
-      {!control.status?.enabled && <SemanticSearchControls state={control} />}
+      {!control.status?.enabled && <SemanticSearchControls state={control} onLeave={onClose} />}
       {control.status?.enabled && <form className="semantic-search-form" onSubmit={(event) => {
         event.preventDefault();
         void run();
@@ -113,7 +114,7 @@ export default function SemanticSearchDialog({ scope, onClose }: {
         <button type="submit" className="primary-button" disabled={!canSearch || searching || !text.trim()}>Nach Inhalt suchen</button>
         {!canSearch && <p role="status">{preparationHint ?? "Sobald erste Fotos vorbereitet sind, kannst du sie durchsuchen."}</p>}
       </form>}
-      {searching && <p role="status">Fotos werden gesucht …</p>}
+      {searching && <LoadingStatus>Fotos werden gesucht …</LoadingStatus>}
       {error && <p role="alert">{error}</p>}
       {canSearch && result && <section className="visual-search-dialog__matches">
         <h3 ref={matchesHeading} tabIndex={-1}>Treffer</h3>
@@ -146,7 +147,7 @@ export default function SemanticSearchDialog({ scope, onClose }: {
       </section>}
       {control.status?.enabled && <details className="visual-search-dialog__settings">
         <summary>Inhaltssuche verwalten</summary>
-        <SemanticSearchControls state={control} />
+        <SemanticSearchControls state={control} onLeave={onClose} />
       </details>}
     </section>
   </div>;

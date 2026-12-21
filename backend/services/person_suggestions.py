@@ -836,6 +836,15 @@ def list_person_suggestions() -> list[dict]:
     return suggestions
 
 
+def read_person_suggestion_work_state() -> tuple[int, bool]:
+    """Read the desired group-suggestion generation without loading proposals."""
+    with closing(get_conn()) as conn:
+        row = conn.execute(
+            "SELECT generation, generation > processed_generation AS pending FROM person_suggestion_state WHERE id = 1"
+        ).fetchone()
+    return int(row["generation"]), bool(row["pending"])
+
+
 def get_person_suggestion_snapshot(
     *, person_id: int | None = None, limit: int | None = None,
 ) -> tuple[list[dict], bool, str, bool]:

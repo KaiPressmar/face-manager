@@ -23,6 +23,8 @@ export interface ImportSource {
   pending_path: string | null;
   auto_import_blocked: boolean;
   conflict_candidates?: ImportSourceConflict[];
+  excluded_folders?: string[];
+  known_folders?: string[];
 }
 
 export interface ImportSourcesSnapshot {
@@ -33,8 +35,9 @@ export interface ImportSourcesSnapshot {
 const base = `${API_BASE}/import-sources`;
 const sourcePath = (id: string) => `${base}/${encodeURIComponent(id)}`;
 
-export async function fetchImportSources(signal: AbortSignal): Promise<ImportSourcesSnapshot> {
-  return requestJson(base, { signal }, "Die Bilderordner konnten nicht geladen werden.");
+export async function fetchImportSources(signal: AbortSignal, includeFolders = false): Promise<ImportSourcesSnapshot> {
+  const url = includeFolders ? `${base}?include_folders=true` : base;
+  return requestJson(url, { signal }, "Die Bilderordner konnten nicht geladen werden.");
 }
 
 async function updateSource(url: string, method: "POST" | "PATCH", libraryId: string, data: object): Promise<ImportSource> {
@@ -50,6 +53,9 @@ export const registerImportSource = (path: string, libraryId: string) =>
 
 export const configureImportSource = (id: string, libraryId: string, settings: { auto_scan?: boolean; auto_import?: boolean }) =>
   updateSource(sourcePath(id), "PATCH", libraryId, settings);
+
+export const setImportSourceExclusion = (id: string, libraryId: string, relativePath: string, excluded: boolean) =>
+  updateSource(`${sourcePath(id)}/exclusions`, "PATCH", libraryId, { relative_path: relativePath, excluded });
 
 export const scanImportSource = (id: string, libraryId: string, importNew: boolean) =>
   updateSource(`${sourcePath(id)}/scan`, "POST", libraryId, importNew ? { import_new: true } : {});

@@ -22,6 +22,7 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
   const people = [anna, ben, carla, dora];
   let serverSortsByCount = false;
   let batchReady = false;
+  let suggestionState = "waiting";
   const entry = (item, groupOffset, groupLimit) => {
     const groups = item.groups.map(([cluster_id, ids]) => [cluster_id, ids.filter((id) => !item.gone.has(id))])
       .filter(([, ids]) => ids.length)
@@ -47,6 +48,11 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
   const doraWrite = new Promise((resolve) => { releaseDoraWrite = resolve; });
 
   try {
+    const library = await (await page.request.get(webBase + '/api/library-identity')).json();
+    await page.route('**/api/person-suggestions/status', (route) => route.fulfill({
+      json: { library_id: library.library_id, generation: 1, state: suggestionState,
+        ...(suggestionState === 'waiting' && { reason: 'import' }) },
+    }));
     // Per-group proposals stay empty, so the batch is the only content of "Vorschläge".
     await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) => route.fulfill({
       headers: { 'X-Person-Suggestions-Pending': '0', 'X-Person-Suggestions-Reviewable': '1' }, json: [],
@@ -122,12 +128,20 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     // While the suggestions are computed the wait is explained honestly, and announced as a status.
     await page.goto(`${webBase}/#/gesichter-pruefen`);
     const pending = page.locator('.person-batch-review__pending');
-    await pending.getByRole('heading', { name: 'Vorschläge werden berechnet …' }).waitFor();
+    await pending.getByRole('heading', { name: 'Vorschläge sind noch nicht bereit' }).waitFor();
     const waitText = pending.getByRole('status');
     await waitText.waitFor();
-    assert.match(await waitText.innerText(), /Bei großen Bibliotheken dauert das bis zu eine Minute/);
+    assert.match(await waitText.innerText(), /stehen zur Aktualisierung an/);
+    await pending.getByRole('button', { name: 'In Aktivitäten ansehen' }).press('Enter');
+    const panel = page.getByRole('region', { name: 'Aktivitäten', exact: true });
+    const suggestionTask = panel.locator('[data-activity-task="library:person-suggestions"]');
+    await suggestionTask.and(page.locator(':focus')).waitFor();
+    await suggestionTask.getByText('Wartet, bis die Importe abgeschlossen sind.', { exact: true }).waitFor();
+    suggestionState = 'idle';
+    await suggestionTask.waitFor({ state: 'hidden' });
+    await panel.getByRole('button', { name: 'Aktivitäten schließen' }).and(page.locator(':focus')).click();
     batchReady = true;
-    await page.reload();
+    await pending.getByRole('button', { name: 'Status erneut prüfen' }).click();
     const modes = page.getByRole('group', { name: 'Vorschläge anzeigen' });
     await modes.getByRole('button', { name: /Pro Person/ }).and(page.locator('[aria-pressed="true"]')).waitFor();
     const card = page.locator('[data-person-batch="1"]');

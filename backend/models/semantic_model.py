@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import BinaryIO, ContextManager
+from typing import BinaryIO, ContextManager, Literal
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
@@ -86,7 +86,12 @@ class _ModelRedirects(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def download_semantic_model(data_root: Path) -> None:
+ModelTransferPhase = Literal["transferring", "installing"]
+
+
+def download_semantic_model(
+    data_root: Path, on_progress: Callable[[ModelTransferPhase, int], None] | None = None,
+) -> None:
     """Fetch only the advertised first-party archive and run the local installer."""
     data_root.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + _DOWNLOAD_TIMEOUT
@@ -107,6 +112,8 @@ def download_semantic_model(data_root: Path) -> None:
             if response.headers.get("Content-Encoding", "identity").lower() != "identity":
                 raise SemanticModelDownloadError("Die Modellquelle liefert ein unerwartetes Dateiformat.")
             received = 0
+            if on_progress is not None:
+                on_progress("transferring", received)
             read_chunk = getattr(response, "read1", response.read)
             while True:
                 try:
@@ -121,6 +128,10 @@ def download_semantic_model(data_root: Path) -> None:
                 if received > SEMANTIC_ARCHIVE_BYTES:
                     raise SemanticModelDownloadError("Die heruntergeladene Datei ist zu groß.")
                 archive.write(chunk)
+                if on_progress is not None:
+                    on_progress("transferring", received)
+        if on_progress is not None and received == SEMANTIC_ARCHIVE_BYTES:
+            on_progress("installing", received)
         install_semantic_model(data_root, archive)
 
 

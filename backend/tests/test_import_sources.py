@@ -15,10 +15,12 @@ from fastapi import HTTPException
 
 from backend.api.import_sources import _edit
 from backend.db import schema
+from backend.services.folder_exclusions import FolderExclusions
 from backend.services.import_queue import ImportQueue
 from backend.services import import_sources
 from backend.services.import_sources import ImportSources
 from backend.services.photo_identity import file_identity
+from backend.services.pipeline import ImportProcessor
 from backend.services.shared_sync_worker import run_request
 from backend.services.source_availability import (
     SOURCE_WITNESS_LIMIT, VerifiedSourcePhoto, load_photo_source_expectation, probe_photo_source,
@@ -83,6 +85,94 @@ class ImportSourcesTest(unittest.TestCase):
         result = self.run_next()
         self.assertEqual((result["status"], result["scanned_files"]), ("completed", 0))
         self.enqueue.assert_not_called()
+
+    def test_missing_nested_branch_stays_excluded_after_restart(self):
+        original = self.root / "Year" / "Trip" / "nested" / "retained.jpg"
+        image_id = self.add_photo(original)
+        original.unlink()
+        self.root.rename(self.directory / "Offline")
+        result = self.sources.set_exclusion(self.source_id, "Year/Trip", excluded=True)
+        self.assertIn("Year/Trip/nested", result["known_folders"])
+        self.assertEqual(result["excluded_folders"], ["Year/Trip"])
+
+        schema.init_db(scan_sources=False)
+        (self.directory / "Offline").rename(self.root)
+        original.write_bytes(b"photo bytes")
+        excluded_photo = original.parent / "other.jpg"
+        included_photo = self.root / "Year" / "Trip-previous" / "included.jpg"
+        included_photo.parent.mkdir()
+        excluded_photo.write_bytes(b"not imported")
+        included_photo.write_bytes(b"next import candidate")
+        self.sources.schedule(self.source_id, import_new=True)
+        result = self.run_next()
+        self.assertEqual((result["scanned_files"], result["unavailable_files"]), (1, 0))
+        self.assertEqual(self.enqueue.call_args.kwargs["retry_paths"], [
+            {"path": str(included_photo), "kind": "image_unavailable"},
+        ])
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual(conn.execute("SELECT id FROM image").fetchone()[0], image_id)
+            self.assertEqual(conn.execute("SELECT path FROM image_location").fetchone()[0], str(original))
+
+        self.sources.set_exclusion(self.source_id, "Year/Trip", excluded=False)
+        self.sources.schedule(self.source_id)
+        self.assertEqual(self.run_next()["scanned_files"], 3)
+
+    def test_existing_version_eight_library_gains_exclusions_without_losing_sources(self):
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("ALTER TABLE import_source DROP COLUMN excluded_folders")
+            conn.execute("PRAGMA user_version = 8")
+        schema.init_db(scan_sources=False)
+        self.assertEqual(self.sources.list()[0]["id"], self.source_id)
+        self.assertEqual(self.sources.list()[0]["excluded_folders"], [])
+        self.assertEqual(
+            self.sources.set_exclusion(self.source_id, "missing/folder", excluded=True)["excluded_folders"],
+            ["missing/folder"],
+        )
+
+    def test_excluded_branch_is_not_scanned_or_retried_through_a_nested_source(self):
+        nested_root = self.root / "Year"
+        excluded_photo = nested_root / "Trip" / "blocked.jpg"
+        included_photo = nested_root / "Trip-previous" / "included.jpg"
+        for photo in (excluded_photo, included_photo):
+            photo.parent.mkdir(parents=True)
+            photo.write_bytes(b"photo")
+        self.sources.register(str(nested_root))
+        self.sources.set_exclusion(self.source_id, "Year/Trip", excluded=True)
+        with closing(schema.get_conn()) as conn:
+            excluded = FolderExclusions.load(conn).at_root(str(nested_root))
+        self.assertEqual(ImportProcessor._find_images(nested_root, excluded=excluded), [included_photo])
+        self.assertEqual(ImportProcessor._retry_images(
+            nested_root, [
+                {"path": str(excluded_photo), "kind": "image_unavailable"},
+                {"path": str(nested_root), "kind": "directory_unavailable"},
+            ], Mock(), Event(), excluded=excluded,
+        ), [included_photo])
+
+    def test_import_through_symlink_applies_real_sources_exclusion(self):
+        excluded_photo = self.root / "Trip" / "blocked.jpg"
+        excluded_photo.parent.mkdir()
+        excluded_photo.write_bytes(b"photo")
+        alias = self.directory / "Alias"
+        try:
+            alias.symlink_to(self.root, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"Cannot create a directory link on this system: {error}")
+        self.sources.set_exclusion(self.source_id, "Trip", excluded=True)
+        with closing(schema.get_conn()) as conn:
+            excluded = FolderExclusions.load(conn).at_root(str(alias))
+        self.assertTrue(excluded(str(alias / "Trip")))
+        self.assertEqual(ImportProcessor._find_images(alias, excluded=excluded), [])
+
+    def test_exclusion_validates_relative_path_and_preserves_a_running_scan(self):
+        for invalid in ("", "/", "Year/../Trip", "C:/Trip", "\\server\\share"):
+            with self.subTest(path=invalid), self.assertRaises(ValueError):
+                self.sources.set_exclusion(self.source_id, invalid, excluded=True)
+        self.sources.schedule(self.source_id)
+        job = self.sources._next()
+        with self.assertRaisesRegex(ValueError, "laufende"):
+            self.sources.set_exclusion(self.source_id, "Trip", excluded=True)
+        self.sources._scan(*job)
+        self.assertEqual(self.sources.list()[0]["excluded_folders"], [])
 
     def test_scan_dispatch_retries_busy_writer_without_logging_a_failure(self):
         retry = Event()
@@ -442,6 +532,28 @@ class ImportSourcesTest(unittest.TestCase):
         self.assertEqual(self.queue.snapshot()["jobs"][0]["folder_path"], str(destination))
         with closing(schema.get_conn()) as conn:
             self.assertEqual(conn.execute("SELECT path FROM image_location").fetchone()[0], str(destination / "A" / "photo.jpg"))
+
+    def test_relinked_source_keeps_exclusion_and_reconciles_old_locations_when_reincluded(self):
+        included_file = self.root / "keep.jpg"
+        excluded_file = self.root / "Trip" / "old.jpg"
+        self.add_photo(included_file, b"preserved")
+        excluded_id = self.add_photo(excluded_file, b"excluded")
+        self.sources.set_exclusion(self.source_id, "Trip", excluded=True)
+        destination = self.directory / "New place"
+        self.root.rename(destination)
+        self.sources.relink(self.source_id, str(destination), confirm=False)
+        preview = self.run_next()
+        self.assertEqual(preview["relinked_files"], 1)
+        self.sources.relink(self.source_id, str(destination), confirm=True)
+        result = self.run_next()
+        self.assertEqual(result["excluded_folders"], ["Trip"])
+        self.assertEqual(result["relinked_files"], 1)
+        self.sources.set_exclusion(self.source_id, "Trip", excluded=False)
+        self.sources.schedule(self.source_id)
+        self.assertEqual(self.run_next()["relinked_files"], 1)
+        with closing(schema.get_conn()) as conn:
+            row = conn.execute("SELECT path FROM image_location WHERE image_id = ?", (excluded_id,)).fetchone()
+            self.assertEqual(row[0], str(destination / "Trip" / "old.jpg"))
 
     def test_offline_and_cancelled_previews_keep_the_source(self):
         self.add_photo(self.root / "known.jpg")

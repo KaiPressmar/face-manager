@@ -224,4 +224,4 @@ class LanConfigTests(unittest.TestCase):
         protocol.end_session()
 
         protocol.close.assert_called_once_with()
-        protocol._http.send_data.assert_called_once()
+        protocol._http.send_data.assert_called_once_with(0, bytes.fromhex("6843040000019a"), end_stream=True)

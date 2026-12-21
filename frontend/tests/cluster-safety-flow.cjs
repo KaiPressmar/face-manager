@@ -311,10 +311,9 @@ async function suggestionModeStaysWhileInUse(browser, errors, newPage, webBase) 
     const modes = page.getByRole('group', { name: 'Vorschläge anzeigen' });
     const groupsMode = modes.getByRole('button', { name: /^Einzelne Gruppen/ });
     await groupsMode.and(page.locator('[aria-pressed="true"]')).waitFor();
-    await modes.getByRole('button', { name: 'Pro Person wird berechnet …', exact: true }).waitFor();
-    // The wait is announced honestly: in large libraries Pro Person can take up to a minute (#317).
-    await page.getByRole('status').filter({ hasText: 'Pro Person wird noch berechnet. In großen Bibliotheken kann das bis zu einer Minute dauern. '
-      + 'Bis dahin kannst du hier unter „Einzelne Gruppen“ schon Vorschläge prüfen.' }).waitFor();
+    await modes.getByRole('button', { name: 'Pro Person noch nicht bereit', exact: true }).waitFor();
+    // Pending is not proof of running work; the individual group list remains usable.
+    await page.getByRole('status').filter({ hasText: 'Die Vorschläge unter „Pro Person“ stehen zur Aktualisierung an. Einzelne Gruppen kannst du schon prüfen.' }).waitFor();
     const proposal = page.getByRole('button', { name: 'Vorschlag für Anna Beispiel prüfen', exact: true });
     await proposal.hover();
     await page.mouse.wheel(0, 40);

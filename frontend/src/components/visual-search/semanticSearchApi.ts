@@ -1,10 +1,19 @@
 import { API_BASE, readApiError } from "../../utils/api";
 import type { VisualSearchResult, VisualSearchStatus } from "./visualSearchApi";
 
+export interface SemanticModelOperation {
+  id: string;
+  method: "download" | "file";
+  phase: "connecting" | "transferring" | "installing";
+  received_bytes: number;
+  total_bytes: number;
+}
+
 export interface SemanticSearchStatus extends VisualSearchStatus {
   model_installed: boolean;
   model_health?: "missing" | "damaged" | "ready";
   model_bytes: number;
+  model_operation?: SemanticModelOperation;
 }
 
 export interface SemanticSearchResult extends VisualSearchResult {

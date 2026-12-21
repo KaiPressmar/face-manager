@@ -591,6 +591,7 @@ const FullscreenImageGallery: React.FC<FullscreenImageGalleryProps> = ({
               {isDeleting ? "Wird entfernt …" : "Aus Bibliothek entfernen"}
             </button>
             <p id={`${detailsId}-danger`}>Die Originaldatei bleibt am Speicherort.</p>
+            <a href="#/einstellungen/speicherorte" onClick={onClose}>Bibliotheksweite Speicherortprüfung öffnen</a>
           </div>
         )}
       </section>

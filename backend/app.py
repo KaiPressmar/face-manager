@@ -1153,6 +1153,7 @@ _VISUAL_FOREGROUND_PREFIXES = (
 )
 _VISUAL_BACKGROUND_POLLING = {
     "/api/assignment-review/status", "/api/maintenance/image-paths", "/api/database/export-status",
+    "/api/person-suggestions/status",
 }
 
 
@@ -3183,6 +3184,8 @@ app.include_router(create_suggestions_router(
     notify_clusters_changed=notify_clusters_changed,
     mark_cluster_assignments_dirty=mark_cluster_assignments_dirty,
     reset_import_resources=reset_import_resources,
+    suggestion_worker_active=lambda: person_suggestion_worker.active,
+    suggestion_import_blocked=lambda: bool(_imports_finalizing) or import_queue.has_work(include_paused=False),
 ))
 
 
