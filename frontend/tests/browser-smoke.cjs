@@ -2380,7 +2380,7 @@ async function denseJourneyReview(browser, errors) {
     const png = fs.readFileSync(await (await download).path());
     assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [2400, 1600]);
     assert.equal(png.readUInt32BE(png.indexOf(Buffer.from('pHYs')) + 4), 9449);
-    await album.getByText('PNG erstellt.', { exact: true }).waitFor();
+    await album.getByText('PNG-Download wurde gestartet.', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     if (multiPage) await page.getByRole('button', { name: 'Entwurf verwerfen', exact: true }).click();
     await album.waitFor({ state: 'hidden' });
