@@ -57,6 +57,7 @@ Requests, nicht in diese Versionshinweise.
 - Unter „Ohne Namen“ erscheint dieselbe Gruppe nicht mehr doppelt in der Liste.
 - Die automatische Neuordnung der Gesichtsgruppen bricht nicht mehr ab, wenn du währenddessen Gesichter zuordnest.
 - Neue Gruppen zeigen wieder „Wird einsortiert …“, solange Face Manager sie einsortiert.
+- Wenn du einem Gerät den WLAN-Zugriff entziehst, wird die offene Verbindung zuverlässig beendet.
 
 
 ## [0.30.0] - 2026-12-12
