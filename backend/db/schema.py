@@ -8,7 +8,6 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ..services.library_recovery import has_pending_restore
 from ..services.person_names import (
     normalize_person_name_key,
     person_name_sort_key as person_name_sort_key,
@@ -281,19 +280,9 @@ def recover_database(exc: sqlite3.DatabaseError, context: str) -> Path | None:
     return archived_path
 
 
-def get_conn():
-    """Open a configured SQLite connection.
-
-    Returns:
-        SQLite connection with row mapping, WAL, and foreign keys enabled.
-    """
-    try:
-        return _open_connection()
-    except sqlite3.DatabaseError as exc:
-        if not _is_recoverable_database_error(exc) or has_pending_restore(Path(DB_PATH)):
-            raise
-        recover_database(exc, "connection open")
-        return _open_connection()
+def get_conn() -> sqlite3.Connection:
+    """Open a configured connection, leaving file recovery to initialization."""
+    return _open_connection()
 
 
 def _split_image_path(image_path: str):

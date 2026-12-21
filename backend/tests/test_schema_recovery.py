@@ -72,6 +72,19 @@ class SchemaRecoveryTest(unittest.TestCase):
             self.assertEqual(db_path.read_bytes(), b"broken")
             self.assertFalse(db_path.with_name("recovery").exists())
 
+    def test_opening_corrupt_library_does_not_replace_it(self):
+        broken_content = b"synthetic invalid sqlite database"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "database.sqlite"
+            db_path.write_bytes(broken_content)
+            with patch.object(schema, "DB_PATH", str(db_path)):
+                for _ in range(2):
+                    with self.assertRaises(sqlite3.DatabaseError):
+                        with closing(schema.get_conn()):
+                            self.fail("Opening a corrupt library returned a connection")
+                    self.assertEqual(db_path.read_bytes(), broken_content)
+                    self.assertFalse((db_path.parent / "recovery").exists())
+
     def test_init_db_preserves_current_content_hash_index_on_startup(self):
         statements = []
         with tempfile.TemporaryDirectory() as temp_dir, patch.object(
