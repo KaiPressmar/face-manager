@@ -9,6 +9,21 @@ from backend.db import schema
 
 
 class SchemaRecoveryTest(unittest.TestCase):
+    def test_startup_archives_corrupt_library_and_creates_an_initialized_replacement(self):
+        broken_content = b"synthetic invalid sqlite database"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "database.sqlite"
+            db_path.write_bytes(broken_content)
+            with patch.object(schema, "DB_PATH", str(db_path)), self.assertLogs(schema.logger, level="ERROR"):
+                schema.init_db(scan_sources=False)
+
+            archives = list((db_path.parent / "recovery").glob("database.corrupt-*.sqlite"))
+            self.assertEqual(len(archives), 1)
+            self.assertEqual(archives[0].read_bytes(), broken_content)
+            with closing(sqlite3.connect(db_path)) as conn:
+                self.assertEqual(conn.execute("PRAGMA quick_check").fetchone()[0], "ok")
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 0)
+
     def test_recover_database_moves_broken_db_and_sidecars(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             db_path = Path(temp_dir) / "database.sqlite"
