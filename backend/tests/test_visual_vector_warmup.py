@@ -19,10 +19,10 @@ class VectorWarmupTest(TextSearchCacheTest):
             self.photo(f"w{index}", (200 - index * 40, 10, 10))
         self.service.set_enabled(True)
         self.index_all()
+        # Finish the worker's post-index warm-up before testing warm-up by hand.
+        self.assertTrue(self.service.stop())
         self.service._vector_cache.clear()
         self.service._warm_key = None
-        self.service.set_paused(False)
-        self.service.set_paused(True)
 
     def resume(self):
         self.service._paused = False
