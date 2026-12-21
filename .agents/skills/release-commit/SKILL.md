@@ -174,13 +174,16 @@ pr_head=$(gh pr view <pr-number> --json headRefOid --jq .headRefOid)
 gh pr checks <pr-number> --watch --fail-fast
 ```
 
-Proceed only after `Metadata and scripts`, `Backend`, and `Frontend` are all
-present and successful for that head, and no other applicable check failed or
-remains pending. Confirm `headRefOid` still equals the captured SHA after
-verifying the checks. Missing, skipped, cancelled, or failed expected checks are not
-success. If checks have not appeared yet, wait for their registration; do not
-merge on an empty check list. After any push or head change, repeat verification.
-Do not use `--required` alone: repository protection may omit expected checks.
+For `develop`, proceed only after `Develop integration` and `Metadata and
+scripts` are successful, and no other applicable check has failed or remains
+pending. The integration check verifies every selected job; deliberately
+unselected jobs may skip. For the one PR introducing this gate, require the
+full selected suite as well. Release PRs into `main` still need all release
+checks, including `Metadata and scripts`, `Backend`, and `Frontend`.
+Confirm `headRefOid` still equals the captured SHA after verification. If
+checks have not appeared yet, wait for registration; do not merge on an empty
+list. After any head change, repeat verification. Do not use `--required`
+alone: repository protection may omit applicable checks.
 
 ```bash
 gh pr merge <pr-number> --squash --auto --match-head-commit "$pr_head"
