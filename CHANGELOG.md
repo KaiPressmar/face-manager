@@ -51,6 +51,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Behoben
 
+- In sehr kleinen Fenstern ist das erste Foto im Personenprofil wieder erreichbar, ohne vorher zu scrollen.
 - Unter „Ohne Namen“ zeigen Überschrift, Gesichter und Aktionen nach einer Zuordnung oder nach dem Umsortieren der Liste wieder dieselbe Gruppe.
 - Hintergrundaufgaben bleiben in Containern oder Diensten mit Speicherlimit nicht mehr dauerhaft auf „Pausiert“ stehen.
 - Fotos, die über verknüpfte Ordner (Symlinks) mehrfach gefunden wurden, erscheinen nach dem Start, einem Import oder einer Wiederherstellung nur noch einmal.
