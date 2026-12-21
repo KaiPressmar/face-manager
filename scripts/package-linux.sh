@@ -38,9 +38,9 @@ vendor="$app_dir/vendor"
 mkdir -p "$staging/DEBIAN" "$vendor"
 
 # Build the frontend away from any running development server or other build.
-cp "$project_root/VERSION" "$work_dir/VERSION"
+cp "$project_root/"{VERSION,LICENSE} "$work_dir/"
 mkdir "$work_dir/frontend"
-cp -a "$project_root/frontend/"{index.html,package.json,package-lock.json,public,src,tsconfig.json,vite.config.js} "$work_dir/frontend/"
+cp -a "$project_root/frontend/"{index.html,package.json,package-lock.json,public,src,tsconfig.json,vite.config.js,license-notices.js,licenses} "$work_dir/frontend/"
 npm --prefix "$work_dir/frontend" ci --no-audit --no-fund
 npm --prefix "$work_dir/frontend" run build -- --outDir "$app_dir/frontend/dist"
 

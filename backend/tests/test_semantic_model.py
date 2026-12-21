@@ -259,10 +259,10 @@ class SemanticModelTest(unittest.TestCase):
                 ("installing", len(self.zipped)),
             ])
             installed = next(self.root.rglob("image.onnx"))
-            self.assertEqual(open_response.call_args.args[0].full_url, semantic_model._DOWNLOAD_URL)
-            self.assertRegex(semantic_model._DOWNLOAD_URL, r"/face-manager/[0-9a-f]{40}/model-assets/")
+            self.assertEqual(open_response.call_args.args[0].full_url, semantic_model.SEMANTIC_ARCHIVE_URL)
+            self.assertRegex(semantic_model.SEMANTIC_ARCHIVE_URL, r"/face-manager/[0-9a-f]{40}/model-assets/")
             self.assertEqual(semantic_model.semantic_model_health(self.root), "ready")
-            for error in (semantic_model.SemanticModelError, semantic_model.SemanticModelError,
+            for error in (semantic_model.SemanticModelDownloadError, semantic_model.SemanticModelError,
                           semantic_model.SemanticModelDownloadError):
                 with self.assertRaises(error):
                     semantic_model.download_semantic_model(self.root)
@@ -315,6 +315,7 @@ class SemanticModelTest(unittest.TestCase):
         response = asyncio.run(upload(RawUpload([self.zipped[:23], self.zipped[23:]])))
         self.assertEqual(response, {
             "enabled": False, "model_installed": True, "model_health": "ready", "model_bytes": len(self.zipped),
+            "model_download_url": semantic_model.SEMANTIC_ARCHIVE_URL,
         })
         next(self.root.rglob("image.onnx")).write_bytes(b"other")
         self.assertEqual(status()["model_health"], "damaged")

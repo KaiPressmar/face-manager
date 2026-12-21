@@ -30,12 +30,12 @@ SEMANTIC_ENCODER_VERSION = "siglip2-base-patch16-224-block-int8-124a5ea25819"
 SEMANTIC_ARCHIVE_BYTES = 377_366_538
 SEMANTIC_ARCHIVE_SHA256 = "124a5ea25819f276ac9cd1cfe43a82a73e5c14f7f171b5841378a8e2014e320d"
 SEMANTIC_ARCHIVE_FILENAME = f"siglip2-base-224-block-int8-{SEMANTIC_ARCHIVE_SHA256[:12]}.zip"
-_DOWNLOAD_URL = (
+SEMANTIC_ARCHIVE_URL = (
     "https://media.githubusercontent.com/media/KaiPressmar/face-manager/"
     "2912872c15560f472343ad0cc7dc08b3cfaebbbf/model-assets/"
     + SEMANTIC_ARCHIVE_FILENAME
 )
-_DOWNLOAD_TIMEOUT = 300
+_DOWNLOAD_TIMEOUT = 1800
 _IMAGE = "models/image.onnx"
 _TEXT = "models/text.onnx"
 _TOKENIZER = "tokenizer/tokenizer.json"
@@ -95,7 +95,7 @@ def download_semantic_model(
     """Fetch only the advertised first-party archive and run the local installer."""
     data_root.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + _DOWNLOAD_TIMEOUT
-    request = Request(_DOWNLOAD_URL, headers={
+    request = Request(SEMANTIC_ARCHIVE_URL, headers={
         "User-Agent": "Face Manager model download",
         "Accept-Encoding": "identity",
     })
@@ -130,7 +130,9 @@ def download_semantic_model(
                 archive.write(chunk)
                 if on_progress is not None:
                     on_progress("transferring", received)
-        if on_progress is not None and received == SEMANTIC_ARCHIVE_BYTES:
+        if received != SEMANTIC_ARCHIVE_BYTES:
+            raise SemanticModelDownloadError("Der Download des Modellpakets wurde unterbrochen.")
+        if on_progress is not None:
             on_progress("installing", received)
         install_semantic_model(data_root, archive)
 

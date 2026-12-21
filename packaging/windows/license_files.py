@@ -45,6 +45,9 @@ def collect_license_files() -> list[tuple[str, str]]:
 
 def validate_license_bundle(app_dir: Path, contents_directory: str = "_internal") -> None:
     internal = app_dir / contents_directory
+    frontend = internal / "frontend" / "dist" / "LICENSES.txt"
+    if not frontend.is_file() or frontend.stat().st_size == 0:
+        raise RuntimeError("Missing frontend license texts in the Windows bundle")
     root = internal / LICENSES_DIRECTORY
     for name in REQUIRED:
         folders = [

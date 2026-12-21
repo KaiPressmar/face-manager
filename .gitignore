@@ -16,3 +16,5 @@ backend/db/thumbnails/*
 backend/db/preview-cache-policy.json
 backend/db/.preview-cache-policy.lock
 backend/db/.preview-cache-policy-*
+/backend/db/semantic-models/
+/backend/db/semantic-search-settings.json
