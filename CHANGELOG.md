@@ -10,6 +10,7 @@ Requests, nicht in diese Versionshinweise.
 ### Neu
 
 - Unter „Bilder → Ordner verwalten“ kannst du einzelne Unterordner vom Import ausschließen und wieder einbeziehen, auch wenn sie gerade nicht erreichbar sind.
+- In der Ordnerverwaltung kannst du bereits importierte Fotos eines Zweigs aus der Bibliothek ausblenden und wieder einblenden, ohne Dateien oder Zuordnungen zu löschen. Die Vorschau zeigt dir, welche Fotos betroffen sind.
 - Unter „Bilder“ springst du über die Zeitleiste (nach Dateidatum) oder die Monatsauswahl direkt zu einem Zeitraum, und „Nur Monat anzeigen“ beschränkt die Liste darauf. „Alle N Treffer wählen“ wählt bis zu 2.000 Treffer einer Suche, nicht nur die bisher gezeigten.
 - Im Personenprofil listet „Abgelehnte Vorschläge“ alle Gesichter, die du mit „Nicht diese Person“ abgelehnt hast. Dort nimmst du eine Ablehnung zurück. Über das Profil öffnest du außerdem „Bilder“ mit dieser Person als Filter.
 - Ist für eine Person noch kein Gesicht bestätigt, zeigt „Unsicherste zuerst“ unter „Als typisch verwendet“, womit Face Manager vergleicht. Mit „Das ist …“ und dem Namen der Person bestätigst du mit einem Klick die richtige Gruppe.
@@ -18,7 +19,8 @@ Requests, nicht in diese Versionshinweise.
 ### Verbessert
 
 - „Aktivitäten“ zeigt beim Installieren des Suchmodells den Übertragungsfortschritt und führt zur Inhaltssuche zurück.
-- Wenn Sammelvorschläge noch nicht bereit sind, kannst du den Stand erneut prüfen und inzwischen einzelne Gruppen ansehen.
+- Bei Gesichtsvorschlägen siehst du, ob sie auf laufende Importe warten oder schon berechnet werden. Unter „Aktivitäten“ kommst du direkt zu den Vorschlägen und kannst vorhandene Ergebnisse inzwischen prüfen.
+- Unter „Aktivitäten“ findest du auch laufende Sicherungen, Wiederherstellungen und längere Sammelumbenennungen sowie den Weg zurück zur passenden Ansicht.
 - „Pro Person“ fragt vor dem Zuordnen nach, wenn viele der ausgewählten Gesichter in Gruppen liegen, die du noch nicht gesehen hast, und bietet an, nur die geladenen zuzuordnen. Mit „Zu den Gesichtern“ springst du per Tastatur direkt zur ersten Gruppe, und die Aktionsleiste verdeckt in niedrigen Fenstern oder bei starker Vergrößerung keine Gesichter mehr.
 - Nach einer Zuordnung nimmst du sie direkt in der Erfolgsmeldung mit „Zuordnung rückgängig“ zurück. Unter „Ohne Namen“ ist danach „Ganze Gruppe auswählen“ der nächsten Gruppe sofort bereit, und passt beim Tippen genau eine Person, übernimmt Enter ihren Namen.
 - Unter „Vorschläge“ springt die Ansicht nicht mehr von „Einzelne Gruppen“ zu „Pro Person“, während du dort arbeitest. Ein Hinweis bietet den Wechsel an.

@@ -3,6 +3,8 @@ import { usePersonName } from "../../utils/personNames";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { faceCropUrl } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
+import { beginOperationActivity } from "../import/operationActivity";
+import OperationActivityLink from "../import/OperationActivityLink";
 import {
   addArchiveRepairSnapshot, applyArchiveRepair, inspectArchiveRepair, undoArchiveRepair,
   type ArchiveRepairCandidate, type ArchiveRepairPreview,
@@ -67,8 +69,12 @@ export default function ArchiveRepair({ active }: { active: boolean }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [confirmation, setConfirmation] = useState<"apply" | "undo">();
-  const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
+  const [phase, setPhase] = useState<"inspect" | "apply" | "undo" | "add">();
+  const [feedback, setFeedback] = useState<{
+    text: string; error?: boolean; previewFailed?: boolean;
+  }>();
+  const [activityId, setActivityId] = useState<string>();
+  const busy = phase !== undefined;
   const inFlight = useRef(false);
   const snapshotInput = useRef<HTMLInputElement>(null);
   const [scanNumber, setScanNumber] = useState(0);
@@ -76,8 +82,9 @@ export default function ArchiveRepair({ active }: { active: boolean }) {
   const run = async (action: "inspect" | "apply" | "undo", file?: File) => {
     if (inFlight.current) return;
     inFlight.current = true;
-    setBusy(true);
+    setPhase(file ? "add" : action);
     setFeedback(undefined);
+    setActivityId(undefined);
     setConfirmation(undefined);
     let success = "";
     try {
@@ -93,30 +100,59 @@ export default function ArchiveRepair({ active }: { active: boolean }) {
         await undoArchiveRepair(preview.latest_batch.batch_id);
         success = "Die letzte Korrektur wurde rückgängig gemacht.";
       }
-      setSelected([]);
-      setPreview(undefined);
-      setPreview(await inspectArchiveRepair());
-      setScanNumber((number) => number + 1);
-      setVisibleCount(PAGE_SIZE);
       if (success) setFeedback({ text: success });
     } catch (error) {
+      const unknown = (action === "apply" || action === "undo") && (error instanceof TypeError || error instanceof SyntaxError);
+      if (unknown) {
+        setSelected([]);
+        setPreview(undefined);
+        setFeedback({ error: true, previewFailed: true,
+          text: "Der Ausgang der Korrektur ist noch unklar. Lade die Vorschau neu, bevor du erneut etwas änderst." });
+      } else {
+        setFeedback({ error: true, text: error instanceof Error ? error.message : "Die Änderung ist fehlgeschlagen." });
+      }
+      inFlight.current = false;
+      setPhase(undefined);
+      return;
+    }
+
+    setPhase("inspect");
+    setSelected([]);
+    setPreview(undefined);
+    const activity = beginOperationActivity({
+      title: "Frühere Zuordnungen prüfen",
+      summary: "Sicherungen werden mit der Bibliothek verglichen …",
+      target: { page: "settings", settingsSection: "archivkorrektur" },
+      linkLabel: "Vergleich ansehen",
+    });
+    setActivityId(activity.id);
+    try {
+      const next = await inspectArchiveRepair();
+      setPreview(next);
+      setScanNumber((number) => number + 1);
+      setVisibleCount(PAGE_SIZE);
+      activity.complete(countWithLabel(next.checked_backups, "Sicherung verglichen", "Sicherungen verglichen") + ".");
+    } catch (error) {
       const reason = error instanceof Error ? error.message : "Die Prüfung ist fehlgeschlagen.";
-      setFeedback({ error: true, text: success ? `${success} ${reason}` : reason });
+      const explanation = success ? `${success} Die Vorschau konnte nicht neu geladen werden.` : "Der Sicherungsvergleich konnte nicht geladen werden.";
+      activity.fail(explanation);
+      setFeedback({ error: true, previewFailed: true, text: `${explanation} ${reason}` });
     } finally {
       inFlight.current = false;
-      setBusy(false);
+      setPhase(undefined);
     }
   };
 
   return <section className="settings-card">
-    <h3 id="settings-archive" tabIndex={-1} className="settings-card__title">Aussortierte Gesichter prüfen</h3>
+    <h3 id="settings-archivkorrektur" tabIndex={-1} className="settings-card__title">Aussortierte Gesichter prüfen</h3>
     <p className="settings-card__copy">
       Face Manager korrigiert eindeutige Widersprüche beim Öffnen der Bibliothek.
       Eine frühere Sicherung kann zeigen, welche weiteren Gesichter damals aussortiert waren.
     </p>
     <div className="settings-actions">
       <button type="button" className="secondary-button" disabled={busy} onClick={() => void run("inspect")}>
-        {busy ? "Zuordnungen werden geprüft …" : "Sicherungen nach früheren Zuordnungen durchsuchen"}
+        {phase === "inspect" ? "Zuordnungen werden geprüft …" : feedback?.previewFailed
+          ? "Vorschau erneut laden" : "Sicherungen nach früheren Zuordnungen durchsuchen"}
       </button>
       <button type="button" className="secondary-button" disabled={busy} onClick={() => snapshotInput.current?.click()}>
         Eigene Sicherung vergleichen
@@ -128,8 +164,11 @@ export default function ArchiveRepair({ active }: { active: boolean }) {
           if (file) void run("inspect", file);
         }} />
     </div>
+    {phase && phase !== "inspect" && <p role="status">{phase === "add" ? "Die Sicherung wird zum Vergleich hinzugefügt …"
+      : phase === "apply" ? "Gesichter werden wieder aussortiert …" : "Die Korrektur wird rückgängig gemacht …"}</p>}
     {feedback && <p className={feedback.error ? "settings-feedback settings-feedback--error" : "settings-feedback"}
       role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
+    <OperationActivityLink activityId={activityId} />
     {preview && <div className="archive-repair-results">
       <p role="status">{countWithLabel(preview.checked_backups, "passende Sicherung geprüft", "passende Sicherungen geprüft")}.
         {preview.automatic_repaired > 0 && ` ${countWithLabel(preview.automatic_repaired, "Widerspruch wurde", "Widersprüche wurden")} automatisch korrigiert.`}

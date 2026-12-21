@@ -11,6 +11,7 @@ from ..db.schema import (
     normalize_person_name_key,
 )
 from .assignment_review_metadata import clear_person_rejection, record_assignment_provenance
+from .catalog_visibility import visible_photo_sql
 from .cache import app_cache
 from .face_action_history import face_action_watch_available, record_person_merge, record_person_rename
 from .inbox_placement import group_detached_faces
@@ -420,7 +421,7 @@ _PERSON_DIRECTORY_STATS = """
     FROM directory_people p
     LEFT JOIN cluster c ON c.person_id = p.id
     LEFT JOIN face f ON f.cluster_id = c.id AND f.review_status = ?
-        AND EXISTS (SELECT 1 FROM image_location WHERE image_id = f.image_id)
+        AND EXISTS (SELECT 1 FROM catalog_image_location WHERE image_id = f.image_id)
     GROUP BY p.id, p.name
     ORDER BY person_name_sort_key(p.name), person_name_key(p.name), p.id
 """
@@ -436,11 +437,11 @@ _PERSON_DIRECTORY_STATS_BY_FACES = _PERSON_DIRECTORY_STATS.replace(
 PERSON_DIRECTORY_SORTS = ("name", "faces")
 
 # People with the most active faces first; the name order breaks ties and orders those without faces.
-_PERSON_DIRECTORY_FACE_COUNTS = """
+_PERSON_DIRECTORY_FACE_COUNTS = f"""
     face_counts AS (
         SELECT c.person_id AS counted_person_id, COUNT(*) AS face_total
         FROM face f JOIN cluster c ON c.id = f.cluster_id
-        WHERE f.review_status = ? AND c.person_id IS NOT NULL
+        WHERE f.review_status = ? AND c.person_id IS NOT NULL AND {visible_photo_sql("f.image_id")}
         GROUP BY c.person_id
     )
 """
@@ -581,9 +582,10 @@ def _load_person_faces(person_id: int):
     """Load faces assigned to a person through clusters."""
     conn = get_conn()
     rows = conn.execute(
-        """
+        f"""
         SELECT
-            f.id, f.image_id, i.path AS image_path,
+            f.id, f.image_id, COALESCE((SELECT path FROM catalog_image_location
+                WHERE image_id = i.id ORDER BY path LIMIT 1), i.path) AS image_path,
             f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h, f.cluster_id,
             p.name AS person_name, f.review_status
         FROM face f
@@ -591,7 +593,7 @@ def _load_person_faces(person_id: int):
         JOIN cluster c ON f.cluster_id = c.id
         JOIN person p ON p.id = c.person_id
         WHERE c.person_id = ?
-          AND f.review_status = ?
+          AND f.review_status = ? AND {visible_photo_sql("f.image_id")}
         """,
         (person_id, FACE_REVIEW_STATUS_ACTIVE),
     ).fetchall()

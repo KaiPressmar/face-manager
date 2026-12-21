@@ -284,11 +284,13 @@ class FavoriteFilterTest(FavoritesTestCase):
 
     def test_photo_selection_sql_alias_and_clause(self):
         where, params = photo_selection_sql(GeoPhotoSelection(favorites_only=True), alias="image")
-        self.assertEqual((where, params), ("image.id IN (SELECT image_id FROM image_favorite)", []))
+        self.assertIn("image.id IN (SELECT image_id FROM image_favorite)", where)
+        self.assertIn("FROM catalog_image_location WHERE image_id = image.id", where)
+        self.assertEqual(params, [])
         where, _ = photo_selection_sql(GeoPhotoSelection(from_date=date(2026, 1, 1), favorites_only=True))
         self.assertIn("i.captured_at >= ?", where)
         self.assertIn("i.id IN (SELECT image_id FROM image_favorite)", where)
-        self.assertEqual(photo_selection_sql(GeoPhotoSelection())[0], "1 = 1")
+        self.assertEqual(photo_selection_sql(GeoPhotoSelection(), include_hidden=True)[0], "1 = 1")
 
     def test_get_images_filters_alone_and_combined_and_reports_is_favorite(self):
         page = self._images(favorites_only=True)

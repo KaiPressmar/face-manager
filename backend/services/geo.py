@@ -589,9 +589,12 @@ def list_selected_map_images(selection, limit=40, offset=0, before_id=None, befo
         conn.execute("BEGIN")
         total = conn.execute(f"SELECT COUNT(*) FROM image i WHERE {where}", params).fetchone()[0]
         rows = conn.execute(
-            f"""SELECT i.id, i.path AS image_path, i.latitude, i.longitude,
-                       i.captured_at, i.filename, i.content_hash,
-                       (SELECT l.created_at FROM image_location l
+            f"""SELECT i.id,
+                       COALESCE((SELECT path FROM catalog_image_location WHERE image_id = i.id ORDER BY id LIMIT 1), i.path)
+                           AS image_path, i.latitude, i.longitude, i.captured_at,
+                       COALESCE((SELECT filename FROM catalog_image_location WHERE image_id = i.id ORDER BY id LIMIT 1), i.filename)
+                           AS filename, i.content_hash,
+                       (SELECT l.created_at FROM catalog_image_location l
                         WHERE l.image_id = i.id ORDER BY l.id LIMIT 1) AS created_at,
                        EXISTS (SELECT 1 FROM image_favorite fav WHERE fav.image_id = i.id) AS is_favorite
                 FROM image i WHERE {page_where}

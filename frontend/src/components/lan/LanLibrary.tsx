@@ -237,11 +237,15 @@ function Map({ context, open }: { context: LibraryContext; open: OpenPhoto }) {
         onMarkerClick={(point) => setSelection({ west: point.west, east: point.east, south: point.south, north: point.north })}
         selectionMode={false} onCancelSelection={() => setSelection(null)} compactControls />
     </div>
-    {error !== undefined && <p role="alert">Aufnahmeorte konnten nicht geladen werden.</p>}
+    {error !== undefined ? <p className="lan-error" role="alert">Aufnahmeorte konnten nicht geladen werden. <button
+      type="button" className="secondary-button" onClick={context.onChange}>Erneut versuchen</button></p>
+      : !data ? <LoadingStatus>Aufnahmeorte werden geladen …</LoadingStatus>
+        : !selection && <p>{data.items.length ? "Wähle eine Markierung, um ihre Fotos anzusehen."
+          : "Keine Fotostandorte in diesem Ausschnitt."}</p>}
     {selection ? <>
       <h2>Fotos im gewählten Bereich</h2>
       <PhotoList key={boundsQuery(selection)} filters={boundsQuery(selection)} context={context} open={open} />
-    </> : <p>Wähle eine Markierung, um ihre Fotos anzusehen.</p>}
+    </> : null}
   </>;
 }
 

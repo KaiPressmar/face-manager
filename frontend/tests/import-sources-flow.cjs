@@ -93,6 +93,15 @@ module.exports = async function importSourcesFlow(browser, errors, newPage, webB
         if (body.excluded) exclusions.add(body.relative_path);
         else exclusions.delete(body.relative_path);
         updated = { ...current, excluded_folders: [...exclusions] };
+      } else if (action === 'catalog-visibility') {
+        if (request.method() === 'POST') {
+          assert.ok(url.pathname.endsWith('/preview'));
+          return route.fulfill({ json: { relative_path: body.relative_path, hidden: body.hidden,
+            source_revision: 0, locations: 2, photos: 1, photos_with_other_locations: 1 } });
+        }
+        assert.equal(body.expected.source_revision, 0);
+        assert.equal(body.expected.relative_path, 'Nicht mehr da/Enkelordner');
+        updated = { ...current, catalog_hidden_folders: body.expected.hidden ? [body.expected.relative_path] : [] };
       } else if (request.method() === 'PATCH') {
         const { library_id, ...settings } = body;
         if (settings.auto_import) {
@@ -133,6 +142,20 @@ module.exports = async function importSourcesFlow(browser, errors, newPage, webB
     await dialog.getByText('Unterordner ausgeschlossen.', { exact: true }).waitFor();
     assert.equal(sources.get(knownSourceId).excluded_folders.at(0), 'Nicht mehr da/Enkelordner');
     assert.equal(sources.get(knownSourceId).status, 'offline');
+
+    await original.getByRole('button', { name: 'Aus Bibliothek ausblenden …', exact: true }).click();
+    const hide = page.getByRole('dialog', { name: 'Ordnerzweig aus Bibliothek ausblenden?' });
+    await hide.getByText('2 Speicherorte betroffen. 1 Foto ändert dadurch die Sichtbarkeit.').waitFor();
+    await hide.getByText('1 Foto bleibt über andere Speicherorte sichtbar.').waitFor();
+    assert.equal(sources.get(knownSourceId).catalog_hidden_folders, undefined);
+    await hide.getByRole('button', { name: 'Aus Bibliothek ausblenden', exact: true }).click();
+    await original.getByRole('status').filter({ hasText: 'Ordnerzweig ausgeblendet.' }).waitFor();
+    await original.getByRole('button', { name: 'In Bibliothek einblenden …', exact: true }).click();
+    const restore = page.getByRole('dialog', { name: 'Ordnerzweig in Bibliothek einblenden?' });
+    await restore.getByRole('button', { name: 'In Bibliothek einblenden', exact: true }).click();
+    await original.getByRole('status').filter({ hasText: 'Ausblendung für diesen Zweig entfernt.' }).waitFor();
+    assert.deepEqual(sources.get(knownSourceId).catalog_hidden_folders, []);
+    assert.deepEqual(sources.get(knownSourceId).excluded_folders, ['Nicht mehr da/Enkelordner']);
 
     assert.equal(await original.getByRole('checkbox', { name: 'Neue Fotos automatisch importieren' }).isChecked(), false);
     await original.getByRole('checkbox', { name: 'Automatisch prüfen' }).click();

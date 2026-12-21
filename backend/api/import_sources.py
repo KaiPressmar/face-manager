@@ -39,6 +39,26 @@ class _SourceExclusion(_LibraryRequest):
     excluded: bool
 
 
+class _CatalogVisibilityRequest(_LibraryRequest):
+    relative_path: str = Field(min_length=1, max_length=4096)
+    hidden: bool
+
+
+class _CatalogVisibilityPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_revision: int = Field(ge=0)
+    relative_path: str = Field(min_length=1, max_length=4096)
+    hidden: bool
+    locations: int = Field(ge=0)
+    photos: int = Field(ge=0)
+    photos_with_other_locations: int = Field(ge=0)
+
+
+class _CatalogVisibilityConfirmation(_LibraryRequest):
+    expected: _CatalogVisibilityPreview
+
+
 class _ResolutionRequest(_LibraryRequest):
     original_path: str = Field(min_length=1)
     new_path: str = Field(min_length=1)
@@ -123,6 +143,19 @@ def create_import_sources_router(sources, display_platform):
     def update_source_exclusion(source_id: str, body: _SourceExclusion, request: Request):
         with _edit(body.library_id):
             return display(sources.set_exclusion(source_id, body.relative_path, excluded=body.excluded), request)
+
+    @router.post("/{source_id}/catalog-visibility/preview")
+    def preview_catalog_visibility(source_id: str, body: _CatalogVisibilityRequest):
+        with _edit(body.library_id):
+            return sources.catalog_visibility(source_id, body.relative_path, hidden=body.hidden)
+
+    @router.patch("/{source_id}/catalog-visibility")
+    def confirm_catalog_visibility(source_id: str, body: _CatalogVisibilityConfirmation, request: Request):
+        expected = body.expected
+        with _edit(body.library_id):
+            return display(sources.catalog_visibility(
+                source_id, expected.relative_path, hidden=expected.hidden, expected=expected.model_dump(),
+            ), request)
 
     @router.delete("/{source_id}", status_code=204)
     def remove_source(source_id: str, library_id: str):

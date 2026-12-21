@@ -681,7 +681,12 @@ const App: React.FC = () => {
           </div>}
         </>}
       >
-        {!navigation.ready && !libraryNeedsRecovery && <p className="workspace-history__notice" role="status">Bibliothek wird geprüft …</p>}
+        {!navigation.ready && !libraryNeedsRecovery && <div className="workspace-history__notice">
+          {navigation.libraryCheckDelayed ? <>
+            <span role="status">Die Bibliothek hat noch nicht geantwortet. Face Manager versucht es erneut.</span>{" "}
+            <button type="button" className="secondary-button" onClick={navigation.retryLibraryCheck}>Jetzt erneut prüfen</button>
+          </> : <LoadingStatus>Bibliothek wird geprüft …</LoadingStatus>}
+        </div>}
         {PAGE_ORDER.filter((target) => visitedRef.current.has(target)
           && (navigation.ready || (libraryNeedsRecovery && target === "settings"))).map(
           (target) => {

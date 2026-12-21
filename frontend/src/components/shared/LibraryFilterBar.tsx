@@ -82,7 +82,7 @@ interface LibraryFilterBarProps {
   actions?: React.ReactNode;
   photoTools?: React.ReactNode;
   activeFilters?: React.ReactNode;
-  photoPanelContext?: number;
+  panelContext?: number;
 
   /** Optional extra compact control, e.g. the face-overlay toggle. */
   children?: React.ReactNode;
@@ -110,7 +110,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
   actions,
   photoTools,
   activeFilters,
-  photoPanelContext,
+  panelContext,
   children,
 }) => {
   const [search, setSearch] = useState("");
@@ -122,14 +122,14 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
   const filtersPanel = useRef<HTMLDivElement>(null);
   const filtersToggle = useRef<HTMLButtonElement>(null);
   const sortControl = useRef<HTMLSelectElement>(null);
-  const photoPanel = photoPanelContext !== undefined;
+  const photoPanel = Boolean(photoSearch);
 
   useEffect(() => {
-    if (photoPanel) setFiltersOpen(false);
-  }, [photoPanel, photoPanelContext]);
+    setFiltersOpen(false);
+  }, [panelContext]);
 
   useEffect(() => {
-    if (!photoPanel || !filtersOpen) return;
+    if (!filtersOpen) return;
     const dismissOutside = (event: Event) => {
       if (!(event.target instanceof Node) ||
           filtersPanel.current?.contains(event.target) ||
@@ -143,7 +143,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
       document.removeEventListener("pointerdown", dismissOutside);
       document.removeEventListener("focusin", dismissOutside);
     };
-  }, [photoPanel, filtersOpen]);
+  }, [filtersOpen]);
 
   const dismissFilters = () => {
     filtersToggle.current?.focus({ preventScroll: true });
@@ -226,11 +226,56 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
   const activeFilterCount = selectedFolderCount + selectedPersons.length + (faceStatuses?.length ?? 0);
   const activeStatuses = STATUS_FILTERS.filter((status) => faceStatuses?.includes(status.value));
 
+  const result = (
+    <div className="filter-bar__result" aria-live="polite">
+      {resultsUnavailable ? <span>Treffer nicht geladen</span> : resultCount === null ? <span>Treffer werden ermittelt …</span> :
+        totalCount !== null && totalCount !== resultCount
+          ? <><strong>{resultCount.toLocaleString("de-DE")}</strong><span>von {countWithLabel(totalCount, resultSingular, resultNoun)}</span></>
+          : <strong>{countWithLabel(resultCount, resultSingular, resultNoun)}</strong>}
+    </div>
+  );
+  const selectedFilters = (activeFilters || activeFilterCount > 0 || onResetFilters) && (
+    <div className="library-active-filters" role="group" aria-label="Aktive Filter" onClick={(event) => {
+      const trigger = (event.target as Element).closest<HTMLButtonElement>("button[data-remove-filter]");
+      if (!trigger || document.activeElement !== trigger) return;
+      const toggle = filtersToggle.current;
+      const remaining = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button[data-remove-filter]:not(.library-active-filters__action)"));
+      const index = remaining.indexOf(trigger);
+      const adjacent = index >= 0 ? remaining[index + 1] ?? remaining[index - 1] : undefined;
+      const fallback = toggle?.getClientRects().length ? toggle : sortControl.current;
+      (adjacent ?? fallback)?.focus({ preventScroll: true });
+    }}>
+      {activeFilters}
+      {selectedFolders.map((folder) => <button key={folder} type="button" data-remove-filter title={folder}
+        aria-label={`Ordnerfilter entfernen: ${folder}`} onClick={() => onRemoveFolder(folder)}>
+        {pathBasename(folder)} <span aria-hidden="true">×</span>
+      </button>)}
+      {selectedPersons.map((person) => {
+        const names = chipNames(person);
+        const label = person === UNASSIGNED_FILTER_VALUE ? UNASSIGNED_FILTER_LABEL : names.label;
+        const spoken = person === UNASSIGNED_FILTER_VALUE ? label : names.accessible;
+        return <button key={person} type="button" data-remove-filter
+          title={person !== UNASSIGNED_FILTER_VALUE ? names.title : undefined}
+          onClick={() => togglePerson(person)} aria-label={`Personenfilter entfernen: ${spoken}`}>
+          {label} <span aria-hidden="true">×</span>
+        </button>;
+      })}
+      {activeStatuses.map((status) => <button key={status.value} type="button" data-remove-filter
+        aria-label={`Statusfilter entfernen: ${status.label}`}
+        onClick={() => onFaceStatusesChange?.(faceStatuses?.filter((entry) => entry !== status.value) ?? [])}>
+        {status.label} <span aria-hidden="true">×</span>
+      </button>)}
+      {onResetFilters && <button type="button" data-remove-filter className="library-active-filters__action"
+        onClick={onResetFilters}>Filter zurücksetzen</button>}
+    </div>
+  );
+
   return (
-    <section className={photoTools ? "filter-bar filter-bar--photos" : "filter-bar"}
+    <section className={photoPanel ? "filter-bar filter-bar--photos" : "filter-bar"}
       aria-label="Suche und Filter"
-      onKeyDown={photoPanel && filtersOpen ? (event) => {
-        if (event.key !== "Escape" || (event.target as Element).closest('[aria-modal="true"]')) return;
+      onKeyDown={filtersOpen ? (event) => {
+        if (event.key !== "Escape" || !filtersToggle.current?.getClientRects().length ||
+          (event.target as Element).closest('[aria-modal="true"]')) return;
         if (!filtersPanel.current?.contains(event.target as Node) && event.target !== filtersToggle.current) return;
         event.preventDefault();
         event.stopPropagation();
@@ -238,12 +283,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
       } : undefined}>
       {photoSearch}
       <div className="filter-bar__controls">
-        <div className="filter-bar__result" aria-live="polite">
-          {resultsUnavailable ? <span>Treffer nicht geladen</span> : resultCount === null ? <span>Treffer werden ermittelt …</span> :
-            totalCount !== null && totalCount !== resultCount
-              ? <><strong>{resultCount.toLocaleString("de-DE")}</strong><span>von {countWithLabel(totalCount, resultSingular, resultNoun)}</span></>
-              : <strong>{countWithLabel(resultCount, resultSingular, resultNoun)}</strong>}
-        </div>
+        {!photoPanel && result}
 
         <div className="filter-bar__actions">
           {actions}
@@ -257,15 +297,16 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
             {activeFilterCount > 0 && <b aria-hidden="true">{activeFilterCount}</b>}
           </button>
         </div>
+        {photoPanel && <div className="filter-bar__matching">{result}{selectedFilters}</div>}
       </div>
 
       <div ref={filtersPanel} id={filtersId} className="filter-bar__panel" data-open={filtersOpen}
-        role={photoPanel ? "group" : undefined} aria-label={photoPanel ? "Filteroptionen" : undefined}
+        role="group" aria-label="Filteroptionen"
         hidden={photoPanel && !filtersOpen}>
-        {photoPanel && <div className="filter-bar__panel-header">
+        <div className="filter-bar__panel-header">
           <strong>Filter und Sortierung</strong>
           <button type="button" className="filter-bar__control" onClick={dismissFilters}>Fertig</button>
-        </div>}
+        </div>
         <div className="filter-bar__tools">
           <div className="filter-bar__tool-group">
             <div className="filter-bar__tool-group-controls">
@@ -430,41 +471,7 @@ const LibraryFilterBar: React.FC<LibraryFilterBarProps> = ({
           )}
         </div>
       </div>
-      {(activeFilters || activeFilterCount > 0 || onResetFilters) && (
-        <div className="library-active-filters" role="group" aria-label="Aktive Filter" onClick={(event) => {
-          const trigger = (event.target as Element).closest<HTMLButtonElement>("button[data-remove-filter]");
-          if (!trigger || document.activeElement !== trigger) return;
-          const toggle = filtersToggle.current;
-          const remaining = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button[data-remove-filter]:not(.library-active-filters__action)"));
-          const index = remaining.indexOf(trigger);
-          const adjacent = index >= 0 ? remaining[index + 1] ?? remaining[index - 1] : undefined;
-          const fallback = toggle?.getClientRects().length ? toggle : sortControl.current;
-          (adjacent ?? fallback)?.focus({ preventScroll: true });
-        }}>
-          {activeFilters}
-          {selectedFolders.map((folder) => <button key={folder} type="button" data-remove-filter title={folder}
-            aria-label={`Ordnerfilter entfernen: ${folder}`} onClick={() => onRemoveFolder(folder)}>
-            {pathBasename(folder)} <span aria-hidden="true">×</span>
-          </button>)}
-          {selectedPersons.map((person) => {
-            const names = chipNames(person);
-            const label = person === UNASSIGNED_FILTER_VALUE ? UNASSIGNED_FILTER_LABEL : names.label;
-            const spoken = person === UNASSIGNED_FILTER_VALUE ? label : names.accessible;
-            return <button key={person} type="button" data-remove-filter
-              title={person !== UNASSIGNED_FILTER_VALUE ? names.title : undefined}
-              onClick={() => togglePerson(person)} aria-label={`Personenfilter entfernen: ${spoken}`}>
-              {label} <span aria-hidden="true">×</span>
-            </button>;
-          })}
-          {activeStatuses.map((status) => <button key={status.value} type="button" data-remove-filter
-            aria-label={`Statusfilter entfernen: ${status.label}`}
-            onClick={() => onFaceStatusesChange?.(faceStatuses?.filter((entry) => entry !== status.value) ?? [])}>
-            {status.label} <span aria-hidden="true">×</span>
-          </button>)}
-          {onResetFilters && <button type="button" data-remove-filter className="library-active-filters__action"
-            onClick={onResetFilters}>Filter zurücksetzen</button>}
-        </div>
-      )}
+      {!photoPanel && selectedFilters}
     </section>
   );
 };

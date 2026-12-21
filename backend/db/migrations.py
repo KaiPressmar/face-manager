@@ -267,6 +267,24 @@ def _add_import_folder_exclusions(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE import_source ADD COLUMN excluded_folders TEXT NOT NULL DEFAULT '[]'")
 
 
+def _add_catalog_visibility(conn: sqlite3.Connection) -> None:
+    from ..services.catalog_visibility import visible_location_sql
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS catalog_hidden_branch (
+            source_id TEXT NOT NULL REFERENCES import_source(id) ON DELETE CASCADE,
+            path_key TEXT NOT NULL,
+            relative_path TEXT NOT NULL,
+            PRIMARY KEY (source_id, path_key)
+        ) WITHOUT ROWID
+    """)
+    conn.execute(f"""
+        CREATE VIEW IF NOT EXISTS catalog_image_location AS
+        SELECT location.* FROM image_location location
+        WHERE {visible_location_sql("location")}
+    """)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(2, "Record the embedding space of stored faces", _add_face_embedding_space),
     Migration(3, "Track photos whose analysis ended the app", _add_import_crash_tracking),
@@ -278,6 +296,7 @@ MIGRATIONS: tuple[Migration, ...] = (
               _ignore_relabelled_missing_capture_times),
     Migration(8, "Count changes to face crops so browsers can keep them", _add_media_revision),
     Migration(9, "Remember excluded subfolders of managed import sources", _add_import_folder_exclusions),
+    Migration(10, "Remember which managed folder branches are hidden from the catalog", _add_catalog_visibility),
 )
 SCHEMA_VERSION = MIGRATIONS[-1].version if MIGRATIONS else BASELINE_SCHEMA_VERSION
 

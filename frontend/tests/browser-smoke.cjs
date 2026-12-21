@@ -2056,6 +2056,14 @@ async function responsiveFlow(browser, errors) {
     await more.press('Enter');
     await nav.getByRole('link', { name: 'Dateinamen' }).click();
     await page.getByRole('heading', { name: 'Dateinamen', exact: true }).waitFor();
+    const renameFilters = page.getByRole('region', { name: 'Suche und Filter' });
+    const renameToggle = renameFilters.getByRole('button', { name: 'Filter und Sortierung', exact: true });
+    const renameSort = renameFilters.getByRole('combobox', { name: 'Sortierung', exact: true });
+    await renameToggle.press('Enter');
+    await renameSort.waitFor();
+    await renameSort.press('Escape');
+    await renameSort.waitFor({ state: 'hidden' });
+    assert.ok(await renameToggle.evaluate((button) => button === document.activeElement), 'Closing filters lost focus at 320px');
     const fileSelection = page.getByRole('region', { name: 'Dateiauswahl' });
     const bulk = fileSelection.getByRole('button', { name: 'Auswahl', exact: true });
     assert.equal(await bulk.getAttribute('aria-expanded'), 'false');

@@ -901,6 +901,10 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
     }
     setCompactPane(pane);
   };
+  const closeFilters = () => {
+    setFiltersOpen(false);
+    filtersButton.current?.focus({ preventScroll: true });
+  };
   const selectJourneyStop = (id: string, opener?: HTMLButtonElement) => {
     const stop = journey?.stops.find((item) => item.id === id);
     if (!stop) return;
@@ -1220,24 +1224,26 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
           onClick={() => switchCompactPane("results")}>{isJourney ? "Stopps" : "Fotos"}</button>
       </div>
       <button type="button" ref={filtersButton} className="gps-page__filter-button" data-help-anchor="map-filters"
-        aria-expanded={filtersOpen} aria-controls="gps-map-filters gps-map-place-search" onClick={() => {
+        aria-expanded={filtersOpen} aria-controls="gps-map-filters" onClick={() => {
           setFiltersOpen(!filtersOpen);
           setSelectionOpen(false);
         }}>Kartenfilter</button>
-      <button type="button" ref={selectionButton} className="gps-page__filter-button"
+      <button type="button" ref={selectionButton} className="gps-page__filter-button" data-filtered={hasFilters || undefined}
+        aria-describedby={hasFilters ? "gps-map-active-filters" : undefined}
         data-help-anchor="map-selection" aria-expanded={selectionOpen} aria-controls="gps-map-selection" onClick={() => {
           setSelectionOpen(!selectionOpen);
           setFiltersOpen(false);
         }}>Auswahl</button>
+      {hasFilters && <span id="gps-map-active-filters" hidden>Filter sind aktiv.</span>}
     </div>}
 
-    <div className="gps-page__query-controls">
-      <section className="gps-page__toolbar" id="gps-map-filters" ref={filterPanel} aria-label="Kartenfilter" hidden={compactLayout && !filtersOpen}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape" || !compactLayout) return;
-          setFiltersOpen(false);
-          filtersButton.current?.focus();
-        }}>
+    <section className="gps-page__query-controls" id="gps-map-filters" ref={filterPanel} aria-label="Kartenfilter"
+      hidden={compactLayout && !filtersOpen} onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.defaultPrevented || !compactLayout) return;
+        event.preventDefault();
+        closeFilters();
+      }}>
+      <div className="gps-page__toolbar">
         {isJourney && <label className="gps-page__field gps-page__field--region"><span>Verlaufsbereich</span><select aria-label="Verlaufsbereich" value={regionChoice} onChange={(event) => {
           const item = REGIONS.find((entry) => entry.label === event.target.value);
           if (!item) return;
@@ -1286,28 +1292,28 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
         }}><option value="trip">Reiseüberblick</option><option value="city">Stadt und Spaziergang</option></select></label>}
         {!compactLayout && viewportControl}
         {datePreset === "custom" && <p id="gps-date-help" className="gps-page__date-help">TT.MM.JJJJ, z. B. 05.07.2025. Beide Tage zählen.</p>}
-      </section>
-      <div className="gps-page__discovery">
-        <div id="gps-map-place-search" className="gps-page__place-search" hidden={compactLayout && !filtersOpen}>
-        <MapObservedPlaces key={placeLibraryEpoch} active={active} revision={libraryRevision}
-          from={fromDate} to={toDate} albumId={albumId} favoritesOnly={favoritesOnly}
-          onSelect={(place, period) => {
-            checkpoint();
-            selectRegion(place.bounds, place.name);
-            setTrip(undefined);
-            setView(viewForBounds(place.bounds));
-            if (period) useDateRange(period.from, period.to);
-            if (compactLayout) {
-              setFiltersOpen(false);
-              if (isJourney) switchCompactPane("map");
-              else requestAnimationFrame(() => filtersButton.current?.focus({ preventScroll: true }));
-            }
-          }}
-          onSetHome={isJourney ? setHome : undefined} />
-        </div>
-        {compactLayout && tripDiscovery}
       </div>
-    </div>
+      <div className="gps-page__discovery">
+        <div className="gps-page__place-search">
+          <MapObservedPlaces key={placeLibraryEpoch} active={active && (!compactLayout || filtersOpen)} revision={libraryRevision}
+            from={fromDate} to={toDate} albumId={albumId} favoritesOnly={favoritesOnly}
+            onSelect={(place, period) => {
+              checkpoint();
+              selectRegion(place.bounds, place.name);
+              setTrip(undefined);
+              setView(viewForBounds(place.bounds));
+              if (period) useDateRange(period.from, period.to);
+              if (!compactLayout) return;
+              setFiltersOpen(false);
+              if (isJourney && compactPane !== "map") switchCompactPane("map", true);
+              else requestAnimationFrame(() => filtersButton.current?.focus({ preventScroll: true }));
+            }}
+            onSetHome={isJourney ? setHome : undefined} />
+        </div>
+        {compactLayout && <button type="button" className="gps-page__filter-button gps-page__filter-done" onClick={closeFilters}>Fertig</button>}
+      </div>
+    </section>
+    {compactLayout && tripDiscovery && <div className="gps-page__trip-discovery">{tripDiscovery}</div>}
     {dateError && <div className="gps-page__error">
       <p id="gps-date-error" role="alert">{dateError.text}{dateDraft && " Bis zur Korrektur gilt der letzte gültige Zeitraum."}</p>
       {compactLayout && !filtersOpen && <button type="button" onClick={() => {

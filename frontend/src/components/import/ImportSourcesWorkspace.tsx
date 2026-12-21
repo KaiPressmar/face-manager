@@ -186,7 +186,7 @@ export default function ImportSourcesWorkspace({ sourceId, onBack }: { sourceId?
         const index = current.sources.findIndex(({ id }) => id === updated.id);
         const sources = [...current.sources];
         if (index < 0) sources.push(updated);
-        else sources[index] = updated;
+        else sources[index] = { ...sources[index], ...updated };
         return { ...current, sources };
       });
       if (options.dismiss) dismissEditor();
@@ -303,9 +303,16 @@ export default function ImportSourcesWorkspace({ sourceId, onBack }: { sourceId?
                       resolveImportSourceConflict(source.id, libraryId, conflict.original_path, candidate),
                       "Verknüpfung zur Prüfung eingereiht.", { focusSource: source.id })} />)}
                 </details>}
-              <SourceFolderExclusions key={snapshot.library_id} source={source} saving={working}
+              <SourceFolderExclusions key={snapshot.library_id} source={source} libraryId={snapshot.library_id} saving={working}
                 blocked={pending || Boolean(source.pending_path)}
                 feedback={sourceFeedback?.field === "exclusions" ? sourceFeedback : undefined}
+                onCatalogChanged={(updated) => {
+                  setSnapshot((current) => current?.library_id === snapshot.library_id
+                    ? { ...current, sources: current.sources.map((entry) => entry.id === updated.id
+                      ? { ...entry, catalog_hidden_folders: updated.catalog_hidden_folders } : entry) }
+                    : current);
+                  setRefresh((value) => value + 1);
+                }}
                 save={(relativePath, excluded) => saveSource(
                   (libraryId) => setImportSourceExclusion(source.id, libraryId, relativePath, excluded),
                   excluded ? "Unterordner ausgeschlossen." : "Ausnahme entfernt.",
@@ -387,6 +394,7 @@ export default function ImportSourcesWorkspace({ sourceId, onBack }: { sourceId?
                 relinkImportSource(source.id, libraryId, folderPath), "Der neue Speicherort wird geprüft.", { dismiss: true }), "Neuen Speicherort prüfen")}
               {edit === "remove" && <div className="managed-sources__editor">
                 <p>Importierte Fotos und ihre Zuordnungen bleiben in der Bibliothek.</p>
+                {!!source.catalog_hidden_folders?.length && <p>Ausblendungen dieses Bilderordners werden aufgehoben.</p>}
                 <div className="managed-sources__actions">
                   <button ref={editorAction} type="button" className="secondary-button" aria-disabled={working}
                     onClick={() => { if (!working) dismissEditor(); }}>Abbrechen</button>

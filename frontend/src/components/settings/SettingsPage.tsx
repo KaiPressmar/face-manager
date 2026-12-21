@@ -38,6 +38,8 @@ import {
   type ReviewedImagePathCleanupStatus,
 } from "../../utils/libraryMaintenance";
 import RestoreConfirmation from "./RestoreConfirmation";
+import { beginOperationActivity } from "../import/operationActivity";
+import OperationActivityLink from "../import/OperationActivityLink";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import GlossaryHint from "../shared/GlossaryHint";
 import { REVIEW_TERMS } from "../shared/reviewTerms";
@@ -172,11 +174,11 @@ const SETTINGS_NAV_ITEMS: { section: SettingsSection; label: string; advanced?: 
 const ADVANCED_LABEL = "Für Fortgeschrittene";
 
 const MAINTENANCE_DESTINATIONS = [
-  { id: "settings-backup", label: "Sicherung" },
+  { id: "settings-sicherung", label: "Sicherung" },
   { id: "shared-library-title", label: "Gemeinsame Ordner" },
   { id: "settings-speicherorte", label: "Speicherorte und Vorschauen" },
   { id: "settings-visual-search", label: "Bildähnlichkeit" },
-  { id: "settings-archive", label: "Aussortierte Gesichter" },
+  { id: "settings-archivkorrektur", label: "Aussortierte Gesichter" },
   { id: "settings-diagnostics", label: "Diagnose" },
 ];
 
@@ -367,11 +369,13 @@ const SettingsPage: React.FC<{
   const [isExporting, setIsExporting] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [isInspectingBackup, setIsInspectingBackup] = useState(false);
-  const [pendingRestore, setPendingRestore] = useState<{ file: File; preview: RestorePreview } | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<{
+    file: File; preview: RestorePreview; activity: ReturnType<typeof beginOperationActivity>;
+  } | null>(null);
   const [restoreBackupAvailable, setRestoreBackupAvailable] = useState(false);
   const [backupStatus, setBackupStatus] = useState<BackupStatus>({ status: "loading" });
   const [backupStatusRevision, setBackupStatusRevision] = useState(0);
-  const [backupFeedback, setBackupFeedback] = useState<{ text: string; error?: boolean; path?: string } | null>(null);
+  const [backupFeedback, setBackupFeedback] = useState<{ text: string; error?: boolean; path?: string; activityId?: string } | null>(null);
   const [pathCleanup, setPathCleanup] = useState<ReviewedImagePathCleanupStatus | null>(null);
   const backupInFlight = useRef(false);
   const backupActionDisabled = isExporting || isImporting || isInspectingBackup
@@ -540,7 +544,8 @@ const SettingsPage: React.FC<{
       const target = document.getElementById(targetId);
       if (!target || target.closest("[inert]")) return;
       target.scrollIntoView({ block: "start" });
-      if (activeSection && (focusSection.current === activeSection || activeSection === "speicherorte" || activeSection === "inhaltssuche")) {
+      if (activeSection && (focusSection.current === activeSection
+        || ["speicherorte", "inhaltssuche", "sicherung", "archivkorrektur"].includes(activeSection))) {
         focusSection.current = undefined;
         (target.matches("h3") ? target : target.querySelector<HTMLElement>("h2"))?.focus({ preventScroll: true });
       }
@@ -846,29 +851,44 @@ const SettingsPage: React.FC<{
     if (backupInFlight.current || pendingRestore) return;
     backupInFlight.current = true;
     setIsExporting(true);
-    setBackupFeedback({ text: previous ? "Die vorherige Bibliothek wird vorbereitet …" : "Die Sicherung wird vorbereitet …" });
+    const desktop = nativeBackup();
+    const preparation = previous ? "Die vorherige Bibliothek wird zum Download vorbereitet …" : "Eine Kopie der Bibliothek wird erstellt …";
+    const activity = beginOperationActivity({
+      title: previous ? "Vorherige Bibliothek exportieren" : "Bibliothek sichern",
+      summary: desktop?.save_library_backup ? undefined : preparation,
+      target: { page: "settings", settingsSection: "sicherung" }, linkLabel: "Sicherung ansehen",
+    });
+    setBackupFeedback({
+      text: desktop?.save_library_backup ? "Speicherort im Desktopdialog auswählen. Danach wird die Sicherung gespeichert." : preparation,
+      activityId: desktop?.save_library_backup ? undefined : activity.id,
+    });
     try {
-      const desktop = nativeBackup();
       if (desktop?.save_library_backup) {
         const result = await desktop.save_library_backup(previous);
         if (result.status === "error") throw new Error(result.message);
         if (result.status === "cancelled") {
+          activity.dismiss();
           setBackupFeedback({ text: "Speichern abgebrochen." });
           return;
         }
         const subject = previous ? "Die vorherige Bibliothek" : "Die Sicherung";
-        setBackupFeedback({ text: `${subject} wurde gespeichert unter „${result.path}“.`, path: result.path });
+        activity.complete(`${subject} wurde gespeichert.`);
+        setBackupFeedback({ text: `${subject} wurde gespeichert unter „${result.path}“.`, path: result.path, activityId: activity.id });
       } else if (previous) {
         saveDatabaseBlob(await downloadRestoreBackup(), "face-manager-vorherige-bibliothek.sqlite");
-        setBackupFeedback({ text: "Der Download der vorherigen Bibliothek wurde gestartet." });
+        activity.complete("Der Download der vorherigen Bibliothek wurde gestartet.");
+        setBackupFeedback({ text: "Der Download der vorherigen Bibliothek wurde gestartet.", activityId: activity.id });
       } else {
         saveDatabaseBlob(await exportDatabase(), "face-manager-database.sqlite");
-        setBackupFeedback({ text: "Der Sicherungsexport wurde erstellt. Der Download wurde gestartet." });
+        activity.complete("Der Download der Sicherung wurde gestartet.");
+        setBackupFeedback({ text: "Der Sicherungsexport wurde erstellt. Der Download wurde gestartet.", activityId: activity.id });
       }
       if (!previous) setBackupStatusRevision((revision) => revision + 1);
     } catch (exportError) {
+      activity.fail("Die Sicherungsdatei konnte nicht bereitgestellt werden.");
       setBackupFeedback({
         error: true,
+        activityId: activity.id,
         text: exportError instanceof Error
           ? exportError.message
           : previous ? "Die vorherige Bibliothek konnte nicht heruntergeladen werden."
@@ -894,16 +914,29 @@ const SettingsPage: React.FC<{
 
     backupInFlight.current = true;
     setIsInspectingBackup(true);
-    setBackupFeedback({ text: "Die ausgewählte Sicherung wird geprüft …" });
+    const activity = beginOperationActivity({
+      title: "Sicherung prüfen", summary: "Die ausgewählte Sicherung wird geprüft …",
+      target: { page: "settings", settingsSection: "sicherung" }, linkLabel: "Sicherung ansehen",
+    });
+    setBackupFeedback({ text: "Die ausgewählte Sicherung wird geprüft …", activityId: activity.id });
     try {
       const preview = await previewDatabaseRestore(file);
-      if (epoch !== settingsEpoch.current) return;
-      setPendingRestore({ file, preview });
+      if (epoch !== settingsEpoch.current) {
+        activity.dismiss();
+        return;
+      }
+      activity.attention("Die Sicherung ist geprüft. Die Wiederherstellung muss noch bestätigt werden.");
+      setPendingRestore({ file, preview, activity });
       setBackupFeedback(null);
     } catch (previewError) {
-      if (epoch !== settingsEpoch.current) return;
+      if (epoch !== settingsEpoch.current) {
+        activity.dismiss();
+        return;
+      }
+      activity.fail("Die ausgewählte Sicherung konnte nicht geprüft werden.");
       setBackupFeedback({
         error: true,
+        activityId: activity.id,
         text: previewError instanceof Error ? previewError.message : "Die Sicherung konnte nicht geprüft werden.",
       });
     } finally {
@@ -915,18 +948,25 @@ const SettingsPage: React.FC<{
   const confirmRestore = async () => {
     if (!pendingRestore || backupInFlight.current) return;
     const { file, preview } = pendingRestore;
+    pendingRestore.activity.dismiss();
     backupInFlight.current = true;
     localRestoreInFlight.current = true;
     setPendingRestore(null);
     setIsImporting(true);
-    setBackupFeedback({ text: "Die Bibliothek wird wiederhergestellt …" });
+    const activity = beginOperationActivity({
+      title: "Bibliothek wiederherstellen", summary: "Die Bibliothek wird wiederhergestellt …",
+      target: { page: "settings", settingsSection: "sicherung" }, linkLabel: "Wiederherstellung ansehen",
+    });
+    setBackupFeedback({ text: "Die Bibliothek wird wiederhergestellt …", activityId: activity.id });
     try {
       const result = await importDatabase(file, preview.checksum);
+      activity.complete("Die Sicherung wurde wiederhergestellt.");
       recoveredLibraryPending.current = Boolean(settingsLoadError?.recoveryRequired);
       const renameCount = result.rename_quarantined_count ?? 0;
       const restoredFeedback = renameCount > 0
         ? `Die Sicherung wurde wiederhergestellt. Unter Dateinamen findest du ${countWithLabel(renameCount, "offene Umbenennung", "offene Umbenennungen")} zur manuellen Prüfung.`
         : "Die Sicherung wurde wiederhergestellt.";
+      setBackupFeedback({ text: "Die Sicherung ist wiederhergestellt. Die Bibliothek wird neu geöffnet …", activityId: activity.id });
       void hasRestoreBackup().then(setRestoreBackupAvailable).catch(() => {});
       invalidateSettingsDrafts();
       expectedSettingsLibraryId.current = undefined;
@@ -936,16 +976,26 @@ const SettingsPage: React.FC<{
         applyLoadedSettings(next);
         adoptPersistedSettings(next);
         setCachePolicyRevision((value) => value + 1);
-        setBackupFeedback({ text: restoredFeedback });
+        setBackupFeedback({ text: restoredFeedback, activityId: activity.id });
       } catch {
-        setBackupFeedback({ text: restoredFeedback });
+        setBackupFeedback({ text: `${restoredFeedback} Die Bibliothek konnte noch nicht neu geöffnet werden.` });
         hydrateThemeOnLoad.current = true;
         setSettingsLoadAttempt((attempt) => attempt + 1);
       }
     } catch (importError) {
+      // A broken connection can lose the response after the library has already changed.
+      const unknown = importError instanceof TypeError || importError instanceof SyntaxError;
+      const explanation = "Die Verbindung wurde unterbrochen. Der Ausgang ist noch unklar. Prüfe den Bibliotheksstand, bevor du die Wiederherstellung erneut startest.";
+      if (unknown) {
+        activity.attention(explanation);
+        setSettingsLoadAttempt((attempt) => attempt + 1);
+      } else {
+        activity.fail("Die Wiederherstellung konnte nicht bestätigt werden.");
+      }
       setBackupFeedback({
         error: true,
-        text: importError instanceof Error
+        activityId: activity.id,
+        text: unknown ? explanation : importError instanceof Error
           ? importError.message
           : "Die Sicherung konnte nicht wiederhergestellt werden.",
       });
@@ -969,6 +1019,7 @@ const SettingsPage: React.FC<{
         {backupFeedback.text}
       </p>
       <OpenPathFolder path={backupFeedback.path} isFile label="Sicherungsordner öffnen" />
+      <OperationActivityLink activityId={backupFeedback.activityId} />
     </>
   );
 
@@ -1499,7 +1550,7 @@ const SettingsPage: React.FC<{
               </nav>
               <div className="settings-group__cards">
             <section className="settings-card">
-              <h3 id="settings-backup" tabIndex={-1} className="settings-card__title">Daten sichern und wiederherstellen</h3>
+              <h3 id="settings-sicherung" tabIndex={-1} className="settings-card__title">Daten sichern und wiederherstellen</h3>
               <p className="settings-card__copy">
                 Erstelle eine Sicherung deiner Face-Manager-Daten oder stelle eine
                 zuvor gespeicherte Sicherung wieder her.
@@ -1519,7 +1570,7 @@ const SettingsPage: React.FC<{
                   onClick={() => void handleExport()}
                   disabled={backupActionDisabled}
                 >
-                  {isExporting ? "Sicherung wird erstellt…" : "Sicherung erstellen"}
+                  Sicherung erstellen
                 </button>
                 {restoreButton}
                 {restoreBackupAvailable && <button className="secondary-button" type="button"
@@ -1623,7 +1674,7 @@ const SettingsPage: React.FC<{
       )}
       {active && pendingRestore && <RestoreConfirmation file={pendingRestore.file} preview={pendingRestore.preview}
         recovering={settingsLoadError?.recoveryRequired ?? false}
-        onClose={() => setPendingRestore(null)} onConfirm={() => void confirmRestore()} />}
+        onClose={() => { pendingRestore.activity.dismiss(); setPendingRestore(null); }} onConfirm={() => void confirmRestore()} />}
     </div>
   );
 };

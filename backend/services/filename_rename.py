@@ -20,6 +20,7 @@ from typing import NamedTuple
 from uuid import uuid4
 
 from ..db.schema import calculate_file_hash, get_conn
+from .catalog_visibility import visible_location_sql
 from .cache import app_cache
 from .filename_format import build_person_filename_preview, filename_validation_error
 from .filesystem_paths import filesystem_path, stored_path
@@ -276,6 +277,7 @@ def _ordered_date_prefix_locations(conn, spec: _CandidateListSpec, wanted: int):
             SELECT location.id, location.image_id, location.created_at
             FROM image_location location INDEXED BY idx_image_location_created_at
             WHERE location.created_at IS NOT NULL {folder_scope}
+              AND {visible_location_sql("location")}
               AND EXISTS (
                 SELECT 1
                 FROM face named_face
@@ -349,7 +351,7 @@ def _filename_rename_prefix_page(spec: _CandidateListSpec, limit: int, offset: i
                         location.filename,
                         location.created_at,
                         location.person_name_suffix
-                    FROM image_location location
+                    FROM catalog_image_location location
                     WHERE location.image_id IN (SELECT value FROM json_each(?))
                     {folder_scope}
                 )
@@ -476,7 +478,7 @@ def _fetch_filename_rename_candidate_rows(
                 location.filename,
                 location.created_at,
                 location.person_name_suffix
-            FROM image_location location
+            FROM catalog_image_location location
             JOIN matching_images
                 ON matching_images.image_id = location.image_id
             WHERE EXISTS (
@@ -705,7 +707,7 @@ def list_filename_rename_candidates_for_paths(
                 p.first_name AS person_first_name,
                 p.last_name AS person_last_name,
                 p.nickname AS person_nickname
-            FROM image_location location
+            FROM catalog_image_location location
             JOIN matching_images
                 ON matching_images.image_id = location.image_id
             JOIN face f ON f.image_id = location.image_id

@@ -16,6 +16,8 @@ import {
 } from "../../utils/api";
 import { pathBasename } from "../../utils/pathDisplay";
 import { copyTextToClipboard } from "../../utils/clipboard";
+import { beginOperationActivity } from "../import/operationActivity";
+import OperationActivityLink from "../import/OperationActivityLink";
 import LibraryFilterBar from "../shared/LibraryFilterBar";
 import FolderFilterModal from "../shared/FolderFilterModal";
 import { subscribeToTopic } from "../../utils/events";
@@ -161,6 +163,7 @@ const ImageRenamePage: React.FC<{
   const [recoveryRevision, setRecoveryRevision] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [renameActivityId, setRenameActivityId] = useState<string>();
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mutationRefresh, setMutationRefresh] = useState(0);
   const [pageJumpInput, setPageJumpInput] = useState("1");
@@ -620,6 +623,13 @@ const ImageRenamePage: React.FC<{
     setActionError(null);
     setMessage(null);
     setRenameReport(null);
+    const requestedCount = reviewPreview.ready_count;
+    const activity = requestedCount > 1 ? beginOperationActivity({
+      title: "Dateien umbenennen",
+      summary: countWithLabel(requestedCount, "Datei wird umbenannt", "Dateien werden umbenannt"),
+      target: { page: "renaming" }, linkLabel: "Dateinamen ansehen",
+    }) : undefined;
+    setRenameActivityId(activity?.id);
     try {
       const confirmedTargets = Object.fromEntries(reviewPreview.items.flatMap((item) => (
         item.target_path && item.source_token && !item.reason
@@ -633,20 +643,30 @@ const ImageRenamePage: React.FC<{
         ...renameReview.payload, confirmed_targets: confirmedTargets, expected_library_id: reviewPreview.library_id,
       });
       const reported = result.renamed_count + result.skipped_count + result.error_count;
+      const unreported = Math.max(0, requestedCount - reported);
       setRenameReport({
         result: {
           ...result,
           skipped: [...alreadySkipped, ...result.skipped],
           skipped_count: alreadySkipped.length + result.skipped_count,
         },
-        unreported: Math.max(0, reviewPreview.ready_count - reported),
+        unreported,
       });
+      const counts = [
+        number.format(result.renamed_count) + " umbenannt",
+        result.skipped_count + alreadySkipped.length ? number.format(result.skipped_count + alreadySkipped.length) + " übersprungen" : "",
+        result.error_count ? number.format(result.error_count) + " mit Fehlern" : "",
+        unreported ? number.format(unreported) + " ohne Rückmeldung" : "",
+      ].filter(Boolean).join(" · ");
+      if (result.error_count || unreported) activity?.attention(counts + ". Prüfe das Ergebnis unter Dateinamen.");
+      else activity?.complete(counts);
       handleClearSelection();
     } catch (submitError) {
       const detail = submitError instanceof Error
         ? submitError.message
         : "Die Rückmeldung zum Umbenennen fehlt.";
       setActionError(`${detail} Prüfe die aktualisierte Vorschau vor einem erneuten Versuch.`);
+      activity?.attention("Das Ergebnis ist nicht bestätigt. Prüfe die Dateinamen vor einem erneuten Versuch.");
     } finally {
       submittingRef.current = false;
       setIsSubmitting(false);
@@ -905,6 +925,7 @@ const ImageRenamePage: React.FC<{
       <section ref={reportRef} className="settings-card rename-outcome" tabIndex={-1} aria-labelledby="rename-outcome-title">
         <div className="rename-outcome__header">
           <h2 id="rename-outcome-title">Ergebnis der Umbenennung</h2>
+          <OperationActivityLink activityId={renameActivityId} />
           <button className="neon-card" type="button" onClick={() => setRenameReport(null)}>Schließen</button>
         </div>
         <ul className="rename-outcome__counts" role="status">
@@ -945,13 +966,8 @@ const ImageRenamePage: React.FC<{
       <div className="settings-page__header rename-page-header">
         <div>
           <h1 className="settings-page__title">Dateinamen</h1>
-          <p className="settings-page__copy">
-            Ergänze Personennamen in deinen Fotodateien.
-          </p>
           <p className="settings-page__copy rename-name-form">
             Namensform: <strong>{NAME_FORM_LABELS[nameForm]}</strong>
-            {" · "}
-            <button type="button" className="rename-name-form__link" onClick={onOpenFilenameSettings}>Ändern</button>
           </p>
         </div>
         <button
@@ -971,6 +987,7 @@ const ImageRenamePage: React.FC<{
       }}>Zur Dateiliste</a>
 
       <LibraryFilterBar
+        panelContext={active ? 1 : 0}
         persons={availablePersons}
         selectedPersons={selectedPersons}
         onPersonsChange={(persons) => changeFilters(selectedFolders, persons)}

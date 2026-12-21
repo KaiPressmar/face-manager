@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { useModalFocus } from "../../hooks/useModalFocus";
+import DialogFrame from "./DialogFrame";
 import "./ConfirmActionDialog.css";
 
 interface Props {
@@ -16,11 +16,9 @@ interface Props {
 export default function ConfirmActionDialog({ title, children, confirmLabel, onConfirm, onClose,
   returnFocusRef, errorMessage = "Die Aktion konnte nicht abgeschlossen werden." }: Props) {
   const id = useId();
-  const dialog = useRef<HTMLElement>(null);
   const running = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  useModalFocus(dialog, onClose, !pending, true, undefined, undefined, returnFocusRef);
 
   async function confirmAction() {
     if (running.current) return;
@@ -43,9 +41,8 @@ export default function ConfirmActionDialog({ title, children, confirmLabel, onC
       event.stopPropagation();
       if (event.target === event.currentTarget && !running.current) onClose();
     }} onClick={(event) => event.stopPropagation()}>
-      <section ref={dialog} className="confirm-action-dialog" role="dialog" aria-modal="true"
-        aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} aria-busy={pending}>
-        <h2 id={`${id}-title`}>{title}</h2>
+      <DialogFrame title={title} className="confirm-action-dialog" onClose={onClose} busy={pending}
+        describedBy={`${id}-description`} returnFocusRef={returnFocusRef}>
         <div id={`${id}-description`} className="confirm-action-dialog__description">{children}</div>
         {error && <p className="confirm-action-dialog__error" role="alert">{error}</p>}
         {pending && <p role="status">Aktion wird ausgeführt …</p>}
@@ -54,7 +51,7 @@ export default function ConfirmActionDialog({ title, children, confirmLabel, onC
           <button type="button" className="primary-button confirm-action-dialog__confirm" disabled={pending}
             onClick={() => void confirmAction()}>{confirmLabel}</button>
         </div>
-      </section>
+      </DialogFrame>
     </div>,
     document.body,
   );

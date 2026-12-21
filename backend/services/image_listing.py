@@ -146,7 +146,7 @@ def _matching_images_cte(
         )
         params.extend((_photo_search_key(search), *path_keys))
     location_where = f"WHERE {' AND '.join(location_conditions)}" if location_conditions else ""
-    selection_sql, selection_params = photo_selection_sql(selection) if selection is not None else ("1 = 1", [])
+    selection_sql, selection_params = photo_selection_sql(selection, include_hidden=True) if selection is not None else ("1 = 1", [])
     import_join = ""
     import_params = []
     if import_job_id is not None:
@@ -222,7 +222,7 @@ def _matching_images_cte(
             ", location.path AS image_path, location.directory, location.filename, location.created_at"
         )
         location_join = """
-        JOIN image_location location ON location.path = location_matches.path
+        JOIN catalog_image_location location ON location.path = location_matches.path
                                     AND location.image_id = location_matches.image_id
         """
     else:
@@ -244,14 +244,14 @@ def _matching_images_cte(
         , matching_images AS (
             SELECT matching_paths.image_id{location_details}
             FROM matching_paths
-            JOIN image_location location ON location.path = matching_paths.path
+            JOIN catalog_image_location location ON location.path = matching_paths.path
                                         AND location.image_id = matching_paths.image_id
         )
         """
     sql = f"""
     WITH {person_images} location_matches AS (
         SELECT {location_columns}
-        FROM image_location location
+        FROM catalog_image_location location
         {profile_location_join}
         {location_where}
         {location_group}
@@ -309,7 +309,7 @@ def _list_library_persons():
                 CROSS JOIN face f ON f.cluster_id = c.id
                 WHERE c.person_id = p.id
                   AND +f.review_status = ?
-                  AND EXISTS (SELECT 1 FROM image_location location WHERE location.image_id = f.image_id)
+                  AND EXISTS (SELECT 1 FROM catalog_image_location location WHERE location.image_id = f.image_id)
             )
             UNION
             SELECT ? WHERE EXISTS (
@@ -319,7 +319,7 @@ def _list_library_persons():
                 LEFT JOIN person p ON p.id = c.person_id
                 WHERE f.review_status = ?
                   AND p.id IS NULL
-                  AND EXISTS (SELECT 1 FROM image_location location WHERE location.image_id = f.image_id)
+                  AND EXISTS (SELECT 1 FROM catalog_image_location location WHERE location.image_id = f.image_id)
             )
             ORDER BY person_name COLLATE NOCASE
             """,
@@ -434,7 +434,7 @@ def list_images_page(
         paged_order = _image_order_by("paged_images.", sort_by, sort_direction)
         visible_placeholders = ",".join("?" for _ in visible_statuses)
         location_count = """
-            (SELECT COUNT(*) FROM image_location all_locations WHERE all_locations.image_id = paged_images.image_id)
+            (SELECT COUNT(*) FROM catalog_image_location all_locations WHERE all_locations.image_id = paged_images.image_id)
         """
         page_name = "paged_images"
         count_row = ""
@@ -543,7 +543,7 @@ def list_images(folders=None):
                 ROW_NUMBER() OVER (
                     PARTITION BY location.image_id ORDER BY location.path
                 ) AS location_rank
-            FROM image_location location
+            FROM catalog_image_location location
             {location_where}
         )
         SELECT
@@ -554,7 +554,7 @@ def list_images(folders=None):
             i.content_hash,
             i.raw_width, i.raw_height, i.exif_orientation,
             (
-                SELECT COUNT(*) FROM image_location all_locations
+                SELECT COUNT(*) FROM catalog_image_location all_locations
                 WHERE all_locations.image_id = i.id
             ) AS location_count,
             f.id AS face_id,

@@ -29,6 +29,7 @@ from PIL import Image, ImageOps
 from ..db import schema
 from ..db.errors import sqlite_is_busy
 from ..models.semantic_model import SemanticModelBusy
+from .catalog_visibility import register_catalog_functions, visible_photo_sql
 from .geo_query import GeoPhotoSelection, photo_selection_sql
 from .photo_index_changes import read_changes, read_state
 from .photo_work import MAX_PHOTO_WORKERS
@@ -74,6 +75,7 @@ _FINGERPRINT_JOIN = """
     LEFT JOIN visual.photo_fingerprint signature
         ON signature.image_id = image.id AND signature.content_hash = image.content_hash
 """
+_CATALOG_PHOTO = visible_photo_sql("image.id")
 _CURRENT_PHOTO = """
     image.processed_at IS NOT NULL
     AND image.content_hash IS NOT NULL AND image.content_hash != ''
@@ -262,7 +264,7 @@ class PhotoSearchScope:
 
     def sql(self) -> tuple[str, list]:
         # The registered library and index queries use the table name as alias.
-        where, params = photo_selection_sql(self.selection, alias="image")
+        where, params = photo_selection_sql(self.selection, alias="image", include_hidden=True)
         filters = [where]
         if self.person_id is not None:
             filters.append("""EXISTS (
@@ -611,6 +613,7 @@ class VisualSearchService:
             try:
                 with closing(sqlite3.connect(database_uri, uri=True, timeout=.3)) as conn:
                     conn.row_factory = sqlite3.Row
+                    register_catalog_functions(conn)
                     yield conn
             except sqlite3.OperationalError as error:
                 if sqlite_is_busy(error):
@@ -1705,11 +1708,18 @@ class VisualSearchService:
             sources, source_params, remaining = eligible_ids.sources()
             clause, scope_params = remaining.sql()
             allowed = [row[0] for row in conn.execute(
-                f"SELECT image.id FROM {sources} WHERE {_CURRENT_PHOTO} AND {clause}",
+                f"SELECT image.id FROM {sources} WHERE {_CURRENT_PHOTO} AND {_CATALOG_PHOTO} AND {clause}",
                 [*source_params, *scope_params],
             )]
-        elif eligible_ids is not None:
-            allowed = sorted({int(image_id) for image_id in eligible_ids})
+        elif eligible_ids is not None or conn.execute("SELECT 1 FROM catalog_hidden_branch LIMIT 1").fetchone():
+            scope = ""
+            params = []
+            if eligible_ids is not None:
+                scope = "AND image.id IN (SELECT value FROM json_each(?))"
+                params.append(json.dumps(sorted({int(image_id) for image_id in eligible_ids})))
+            allowed = [row[0] for row in conn.execute(
+                f"SELECT image.id FROM image WHERE {_CURRENT_PHOTO} AND {_CATALOG_PHOTO} {scope}", params,
+            )]
             if not allowed:
                 return _Ranking([], False, 0)
 
@@ -1768,7 +1778,7 @@ class VisualSearchService:
             FROM {sources}
                 ON image.id = entry.image_id AND image.content_hash = entry.content_hash
             {fingerprint_join}
-            WHERE entry.encoder_version = ? AND entry.vector IS NOT NULL AND {_CURRENT_PHOTO} {scope_filter}
+            WHERE entry.encoder_version = ? AND entry.vector IS NOT NULL AND {_CURRENT_PHOTO} AND {_CATALOG_PHOTO} {scope_filter}
             """, params)
         top: list[tuple[float, float, int]] = []
         counted = 0
@@ -1839,7 +1849,7 @@ class VisualSearchService:
                     ON entry.image_id = image.id AND entry.content_hash = image.content_hash
                     AND entry.encoder_version = ?
                 {fingerprint_join}
-                WHERE image.id = ? AND {_CURRENT_PHOTO}
+                WHERE image.id = ? AND {_CURRENT_PHOTO} AND {_CATALOG_PHOTO}
                 """, (version, image_id)).fetchone()
             if row is None:
                 raise VisualSearchError(404, "Das Foto ist nicht mehr in der Bibliothek verfügbar.")
@@ -1907,7 +1917,7 @@ class VisualSearchService:
             scope = "AND image.id IN (SELECT value FROM json_each(?))"
             params.append(json.dumps(sorted({int(image_id) for image_id in eligible_ids})))
         matched, total = conn.execute(f"""
-            SELECT {indexed}, count(*) FROM {sources} {join} WHERE {_CURRENT_PHOTO} {scope}
+            SELECT {indexed}, count(*) FROM {sources} {join} WHERE {_CURRENT_PHOTO} AND {_CATALOG_PHOTO} {scope}
             """, params).fetchone()
         return {"indexed": matched, "total": total}
 

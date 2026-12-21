@@ -513,13 +513,15 @@
   .rename-page .rename-toolbar__bulk[data-open="false"] { display: none; }
 
   .rename-page .rename-toolbar__apply { padding-inline: 8px; }
+  .rename-page .rename-toolbar__hint { grid-column: 1 / -1; }
 }
 
 @container rename-workspace (max-width: 520px) {
-  .rename-page .rename-row__meta.rename-file-names { grid-template-columns: minmax(0, 1fr); }
+  .rename-page .rename-row__meta.rename-file-names { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .rename-page .rename-file-names > span:not(.rename-file-names__arrow) { gap: 2px; }
   .rename-page .rename-file-names__arrow { display: none; }
 
-  .rename-page .rename-row__details { flex-direction: column; align-items: flex-start; }
+  .rename-page .rename-row__details { flex-direction: column; align-items: flex-start; gap: 1px; }
 
   .rename-page .rename-row__details .rename-row__path { max-width: 100%; }
 
@@ -545,16 +547,6 @@
 
 .rename-name-form strong {
   color: var(--text);
-}
-
-.rename-name-form__link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--accent-text, var(--accent));
-  font: inherit;
-  text-decoration: underline;
-  cursor: pointer;
 }
 
 .rename-page .rename-skip-link {

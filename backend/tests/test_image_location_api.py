@@ -56,6 +56,7 @@ class AvailableImagePathTest(unittest.TestCase):
                 modified_at_ns INTEGER, file_changed_at_ns INTEGER
             )"""
         )
+        connection.execute("CREATE VIEW catalog_image_location AS SELECT * FROM image_location")
         connection.execute("CREATE TABLE image (id INTEGER PRIMARY KEY, content_hash TEXT)")
         connection.execute(
             "INSERT INTO image(id, content_hash) VALUES (?, ?)",

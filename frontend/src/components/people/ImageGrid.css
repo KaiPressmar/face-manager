@@ -452,7 +452,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-areas:
       "search actions"
-      "result active";
+      "matching matching";
     align-items: center;
     justify-content: space-between;
   }
@@ -460,16 +460,15 @@
   :root:not([data-workspace-compact]) .app-shell--photos .filter-bar--photos > .filter-bar__controls { display: contents; }
   :root:not([data-workspace-compact]) .filter-bar--photos .photo-library-search { grid-area: search; }
   :root:not([data-workspace-compact]) .filter-bar--photos .filter-bar__actions { grid-area: actions; justify-content: flex-end; }
-  :root:not([data-workspace-compact]) .filter-bar--photos .filter-bar__result { grid-area: result; }
-  :root:not([data-workspace-compact]) .filter-bar--photos .library-active-filters { grid-area: active; justify-content: flex-end; }
+  :root:not([data-workspace-compact]) .filter-bar--photos .filter-bar__matching { grid-area: matching; }
 }
 
 :root[data-workspace-tight] .app-shell--photos .filter-bar.filter-bar--photos {
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-areas:
     "search search"
     "actions actions"
-    "result active";
+    "matching matching";
   gap: .35rem .5rem;
 }
 
@@ -489,8 +488,7 @@
   max-block-size: min(22rem, calc(34dvh / var(--app-view-scale, 1)));
 }
 
-:root[data-workspace-tight] .filter-bar--photos .filter-bar__result { grid-area: result; }
-:root[data-workspace-tight] .filter-bar--photos .library-active-filters { grid-area: active; justify-content: flex-end; }
+:root[data-workspace-tight] .filter-bar--photos .filter-bar__matching { grid-area: matching; }
 :root[data-workspace-tight] .filter-bar--photos .filter-bar__toggle-label { display: none; }
 :root[data-workspace-tight] .filter-bar--photos .filter-bar__toggle .filter-bar__toggle-label--compact { display: inline; }
 

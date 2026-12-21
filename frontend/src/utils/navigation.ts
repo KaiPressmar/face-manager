@@ -10,7 +10,9 @@ export type SettingsSection =
   | "updates"
   | "daten"
   | "speicherorte"
-  | "inhaltssuche";
+  | "inhaltssuche"
+  | "sicherung"
+  | "archivkorrektur";
 
 export type ReviewProposal = { kind: "person" | "archive"; clusterId: number };
 export type AssignmentMode = "findings" | "weak_pairs" | "profile_comparisons" | "outliers";
@@ -111,6 +113,8 @@ const SETTINGS_SECTIONS = new Set<SettingsSection>([
   "daten",
   "speicherorte",
   "inhaltssuche",
+  "sicherung",
+  "archivkorrektur",
 ]);
 
 /** Build a static-host-safe URL. Hash routes are never sent to the web server. */

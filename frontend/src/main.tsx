@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { VisualIndexStatusProvider } from "./components/visual-search/VisualIndexStatus";
 import { SuggestionActivityProvider } from "./components/clusters/SuggestionActivity";
 import { SemanticSearchStatusProvider } from "./components/visual-search/useSemanticSearchStatus";
 import { UiPreferencesProvider } from "./hooks/useUiPreferences";
@@ -28,7 +29,9 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <UiPreferencesProvider>
         <SemanticSearchStatusProvider>
           <SuggestionActivityProvider>
-            <App />
+            <VisualIndexStatusProvider>
+              <App />
+            </VisualIndexStatusProvider>
           </SuggestionActivityProvider>
         </SemanticSearchStatusProvider>
       </UiPreferencesProvider>

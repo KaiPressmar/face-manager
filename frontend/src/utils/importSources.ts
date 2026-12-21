@@ -24,7 +24,17 @@ export interface ImportSource {
   auto_import_blocked: boolean;
   conflict_candidates?: ImportSourceConflict[];
   excluded_folders?: string[];
+  catalog_hidden_folders?: string[];
   known_folders?: string[];
+}
+
+export interface CatalogVisibilityPreview {
+  source_revision: number;
+  relative_path: string;
+  hidden: boolean;
+  locations: number;
+  photos: number;
+  photos_with_other_locations: number;
 }
 
 export interface ImportSourcesSnapshot {
@@ -56,6 +66,20 @@ export const configureImportSource = (id: string, libraryId: string, settings: {
 
 export const setImportSourceExclusion = (id: string, libraryId: string, relativePath: string, excluded: boolean) =>
   updateSource(`${sourcePath(id)}/exclusions`, "PATCH", libraryId, { relative_path: relativePath, excluded });
+
+export function previewImportSourceCatalogVisibility(
+  id: string, libraryId: string, relativePath: string, hidden: boolean, signal: AbortSignal,
+) {
+  return requestJson<CatalogVisibilityPreview>(`${sourcePath(id)}/catalog-visibility/preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ library_id: libraryId, relative_path: relativePath, hidden }),
+    signal,
+  }, "Die Auswirkungen auf die Bibliothek konnten nicht geprüft werden.");
+}
+
+export const confirmImportSourceCatalogVisibility = (id: string, libraryId: string, expected: CatalogVisibilityPreview) =>
+  updateSource(`${sourcePath(id)}/catalog-visibility`, "PATCH", libraryId, { expected });
 
 export const scanImportSource = (id: string, libraryId: string, importNew: boolean) =>
   updateSource(`${sourcePath(id)}/scan`, "POST", libraryId, importNew ? { import_new: true } : {});

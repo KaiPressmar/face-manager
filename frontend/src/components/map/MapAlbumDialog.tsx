@@ -3,6 +3,7 @@ import { loadPrintRaster, loadPrintRelief } from "./MapPrintRaster";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useModalFocus } from "../../hooks/useModalFocus";
+import { beginOperationActivity } from "../import/operationActivity";
 import { mapViewportWidth, subscribeToMapViewport } from "./mapViewport";
 import { API_BASE, fetchMapPoints, fetchSelectedMapPoints, type MapPoint } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
@@ -296,6 +297,8 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
   const [pageIndex, setPageIndex] = useState(0);
   const [preview, setPreview] = useState<{ page: MapAlbumPage; url: string }>();
   const [saving, setSaving] = useState<"page" | "archive">();
+  const [exportStage, setExportStage] = useState<"rendering" | "packing" | "native">("rendering");
+  const exportInFlight = useRef(false);
   const [archivePage, setArchivePage] = useState(0);
   const [savingDraft, setSavingDraft] = useState(false);
   const busy = Boolean(saving || savingDraft);
@@ -531,9 +534,18 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
     return () => URL.revokeObjectURL(url);
   }, [previewPage]);
 
+  const beginExport = (format: "PNG" | "ZIP") => beginOperationActivity({
+    title: `Fotobuch als ${format} exportieren`,
+    target: { page: "map", mapAlbumId: opening.albumId },
+    linkLabel: opening.albumId ? "Zum Fotoalbum" : "Karte öffnen",
+  });
+
   const save = async () => {
-    if (!page || !canExport || busy) return;
+    if (!page || !canExport || busy || exportInFlight.current) return;
+    exportInFlight.current = true;
+    const activity = beginExport("PNG");
     setSaving("page");
+    setExportStage("rendering");
     setExportError(undefined);
     try {
       const png = await mapAlbumPageToPng(page);
@@ -543,26 +555,35 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
       if (desktop?.save_album_png) {
         const data = await pngBase64(png);
         if (!active.current) return;
+        setExportStage("native");
         result = await desktop.save_album_png(filename, data);
       } else {
         downloadAlbumFile(png, filename);
       }
-      if (!active.current || result?.status === "cancelled") return;
+      if (result?.status === "cancelled") return;
       if (result?.status === "error") throw new Error(result.message || "Das PNG konnte nicht gespeichert werden.");
+      const text = result ? "PNG gespeichert." : "PNG-Download wurde gestartet.";
+      activity.complete(text);
+      if (!active.current) return;
       if (!onSaveDraft && pages.length === 1) markDesignSaved();
-      setLastExport({ key: designKey, text: result ? "PNG gespeichert." : "PNG erstellt." });
+      setLastExport({ key: designKey, text });
     } catch (failure) {
+      if (active.current) activity.fail("Der PNG-Export konnte nicht abgeschlossen werden.");
       if (active.current) setExportError({
         key: designKey, text: failure instanceof Error ? failure.message : "Das PNG konnte nicht gespeichert werden.",
       });
     } finally {
+      exportInFlight.current = false;
       if (active.current) setSaving(undefined);
     }
   };
 
   const saveArchive = async () => {
-    if (!canExport || busy || pages.length < 2 || pages.length > MAX_ALBUM_ARCHIVE_PAGES) return;
+    if (!canExport || busy || exportInFlight.current || pages.length < 2 || pages.length > MAX_ALBUM_ARCHIVE_PAGES) return;
+    exportInFlight.current = true;
+    const activity = beginExport("ZIP");
     setSaving("archive");
+    setExportStage("rendering");
     setExportError(undefined);
     try {
       const pngFiles: Blob[] = [];
@@ -583,21 +604,28 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
       const filename = `${exportName}.zip`;
       let result: NativeSaveResult | undefined;
       if (desktop?.save_album_zip) {
+        setExportStage("native");
         result = await desktop.save_album_zip(filename, nativePages);
       } else {
+        setExportStage("packing");
         const archive = await archiveMapAlbumPages(pngFiles);
         if (!active.current) return;
         downloadAlbumFile(archive, filename);
       }
-      if (!active.current || result?.status === "cancelled") return;
+      if (result?.status === "cancelled") return;
       if (result?.status === "error") throw new Error(result.message || "Das ZIP konnte nicht gespeichert werden.");
+      const text = result ? "ZIP gespeichert." : "ZIP-Download wurde gestartet.";
+      activity.complete(text);
+      if (!active.current) return;
       if (!onSaveDraft) markDesignSaved();
-      setLastExport({ key: designKey, text: result ? "ZIP gespeichert." : "ZIP erstellt." });
+      setLastExport({ key: designKey, text });
     } catch (failure) {
+      if (active.current) activity.fail("Der ZIP-Export konnte nicht abgeschlossen werden.");
       if (active.current) setExportError({
         key: designKey, text: failure instanceof Error ? failure.message : "Das ZIP konnte nicht gespeichert werden.",
       });
     } finally {
+      exportInFlight.current = false;
       if (active.current) setSaving(undefined);
     }
   };
@@ -1234,7 +1262,12 @@ export default function MapAlbumDialog({ opening: initialOpening, onClose, onSav
         </div>
         {exportError?.key === designKey && <p className="gps-album-dialog__feedback" role="alert">{exportError.text}</p>}
         {lastExport?.key === designKey && !saving && !exportError && <p className="gps-album-dialog__feedback" role="status">{lastExport.text}</p>}
-        {saving === "archive" && <p className="gps-album-dialog__feedback" role="status">Seite {archivePage} von {pages.length} wird für das ZIP vorbereitet.</p>}
+        {saving && <p className="gps-album-dialog__feedback" role="status">
+          {exportStage === "native" ? "Im Desktopdialog einen Speicherort wählen und die Datei speichern."
+            : exportStage === "packing" ? "Die gerenderten Seiten werden als ZIP gepackt …"
+              : saving === "archive" ? `Seite ${archivePage} von ${pages.length} wird für das ZIP vorbereitet.`
+                : "Die Druckseite wird als PNG gerendert …"}
+        </p>}
       </footer>
     </section>
     {leaveDesign && <div className="gps-album-overlay gps-album-confirm-overlay">

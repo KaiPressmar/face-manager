@@ -223,6 +223,11 @@ module.exports = async function mapFaceliftFlow(browser, errors, newPage, webBas
     await book.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Fotobuchbild gestalten', exact: true }).and(page.locator(':focus')).waitFor();
     assert.equal(new URL(page.url()).hash, '#/weltkarte');
+    await page.getByRole('button', { name: /^Aktivitäten/ }).first().press('Enter');
+    const activities = page.getByRole('region', { name: 'Aktivitäten', exact: true });
+    await activities.getByText('PNG-Download wurde gestartet.', { exact: true }).waitFor();
+    await activities.getByText('ZIP-Download wurde gestartet.', { exact: true }).waitFor();
+    await activities.getByRole('button', { name: 'Aktivitäten schließen' }).click();
     await journey.and(page.locator('[aria-pressed=true]')).waitFor();
     await page.setViewportSize({ width: 1212, height: 799 });
     await verifyDraftSaveAndClose(page, webBase, apiBase, route, albumId);
@@ -451,14 +456,14 @@ async function verifyBrowserExports(page, book) {
   const pngDownload = page.waitForEvent('download');
   await book.getByRole('button', { name: 'Diese Seite als PNG speichern', exact: true }).click();
   const png = await pngDownload;
-  await book.getByText('PNG erstellt.', { exact: true }).waitFor();
+  await book.getByText('PNG-Download wurde gestartet.', { exact: true }).waitFor();
   assert.match(png.suggestedFilename(), /-02\.png$/);
   assert.equal((await readFile(await png.path())).readUInt32BE(0), 0x89504e47);
 
   const zipDownload = page.waitForEvent('download');
   await book.getByRole('button', { name: 'Alle Seiten als ZIP speichern', exact: true }).click();
   const zip = await zipDownload;
-  await book.getByText('ZIP erstellt.', { exact: true }).waitFor();
+  await book.getByText('ZIP-Download wurde gestartet.', { exact: true }).waitFor();
   assert.match(zip.suggestedFilename(), /\.zip$/);
   assert.equal((await readFile(await zip.path())).readUInt32BE(0), 0x504b0304);
 }
@@ -515,6 +520,32 @@ async function checkCompactMap(browser, errors, newPage, webBase, screenshot) {
     await journeyAction.press('Escape');
     await selection.and(page.locator(':focus')).waitFor();
     await page.setViewportSize({ width: 320, height: 760 });
+    await filters.click();
+    const filterPanel = page.getByRole('region', { name: 'Kartenfilter' });
+    const placeSearch = filterPanel.locator('summary');
+    await placeSearch.press('Enter');
+    const placeInput = filterPanel.getByRole('searchbox', { name: 'Fotoorte suchen' });
+    await placeInput.and(page.locator(':focus')).waitFor();
+    await placeInput.press('Escape');
+    await placeSearch.and(page.locator(':focus')).waitFor();
+    assert.equal(await filters.getAttribute('aria-expanded'), 'true', 'Closing place search must leave the outer filters open');
+    await placeSearch.press('Escape');
+    await filters.and(page.locator(':focus')).waitFor();
+    await filterPanel.waitFor({ state: 'hidden' });
+
+    await filters.click();
+    const compactPeriod = filterPanel.getByRole('combobox', { name: 'Zeitraum', exact: true });
+    await compactPeriod.selectOption('last-year');
+    await filterPanel.getByRole('button', { name: 'Fertig', exact: true }).click();
+    await filters.and(page.locator(':focus')).waitFor();
+    assert.equal(await selection.getAttribute('aria-describedby'), 'gps-map-active-filters');
+    await photoButton.click();
+    await mapButton.click();
+    await filters.click();
+    assert.equal(await compactPeriod.inputValue(), 'last-year', 'Switching panes must keep the active date filter');
+    await compactPeriod.selectOption('all');
+    await filterPanel.getByRole('button', { name: 'Fertig', exact: true }).click();
+
     const positioning = page.locator('details').filter({ hasText: 'Karte positionieren' });
     const mapViewport = positioning.getByLabel('Kartenausschnitt', { exact: true });
     const country = positioning.getByLabel('Land auf Karte finden', { exact: true });

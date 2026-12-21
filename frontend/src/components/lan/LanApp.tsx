@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import LoadingStatus from "../shared/LoadingStatus";
 import LanLibrary from "./LanLibrary";
 import { LanClient, parseInvitation, sessionEnded, type LanInvitation, type LanPairing, type LanSession } from "./lanApi";
 import "./lan.css";
@@ -192,12 +193,15 @@ function LanConnection({ invitation }: { invitation: LanInvitation | null }) {
           <strong>Face Manager</strong>
           {connection.state === "live" && <span>Über WLAN verbunden</span>}
         </div>
-        {connection.state === "live" && <button className="secondary-button" type="button" disabled={ending}
+        {connection.state === "live" && <button className="secondary-button" type="button" disabled={ending} aria-busy={ending || undefined}
           onClick={() => void disconnect(connection.client)}>Verbindung beenden</button>}
       </header>
       {connection.state === "live" ? (
         <>
-          {endError && <p className="lan-error" role="alert">Die Verbindung konnte noch nicht beendet werden. Versuche es erneut.</p>}
+          {(ending || endError) && <div className="lan-feedback">
+            {ending ? <LoadingStatus>WLAN-Verbindung wird beendet …</LoadingStatus>
+              : <p className="lan-error" role="alert">Die Verbindung konnte noch nicht beendet werden. Versuche es erneut.</p>}
+          </div>}
           <LanLibrary client={connection.client} onSessionEnded={onLibrarySessionEnded} />
         </>
       ) : <main className="lan-status" aria-live="polite">

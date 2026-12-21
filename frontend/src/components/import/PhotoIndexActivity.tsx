@@ -3,8 +3,10 @@ import { useSemanticSearchStatus } from "../visual-search/useSemanticSearchStatu
 import { useUiPreferences } from "../../hooks/useUiPreferences";
 import { fetchPhotoWorkStatus, setPhotoWorkBoost, type PhotoWorkStatus } from "../visual-search/semanticSearchApi";
 import {
-  fetchVisualSearchStatus, photoIndexBlockedReasonLabel, photoIndexPhaseLabel, type VisualSearchStatus,
+  photoIndexBlockedReasonLabel, photoIndexPhaseLabel, type VisualSearchStatus,
 } from "../visual-search/visualSearchApi";
+
+import { useVisualIndexStatus } from "../visual-search/VisualIndexStatus";
 
 const number = new Intl.NumberFormat("de-DE");
 const timestamp = new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "medium" });
@@ -46,7 +48,7 @@ function hasWork(status: VisualSearchStatus | undefined) {
 
 export default function PhotoIndexActivity() {
   const [work, setWork] = useState<PhotoWorkStatus>();
-  const [similar, setSimilar] = useState<VisualSearchStatus>();
+  const { status: similar, error: similarError } = useVisualIndexStatus();
   const { status: semantic, error: semanticError } = useSemanticSearchStatus();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -58,13 +60,11 @@ export default function PhotoIndexActivity() {
     const controller = new AbortController();
     let timer: number | undefined;
     async function read() {
-      const [index, activity] = await Promise.allSettled([
-        fetchVisualSearchStatus(controller.signal),
-        fetchPhotoWorkStatus(controller.signal),
-      ]);
+      try {
+        const activity = await fetchPhotoWorkStatus(controller.signal);
+        if (!controller.signal.aborted) setWork(activity);
+      } catch { /* Retain the last known acceleration settings. */ }
       if (controller.signal.aborted) return;
-      if (index.status === "fulfilled") setSimilar(index.value);
-      if (activity.status === "fulfilled") setWork(activity.value);
       timer = window.setTimeout(() => void read(), 4000);
     }
     void read();
@@ -96,6 +96,7 @@ export default function PhotoIndexActivity() {
     {indexes.some(([, index]) => index?.enabled) && <ul className="photo-index-activity__list">
       {indexes.map(([label, index]) => index?.enabled && <IndexProgress key={label} label={label} index={index} />)}
     </ul>}
+    {similar?.enabled && similarError && <p>Der zuletzt bekannte Stand der Bildähnlichkeit wird angezeigt.</p>}
     {semantic?.enabled && semanticError && <p>Der zuletzt bekannte Stand der Inhaltssuche wird angezeigt.</p>}
     {pending && showSharedHint && <p>{sharedHint}</p>}
     {pending && activeWorkers !== undefined && laneLimit !== undefined &&
