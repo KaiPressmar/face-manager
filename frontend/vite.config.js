@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { frontendLicenseNotices } from "./license-notices.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const appVersion = fs
@@ -13,7 +14,7 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
   },
-  plugins: [react()],
+  plugins: [react(), frontendLicenseNotices()],
   server: {
     port: 5173,
     strictPort: true,

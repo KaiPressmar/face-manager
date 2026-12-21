@@ -3,7 +3,9 @@ import { useState } from "react";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import { showActivity } from "../import/activityNavigation";
 import SemanticModelActivity from "./SemanticModelActivity";
-import { clearSemanticSearchIndex, downloadSemanticSearchModel, installSemanticSearchModel, updateSemanticSearch } from "./semanticSearchApi";
+import {
+  clearSemanticSearchIndex, downloadSemanticSearchModel, installSemanticSearchModel, updateSemanticSearch,
+} from "./semanticSearchApi";
 import { useSemanticSearchStatus } from "./useSemanticSearchStatus";
 import { visualSearchStatusLabel } from "./visualSearchApi";
 import "./visual-search.css";
@@ -23,16 +25,23 @@ export default function SemanticSearchControls({ state, allowClear = false, onLe
     if (!action) return;
     if (await change(action, method)) setFile(undefined);
   };
+  const modelSize = status && number.format(Math.round(status.model_bytes / 1_000_000));
   const modelSetup = status && <div className="visual-search-dialog__setup">
-    <p>Das geprüfte SigLIP-2-Modellpaket ist {number.format(Math.round(status.model_bytes / 1_000_000))} MB groß.
-      Die Analyse läuft auf diesem Gerät.</p>
+    <p>Einmaliger Download von GitHub: {modelSize} MB. Die Fotos bleiben auf dem Face-Manager-Rechner.</p>
+    <p>Suchmodell: <a href="https://huggingface.co/google/siglip2-base-patch16-224" target="_blank" rel="noreferrer">Google SigLIP 2 (Apache 2.0)</a>.</p>
     <div className="settings-actions">
       <button type="button" className="secondary-button" disabled={busy} onClick={() => void install("download")}>Modell herunterladen und installieren</button>
     </div>
-    <label>Modellpaket (ZIP) <input type="file" accept=".zip,application/zip" disabled={busy}
-      onChange={(event) => setFile(event.currentTarget.files?.[0])} /></label>
-    <button type="button" className="secondary-button" disabled={!file?.size || busy}
-      onClick={() => void install("file")}>Modellpaket installieren</button>
+    <details>
+      <summary>Modellpaket manuell installieren</summary>
+      <p>Falls der direkte Download nicht klappt, kannst du das <a href={status.model_download_url}
+        target="_blank" rel="noreferrer">passende ZIP-Paket von GitHub laden</a> (auch an einem anderen Rechner).
+        Wähle die Datei hier aus, ohne sie zu entpacken.</p>
+      <label>Modellpaket (ZIP) <input type="file" accept=".zip,application/zip" disabled={busy}
+        onChange={(event) => setFile(event.currentTarget.files?.[0])} /></label>
+      <button type="button" className="secondary-button" disabled={!file?.size || busy}
+        onClick={() => void install("file")}>Modellpaket installieren</button>
+    </details>
   </div>;
   return <>
     {error && <p role="alert">{error}{" "}
@@ -50,7 +59,7 @@ export default function SemanticSearchControls({ state, allowClear = false, onLe
       {modelSetup}
     </>}
     {status?.model_installed && <>
-      <p>{number.format(Math.round(status.model_bytes / 1_000_000))} MB Modell · {status.enabled
+      <p>{modelSize} MB Modell · {status.enabled
         ? `${number.format(status.indexed)} von ${number.format(status.total)} Fotos erfasst` : "Inhaltssuche ausgeschaltet"}</p>
       {status.enabled && <p role="status">{visualSearchStatusLabel(status)}</p>}
       <div className="settings-actions">
