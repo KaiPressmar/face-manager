@@ -1154,7 +1154,8 @@ _VISUAL_FOREGROUND_PREFIXES = (
     "/api/semantic-search/query",
 )
 _VISUAL_BACKGROUND_POLLING = {
-    "/api/assignment-review/status", "/api/maintenance/image-paths", "/api/database/export-status",
+    "/api/assignment-review/status", "/api/assignment-review/activity",
+    "/api/maintenance/image-paths", "/api/database/export-status",
     "/api/person-suggestions/status",
 }
 

@@ -665,6 +665,7 @@ class PhotoWorkRequestTest(unittest.IsolatedAsyncioTestCase):
             ("GET", "/api/images", [], (1, 0, 0), True),
             ("GET", "/api/images", [(b"sec-purpose", b"prefetch;anonymous-client-ip")], (0, 0, 0), True),
             ("GET", "/api/assignment-review/status", [], (0, 0, 0), True),
+            ("GET", "/api/assignment-review/activity", [], (0, 0, 0), True),
             ("GET", "/api/images/5/file", [], (1, 1, 0), True),
             ("POST", "/api/images/search", [], (1, 0, 0), True),
             ("POST", "/api/semantic-search/query", [], (1, 1, 0), True),

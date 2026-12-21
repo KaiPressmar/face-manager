@@ -21,6 +21,7 @@ Requests, nicht in diese Versionshinweise.
 
 - „Aktivitäten“ zeigt beim Installieren des Suchmodells den Übertragungsfortschritt und führt zur Inhaltssuche zurück.
 - Bei Gesichtsvorschlägen siehst du, ob sie auf laufende Importe warten oder schon berechnet werden. Unter „Aktivitäten“ kommst du direkt zu den Vorschlägen und kannst vorhandene Ergebnisse inzwischen prüfen.
+- Unter „Mögliche Fehler“ siehst du, ob Face Manager noch wartet oder Gesichter prüft und wie viele bereits geprüft wurden. Aus „Aktivitäten“ gelangst du direkt zu den Hinweisen.
 - Unter „Aktivitäten“ findest du auch laufende Sicherungen, Wiederherstellungen und längere Sammelumbenennungen sowie den Weg zurück zur passenden Ansicht.
 - „Pro Person“ fragt vor dem Zuordnen nach, wenn viele der ausgewählten Gesichter in Gruppen liegen, die du noch nicht gesehen hast, und bietet an, nur die geladenen zuzuordnen. Mit „Zu den Gesichtern“ springst du per Tastatur direkt zur ersten Gruppe, und die Aktionsleiste verdeckt in niedrigen Fenstern oder bei starker Vergrößerung keine Gesichter mehr.
 - Nach einer Zuordnung nimmst du sie direkt in der Erfolgsmeldung mit „Zuordnung rückgängig“ zurück. Unter „Ohne Namen“ ist danach „Ganze Gruppe auswählen“ der nächsten Gruppe sofort bereit, und passt beim Tippen genau eine Person, übernimmt Enter ihren Namen.
