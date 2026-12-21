@@ -14,7 +14,6 @@ import { SavedPhotoFilters } from "../shared/SavedFilters";
 import { countWithLabel } from "../../utils/germanFormatting";
 import FolderFilterModal from "../shared/FolderFilterModal";
 import FolderPickerModal from "../shared/FolderPickerModal";
-import ImportSourcesDialog from "../import/ImportSourcesDialog";
 import AlbumPickerDialog, { AlbumLibraryDialog } from "../shared/AlbumPickerDialog";
 import { removePhotoAlbumImages, updatePhotoAlbum, usePhotoAlbums, type PhotoAlbum } from "../../utils/photoAlbums";
 import { subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
@@ -139,6 +138,7 @@ function requestedPersonFromAddress(): string | undefined {
 
 interface PeoplePageProps {
   active: boolean;
+  suspended: boolean;
   onLibraryEmptyChange?: (empty: boolean) => void;
   onNavigateToCluster: NavigateToFaceGroup;
   onOpenPeople: () => void;
@@ -146,6 +146,7 @@ interface PeoplePageProps {
   onChangeGeoSelection: (selection?: GeoPhotoSelection) => void;
   onOpenAlbumMap?: (id: string, openDraft?: boolean) => void;
   onOpenPhotoMap?: (id: number) => void;
+  onManageFolders: () => void;
 }
 
 const MONTH_PICK_YEARS = 41;
@@ -215,8 +216,8 @@ function PhotoDateFilter({ from, to, onApply }: {
   );
 }
 
-const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, onNavigateToCluster, onOpenPeople,
-  geoSelection, onChangeGeoSelection, onOpenAlbumMap, onOpenPhotoMap }) => {
+const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmptyChange, onNavigateToCluster, onOpenPeople,
+  geoSelection, onChangeGeoSelection, onOpenAlbumMap, onOpenPhotoMap, onManageFolders }) => {
   const [images, setImages] = useState<FaceImage[]>([]);
   const [availablePersons, setAvailablePersons] = useState<string[]>([]);
   // A link from a profile (`#/bilder/person/<Name>`) opens the list with that person preselected.
@@ -243,7 +244,6 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
   const [searchModesOpen, setSearchModesOpen] = useState(false);
   const [showFolderFilter, setShowFolderFilter] = useState(false);
   const [showImport, setShowImport] = useState(false);
-  const [showImportSources, setShowImportSources] = useState(false);
   const [importPending, setImportPending] = useState(false);
   const [selectedFolders, setSelectedFolders] = useState<string[]>([]);
   const [showAlbumLibrary, setShowAlbumLibrary] = useState(false);
@@ -434,7 +434,6 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       setSearchModesOpen(false);
       setShowFolderFilter(false);
       setShowImport(false);
-      setShowImportSources(false);
       setIsLoading(true);
       setQueryRevision((value) => value + 1);
     },
@@ -1163,7 +1162,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
     <header ref={pageHeaderRef} className="people-page-heading people-page-heading--with-actions">
       <h1>Bilder</h1>
       <button type="button" className="secondary-button" data-help-anchor="folders"
-        onClick={() => setShowImportSources(true)}>Ordner verwalten</button>
+        onClick={onManageFolders}>Ordner verwalten</button>
     </header>
   );
   const visualSearchScope: VisualSearchScope | undefined = activeAlbum
@@ -1177,7 +1176,6 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       setShowImport(false);
     }} />
   );
-  const importSourcesDialog = active && showImportSources && <ImportSourcesDialog onClose={() => setShowImportSources(false)} />;
   const resetFilters = () => {
     pendingResume.current = undefined;
     setAlbumStatus(undefined);
@@ -1448,6 +1446,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
       }} />}
   </>;
 
+  if (suspended) return null;
+
   if (libraryIsEmpty) {
     return (
       <>
@@ -1473,7 +1473,6 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
           </ul>
         </section>
         {importDialog}
-        {importSourcesDialog}
         {albumDialogs}
       </>
     );
@@ -1840,6 +1839,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         <FolderFilterModal
           selected={selectedFolders}
           onClose={() => setShowFolderFilter(false)}
+          onManageFolders={() => { setShowFolderFilter(false); onManageFolders(); }}
           onApply={(folders) => {
             setSelectedFolders(folders);
             setShowFolderFilter(false);
@@ -1847,7 +1847,6 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, onLibraryEmptyChange, o
         />
       )}
       {importDialog}
-      {importSourcesDialog}
       {albumDialogs}
       {active && showSemanticSearch && <Suspense fallback={null}>
         <SemanticSearchDialog scope={albumId || startDate || endDate || favoritesOnly

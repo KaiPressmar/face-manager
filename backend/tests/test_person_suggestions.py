@@ -6,10 +6,11 @@ from shutil import copyfile
 from unittest.mock import Mock, patch
 
 import numpy as np
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from backend.api import library
 from backend.api.suggestions import create_suggestions_router
 from backend.db import schema
 from backend.services.capture_evidence import capture_evidence, same_capture
@@ -546,7 +547,7 @@ class PersonSuggestionTest(unittest.TestCase):
             self._faces(self._group()[1], [(0, 1)] * 3)
         return self._refresh()
 
-    def _client(self):
+    def _client(self, **worker_status):
         def unchanged(*args, **_kwargs):
             return args[0] if args and callable(args[0]) else (lambda endpoint: endpoint)
 
@@ -555,8 +556,35 @@ class PersonSuggestionTest(unittest.TestCase):
             safe_cluster_mutation=unchanged, handle_sqlite_write_contention=nullcontext,
             shared_library_preview=Mock(**{"local_face_history_allowed.return_value": nullcontext(False)}),
             notify_clusters_changed=Mock(), mark_cluster_assignments_dirty=Mock(), reset_import_resources=Mock(),
+            **worker_status,
         ))
         return TestClient(app)
+
+    def test_work_status_only_reports_real_pending_work_in_the_current_library(self):
+        active = Mock(return_value=True)
+        import_blocked = Mock(return_value=False)
+        endpoint = "/api/person-suggestions/status"
+        with self._client(suggestion_worker_active=active, suggestion_import_blocked=import_blocked) as client:
+            with closing(schema.get_conn()) as conn, conn:
+                conn.execute("UPDATE person_suggestion_state SET generation = 7, processed_generation = 7")
+            idle = client.get(endpoint)
+            identity = person_suggestions.get_person_suggestion_epoch()
+            self.assertEqual(idle.json(), {"library_id": identity, "generation": 7, "state": "idle"})
+            self.assertEqual(idle.headers["cache-control"], "no-store")
+            active.assert_not_called()
+            import_blocked.assert_not_called()
+
+            with closing(schema.get_conn()) as conn, conn:
+                conn.execute("UPDATE person_suggestion_state SET generation = 8")
+            self.assertEqual(client.get(endpoint).json(), {"library_id": identity, "generation": 8, "state": "running"})
+            active.return_value = False
+            self.assertEqual(client.get(endpoint).json(), {"library_id": identity, "generation": 8, "state": "waiting"})
+            import_blocked.return_value = True
+            self.assertEqual(client.get(endpoint).json(),
+                             {"library_id": identity, "generation": 8, "state": "waiting", "reason": "import"})
+            with patch.object(library, "get_generation", side_effect=[11, HTTPException(409, "Bibliothekswechsel")]) as fence:
+                self.assertEqual(client.get(endpoint).status_code, 409)
+            fence.assert_called_with(11)
 
     def test_summary_pages_reach_every_person_in_listing_order(self):
         full = self._many_suggestions()

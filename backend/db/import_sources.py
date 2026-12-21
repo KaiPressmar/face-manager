@@ -28,6 +28,7 @@ def create_import_source_tables(cur) -> None:
             error TEXT,
             summary TEXT NOT NULL DEFAULT '{}',
             directories TEXT NOT NULL DEFAULT '[]',
+            excluded_folders TEXT NOT NULL DEFAULT '[]',
             device TEXT,
             inode TEXT,
             mountpoint TEXT

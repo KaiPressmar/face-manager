@@ -3113,8 +3113,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         {showSuggestionModes && <div className="person-batch-mode" role="group" aria-label="Vorschläge anzeigen">
           <button type="button" aria-pressed={suggestionMode === "person"} onClick={() => setSuggestionModeChoice("person")}>
             Pro Person {batchHasItems ? <b>{formatCount(batch.state.total)}</b>
-              : <span className="person-batch-mode__status" title="In großen Bibliotheken kann das bis zu einer Minute dauern.">
-                wird berechnet …</span>}
+              : <span className="person-batch-mode__status">noch nicht bereit</span>}
           </button>
           <button type="button" aria-pressed={suggestionMode === "groups"} onClick={() => setSuggestionModeChoice("groups")}>
             Einzelne Gruppen {suggestionsLoading && !perGroupCount ? loadingCount : <b>{formatCount(perGroupCount)}</b>}
@@ -3137,8 +3136,7 @@ const ClusterPage: React.FC<ClusterPageProps> = ({ navigationTarget, sharedLibra
         </p>}
         {!proposalDetail && suggestionMode === "groups" && showSuggestionModes && !batchHasItems &&
           <p className="review-workflow-feedback__hint" role="status">
-            Pro Person wird noch berechnet. In großen Bibliotheken kann das bis zu einer Minute dauern.
-            Bis dahin kannst du hier unter „Einzelne Gruppen“ schon Vorschläge prüfen.
+            Die Vorschläge unter „Pro Person“ stehen zur Aktualisierung an. Einzelne Gruppen kannst du schon prüfen.
           </p>}
         <div hidden={suggestionMode === "person" && !proposalDetail}
           onPointerDown={noteGroupsInUse} onKeyDown={noteGroupsInUse} onWheel={noteGroupsInUse}>

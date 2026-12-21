@@ -13,6 +13,16 @@ test('all library pages survive reload via hash routes', () => {
   assert.equal(navigationHash({ page: 'map' }), '#/weltkarte');
 });
 
+test('folder management links carry a source identifier, never a path', () => {
+  const overview = { page: 'people', manageFolders: true };
+  const entry = { ...overview, importSourceId: 'a'.repeat(32) };
+  assert.equal(navigationHash(overview), '#/bilder/ordner');
+  assert.deepEqual(parseNavigationHash(navigationHash(overview)), overview);
+  assert.equal(navigationHash(entry), `#/bilder/ordner/${entry.importSourceId}`);
+  assert.deepEqual(parseNavigationHash(navigationHash(entry)), entry);
+  assert.deepEqual(parseNavigationHash('#/bilder/ordner/%2Fprivate%2Ffolder'), overview);
+});
+
 test('review and settings deep links preserve their targets', () => {
   for (const target of [
     { page: 'review', clusterId: 42 },

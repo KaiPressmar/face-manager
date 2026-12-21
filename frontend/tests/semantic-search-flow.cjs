@@ -4,6 +4,9 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
   const page = await newPage(browser, 320, 690, errors);
   let installed = false;
   let downloadAttempts = 0;
+  let activeDownload = false;
+  let releaseDownload;
+  const downloadResponse = new Promise((resolve) => { releaseDownload = resolve; });
   let enabled = false;
   let boosted = false;
   let paused = false;
@@ -21,6 +24,8 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     enabled, paused, state: enabled ? paused ? 'paused' : 'indexing' : 'disabled',
     indexed: enabled ? indexed : 0, total: 85, unavailable: 0, limit: 50000, encoder_version: 'fixture',
     model_installed: installed, model_bytes: 377366538, model_health: installed ? 'ready' : 'missing',
+    ...(activeDownload && { model_operation: { id: 'download-test', method: 'download', phase: 'transferring',
+      received_bytes: 100000000, total_bytes: 377366538 } }),
     ...(showDiagnostics && { phase: 'waiting', blocked_reason: 'model_memory', waiting_seconds: 154,
       last_commit_at: 1700000000, unavailable: 2 }),
   });
@@ -43,7 +48,7 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     const thumbnail = await (await page.request.get(`${webBase}/api/images/${first.id}/thumbnail`)).body();
     await page.route(/\/api\/images\/9\d{5}\/thumbnail/, (route) => route.fulfill({ body: thumbnail, contentType: 'image/jpeg' }));
 
-    await page.route('**/api/semantic-search/**', (route) => {
+    await page.route('**/api/semantic-search/**', async (route) => {
       const request = route.request();
       const endpoint = new URL(request.url()).pathname.split('/').at(-1);
       if (endpoint === 'status' && request.method() === 'GET' && failNextStatus) {
@@ -59,6 +64,9 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
       } else if (endpoint === 'download') {
         assert.equal(request.method(), 'POST');
         if (++downloadAttempts === 1) {
+          activeDownload = true;
+          await downloadResponse;
+          activeDownload = false;
           return route.fulfill({ status: 502, json: { detail: 'Das Modellpaket ist gerade nicht erreichbar.' } });
         }
         installed = true;
@@ -105,6 +113,17 @@ module.exports = async function semanticSearchFlow(browser, errors, newPage, web
     await modes.press('Enter');
     await opener.press('Enter');
     await dialog.getByRole('button', { name: 'Modell herunterladen und installieren' }).click();
+    await dialog.getByRole('progressbar', { name: 'Übertragung des Modellpakets' }).waitFor();
+    await dialog.getByRole('button', { name: 'In Aktivitäten ansehen' }).click();
+    const modelPanel = page.getByRole('region', { name: 'Aktivitäten', exact: true });
+    const modelTask = modelPanel.locator('[data-activity-task="library:semantic-model"]');
+    await modelTask.and(page.locator(':focus')).waitFor();
+    await modelTask.getByRole('progressbar').waitFor();
+    releaseDownload();
+    await modelTask.getByText('Das Modellpaket ist gerade nicht erreichbar.', { exact: true }).waitFor();
+    await modelPanel.getByRole('button', { name: 'Aktivitäten schließen' }).click();
+    await modes.press('Enter');
+    await opener.press('Enter');
     await dialog.getByText('Das Modellpaket ist gerade nicht erreichbar.', { exact: true }).waitFor();
     await dialog.locator('input[type="file"]').setInputFiles({ name: 'Modell.zip', mimeType: 'application/zip', buffer: zip });
     await dialog.getByRole('button', { name: 'Modellpaket installieren' }).click();
