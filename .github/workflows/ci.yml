@@ -3,9 +3,9 @@ name: CI
 on:
   push:
     branches:
-      - develop
       - main
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited]
     branches:
       - develop
       - main
@@ -18,6 +18,24 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    name: Select CI checks
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-22.04
+    outputs:
+      backend: ${{ steps.select.outputs.backend }}
+      browser: ${{ steps.select.outputs.browser }}
+      frontend: ${{ steps.select.outputs.frontend }}
+      platforms: ${{ steps.select.outputs.platforms }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.base_ref == 'develop' && '2' || '1' }}
+      - id: select
+        env:
+          BASE_SHA: ${{ github.base_ref == 'develop' && github.event.pull_request.base.sha || '' }}
+        run: python3 scripts/develop-ci.py select
+
   release-proof:
     name: Check release PR test results
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -44,6 +62,7 @@ jobs:
 
   metadata:
     name: Metadata and scripts
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-22.04
     steps:
       - name: Check out repository
@@ -90,10 +109,15 @@ jobs:
       - name: Test release CI verification
         run: python3 scripts/test-check-release-ci.py
 
+      - name: Test CI check selection and merge gate
+        run: python3 scripts/test-develop-ci.py
+
   backend:
     name: Backend
-    needs: release-proof
-    if: ${{ !cancelled() && needs.release-proof.outputs.reuse != 'true' }}
+    needs: [release-proof, scope]
+    if: >-
+      !cancelled() && needs.scope.result == 'success' && needs.release-proof.outputs.reuse != 'true'
+      && (needs.scope.outputs.backend == 'true' || needs.scope.outputs.browser == 'true')
     runs-on: ubuntu-22.04
     steps:
       - name: Check out repository
@@ -125,22 +149,26 @@ jobs:
           python -m pip install -r backend/requirements.txt
 
       - name: Check backend
+        if: needs.scope.outputs.backend == 'true'
         env:
           PYTHON_BIN: python
           PYTHONFAULTHANDLER: '1'
         run: ./scripts/check-backend.sh
 
       - name: Check development launcher
+        if: needs.scope.outputs.backend == 'true'
         env:
           PYTHON_BIN: python
         run: ./scripts/check-dev-scripts.sh
 
       - name: Check face clustering quality
+        if: needs.scope.outputs.backend == 'true'
         env:
           PYTHONFAULTHANDLER: '1'
         run: python scripts/check-clustering-quality.py
 
       - name: Set up Node.js for browser smoke tests
+        if: needs.scope.outputs.browser == 'true'
         uses: actions/setup-node@v7
         with:
           node-version: '22'
@@ -148,6 +176,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install browser smoke dependencies
+        if: needs.scope.outputs.browser == 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/face-manager-browsers
         run: |
@@ -161,6 +190,7 @@ jobs:
           name: backend
 
       - name: Verify browser workflows
+        if: needs.scope.outputs.browser == 'true'
         # About 4.5 minutes of flows on a hosted runner; the limit catches a hang, not a slow run.
         timeout-minutes: 8
         env:
@@ -170,6 +200,7 @@ jobs:
         run: ./scripts/check-ui.sh
 
       - name: Verify browser journey
+        if: needs.scope.outputs.browser == 'true'
         timeout-minutes: 5
         env:
           PYTHON_BIN: python
@@ -179,6 +210,7 @@ jobs:
         run: ./scripts/check-ui.sh
 
       - name: Verify WLAN browser entry
+        if: needs.scope.outputs.browser == 'true'
         timeout-minutes: 3
         env:
           PYTHON_BIN: python
@@ -190,8 +222,10 @@ jobs:
 
   backend-newest-python:
     name: Backend (newest Python)
-    needs: release-proof
-    if: ${{ !cancelled() && needs.release-proof.outputs.reuse != 'true' }}
+    needs: [release-proof, scope]
+    if: >-
+      !cancelled() && needs.scope.result == 'success' && needs.release-proof.outputs.reuse != 'true'
+      && needs.scope.outputs.backend == 'true'
     runs-on: ubuntu-22.04
     steps:
       - name: Check out repository
@@ -236,8 +270,10 @@ jobs:
 
   frontend:
     name: Frontend
-    needs: release-proof
-    if: ${{ !cancelled() && needs.release-proof.outputs.reuse != 'true' }}
+    needs: [release-proof, scope]
+    if: >-
+      !cancelled() && needs.scope.result == 'success' && needs.release-proof.outputs.reuse != 'true'
+      && needs.scope.outputs.frontend == 'true'
     runs-on: ubuntu-22.04
     steps:
       - name: Check out repository
@@ -261,8 +297,10 @@ jobs:
 
   windows-preview-cache:
     name: Preview cache (Windows)
-    needs: release-proof
-    if: ${{ !cancelled() && needs.release-proof.outputs.reuse != 'true' }}
+    needs: [release-proof, scope]
+    if: >-
+      !cancelled() && needs.scope.result == 'success' && needs.release-proof.outputs.reuse != 'true'
+      && needs.scope.outputs.platforms == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -283,8 +321,10 @@ jobs:
 
   ubuntu-installer:
     name: Ubuntu ${{ matrix.ubuntu }} package
-    needs: release-proof
-    if: ${{ !cancelled() && needs.release-proof.outputs.reuse != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+    needs: [release-proof, scope]
+    if: >-
+      !cancelled() && needs.scope.result == 'success' && needs.release-proof.outputs.reuse != 'true'
+      && needs.scope.outputs.platforms == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -294,3 +334,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/build-ubuntu-package
+
+  develop-integration:
+    name: Develop integration
+    if: ${{ always() && github.base_ref == 'develop' }}
+    needs: [scope, metadata, backend, backend-newest-python, frontend, windows-preview-cache, ubuntu-installer]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 2
+    steps:
+      - name: Require a review-ready pull request
+        if: github.event.pull_request.draft
+        run: |
+          echo 'Mark this draft ready for review to run the integration checks.'
+          exit 1
+      - uses: actions/checkout@v7
+      - name: Verify selected job results
+        env:
+          CI_RESULTS: ${{ toJSON(needs) }}
+        run: python3 scripts/develop-ci.py verify

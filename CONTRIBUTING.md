@@ -206,16 +206,27 @@ Open the pull request with `develop` as its base branch and complete the pull
 request template. `VERSION` must remain unchanged in ordinary development pull
 requests.
 
-The **CI** workflow runs for pull requests and pushes to `develop` and `main`:
+The **CI** workflow runs before integration and for pushes to `main`. Feature
+pushes without a PR and merges already landed on `develop` do not start a
+second CI run. A draft PR skips the expensive jobs and does not pass
+`Develop integration`. Mark it ready for review to run the selected checks.
+
+For PRs into `develop`, CI compares the actual test merge with its base:
 
 | Check | What it validates |
 | --- | --- |
-| `Metadata and scripts` | Shell syntax, version and changelog consistency, generated Windows metadata, UPX policy, and dependency inventory generation |
-| `Backend` | Python dependencies, module compilation, backend unit tests, and separate browser workflow and journey suites with a five-minute limit each |
-| `Frontend` | Locked npm installation, TypeScript checking, and production build |
+| `Metadata and scripts` | Always runs on review-ready PRs; includes version, changelog, packaging metadata, and CI policy checks |
+| `Backend` and `Backend (newest Python)` | Backend tests for relevant paths; `Backend` also runs the browser, journey, and WLAN suites for application code that affects UI or API behavior |
+| `Frontend` | Frontend tests, TypeScript, and production builds for relevant paths |
+| Windows preview and Ubuntu packages | Platform-sensitive, packaging, and unclassified changes |
+| `Develop integration` | Verifies that every selected job succeeded; deliberately unselected jobs are allowed to skip |
 
-Newer runs on the same branch cancel older in-progress CI runs. A pull request
-is ready to merge only when all required checks pass and review is complete.
+Documentation-only PRs still get metadata and the integration check. Paths
+CI cannot classify select the full suite. Newer runs on the same PR cancel
+older in-progress runs. The separate installer migration and SMB workflows
+still apply to their own relevant paths. Ready-for-review release PRs into
+`main` run the full suite, and pushes to `main` retain the exact-tree reuse
+check and full fallback before publication.
 
 Pull requests into `develop` that touch the Windows installer, its runtime
 dependencies, or the release workflow also run **Installer migration
@@ -492,14 +503,17 @@ Configure branch protection under **Settings > Rules > Rulesets**.
 ### `develop`
 
 - Require a pull request before merging.
-- Require `Backend`, `Frontend`, and `Metadata and scripts`.
+- Require `Develop integration` once its first successful run is visible in
+  GitHub. Do not separately require path-filtered workflows: they may not
+  start for unrelated changes. Check any applicable SMB and Windows installer
+  workflows before merging.
 - Require branches to be up to date before merging.
 - Block force pushes and deletion.
 
 ### `main`
 
 - Require a pull request before merging.
-- Require the three CI checks and `Require develop as source`.
+- Require `Backend`, `Frontend`, `Metadata and scripts`, and `Require develop as source`.
 - Require branches to be up to date before merging.
 - Block force pushes and deletion.
 - Use merge commits for release pull requests.

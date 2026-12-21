@@ -2,6 +2,7 @@ name: Samba transport validation
 
 on:
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
     branches:
       - develop
     paths:
@@ -23,6 +24,7 @@ concurrency:
 jobs:
   samba-transport:
     name: Verify two CIFS mounts against Samba
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
