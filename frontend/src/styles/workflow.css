@@ -129,6 +129,14 @@
   align-self: center;
 }
 
+.filter-bar__matching {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: var(--toolbar-gap);
+}
+
 .filter-bar__actions {
   display: flex;
   flex-wrap: wrap;
@@ -139,6 +147,7 @@
 .filter-bar .filter-bar__toggle { display: none; }
 .filter-bar__toggle-label--compact { display: none; }
 .filter-bar__panel { display: grid; gap: var(--toolbar-gap); min-width: 0; }
+.filter-bar__panel-header { display: none; }
 .filter-bar__panel > .filter-bar__tools { align-items: center; justify-content: flex-start; gap: var(--toolbar-gap); }
 
 .library-active-filters {
@@ -198,6 +207,7 @@
   .filter-bar .filter-bar__toggle { display: inline-flex; }
   .filter-bar__panel[data-open="false"] { display: none; }
   .filter-bar__panel { padding-top: 9px; border-top: 1px solid var(--border); }
+  .filter-bar__panel-header { display: flex; align-items: center; justify-content: space-between; gap: var(--toolbar-gap); }
   .filter-bar__actions { flex: 1 1 auto; }
   .filter-bar__actions .filter-bar__control { min-height: 36px; }
 }

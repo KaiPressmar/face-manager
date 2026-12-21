@@ -7,6 +7,8 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
+from .catalog_visibility import visible_photo_sql
+
 
 @dataclass(frozen=True)
 class GeoBounds:
@@ -39,9 +41,11 @@ def validate_photo_selection(selection: GeoPhotoSelection) -> None:
         raise ValueError("Ungültiges Album.")
 
 
-def photo_selection_sql(selection: GeoPhotoSelection, *, require_coordinates: bool = False, alias: str = "i"):
+def photo_selection_sql(
+    selection: GeoPhotoSelection, *, require_coordinates: bool = False, alias: str = "i", include_hidden: bool = False,
+):
     """Build an SQL expression for photos with the given table alias."""
-    clauses = []
+    clauses = [] if include_hidden else [visible_photo_sql(f"{alias}.id")]
     params = []
     if selection.bounds is not None:
         west, east, south, north = (

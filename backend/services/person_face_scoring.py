@@ -24,7 +24,7 @@ import logging
 import sqlite3
 import threading
 from collections import defaultdict
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from time import monotonic
@@ -442,6 +442,7 @@ class _Snapshot:
 
 _state_lock = threading.Lock()
 _snapshot: _Snapshot | None = None
+_face_work: dict[object, tuple[str, str]] = {}
 logger = logging.getLogger("face_manager.person_face_scoring")
 
 
@@ -450,6 +451,33 @@ def _current_snapshot(epoch=None) -> _Snapshot | None:
     with _state_lock:
         snapshot = _snapshot
     return snapshot if snapshot is not None and snapshot.epoch == epoch else None
+
+
+@contextmanager
+def _face_work_phase(epoch: str, phase: str):
+    token = object()
+    with _state_lock:
+        _face_work[token] = (epoch, phase)
+    try:
+        yield
+    finally:
+        with _state_lock:
+            del _face_work[token]
+
+
+def read_face_suggestion_work(epoch: str, desired_generation: int) -> dict[str, str]:
+    """Describe the face proposal and ranking stages without reading face data."""
+    with _state_lock:
+        snapshot = _snapshot
+        phases = {phase for work_epoch, phase in _face_work.values() if work_epoch == epoch}
+    if snapshot is not None and snapshot.epoch != epoch:
+        snapshot = None
+    batch_pending = snapshot is None or snapshot.generation < desired_generation
+    ranking_pending = snapshot is not None and snapshot.outliers is None
+    return {
+        "batch": "running" if "scoring" in phases else "waiting" if batch_pending else "idle",
+        "outliers": "running" if "ranking" in phases else "waiting" if ranking_pending else "idle",
+    }
 
 
 def person_face_scores_published() -> bool:
@@ -1147,7 +1175,8 @@ def refresh_person_face_scores(can_publish=None, *, may_continue=None, may_progr
         elif current is None and (stored := person_face_score_store.load_snapshot(epoch, generation, inputs.digest)):
             snapshot = stored  # Scored by an earlier run from the same inputs.
         else:
-            snapshot = _score(read, current, inputs, can_continue, generation, epoch, clock)
+            with _face_work_phase(epoch, "scoring"):
+                snapshot = _score(read, current, inputs, can_continue, generation, epoch, clock)
             snapshot = snapshot and replace(snapshot, inputs=inputs.digest)
             computed = snapshot is not None
     published = snapshot is not None and _publish(snapshot, can_continue, epoch)
@@ -1173,7 +1202,8 @@ def refresh_person_face_scores(can_publish=None, *, may_continue=None, may_progr
 
 def _publish_ranked_outliers(pending, can_continue, epoch, started) -> bool:
     """Rank the outliers of the published ``pending`` snapshot and publish them; then store it."""
-    outliers = pending.outlier_job.run(can_continue)
+    with _face_work_phase(epoch, "ranking"):
+        outliers = pending.outlier_job.run(can_continue)
     complete = None if outliers is None else _publish_outliers(pending, outliers, can_continue, epoch)
     logger.info("Face score outliers for generation %s %s after %.1f s", pending.generation,
                 "published" if complete is not None else "pending", monotonic() - started)

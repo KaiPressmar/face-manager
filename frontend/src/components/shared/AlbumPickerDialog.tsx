@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useModalFocus } from "../../hooks/useModalFocus";
+import DialogFrame from "./DialogFrame";
 import { imageThumbnailUrl } from "../../utils/api";
 import type { GeoPhotoSelection } from "../../utils/geoPhotoSelection";
 import {
@@ -32,16 +32,11 @@ function AlbumDialog({
   focusClose?: boolean;
   children: ReactNode;
 }) {
-  const ref = useRef<HTMLElement>(null);
-  useModalFocus(ref, onClose, !pending);
   return <div className="photo-album-overlay" {...(suspended ? { inert: "" } : {})}>
-    <section ref={ref} role="dialog" aria-modal="true" aria-label={title} className="photo-album-dialog">
-      <header>
-        <h2>{title}</h2>
-        <button type="button" data-initial-focus={focusClose ? true : undefined} disabled={pending} onClick={onClose}>Schließen</button>
-      </header>
+    <DialogFrame title={title} className="photo-album-dialog" onClose={onClose} busy={pending}
+      headerActions={<button type="button" data-initial-focus={focusClose ? true : undefined} disabled={pending} onClick={onClose}>Schließen</button>}>
       {children}
-    </section>
+    </DialogFrame>
   </div>;
 }
 

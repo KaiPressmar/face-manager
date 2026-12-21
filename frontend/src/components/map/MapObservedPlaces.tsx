@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { API_BASE, apiFetch, readApiError } from "../../utils/api";
 import { countWithLabel } from "../../utils/germanFormatting";
+import LoadingStatus from "../shared/LoadingStatus";
 import { findNearbyPlace, loadJourneyPlaces, type JourneyPlace } from "./journeyPlaces";
 import type { TravelHome } from "./journeyTrips";
 import type { MapBounds } from "./WorldMap";
@@ -170,7 +171,7 @@ export default function MapObservedPlaces({ active, revision, from, to, albumId,
       requestAnimationFrame(() => searchField.current?.focus());
     }
   }} onKeyDown={(event) => {
-    if (event.key !== "Escape" || !open || !panel.current) return;
+    if (event.key !== "Escape" || !panel.current?.open) return;
     event.preventDefault();
     panel.current.open = false;
     summary.current?.focus();
@@ -181,9 +182,9 @@ export default function MapObservedPlaces({ active, revision, from, to, albumId,
         setQuery(event.target.value);
         setVisibleLimit(RESULTS_PER_PAGE);
       }} /></label>
-      {loading && <p role="status">{partialSearch && visible.length
+      {loading && <LoadingStatus>{partialSearch && visible.length
         ? "Erste Treffer gefunden. Die Auswahl ist verfügbar, sobald alle Fotoorte geprüft sind."
-        : searchAll ? "Alle passenden Fotoorte werden gesucht …" : "Fotoorte werden geladen …"}</p>}
+        : searchAll ? "Alle passenden Fotoorte werden gesucht …" : "Fotoorte werden geladen …"}</LoadingStatus>}
       <div className="gps-map-discovery__places">
         {visiblePlaces.map(([key, place]) => {
           const years = Object.keys(place.years).sort().reverse();

@@ -246,11 +246,14 @@ def sqlite_busy_timeout(milliseconds: int):
 
 def _open_connection():
     """Open a configured SQLite connection without recovery side effects."""
+    from ..services.catalog_visibility import register_catalog_functions
+
     Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
     budget = _connection_busy_timeout.get()
     conn = sqlite3.connect(DB_PATH, timeout=30 if budget is None else budget / 1000)
     try:
         conn.row_factory = sqlite3.Row
+        register_catalog_functions(conn)
         conn.create_function("person_name_key", 1, normalize_person_name_key, deterministic=True)
         conn.create_function("person_name_sort_key", 1, person_name_sort_key, deterministic=True)
         conn.create_function("person_search_text", 4, person_search_text, deterministic=True)

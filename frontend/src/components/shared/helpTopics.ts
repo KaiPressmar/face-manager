@@ -84,7 +84,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       {
         title: "Ordner im Blick behalten",
         text: "Öffne unter „Bilder“ die Ordnerverwaltung. Mit „Ordner hinzufügen“ kannst du Fotos importieren oder einen Ordner nur merken. Unter „Unterordner und Ausnahmen“ schließt du einen Zweig auch dann aus, wenn er gerade nicht erreichbar ist. Bereits importierte Fotos bleiben erhalten.",
-        note: "Bei einem verschobenen Ordner wähle „Speicherort ändern“. Unter „Aktivitäten“ kannst du fehlende Speicher erneut prüfen oder die Ordnerverwaltung öffnen.",
+        note: "„Aus Bibliothek ausblenden …“ zeigt vorher, welche importierten Fotos verborgen werden. Dateien, Zuordnungen und Importregeln bleiben unverändert. Bei einem verschobenen Ordner wähle dagegen „Speicherort ändern“.",
         anchors: ["folders"],
       },
       {

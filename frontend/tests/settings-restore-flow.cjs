@@ -4,6 +4,7 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
   const page = await newPage(browser, 1280, 800, errors);
   let releaseThemeWrite;
   let releaseExternalRead;
+  let releaseBackup;
   try {
     const response = await page.request.get(`${webBase}/api/settings`);
     assert.ok(response.ok());
@@ -84,6 +85,26 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
     };
     await cache.waitFor();
     assert.equal(await cache.inputValue(), '768');
+    const backupResponse = new Promise((resolve) => { releaseBackup = resolve; });
+    await page.route('**/api/database/export', async (route) => {
+      await backupResponse;
+      await route.fulfill({ contentType: 'application/octet-stream', body: Buffer.from('backup fixture') });
+    });
+    await page.getByRole('button', { name: 'Sicherung erstellen', exact: true }).click();
+    await page.getByRole('link', { name: 'Bilder', exact: true }).click();
+    await page.getByRole('heading', { name: 'Bilder', exact: true }).waitFor();
+    await page.getByRole('button', { name: /^Aktivitäten/ }).first().press('Enter');
+    const activityPanel = page.getByRole('region', { name: 'Aktivitäten', exact: true });
+    const backupTask = activityPanel.locator('.activity-task').filter({ hasText: 'Bibliothek sichern' });
+    await backupTask.getByText('Eine Kopie der Bibliothek wird erstellt …', { exact: true }).waitFor();
+    const download = page.waitForEvent('download');
+    releaseBackup();
+    assert.equal((await download).suggestedFilename(), 'face-manager-database.sqlite');
+    await backupTask.getByText('Der Download der Sicherung wurde gestartet.', { exact: true }).waitFor();
+    assert.equal(await backupTask.getByText(/wurde gespeichert/).count(), 0);
+    await backupTask.getByRole('link', { name: 'Sicherung ansehen' }).click();
+    await page.waitForURL('**/#/einstellungen/sicherung');
+    await page.getByRole('heading', { name: 'Daten sichern und wiederherstellen' }).and(page.locator(':focus')).waitFor();
     const backupInput = page.locator('input[type=file][accept*=".sqlite"]').first();
     await backupInput.setInputFiles({
       name: 'LeereSicherung.sqlite', mimeType: 'application/octet-stream', buffer: Buffer.alloc(0),
@@ -174,6 +195,7 @@ module.exports = async function settingsRestoreFlow(browser, errors, newPage, we
   } finally {
     releaseThemeWrite?.();
     releaseExternalRead?.();
+    releaseBackup?.();
     await page.close();
   }
 };

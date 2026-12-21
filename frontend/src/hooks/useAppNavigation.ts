@@ -103,6 +103,9 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
   const libraryId = useRef(initial.libraryId);
   const verifiedLibraryId = useRef<string>();
   const [ready, setReady] = useState(!initial.libraryId);
+  const [libraryCheckDelayed, setLibraryCheckDelayed] = useState(false);
+  const libraryCheckRef = useRef<() => void>();
+  const retryLibraryCheck = useCallback(() => libraryCheckRef.current?.(), []);
   const current = useRef(initial);
   const generation = useRef(initial.generation);
   const [record, setRecord] = useState(initial);
@@ -300,12 +303,17 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
         if (request === pendingRequest && !disposed) publishWorkspaceLibraryId(id);
       }).catch(() => {
         if (request !== pendingRequest || disposed) return;
+        if (!verifiedLibraryId.current) setLibraryCheckDelayed(true);
         retry = window.setTimeout(load, delay);
         delay = Math.min(3000, delay * 2);
       }).finally(() => {
         window.clearTimeout(timeout);
         if (request === pendingRequest) request = undefined;
       });
+    };
+    libraryCheckRef.current = () => {
+      setLibraryCheckDelayed(false);
+      load(true);
     };
     const unsubscribeUpdates = subscribeToTopic<{ library_id?: string; reason?: string }>("clusters", (update) => {
       // Compatibility with older servers or synthetic events during tests.
@@ -332,6 +340,7 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
         }
         if (verifiedLibraryId.current !== id) {
           verifiedLibraryId.current = id;
+          setLibraryCheckDelayed(false);
           setReady(true);
         }
       });
@@ -349,6 +358,7 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
     load();
     return () => {
       disposed = true;
+      libraryCheckRef.current = undefined;
       deferredLibraryUpdate.current = undefined;
       request?.abort();
       window.clearTimeout(retry);
@@ -466,7 +476,7 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
   }, [activate, captureCurrent, discardForward, step]);
 
   return {
-    workspace, navigate, openOverview, step, returnToEntry, ready, notice, id: record.id,
+    workspace, navigate, openOverview, step, returnToEntry, ready, libraryCheckDelayed, retryLibraryCheck, notice, id: record.id,
     canBack: record.position > 0,
     canForward: record.hasForward,
     backPage: known.current.get(record.position - 1)?.entry.page,

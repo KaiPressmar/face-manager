@@ -6,11 +6,34 @@ import {
   type ClustersEvent,
 } from "../../utils/events";
 
+type WorkState = "idle" | "waiting" | "running";
+type SuggestionWork = "groups" | "batch" | "outliers";
+
 interface SuggestionSnapshot {
   library_id: string;
   generation: number;
-  state: "idle" | "waiting" | "running";
+  state: WorkState;
+  face_work?: { batch: WorkState; outliers: WorkState };
   reason?: "import";
+}
+
+export const SUGGESTION_ACTIVITY_ID = "library:person-suggestions";
+
+export function suggestionWorkLabel(snapshot: SuggestionSnapshot, work: SuggestionWork) {
+  const state = work === "groups" ? snapshot.state : snapshot.face_work?.[work];
+  if (!state || state === "idle") return undefined;
+  if (state === "waiting" && snapshot.reason === "import") return "Wartet, bis die Importe abgeschlossen sind.";
+  if (work === "batch") return state === "running" ? "Gesichter für Sammelvorschläge werden verglichen."
+    : "Sammelvorschläge stehen zur Aktualisierung an.";
+  if (work === "outliers") return state === "running" ? "Auffällige Gesichter werden eingeordnet."
+    : "Die Reihenfolge auffälliger Gesichter steht zur Aktualisierung an.";
+  return state === "running" ? "Vorschläge für Gesichtsgruppen werden abgeglichen."
+    : "Die Vorschläge stehen zur Aktualisierung an.";
+}
+
+function hasPendingWork(snapshot: SuggestionSnapshot) {
+  return snapshot.state !== "idle" || (snapshot.face_work &&
+    (snapshot.face_work.batch !== "idle" || snapshot.face_work.outliers !== "idle"));
 }
 
 const topics = ["person-suggestions", "clusters"] as const;
@@ -36,7 +59,7 @@ export function SuggestionActivityProvider({ children }: { children: ReactNode }
     },
   );
   const current = data?.library_id === libraryId && !error ? data : undefined;
-  const needsFollowup = Boolean(error || (current && current.state !== "idle"));
+  const needsFollowup = Boolean(error || (current && hasPendingWork(current)));
   useEffect(() => {
     if (!libraryId) return;
     let disconnected = false;
@@ -63,8 +86,9 @@ export function SuggestionActivityProvider({ children }: { children: ReactNode }
     return () => window.clearTimeout(timeout);
   }, [loading, needsFollowup, reload]);
 
-  const activity = useMemo(() => current?.state === "idle" ? undefined : current,
-    [current?.state, current?.reason, current?.library_id, current?.generation]);
+  const activity = useMemo(() => current && hasPendingWork(current) ? current : undefined,
+    [current?.state, current?.face_work?.batch, current?.face_work?.outliers, current?.reason,
+      current?.library_id, current?.generation]);
   return <SuggestionActivityContext.Provider value={activity}>{children}</SuggestionActivityContext.Provider>;
 }
 

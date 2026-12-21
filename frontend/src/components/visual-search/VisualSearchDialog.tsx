@@ -7,10 +7,11 @@ import { countWithLabel } from "../../utils/germanFormatting";
 import FavoriteToggle from "../shared/FavoriteToggle";
 import { VisualSearchNavigationContext, type VisualSearchOpenOptions } from "./VisualSearchNavigation";
 import {
-  clearVisualSearchIndex, fetchVisualSearchStatus, MAX_SEARCH_MATCHES, MAX_VISUAL_EXAMPLE_BYTES, searchSimilarPhotos,
+  clearVisualSearchIndex, MAX_SEARCH_MATCHES, MAX_VISUAL_EXAMPLE_BYTES, searchSimilarPhotos,
   updateVisualSearchSettings, VisualReferencePendingError, visualSearchStatusLabel,
-  type VisualSearchMatch, type VisualSearchResult, type VisualSearchStatus,
+  type VisualSearchMatch, type VisualSearchResult,
 } from "./visualSearchApi";
+import { useVisualIndexStatus } from "./VisualIndexStatus";
 import { focusRevealedMatch, revealedCountLabel, useRevealedMatches } from "./useRevealedMatches";
 import "./visual-search.css";
 
@@ -49,10 +50,8 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
   const [reference, setReference] = useState<Reference | undefined>(initialPhoto ? { photo: initialPhoto } : undefined);
   const [preview, setPreview] = useState<{ file: File; url: string }>();
   const [useScope, setUseScope] = useState(false);
-  const [status, setStatus] = useState<VisualSearchStatus>();
-  const [statusError, setStatusError] = useState("");
+  const { status, error: statusError, busy: indexChangePending, change: changeIndex, refresh: refreshStatus } = useVisualIndexStatus();
   const [settingsError, setSettingsError] = useState("");
-  const [statusRevision, setStatusRevision] = useState(0);
   const [settingsAction, setSettingsAction] = useState<SettingsAction>();
   const [confirmClear, setConfirmClear] = useState(false);
   const [searchRevision, setSearchRevision] = useState(0);
@@ -85,44 +84,18 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
     return () => URL.revokeObjectURL(url);
   }, [example]);
 
-  useEffect(() => {
-    if (settingsAction) return;
-    const request = new AbortController();
-    let timer: number | undefined;
-    const readStatus = async () => {
-      try {
-        const next = await fetchVisualSearchStatus(request.signal);
-        if (request.signal.aborted) return;
-        setStatus(next);
-        setStatusError("");
-        if (next.enabled && !next.paused && next.state !== "unavailable") {
-          const preparing = next.state === "pending" || next.state === "indexing";
-          timer = window.setTimeout(() => void readStatus(), preparing ? 1800 : 5000);
-        }
-      } catch (error) {
-        if (!request.signal.aborted) setStatusError(reportError(error, "Status konnte nicht geladen werden."));
-      }
-    };
-    void readStatus();
-    return () => {
-      request.abort();
-      window.clearTimeout(timer);
-    };
-  }, [settingsAction, statusRevision]);
-
   const changeSettings = async (action: SettingsAction) => {
-    if (settingsRequest.current) return;
+    if (settingsRequest.current || indexChangePending) return;
     const request = new AbortController();
     settingsRequest.current = request;
     setSettingsAction(action);
     setSettingsError("");
     try {
-      const next = action === "clear"
-        ? await clearVisualSearchIndex(request.signal)
-        : await updateVisualSearchSettings(action === "enable" || action === "disable"
-          ? { enabled: action === "enable" } : { paused: action === "pause" }, request.signal);
-      if (request.signal.aborted) return;
-      setStatus(next);
+      const updated = await changeIndex(() => action === "clear"
+        ? clearVisualSearchIndex(request.signal)
+        : updateVisualSearchSettings(action === "enable" || action === "disable"
+          ? { enabled: action === "enable" } : { paused: action === "pause" }, request.signal));
+      if (!updated || request.signal.aborted) return;
       setConfirmClear(false);
       if (action === "disable" || action === "clear") clearResults();
     } catch (error) {
@@ -246,7 +219,7 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
 
       {!status && !statusError && <LoadingStatus>Die visuelle Suche wird geladen …</LoadingStatus>}
       {statusError && <p className="visual-search-dialog__error" role="alert">{statusError}{" "}
-        <button type="button" className="secondary-button" onClick={() => setStatusRevision((value) => value + 1)}>
+        <button type="button" className="secondary-button" onClick={refreshStatus}>
           Status erneut laden
         </button>
       </p>}
@@ -254,7 +227,7 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
       {status && !status.enabled && <section className="visual-search-dialog__setup">
         <h3>Visuelle Suche aktivieren</h3>
         <p>Beim Aktivieren wird ein Modell (ca. 14 MB) heruntergeladen. Die Fotos bleiben auf diesem Gerät.</p>
-        <button type="button" className="neon-button" disabled={Boolean(settingsAction)}
+        <button type="button" className="neon-button" disabled={indexChangePending || Boolean(settingsAction)}
           onClick={() => void changeSettings("enable")}>{settingsAction === "enable" ? "Wird aktiviert …" : "Visuelle Suche aktivieren"}</button>
       </section>}
 
@@ -267,12 +240,12 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
               <progress max={status.total} value={status.indexed} aria-label="Vorbereitete Fotos" />
             </> : status.state === "ready" && <p>Für die visuelle Suche sind noch keine Fotos verfügbar.</p>}
           </div>
-          <button type="button" className="secondary-button" disabled={Boolean(settingsAction)}
+          <button type="button" className="secondary-button" disabled={indexChangePending || Boolean(settingsAction)}
             onClick={() => void changeSettings(status.paused ? "resume" : "pause")}>
             {status.paused ? "Vorbereitung fortsetzen" : "Vorbereitung pausieren"}
           </button>
           {status.state === "unavailable" && <button type="button" className="secondary-button"
-            onClick={() => setStatusRevision((value) => value + 1)}>Status prüfen</button>}
+            onClick={refreshStatus}>Status prüfen</button>}
         </section>
 
         <div className="visual-search-dialog__tools">
@@ -373,17 +346,17 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
         <details className="visual-search-dialog__settings">
           <summary>Visuelle Suche verwalten</summary>
           <div className="visual-search-dialog__tools">
-            <button type="button" className="secondary-button" disabled={Boolean(settingsAction)}
+            <button type="button" className="secondary-button" disabled={indexChangePending || Boolean(settingsAction)}
               onClick={() => void changeSettings("disable")}>Visuelle Suche deaktivieren</button>
-            {!confirmClear && <button type="button" className="secondary-button" disabled={Boolean(settingsAction) || status.indexed === 0}
+            {!confirmClear && <button type="button" className="secondary-button" disabled={indexChangePending || Boolean(settingsAction) || status.indexed === 0}
               onClick={() => setConfirmClear(true)}>Suchindex löschen</button>}
           </div>
           {confirmClear && <div>
             <p>Die vorhandenen Suchdaten werden gelöscht. Du kannst die Vorbereitung anschließend neu starten.</p>
             <div className="visual-search-dialog__tools">
-              <button type="button" className="secondary-button" disabled={Boolean(settingsAction)}
+              <button type="button" className="secondary-button" disabled={indexChangePending || Boolean(settingsAction)}
                 onClick={() => setConfirmClear(false)}>Abbrechen</button>
-              <button type="button" className="secondary-button" disabled={Boolean(settingsAction)}
+              <button type="button" className="secondary-button" disabled={indexChangePending || Boolean(settingsAction)}
                 onClick={() => void changeSettings("clear")}>Suchindex jetzt löschen</button>
             </div>
           </div>}

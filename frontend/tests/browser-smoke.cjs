@@ -2056,6 +2056,14 @@ async function responsiveFlow(browser, errors) {
     await more.press('Enter');
     await nav.getByRole('link', { name: 'Dateinamen' }).click();
     await page.getByRole('heading', { name: 'Dateinamen', exact: true }).waitFor();
+    const renameFilters = page.getByRole('region', { name: 'Suche und Filter' });
+    const renameToggle = renameFilters.getByRole('button', { name: 'Filter und Sortierung', exact: true });
+    const renameSort = renameFilters.getByRole('combobox', { name: 'Sortierung', exact: true });
+    await renameToggle.press('Enter');
+    await renameSort.waitFor();
+    await renameSort.press('Escape');
+    await renameSort.waitFor({ state: 'hidden' });
+    assert.ok(await renameToggle.evaluate((button) => button === document.activeElement), 'Closing filters lost focus at 320px');
     const fileSelection = page.getByRole('region', { name: 'Dateiauswahl' });
     const bulk = fileSelection.getByRole('button', { name: 'Auswahl', exact: true });
     assert.equal(await bulk.getAttribute('aria-expanded'), 'false');
@@ -2372,7 +2380,7 @@ async function denseJourneyReview(browser, errors) {
     const png = fs.readFileSync(await (await download).path());
     assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [2400, 1600]);
     assert.equal(png.readUInt32BE(png.indexOf(Buffer.from('pHYs')) + 4), 9449);
-    await album.getByText('PNG erstellt.', { exact: true }).waitFor();
+    await album.getByText('PNG-Download wurde gestartet.', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     if (multiPage) await page.getByRole('button', { name: 'Entwurf verwerfen', exact: true }).click();
     await album.waitFor({ state: 'hidden' });

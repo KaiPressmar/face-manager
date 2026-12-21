@@ -293,6 +293,7 @@ class DeduplicationMigrationTest(unittest.TestCase):
             with patch.object(schema, "DB_PATH", str(db_path)), patch(
                 "backend.services.storage.get_conn", schema.get_conn
             ):
+                schema.init_db(scan_sources=False)
                 rows, total = list_images_page(
                     folders=[str(photos)],
                     persons=["Anna"],
@@ -588,6 +589,7 @@ class DeduplicationMigrationTest(unittest.TestCase):
             with patch.object(schema, "DB_PATH", str(db_path)), patch(
                 "backend.services.storage.get_conn", schema.get_conn
             ):
+                schema.init_db(scan_sources=False)
                 rows, total = list_images_page(
                     folders=[str(photos)],
                     persons=[],
@@ -686,6 +688,7 @@ class DeduplicationMigrationTest(unittest.TestCase):
             with patch.object(schema, "DB_PATH", str(db_path)), patch(
                 "backend.services.storage.get_conn", schema.get_conn
             ):
+                schema.init_db(scan_sources=False)
                 rows, total = list_images_page(
                     folders=[str(photos)],
                     persons=[],

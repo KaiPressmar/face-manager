@@ -1513,7 +1513,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         resultNoun="Bilder"
         resultSingular="Bild"
         resultsUnavailable={loadError}
-        photoPanelContext={active ? queryRevision : -1}
+        panelContext={active ? queryRevision : -1}
         photoSearch={<div className="photo-library-search">
           <form className="filter-bar__photo-search" role="search" aria-label="Fotobibliothek" data-help-anchor="photo-search"
             onSubmit={(event) => {

@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from ..db.errors import sqlite_is_busy
 from ..db.schema import get_conn
+from .catalog_visibility import visible_photo_sql
 from .geo_query import GeoPhotoSelection, photo_selection_sql
 from .thumbnail_cache_headers import photo_thumbnail_version
 
@@ -18,12 +19,18 @@ MAX_ALBUM_SETTINGS_BYTES = 32 * 1024
 # A layout can include 512 stop corrections with up to eight 19-digit photo
 # anchors each, plus existing labels, route choices and page settings.
 MAX_ALBUM_LAYOUT_DRAFT_BYTES = 256 * 1024
-_ALBUM_COVER = """COALESCE(a.cover_image_id, (
-                      SELECT image_id FROM album_photo WHERE album_id = a.id
-                      ORDER BY position, image_id LIMIT 1
+_VISIBLE_MEMBER = visible_photo_sql("member.image_id")
+_ALBUM_COVER = f"""COALESCE(
+                  (SELECT member.image_id FROM album_photo member
+                   WHERE member.album_id = a.id AND member.image_id = a.cover_image_id AND ({_VISIBLE_MEMBER})),
+                  (
+                      SELECT member.image_id FROM album_photo member
+                      WHERE member.album_id = a.id AND ({_VISIBLE_MEMBER})
+                      ORDER BY member.position, member.image_id LIMIT 1
                   ))"""
 _ALBUM_SUMMARY = f"""SELECT a.id, a.name, a.journey, a.layout_draft, a.created_at, a.updated_at,
-                          (SELECT COUNT(*) FROM album_photo WHERE album_id = a.id) AS photo_count,
+                          (SELECT COUNT(*) FROM album_photo member
+                           WHERE member.album_id = a.id AND ({_VISIBLE_MEMBER})) AS photo_count,
                           {_ALBUM_COVER} AS cover_image_id,
                           (SELECT content_hash FROM image WHERE id = {_ALBUM_COVER}) AS cover_content_hash
                    FROM album a"""

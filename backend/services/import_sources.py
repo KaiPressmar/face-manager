@@ -15,6 +15,7 @@ from uuid import uuid4
 from ..db.errors import sqlite_is_busy
 from ..db.schema import get_conn, sqlite_busy_timeout
 from .filesystem_paths import filesystem_path
+from .catalog_visibility import catalog_visibility_preview
 from .folder_exclusions import FolderExclusions, absolute_folder, normalize_relative_folder
 from .photo_identity import database_file_identity, matches_file_identity
 from .search_keys import location_search_keys
@@ -50,6 +51,13 @@ def _source_payload(row) -> dict:
     data["auto_import_blocked"] = bool(row["auto_import"] and row["auto_import_blocked"])
     data["excluded_folders"] = json.loads(row["excluded_folders"])
     return data
+
+
+def _catalog_hidden_folders(conn, source_id: str) -> list[str]:
+    return [row[0] for row in conn.execute(
+        "SELECT relative_path FROM catalog_hidden_branch WHERE source_id = ? ORDER BY relative_path COLLATE NOCASE",
+        (source_id,),
+    )]
 
 
 def _known_folders(conn, row) -> list[str]:
@@ -199,6 +207,7 @@ class ImportSources:
                     source["scanned_files"] = self._running.get(source["id"], 0)
                 if include_folders:
                     source["known_folders"] = _known_folders(conn, row)
+                    source["catalog_hidden_folders"] = _catalog_hidden_folders(conn, source["id"])
             return sources
 
     def register(self, path: str) -> dict:
@@ -239,10 +248,14 @@ class ImportSources:
             )
 
     def remove(self, source_id: str) -> None:
-        with self._library_lock, closing(get_conn()) as conn, conn:
-            _source(conn, source_id)
-            conn.execute("DELETE FROM import_source WHERE id = ?", (source_id,))
-            self._offline_attempts.pop(source_id, None)
+        with self._library_lock:
+            with closing(get_conn()) as conn, conn:
+                _source(conn, source_id)
+                had_hidden_folders = bool(_catalog_hidden_folders(conn, source_id))
+                conn.execute("DELETE FROM import_source WHERE id = ?", (source_id,))
+                self._offline_attempts.pop(source_id, None)
+            if had_hidden_folders:
+                self._changed()
 
     def set_exclusion(self, source_id: str, relative_path: str, *, excluded: bool) -> dict:
         relative = normalize_relative_folder(relative_path)
@@ -265,7 +278,51 @@ class ImportSources:
                 conn.execute("UPDATE import_source SET excluded_folders = ? WHERE id = ?",
                              (json.dumps(sorted(exclusions.values(), key=str.casefold)), source_id))
                 row = _source(conn, source_id)
-            return {**_source_payload(row), "known_folders": _known_folders(conn, row)}
+            return {
+                **_source_payload(row), "known_folders": _known_folders(conn, row),
+                "catalog_hidden_folders": _catalog_hidden_folders(conn, source_id),
+            }
+
+    def catalog_visibility(self, source_id: str, relative_path: str, *, hidden: bool, expected=None) -> dict:
+        relative = normalize_relative_folder(relative_path)
+        key = path_key(relative)
+        with self._library_lock:
+            with closing(get_conn()) as conn, conn:
+                conn.execute("BEGIN" if expected is None else "BEGIN IMMEDIATE")
+                row = _source(conn, source_id)
+                if row["pending_path"] is not None or row["status"] in {"queued", "running"}:
+                    raise ValueError("Schließe zuerst die laufende Prüfung oder die Änderung des Speicherorts ab.")
+                current = conn.execute(
+                    "SELECT relative_path FROM catalog_hidden_branch WHERE source_id = ? AND path_key = ?",
+                    (source_id, key),
+                ).fetchone()
+                if hidden == (current is not None):
+                    raise ValueError("Der Stand wurde geändert. Prüfe den Ordner erneut.")
+                if current is not None:
+                    relative = current[0]
+                preview = catalog_visibility_preview(
+                    conn, source_id=source_id, relative=relative, path_key=key, hidden=hidden,
+                    source_revision=row["revision"],
+                )
+                if expected is None:
+                    return preview
+                if preview != expected:
+                    raise ValueError("Die Auswirkungen haben sich geändert. Prüfe den Ordner erneut.")
+                if hidden:
+                    conn.execute(
+                        "INSERT INTO catalog_hidden_branch(source_id, path_key, relative_path) VALUES (?, ?, ?)",
+                        (source_id, key, relative),
+                    )
+                else:
+                    conn.execute(
+                        "DELETE FROM catalog_hidden_branch WHERE source_id = ? AND path_key = ?", (source_id, key),
+                    )
+                result = {
+                    **_source_payload(row), "known_folders": _known_folders(conn, row),
+                    "catalog_hidden_folders": _catalog_hidden_folders(conn, source_id),
+                }
+            self._changed()
+            return result
 
     def schedule(self, source_id: str, *, import_new: bool = False) -> dict:
         return self._request(source_id, "import" if import_new else "scan")
@@ -682,7 +739,7 @@ class ImportSources:
                 ).fetchone()
                 if active is None:
                     self._enqueue(root, retry_paths=[{"path": photo.path, "kind": "image_unavailable"} for photo in unknown])
-            if summary["relinked_files"] or refreshed_count:
+            if summary["relinked_files"] or refreshed_count or (relink and _catalog_hidden_folders(conn, source_id)):
                 self._changed()
         self._publish(source_id, "completed", summary["scanned_files"], summary["unavailable_files"])
 

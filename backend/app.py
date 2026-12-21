@@ -210,7 +210,9 @@ from .services.person_suggestions import (
     refresh_person_suggestions_in_background,
     remember_published_person_suggestion_inputs,
 )
-from .services.person_face_scoring import person_face_scores_published, refresh_person_face_scores_in_background
+from .services.person_face_scoring import (
+    person_face_scores_published, read_face_suggestion_work, refresh_person_face_scores_in_background,
+)
 from .services.person_face_score_store import discard_snapshot as discard_stored_face_scores
 from .services.storage import (
     CLUSTERING_RECIPE_VERSION,
@@ -3185,6 +3187,7 @@ app.include_router(create_suggestions_router(
     mark_cluster_assignments_dirty=mark_cluster_assignments_dirty,
     reset_import_resources=reset_import_resources,
     suggestion_worker_active=lambda: person_suggestion_worker.active,
+    face_suggestion_work=read_face_suggestion_work,
     suggestion_import_blocked=lambda: bool(_imports_finalizing) or import_queue.has_work(include_paused=False),
 ))
 

@@ -50,7 +50,8 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
   try {
     const library = await (await page.request.get(webBase + '/api/library-identity')).json();
     await page.route('**/api/person-suggestions/status', (route) => route.fulfill({
-      json: { library_id: library.library_id, generation: 1, state: suggestionState,
+      json: { library_id: library.library_id, generation: 1, state: 'idle',
+        face_work: { batch: suggestionState, outliers: 'idle' },
         ...(suggestionState === 'waiting' && { reason: 'import' }) },
     }));
     // Per-group proposals stay empty, so the batch is the only content of "Vorschläge".
@@ -129,9 +130,7 @@ module.exports = async function personBatchReviewFlow(browser, errors, newPage, 
     await page.goto(`${webBase}/#/gesichter-pruefen`);
     const pending = page.locator('.person-batch-review__pending');
     await pending.getByRole('heading', { name: 'Vorschläge sind noch nicht bereit' }).waitFor();
-    const waitText = pending.getByRole('status');
-    await waitText.waitFor();
-    assert.match(await waitText.innerText(), /stehen zur Aktualisierung an/);
+    await pending.getByRole('status').filter({ hasText: 'Wartet, bis die Importe abgeschlossen sind' }).waitFor();
     await pending.getByRole('button', { name: 'In Aktivitäten ansehen' }).press('Enter');
     const panel = page.getByRole('region', { name: 'Aktivitäten', exact: true });
     const suggestionTask = panel.locator('[data-activity-task="library:person-suggestions"]');

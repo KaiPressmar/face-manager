@@ -8,6 +8,7 @@
 .lan-header,
 .lan-navigation,
 .lan-library,
+.lan-feedback,
 .lan-status {
   padding: 1rem max(1rem, calc((100% - 62rem) / 2));
 }
@@ -41,6 +42,8 @@
 }
 
 .lan-status { padding-block-start: 2rem; }
+.lan-feedback { padding-block: .5rem; border-block-end: 1px solid var(--border); }
+.lan-feedback > p { margin: 0; }
 .lan-code { font-size: 2rem; font-weight: 700; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
 .lan-error { color: var(--danger-soft-text); }
 

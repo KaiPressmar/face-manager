@@ -21,6 +21,8 @@ import {
 } from "../../utils/personOutlierCore";
 import { personLabel, refreshPersons, usePersonLabeler, usePersons, usePersonStoreReady } from "../../utils/personNames";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
+import { showActivity } from "../import/activityNavigation";
+import { SUGGESTION_ACTIVITY_ID, suggestionWorkLabel, useSuggestionActivity } from "./SuggestionActivity";
 import GlossaryHint from "../shared/GlossaryHint";
 import type { NavigateToFaceGroup } from "../people/FaceOverlay";
 import FullscreenImageGallery from "../people/FullscreenImageGallery";
@@ -59,6 +61,8 @@ function isTextInput(target: EventTarget | null) {
 
 export default function PersonOutlierReview({ personId, onNavigateReview, onNavigateToCluster }: Props) {
   const labelOf = usePersonLabeler();
+  const activity = useSuggestionActivity();
+  const rankingPhase = activity && (suggestionWorkLabel(activity, "outliers") ?? suggestionWorkLabel(activity, "batch"));
   const people = usePersons();
   const peopleReady = usePersonStoreReady();
   const wanted = useRef(OUTLIER_PAGE_SIZE);
@@ -371,9 +375,12 @@ export default function PersonOutlierReview({ personId, onNavigateReview, onNavi
     </div>}
     {loadingPhoto && <p className="person-outliers__scope" role="status">Foto wird geladen …</p>}
     {!data && !resource.error && <p className="person-outliers__scope" role="status">Gesichter werden geladen …</p>}
-    {pending && <p className="person-outliers__scope" role="status">
-      {outliersPending && data?.pending !== true && !groupsPending ? OUTLIERS_PENDING_TEXT : "Die Reihenfolge wird berechnet …"}
-    </p>}
+    {pending && <div className="person-outliers__scope">
+      <p role="status">{rankingPhase ?? (outliersPending && data?.pending !== true && !groupsPending
+        ? OUTLIERS_PENDING_TEXT : "Die Reihenfolge steht zur Aktualisierung an.")}</p>
+      {rankingPhase && <button type="button" className="secondary-button"
+        onClick={() => showActivity(SUGGESTION_ACTIVITY_ID)}>In Aktivitäten ansehen</button>}
+    </div>}
 
     {data && groups.length > 0 && <section className="person-outliers__groups" aria-labelledby={`${feedbackId}-groups`}>
       <h2 id={`${feedbackId}-groups`}>Gruppen, die nicht zu {labelOf(data.person_name)} passen</h2>

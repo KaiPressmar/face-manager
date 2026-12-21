@@ -45,8 +45,9 @@ import PhotoIndexActivity from "./PhotoIndexActivity";
 import LoadingStatus from "../shared/LoadingStatus";
 import { useSemanticModelActivity } from "../visual-search/useSemanticSearchStatus";
 import { SHOW_ACTIVITY_EVENT } from "./activityNavigation";
-import { useSuggestionActivity } from "../clusters/SuggestionActivity";
+import { SUGGESTION_ACTIVITY_ID, suggestionWorkLabel, useSuggestionActivity } from "../clusters/SuggestionActivity";
 import { semanticModelTask } from "./semanticModelTask";
+import { useOperationActivities } from "./operationActivity";
 import TaskActionIcon from "./TaskActionIcon";
 import { importSkippedImages } from "./importSkippedImages";
 import "./activities.css";
@@ -185,12 +186,14 @@ function updateDownloadTask(task: UpdateDownloadState | null): BackgroundTaskVie
 
 function suggestionTask(activity: ReturnType<typeof useSuggestionActivity>): BackgroundTaskView | null {
   if (!activity) return null;
-  const running = activity.state === "running";
+  const phase = activity.face_work;
+  const running = activity.state === "running" || phase?.batch === "running" || phase?.outliers === "running";
+  const work = phase?.batch === "running" ? "batch" : phase?.outliers === "running" ? "outliers"
+    : activity.state !== "idle" ? "groups" : phase?.batch === "waiting" ? "batch" : "outliers";
   return {
-    id: "library:person-suggestions", sourceId: "person-suggestions", kind: "library",
+    id: SUGGESTION_ACTIVITY_ID, sourceId: "person-suggestions", kind: "library",
     title: "Gesichtsvorschläge", status: running ? "In Arbeit" : "Wartet",
-    summary: running ? "Vorschläge für Gesichtsgruppen werden abgeglichen."
-      : activity.reason === "import" ? "Wartet, bis die Importe abgeschlossen sind." : "Die Vorschläge stehen zur Aktualisierung an.",
+    summary: suggestionWorkLabel(activity, work) ?? "",
     tone: running ? "active" : "waiting", controlState: running ? "running" : "queued",
     progress: null, etaSeconds: null, elapsedSeconds: null, finishedAt: null,
     details: {
@@ -198,6 +201,12 @@ function suggestionTask(activity: ReturnType<typeof useSuggestionActivity>): Bac
       label: "Vorschläge ansehen",
     },
   };
+}
+
+function activityPriority(task: BackgroundTaskView) {
+  if (task.tone === "attention") return 0;
+  if (task.tone === "active") return 1;
+  return task.controlState === "paused" ? 3 : 2;
 }
 
 function importProgress(job: ImportJob): number | null {
@@ -613,6 +622,7 @@ const BackgroundTasksStatus: React.FC<{
 }> = ({ diagnostics, sharedLibrary, sharedLibraryReadError, open, focusRequest, onOpenChange }) => {
   const modelActivity = useSemanticModelActivity();
   const suggestionActivity = useSuggestionActivity();
+  const operationActivities = useOperationActivities();
   const [queue, setQueue] = useState<ImportQueueState | null>(null);
   const queueRevision = useRef(0);
   const [clustering, setClustering] = useState<ClusterTask | null>(null);
@@ -638,6 +648,7 @@ const BackgroundTasksStatus: React.FC<{
   const closeRef = useRef<HTMLButtonElement>(null);
   const [focusTask, setFocusTask] = useState<string>();
   const focusedRow = useRef<{ id: string; element: HTMLElement }>();
+  const previousTaskOrder = useRef<readonly string[]>([]);
   const [expandedHistory, setExpandedHistory] = useState(false);
   const focusPanelOnOpen = useRef(false);
   useEffect(() => {
@@ -828,9 +839,13 @@ const BackgroundTasksStatus: React.FC<{
     };
   }, [applyPhotoSourceStatus, refreshPhotoSources]);
 
-  const localActivities = useMemo(() => [pathCleanupTask(pathCleanup), updateDownloadTask(updateDownload), semanticModelTask(modelActivity), suggestionTask(suggestionActivity)]
-    .filter((task): task is BackgroundTaskView => task !== null), [pathCleanup, updateDownload, modelActivity, suggestionActivity]);
-  const passiveNotes = localActivities.filter((task) => task.controlState === "terminal");
+  const localActivities = useMemo(() => [
+    pathCleanupTask(pathCleanup), updateDownloadTask(updateDownload), semanticModelTask(modelActivity),
+    suggestionTask(suggestionActivity), ...operationActivities,
+  ].filter((task): task is BackgroundTaskView => task !== null),
+  [pathCleanup, updateDownload, modelActivity, suggestionActivity, operationActivities]);
+  const attentionNotes = localActivities.filter((task) => task.controlState === "terminal" && task.tone === "attention");
+  const passiveNotes = localActivities.filter((task) => task.controlState === "terminal" && task.tone !== "attention");
 
   const activeTasks = useMemo(() => {
     const tasks = queue?.jobs
@@ -866,11 +881,27 @@ const BackgroundTasksStatus: React.FC<{
     () => (clustering && supersededResumes(clustering) ? autoClusterTask(clustering) : null),
     [clustering],
   );
-  const listedTasks = useMemo(() => restartingTask ? [...activeTasks, restartingTask] : activeTasks, [activeTasks, restartingTask]);
+  const previousOrder = focusedRow.current && document.activeElement === focusedRow.current.element
+    ? new Map(previousTaskOrder.current.map((id, index) => [id, index])) : undefined;
+  const listedTasks = [...activeTasks, ...(restartingTask ? [restartingTask] : [])].sort((left, right) => {
+    const index = (task: BackgroundTaskView) => previousOrder?.get(task.id) ?? Infinity;
+    return index(left) - index(right) || activityPriority(left) - activityPriority(right);
+  });
+  useLayoutEffect(() => {
+    previousTaskOrder.current = listedTasks.map(({ id }) => id);
+  });
 
   const totalEta = activeTasks.some((task) => task.kind === "library") ? null : calculateOverallEta(queue, clustering, thumbnails);
   const runningCount = listedTasks.filter((task) => task.tone === "active").length;
-  const waitingCount = listedTasks.length - runningCount;
+  const waitingCount = listedTasks.filter((task) => task.controlState !== "paused" && task.tone !== "active").length;
+  const pausedCount = listedTasks.filter((task) => task.controlState === "paused").length;
+  const activityOverview = [
+    showSourceWarning ? "Speicherort prüfen" : "",
+    attentionNotes.length === 1 ? "1 Bestätigung nötig" : attentionNotes.length > 1 ? attentionNotes.length + " Bestätigungen nötig" : "",
+    runningCount ? runningCount + (runningCount === 1 ? " läuft" : " laufen") : "",
+    waitingCount ? waitingCount + (waitingCount === 1 ? " wartet" : " warten") : "",
+    pausedCount ? pausedCount + " pausiert" : "",
+  ].filter(Boolean).join(" · ");
   const parallelImports = queue?.running_count ?? queue?.active_job_ids?.length ?? 0;
   const hasReadyImport = queue?.jobs.some((job) => job.review_ready === true);
   useEffect(() => {
@@ -1172,13 +1203,7 @@ const BackgroundTasksStatus: React.FC<{
               <h2>Aktivitäten</h2>
               {activeTasks.length > 0 && totalEta !== null && <p>Noch ca. {formatFriendlyDuration(totalEta)}</p>}
               <p className="activity-center__summary">
-                {showSourceWarning ? "Speicherort prüfen" : ""}
-                {showSourceWarning && (runningCount > 0 || waitingCount > 0) ? " · " : ""}
-                {runningCount > 0 ? runningCount === 1 ? "1 läuft" : runningCount + " laufen" : ""}
-                {runningCount > 0 && waitingCount > 0 ? " · " : ""}
-                {waitingCount > 0 ? waitingCount === 1 ? "1 wartet" : waitingCount + " warten" : ""}
-                {!showSourceWarning && !runningCount && !waitingCount && !connectionError
-                  ? queue ? "Keine laufenden Importe" : "Warte auf den Aufgabenstatus." : ""}
+                {activityOverview || (!connectionError ? queue ? "Keine laufenden Importe" : "Warte auf den Aufgabenstatus." : "")}
               </p>
             </div>
             <button
@@ -1237,6 +1262,11 @@ const BackgroundTasksStatus: React.FC<{
               }}>Speicherwarnungen wieder anzeigen</button>
             </div>
           )}
+
+          {attentionNotes.length > 0 && <section className="activity-center__section" aria-label="Handlung nötig">
+            <h3 className="activity-center__section-title">Handlung nötig</h3>
+            {attentionNotes.map((task) => <TaskRow key={task.id} task={task} onOpenDetails={openTaskDetails} />)}
+          </section>}
 
           {listedTasks.length > 0 && (
             <div className="activity-center__section">

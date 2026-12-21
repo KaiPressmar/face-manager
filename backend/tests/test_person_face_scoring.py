@@ -27,6 +27,26 @@ def _vector(axis, rng, noise=0.02, mix=None):
     return vector / np.linalg.norm(vector)
 
 
+class FaceSuggestionActivityTest(unittest.TestCase):
+    def test_scoring_and_ranking_are_distinct_and_fenced_by_library(self):
+        with patch.object(scoring, "_snapshot", None):
+            waiting = {"batch": "waiting", "outliers": "idle"}
+            self.assertEqual(scoring.read_face_suggestion_work("current", 2), waiting)
+            with scoring._face_work_phase("previous", "scoring"):
+                self.assertEqual(scoring.read_face_suggestion_work("current", 2), waiting)
+            with scoring._face_work_phase("current", "scoring"):
+                self.assertEqual(scoring.read_face_suggestion_work("current", 2),
+                                 {"batch": "running", "outliers": "idle"})
+            self.assertEqual(scoring.read_face_suggestion_work("current", 2), waiting)
+        snapshot = Mock(epoch="current", generation=2, outliers=None)
+        with patch.object(scoring, "_snapshot", snapshot):
+            self.assertEqual(scoring.read_face_suggestion_work("current", 2),
+                             {"batch": "idle", "outliers": "waiting"})
+            with scoring._face_work_phase("current", "ranking"):
+                self.assertEqual(scoring.read_face_suggestion_work("current", 2),
+                                 {"batch": "idle", "outliers": "running"})
+
+
 class VoteTest(unittest.TestCase):
     def test_copies_and_bursts_form_one_capture(self):
         moment = __import__("datetime").datetime(2024, 5, 1, 12, 0, 0)

@@ -1261,7 +1261,7 @@ def get_image_detail_rows(image_id: int, *, include_archived: bool = False):
                     ROW_NUMBER() OVER (
                         PARTITION BY location.image_id ORDER BY location.path
                     ) AS location_rank
-                FROM image_location location
+                FROM catalog_image_location location
                 WHERE location.image_id = ?
             )
             SELECT
@@ -1274,7 +1274,7 @@ def get_image_detail_rows(image_id: int, *, include_archived: bool = False):
                 i.raw_width, i.raw_height, i.exif_orientation,
                 (
                     SELECT COUNT(*)
-                    FROM image_location all_locations
+                    FROM catalog_image_location all_locations
                     WHERE all_locations.image_id = i.id
                 ) AS location_count,
                 f.id AS face_id,
@@ -1294,7 +1294,8 @@ def get_image_detail_rows(image_id: int, *, include_archived: bool = False):
               AND (? OR f.review_status = ?)
             LEFT JOIN cluster c ON f.cluster_id = c.id
             LEFT JOIN person p ON c.person_id = p.id
-            WHERE i.id = ?
+            WHERE i.id = ? AND (location.image_id IS NOT NULL
+                OR NOT EXISTS (SELECT 1 FROM image_location WHERE image_id = i.id))
             ORDER BY f.id
             """,
             (int(image_id), include_archived, FACE_REVIEW_STATUS_ACTIVE, int(image_id)),
@@ -1304,7 +1305,7 @@ def get_image_detail_rows(image_id: int, *, include_archived: bool = False):
 
 
 def list_image_locations(image_ids, *, include_source_hash=False):
-    """List every assigned location for canonical images.
+    """List catalog-visible locations for canonical images.
 
     Args:
         image_ids: Canonical image identifiers to load.
@@ -1321,7 +1322,7 @@ def list_image_locations(image_ids, *, include_source_hash=False):
     rows = conn.execute(
         f"""
         SELECT image_id, path, directory, filename, content_hash
-        FROM image_location
+        FROM catalog_image_location
         WHERE image_id IN ({placeholders})
         ORDER BY image_id, path
         """,
@@ -1354,7 +1355,7 @@ def build_folder_tree():
         rows = conn.execute(
             """
             SELECT location.id, location.image_id, location.directory
-            FROM image_location location
+            FROM catalog_image_location location
             JOIN image i ON i.id = location.image_id
             WHERE i.processed_at IS NOT NULL
             ORDER BY location.directory
@@ -1588,7 +1589,7 @@ def open_available_image_file(
             SELECT location.path, COALESCE(location.content_hash, image.content_hash),
                    location.file_device, location.file_inode, location.file_size,
                    location.modified_at_ns, location.file_changed_at_ns
-            FROM image_location location JOIN image ON image.id = location.image_id
+            FROM catalog_image_location location JOIN image ON image.id = location.image_id
             WHERE location.image_id = ?
             {"AND location.path = ?" if preferred_only else ""}
             ORDER BY CASE WHEN location.path = ? THEN 0 ELSE 1 END, location.path

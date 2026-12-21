@@ -15,7 +15,11 @@ from fastapi import HTTPException
 
 from backend.api.import_sources import _edit
 from backend.db import schema
+from backend.services.albums import create_album, get_album
 from backend.services.folder_exclusions import FolderExclusions
+from backend.services.geo import list_selected_map_images
+from backend.services.geo_query import GeoPhotoSelection
+from backend.services.image_listing import list_images_page
 from backend.services.import_queue import ImportQueue
 from backend.services import import_sources
 from backend.services.import_sources import ImportSources
@@ -26,6 +30,7 @@ from backend.services.source_availability import (
     SOURCE_WITNESS_LIMIT, VerifiedSourcePhoto, load_photo_source_expectation, probe_photo_source,
 )
 from backend.services.source_reconciliation import ObservedFile
+from backend.services.storage import get_image_detail_rows
 
 
 class ImportSourcesTest(unittest.TestCase):
@@ -79,6 +84,66 @@ class ImportSourcesTest(unittest.TestCase):
         self.assertIsNotNone(job)
         self.sources._scan(*job)
         return self.sources.list()[0]
+
+    def test_catalog_visibility_hides_branch_without_losing_metadata_or_other_locations(self):
+        private_file = self.root / "Trip" / "Nested" / "private.jpg"
+        private = self.add_photo(private_file, b"private")
+        shared = self.add_photo(self.root / "Trip" / "shared.jpg", b"shared")
+        sibling = self.add_photo(self.root / "Trips" / "neighbor.jpg", b"sibling")
+        other_file = self.root / "Elsewhere" / "shared-copy.jpg"
+        other_file.parent.mkdir()
+        other_file.write_bytes(b"shared")
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute(
+                "INSERT INTO image_location(image_id, path, directory, filename) VALUES (?, ?, ?, ?)",
+                (shared, str(other_file), str(other_file.parent), other_file.name),
+            )
+        album_id = create_album("Urlaub", image_ids=[private, shared])["id"]
+        picked = GeoPhotoSelection(image_ids=(private, shared, sibling))
+        preview = self.sources.catalog_visibility(self.source_id, "Trip", hidden=True)
+        self.assertEqual((preview["locations"], preview["photos"], preview["photos_with_other_locations"]), (2, 1, 1))
+        self.assertEqual(list_images_page(all_photos=True, selection=picked)[1], 3)
+
+        updated = self.sources.catalog_visibility(self.source_id, "Trip", hidden=True, expected=preview)
+        self.assertEqual(updated["catalog_hidden_folders"], ["Trip"])
+        self.assertEqual(updated["excluded_folders"], [])
+        rows, total = list_images_page(all_photos=True, selection=picked)
+        self.assertEqual(total, 2)
+        self.assertEqual({row["image_id"]: row["image_path"] for row in rows},
+                         {shared: str(other_file), sibling: str(self.root / "Trips" / "neighbor.jpg")})
+        self.assertEqual(get_image_detail_rows(private), [])
+        self.assertEqual(get_image_detail_rows(shared)[0]["image_path"], str(other_file))
+        self.assertEqual(get_album(album_id)["photo_count"], 1)
+        self.assertEqual(get_album(album_id)["cover_image_id"], shared)
+        self.assertEqual(list_selected_map_images(picked)["total"], 2)
+        self.assertEqual(private_file.read_bytes(), b"private")
+
+        restore = self.sources.catalog_visibility(self.source_id, "Trip", hidden=False)
+        self.assertEqual((restore["locations"], restore["photos"], restore["photos_with_other_locations"]), (2, 1, 1))
+        self.sources.catalog_visibility(self.source_id, "Trip", hidden=False, expected=restore)
+        self.assertEqual(list_images_page(all_photos=True, selection=picked)[1], 3)
+        self.assertEqual(get_album(album_id)["photo_count"], 2)
+        self.assertEqual(get_album(album_id)["cover_image_id"], private)
+        self.assertEqual(self.changed.call_count, 2)
+
+    def test_catalog_confirmation_rejects_stale_preview_and_handles_offline_descendants(self):
+        preview = self.sources.catalog_visibility(self.source_id, "Unavailable/Nested", hidden=True)
+        photo = self.root / "Unavailable" / "Nested" / "new.jpg"
+        image_id = self.add_photo(photo)
+        photo.unlink()
+        with self.assertRaisesRegex(ValueError, "Auswirkungen haben sich geändert"):
+            self.sources.catalog_visibility(self.source_id, "Unavailable/Nested", hidden=True, expected=preview)
+        self.assertEqual(self.sources.list(include_folders=True)[0]["catalog_hidden_folders"], [])
+
+        for path in ("Unavailable/Nested", "Unavailable"):
+            draft = self.sources.catalog_visibility(self.source_id, path, hidden=True)
+            self.sources.catalog_visibility(self.source_id, path, hidden=True, expected=draft)
+        restore = self.sources.catalog_visibility(self.source_id, "Unavailable", hidden=False)
+        self.assertEqual((restore["locations"], restore["photos"]), (0, 0))
+        self.sources.catalog_visibility(self.source_id, "Unavailable", hidden=False, expected=restore)
+        self.assertEqual(self.sources.list(include_folders=True)[0]["catalog_hidden_folders"], ["Unavailable/Nested"])
+        self.sources.remove(self.source_id)
+        self.assertEqual(list_images_page(all_photos=True, selection=GeoPhotoSelection(image_ids=(image_id,)))[1], 1)
 
     def test_new_empty_root_can_complete_a_managed_scan(self):
         self.sources.schedule(self.source_id)
@@ -539,6 +604,8 @@ class ImportSourcesTest(unittest.TestCase):
         self.add_photo(included_file, b"preserved")
         excluded_id = self.add_photo(excluded_file, b"excluded")
         self.sources.set_exclusion(self.source_id, "Trip", excluded=True)
+        hide = self.sources.catalog_visibility(self.source_id, "Trip", hidden=True)
+        self.sources.catalog_visibility(self.source_id, "Trip", hidden=True, expected=hide)
         destination = self.directory / "New place"
         self.root.rename(destination)
         self.sources.relink(self.source_id, str(destination), confirm=False)
@@ -548,12 +615,18 @@ class ImportSourcesTest(unittest.TestCase):
         result = self.run_next()
         self.assertEqual(result["excluded_folders"], ["Trip"])
         self.assertEqual(result["relinked_files"], 1)
+        self.assertEqual(get_image_detail_rows(excluded_id), [])
+        self.assertEqual(self.sources.catalog_visibility(self.source_id, "Trip", hidden=False)["photos"], 1)
         self.sources.set_exclusion(self.source_id, "Trip", excluded=False)
         self.sources.schedule(self.source_id)
         self.assertEqual(self.run_next()["relinked_files"], 1)
         with closing(schema.get_conn()) as conn:
             row = conn.execute("SELECT path FROM image_location WHERE image_id = ?", (excluded_id,)).fetchone()
             self.assertEqual(row[0], str(destination / "Trip" / "old.jpg"))
+        self.assertEqual(get_image_detail_rows(excluded_id), [])
+        restore = self.sources.catalog_visibility(self.source_id, "Trip", hidden=False)
+        self.sources.catalog_visibility(self.source_id, "Trip", hidden=False, expected=restore)
+        self.assertEqual(get_image_detail_rows(excluded_id)[0]["image_path"], str(destination / "Trip" / "old.jpg"))
 
     def test_offline_and_cancelled_previews_keep_the_source(self):
         self.add_photo(self.root / "known.jpg")
