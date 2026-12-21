@@ -26,6 +26,7 @@ from ..models.face_model import FaceModel, get_compute_mode
 from .face_geometry import detect_upright_faces, face_boxes_overlap
 from .face_image_quality import face_comparison_quality
 from .face_thumbnails import delete_face_thumbnail, write_face_thumbnails
+from .folder_exclusions import FolderExclusions, without_excluded_expectations
 from .image_thumbnails import write_image_thumbnail
 from .photo_work import PhotoWork
 from .location_aliases import rebase_paths
@@ -138,10 +139,12 @@ class ImportSourceUnavailable(FileNotFoundError):
         super().__init__(f"{reason.rstrip('.') if reason else 'Der Bilderordner ist nicht erreichbar'}: {folder}")
 
 
-def check_import_source(folder: str | Path, *, register_mounts: bool = False) -> tuple[int, int]:
+def check_import_source(
+    folder: str | Path, *, register_mounts: bool = False, excluded=lambda _path: False,
+) -> tuple[int, int]:
     """Verify a known mount, without scanning or changing its library."""
     with closing(get_conn()) as conn:
-        expected = load_photo_source_expectation(conn, folder)
+        expected = without_excluded_expectations(load_photo_source_expectation(conn, folder), excluded)
     probe = probe_photo_source(folder, expected=expected)
     if not probe.available or probe.root_identity is None:
         raise ImportSourceUnavailable(folder, probe.reason) from probe.error
@@ -153,7 +156,16 @@ def check_import_source(folder: str | Path, *, register_mounts: bool = False) ->
 
 def check_waiting_import_source(folder: str | Path) -> tuple[int, int]:
     with closing(get_conn()) as conn:
+        exclusions = FolderExclusions.load(conn)
         expected = load_photo_source_expectation(conn, folder)
+    # Keep waiting-source probes isolated; resolving an unavailable alias
+    # here would perform filesystem I/O before the probe's deadline.
+    excluded = exclusions.contains
+    if excluded(str(folder)):
+        # Wake the job so it can finish with the reason, rather than waiting
+        # for a disconnected root the user explicitly excluded.
+        return 0, 0
+    expected = without_excluded_expectations(expected, excluded)
     probe = probe_photo_source_isolated(folder, expected=expected)
     if not probe.available or probe.root_identity is None:
         raise ImportSourceUnavailable(folder, probe.reason)
@@ -625,9 +637,15 @@ class ImportProcessor:
             ImportSourceUnavailable: If the queued folder cannot be accessed.
         """
         folder = Path(folder_path)
-        source_identity = check_import_source(folder, register_mounts=True)
+        with closing(get_conn()) as source_conn:
+            exclusions = FolderExclusions.load(source_conn)
+        excluded = exclusions.at_root(str(folder))
+        if excluded(str(folder)):
+            raise ImportFailed("Der Bilderordner ist von der Erfassung ausgeschlossen.")
+        source_identity = check_import_source(folder, register_mounts=True, excluded=excluded)
         with closing(get_conn()) as source_conn:
             source_mounts = load_photo_source_expectation(source_conn, folder).known_mounts
+        source_mounts = tuple(mount for mount in source_mounts if not excluded(mount))
 
         nested_mounts = tuple(mount for mount in source_mounts
                               if root_contains(str(folder), mount) and not root_contains(mount, str(folder)))
@@ -667,10 +685,12 @@ class ImportProcessor:
             if retry_paths:
                 image_paths = self._retry_images(
                     folder, retry_paths, scan_progress, cancel_event, on_unsupported=count_unsupported,
+                    excluded=excluded,
                 )
             else:
                 image_paths = self._find_images(
                     folder, scan_progress, cancel_event, require_root=True, on_unsupported=count_unsupported,
+                    excluded=excluded,
                 )
             scan_finished = True
             verify_source_root()
@@ -685,7 +705,7 @@ class ImportProcessor:
         # location for files that already live under the real folder.
         image_paths = rebase_paths(folder, image_paths)
         if not image_paths and scan_failed:
-            check_import_source(folder)
+            check_import_source(folder, excluded=excluded)
             raise ImportFailed("Es konnten keine Bilder aus den nicht erreichbaren Pfaden gelesen werden.")
         progress_callback(
             {
@@ -1078,6 +1098,7 @@ class ImportProcessor:
         *,
         require_root: bool = False,
         on_unsupported: Optional[Callable[[Path], None]] = None,
+        excluded=lambda _path: False,
     ) -> list[Path]:
         """Find supported images below a folder.
 
@@ -1100,13 +1121,15 @@ class ImportProcessor:
         image_paths = []
         for root, directories, filenames in os.walk(_filesystem_path(folder), onerror=on_error):
             root_scanned = True
-            directories[:] = [name for name in directories if not _is_private_import_directory(name)]
+            directory = Path(_stored_filesystem_path(root))
+            directories[:] = [name for name in directories if not _is_private_import_directory(name)
+                              and not excluded(str(directory / name))]
             directories.sort()
             filenames.sort()
             if cancel_event is not None:
                 cls._raise_if_cancelled(cancel_event)
             for filename in filenames:
-                path = Path(_stored_filesystem_path(root)) / filename
+                path = directory / filename
                 suffix = path.suffix.lower()
                 if suffix in cls.IMAGE_SUFFIXES:
                     image_paths.append(path)
@@ -1125,6 +1148,7 @@ class ImportProcessor:
     def _retry_images(
         cls, folder: Path, retry_paths, progress, cancel_event, *,
         on_unsupported: Optional[Callable[[Path], None]] = None,
+        excluded=lambda _path: False,
     ) -> list[Path]:
         """Rescan recorded subdirectories and reconsider recorded files within the source."""
         source_root = os.path.realpath(_filesystem_path(folder))
@@ -1139,6 +1163,8 @@ class ImportProcessor:
         for entry in retry_paths:
             cls._raise_if_cancelled(cancel_event)
             path = Path(entry["path"])
+            if excluded(str(path)):
+                continue
             kind = entry["kind"]
             try:
                 relative = path.relative_to(folder)
@@ -1152,9 +1178,12 @@ class ImportProcessor:
                 unavailable = "directory_unavailable" if kind == "directory_unavailable" else "image_unavailable"
                 _report_import_issue(progress, path, unavailable)
                 continue
+            if excluded(_stored_filesystem_path(resolved)):
+                continue
             if kind == "directory_unavailable":
                 image_paths.update(dict.fromkeys(cls._find_images(
                     path, progress, cancel_event, on_unsupported=count_once,
+                    excluded=excluded,
                 )))
             elif path.suffix.lower() in cls.IMAGE_SUFFIXES:
                 image_paths[path] = None

@@ -1,3 +1,4 @@
+import LoadingStatus from "../shared/LoadingStatus";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import WorldMap, { boundsForView, type MapBounds, type MapGrid, type MapView } from "../map/WorldMap";
 import type { MapPoint } from "../../utils/api";
@@ -143,7 +144,7 @@ function PhotoList({ filters, context, open }: { filters: string; context: Libra
   const { data, error } = useResource<LanPage<LanPhoto>>(query, context);
   if (error !== undefined) return <p className="lan-error" role="alert">Bilder konnten nicht geladen werden. <button
     type="button" className="secondary-button" onClick={context.onChange}>Erneut versuchen</button></p>;
-  if (!data) return <p role="status">Bilder werden geladen …</p>;
+  if (!data) return <LoadingStatus>Bilder werden geladen …</LoadingStatus>;
   if (!data.items.length && !offset) return <p>Für diese Auswahl gibt es keine Bilder.</p>;
   const siblings = data.items.map(photo => photo.id);
   return <>
@@ -189,12 +190,12 @@ function People({ person, context, open }: { person?: number; context: LibraryCo
     <h1>{profile.data?.name ?? "Personenprofil"}</h1>
     {profile.error !== undefined ? <p role="status">Das Personenprofil ist gerade nicht verfügbar.</p>
       : profile.data ? <PhotoList key={person} filters={`person_id=${person}`} context={context} open={open} />
-        : <p role="status">Personenprofil wird geladen …</p>}
+        : <LoadingStatus>Personenprofil wird geladen …</LoadingStatus>}
   </>;
   return <>
     <h1>Personen</h1>
     {directory.error !== undefined ? <p role="alert">Personen konnten nicht geladen werden.</p>
-      : !directory.data ? <p role="status">Personen werden geladen …</p> : <>
+      : !directory.data ? <LoadingStatus>Personen werden geladen …</LoadingStatus> : <>
         {!directory.data.items.length && <p>In dieser Auswahl gibt es keine benannten Personen.</p>}
         <ul className="lan-person-list">
           {directory.data.items.map(item => <li key={item.id}>
@@ -259,7 +260,7 @@ function PhotoViewer({ id, context, siblings, back }: {
     </nav>
     <h1>{data?.filename ?? "Foto"}</h1>
     {error !== undefined ? <p role="status">Dieses Foto ist gerade nicht verfügbar.</p>
-      : !data ? <p role="status">Foto wird geladen …</p> : <>
+      : !data ? <LoadingStatus>Foto wird geladen …</LoadingStatus> : <>
         <div className="lan-screen-preview"><Preview key={id} id={id} size="screen" context={context} /></div>
         <Favorite key={id} photo={data} context={context} />
         {captured && Number.isFinite(captured.getTime()) && <p>Aufgenommen am {new Intl.DateTimeFormat("de-DE", { dateStyle: "medium" })

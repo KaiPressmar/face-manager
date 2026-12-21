@@ -1,8 +1,10 @@
+import LoadingStatus from "./components/shared/LoadingStatus";
 import React, { Suspense, lazy, memo, useCallback, useEffect, useRef, useState } from "react";
 import Layout from "./components/layout/Layout";
 import type { TopbarAction } from "./components/layout/Topbar";
 import type { HelpAdvance, HelpDestination, HelpMapAction, HelpTopic } from "./components/shared/helpTopics";
 import PeopleWorkspace from "./components/people/PeoplePage";
+import ImportSourcesWorkspace from "./components/import/ImportSourcesWorkspace";
 import PersonWorkspaceNavigation from "./components/clusters/PersonWorkspaceNavigation";
 import ReviewNavigation from "./components/clusters/ReviewNavigation";
 import type { PersonSort } from "./components/clusters/ReviewPersonSort";
@@ -150,6 +152,9 @@ const App: React.FC = () => {
   const [initialEntry] = useState(readNavigationEntry);
   const [page, setPage] = useState<AppPage>(() => initialEntry.page);
   const [geoSelection, setGeoSelection] = useState(() => photoSelection(initialEntry));
+  const [folderRoute, setFolderRoute] = useState<{ sourceId?: string } | undefined>(() =>
+    initialEntry.manageFolders ? { sourceId: initialEntry.importSourceId } : undefined);
+  const folderOrigin = useRef<{ folderEntry: string; photoEntry: string }>();
   const [mapAlbumId, setMapAlbumId] = useState(initialEntry.mapAlbumId);
   const [mapPhotoId, setMapPhotoId] = useState(initialEntry.mapPhotoId);
   type PhotoOrigin = { selection?: GeoPhotoSelection; historyId: string; generation?: number };
@@ -239,7 +244,10 @@ const App: React.FC = () => {
   const applyEntry = useCallback((entry: NavigationEntry) => {
     if (entry.page === "review") setClusterNavigationTarget(reviewTarget(entry, ++reviewToken.current));
     if (entry.page === "settings") setSettingsSection(entry.settingsSection);
-    if (entry.page === "people") setGeoSelection(photoSelection(entry));
+    if (entry.page === "people") {
+      setFolderRoute(entry.manageFolders ? { sourceId: entry.importSourceId } : undefined);
+      if (!entry.manageFolders) setGeoSelection(photoSelection(entry));
+    }
     if (entry.page === "map") {
       setMapAlbumId(entry.mapAlbumId);
       setMapPhotoId(entry.mapPhotoId);
@@ -248,6 +256,7 @@ const App: React.FC = () => {
   }, []);
   const clearLibraryTargets = useCallback(() => {
     setGeoSelection(undefined);
+    folderOrigin.current = undefined;
     setMapAlbumId(undefined);
     setMapPhotoId(undefined);
     setPhotoMapOrigin(undefined);
@@ -258,6 +267,15 @@ const App: React.FC = () => {
   }, []);
   const navigation = useAppNavigation(initialEntry, applyEntry, clearLibraryTargets);
   const { navigate } = navigation;
+  const manageFolders = useCallback(() => {
+    const folderEntry = navigate({ page: "people", manageFolders: true });
+    if (folderEntry) folderOrigin.current = { folderEntry, photoEntry: navigation.id };
+  }, [navigate, navigation.id]);
+  const returnToImages = useCallback(() => {
+    const origin = folderOrigin.current;
+    if (origin?.folderEntry === navigation.id && navigation.returnToEntry(origin.photoEntry)) return;
+    navigate({ page: "people" }, { replace: true });
+  }, [navigate, navigation.id, navigation.returnToEntry]);
   const openImportFromCommand = useCallback(() => {
     setTopbarAction({ destination: "import", sequence: ++helpSequence.current });
   }, []);
@@ -496,8 +514,9 @@ const App: React.FC = () => {
     switch (target) {
       case "people":
         return (
-          <PeoplePage
-            active={active}
+          <><PeoplePage
+            active={active && !folderRoute}
+            suspended={Boolean(folderRoute)}
             onLibraryEmptyChange={setEmptyPhotoLibrary}
             onNavigateToCluster={handleNavigateToCluster}
             onOpenPeople={handleOpenPeople}
@@ -505,11 +524,14 @@ const App: React.FC = () => {
             onChangeGeoSelection={handleChangeGeoSelection}
             onOpenAlbumMap={handleOpenAlbumMap}
             onOpenPhotoMap={handleOpenPhotoMap}
+            onManageFolders={manageFolders}
           />
+          {active && folderRoute && <ImportSourcesWorkspace sourceId={folderRoute.sourceId} onBack={returnToImages} />}
+          </>
         );
       case "map":
         return (
-          <Suspense fallback={<p role="status">Weltkarte wird geladen …</p>}>
+          <Suspense fallback={<LoadingStatus>Weltkarte wird geladen …</LoadingStatus>}>
             <MapPage active={active} openAlbumId={mapAlbumId} openAlbumDraft={openAlbumDraft} onAlbumChange={handleMapAlbumChange}
               helpAction={helpMapAction} choosingHelpTrip={choosingHelpTrip} onHelpTripSelected={finishHelpTripChoice}
               openPhotoId={mapPhotoId} onReturnToPhoto={returnFromPhotoMap}
@@ -539,7 +561,7 @@ const App: React.FC = () => {
             {active && personId !== undefined && personSection && <PersonWorkspaceNavigation
               personId={personId} section={personSection} onNavigate={handleNavigateReview} />}
             {personDirectoryVisited.current && <div hidden={!directory}>
-              <Suspense fallback={<p role="status">Personen werden geladen …</p>}>
+              <Suspense fallback={<LoadingStatus>Personen werden geladen …</LoadingStatus>}>
                 <PersonDirectory
                   active={active && directory}
                   personId={directory ? clusterNavigationTarget?.personId : undefined}
@@ -551,7 +573,7 @@ const App: React.FC = () => {
                 />
               </Suspense>
             </div>}
-            {active && outliers && personId !== undefined && <Suspense fallback={<p role="status">Gesichter werden geladen …</p>}>
+            {active && outliers && personId !== undefined && <Suspense fallback={<LoadingStatus>Gesichter werden geladen …</LoadingStatus>}>
               <PersonOutlierReview key={personId} personId={personId}
                 onNavigateReview={handleNavigateReview} onNavigateToCluster={handleNavigateToCluster} />
             </Suspense>}
@@ -559,7 +581,7 @@ const App: React.FC = () => {
             {active && assignments && personId === undefined && <ReviewNavigation current="assignments"
               sharedLibraryConfigured={sharedLibrary.configured}
               onSelect={(target) => handleNavigateReview({ reviewView: target })} />}
-            {active && assignments && !outliers && <Suspense fallback={<p role="status">Zuordnungen werden geladen …</p>}>
+            {active && assignments && !outliers && <Suspense fallback={<LoadingStatus>Zuordnungen werden geladen …</LoadingStatus>}>
               <AssignmentReview key={`${clusterNavigationTarget?.personId ?? "all"}/${clusterNavigationTarget?.assignmentFaceId ?? "all"}`}
                 personId={clusterNavigationTarget?.personId} faceId={clusterNavigationTarget?.assignmentFaceId}
                 routeMode={clusterNavigationTarget?.assignmentMode === "outliers" ? undefined : clusterNavigationTarget?.assignmentMode} routeCaseId={clusterNavigationTarget?.assignmentCaseId}
@@ -568,7 +590,7 @@ const App: React.FC = () => {
                 onNavigateReview={handleNavigateReview} onNavigateToCluster={handleNavigateToCluster} />
             </Suspense>}
             {reviewWorkspaceVisited.current && <div hidden={directory || assignments} className="review-workspace-slot">
-              <Suspense fallback={<p role="status">Gesichter werden geladen …</p>}>
+              <Suspense fallback={<LoadingStatus>Gesichter werden geladen …</LoadingStatus>}>
                 <ClusterPage
                   navigationTarget={clusterNavigationTarget}
                   active={active && !directory && !assignments}
@@ -584,7 +606,7 @@ const App: React.FC = () => {
       }
       case "renaming":
         return (
-          <Suspense fallback={<p role="status">Dateinamen werden geladen …</p>}>
+          <Suspense fallback={<LoadingStatus>Dateinamen werden geladen …</LoadingStatus>}>
             <ImageRenamePage
               active={active}
               onOpenFilenameSettings={handleOpenFilenameSettings}
@@ -593,7 +615,7 @@ const App: React.FC = () => {
         );
       case "settings":
         return (
-          <Suspense fallback={<p role="status">Einstellungen werden geladen …</p>}>
+          <Suspense fallback={<LoadingStatus>Einstellungen werden geladen …</LoadingStatus>}>
             <SettingsPage
               active={active}
               activeSection={settingsSection}
@@ -666,7 +688,7 @@ const App: React.FC = () => {
             const active = target === page;
             return (
               <PagePane key={target} page={target} active={active}>
-                {active && target === "people" && initialNotesChecked && !preferencesLoading &&
+                {active && target === "people" && !folderRoute && initialNotesChecked && !preferencesLoading &&
                   (introResumable || (!introSeen && introProgress === "not_started")) && !invitationClosed && !queuedDialog && !helpView && !importDialogOpen && (
                   <aside className="help-invitation" aria-labelledby="help-invitation-title">
                     <div>

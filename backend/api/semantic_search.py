@@ -2,9 +2,13 @@
 
 import logging
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from threading import BoundedSemaphore
+from typing import Literal, TypedDict
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -16,6 +20,7 @@ from .visual_search import VisualSearchOptions, _with_photo_names
 from ..models.semantic_model import (
     SEMANTIC_ARCHIVE_BYTES,
     SEMANTIC_ARCHIVE_URL,
+    ModelTransferPhase,
     SemanticModelBusy,
     SemanticModelDownloadError,
     SemanticModelError,
@@ -27,6 +32,29 @@ from ..services.geo_query import GeoPhotoSelection, validate_photo_selection
 from ..services.visual_search import RESULT_DEPTH, PhotoSearchScope, VisualSearchError, VisualSearchService
 
 logger = logging.getLogger(__name__)
+
+
+class _ModelOperationStatus(TypedDict):
+    id: str
+    method: Literal["download", "file"]
+    phase: Literal["connecting", "transferring", "installing"]
+    received_bytes: int
+    total_bytes: int
+
+
+class _ModelOperation:
+    def __init__(self, method: Literal["download", "file"]):
+        self.snapshot: _ModelOperationStatus = {
+            "id": uuid4().hex,
+            "method": method,
+            "phase": "connecting" if method == "download" else "transferring",
+            "received_bytes": 0,
+            "total_bytes": SEMANTIC_ARCHIVE_BYTES,
+        }
+
+    def advance(self, phase: ModelTransferPhase, received_bytes: int) -> None:
+        # Replace rather than mutate: status can run in a different thread.
+        self.snapshot = {**self.snapshot, "phase": phase, "received_bytes": received_bytes}
 
 
 class SemanticQuery(BaseModel):
@@ -53,7 +81,20 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
     router = APIRouter(prefix="/api/semantic-search")
     query_slot = BoundedSemaphore()
     upload_slot = BoundedSemaphore()
+    model_operation: _ModelOperation | None = None
     data_root = Path(data_root)
+
+    @contextmanager
+    def model_transfer(method: Literal["download", "file"]) -> Iterator[_ModelOperation]:
+        nonlocal model_operation
+        if not upload_slot.acquire(blocking=False):
+            raise HTTPException(409, "Das Suchmodell wird bereits installiert.")
+        try:
+            model_operation = _ModelOperation(method)
+            yield model_operation
+        finally:
+            model_operation = None
+            upload_slot.release()
 
     def with_model_status(status: dict) -> dict:
         health = semantic_model_health(data_root)
@@ -62,12 +103,19 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
             "model_bytes": SEMANTIC_ARCHIVE_BYTES, "model_download_url": SEMANTIC_ARCHIVE_URL,
         }
 
-    @router.get("/status")
     def status():
         try:
             return with_model_status(service.status())
         except VisualSearchError as error:
             raise HTTPException(error.status_code, error.detail) from error
+
+    @router.get("/status")
+    def get_status():
+        result = status()
+        active = model_operation
+        if active is not None:
+            result["model_operation"] = active.snapshot
+        return result
 
     @router.post("/warm")
     def warm():
@@ -132,23 +180,24 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
             if length.isascii() and length.isdecimal() and len(length) <= 16 and int(length) > SEMANTIC_ARCHIVE_BYTES:
                 raise HTTPException(413, "Die ZIP-Datei des Suchmodells ist zu groß.")
             raise HTTPException(422, "Die ZIP-Datei hat nicht die erwartete Größe.")
-        if not upload_slot.acquire(blocking=False):
-            raise HTTPException(409, "Das Suchmodell wird bereits installiert.")
         try:
-            data_root.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryFile(dir=data_root) as archive:
-                received = 0
-                async for part in request.stream():
-                    received += len(part)
-                    if received > SEMANTIC_ARCHIVE_BYTES:
-                        raise HTTPException(413, "Die ZIP-Datei des Suchmodells ist zu groß.")
-                    if part:
-                        await run_in_threadpool(archive.write, part)
-                if received != SEMANTIC_ARCHIVE_BYTES:
-                    raise HTTPException(422, "Die ZIP-Datei hat nicht die erwartete Größe.")
-                await run_in_threadpool(install_semantic_model, data_root, archive)
-            service.wake()
-            return await run_in_threadpool(status)
+            with model_transfer("file") as operation:
+                data_root.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryFile(dir=data_root) as archive:
+                    received = 0
+                    async for part in request.stream():
+                        received += len(part)
+                        if received > SEMANTIC_ARCHIVE_BYTES:
+                            raise HTTPException(413, "Die ZIP-Datei des Suchmodells ist zu groß.")
+                        if part:
+                            await run_in_threadpool(archive.write, part)
+                            operation.advance("transferring", received)
+                    if received != SEMANTIC_ARCHIVE_BYTES:
+                        raise HTTPException(422, "Die ZIP-Datei hat nicht die erwartete Größe.")
+                    operation.advance("installing", received)
+                    await run_in_threadpool(install_semantic_model, data_root, archive)
+                service.wake()
+                return await run_in_threadpool(status)
         except ClientDisconnect as error:
             raise HTTPException(400, "Die Übertragung des Suchmodells wurde abgebrochen.") from error
         except SemanticModelBusy as error:
@@ -158,17 +207,14 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
         except OSError as error:
             logger.warning("Could not install semantic search model", exc_info=True)
             raise HTTPException(507, "Das Suchmodell konnte nicht gespeichert werden. Prüfe den freien Speicher.") from error
-        finally:
-            upload_slot.release()
 
     @router.post("/model/download")
     async def download_model():
-        if not upload_slot.acquire(blocking=False):
-            raise HTTPException(409, "Das Suchmodell wird bereits installiert.")
         try:
-            await run_in_threadpool(download_semantic_model, data_root)
-            service.wake()
-            return await run_in_threadpool(status)
+            with model_transfer("download") as operation:
+                await run_in_threadpool(download_semantic_model, data_root, operation.advance)
+                service.wake()
+                return await run_in_threadpool(status)
         except SemanticModelDownloadError as error:
             raise HTTPException(502, str(error)) from error
         except SemanticModelBusy as error:
@@ -178,7 +224,5 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
         except OSError as error:
             logger.warning("Could not save downloaded semantic search model", exc_info=True)
             raise HTTPException(507, "Das Suchmodell konnte nicht gespeichert werden. Prüfe den freien Speicher.") from error
-        finally:
-            upload_slot.release()
 
     return router

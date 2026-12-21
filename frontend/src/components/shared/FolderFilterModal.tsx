@@ -11,6 +11,7 @@ interface FolderFilterModalProps {
   selected: string[];
   onApply: (folders: string[]) => void;
   onClose: () => void;
+  onManageFolders?: () => void;
 }
 
 const collectMatchingPaths = (node: FolderNode, query: string): Set<string> => {
@@ -115,6 +116,7 @@ const FolderFilterModal: React.FC<FolderFilterModalProps> = ({
   selected,
   onApply,
   onClose,
+  onManageFolders,
 }) => {
   const dialogRef = useRef<HTMLElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
@@ -198,6 +200,9 @@ const FolderFilterModal: React.FC<FolderFilterModalProps> = ({
             <p>
               Ein ausgewählter Ordner schließt automatisch alle Unterordner ein.
             </p>
+            {onManageFolders && <button type="button" className="text-button" onClick={onManageFolders}>
+              Bilderordner verwalten
+            </button>}
           </div>
           <button type="button" className="modal-close-button" onClick={onClose} aria-label="Schließen">
             ×

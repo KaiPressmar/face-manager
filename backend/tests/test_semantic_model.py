@@ -14,6 +14,7 @@ from zipfile import ZipFile
 
 import numpy as np
 from fastapi import HTTPException
+from starlette.requests import ClientDisconnect
 
 from backend.api import semantic_search
 from backend.models import semantic_model
@@ -250,7 +251,13 @@ class SemanticModelTest(unittest.TestCase):
                 FakeResponse(b"x" * len(self.zipped), len(self.zipped)),
                 FakeResponse(self.zipped + b"x"),
             ]
-            semantic_model.download_semantic_model(self.root)
+            progress = []
+            semantic_model.download_semantic_model(self.root, lambda *step: progress.append(step))
+            self.assertEqual(progress, [
+                ("transferring", 0),
+                ("transferring", len(self.zipped)),
+                ("installing", len(self.zipped)),
+            ])
             installed = next(self.root.rglob("image.onnx"))
             self.assertEqual(open_response.call_args.args[0].full_url, semantic_model.SEMANTIC_ARCHIVE_URL)
             self.assertRegex(semantic_model.SEMANTIC_ARCHIVE_URL, r"/face-manager/[0-9a-f]{40}/model-assets/")
@@ -312,7 +319,7 @@ class SemanticModelTest(unittest.TestCase):
         })
         next(self.root.rglob("image.onnx")).write_bytes(b"other")
         self.assertEqual(status()["model_health"], "damaged")
-        with patch.object(semantic_search, "download_semantic_model", side_effect=lambda root:
+        with patch.object(semantic_search, "download_semantic_model", side_effect=lambda root, _progress:
                           semantic_model.install_semantic_model(root, BytesIO(self.zipped))):
             self.assertEqual(asyncio.run(routes["POST", "/model/download"]())["model_health"], "ready")
         self.assertTrue(change(semantic_search.VisualSearchOptions(enabled=True))["enabled"])
@@ -334,3 +341,57 @@ class SemanticModelTest(unittest.TestCase):
             query(scoped)
         self.assertEqual(error.exception.status_code, 409)
         self.assertEqual(routes["DELETE", "/index"]()["indexed"], 0)
+
+    def test_api_exposes_one_model_transfer_and_clears_it_after_end(self):
+        service = SearchService()
+        self.addCleanup(service.conn.close)
+        total = len(self.zipped)
+        self.patches.enter_context(patch.object(semantic_search, "SEMANTIC_ARCHIVE_BYTES", total))
+        router = semantic_search.create_semantic_search_router(service, self.root)
+        routes = {(method, route.path.removeprefix("/api/semantic-search")): route.endpoint
+                  for route in router.routes for method in route.methods}
+        status = routes["GET", "/status"]
+        upload = routes["POST", "/model"]
+        download = routes["POST", "/model/download"]
+        snapshots = []
+
+        def fake_download(root, progress):
+            snapshots.append(status()["model_operation"])
+            progress("transferring", 23)
+            snapshots.append(status()["model_operation"])
+            progress("installing", total)
+            snapshots.append(status()["model_operation"])
+            semantic_model.install_semantic_model(root, BytesIO(self.zipped))
+
+        class InterruptedUpload(RawUpload):
+            async def stream(self):
+                snapshots.append(status()["model_operation"])
+                with self_test.assertRaises(HTTPException) as busy:
+                    await download()
+                self_test.assertEqual(busy.exception.status_code, 409)
+                yield self.chunks[0]
+                snapshots.append(status()["model_operation"])
+                raise ClientDisconnect()
+
+        self_test = self
+        with patch.object(semantic_search, "download_semantic_model", side_effect=fake_download):
+            result = asyncio.run(download())
+            self.assertTrue(result["model_installed"])
+            self.assertNotIn("model_operation", result)
+            self.assertNotIn("model_operation", status())
+            with self.assertRaises(HTTPException) as interrupted:
+                asyncio.run(upload(InterruptedUpload([self.zipped[:23]])))
+            self.assertEqual(interrupted.exception.status_code, 400)
+            self.assertTrue(status()["model_installed"])
+            self.assertNotIn("model_operation", status())
+        self.assertEqual([(item["method"], item["phase"], item["received_bytes"]) for item in snapshots], [
+            ("download", "connecting", 0),
+            ("download", "transferring", 23),
+            ("download", "installing", total),
+            ("file", "transferring", 0),
+            ("file", "transferring", 23),
+        ])
+        self.assertEqual({item["total_bytes"] for item in snapshots}, {total})
+        self.assertEqual(len({item["id"] for item in snapshots[:3]}), 1)
+        self.assertEqual(snapshots[3]["id"], snapshots[4]["id"])
+        self.assertNotEqual(snapshots[0]["id"], snapshots[3]["id"])

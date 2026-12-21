@@ -17,6 +17,7 @@ from ..services.person_suggestions import (
     dismiss_person_suggestion,
     get_person_suggestion_epoch,
     get_person_suggestion_page,
+    read_person_suggestion_work_state,
 )
 from ..services.review_suggestions import (
     accept_review_suggestions,
@@ -60,6 +61,8 @@ def create_suggestions_router(
     notify_clusters_changed,
     mark_cluster_assignments_dirty,
     reset_import_resources,
+    suggestion_worker_active=lambda: False,
+    suggestion_import_blocked=lambda: False,
 ):
     router = APIRouter()
 
@@ -93,6 +96,22 @@ def create_suggestions_router(
         page = get_person_suggestion_page(person_id=person_id, limit=limit, after=after, summary=fields == "summary")
         library.get_generation(generation)
         return compressed_json_response(request, page["items"], _person_suggestion_headers(page))
+
+    @router.get("/api/person-suggestions/status")
+    def api_person_suggestion_status(response: Response):
+        """Report durable outstanding group work without triggering a refresh."""
+        library_generation = library.get_generation()
+        library_id = get_person_suggestion_epoch()
+        generation, pending = read_person_suggestion_work_state()
+        state = "idle"
+        if pending:
+            state = "running" if suggestion_worker_active() else "waiting"
+        result = {"library_id": library_id, "generation": generation, "state": state}
+        if state == "waiting" and suggestion_import_blocked():
+            result["reason"] = "import"
+        library.get_generation(library_generation)
+        response.headers["Cache-Control"] = "no-store"
+        return result
 
     @router.get("/api/person-suggestions/{cluster_id}")
     def api_person_suggestion(response: Response, cluster_id: _ID):

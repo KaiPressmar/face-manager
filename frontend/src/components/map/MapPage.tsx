@@ -1,3 +1,4 @@
+import LoadingStatus from "../shared/LoadingStatus";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   API_BASE, apiFetch, fetchMapPoints, fetchSelectedMapPoints, readApiError,
@@ -1319,7 +1320,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
     {openPhotoId && <div className="gps-page__route-note gps-page__photo-context">
       {routePhoto ? <p><strong>Aufnahmeort von {routePhoto.filename}</strong>
         {photoDay && ` · ${formatMapDate(photoDay)}`}</p>
-        : !photoRoute ? <p role="status">Aufnahmeort wird geladen …</p>
+        : !photoRoute ? <LoadingStatus>Aufnahmeort wird geladen …</LoadingStatus>
           : <p role="alert">{photoRoute.error || "Für dieses Foto ist kein Standort mehr verfügbar."}
             {photoRoute.error && <button type="button" className="secondary-button" onClick={() => {
               setPhotoRouteResult(undefined);
@@ -1427,7 +1428,7 @@ const MapPage: React.FC<Props> = ({ active, openAlbumId, openAlbumDraft, openPho
           {selectedAlbum?.journey && <p className="gps-page__results-hint">Reisealbum
             {selectedAlbum.journey.arrival_included && " · Anreise enthalten"}
             {selectedAlbum.journey.departure_included && " · Rückreise enthalten"}</p>}
-          {canLoad && !journeyState && <p role="status">Standortverlauf wird geladen …</p>}
+          {canLoad && !journeyState && <LoadingStatus>Standortverlauf wird geladen …</LoadingStatus>}
           {journeyState?.error && <p className="gps-page__error" role="alert">{journeyState.error}{" "}
             <button type="button" onClick={() => { setJourneyResult(null); setJourneyRetry((value) => value + 1); }}>Erneut versuchen</button></p>}
           {!compactLayout && journeyActions}

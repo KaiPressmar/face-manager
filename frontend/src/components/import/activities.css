@@ -382,3 +382,16 @@
   white-space: nowrap;
   border: 0;
 }
+
+.activity-center__section > h3.activity-center__section-title {
+  margin: 0;
+}
+
+.activity-center__summary:empty {
+  display: none;
+}
+
+.activity-center .activity-task:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}

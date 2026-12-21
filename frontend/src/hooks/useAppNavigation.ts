@@ -28,6 +28,7 @@ function overviewEntry(page: AppPage): NavigationEntry {
 }
 
 function workspaceScope(entry: NavigationEntry): WorkspaceScope | undefined {
+  if (entry.page === "people" && entry.manageFolders) return undefined;
   if (entry.page !== "review") return entry.page;
   if (entry.reviewView === "assignments") return undefined;
   return entry.reviewView === "directory" ? "person-directory" : "review";
@@ -431,7 +432,7 @@ export function useAppNavigation(initialEntry: NavigationEntry, applyEntry: (ent
         || nativeEntriesChanged || hash !== navigationHash(entry)) writeEntry(next, true);
       // Editing the section in the address bar while on the settings page: the page scrolls to the section
       // itself, so a restored scroll position (top) must not override that.
-      const settingsSectionEdit = !marker && !wrongLibrary && entry.page === "settings" && previous.entry.page === "settings";
+      const settingsSectionEdit = !marker && !wrongLibrary && entry.page === "settings" && Boolean(entry.settingsSection);
       activate(next, !settingsSectionEdit, wrongLibrary ? undefined : snapshots.current.get(next.id));
       setNotice(wrongLibrary ? OLD_LIBRARY_NOTICE : !cached && workspaceSelectionLimited(state) ? LIMITED_SELECTION_NOTICE : undefined);
     };

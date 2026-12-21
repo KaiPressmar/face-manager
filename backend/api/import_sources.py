@@ -34,6 +34,11 @@ class _ScanRequest(_LibraryRequest):
     import_new: bool = False
 
 
+class _SourceExclusion(_LibraryRequest):
+    relative_path: str = Field(min_length=1, max_length=4096)
+    excluded: bool
+
+
 class _ResolutionRequest(_LibraryRequest):
     original_path: str = Field(min_length=1)
     new_path: str = Field(min_length=1)
@@ -95,10 +100,10 @@ def create_import_sources_router(sources, display_platform):
         return source
 
     @router.get("")
-    def list_sources(request: Request, response: Response):
+    def list_sources(request: Request, response: Response, include_folders: bool = False):
         generation = library.get_generation()
         identity = get_person_suggestion_epoch()
-        entries = sources.list()
+        entries = sources.list(include_folders=include_folders)
         library.get_generation(generation)
         response.headers["Cache-Control"] = "no-store"
         return {"library_id": identity, "sources": [display(entry, request) for entry in entries]}
@@ -113,6 +118,11 @@ def create_import_sources_router(sources, display_platform):
     def update_source(source_id: str, body: _SourceSettings, request: Request):
         with _edit(body.library_id):
             return display(sources.update(source_id, auto_scan=body.auto_scan, auto_import=body.auto_import), request)
+
+    @router.patch("/{source_id}/exclusions")
+    def update_source_exclusion(source_id: str, body: _SourceExclusion, request: Request):
+        with _edit(body.library_id):
+            return display(sources.set_exclusion(source_id, body.relative_path, excluded=body.excluded), request)
 
     @router.delete("/{source_id}", status_code=204)
     def remove_source(source_id: str, library_id: str):

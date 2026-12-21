@@ -83,8 +83,8 @@ export const helpTopics: Record<HelpTopic, Topic> = {
       },
       {
         title: "Ordner im Blick behalten",
-        text: "Unter „Ordner verwalten“ kannst du in der Desktop-Anwendung mit „Ordner öffnen“ zum Speicherort springen. Hier kannst du auch nach neuen Fotos suchen, den automatischen Import einschalten und einen verschobenen Ordner wieder verbinden. Wenn ein Datenträger wieder angeschlossen ist, kannst du ihn unter „Aktivitäten“ erneut prüfen.",
-        note: "Bleibt der Datenträger getrennt, kannst du unter „Aktivitäten“ die Warnung ausblenden und später wieder anzeigen.",
+        text: "Öffne unter „Bilder“ die Ordnerverwaltung. Mit „Ordner hinzufügen“ kannst du Fotos importieren oder einen Ordner nur merken. Unter „Unterordner und Ausnahmen“ schließt du einen Zweig auch dann aus, wenn er gerade nicht erreichbar ist. Bereits importierte Fotos bleiben erhalten.",
+        note: "Bei einem verschobenen Ordner wähle „Speicherort ändern“. Unter „Aktivitäten“ kannst du fehlende Speicher erneut prüfen oder die Ordnerverwaltung öffnen.",
         anchors: ["folders"],
       },
       {
@@ -259,7 +259,7 @@ export const helpTopics: Record<HelpTopic, Topic> = {
     steps: [
       {
         title: "Aktivitäten ansehen",
-        text: "Unter „Aktuell“ findest du laufende Aufgaben und unter „Zuletzt beendet“ die Ergebnisse. Ausgelassene Bildformate stehen im Importergebnis. Unter „Betroffene Pfade ansehen“ siehst du die beim Import erfassten Fehler. Screenreader melden, wenn Hintergrundaufgaben starten oder alle abgeschlossen sind.",
+        text: "Unter „Aktuell“ findest du laufende Aufgaben wie den Download des Suchmodells und unter „Zuletzt beendet“ die Ergebnisse. Ausgelassene Bildformate stehen im Importergebnis. Unter „Betroffene Pfade ansehen“ siehst du die beim Import erfassten Fehler. Screenreader melden, wenn Hintergrundaufgaben starten oder alle abgeschlossen sind.",
         note: "Öffne nach dem Import „Fotos ansehen“ oder „Neue Gesichter prüfen“. Hintergrundaufgaben wie das Ordnen von Gesichtsgruppen oder das Vorbereiten von Bildvorschauen kannst du mit „Anhalten“ stoppen; nur Importe brechen mit „Abbrechen“ ab. Ändert eine Zuordnung von dir eine mit „Jetzt neu ordnen“ gestartete Gruppierung, steht dort „Pausiert wegen deiner Änderung – wird automatisch fortgesetzt“. Die automatische Neuordnung im Hintergrund läuft weiter und lässt Gesichter aus, die du gerade geändert hast. Unter „Rechenleistung“ siehst du, ob Face Manager den Prozessor oder die Grafikkarte zur Erkennung verwendet.",
         anchors: ["activities"],
         action: openActivities,

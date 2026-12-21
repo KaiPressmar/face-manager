@@ -516,6 +516,11 @@
 
 /* Short phones: the profile actions stay close, so the first photo remains reachable without scrolling. */
 @media (max-width: 550px) and (max-height: 650px) {
+  .person-directory:not(.person-directory--overview),
+  .person-directory__photos {
+    gap: 8px;
+  }
+
   .person-directory__profile-meta {
     column-gap: 2px;
     font-size: .8125rem;

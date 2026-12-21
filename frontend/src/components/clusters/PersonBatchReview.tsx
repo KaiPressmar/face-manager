@@ -8,6 +8,9 @@ import {
   type FocusMove, isGroupExcluded, MAX_BATCH_ACCEPT_FACES, moveBatchFocus, selectedBatchFaces, selectedTotal,
   viewedBatchFaces,
 } from "./personBatchSelection";
+import { showActivity } from "../import/activityNavigation";
+import { useSuggestionActivity } from "./SuggestionActivity";
+import LoadingStatus from "../shared/LoadingStatus";
 import type { BatchPerson, PersonBatchController } from "./usePersonBatchSuggestions";
 import "./person-batch-review.css";
 
@@ -459,6 +462,7 @@ const PersonBatchCard: React.FC<{
 const PersonBatchReview: React.FC<Props> = ({ batch, busy, personScoped, onOpenFace, onShowGroups, onOpenUnnamed, shown = true }) => {
   const labelOf = usePersonLabeler();
   const { state, active } = batch;
+  const suggestionActivity = useSuggestionActivity();
   const rootRef = useRef<HTMLDivElement>(null);
   const previousActive = useRef<number | null>(null);
 
@@ -477,7 +481,7 @@ const PersonBatchReview: React.FC<Props> = ({ batch, busy, personScoped, onOpenF
   }, [active?.person_id]);
 
   if (!state.loaded && (state.loading || !state.error)) {
-    return shown ? <p className="review-workflow-feedback" role="status">Sammelvorschläge werden geladen …</p> : null;
+    return shown ? <div className="review-workflow-feedback"><LoadingStatus>Der Stand der Sammelvorschläge wird geladen …</LoadingStatus></div> : null;
   }
   return (
     <div ref={rootRef} className="person-batch-review" aria-busy={state.loading || undefined} hidden={!shown}>
@@ -486,10 +490,16 @@ const PersonBatchReview: React.FC<Props> = ({ batch, busy, personScoped, onOpenF
         <button type="button" className="secondary-button" onClick={() => void batch.reload()}>Erneut laden</button>
       </div>}
       {!state.reviewable && !state.error && <section className="review-inbox-empty person-batch-review__pending">
-        <h2 tabIndex={-1}>Vorschläge werden berechnet …</h2>
-        <p role="status">Face Manager vergleicht unbenannte Gesichter mit deinen Personen. Bei großen Bibliotheken dauert das
-          bis zu eine Minute, nach vielen Änderungen auch länger. Die Liste erscheint hier, sobald sie bereit ist.</p>
-        <button type="button" className="secondary-button" onClick={onShowGroups}>Inzwischen einzelne Gruppen prüfen</button>
+        <h2 tabIndex={-1}>{state.pending ? "Vorschläge sind noch nicht bereit" : "Derzeit keine prüfbaren Sammelvorschläge"}</h2>
+        {state.pending && <p role="status">{suggestionActivity?.state === "running" ? "Gruppenvorschläge werden abgeglichen."
+          : "Die Vorschläge stehen zur Aktualisierung an."} Du kannst inzwischen einzelne Gruppen prüfen.</p>}
+        <div className="person-batch-review__empty-actions">
+          <button type="button" className="secondary-button" onClick={onShowGroups}>Einzelne Gruppen prüfen</button>
+          {state.pending && <button type="button" className="secondary-button" disabled={state.loading}
+            onClick={() => void batch.reload()}>Status erneut prüfen</button>}
+          {state.pending && suggestionActivity && <button type="button" className="secondary-button"
+            onClick={() => showActivity("library:person-suggestions")}>In Aktivitäten ansehen</button>}
+        </div>
       </section>}
       {state.reviewable && state.pending && state.persons.length > 0 && <p className="review-workflow-feedback" role="status">
         Vorschläge werden im Hintergrund aktualisiert. Du kannst die angezeigten weiter prüfen.</p>}
