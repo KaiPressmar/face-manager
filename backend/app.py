@@ -47,6 +47,7 @@ from .api.import_sources import create_import_sources_router, normalized_source_
 from .api.map import router as map_router
 from .api.media_revision_header import install_media_revision_header
 from .api.semantic_search import create_semantic_search_router
+from .api.face_model_setup import create_face_model_setup_router
 from .api.suggestions import (
     ASSIGNMENT_LIBRARY_ID_HEADER,
     PERSON_SUGGESTIONS_PENDING_HEADER,
@@ -54,6 +55,7 @@ from .api.suggestions import (
     create_suggestions_router,
 )
 from .api.visual_search import create_visual_search_router
+from .api.visual_model_setup import create_visual_model_setup_router
 from .changelog import ChangelogError, find_release, load_changelog, released_versions
 from .config import (
     APP_VERSION,
@@ -1576,6 +1578,8 @@ configure_cors(app)
 install_media_revision_header(app)
 app.include_router(create_visual_search_router(visual_search))
 app.include_router(create_semantic_search_router(semantic_search, get_data_root()))
+app.include_router(create_face_model_setup_router())
+app.include_router(create_visual_model_setup_router(get_data_root(), visual_search.wake))
 
 
 def _photo_work_pending() -> bool:

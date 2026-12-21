@@ -28,7 +28,13 @@ Ubuntu App Center zeigt beim Öffnen einer lokalen `.deb`-Datei den Paketnamen `
 sudo apt install ./face-manager_X.Y.Z_ubuntu-22.04_amd64.deb
 ```
 
-Öffne Face Manager im Anwendungsmenü. Bei der ersten Gesichtserkennung lädt die Desktop-App das Gesichtsmodell bei Bedarf herunter.
+Öffne Face Manager im Anwendungsmenü. In einer leeren Bibliothek bietet dir **Modelle einrichten** die Einrichtung für Gesichtserkennung, ähnliche Fotos und Inhaltssuche an. Bereits vorhandene Modelle musst du nicht erneut installieren. Die beiden Suchmodelle sind optional und werden erst nach deiner Auswahl heruntergeladen. Du kannst den Schritt überspringen und später unter **Einstellungen → Daten und Wartung → Modelle** nachholen. Das Programm lässt sich auch ohne Internet installieren.
+
+Für den Import neuer Fotos mit Gesichtsanalyse brauchst du ein eingerichtetes Gesichtsmodell. Face Manager lädt `buffalo_l` nicht herunter. Wenn du bereits ein Modellpaket und die erforderlichen Nutzungsrechte hast, kannst du das ZIP im Dialog prüfen und installieren. Vorhandene Bibliotheken und Zuordnungen bleiben auch ohne neues Modell einsehbar.
+
+![Modelle einrichten mit Gesichtserkennung, ähnlichen Fotos und Inhaltssuche](docs/screenshots/model-setup.webp)
+
+[Modelleinrichtung im schmalen Fenster](docs/screenshots/model-setup-compact.webp)
 
 Unter **Einstellungen → Updates → Jetzt nach Updates suchen** kannst du prüfen, ob eine neue Version verfügbar ist. Wähle **Update herunterladen** und anschließend **Update installieren**. Face Manager prüft vor der Installation die digitale Signatur des Updates. Unter Ubuntu schließt sich Face Manager und du bestätigst die Installation im Terminal. Falls dein System den Start der Installation aus der App nicht unterstützt, erreichst du das Paket über **GitHub öffnen**.
 
@@ -413,7 +419,7 @@ Bei Gesichtsvorschlägen unterscheidet **Aktivitäten**, ob die Berechnung noch 
 
 **Mögliche Fehler** zeigt in der Prüfansicht und in **Aktivitäten**, ob Face Manager auf die nächste Prüfung wartet oder gerade Gesichter prüft. Bereits vorhandene Hinweise bleiben zum Prüfen verfügbar.
 
-Unter **Aktivitäten** zeigt **Rechenleistung**, ob die Gesichtserkennung den Prozessor (**CPU**) oder die Grafikkarte (**GPU**) nutzt. Face Manager prüft das heruntergeladene Gesichtsmodell anhand fester Prüfsummen und lädt beschädigte oder veränderte Dateien einmal neu herunter. Gelingt das nicht, erklärt die Hardwareansicht den Grund. Einen Wechsel zum Prozessor zeigt die App als **CPU-Ersatzbetrieb** an. Unter Ubuntu zeigt Face Manager bereits vor der ersten Analyse den Prozessor und die erkannten PCI-Grafikgeräte. Mit **Hardware prüfen** startest du eine manuelle Prüfung der Gesichtserkennung.
+Unter **Aktivitäten** zeigt **Rechenleistung**, ob die Gesichtserkennung den Prozessor (**CPU**) oder die Grafikkarte (**GPU**) nutzt. Face Manager prüft die Gesichtsmodelldateien anhand fester Prüfsummen. Falls sie fehlen oder verändert sind, kannst du unter **Einstellungen → Daten und Wartung → Modelle** ein berechtigtes Paket installieren. Einen Wechsel zum Prozessor zeigt die App als **CPU-Ersatzbetrieb** an. Unter Ubuntu zeigt Face Manager bereits vor der ersten Analyse den Prozessor und die erkannten PCI-Grafikgeräte. Mit **Hardware prüfen** startest du eine manuelle Prüfung der Gesichtserkennung.
 
 Wenn die Fotovorbereitung unerwartet unterbrochen wird, pausiert der Import mit einem Hinweis unter **Aktivitäten**. Dort kannst du ihn über **Fortsetzen** wieder aufnehmen.
 
@@ -514,7 +520,7 @@ Fehlt die interne Rückrollkopie nach einer unterbrochenen Wiederherstellung, f�
 
 Unter **Aussortierte Gesichter prüfen** kannst du frühere Sicherungen vergleichen und eine eigene Sicherung derselben Bibliothek hinzufügen. Die gefundenen Hinweise erscheinen auch unter **Mögliche Fehler** bei der betroffenen Person. Die Sicherung zeigt den früheren Archivstatus. Wähle die Gesichter aus, für die er wieder gelten soll.
 
-Karte, Reiseverlauf und Fotobuch-Export verwenden lokal mitgelieferte Karten- und Satellitendaten. Wenn du **Kartendetails online** einschaltest, fragt Face Manager beim Zoomen die benötigten Kartenkacheln bei EOX und OpenFreeMap ab. In der Fotobuchgestaltung werden Straßen- und Satellitenkacheln nach separater Aktivierung für den Druckausschnitt geladen. Die Anbieter erhalten den gewählten Kartenbereich und die IP-Adresse der Verbindung. Fotos, Foto-IDs und Aufnahmezeiten bleiben auf dem Gerät. Die Einstellung gilt für die laufende Karten- bzw. Fotobuchsitzung. Die optionale Update-Suche fragt GitHub nach neuen Versionen. Die Bildähnlichkeit lädt ihr Modell bei Bedarf von PyTorch. Das Modellpaket für die Inhaltssuche kannst du ausdrücklich von GitHub laden oder lokal auswählen. Fotos, Beispielbilder und Suchindizes bleiben auf dem Gerät. [Kartendaten und Quellen](frontend/src/components/map/world-land.LICENSE.md) · [Datenaustausch in der Vorschau für gemeinsame Ordner](docs/shared-library-design.md)
+Karte, Reiseverlauf und Fotobuch-Export verwenden lokal mitgelieferte Karten- und Satellitendaten. Wenn du **Kartendetails online** einschaltest, fragt Face Manager beim Zoomen die benötigten Kartenkacheln bei EOX und OpenFreeMap ab. In der Fotobuchgestaltung werden Straßen- und Satellitenkacheln nach separater Aktivierung für den Druckausschnitt geladen. Die Anbieter erhalten den gewählten Kartenbereich und die IP-Adresse der Verbindung. Fotos, Foto-IDs und Aufnahmezeiten bleiben auf dem Gerät. Die Einstellung gilt für die laufende Karten- bzw. Fotobuchsitzung. Die optionale Update-Suche fragt GitHub nach neuen Versionen. Das Modell für ähnliche Fotos kannst du ausdrücklich von PyTorch laden, das Modellpaket für die Inhaltssuche von GitHub oder aus einer lokalen Datei. Fotos, Beispielbilder und Suchindizes bleiben auf dem Gerät. [Kartendaten und Quellen](frontend/src/components/map/world-land.LICENSE.md) · [Datenaustausch in der Vorschau für gemeinsame Ordner](docs/shared-library-design.md)
 
 <a id="license"></a>
 
@@ -522,7 +528,7 @@ Karte, Reiseverlauf und Fotobuch-Export verwenden lokal mitgelieferte Karten- un
 
 Der eigene Quellcode von Face Manager steht unter der [MIT-Lizenz](LICENSE). Für Bibliotheken, Modelle, Karten und Fotos von Dritten gelten eigene Bedingungen; sie sind in den [Drittanbieterhinweisen](THIRD_PARTY_NOTICES.md) beschrieben.
 
-**Gesichtserkennung:** Face Manager bezieht das vortrainierte Modell `buffalo_l` beim ersten Einsatz der Gesichtserkennung von InsightFace. Die öffentliche Freigabe der Gewichte gilt laut [InsightFace für nichtkommerzielle Forschung](https://github.com/deepinsight/insightface/tree/v0.7#license), nicht allgemein für private, gemeinnützige oder geschäftliche Fotoverwaltung. Das gilt auch beim manuellen Download. Für andere Zwecke ist eine gesonderte Freigabe vom Rechteinhaber zu klären. Die MIT-Lizenz von Face Manager ersetzt sie nicht.
+**Gesichtserkennung:** Face Manager liefert `buffalo_l` nicht mit und lädt es nicht herunter. Die öffentliche Freigabe der Gewichte gilt laut [InsightFace für nichtkommerzielle Forschung](https://github.com/deepinsight/insightface#license), nicht allgemein für private, gemeinnützige oder geschäftliche Fotoverwaltung. Das gilt auch beim manuellen Download. Für andere Zwecke ist eine gesonderte Freigabe vom Rechteinhaber zu klären. Weder der lokale Import noch die MIT-Lizenz von Face Manager erteilen diese Freigabe.
 
 <a id="run-from-source"></a>
 

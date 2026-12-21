@@ -10,7 +10,7 @@ import numpy as np
 from insightface.model_zoo.scrfd import SCRFD
 
 from backend.models.face_model import (
-    CPU_PROVIDER, CUDA_PROVIDER, SMALL_PHOTO_MAX_CANDIDATES, FaceModel,
+    CPU_PROVIDER, CUDA_PROVIDER, SMALL_PHOTO_MAX_CANDIDATES, FaceModel, FaceModelUnavailable,
     _check_accelerated_sessions, _weight_identity, get_compute_mode, get_execution_provider,
     get_runtime_provider_details, preload_gpu_runtime_dlls,
 )
@@ -139,10 +139,8 @@ class ExecutionProviderTest(unittest.TestCase):
         for target, options in (
             ("_active_model", {"new": None}),
             ("_last_provider_error", {"new": None}),
-            ("ensure_available", {"return_value": "buffalo_l"}),
-            ("_canonical_buffalo_weights", {"return_value": None}),
-            # Fake standard packs here test session setup, not checksum pins.
-            ("_pinned_weights_match", {"return_value": True}),
+            ("resolve_face_model_weights", {"return_value": {"detection": Path("det_10g.onnx"),
+                                                             "recognition": Path("w600k_r50.onnx")}}),
             ("_find_intel_gpu", {"return_value": None}),
         ):
             override = patch(f"backend.models.face_model.{target}", **options)
@@ -211,7 +209,7 @@ class ExecutionProviderTest(unittest.TestCase):
         self.assertEqual(get_compute_mode("OpenVINOExecutionProvider"), "gpu")
         self.assertEqual(get_compute_mode("CPUExecutionProvider"), "cpu")
 
-    @patch("backend.models.face_model.FaceAnalysis")
+    @patch("backend.models.face_model.FaceModel._new_face_analysis")
     @patch("backend.models.face_model.preload_gpu_runtime_dlls")
     @patch(
         "backend.models.face_model.ort.get_available_providers",
@@ -235,30 +233,17 @@ class ExecutionProviderTest(unittest.TestCase):
         self.assertEqual(face_analysis.call_count, 2)
         preload.assert_called_once_with()
 
-    @patch("backend.models.face_model.FaceAnalysis")
-    @patch("backend.models.face_model.preload_gpu_runtime_dlls")
-    @patch(
-        "backend.models.face_model.ort.get_available_providers",
-        return_value=["CPUExecutionProvider"],
-    )
-    def test_custom_pack_preserves_insightface_discovery(
-        self, _, preload_gpu_runtime_dlls, face_analysis
-    ):
-        app = Mock()
-        face_analysis.return_value = app
+    def test_missing_model_never_starts_an_upstream_session_or_download(self):
+        with (patch("backend.models.face_model.resolve_face_model_weights", side_effect=FaceModelUnavailable),
+              patch("backend.models.face_model.FaceAnalysis") as upstream,
+              patch("backend.models.face_model.get_model") as load,
+              self.assertRaises(FaceModelUnavailable)):
+            FaceModel()
+        upstream.assert_not_called()
+        load.assert_not_called()
+        self.assertEqual(get_runtime_provider_details()["provider_reason"], "model_setup_required")
 
-        model = FaceModel()
-
-        self.assertEqual(model.compute_mode, "cpu")
-        preload_gpu_runtime_dlls.assert_not_called()
-        face_analysis.assert_called_once_with(
-            name="buffalo_l",
-            allowed_modules=["detection", "recognition"],
-            providers=["CPUExecutionProvider"],
-        )
-        app.prepare.assert_called_once_with(ctx_id=-1, det_size=(1024, 1024))
-
-    @patch("backend.models.face_model.FaceAnalysis")
+    @patch("backend.models.face_model.FaceModel._new_face_analysis")
     @patch("backend.models.face_model.preload_gpu_runtime_dlls")
     @patch(
         "backend.models.face_model.ort.get_available_providers",
@@ -278,14 +263,14 @@ class ExecutionProviderTest(unittest.TestCase):
         preload_gpu_runtime_dlls.assert_called_once_with()
         self.assertEqual(face_analysis.call_count, 2)
         self.assertEqual(
-            face_analysis.call_args_list[0].kwargs["providers"],
+            face_analysis.call_args_list[0].args[1],
             ["CUDAExecutionProvider", "CPUExecutionProvider"],
         )
         self.assertEqual(
-            face_analysis.call_args_list[1].kwargs["providers"],
+            face_analysis.call_args_list[1].args[1],
             ["CPUExecutionProvider"],
         )
-        cpu_app.prepare.assert_called_once_with(ctx_id=-1, det_size=(1024, 1024))
+        cpu_app.prepare.assert_called_once_with(ctx_id=0, det_size=(1024, 1024))
 
     @patch("backend.models.face_model._find_intel_gpu")
     @patch("backend.models.face_model.preload_gpu_runtime_dlls")
@@ -301,12 +286,11 @@ class ExecutionProviderTest(unittest.TestCase):
     @patch("backend.models.face_model.preload_gpu_runtime_dlls")
     @patch("backend.models.face_model._find_intel_gpu")
     @patch("backend.models.face_model.ort.SessionOptions")
-    @patch("backend.models.face_model.ort.InferenceSession")
     @patch("backend.models.face_model._check_accelerated_sessions")
     @patch("backend.models.face_model.FaceModel._create_face_analysis")
     @patch("backend.models.face_model.ort.get_available_providers", return_value=["CUDAExecutionProvider"])
     def test_inference_retries_cuda_then_intel_then_cpu_before_returning_faces(
-        self, _available, create, _warm, sessions, options, intel, _preload
+        self, _available, create, _warm, options, intel, _preload
     ):
         cuda = Mock()
         cuda.get.side_effect = RuntimeError("CUDA runtime failure")
@@ -327,7 +311,7 @@ class ExecutionProviderTest(unittest.TestCase):
         for app in (cuda, intel_app, cpu):
             app.get.assert_called_once_with(image)
         options.return_value.add_provider_for_devices.assert_called_once_with([intel.return_value], {})
-        self.assertEqual([call.args[0] for call in sessions.call_args_list], ["detect.onnx", "recognize.onnx"])
+        self.assertEqual(create.call_args_list[1].kwargs["session_options"], options.return_value)
 
     @patch.dict(os.environ, {"FACE_MANAGER_CPU_ONLY": "1"})
     @patch("backend.models.face_model.preload_gpu_runtime_dlls")
@@ -368,12 +352,13 @@ class ExecutionProviderTest(unittest.TestCase):
             detector = Mock(taskname="detection", model_file=str(weights["detection"]))
             recognizer = Mock(taskname="recognition", model_file=str(weights["recognition"]))
             with (patch.dict(os.environ, {"FACE_MANAGER_CPU_ONLY": "1"}),
-                  patch("backend.models.face_model._canonical_buffalo_weights", return_value=weights),
+                  patch("backend.models.face_model.resolve_face_model_weights", return_value=weights),
                   patch("backend.models.face_model.get_model", side_effect=[detector, recognizer]) as load):
                 model = FaceModel()
 
             self.assertEqual([call.args[0] for call in load.call_args_list], [str(path) for path in weights.values()])
-            self.assertTrue(all(call.kwargs == {"providers": ["CPUExecutionProvider"]} for call in load.call_args_list))
+            self.assertTrue(all(call.kwargs == {"providers": ["CPUExecutionProvider"], "download": False}
+                                for call in load.call_args_list))
             self.assertIs(model._active[0].det_model, detector)
             detector.prepare.assert_called_once_with(0, input_size=(1024, 1024), det_thresh=0.5)
             recognizer.prepare.assert_called_once_with(0)
@@ -385,7 +370,7 @@ class ExecutionProviderTest(unittest.TestCase):
         device = object()
         detector = Mock(taskname="detection", model_file=str(weights["detection"]))
         recognizer = Mock(taskname="recognition", model_file=str(weights["recognition"]))
-        with (patch("backend.models.face_model._canonical_buffalo_weights", return_value=weights),
+        with (patch("backend.models.face_model.resolve_face_model_weights", return_value=weights),
               patch("backend.models.face_model._find_intel_gpu", return_value=device),
               patch("backend.models.face_model.ort.get_available_providers", return_value=["CPUExecutionProvider"]),
               patch("backend.models.face_model.ort.SessionOptions") as make_options,

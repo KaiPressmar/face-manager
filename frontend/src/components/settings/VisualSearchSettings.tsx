@@ -8,11 +8,14 @@ import {
 
 import { useVisualIndexStatus } from "../visual-search/VisualIndexStatus";
 import LoadingStatus from "../shared/LoadingStatus";
+import { VisualModelSetup } from "../setup/ModelPackageControls";
+import { useModelPackage } from "../setup/useModelPackage";
 
 const number = new Intl.NumberFormat("de-DE");
 
 export default function VisualSearchSettings() {
   const { status, error, busy, change, refresh } = useVisualIndexStatus();
+  const model = useModelPackage("visual");
   const [actionError, setActionError] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
 
@@ -26,18 +29,19 @@ export default function VisualSearchSettings() {
   };
 
   return <section className="settings-card" aria-labelledby="settings-visual-search">
-    <h3 id="settings-visual-search" tabIndex={-1} className="settings-card__title">Bildähnlichkeit</h3>
+    <h4 id="settings-visual-search" tabIndex={-1} className="settings-card__title">Bildähnlichkeit</h4>
     <p className="settings-card__copy">
-      Ermöglicht die Suche mit einem Beispielbild. Beim ersten Einschalten lädt Face Manager einmalig
-      das Modell (rund 14 MB). Die Analyse läuft im Hintergrund, Fotos und Index bleiben auf diesem Gerät.
+      Suche mit einem Beispielbild. Nach dem Download kannst du die Bildsuche einschalten.
+      Die Fotos und die Suchdaten bleiben auf diesem Gerät.
     </p>
+    <VisualModelSetup model={model} onInstalled={refresh} />
     {status ? <>
       <p className="settings-card__copy">
         {visualSearchStatusLabel(status)}
         {status.enabled && status.total > 0 && ` · ${number.format(status.indexed)} von ${number.format(status.total)} Fotos erfasst`}
       </p>
       <div className="settings-actions">
-        <button type="button" className="secondary-button" disabled={busy}
+        <button type="button" className="secondary-button" disabled={busy || (!status.enabled && !model.installed)}
           onClick={() => void save(() => updateVisualSearchSettings({ enabled: !status.enabled }))}>
           {status.enabled ? "Bildsuche deaktivieren" : "Bildsuche aktivieren"}
         </button>

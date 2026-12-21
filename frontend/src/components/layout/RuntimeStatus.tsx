@@ -30,14 +30,15 @@ const REASONS: Record<string, string> = {
   cuda_inference_failed: "Bei der NVIDIA-Grafik trat während der Erkennung ein Fehler auf. Der Prozessor ist verwendbar.",
   intel_inference_failed: "Bei der Intel-Grafik trat während der Erkennung ein Fehler auf. Der Prozessor ist verwendbar.",
   model_assets_failed: "Die Modelldateien konnten nicht vorbereitet werden.",
-  model_weights_invalid: "Die Modelldateien sind beschädigt oder verändert und konnten nicht ersetzt werden. "
-    + "Prüfe die Internetverbindung und starte Face Manager neu.",
+  model_setup_required: "Das Gesichtsmodell fehlt. Öffne Einstellungen → Daten und Wartung → Modelle.",
+  model_weights_invalid: "Das Gesichtsmodell ist beschädigt oder verändert. "
+    + "Importiere unter Einstellungen → Daten und Wartung → Modelle ein gültiges Paket.",
   cpu_startup_failed: "Die Modelle konnten auf dem Prozessor nicht gestartet werden.",
   cpu_inference_failed: "Bei der Erkennung auf dem Prozessor ist ein Fehler aufgetreten.",
   diagnostic_busy: "Ein Hardwaretest läuft bereits.",
   diagnostic_unsupported: "Auf diesem Gerät ist der Hardwaretest nicht verfügbar.",
   diagnostic_timeout: "Der Hardwaretest wurde nach 30 Sekunden beendet.",
-  diagnostic_models_missing: "Der Hardwaretest braucht die Modelldateien des ersten Imports.",
+  diagnostic_models_missing: "Der Hardwaretest benötigt ein installiertes Gesichtsmodell.",
   diagnostic_worker_failed: "Der Hardwaretest konnte nicht abgeschlossen werden.",
 };
 

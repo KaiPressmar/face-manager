@@ -32,6 +32,7 @@ const savedFiltersFlow = require('./saved-filters-flow.cjs');
 const favoritesFlow = require('./favorites-flow.cjs');
 const visualSearchFlow = require('./visual-search-flow.cjs');
 const semanticSearchFlow = require('./semantic-search-flow.cjs');
+const modelSetupFlow = require('./model-setup-flow.cjs');
 const ubuntuStatusFlow = require('./ubuntu-status-flow.cjs');
 const faceliftWorkspacesFlow = require('./facelift-workspaces-flow.cjs');
 const settingsOrderFlow = require('./settings-order-flow.cjs');
@@ -55,7 +56,9 @@ const screenshot = async (page, name) => {
   if (screenshotDir) await page.screenshot({ path: path.join(screenshotDir, `${name}.png`), fullPage: true });
 };
 
-async function newPage(browser, width, height, errors, { persistentPreferences = false, legacyPersonNames = true, ...options } = {}) {
+async function newPage(browser, width, height, errors, {
+  persistentPreferences = false, legacyPersonNames = true, freshModelSetup = false, ...options
+} = {}) {
   const page = await browser.newPage({ viewport: { width, height }, ...options });
   page.setDefaultTimeout(12000);
   page.on('pageerror', (error) => errors.push(error.message));
@@ -86,7 +89,7 @@ async function newPage(browser, width, height, errors, { persistentPreferences =
   if (!persistentPreferences) {
     // Each flow starts with fresh presentation preferences unless it exercises
     // installation-wide persistence against the actual test backend.
-    const preferences = {};
+    const preferences = freshModelSetup ? {} : { model_setup_v1_dismissed: true };
     await page.route('**/api/ui-preferences', (route) => {
       if (route.request().method() === 'PATCH') {
         const { values, only_if_absent } = route.request().postDataJSON();
@@ -2777,6 +2780,7 @@ async function suggestionRefreshFlow(browser, errors) {
       favorites: (browser, errors) => favoritesFlow(browser, errors, newPage, webBase),
       visualSearch: (browser, errors) => visualSearchFlow(browser, errors, newPage, webBase),
       semanticSearch: (browser, errors) => semanticSearchFlow(browser, errors, newPage, webBase),
+      modelSetup: (browser, errors) => modelSetupFlow(browser, errors, newPage, webBase),
       firstAssignmentFlow,
       collectSourcesFlow,
       collectSingleSourceFlow,

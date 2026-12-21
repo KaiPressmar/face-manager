@@ -15,6 +15,7 @@ _PREFERENCE_CHOICES = {
     "photo_gallery_details_open": (False, True),
     "photo_gallery_details_width": ("narrow", "medium", "wide"),
     "photo_work_idle_acceleration": (False, True),
+    "model_setup_v1_dismissed": (False, True),
     "help_introduction_seen": (False, True),
     "help_introduction_v2": (
         "not_started", *(f"step_{number}" for number in range(1, 8)), "completed", "skipped",

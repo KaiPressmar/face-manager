@@ -1,0 +1,62 @@
+.model-setup__cards .settings-card {
+  margin: 0;
+  min-width: 0;
+  padding: 14px 16px;
+  gap: 8px;
+}
+
+.model-setup__cards .settings-card h3 {
+  font-size: 17px;
+}
+
+.model-setup__cards .settings-card p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.model-setup .model-setup__cards {
+  padding: 14px clamp(12px, 3vw, 22px);
+  gap: 10px;
+}
+
+.model-setup .model-setup__header {
+  padding: 14px clamp(12px, 3vw, 22px);
+}
+
+.model-setup .model-setup__footer {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px clamp(12px, 3vw, 22px);
+}
+
+.model-setup__footer p {
+  margin: 0 auto 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-body);
+}
+
+.model-package-fields {
+  display: grid;
+  gap: 10px;
+}
+
+.model-package-fields input[type="file"] {
+  display: block;
+  max-width: 100%;
+}
+
+.model-package-fields__check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.model-package-import summary {
+  cursor: pointer;
+  color: var(--accent-text);
+}
+
+.model-package-import[open] > :not(summary) {
+  margin-top: 8px;
+}

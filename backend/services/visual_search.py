@@ -29,6 +29,7 @@ from PIL import Image, ImageOps
 from ..db import schema
 from ..db.errors import sqlite_is_busy
 from ..models.semantic_model import SemanticModelBusy
+from ..models.visual_model import VisualModelUnavailable
 from .catalog_visibility import register_catalog_functions, visible_photo_sql
 from .geo_query import GeoPhotoSelection, photo_selection_sql
 from .photo_index_changes import read_changes, read_state
@@ -673,6 +674,8 @@ class VisualSearchService:
                     with condition:
                         self._encoder = encoder
                         condition.notify_all()
+                except VisualModelUnavailable as error:
+                    raise VisualSearchError(503, str(error)) from error
                 except Exception as error:
                     logger.debug("The visual encoder is unavailable", exc_info=True)
                     raise VisualSearchError(503, "Das Modell für die visuelle Suche ist nicht verfügbar.") from error

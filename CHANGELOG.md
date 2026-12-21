@@ -9,6 +9,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Unter „Modelle einrichten“ bereitest du Gesichtserkennung, ähnliche Fotos und Inhaltssuche an einem Ort vor. Vorhandene Modelle werden erkannt; Downloads startest du selbst.
 - Unter „Bilder → Ordner verwalten“ kannst du einzelne Unterordner vom Import ausschließen und wieder einbeziehen, auch wenn sie gerade nicht erreichbar sind.
 - In der Ordnerverwaltung kannst du bereits importierte Fotos eines Zweigs aus der Bibliothek ausblenden und wieder einblenden, ohne Dateien oder Zuordnungen zu löschen. Die Vorschau zeigt dir, welche Fotos betroffen sind.
 - Unter „Bilder“ springst du über die Zeitleiste (nach Dateidatum) oder die Monatsauswahl direkt zu einem Zeitraum, und „Nur Monat anzeigen“ beschränkt die Liste darauf. „Alle N Treffer wählen“ wählt bis zu 2.000 Treffer einer Suche, nicht nur die bisher gezeigten.
