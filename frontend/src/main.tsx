@@ -1,6 +1,8 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { SuggestionActivityProvider } from "./components/clusters/SuggestionActivity";
+import { SemanticSearchStatusProvider } from "./components/visual-search/useSemanticSearchStatus";
 import { UiPreferencesProvider } from "./hooks/useUiPreferences";
 import { ThemeProvider } from "./theme/ThemeContext";
 import { applyTheme, readCachedTheme, watchSystemTheme } from "./utils/theme";
@@ -24,7 +26,11 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <ThemeProvider>
       <UiPreferencesProvider>
-        <App />
+        <SemanticSearchStatusProvider>
+          <SuggestionActivityProvider>
+            <App />
+          </SuggestionActivityProvider>
+        </SemanticSearchStatusProvider>
       </UiPreferencesProvider>
     </ThemeProvider>
   </React.StrictMode>

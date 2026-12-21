@@ -438,3 +438,9 @@
     padding-inline: 5px;
   }
 }
+
+@media (max-width: 480px) and (max-height: 740px) {
+  .assignment-review {
+    gap: 6px;
+  }
+}

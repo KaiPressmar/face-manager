@@ -4,6 +4,7 @@ import { fetchRuntimeInfo, type ImportQueueState, type SharedLibraryState } from
 import { useTheme } from "../../theme/ThemeContext";
 import { THEME_MODES, type ThemeMode } from "../../utils/theme";
 import { subscribeToTopic } from "../../utils/events";
+import { navigationHash } from "../../utils/navigation";
 import BackgroundTasksStatus from "../import/BackgroundTasksStatus";
 import { topNavigationDialog } from "../../utils/navigationOverlays";
 import FolderPickerModal from "../shared/FolderPickerModal";
@@ -267,6 +268,10 @@ const Topbar: React.FC<{
                 setActivitiesOpen(true);
                 setActivitiesFocusRequest((value) => value + 1);
               }}>Aktivitäten öffnen</button>
+              <button type="button" className="secondary-button" onClick={() => {
+                setImportNotice([]);
+                window.location.hash = navigationHash({ page: "people", manageFolders: true });
+              }}>Ordner verwalten</button>
               <button type="button" className="modal-close-button" aria-label="Importhinweis schließen" onClick={() => {
                 setImportNotice([]);
                 importButton.current?.focus();

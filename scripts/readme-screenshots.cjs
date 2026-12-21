@@ -557,7 +557,7 @@ const scenes = {
     const page = await newPage(browser, DESKTOP);
     await open(page, '#/einstellungen/daten');
     await page.getByText('Vorschau-Cache').first().waitFor();
-    await scrollToTop(page.locator('#settings-storage'), 8);
+    await scrollToTop(page.locator('#settings-speicherorte'), 8);
     await capture(page, 'settings');
   },
   async 'settings-compact'(browser) {
@@ -775,9 +775,9 @@ const scenes = {
       const page = await newPage(browser, viewport);
       await open(page, '#/bilder');
       await page.getByRole('button', { name: 'Ordner verwalten' }).click();
-      const dialog = page.getByRole('dialog', { name: /Bilderordner verwalten/ });
-      await dialog.getByText(/neues Foto/).first().waitFor();
-      await capture(page, name, { element: dialog });
+      const workspace = page.getByRole('region', { name: 'Bilderordner verwalten' });
+      await workspace.getByText(/neues Foto/).first().waitFor();
+      await capture(page, name);
     }
   },
   async updates(browser) {

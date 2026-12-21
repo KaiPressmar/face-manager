@@ -5,7 +5,7 @@ import {
   type FaceHistoryAction, type PersonBatchEntry, type PersonBatchReferences, type PersonBatchGroup, PersonSuggestionPhotoConflict,
   StalePersonBatch,
 } from "../../utils/api";
-import { type ClustersEvent, getConnectionStatus, subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
+import { type ClustersEvent, subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
 import type { EchoFilter } from "../../utils/refreshCoalescing";
 import {
   appendGroups, applyPartialAccept, blockingConflictFaces, excludedBatchFaces, isSettledEntry, keepExclusions,
@@ -594,14 +594,19 @@ export function usePersonBatchSuggestions({ enabled, visible, personId, echo, on
     };
   }, [echo, enabled, scheduleReload]);
 
-  // Without the live stream, check now and then whether the pending pass has finished.
+  // A pending snapshot may outlive an invalidation, even while the connection stays open.
   const waiting = state.pending || !state.loaded || Boolean(state.error);
   useEffect(() => {
     if (!enabled || !visible || !waiting) return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden && getConnectionStatus() !== "open") void reload();
-    }, BATCH_POLL_MS);
-    return () => window.clearInterval(timer);
+    const refreshVisible = () => {
+      if (!document.hidden && !request.current) void reload();
+    };
+    const timer = window.setInterval(refreshVisible, BATCH_POLL_MS);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
   }, [enabled, reload, visible, waiting]);
 
   useEffect(() => () => {

@@ -102,9 +102,9 @@ class MediaRevisionLibraryCase(unittest.IsolatedAsyncioTestCase):
 
 class MediaRevisionSchemaTest(MediaRevisionLibraryCase):
     async def test_new_library_has_the_counter_and_its_triggers(self):
-        self.assertEqual(migrations.SCHEMA_VERSION, 8)
         self.assertEqual(self.revision(), 1)
         with closing(sqlite3.connect(self.db_path)) as conn:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], migrations.SCHEMA_VERSION)
             triggers = {row[0] for row in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name GLOB 'media_revision_*'")}
         self.assertEqual(triggers, {name for name, _ in migrations.MEDIA_REVISION_TRIGGERS})

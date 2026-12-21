@@ -15,13 +15,15 @@ from uuid import uuid4
 from ..db.errors import sqlite_is_busy
 from ..db.schema import get_conn, sqlite_busy_timeout
 from .filesystem_paths import filesystem_path
+from .folder_exclusions import FolderExclusions, absolute_folder, normalize_relative_folder
 from .photo_identity import database_file_identity, matches_file_identity
 from .search_keys import location_search_keys
 from .source_availability import load_photo_source_expectation, missing_source_mount, remember_source_mounts
 from .source_reconciliation import (
     Location, ObservedFile, ScanInterrupted, SourceUnavailable,
-    find_moves, inspect_source, path_key, root_identity,
+    find_moves, inspect_source, path_key, root_contains, root_identity,
 )
+from .source_retry_scope import photo_location_scope
 
 logger = logging.getLogger("face_manager.import_sources")
 SCAN_INTERVAL = 15 * 60
@@ -46,7 +48,41 @@ def _source_payload(row) -> dict:
     data.update({name: summary.get(name, 0) for name in COUNTERS})
     data["conflict_candidates"] = summary.get("conflict_candidates", [])
     data["auto_import_blocked"] = bool(row["auto_import"] and row["auto_import_blocked"])
+    data["excluded_folders"] = json.loads(row["excluded_folders"])
     return data
+
+
+def _known_folders(conn, row) -> list[str]:
+    root = row["folder_path"]
+    known = set(json.loads(row["directories"]))
+    scope, bounds = photo_location_scope(root)
+    for (directory,) in conn.execute(
+        f"SELECT DISTINCT location.directory FROM image_location location WHERE {scope}", bounds,
+    ):
+        if directory and root_contains(root, directory) and path_key(root) != path_key(directory):
+            known.add(os.path.relpath(directory, root))
+    return sorted({folder.replace(os.sep, "/") for folder in known}, key=str.casefold)
+
+
+def _import_may_have_exclusions_in_use(conn) -> bool:
+    return conn.execute(
+        """SELECT 1 FROM import_job WHERE status IN ('running', 'paused', 'cancelling')
+           OR (status = 'queued' AND started_at IS NOT NULL) LIMIT 1"""
+    ).fetchone() is not None
+
+
+def _ensure_exclusion_change_is_idle(conn, path: str) -> None:
+    # A running worker reads its rules once. Under BEGIN IMMEDIATE it either
+    # sees the new rule before starting or the edit sees its running state.
+    busy = _import_may_have_exclusions_in_use(conn) or conn.execute(
+        "SELECT 1 FROM import_source WHERE status = 'running' LIMIT 1"
+    ).fetchone() is not None
+    roots = conn.execute(
+        """SELECT folder_path FROM import_source WHERE pending_path IS NOT NULL
+           UNION SELECT pending_path FROM import_source WHERE pending_path IS NOT NULL"""
+    )
+    if busy or any(root_contains(root, path) or root_contains(path, root) for (root,) in roots):
+        raise ValueError("Beende laufende oder pausierte Importe und Ordnerprüfungen, bevor du den Ausschluss änderst.")
 
 
 def _source(conn, source_id: str):
@@ -154,13 +190,15 @@ class ImportSources:
         self._running: dict[str, int] = {}
         self._offline_attempts: dict[str, int] = {}
 
-    def list(self) -> list[dict]:
+    def list(self, *, include_folders: bool = False) -> list[dict]:
         with self._library_lock, closing(get_conn()) as conn:
             rows = conn.execute("SELECT * FROM import_source ORDER BY folder_path COLLATE NOCASE").fetchall()
             sources = [_source_payload(row) for row in rows]
-            for source in sources:
+            for source, row in zip(sources, rows):
                 if source["status"] == "running":
                     source["scanned_files"] = self._running.get(source["id"], 0)
+                if include_folders:
+                    source["known_folders"] = _known_folders(conn, row)
             return sources
 
     def register(self, path: str) -> dict:
@@ -205,6 +243,29 @@ class ImportSources:
             _source(conn, source_id)
             conn.execute("DELETE FROM import_source WHERE id = ?", (source_id,))
             self._offline_attempts.pop(source_id, None)
+
+    def set_exclusion(self, source_id: str, relative_path: str, *, excluded: bool) -> dict:
+        relative = normalize_relative_folder(relative_path)
+        with self._library_lock, closing(get_conn()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = _source(conn, source_id)
+            root = row["folder_path"]
+            path = absolute_folder(root, relative)
+            exclusions = {path_key(absolute_folder(root, entry)): entry
+                          for entry in json.loads(row["excluded_folders"])}
+            key = path_key(path)
+            if excluded != (key in exclusions):
+                if row["pending_path"] is not None:
+                    raise ValueError("Übernimm oder verwirf zuerst die Vorschau des neuen Speicherorts.")
+                _ensure_exclusion_change_is_idle(conn, path)
+                if excluded:
+                    exclusions[key] = relative
+                else:
+                    del exclusions[key]
+                conn.execute("UPDATE import_source SET excluded_folders = ? WHERE id = ?",
+                             (json.dumps(sorted(exclusions.values(), key=str.casefold)), source_id))
+                row = _source(conn, source_id)
+            return {**_source_payload(row), "known_folders": _known_folders(conn, row)}
 
     def schedule(self, source_id: str, *, import_new: bool = False) -> dict:
         return self._request(source_id, "import" if import_new else "scan")
@@ -337,6 +398,7 @@ class ImportSources:
             source = dict(row)
             source["mode"] = mode
             root = source["pending_path"] or source["folder_path"]
+            source["exclusions"] = FolderExclusions.load(conn, projection=(source["id"], root))
             source_locations = _locations(conn, source["folder_path"])
             destination_locations = source_locations if path_key(root) == path_key(source["folder_path"]) else _locations(conn, root)
             previous_locations = (location for earlier in json.loads(source["previous_roots"])
@@ -397,7 +459,6 @@ class ImportSources:
 
         preview = source["mode"] == "preview"
         relink = source["mode"] == "relink"
-        locations = {path_key(location.path): location for location in destination}
         expected = None
         if not (preview or relink) and source["device"] is not None and source["inode"] is not None:
             expected = int(source["device"]), int(source["inode"])
@@ -405,13 +466,31 @@ class ImportSources:
             self._generation(generation)
             return self._work_slot()
         try:
+            excluded = source["exclusions"].at_root(root)
+            if excluded(root):
+                if preview or relink:
+                    raise ValueError("Der neue Speicherort ist von der Erfassung ausgeschlossen.")
+                self._finish_excluded(generation, source)
+                return
+            old_excluded = FolderExclusions(
+                absolute_folder(earlier, relative)
+                for earlier in json.loads(source["previous_roots"])
+                for relative in json.loads(source["excluded_folders"])
+            )
+            covered = source["exclusions"].contains
+            included = [location for location in known
+                        if not (covered(location.path) or old_excluded.contains(location.path))]
+            source["excluded_known_locations"] = len(included) != len(known)
+            known = included
+            locations = {path_key(location.path): location for location in destination if not excluded(location.path)}
             with closing(get_conn()) as conn:
-                known_mounts = load_photo_source_expectation(conn, root).known_mounts
+                known_mounts = tuple(path for path in load_photo_source_expectation(conn, root).known_mounts
+                                     if not excluded(path))
             inventory = inspect_source(
                 root, locations, cached, self._suffixes, self._stop, progress,
                 expected_root=expected,
                 expected_mountpoint=None if preview or relink else source.get("mountpoint"),
-                work_slot=work_slot, known_mounts=known_mounts,
+                work_slot=work_slot, known_mounts=known_mounts, excluded=excluded,
             )
             reconciliation = find_moves(
                 source["folder_path"], root, known, locations, inventory,
@@ -452,6 +531,17 @@ class ImportSources:
             self._record_failure(generation, source, "failed", str(exc))
         finally:
             self._running.pop(source_id, None)
+
+    def _finish_excluded(self, generation, source) -> None:
+        with self._library_lock, closing(get_conn()) as conn, conn:
+            if self._current(conn, generation, source) is None or self._stop.is_set():
+                return
+            conn.execute(
+                """UPDATE import_source SET status = 'completed', mode = 'scan', summary = '{}',
+                   due_at = ?, error = NULL, resolution = NULL WHERE id = ?""",
+                (time.time() + SCAN_INTERVAL, source["id"]),
+            )
+        self._publish(source["id"], "completed", 0, 0)
 
     def _current(self, conn, generation, source):
         self._generation(generation)
@@ -519,16 +609,23 @@ class ImportSources:
             if inventory.failed_paths:
                 directories |= inventory.directories
             else:
-                directories = inventory.directories
+                # The last known folder remains selectable while its branch
+                # is excluded, even though no scan can currently observe it.
+                excluded = source["exclusions"].contains
+                directories = inventory.directories | {
+                    folder for folder in directories if excluded(os.path.join(root, folder))
+                }
 
             refreshed_count = 0
 
             def persist(connection):
                 nonlocal refreshed_count
                 if relink:
+                    if json.loads(row["excluded_folders"]) and _import_may_have_exclusions_in_use(connection):
+                        raise ValueError("Beende laufende oder pausierte Importe vor dem Ändern des Speicherorts mit Ausschlüssen.")
                     # Dormant jobs and the new root commit in the same transaction.
                     earlier = set(json.loads(row["previous_roots"]))
-                    if source["folder_path"] != root and reconciliation.unresolved:
+                    if source["folder_path"] != root and (reconciliation.unresolved or source["excluded_known_locations"]):
                         earlier.add(source["folder_path"])
                     earlier.discard(root)
                     connection.execute("UPDATE import_source SET folder_path = ?, previous_roots = ? WHERE id = ?",

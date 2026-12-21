@@ -1,3 +1,4 @@
+import LoadingStatus from "../shared/LoadingStatus";
 import { useContext, useEffect, useId, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { imageThumbnailUrl } from "../../utils/api";
@@ -243,7 +244,7 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
         <button type="button" className="secondary-button" data-initial-focus onClick={onClose}>Schließen</button>
       </header>
 
-      {!status && !statusError && <p role="status">Die visuelle Suche wird geladen …</p>}
+      {!status && !statusError && <LoadingStatus>Die visuelle Suche wird geladen …</LoadingStatus>}
       {statusError && <p className="visual-search-dialog__error" role="alert">{statusError}{" "}
         <button type="button" className="secondary-button" onClick={() => setStatusRevision((value) => value + 1)}>
           Status erneut laden
@@ -304,7 +305,7 @@ export default function VisualSearchDialog({ initialPhoto, scope, onClose, onOpe
         {reference && !canQuery && (status.state === "pending" || status.state === "indexing") &&
           <p>Die Suche startet, sobald erste Fotos vorbereitet sind.</p>}
         {reference && !canQuery && status.paused && <p>Setze die Vorbereitung fort, um nach diesem Bild zu suchen.</p>}
-        {searchStage === "searching" && <p role="status">Ähnliche Fotos werden gesucht …</p>}
+        {searchStage === "searching" && <LoadingStatus>Ähnliche Fotos werden gesucht …</LoadingStatus>}
         {searchStage === "priority" && <p role="status">Das Ausgangsfoto wird mit Vorrang vorbereitet. Die Suche wird dann einmal wiederholt.</p>}
         {searchError && canQuery && <p className="visual-search-dialog__error" role="alert">{searchError}{" "}
           <button type="button" className="secondary-button" onClick={retrySearch}>Suche wiederholen</button>

@@ -8,7 +8,9 @@ export type SettingsSection =
   | "dateinamen"
   | "darstellung"
   | "updates"
-  | "daten";
+  | "daten"
+  | "speicherorte"
+  | "inhaltssuche";
 
 export type ReviewProposal = { kind: "person" | "archive"; clusterId: number };
 export type AssignmentMode = "findings" | "weak_pairs" | "profile_comparisons" | "outliers";
@@ -26,6 +28,8 @@ export interface NavigationEntry {
   proposal?: ReviewProposal;
   reviewView?: ReviewView;
   importJobId?: string;
+  manageFolders?: true;
+  importSourceId?: string;
   settingsSection?: SettingsSection;
   geoSelection?: GeoPhotoSelection;
   geoSelectionEpoch?: number;
@@ -105,6 +109,8 @@ const SETTINGS_SECTIONS = new Set<SettingsSection>([
   "darstellung",
   "updates",
   "daten",
+  "speicherorte",
+  "inhaltssuche",
 ]);
 
 /** Build a static-host-safe URL. Hash routes are never sent to the web server. */
@@ -140,6 +146,9 @@ export function navigationHash(entry: NavigationEntry): string {
     return entry.clusterId === undefined ? importRoute : `${importRoute}/${entry.clusterId}`;
   }
   if (entry.page === "review" && entry.clusterId !== undefined) return `${base}/gruppe/${entry.clusterId}`;
+  if (entry.page === "people" && entry.manageFolders) {
+    return entry.importSourceId ? `${base}/ordner/${entry.importSourceId}` : `${base}/ordner`;
+  }
   if (entry.page === "people" && entry.importJobId) return `${base}/import/${entry.importJobId}`;
   if (entry.page === "review" && entry.reviewView) return `${base}/${REVIEW_SEGMENTS[entry.reviewView]}`;
   if (entry.page === "settings" && entry.settingsSection !== undefined) {
@@ -175,6 +184,10 @@ export function parseNavigationHash(hash: string, state?: NavigationEntry | null
   if (!Object.prototype.hasOwnProperty.call(PAGES_BY_SEGMENT, pageSegment)) return { page: "people" };
   const page = PAGES_BY_SEGMENT[pageSegment];
 
+  if (page === "people" && segments[1] === "ordner") {
+    const importSourceId = /^[a-f0-9]{32}$/.test(segments[2] ?? "") ? segments[2] : undefined;
+    return { page, manageFolders: true, ...(importSourceId && { importSourceId }) };
+  }
   if (page === "people" && segments[1] === "import" && /^[a-f0-9]{32}$/.test(segments[2] ?? "")) {
     const importJobId = segments[2];
     return { page, importJobId, ...(state?.page === page && state.importJobId === importJobId && state.geoSelection

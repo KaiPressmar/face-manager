@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   AutoClusterTask,
@@ -42,6 +42,11 @@ import { countWithLabel } from "../../utils/germanFormatting";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
 import { useBoundedPanel } from "../layout/useBoundedPanel";
 import PhotoIndexActivity from "./PhotoIndexActivity";
+import LoadingStatus from "../shared/LoadingStatus";
+import { useSemanticModelActivity } from "../visual-search/useSemanticSearchStatus";
+import { SHOW_ACTIVITY_EVENT } from "./activityNavigation";
+import { useSuggestionActivity } from "../clusters/SuggestionActivity";
+import { semanticModelTask } from "./semanticModelTask";
 import TaskActionIcon from "./TaskActionIcon";
 import { importSkippedImages } from "./importSkippedImages";
 import "./activities.css";
@@ -149,7 +154,7 @@ function pathCleanupTask(task: ImagePathCleanupStatus | null): BackgroundTaskVie
       : status === "running" && scanned === 0 ? "Dateipfade werden geprüft." : counts,
     tone: status === "queued" ? "waiting" : status === "running" ? "active" : status,
     progress: null, etaSeconds: null, elapsedSeconds: null, finishedAt: task.completed_at,
-    details: { href: navigationHash({ page: "settings", settingsSection: "daten" }), label: "Pfadprüfung ansehen" },
+    details: { href: navigationHash({ page: "settings", settingsSection: "speicherorte" }), label: "Pfadprüfung ansehen" },
   };
 }
 
@@ -175,6 +180,23 @@ function updateDownloadTask(task: UpdateDownloadState | null): BackgroundTaskVie
     tone: running ? "active" : task.status === "ready" ? "completed" : "failed",
     progress: running && !verifying ? percent : null, etaSeconds: null, elapsedSeconds: null, finishedAt: null,
     details: { href: navigationHash({ page: "settings", settingsSection: "updates" }), label: "Update-Einstellungen öffnen" },
+  };
+}
+
+function suggestionTask(activity: ReturnType<typeof useSuggestionActivity>): BackgroundTaskView | null {
+  if (!activity) return null;
+  const running = activity.state === "running";
+  return {
+    id: "library:person-suggestions", sourceId: "person-suggestions", kind: "library",
+    title: "Gesichtsvorschläge", status: running ? "In Arbeit" : "Wartet",
+    summary: running ? "Vorschläge für Gesichtsgruppen werden abgeglichen."
+      : activity.reason === "import" ? "Wartet, bis die Importe abgeschlossen sind." : "Die Vorschläge stehen zur Aktualisierung an.",
+    tone: running ? "active" : "waiting", controlState: running ? "running" : "queued",
+    progress: null, etaSeconds: null, elapsedSeconds: null, finishedAt: null,
+    details: {
+      href: navigationHash({ page: "review", reviewView: "suggestions" }),
+      label: "Vorschläge ansehen",
+    },
   };
 }
 
@@ -507,7 +529,8 @@ function libraryActivityTask(activity: LibraryActivity): BackgroundTaskView {
       : faceVectors ? "Die Neuberechnung wird später fortgesetzt." : "Die Prüfung konnte nicht abgeschlossen werden.",
     progress: running ? boundedProgress(activity.processed, activity.total) : null,
     etaSeconds: null, elapsedSeconds: null, finishedAt: activity.finished_at,
-    details: sourceScan ? { href: navigationHash({ page: "people" }), label: "Bilder öffnen" } : undefined,
+    details: sourceScan ? { href: navigationHash({ page: "people", manageFolders: true, importSourceId: activity.id }),
+      label: "Bilderordner ansehen" } : undefined,
   };
 }
 
@@ -588,6 +611,8 @@ const BackgroundTasksStatus: React.FC<{
   sharedLibrary?: SharedLibraryState | null;
   sharedLibraryReadError?: string | null;
 }> = ({ diagnostics, sharedLibrary, sharedLibraryReadError, open, focusRequest, onOpenChange }) => {
+  const modelActivity = useSemanticModelActivity();
+  const suggestionActivity = useSuggestionActivity();
   const [queue, setQueue] = useState<ImportQueueState | null>(null);
   const queueRevision = useRef(0);
   const [clustering, setClustering] = useState<ClusterTask | null>(null);
@@ -611,6 +636,9 @@ const BackgroundTasksStatus: React.FC<{
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const [focusTask, setFocusTask] = useState<string>();
+  const focusedRow = useRef<{ id: string; element: HTMLElement }>();
+  const [expandedHistory, setExpandedHistory] = useState(false);
   const focusPanelOnOpen = useRef(false);
   useEffect(() => {
     if (!open) { focusPanelOnOpen.current = false; return; }
@@ -800,8 +828,8 @@ const BackgroundTasksStatus: React.FC<{
     };
   }, [applyPhotoSourceStatus, refreshPhotoSources]);
 
-  const localActivities = useMemo(() => [pathCleanupTask(pathCleanup), updateDownloadTask(updateDownload)]
-    .filter((task): task is BackgroundTaskView => task !== null), [pathCleanup, updateDownload]);
+  const localActivities = useMemo(() => [pathCleanupTask(pathCleanup), updateDownloadTask(updateDownload), semanticModelTask(modelActivity), suggestionTask(suggestionActivity)]
+    .filter((task): task is BackgroundTaskView => task !== null), [pathCleanup, updateDownload, modelActivity, suggestionActivity]);
   const passiveNotes = localActivities.filter((task) => task.controlState === "terminal");
 
   const activeTasks = useMemo(() => {
@@ -1020,7 +1048,39 @@ const BackgroundTasksStatus: React.FC<{
   };
 
   useEffect(() => {
+    const handleShowTask = (event: Event) => {
+      setFocusTask((event as CustomEvent<string>).detail);
+      onOpenChange(true);
+    };
+    window.addEventListener(SHOW_ACTIVITY_EVENT, handleShowTask);
+    return () => window.removeEventListener(SHOW_ACTIVITY_EVENT, handleShowTask);
+  }, [onOpenChange]);
+
+  useEffect(() => {
+    if (!open || !focusTask) return;
+    const frame = window.requestAnimationFrame(() => {
+      const rows = panelRef.current?.querySelectorAll<HTMLElement>("[data-activity-task]");
+      const task = Array.from(rows ?? []).find((row) => row.dataset.activityTask === focusTask);
+      (task ?? closeRef.current)?.focus();
+      setFocusTask(undefined);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [open, focusTask]);
+
+  useLayoutEffect(() => {
+    const previous = focusedRow.current;
+    if (!open || historyConfirmation || !previous || previous.element.isConnected || document.activeElement !== document.body) return;
+    const rows = panelRef.current?.querySelectorAll<HTMLElement>("[data-activity-task]");
+    const task = Array.from(rows ?? []).find((row) => row.dataset.activityTask === previous.id);
+    (task ?? closeRef.current)?.focus({ preventScroll: true });
+  });
+
+  useEffect(() => {
     if (open) setUnseenFinished(0);
+    else {
+      setExpandedHistory(false);
+      focusedRow.current = undefined;
+    }
   }, [history.length, open]);
 
   useEffect(() => {
@@ -1101,14 +1161,25 @@ const BackgroundTasksStatus: React.FC<{
       <span className="activity-center__live" role="status" aria-live="polite" aria-atomic="true">{liveAnnouncement}</span>
 
       {open && (
-        <section ref={panelRef} id="activity-center-popover" className="activity-center__popover" aria-label="Aktivitäten">
+        <section ref={panelRef} id="activity-center-popover" className="activity-center__popover" aria-label="Aktivitäten"
+          onFocusCapture={(event) => {
+            const element = event.target as HTMLElement;
+            const id = element.closest<HTMLElement>("[data-activity-task]")?.dataset.activityTask;
+            focusedRow.current = id ? { id, element } : undefined;
+          }}>
           <header className="activity-center__header">
             <div>
               <h2>Aktivitäten</h2>
               {activeTasks.length > 0 && totalEta !== null && <p>Noch ca. {formatFriendlyDuration(totalEta)}</p>}
-              {!activeTasks.length && !connectionError && (
-                <p>{queue ? "Keine laufenden Importe oder Wartungsaufgaben." : "Aufgaben werden geladen …"}</p>
-              )}
+              <p className="activity-center__summary">
+                {showSourceWarning ? "Speicherort prüfen" : ""}
+                {showSourceWarning && (runningCount > 0 || waitingCount > 0) ? " · " : ""}
+                {runningCount > 0 ? runningCount === 1 ? "1 läuft" : runningCount + " laufen" : ""}
+                {runningCount > 0 && waitingCount > 0 ? " · " : ""}
+                {waitingCount > 0 ? waitingCount === 1 ? "1 wartet" : waitingCount + " warten" : ""}
+                {!showSourceWarning && !runningCount && !waitingCount && !connectionError
+                  ? queue ? "Keine laufenden Importe" : "Warte auf den Aufgabenstatus." : ""}
+              </p>
             </div>
             <button
               ref={closeRef}
@@ -1147,7 +1218,7 @@ const BackgroundTasksStatus: React.FC<{
                 <button type="button" className="primary-button" disabled={photoSourcesRechecking} onClick={() => void checkPhotoSources()}>
                   {photoSourcesRechecking ? "Wird geprüft …" : "Jetzt erneut prüfen"}
                 </button>
-                <a href={navigationHash({ page: "people" })} onClick={openTaskDetails}>Bilder öffnen</a>
+                <a href="#/bilder/ordner" onClick={openTaskDetails}>Ordner verwalten</a>
                 <button type="button" onClick={() => {
                   closeRef.current?.focus();
                   setPhotoSourceView((current) => ({
@@ -1169,14 +1240,7 @@ const BackgroundTasksStatus: React.FC<{
 
           {listedTasks.length > 0 && (
             <div className="activity-center__section">
-              <div className="activity-center__section-title">
-                <span>Aktuell</span>
-                <span>
-                  {runningCount > 0 ? `${runningCount} in Arbeit` : ""}
-                  {runningCount > 0 && waitingCount > 0 ? " · " : ""}
-                  {waitingCount > 0 ? `${waitingCount} warten` : ""}
-                </span>
-              </div>
+              <h3 className="activity-center__section-title">Aktuell</h3>
               <div className="activity-center__tasks">
                 {listedTasks.map((task) => (
                   <TaskRow
@@ -1250,7 +1314,7 @@ const BackgroundTasksStatus: React.FC<{
             </div>
             {history.length > 0 ? (
               <div className="activity-center__history">
-              {history.map((task) => (
+              {(expandedHistory ? history : history.slice(0, 3)).map((task) => (
                   <TaskRow
                     key={task.id}
                     task={task}
@@ -1265,6 +1329,10 @@ const BackgroundTasksStatus: React.FC<{
                 ))}
               </div>
             ) : queue ? <p className="activity-center__empty">Keine abgeschlossenen Aufgaben.</p> : null}
+            {history.length > 3 && <button type="button" className="secondary-button" aria-expanded={expandedHistory}
+              onClick={() => setExpandedHistory((current) => !current)}>
+              {expandedHistory ? "Weniger anzeigen" : "Weitere Abschlüsse anzeigen"}
+            </button>}
           </div>
           {diagnostics && <footer className="activity-center__diagnostics">{diagnostics}</footer>}
         </section>
@@ -1316,12 +1384,13 @@ const TaskRow: React.FC<{
   // Background upkeep is stopped, not "cancelled": only imports are the user's own work to abort.
   const systemTask = task.kind === "groups" || task.kind === "previews";
   return (
-    <article className={`activity-task activity-task--${task.tone}`}>
+    <article className={`activity-task activity-task--${task.tone}`} tabIndex={-1} data-activity-task={task.id}>
       <div className="activity-task__topline">
         <strong>{task.title}</strong>
         <span>{task.status}</span>
       </div>
-      {task.summary && <p>{task.summary}</p>}
+      {task.summary && ((task.id === "library:semantic-model" || task.id === "library:person-suggestions") && task.controlState === "running" && task.progress === null
+        ? <LoadingStatus>{task.summary}</LoadingStatus> : <p>{task.summary}</p>)}
       {task.unsupportedFormatSummary && <p data-import-format-summary>{task.unsupportedFormatSummary}</p>}
       {task.importResults && (task.importResults.photos > 0 || task.importResults.ready) && (
         <div className="activity-task__results">

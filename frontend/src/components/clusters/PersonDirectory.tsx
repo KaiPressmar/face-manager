@@ -1,3 +1,4 @@
+import LoadingStatus from "../shared/LoadingStatus";
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ClusterNavigationTarget } from "../../App";
 import { useWorkspaceNavigation } from "../../hooks/useWorkspaceNavigation";
@@ -501,7 +502,7 @@ export default function PersonDirectory({
               }}>Erneut versuchen</button>
             </div>
           ) : activeProfile?.value === null ? <p>Diese Person ist in der Bibliothek nicht mehr vorhanden.</p>
-            : !person ? <p role="status">Personenprofil wird geladen …</p> : (
+            : !person ? <LoadingStatus>Personenprofil wird geladen …</LoadingStatus> : (
             <>
               {active && <details key={person.id} open={!shortProfile} className="person-directory__review-overview">
                 <summary hidden={!shortProfile}>Vorschläge und mögliche Fehler</summary>
@@ -587,7 +588,7 @@ function PageControls({ loading, error, hasMore, loadMore, itemLabel }: {
 }) {
   return (
     <div className="person-directory__paging">
-      {loading && <p role="status">{itemLabel} werden geladen …</p>}
+      {loading && <LoadingStatus>{itemLabel} werden geladen …</LoadingStatus>}
       {!loading && error && <p role="alert">{error}</p>}
       {(error || hasMore) && <button type="button" className="secondary-button" disabled={loading} onClick={loadMore}>
         {error ? "Erneut versuchen" : `Weitere ${itemLabel} laden`}

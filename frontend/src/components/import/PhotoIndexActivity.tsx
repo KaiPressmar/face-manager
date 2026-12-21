@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { useSemanticSearchStatus } from "../visual-search/useSemanticSearchStatus";
 import { useUiPreferences } from "../../hooks/useUiPreferences";
-import { fetchPhotoWorkStatus, fetchSemanticSearchStatus, setPhotoWorkBoost, type PhotoWorkStatus } from "../visual-search/semanticSearchApi";
+import { fetchPhotoWorkStatus, setPhotoWorkBoost, type PhotoWorkStatus } from "../visual-search/semanticSearchApi";
 import {
   fetchVisualSearchStatus, photoIndexBlockedReasonLabel, photoIndexPhaseLabel, type VisualSearchStatus,
 } from "../visual-search/visualSearchApi";
@@ -45,7 +46,8 @@ function hasWork(status: VisualSearchStatus | undefined) {
 
 export default function PhotoIndexActivity() {
   const [work, setWork] = useState<PhotoWorkStatus>();
-  const [status, setStatus] = useState<{ similar?: VisualSearchStatus; semantic?: VisualSearchStatus }>({});
+  const [similar, setSimilar] = useState<VisualSearchStatus>();
+  const { status: semantic, error: semanticError } = useSemanticSearchStatus();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
@@ -56,16 +58,12 @@ export default function PhotoIndexActivity() {
     const controller = new AbortController();
     let timer: number | undefined;
     async function read() {
-      const [similar, semantic, activity] = await Promise.allSettled([
+      const [index, activity] = await Promise.allSettled([
         fetchVisualSearchStatus(controller.signal),
-        fetchSemanticSearchStatus(controller.signal),
         fetchPhotoWorkStatus(controller.signal),
       ]);
       if (controller.signal.aborted) return;
-      setStatus((current) => ({
-        similar: similar.status === "fulfilled" ? similar.value : current.similar,
-        semantic: semantic.status === "fulfilled" ? semantic.value : current.semantic,
-      }));
+      if (index.status === "fulfilled") setSimilar(index.value);
       if (activity.status === "fulfilled") setWork(activity.value);
       timer = window.setTimeout(() => void read(), 4000);
     }
@@ -76,10 +74,10 @@ export default function PhotoIndexActivity() {
     };
   }, [busy]);
 
-  const showIndexes = status.similar?.enabled || status.semantic?.enabled || work?.boosted;
+  const showIndexes = similar?.enabled || semantic?.enabled || work?.boosted;
   if (!work && !showIndexes) return null;
-  const indexes = [["Bildähnlichkeit", status.similar], ["Inhaltssuche", status.semantic]] as const;
-  const pending = hasWork(status.similar) || hasWork(status.semantic);
+  const indexes = [["Bildähnlichkeit", similar], ["Inhaltssuche", semantic]] as const;
+  const pending = hasWork(similar) || hasWork(semantic);
   const title = showIndexes ? "Fotoindizes" : "Hintergrundarbeit";
   const sharedBlocker = photoIndexBlockedReasonLabel(work?.index_blocked_reason);
   const modeHints = {
@@ -98,6 +96,7 @@ export default function PhotoIndexActivity() {
     {indexes.some(([, index]) => index?.enabled) && <ul className="photo-index-activity__list">
       {indexes.map(([label, index]) => index?.enabled && <IndexProgress key={label} label={label} index={index} />)}
     </ul>}
+    {semantic?.enabled && semanticError && <p>Der zuletzt bekannte Stand der Inhaltssuche wird angezeigt.</p>}
     {pending && showSharedHint && <p>{sharedHint}</p>}
     {pending && activeWorkers !== undefined && laneLimit !== undefined &&
       <p>Indexaufgaben · {number.format(activeWorkers)} aktiv · {number.format(laneLimit)} gleichzeitig möglich</p>}

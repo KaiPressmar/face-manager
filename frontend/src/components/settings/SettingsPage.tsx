@@ -174,7 +174,7 @@ const ADVANCED_LABEL = "Für Fortgeschrittene";
 const MAINTENANCE_DESTINATIONS = [
   { id: "settings-backup", label: "Sicherung" },
   { id: "shared-library-title", label: "Gemeinsame Ordner" },
-  { id: "settings-storage", label: "Speicherorte und Vorschauen" },
+  { id: "settings-speicherorte", label: "Speicherorte und Vorschauen" },
   { id: "settings-visual-search", label: "Bildähnlichkeit" },
   { id: "settings-archive", label: "Aussortierte Gesichter" },
   { id: "settings-diagnostics", label: "Diagnose" },
@@ -540,9 +540,9 @@ const SettingsPage: React.FC<{
       const target = document.getElementById(targetId);
       if (!target || target.closest("[inert]")) return;
       target.scrollIntoView({ block: "start" });
-      if (activeSection && focusSection.current === activeSection) {
+      if (activeSection && (focusSection.current === activeSection || activeSection === "speicherorte" || activeSection === "inhaltssuche")) {
         focusSection.current = undefined;
-        target.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
+        (target.matches("h3") ? target : target.querySelector<HTMLElement>("h2"))?.focus({ preventScroll: true });
       }
     });
     return () => window.cancelAnimationFrame(animationFrame);
@@ -1534,7 +1534,7 @@ const SettingsPage: React.FC<{
             <SharedLibrarySettings controller={sharedLibrary} />
 
             <div className="settings-maintenance-group">
-              <h3 id="settings-storage" tabIndex={-1}>Speicherorte und Vorschauen</h3>
+              <h3 id="settings-speicherorte" tabIndex={-1}>Speicherorte und Vorschauen</h3>
               <ImagePathCleanupCard key={settings?.library_id} active={active}
                 pathCleanup={pathCleanup} setPathCleanup={setPathCleanup} />
               {settings && <PreviewCacheSettings key={cachePolicyRevision} settings={settings}

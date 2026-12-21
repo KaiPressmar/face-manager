@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 
 const libraryId = 'source-library';
+const knownSourceId = 'a'.repeat(32);
 const oldPath = '/mnt/extern/Fotos';
 const newPath = '/mnt/ersatz/Fotos ';
 const extraPath = '/mnt/sicherung/Fotos ';
@@ -31,8 +32,9 @@ module.exports = async function importSourcesFlow(browser, errors, newPage, webB
       };
     });
     const lastSuccess = '2025-12-10T12:00:00Z';
-    const sources = new Map([['known', source('known', oldPath, {
+    const sources = new Map([[knownSourceId, source(knownSourceId, oldPath, {
       status: 'offline', last_scan_at: '2025-12-11T12:00:00Z', last_success_at: lastSuccess,
+      known_folders: ['Familie/Alte Bilder'], excluded_folders: [],
     })]]);
     const actions = [];
     let finishScan = () => {};
@@ -86,6 +88,11 @@ module.exports = async function importSourcesFlow(browser, errors, newPage, webB
         assert.equal(body.original_path, originalPhoto);
         assert.equal(body.new_path, candidatePaths[1]);
         updated = { ...current, status: 'queued' };
+      } else if (action === 'exclusions') {
+        const exclusions = new Set(current.excluded_folders);
+        if (body.excluded) exclusions.add(body.relative_path);
+        else exclusions.delete(body.relative_path);
+        updated = { ...current, excluded_folders: [...exclusions] };
       } else if (request.method() === 'PATCH') {
         const { library_id, ...settings } = body;
         if (settings.auto_import) {
@@ -101,14 +108,32 @@ module.exports = async function importSourcesFlow(browser, errors, newPage, webB
     await page.goto(`${webBase}/#/bilder`);
     const openFolders = page.getByRole('button', { name: 'Ordner verwalten', exact: true });
     await openFolders.press('Enter');
-    const dialog = page.getByRole('dialog', { name: 'Bilderordner verwalten' });
-    const remember = dialog.getByRole('button', { name: 'Ordner merken', exact: true });
-    await remember.and(page.locator(':focus')).waitFor();
+    const dialog = page.getByRole('region', { name: 'Bilderordner verwalten' });
+    const remember = dialog.getByRole('button', { name: 'Ordner hinzufügen', exact: true });
+    await dialog.getByRole('heading', { name: 'Bilderordner verwalten' }).and(page.locator(':focus')).waitFor();
+    assert.equal(new URL(page.url()).hash, '#/bilder/ordner');
     assert.ok(await dialog.evaluate((element) => element.clientWidth === element.scrollWidth));
     const original = dialog.getByRole('listitem', { name: oldPath, exact: true });
     await original.getByText('Nicht erreichbar', { exact: true }).waitFor();
     assert.ok(await original.getByText('Zuletzt erfolgreich geprüft').isVisible());
     assert.equal(await original.getByText('Keine neuen Fotos').count(), 0);
+    await original.getByText('Unterordner und Ausnahmen', { exact: true }).click();
+    await original.getByRole('button', { name: 'Unterordner von Familie', exact: true }).click();
+    await original.getByRole('button', { name: 'Alte Bilder', exact: true }).click();
+    await original.getByRole('button', { name: 'Unterordner ausschließen' }).click();
+    await dialog.getByText('Unterordner ausgeschlossen.', { exact: true }).waitFor();
+    assert.deepEqual(actions.at(-1), [knownSourceId, 'exclusions', {
+      library_id: libraryId, relative_path: 'Familie/Alte Bilder', excluded: true,
+    }]);
+    await original.getByRole('button', { name: 'Wieder einbeziehen' }).click();
+    await dialog.getByText('Ausnahme entfernt.', { exact: true }).waitFor();
+    const relativePath = original.getByRole('textbox', { name: 'Pfad relativ zu diesem Bilderordner' });
+    await relativePath.fill('Nicht mehr da/Enkelordner');
+    await original.getByRole('button', { name: 'Unterordner ausschließen' }).click();
+    await dialog.getByText('Unterordner ausgeschlossen.', { exact: true }).waitFor();
+    assert.equal(sources.get(knownSourceId).excluded_folders.at(0), 'Nicht mehr da/Enkelordner');
+    assert.equal(sources.get(knownSourceId).status, 'offline');
+
     assert.equal(await original.getByRole('checkbox', { name: 'Neue Fotos automatisch importieren' }).isChecked(), false);
     await original.getByRole('checkbox', { name: 'Automatisch prüfen' }).click();
     await original.getByRole('status').filter({ hasText: 'Änderung wird gespeichert …' }).waitFor();
@@ -173,8 +198,9 @@ module.exports = async function importSourcesFlow(browser, errors, newPage, webB
 
     nativeResult = extraPath;
     await remember.press('Enter');
-    await dialog.getByRole('button', { name: 'Ordner auswählen', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Speichern', exact: true }).click();
+    const picker = page.getByRole('dialog', { name: 'Bilderordner hinzufügen' });
+    await picker.getByRole('textbox', { name: 'Pfad zum Bilderordner' }).fill(extraPath);
+    await picker.getByRole('button', { name: 'Nur merken', exact: true }).click();
     const extra = dialog.getByRole('listitem', { name: extraPath, exact: true });
     await extra.waitFor();
     assert.equal(await extra.locator('.managed-sources__identity .managed-sources__path').textContent(), extraPath);
@@ -182,9 +208,14 @@ module.exports = async function importSourcesFlow(browser, errors, newPage, webB
     await extra.getByRole('button', { name: 'Ordner entfernen', exact: true }).click();
     await extra.waitFor({ state: 'hidden' });
     await remember.and(page.locator(':focus')).waitFor();
-    await page.keyboard.press('Escape');
+    await dialog.getByRole('button', { name: 'Zu den Bildern' }).click();
     await dialog.waitFor({ state: 'hidden' });
     await openFolders.and(page.locator(':focus')).waitFor();
+
+    await page.goto(`${webBase}/#/bilder/ordner/${knownSourceId}`);
+    const deepLinkTarget = dialog.getByRole('listitem', { name: newPath, exact: true });
+    await deepLinkTarget.getByRole('heading').and(page.locator(':focus')).waitFor();
+    await page.goto(`${webBase}/#/bilder`);
 
     await checkWaitingImport(page);
     console.log('PASS import sources: discovery, retry, keyboard, automatic checks, native selection and verified relink');
@@ -206,13 +237,13 @@ async function checkWaitingImport(page) {
   await publish();
   const activities = page.getByRole('button', { name: /Aktivitäten/ }).first();
   await activities.click();
-  await page.evaluate(() => window.importSourcesEvents.dispatchEvent(new MessageEvent('background-activities', {
-    data: JSON.stringify({ activities: [{ id: 'scan-1', kind: 'import_source_scan', status: 'running',
+  await page.evaluate((sourceId) => window.importSourcesEvents.dispatchEvent(new MessageEvent('background-activities', {
+    data: JSON.stringify({ activities: [{ id: sourceId, kind: 'import_source_scan', status: 'running',
       processed: 6, total: 0, unavailable: 0, finished_at: null }] }),
-  })));
+  })), knownSourceId);
   const scan = page.locator('.activity-task').filter({ hasText: 'Bilderordner prüfen' });
   await scan.getByText('6 Dateien geprüft', { exact: true }).waitFor();
-  assert.equal(await scan.getByRole('link', { name: 'Bilder öffnen' }).getAttribute('href'), '#/bilder');
+  assert.equal(await scan.getByRole('link', { name: 'Bilderordner ansehen' }).getAttribute('href'), '#/bilder/ordner/' + knownSourceId);
   const activity = page.locator('.activity-task').filter({ hasText: 'Bilder aus „Fotos“ hinzufügen' });
   await activity.getByText('Ordner nicht erreichbar', { exact: true }).waitFor();
   const requested = [];

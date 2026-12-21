@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { fetchRuntimeInfo, processFolder, selectImportFolder } from "../../utils/api";
 import { pathBasename } from "../../utils/pathDisplay";
@@ -7,7 +7,8 @@ import "../import/import-sources.css";
 interface DroppedFolders { paths: string[]; ignored: number }
 
 interface FolderPickerModalProps {
-  onClose: (queuedJobIds: string[]) => void;
+  onClose: (queuedJobIds: string[], rememberedCount: number) => void;
+  onRememberFolder?: (path: string) => Promise<void>;
   droppedFolders?: DroppedFolders;
   onFoldersStaged?: (batch: DroppedFolders) => void;
 }
@@ -19,28 +20,35 @@ interface ImportSource {
 
 const IS_DEVELOPMENT = import.meta.env.DEV;
 
-const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose, droppedFolders, onFoldersStaged }) => {
+const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose, onRememberFolder, droppedFolders, onFoldersStaged }) => {
   const [sources, setSources] = useState<ImportSource[]>([]);
   const [draftPath, setDraftPath] = useState("");
   const [isBrowsing, setIsBrowsing] = useState(false);
-  const [isStarting, setIsStarting] = useState(false);
+  const [submitting, setSubmitting] = useState<"import" | "remember">();
   const [startingPath, setStartingPath] = useState("");
   const [queuedCount, setQueuedCount] = useState(0);
+  const [rememberedCount, setRememberedCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [browseCancelled, setBrowseCancelled] = useState(false);
   const [showLinuxPath, setShowLinuxPath] = useState(false);
   const queuedPaths = useRef(new Map<string, string>());
+  const rememberedPaths = useRef(new Set<string>());
   const busyRef = useRef(false);
-  const busy = isBrowsing || isStarting;
+  const mounted = useRef(false);
+  const busy = isBrowsing || Boolean(submitting);
   const pendingDrop = useRef(droppedFolders);
   pendingDrop.current = droppedFolders;
   const dialogRef = useRef<HTMLElement>(null);
-  const close = () => onClose([...queuedPaths.current.values()]);
+  const close = () => onClose([...queuedPaths.current.values()], rememberedPaths.current.size);
   useModalFocus(dialogRef, close, !busy);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   useEffect(() => {
     if (!droppedFolders || busy) return;
     setSources((current) => {
-      const included = new Set([...queuedPaths.current.keys(), ...current.map(({ path }) => path)]);
+      const included = new Set([...queuedPaths.current.keys(), ...rememberedPaths.current, ...current.map(({ path }) => path)]);
       const added: ImportSource[] = [];
       for (const path of droppedFolders.paths) {
         if (typeof path !== "string" || !path.trim() || included.has(path)) continue;
@@ -64,7 +72,8 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose, droppedF
   }, []);
 
   const hasDraft = Boolean(draftPath.trim());
-  const hasSource = (path: string) => queuedPaths.current.has(path) || sources.some((source) => source.path === path);
+  const hasSource = (path: string) => queuedPaths.current.has(path) || rememberedPaths.current.has(path)
+    || sources.some((source) => source.path === path);
   const draftIsNew = hasDraft && !hasSource(draftPath);
   const pendingCount = sources.length + Number(draftIsNew);
   const hasSourceError = sources.some((source) => Boolean(source.error));
@@ -72,7 +81,7 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose, droppedF
   const addSource = (path: string) => {
     if (!path.trim()) return;
     if (hasSource(path)) {
-      setError("Dieser Ordner ist bereits in deiner Auswahl oder wurde schon eingereiht.");
+      setError("Dieser Ordner ist bereits in deiner Auswahl oder wurde schon hinzugefügt.");
       return;
     }
     setSources((current) => [...current, { path }]);
@@ -99,10 +108,10 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose, droppedF
     }
   };
 
-  const submit = async () => {
-    if (busyRef.current || pendingCount === 0) return;
+  const submit = async (action: "import" | "remember") => {
+    if (busyRef.current || pendingCount === 0 || (action === "remember" && !onRememberFolder)) return;
     busyRef.current = true;
-    setIsStarting(true);
+    setSubmitting(action);
     setError(null);
     setBrowseCancelled(false);
     const pending = draftIsNew ? [...sources, { path: draftPath }] : sources;
@@ -110,21 +119,33 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose, droppedF
     setSources(pending);
     setDraftPath("");
     for (const { path } of pending) {
+      // Leaving this workspace (for example after a library switch) must not
+      // send additional writes from an old batch into the new library.
+      if (!mounted.current) return;
       setStartingPath(path);
       try {
-        const job = await processFolder(path);
-        queuedPaths.current.set(path, job.id);
-        setQueuedCount(queuedPaths.current.size);
+        if (action === "remember") {
+          await onRememberFolder(path);
+          if (!mounted.current) return;
+          rememberedPaths.current.add(path);
+          setRememberedCount(rememberedPaths.current.size);
+        } else {
+          const job = await processFolder(path);
+          if (!mounted.current) return;
+          queuedPaths.current.set(path, job.id);
+          setQueuedCount(queuedPaths.current.size);
+        }
         setSources((current) => current.filter((source) => source.path !== path));
       } catch (requestError) {
         failed.push({
           path,
-          error: requestError instanceof Error ? requestError.message : "Der Ordner konnte nicht eingereiht werden.",
+          error: requestError instanceof Error ? requestError.message : "Der Ordner konnte nicht hinzugefügt werden.",
         });
       }
     }
+    if (!mounted.current) return;
     busyRef.current = false;
-    setIsStarting(false);
+    setSubmitting(undefined);
     setStartingPath("");
     setSources(failed);
     if (failed.length === 0 && !pendingDrop.current) close();
@@ -218,10 +239,13 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose, droppedF
             {busy && droppedFolders && <p className="folder-picker-modal__status" role="status">Die abgelegten Ordner werden anschließend zur Auswahl hinzugefügt.</p>}
             {error && <p className="folder-picker-modal__error" role="alert">{error}</p>}
             {browseCancelled && <p className="folder-picker-modal__status" role="status">Kein neuer Ordner ausgewählt.</p>}
-            {(isStarting || queuedCount > 0) && (
+            {(submitting || queuedCount > 0 || rememberedCount > 0) && (
               <p className="folder-picker-modal__status" role="status">
                 {queuedCount > 0 && (queuedCount === 1 ? "1 Ordner eingereiht. " : `${queuedCount} Ordner eingereiht. `)}
-                {isStarting ? `„${pathBasename(startingPath)}“ wird eingereiht…` : "Den Fortschritt findest du unter Aktivitäten."}
+                {rememberedCount > 0 && (rememberedCount === 1 ? "1 Ordner gemerkt. " : `${rememberedCount} Ordner gemerkt. `)}
+                {submitting === "remember" ? `„${pathBasename(startingPath)}“ wird gespeichert…`
+                  : submitting === "import" ? `„${pathBasename(startingPath)}“ wird eingereiht…`
+                  : queuedCount > 0 ? "Den Fortschritt findest du unter Aktivitäten." : null}
               </p>
             )}
 
@@ -238,10 +262,13 @@ const FolderPickerModal: React.FC<FolderPickerModalProps> = ({ onClose, droppedF
 
           <footer className="folder-picker-modal__footer">
             <button type="button" className="secondary-button" onClick={close} disabled={busy}>
-              {queuedCount > 0 ? "Schließen" : "Abbrechen"}
+              {queuedCount > 0 || rememberedCount > 0 ? "Schließen" : "Abbrechen"}
             </button>
-            <button type="button" className="primary-button" disabled={pendingCount === 0 || busy} onClick={() => void submit()}>
-              {isStarting ? "Wird eingereiht…" : hasSourceError ? "Ausstehende Ordner erneut versuchen" : pendingCount > 1 ? `${pendingCount} Ordner importieren` : "Ordner importieren"}
+            {onRememberFolder && <button type="button" className="secondary-button" disabled={pendingCount === 0 || busy}
+              onClick={() => void submit("remember")}>{submitting === "remember" ? "Wird gespeichert…" : "Nur merken"}</button>}
+            <button type="button" className="primary-button" disabled={pendingCount === 0 || busy} onClick={() => void submit("import")}>
+              {submitting === "import" ? "Wird eingereiht…" : onRememberFolder ? "Hinzufügen und importieren"
+                : hasSourceError ? "Ausstehende Ordner erneut versuchen" : pendingCount > 1 ? `${pendingCount} Ordner importieren` : "Ordner importieren"}
             </button>
           </footer>
         </form>
