@@ -15,6 +15,7 @@ from .geo_query import GeoPhotoSelection, photo_selection_sql
 from .thumbnail_cache_headers import photo_thumbnail_version
 
 MAX_ALBUM_NAME = 120
+MAX_ALBUM_SELECTION_SNAPSHOT = 50_000
 MAX_ALBUM_SETTINGS_BYTES = 32 * 1024
 # A layout can include 512 stop corrections with up to eight 19-digit photo
 # anchors each, plus existing labels, route choices and page settings.
@@ -94,6 +95,30 @@ def get_album(album_id: str) -> dict:
         return _get_album(conn, album_id)
 
 
+def snapshot_album_photos(selection: GeoPhotoSelection) -> list[int]:
+    if not any(
+        (
+            selection.bounds,
+            selection.from_date,
+            selection.to_date,
+            selection.image_ids is not None,
+            selection.album_id,
+            selection.favorites_only,
+        )
+    ):
+        raise ValueError("Die Fotoauswahl benötigt mindestens einen Filter.")
+    where, parameters = photo_selection_sql(selection)
+    with closing(get_conn()) as conn:
+        rows = conn.execute(
+            f"""SELECT i.id FROM image i WHERE {where}
+                ORDER BY i.captured_at IS NULL, i.captured_at, i.id LIMIT ?""",
+            (*parameters, MAX_ALBUM_SELECTION_SNAPSHOT + 1),
+        ).fetchall()
+    if len(rows) > MAX_ALBUM_SELECTION_SNAPSHOT:
+        raise ValueError("Der Bereich enthält zu viele Fotos. Grenze ihn ein und versuche es erneut.")
+    return [row["id"] for row in rows]
+
+
 @contextmanager
 def _album_write():
     try:
@@ -111,6 +136,8 @@ def _insert_photos(
     album_id: str,
     image_ids: list[int] | None,
     selection: GeoPhotoSelection | None,
+    *,
+    require_visible: bool = False,
 ) -> int:
     if image_ids is not None and selection is not None:
         raise ValueError("Gib entweder Fotos oder eine Auswahl an.")
@@ -121,6 +148,8 @@ def _insert_photos(
         parameters = [json.dumps(unique_ids)]
         candidates = """SELECT i.id, CAST(requested.key AS INTEGER) AS ordering
                         FROM json_each(?) requested JOIN image i ON i.id = requested.value"""
+        if require_visible:
+            candidates += f" WHERE {visible_photo_sql('i.id')}"
         matched = conn.execute(f"SELECT COUNT(*) FROM ({candidates})", parameters).fetchone()[0]
         if matched != len(unique_ids):
             raise AlbumPhotosMissingError("Einige Fotos sind nicht mehr in der Bibliothek. Lade die Auswahl erneut.")
@@ -163,6 +192,7 @@ def create_album(
     selection: GeoPhotoSelection | None = None,
     journey: dict | None = None,
     layout_draft: dict | None = None,
+    require_visible: bool = False,
 ) -> dict:
     album_id, timestamp = uuid4().hex, _now()
     with _album_write() as conn:
@@ -178,7 +208,7 @@ def create_album(
                 timestamp,
             ),
         )
-        _insert_photos(conn, album_id, image_ids, selection)
+        _insert_photos(conn, album_id, image_ids, selection, require_visible=require_visible)
         return _get_album(conn, album_id)
 
 
@@ -223,12 +253,13 @@ def add_album_photos(
     *,
     image_ids: list[int] | None = None,
     selection: GeoPhotoSelection | None = None,
+    require_visible: bool = False,
 ) -> dict:
     if image_ids is None and selection is None:
         raise ValueError("Wähle Fotos für das Album aus.")
     with _album_write() as conn:
         album = _get_album(conn, album_id)
-        if not _insert_photos(conn, album_id, image_ids, selection):
+        if not _insert_photos(conn, album_id, image_ids, selection, require_visible=require_visible):
             return album
         conn.execute("UPDATE album SET updated_at = ? WHERE id = ?", (_now(), album_id))
         return _get_album(conn, album_id)

@@ -82,6 +82,10 @@ const ActivityTaskRow: FC<{
       ? "Jetzt erneut versuchen"
       : "Fortsetzen";
   const pendingFaceAnalysis = task.importResults?.pendingFaceAnalysis ?? 0;
+  const canReviewProcessedFaces =
+    task.kind === "import" &&
+    task.controlState === "running" &&
+    Boolean(task.importResults && !task.importResults.ready && task.importResults.photos > 0);
   // Background upkeep is stopped, not "cancelled": only imports are the user's own work to abort.
   const systemTask = task.kind === "groups" || task.kind === "previews";
   return (
@@ -129,7 +133,8 @@ const ActivityTaskRow: FC<{
                 </span>
               </div>
             )}
-            {(!pendingFaceAnalysis ||
+            {(canReviewProcessedFaces ||
+              !pendingFaceAnalysis ||
               (task.importResults.ready && task.importResults.faces > 0)) && (
               <div>
                 <span>
@@ -143,7 +148,8 @@ const ActivityTaskRow: FC<{
                         )
                       : "Keine Prüfung nötig"}
                 </span>
-                {task.importResults.ready && task.importResults.faces > 0 && (
+                {(canReviewProcessedFaces ||
+                  (task.importResults.ready && task.importResults.faces > 0)) && (
                   <a
                     href={navigationHash({
                       page: "review",
@@ -152,7 +158,9 @@ const ActivityTaskRow: FC<{
                     })}
                     onClick={onOpenDetails}
                   >
-                    Neue Gesichter prüfen
+                    {canReviewProcessedFaces
+                      ? "Verarbeitete Gesichter prüfen"
+                      : "Neue Gesichter prüfen"}
                   </a>
                 )}
               </div>

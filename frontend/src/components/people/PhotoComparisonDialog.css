@@ -39,9 +39,17 @@
 .photo-comparison h2 {
   font-size: 1.1rem;
 }
-.photo-comparison h3 {
+.photo-comparison__pane-title {
   flex: 1 1 7rem;
   min-width: 0;
+}
+
+.photo-comparison__pane-title > span {
+  color: var(--text-muted);
+  font-size: var(--font-meta);
+}
+
+.photo-comparison h3 {
   font-size: 0.9rem;
   overflow-wrap: anywhere;
 }
@@ -102,10 +110,33 @@
   font-size: 0.8125rem;
 }
 
+.photo-comparison__switch {
+  display: none;
+}
+
 @media (max-width: 610px) {
+  .photo-comparison__switch {
+    display: flex;
+    flex-basis: 100%;
+    gap: 6px;
+  }
+
+  .photo-comparison__switch [aria-pressed="true"] {
+    background: var(--theme-selected);
+    color: var(--theme-selected-text);
+  }
+
   .photo-comparison__panes {
+    position: relative;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .photo-comparison__pane[data-compact-inactive="true"] {
+    /* Keep an equally sized viewport for linked zoom and scrolling. */
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
   }
 }
 

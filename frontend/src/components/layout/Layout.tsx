@@ -49,7 +49,7 @@ const Layout: React.FC<{
   children,
 }) => {
   return (
-    <div className={page === "people" ? "app-shell app-shell--photos" : "app-shell"}>
+    <div className={`app-shell ${page === "people" ? "app-shell--photos" : "app-shell--task"}`}>
       <a
         className="workspace-skip-link"
         href="#app-workspace"

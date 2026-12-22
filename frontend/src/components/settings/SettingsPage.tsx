@@ -207,6 +207,30 @@ const MAINTENANCE_DESTINATIONS = [
   { id: "settings-diagnostics", label: "Diagnose" },
 ];
 
+const SETTINGS_TASKS: { section: SettingsSection; label: string; keywords: string }[] = [
+  { section: "darstellung", label: "Darstellung", keywords: "hell dunkel akzent farbe theme" },
+  { section: "dateinamen", label: "Dateinamen", keywords: "umbenennen namen trennzeichen" },
+  {
+    section: "erkennung",
+    label: "Erkennung und Gruppierung",
+    keywords: "cluster gesichter neu ordnen",
+  },
+  { section: "updates", label: "Updates", keywords: "version aktualisierung" },
+  { section: "sicherung", label: "Sicherung", keywords: "backup export wiederherstellen restore" },
+  {
+    section: "speicherorte",
+    label: "Speicherorte und Vorschauen",
+    keywords: "originale pfade vorschau cache",
+  },
+  { section: "modelle", label: "Modelle", keywords: "modell gesichtserkennung bildähnlichkeit" },
+  { section: "inhaltssuche", label: "Inhaltssuche", keywords: "motiv bilder suche siglip" },
+  {
+    section: "archivkorrektur",
+    label: "Aussortierte Gesichter",
+    keywords: "archiv falsch verworfen",
+  },
+];
+
 type FeedbackArea = "erkennung" | "updates" | "protokoll";
 type StrictnessSave = { value: number; revision: number; libraryId?: string };
 type BackupStatus =
@@ -493,6 +517,11 @@ const SettingsPage: React.FC<{
   const [selectedSection, setSelectedSection] = useState<SettingsSection>(
     activeSection ?? "darstellung",
   );
+  const [taskSearch, setTaskSearch] = useState("");
+  const taskWords = taskSearch.toLocaleLowerCase("de").trim().split(/\s+/).filter(Boolean);
+  const taskMatches = SETTINGS_TASKS.filter(({ label, keywords }) =>
+    taskWords.every((word) => `${label.toLocaleLowerCase("de")} ${keywords}`.includes(word)),
+  );
   const sharedMaintenanceAvailable =
     sharedLibrary.resource?.available !== false &&
     Boolean(sharedLibrary.resource || sharedLibrary.readError);
@@ -537,7 +566,12 @@ const SettingsPage: React.FC<{
     if (activeSection === section) {
       const group = document.getElementById(`settings-${section}`);
       group?.scrollIntoView({ block: "start" });
-      if (focusHeading) group?.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
+      if (focusHeading) {
+        const heading = group?.matches("h2, h3, h4")
+          ? group
+          : group?.querySelector<HTMLElement>("h2, h3, h4");
+        heading?.focus({ preventScroll: true });
+      }
       return;
     }
     focusSection.current = focusHeading ? section : undefined;
@@ -671,7 +705,10 @@ const SettingsPage: React.FC<{
           ))
       ) {
         focusSection.current = undefined;
-        (target.matches("h3") ? target : target.querySelector<HTMLElement>("h2"))?.focus({
+        (target.matches("h2, h3, h4")
+          ? target
+          : target.querySelector<HTMLElement>("h2, h3, h4")
+        )?.focus({
           preventScroll: true,
         });
       }
@@ -1245,6 +1282,54 @@ const SettingsPage: React.FC<{
         <div>
           <h1 className="settings-page__title">Einstellungen</h1>
         </div>
+        {!isLoading && !settingsLoadError && (
+          <div className="settings-task-search">
+            <label>
+              Einstellungen finden
+              <input
+                type="search"
+                placeholder="z. B. Sicherung oder Vorschau"
+                value={taskSearch}
+                onChange={(event) => setTaskSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && taskSearch) {
+                    event.stopPropagation();
+                    setTaskSearch("");
+                  } else if (
+                    event.key === "Enter" &&
+                    taskWords.length &&
+                    taskMatches.length === 1
+                  ) {
+                    event.preventDefault();
+                    setTaskSearch("");
+                    goToSection(taskMatches[0].section, true);
+                  }
+                }}
+              />
+            </label>
+            {taskWords.length > 0 &&
+              (taskMatches.length > 0 ? (
+                <ul aria-label="Passende Einstellungen">
+                  {taskMatches.map(({ section, label }) => (
+                    <li key={section}>
+                      <button
+                        className="settings-nav__link"
+                        type="button"
+                        onClick={() => {
+                          setTaskSearch("");
+                          goToSection(section, true);
+                        }}
+                      >
+                        {label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p role="status">Keine passende Einstellung gefunden.</p>
+              ))}
+          </div>
+        )}
       </div>
 
       {isLoading ? (

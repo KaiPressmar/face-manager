@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import DialogFrame from "./DialogFrame";
 import { imageThumbnailUrl } from "../../utils/api";
 import type { GeoPhotoSelection } from "../../utils/geoPhotoSelection";
@@ -6,6 +6,7 @@ import {
   addPhotoAlbumImages,
   createPhotoAlbum,
   deletePhotoAlbum,
+  snapshotAlbumPhotos,
   updatePhotoAlbum,
   usePhotoAlbums,
   type AlbumJourney,
@@ -71,7 +72,7 @@ function AlbumDialog({
 interface AlbumPickerProps {
   imageIds?: readonly number[];
   selection?: GeoPhotoSelection;
-  photoCount?: number;
+  scopeLabel?: string;
   initialAlbumId?: string;
   initialName?: string;
   journey?: AlbumJourney;
@@ -83,20 +84,41 @@ interface AlbumPickerProps {
 export default function AlbumPickerDialog({
   imageIds,
   selection,
-  photoCount,
+  scopeLabel,
   initialAlbumId,
   initialName,
   journey,
   onClose,
   onSaved,
 }: AlbumPickerProps) {
-  const count = selection ? photoCount : imageIds?.length;
+  const [snapshot, setSnapshot] = useState<{
+    selection: GeoPhotoSelection;
+    photos: Required<AlbumPhotos>;
+  }>();
+  const [selectionError, setSelectionError] = useState("");
+  const [retrySelection, setRetrySelection] = useState(0);
+  useEffect(() => {
+    if (!selection) return;
+    const controller = new AbortController();
+    void snapshotAlbumPhotos(selection, controller.signal)
+      .then((photos) => {
+        if (!controller.signal.aborted) setSnapshot({ selection, photos });
+      })
+      .catch((error: Error) => {
+        if (!controller.signal.aborted) setSelectionError(error.message);
+      });
+    return () => controller.abort();
+  }, [selection, retrySelection]);
+
   const photos: AlbumPhotos | undefined = selection
-    ? { selection }
+    ? snapshot?.selection === selection
+      ? snapshot.photos
+      : undefined
     : imageIds?.length
       ? { image_ids: imageIds }
       : undefined;
-  const existingAlbumPicker = Boolean(photos && !journey);
+  const count = photos?.image_ids.length;
+  const existingAlbumPicker = Boolean((selection || photos) && !journey);
   const { albums, loading, error, reload } = usePhotoAlbums(existingAlbumPicker);
   const [choice, setChoice] = useState<string | undefined>(
     initialAlbumId ?? (journey ? "" : undefined),
@@ -112,7 +134,7 @@ export default function AlbumPickerDialog({
   const validDestination = creating
     ? Boolean(name.trim())
     : albums.some((album) => album.id === destination);
-  const canSave = !pending && validDestination && (!photos || count !== 0);
+  const canSave = !pending && validDestination && (selection ? Boolean(count) : count !== 0);
   const createLabel = journey ? "Reisealbum erstellen" : "Album erstellen";
   const title = existingAlbumPicker ? "Zum Album hinzufügen" : createLabel;
 
@@ -142,11 +164,24 @@ export default function AlbumPickerDialog({
   return (
     <AlbumDialog title={title} onClose={onClose} pending={pending} focusClose={false}>
       <form className="photo-album-form" onSubmit={(event) => void save(event)}>
-        {photos && (
-          <p>{count == null ? "Fotos aus der aktuellen Auswahl" : photoCountLabel(count)}</p>
+        {scopeLabel && <p>{scopeLabel}</p>}
+        {count !== undefined && (
+          <p>{count === 0 ? "Keine Fotos in diesem Bereich." : photoCountLabel(count)}</p>
         )}
-        {selection && selection.image_ids === undefined && (
-          <p>Beim Speichern werden alle aktuellen Treffer der Auswahl hinzugefügt.</p>
+        {selection && !photos && !selectionError && <p role="status">Fotoauswahl wird geladen …</p>}
+        {selectionError && (
+          <p role="alert">
+            {selectionError}{" "}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectionError("");
+                setRetrySelection((attempt) => attempt + 1);
+              }}
+            >
+              Erneut versuchen
+            </button>
+          </p>
         )}
         {existingAlbumPicker && !albums.length && loading && (
           <p role="status">Alben werden geladen …</p>

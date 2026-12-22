@@ -23,6 +23,7 @@ export interface SemanticSearchResult extends VisualSearchResult {
 
 export interface SemanticSearchScope {
   album_id?: string;
+  person_names?: readonly string[];
   from_date?: string;
   to_date?: string;
   /** Search only favorites. `favoritesOnly` is accepted as an alias. */

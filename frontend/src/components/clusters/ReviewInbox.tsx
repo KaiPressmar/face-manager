@@ -9,6 +9,7 @@ import {
   type ReviewSuggestion,
 } from "../../utils/api";
 import { formatCount } from "../../utils/germanFormatting";
+import { showActivity } from "../import/activityNavigation";
 import { hasSuggestionFaces, type PersonSuggestionDetail } from "./usePersonSuggestionDetail";
 import type { ReviewProposal } from "../../utils/navigation";
 import {
@@ -18,6 +19,11 @@ import {
   usePersonStore,
 } from "../../utils/personNames";
 import ReviewPersonSort, { type PersonSort } from "./ReviewPersonSort";
+import {
+  SUGGESTION_ACTIVITY_ID,
+  suggestionBlockerActivityId,
+  useSuggestionActivity,
+} from "./SuggestionActivity";
 import "./review-workflow.css";
 
 interface Props {
@@ -44,6 +50,7 @@ interface Props {
   busy: boolean;
   personSuggestionsBlocked: boolean;
   loading: boolean;
+  pending: boolean;
   error: string | null;
   onRetry: () => Promise<void>;
   onOpenCluster: (clusterId: number) => void;
@@ -56,6 +63,7 @@ interface Props {
   onAcceptReview: (suggestions: ReviewSuggestion[]) => Promise<boolean>;
   onDismissReview: (item: ReviewSuggestion) => Promise<boolean>;
   onOpenNewFaces: () => void;
+  canOpenNewFaces?: boolean;
 }
 
 const CARD_BATCH_SIZE = 18;
@@ -752,6 +760,7 @@ const ReviewInbox: React.FC<Props> = ({
   busy,
   personSuggestionsBlocked,
   loading,
+  pending,
   error,
   onRetry,
   onOpenCluster,
@@ -761,9 +770,13 @@ const ReviewInbox: React.FC<Props> = ({
   onAcceptReview,
   onDismissReview,
   onOpenNewFaces,
+  canOpenNewFaces = false,
 }) => {
   const labelOf = usePersonLabeler();
   const { index } = usePersonStore();
+  const activity = useSuggestionActivity();
+  const waitingForImport = activity?.state === "waiting" && activity.reason === "import";
+  const blockingImport = suggestionBlockerActivityId(activity, "groups");
   const [personSearch, setPersonSearch] = useState("");
   const [personSort, setPersonSort] = useState<PersonSort>("default");
   const [visiblePersonCount, setVisiblePersonCount] = useState(CARD_BATCH_SIZE);
@@ -1300,10 +1313,39 @@ const ReviewInbox: React.FC<Props> = ({
             </button>
           </div>
         )}
-        {loading && !error && (
+        {waitingForImport && !error && (
+          <div className="review-workflow-feedback">
+            <span role="status">
+              Neue Vorschläge warten auf den Import.
+              {!personSuggestionsBlocked && personSuggestions.length > 0
+                ? " Vorhandene Vorschläge kannst du weiter prüfen."
+                : ""}
+            </span>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => showActivity(blockingImport ?? SUGGESTION_ACTIVITY_ID)}
+            >
+              {blockingImport ? "Import in Aktivitäten ansehen" : "Aktivitäten öffnen"}
+            </button>
+            {canOpenNewFaces && !personScoped && (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={onOpenNewFaces}
+                disabled={busy}
+              >
+                Ohne Namen prüfen
+              </button>
+            )}
+          </div>
+        )}
+        {(loading || pending) && !waitingForImport && !error && (
           <p className="review-workflow-feedback" role="status">
             {!proposals.length
-              ? "Vorschläge werden geladen …"
+              ? loading
+                ? "Vorschläge werden geladen …"
+                : "Neue Vorschläge stehen zur Aktualisierung an."
               : personSuggestionsBlocked
                 ? "Vorschläge werden nach geänderten Prüfdaten aktualisiert."
                 : "Vorschläge werden aktualisiert. Vorhandene Vorschläge kannst du weiter prüfen."}
@@ -1312,6 +1354,8 @@ const ReviewInbox: React.FC<Props> = ({
         {!query &&
           !proposals.length &&
           !loading &&
+          !pending &&
+          !waitingForImport &&
           !loadingMorePersonSuggestions &&
           !morePersonSuggestions &&
           !error && (
@@ -1331,6 +1375,8 @@ const ReviewInbox: React.FC<Props> = ({
         {query &&
           !groupedOrder.length &&
           !loading &&
+          !pending &&
+          !waitingForImport &&
           !loadingMorePersonSuggestions &&
           !morePersonSuggestions &&
           !error && <p role="status">Keine Vorschläge für diese Suche.</p>}
@@ -1631,7 +1677,9 @@ const ReviewInbox: React.FC<Props> = ({
                   ? "Der Vorschlag konnte nicht geladen werden."
                   : loading || (current && !reviewable(current))
                     ? "Vorschlag wird geladen …"
-                    : "Dieser Vorschlag ist nicht mehr offen.")}
+                    : pending
+                      ? "Dieser Vorschlag ist momentan nicht verfügbar."
+                      : "Dieser Vorschlag ist nicht mehr offen.")}
             </p>
             {(error || openedPerson?.status === "error") && (
               <button type="button" className="secondary-button" onClick={onRetry}>

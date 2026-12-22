@@ -1,14 +1,13 @@
 import asyncio
-from contextlib import ExitStack, contextmanager
 import hashlib
-from io import BytesIO
-from pathlib import Path
 import shutil
-import sqlite3
 import sys
 import tempfile
 import types
 import unittest
+from contextlib import ExitStack, contextmanager
+from io import BytesIO
+from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -17,8 +16,8 @@ from fastapi import HTTPException
 from starlette.requests import ClientDisconnect
 
 from backend.api import semantic_search
+from backend.db import schema
 from backend.models import semantic_model
-
 
 _ASSETS = {
     "models/image.onnx": b"image",
@@ -41,21 +40,21 @@ class RawUpload:
 
 
 class SearchService:
-    def __init__(self):
+    def __init__(self, root):
         self.enabled = False
         self.last_query = None
         self.generation = 1
         self.replace_during_query = False
-        self.conn = sqlite3.connect(":memory:", check_same_thread=False)
+        with patch.object(schema, "DB_PATH", str(root / "library.sqlite")):
+            schema.init_db(scan_sources=False)
+            self.conn = schema.get_conn()
         self.conn.executescript(f"""
-            CREATE TABLE image(id INTEGER PRIMARY KEY, path TEXT, captured_at TEXT, content_hash TEXT);
-            INSERT INTO image(id, path, captured_at) VALUES
-              (1, '/photos/a.jpg', '2025-01-03T23:59:59'),
-              (2, '/photos/b.jpg', '2025-01-04T00:00:00'),
-              (3, '/photos/c.jpg', '2025-01-03T12:00:00');
-            CREATE TABLE album_photo(album_id TEXT, image_id INTEGER);
-            CREATE TABLE image_favorite(image_id INTEGER PRIMARY KEY, favorited_at TEXT NOT NULL);
-            INSERT INTO album_photo VALUES ('{_ALBUM_ID}', 1), ('{_ALBUM_ID}', 2);
+            INSERT INTO image(id, path, directory, filename, captured_at) VALUES
+              (1, '/photos/a.jpg', '/photos', 'a.jpg', '2025-01-03T23:59:59'),
+              (2, '/photos/b.jpg', '/photos', 'b.jpg', '2025-01-04T00:00:00'),
+              (3, '/photos/c.jpg', '/photos', 'c.jpg', '2025-01-03T12:00:00');
+            INSERT INTO album(id, name, created_at, updated_at) VALUES ('{_ALBUM_ID}', 'Album', 'now', 'now');
+            INSERT INTO album_photo(album_id, image_id, position) VALUES ('{_ALBUM_ID}', 1, 0), ('{_ALBUM_ID}', 2, 1);
         """)
 
     def get_generation(self, expected=None):
@@ -297,7 +296,7 @@ class SemanticModelTest(unittest.TestCase):
         self.assertEqual(list(self.root.rglob("image.onnx")), [original])
 
     def test_api_size_validation_album_date_scope_and_generation_fence(self):
-        service = SearchService()
+        service = SearchService(self.root)
         self.addCleanup(service.conn.close)
         self.patches.enter_context(patch.object(semantic_search, "SEMANTIC_ARCHIVE_BYTES", len(self.zipped)))
         self.patches.enter_context(patch.object(semantic_search.library, "get_generation", service.get_generation))
@@ -373,7 +372,7 @@ class SemanticModelTest(unittest.TestCase):
         self.assertEqual(routes["DELETE", "/index"]()["indexed"], 0)
 
     def test_api_exposes_one_model_transfer_and_clears_it_after_end(self):
-        service = SearchService()
+        service = SearchService(self.root)
         self.addCleanup(service.conn.close)
         total = len(self.zipped)
         self.patches.enter_context(patch.object(semantic_search, "SEMANTIC_ARCHIVE_BYTES", total))

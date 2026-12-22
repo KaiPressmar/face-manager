@@ -601,3 +601,36 @@
   color: var(--text-muted);
   font-size: var(--font-meta);
 }
+.partial-import-review__faces {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
+  gap: var(--toolbar-gap);
+  margin-block: 0.75rem;
+}
+
+.partial-import-review__face {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-md);
+}
+
+.partial-import-review__face:has(:checked) {
+  background: var(--theme-selected);
+}
+
+.partial-import-review__face img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+}
+
+.partial-import-review__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--toolbar-gap);
+  margin-block: 0.75rem;
+}

@@ -42,6 +42,7 @@ from .api.person_batch import create_person_batch_router
 from .api.persons import create_persons_router
 from .api.reclustering import create_reclustering_router
 from .api.face_review_groups import create_face_review_groups_router
+from .api.import_review import create_import_review_router
 from .api.import_sources import create_import_sources_router, normalized_source_path
 from .api.image_path_cleanup import create_image_path_cleanup_router
 from .api.map import router as map_router
@@ -1817,6 +1818,7 @@ _INTERACTIVE_SEARCH_POSTS = frozenset(
 )
 
 _READ_ONLY_POSTS = _INTERACTIVE_SEARCH_POSTS | {
+    "/api/albums/photo-selection",
     "/api/images/search",
     "/api/map/images/selection",
     "/api/map/points/selection",
@@ -4667,6 +4669,16 @@ def api_face_image(request: Request, face_id: int, proposal_token: str | None = 
 app.include_router(albums_router)
 app.include_router(favorites_router)
 app.include_router(map_router)
+app.include_router(
+    create_import_review_router(
+        safe_cluster_mutation=safe_cluster_mutation,
+        handle_sqlite_write_contention=_handle_sqlite_write_contention,
+        shared_library_preview=shared_library_preview,
+        reset_import_resources=reset_import_resources,
+        mark_cluster_assignments_dirty=mark_cluster_assignments_dirty,
+        notify_clusters_changed=notify_clusters_changed,
+    )
+)
 app.include_router(create_import_sources_router(import_sources, get_display_platform))
 
 

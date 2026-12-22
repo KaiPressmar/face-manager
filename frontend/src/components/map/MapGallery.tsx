@@ -27,7 +27,7 @@ interface Props {
   opening: MapGalleryOpening;
   onClose: () => void;
   onOpenImages?: (selection: GeoPhotoSelection) => void;
-  onAddToAlbum?: (opener: HTMLElement, selection: GeoPhotoSelection, photoCount: number) => void;
+  onAddToAlbum?: (opener: HTMLElement, selection: GeoPhotoSelection) => void;
   onNavigateToCluster: (clusterId: number, personName?: string | null) => void;
 }
 
@@ -208,7 +208,7 @@ export default function MapGallery({
               {onAddToAlbum && total > 0 && (
                 <button
                   type="button"
-                  onClick={(event) => onAddToAlbum(event.currentTarget, opening.selection, total)}
+                  onClick={(event) => onAddToAlbum(event.currentTarget, opening.selection)}
                 >
                   Zum Album hinzufügen
                 </button>

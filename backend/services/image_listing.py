@@ -24,7 +24,6 @@ from .storage import (
     _face_row_to_dict,
 )
 
-
 MAX_IMAGE_PAGE_SIZE = 200
 # Lifetime of unfiltered pages whose key holds the library data fingerprint.
 DEFAULT_PAGE_CACHE_TTL_SECONDS = 120.0
@@ -90,6 +89,27 @@ def _normalize_person_filters(persons):
         seen.add(key)
         normalized.append(trimmed)
     return normalized
+
+
+def active_photo_people_sql(photo_id_column: str, persons) -> tuple[str, list]:
+    """Match every selected name using the same active faces as the gallery."""
+    names = _normalize_person_filters(persons)
+    if not names:
+        return "1 = 1", []
+    placeholders = ",".join("?" for _ in names)
+    name_key = f"person_name_key(COALESCE(p.name, '{UNKNOWN_PERSON_LABEL}'))"
+    return (
+        f"""{photo_id_column} IN (
+            SELECT f.image_id
+            FROM face f
+            LEFT JOIN cluster c ON f.cluster_id = c.id
+            LEFT JOIN person p ON c.person_id = p.id
+            WHERE f.review_status = ? AND {name_key} IN ({placeholders})
+            GROUP BY f.image_id
+            HAVING COUNT(DISTINCT {name_key}) = ?
+        )""",
+        [FACE_REVIEW_STATUS_ACTIVE, *(normalize_person_name_key(name) for name in names), len(names)],
+    )
 
 
 def normalize_face_status_filters(face_statuses):
@@ -175,24 +195,8 @@ def _matching_images_cte(
     person_clause = ""
     person_params = []
     if persons:
-        placeholders = ",".join("?" for _ in persons)
-        person_clause = f"""
-        AND i.id IN (
-            SELECT f.image_id
-            FROM face f
-            LEFT JOIN cluster c ON f.cluster_id = c.id
-            LEFT JOIN person p ON c.person_id = p.id
-            WHERE f.review_status = ?
-              AND person_name_key(COALESCE(p.name, '{UNKNOWN_PERSON_LABEL}')) IN ({placeholders})
-            GROUP BY f.image_id
-            HAVING COUNT(DISTINCT person_name_key(COALESCE(p.name, '{UNKNOWN_PERSON_LABEL}'))) = ?
-        )
-        """
-        person_params = [
-            FACE_REVIEW_STATUS_ACTIVE,
-            *[normalize_person_name_key(person) for person in persons],
-            len(persons),
-        ]
+        people_sql, person_params = active_photo_people_sql("i.id", persons)
+        person_clause = f"AND {people_sql}"
 
     status_clause = ""
     status_params = []

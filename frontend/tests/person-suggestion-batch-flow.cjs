@@ -28,6 +28,12 @@ module.exports = async function personSuggestionBatchFlow(browser, errors, newPa
   });
 
   try {
+    const library = await (await page.request.get(webBase + "/api/library-identity")).json();
+    await page.route("**/api/person-suggestions/status", (route) =>
+      route.fulfill({
+        json: { library_id: library.library_id, generation: 1, state: "waiting", reason: "import" },
+      }),
+    );
     await page.route(/\/api\/person-suggestions(\?.*)?$/, (route) =>
       route.fulfill({
         headers: {
@@ -68,6 +74,14 @@ module.exports = async function personSuggestionBatchFlow(browser, errors, newPa
     const bulk = inbox.getByRole("region", { name: "Sammelbestätigung" });
     const open = group.getByRole("button", { name: "Vorschläge für Anna Beispiel auswählen" });
     await open.waitFor();
+    await inbox
+      .getByRole("status")
+      .filter({
+        hasText:
+          "Neue Vorschläge warten auf den Import. Vorhandene Vorschläge kannst du weiter prüfen.",
+      })
+      .waitFor();
+    assert.equal(await inbox.getByRole("button", { name: "Aktivitäten öffnen" }).isVisible(), true);
     assert.equal(await group.getByRole("article").count(), 18);
     await open.click();
     const mark = bulk.getByRole("button", { name: "Alle verfügbaren Empfehlungen markieren" });
@@ -120,7 +134,9 @@ module.exports = async function personSuggestionBatchFlow(browser, errors, newPa
     const alert = bulk.getByRole("alert").getByText(conflictDetail);
     await alert.waitFor();
     await inbox
-      .getByText("Vorschläge werden aktualisiert. Vorhandene Vorschläge kannst du weiter prüfen.")
+      .getByText(
+        "Neue Vorschläge warten auf den Import. Vorhandene Vorschläge kannst du weiter prüfen.",
+      )
       .waitFor();
     assert.equal(
       await save.isDisabled(),

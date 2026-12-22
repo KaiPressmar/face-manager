@@ -257,6 +257,15 @@
   }
 }
 
+.gallery-details__view {
+  border-block-start: 1px solid var(--border-solid);
+}
+
+.gallery-details__view summary {
+  padding-block: 8px;
+  cursor: pointer;
+}
+
 .gallery-details__preference {
   display: flex;
   align-items: center;

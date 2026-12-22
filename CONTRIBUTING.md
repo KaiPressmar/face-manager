@@ -132,6 +132,8 @@ outputs change.
 Face Manager targets Windows and Ubuntu PCs and laptops. Validate UI changes in
 a desktop window and a smaller laptop window with a mouse and keyboard. Include
 window resizing and text zoom where the change affects layout or navigation.
+Use the [UI guidelines](docs/ui-guidelines.md) when designing and reviewing new or
+changed interfaces.
 
 For changes to library migrations or regrouping, run the **Ubuntu packaged
 regroup smoke test**. Extract the candidate `.deb` with `dpkg-deb -x` and set

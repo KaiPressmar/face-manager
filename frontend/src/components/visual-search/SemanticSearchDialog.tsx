@@ -7,6 +7,7 @@ import { subscribeToTopic } from "../../utils/events";
 import FavoriteToggle from "../shared/FavoriteToggle";
 import { VisualSearchNavigationContext } from "./VisualSearchNavigation";
 import SemanticSearchControls from "./SemanticSearchControls";
+import SearchScopeField, { type SearchScopeChoice } from "./SearchScopeField";
 import {
   searchPhotoContent,
   warmSemanticSearch,
@@ -20,9 +21,13 @@ import "./visual-search.css";
 
 export default function SemanticSearchDialog({
   scope,
+  scopeLabel,
+  omitted,
   onClose,
 }: {
   scope?: SemanticSearchScope;
+  scopeLabel?: string;
+  omitted?: readonly string[];
   onClose: () => void;
 }) {
   const navigation = useContext(VisualSearchNavigationContext);
@@ -37,23 +42,15 @@ export default function SemanticSearchDialog({
   closeRef.current = onClose;
   const title = useId();
   const [text, setText] = useState("");
-  const [scoped, setScoped] = useState(Boolean(scope));
+  const [scopeChoice, setScopeChoice] = useState<SearchScopeChoice>(
+    omitted?.length ? "" : scope ? "scope" : "library",
+  );
   const [result, setResult] = useState<SemanticSearchResult>();
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState("");
   const favoritesOnly = Boolean(scope?.favorites_only || scope?.favoritesOnly);
-  const openOptions = scoped && favoritesOnly ? { favoritesOnly: true as const } : undefined;
-  const scopeLabel = (() => {
-    const base =
-      scope?.album_id && (scope.from_date || scope.to_date)
-        ? "Aktuelles Album und Zeitraum"
-        : scope?.album_id
-          ? "Aktuelles Album"
-          : scope?.from_date || scope?.to_date
-            ? "Aktueller Zeitraum"
-            : "";
-    return favoritesOnly ? (base ? `${base} (nur Favoriten)` : "Nur Favoriten") : base;
-  })();
+  const openOptions =
+    scopeChoice === "scope" && favoritesOnly ? { favoritesOnly: true as const } : undefined;
   const canSearch = Boolean(control.status?.enabled && control.status.indexed > 0);
   const preparationHint = photoIndexBlockedReasonLabel(control.status?.blocked_reason);
   const partialResult =
@@ -87,7 +84,7 @@ export default function SemanticSearchDialog({
   }, []);
 
   const run = async () => {
-    if (!text.trim() || !canSearch || request.current) return;
+    if (!text.trim() || !canSearch || !scopeChoice || request.current) return;
     const controller = new AbortController();
     request.current = controller;
     setSearching(true);
@@ -96,7 +93,7 @@ export default function SemanticSearchDialog({
     try {
       const next = await searchPhotoContent(
         text.trim(),
-        scoped ? (scope ?? {}) : {},
+        scopeChoice === "scope" ? (scope ?? {}) : {},
         controller.signal,
       );
       if (!controller.signal.aborted) setResult(next);
@@ -158,27 +155,21 @@ export default function SemanticSearchDialog({
                 }}
               />
             </label>
-            {scope && (
-              <label>
-                Suchbereich{" "}
-                <select
-                  value={scoped ? "current" : "all"}
-                  disabled={searching}
-                  onChange={(event) => {
-                    setScoped(event.currentTarget.value === "current");
-                    setResult(undefined);
-                    setError("");
-                  }}
-                >
-                  <option value="current">{scopeLabel || "Aktueller Zeitraum"}</option>
-                  <option value="all">Ganze Bibliothek</option>
-                </select>
-              </label>
-            )}
+            <SearchScopeField
+              label={scopeLabel}
+              omitted={omitted}
+              value={scopeChoice}
+              disabled={searching}
+              onChange={(choice) => {
+                setScopeChoice(choice);
+                setResult(undefined);
+                setError("");
+              }}
+            />
             <button
               type="submit"
               className="primary-button"
-              disabled={!canSearch || searching || !text.trim()}
+              disabled={!canSearch || !scopeChoice || searching || !text.trim()}
             >
               Nach Inhalt suchen
             </button>

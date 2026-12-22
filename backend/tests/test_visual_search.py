@@ -15,11 +15,11 @@ from PIL import Image, ImageDraw
 
 from backend.db import schema
 from backend.models.semantic_model import SemanticModelBusy
+from backend.services import visual_search as visual_search_module
 from backend.services.geo_query import GeoPhotoSelection
 from backend.services.photo_identity import file_identity, open_registered_photo
 from backend.services.photo_index_changes import read_state
 from backend.services.photo_work import PhotoWork
-from backend.services import visual_search as visual_search_module
 from backend.services.visual_search import (
     PhotoSearchScope,
     RegisteredPhotoPixels,
@@ -393,12 +393,19 @@ class VisualSearchTest(unittest.TestCase):
                 """,
                     (image_id, cluster, b"", state),
                 )
+            other_person = conn.execute("INSERT INTO person(name) VALUES ('Jill')").lastrowid
+            other_cluster = conn.execute("INSERT INTO cluster(person_id) VALUES (?)", (other_person,)).lastrowid
+            conn.execute("INSERT INTO face(image_id, cluster_id) VALUES (?, ?)", (included, other_cluster))
         selection = GeoPhotoSelection(album_id=album_id, from_date=date(2024, 1, 1))
         scope = PhotoSearchScope(selection, person)
         service = self.service()
         service.set_enabled(True)
         self.wait(service, lambda status: status["state"] == "ready")
         self.assertEqual(self.ids(service.similar(source, eligible_ids=scope)), [included])
+        named = PhotoSearchScope(selection, person_names=("TEST", "Jill"))
+        self.assertEqual(self.ids(service.similar(source, eligible_ids=named)), [included])
+        without_date = PhotoSearchScope(GeoPhotoSelection(album_id=album_id), person_names=("TEST", "Jill"))
+        self.assertEqual(self.ids(service.similar(source, eligible_ids=without_date, limit=1)), [included])
         self.assertEqual(
             self.ids(service.similar(source, eligible_ids=PhotoSearchScope(GeoPhotoSelection(), person))),
             self.ids(service.similar(source, eligible_ids=[included, old])),

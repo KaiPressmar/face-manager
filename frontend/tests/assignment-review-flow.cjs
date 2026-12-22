@@ -813,7 +813,18 @@ module.exports = async function assignmentReviewFlow(
     await compareOriginals.press("Enter");
     const originalComparison = page.getByRole("dialog", { name: "Fotos vergleichen", exact: true });
     await originalComparison.waitFor();
-    assert.equal(await originalComparison.getByRole("group", { name: /^Zoom für/ }).count(), 2);
+    const zoomControls = originalComparison.getByRole("group", { name: /^Zoom für/ });
+    assert.equal(
+      await zoomControls.count(),
+      1,
+      "Only the active photo has controls in the compact layout",
+    );
+    const firstZoom = await zoomControls.getAttribute("aria-label");
+    const candidate = originalComparison.getByRole("button", { name: "B · Vergleich" });
+    await candidate.click();
+    assert.equal(await candidate.getAttribute("aria-pressed"), "true");
+    assert.equal(await zoomControls.count(), 1);
+    assert.notEqual(await zoomControls.getAttribute("aria-label"), firstZoom);
     await page.keyboard.press("Escape");
     await originalComparison.waitFor({ state: "hidden" });
     await compareOriginals.and(page.locator(":focus")).waitFor();

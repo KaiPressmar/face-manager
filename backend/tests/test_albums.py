@@ -69,6 +69,26 @@ class AlbumsTest(unittest.TestCase):
         self.assertEqual(album["photo_count"], 1)
         self.assertEqual(albums.list_albums(), [album])
 
+    def test_map_album_snapshot_keeps_original_ids_and_rejects_replaced_library(self):
+        self._photos([(1, 0, 0, None), (2, 20, 20, None)])
+        selection = _GeoSelectionBody(bounds={"south": -1, "north": 1, "west": -1, "east": 1})
+        snapshot = album_api.get_album_photo_selection(selection)
+        self.assertEqual(snapshot["image_ids"], [1])
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE image SET latitude = 20 WHERE id = 1")
+            conn.execute("UPDATE image SET latitude = 0, longitude = 0 WHERE id = 2")
+        self.assertEqual(album_api.get_album_photo_selection(selection)["image_ids"], [2])
+
+        request = album_api._AlbumCreateBody(name="Fest", **snapshot)
+        with patch.object(album_api, "get_library_epoch", return_value="replaced-library"):
+            with self.assertRaises(HTTPException) as stale:
+                album_api.create_album(request)
+        self.assertEqual(stale.exception.status_code, 409)
+        self.assertEqual(albums.list_albums(), [])
+        album = album_api.create_album(request)
+        self.assertEqual(album["photo_count"], 1)
+        self.assertEqual(album["cover_image_id"], 1)
+
     def test_membership_and_cover_are_idempotent_and_album_deletion_keeps_photos(self):
         self._photos([(1, 0, 0, None), (2, 0, 0, None), (3, 0, 0, None)])
         with patch.object(app.event_hub, "publish") as event:

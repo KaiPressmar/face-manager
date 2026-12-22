@@ -9,6 +9,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Während eines Imports kannst du bereits verarbeitete Gesichter auswählen und einer Person zuordnen.
 - Du kannst Fotos auch ohne eingerichtete Gesichtserkennung hinzufügen. Unter „Aktivitäten“ holst du die ausstehende Analyse nach, sobald das Modell eingerichtet ist.
 - Unter „Modelle einrichten“ bereitest du Gesichtserkennung, ähnliche Fotos und Inhaltssuche an einem Ort vor. Vorhandene Modelle werden erkannt; Downloads startest du selbst.
 - Unter „Bilder → Ordner verwalten“ kannst du einzelne Unterordner vom Import ausschließen und wieder einbeziehen, auch wenn sie gerade nicht erreichbar sind.
@@ -20,6 +21,10 @@ Requests, nicht in diese Versionshinweise.
 
 ### Verbessert
 
+- Suche und Filter stehen in schmalen Galeriefenstern näher beieinander. Die Bild- und Inhaltssuche zeigt, welche Fotos durchsucht werden, und fragt nach, wenn sie einen Filter nicht übernehmen kann.
+- Im schmalen Fotovergleich wechselst du zwischen zwei großen Bildern; bei gekoppeltem Zoom reicht ein Satz Bedienelemente.
+- Auf der Karte erkennst du, ob die Fotos aus dem sichtbaren Ausschnitt oder einem festen Bereich stammen. Beim Hinzufügen zum Album bleibt die angezeigte Auswahl erhalten.
+- In den Einstellungen findest du Aufgaben wie Sicherung oder Vorschau über ein Suchfeld.
 - „Aktivitäten“ zeigt, ob ein Modell übertragen, geprüft oder installiert wird, und führt zu den passenden Einstellungen. Auch wartende und pausierte Fotoindizes sind in der Übersicht erkennbar.
 - Bei Gesichtsvorschlägen siehst du, ob sie auf laufende Importe warten oder schon berechnet werden. Ist genau ein laufender Import der Grund, springst du direkt zu seinem Fortschritt. Bereits verfügbare Vorschläge kannst du inzwischen prüfen.
 - Unter „Mögliche Fehler“ siehst du, ob Face Manager noch wartet oder Gesichter prüft und wie viele bereits geprüft wurden. Aus „Aktivitäten“ gelangst du direkt zu den Hinweisen.

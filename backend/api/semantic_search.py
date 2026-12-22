@@ -15,8 +15,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
-from . import library
-from .visual_search import VisualSearchOptions, _with_photo_names
 from ..models.semantic_model import (
     SEMANTIC_ARCHIVE_BYTES,
     SEMANTIC_ARCHIVE_URL,
@@ -28,8 +26,10 @@ from ..models.semantic_model import (
     install_semantic_model,
     semantic_model_health,
 )
-from ..services.geo_query import GeoPhotoSelection, validate_photo_selection
-from ..services.visual_search import RESULT_DEPTH, PhotoSearchScope, VisualSearchError, VisualSearchService
+from ..services.geo_query import GeoPhotoSelection
+from ..services.visual_search import RESULT_DEPTH, VisualSearchError, VisualSearchService
+from . import library
+from .visual_search import PhotoPersonName, VisualSearchOptions, _with_photo_names, photo_search_scope
 
 logger = logging.getLogger(__name__)
 
@@ -61,27 +61,10 @@ class SemanticQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1, max_length=256)
     album_id: str | None = None
+    person_names: tuple[PhotoPersonName, ...] = Field(default=(), max_length=200)
     from_date: date | None = None
     to_date: date | None = None
     favorites_only: bool = False
-
-
-def _scope(body: SemanticQuery) -> PhotoSearchScope | None:
-    selection = GeoPhotoSelection(
-        album_id=body.album_id,
-        from_date=body.from_date,
-        to_date=body.to_date,
-        favorites_only=body.favorites_only,
-    )
-    try:
-        validate_photo_selection(selection)
-    except ValueError as error:
-        raise HTTPException(422, str(error)) from error
-    return (
-        PhotoSearchScope(selection)
-        if any((selection.album_id, selection.from_date, selection.to_date, selection.favorites_only))
-        else None
-    )
 
 
 def create_semantic_search_router(service: VisualSearchService, data_root: Path) -> APIRouter:
@@ -169,7 +152,15 @@ def create_semantic_search_router(service: VisualSearchService, data_root: Path)
         if not query_slot.acquire(blocking=False):
             raise HTTPException(409, "Eine Suche nach Beschreibungen läuft bereits. Versuche es gleich erneut.")
         try:
-            eligible = _scope(body)
+            eligible = photo_search_scope(
+                GeoPhotoSelection(
+                    album_id=body.album_id,
+                    from_date=body.from_date,
+                    to_date=body.to_date,
+                    favorites_only=body.favorites_only,
+                ),
+                person_names=body.person_names,
+            )
             library.get_generation(generation)
             result = service.search_text(text, limit=RESULT_DEPTH, eligible_ids=eligible)
             result = _with_photo_names(service, result, generation)

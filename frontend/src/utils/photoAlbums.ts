@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { API_BASE, apiFetch, readApiError } from "./api";
+import { API_BASE, apiFetch, readApiError, requestJson } from "./api";
 import { useApiResource } from "../hooks/useApiResource";
 import type { GeoPhotoSelection } from "./geoPhotoSelection";
 
@@ -25,7 +25,7 @@ export interface AlbumJourney {
   departure_included?: boolean;
 }
 
-export type AlbumPhotos = { image_ids: readonly number[] } | { selection: GeoPhotoSelection };
+export type AlbumPhotos = { image_ids: readonly number[]; expected_library_id?: string };
 
 const albumsEvent = "face-manager:albums-changed";
 
@@ -48,6 +48,18 @@ async function albumRequest<Result>(
 
 export const fetchPhotoAlbums = (signal?: AbortSignal) =>
   albumRequest<{ albums: PhotoAlbum[] }>("", "Die Alben konnten nicht geladen werden.", { signal });
+
+export const snapshotAlbumPhotos = (selection: GeoPhotoSelection, signal: AbortSignal) =>
+  requestJson<Required<AlbumPhotos>>(
+    `${API_BASE}/albums/photo-selection`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(selection),
+      signal,
+    },
+    "Die Fotoauswahl konnte nicht geladen werden.",
+  );
 
 export const createPhotoAlbum = (name: string, photos?: AlbumPhotos, journey?: AlbumJourney) =>
   albumRequest<PhotoAlbum>("", "Das Album konnte nicht erstellt werden.", {
