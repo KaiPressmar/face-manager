@@ -15,6 +15,7 @@ from PIL import Image
 from backend import app
 from backend.api import library
 from backend.db import schema
+from backend.services import library_recovery, library_restore
 from backend.services import preview_cache_budget as budget
 from backend.services.import_queue import ImportJob, ImportJobRepository, ImportQueue
 from backend.tests.router_endpoints import image_rename_endpoints
@@ -160,14 +161,14 @@ class DatabaseRestoreTest(unittest.TestCase):
             self.assertEqual(index_epoch_at(incoming), before)
             self._isolate_restore(patches, current)
             patches.enter_context(patch.object(app, "init_db"))
-            commit_restore = app.commit_restore
+            commit_restore = library_restore.commit_restore
 
             def commit_with_rotated_epoch(path):
                 self.assertTrue(library.restoring)
                 self.assertNotEqual(index_epoch_at(path), before)
                 return commit_restore(path)
 
-            commit = patches.enter_context(patch.object(app, "commit_restore", side_effect=commit_with_rotated_epoch))
+            commit = patches.enter_context(patch.object(library_restore, "commit_restore", side_effect=commit_with_rotated_epoch))
             self.assertEqual(app.api_import_database(incoming.read_bytes()), {"status": "imported"})
             commit.assert_called_once_with(current)
             self.assertNotEqual(index_epoch_at(current), before)
@@ -442,7 +443,7 @@ class DatabaseRestoreTest(unittest.TestCase):
             backup, = current.parent.glob("*.pre-import-backup-*.sqlite")
             self.assertEqual(marker_at(backup), "old")
             self.assertIn(str(backup), raised.exception.detail)
-            self.assertTrue(app.has_pending_restore(current))
+            self.assertTrue(library_recovery.has_pending_restore(current))
             self.assertTrue(library.recovery_required)
             with self.assertRaises(HTTPException) as unavailable:
                 app.api_library_identity(Response())
@@ -463,10 +464,10 @@ class DatabaseRestoreTest(unittest.TestCase):
                 app.api_import_database(incoming.read_bytes())
 
             self.assertTrue(library.recovery_required)
-            self.assertTrue(app.has_pending_restore(current))
+            self.assertTrue(library_recovery.has_pending_restore(current))
             self.assertEqual(app.api_import_database(incoming.read_bytes()), {"status": "imported"})
             self.assertFalse(library.recovery_required)
-            self.assertFalse(app.has_pending_restore(current))
+            self.assertFalse(library_recovery.has_pending_restore(current))
             self.assertEqual(marker_at(current), "new")
             self.assertEqual(marker_at(app._latest_restore_backup()), "old")
             self.assertFalse(app.person_suggestion_worker.running)
@@ -483,7 +484,7 @@ class DatabaseRestoreTest(unittest.TestCase):
             make_database(incoming, "external")
             self._isolate_restore(patches, current)
             patches.enter_context(patch.object(app, "init_db"))
-            app.arm_restore(current, previous, app.validate_database_file)
+            library_recovery.arm_restore(current, previous, app.validate_database_file)
             marker = root / "database.sqlite.restore-recovery.json"
             saved_marker = marker.read_bytes()
             previous.unlink()
