@@ -23,8 +23,9 @@ class _FavoritesBody(BaseModel):
     library_id: str | None = None
 
 
-def _favorite_call(image_ids: list[int], favorite: bool, *, require_photo: bool = False,
-                   library_id: str | None = None) -> tuple[dict, int]:
+def _favorite_call(
+    image_ids: list[int], favorite: bool, *, require_photo: bool = False, library_id: str | None = None
+) -> tuple[dict, int]:
     generation = library.get_generation()
     # The database restore takes the same operation lock before it replaces
     # the library. A write cannot commit into a newly imported database.

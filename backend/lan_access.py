@@ -28,9 +28,7 @@ from .lan_transport import TransportSession, start_transport
 
 logger = logging.getLogger(__name__)
 
-_PRIVATE_NETWORKS = tuple(
-    ipaddress.IPv4Network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
-)
+_PRIVATE_NETWORKS = tuple(ipaddress.IPv4Network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 _TARGET = re.compile(
     r"#/(?:bilder(?:/foto/[1-9][0-9]{0,17})?|"
     r"gesichter-pruefen/(?:verzeichnis|person/[1-9][0-9]{0,17})|weltkarte(?:/foto/[1-9][0-9]{0,17})?)"
@@ -52,9 +50,9 @@ _PAIR_PATHS = {
 
 
 def _private_interface(interface: ipaddress.IPv4Interface) -> bool:
-    return (
-        any(interface.network.subnet_of(network) for network in _PRIVATE_NETWORKS)
-        and interface.ip not in (interface.network.network_address, interface.network.broadcast_address)
+    return any(interface.network.subnet_of(network) for network in _PRIVATE_NETWORKS) and interface.ip not in (
+        interface.network.network_address,
+        interface.network.broadcast_address,
     )
 
 
@@ -93,7 +91,11 @@ class LanConfig:
         local_test = value.scheme == "http" and value.hostname == "127.0.0.1"
         if (
             (value.scheme != "https" and not local_test)
-            or not value.hostname or value.username or value.password or value.query or value.fragment
+            or not value.hostname
+            or value.username
+            or value.password
+            or value.query
+            or value.fragment
         ):
             raise ValueError("Die Verbindungsseite braucht eine feste HTTPS-Adresse.")
         return f"{value.scheme}://{value.netloc}"
@@ -157,7 +159,9 @@ class _TokenRequest(BaseModel):
 
 def _iso(timestamp: float) -> str:
     # Wall-clock corrections update the displayed time without extending a session.
-    return datetime.fromtimestamp(time.time() + timestamp - time.monotonic(), timezone.utc).isoformat(timespec="seconds")
+    return datetime.fromtimestamp(time.time() + timestamp - time.monotonic(), timezone.utc).isoformat(
+        timespec="seconds"
+    )
 
 
 def _device_name(agent: str) -> str:
@@ -259,10 +263,14 @@ class LanAccess:
             now = time.monotonic()
             result["expiresAt"] = _iso(self._expires)
             if self._invitation and self._invitation.expires > now:
-                fragment = urlencode({
-                    "einladung": self._invitation.token, "host": str(self._config.interface.ip),
-                    "port": self._server.port, "pin": self._pin,
-                })
+                fragment = urlencode(
+                    {
+                        "einladung": self._invitation.token,
+                        "host": str(self._config.interface.ip),
+                        "port": self._server.port,
+                        "pin": self._pin,
+                    }
+                )
                 result["invitation"] = {
                     "url": f"{self._config.bootstrap_url}#{fragment}",
                     "expiresAt": _iso(self._invitation.expires),
@@ -274,7 +282,8 @@ class LanAccess:
             ]
             result["devices"] = [
                 {
-                    "id": device.id, "name": device.name,
+                    "id": device.id,
+                    "name": device.name,
                     "connected": not device.connection.closed and now - device.last_seen < _PRESENCE_SECONDS,
                     "lastSeenAt": _iso(device.last_seen),
                 }
@@ -408,7 +417,9 @@ class LanAccess:
 
     def _create_invitation_locked(self, target: str | None) -> None:
         target = target if target and _TARGET.fullmatch(target) else "#/bilder"
-        self._invitation = _Invitation(secrets.token_urlsafe(32), target, min(self._expires, time.monotonic() + _INVITE_SECONDS))
+        self._invitation = _Invitation(
+            secrets.token_urlsafe(32), target, min(self._expires, time.monotonic() + _INVITE_SECONDS)
+        )
 
     async def _start(self, target: str | None) -> dict:
         async with self._control:
@@ -480,7 +491,7 @@ class LanAccess:
                 server.end_sessions()
                 # Admission is already stopped. Let the encrypted notice leave
                 # the socket before closing it.
-                await asyncio.sleep(.15)
+                await asyncio.sleep(0.15)
             finally:
                 server.close()
 
@@ -510,15 +521,21 @@ class LanAccess:
                 raise HTTPException(429, "Zu viele Verbindungsversuche.")
             invite = self._invitation
             if (
-                connection.closed or not self._active_locked() or invite is None
-                or invite.expires <= time.monotonic() or not secrets.compare_digest(data.token, invite.token)
+                connection.closed
+                or not self._active_locked()
+                or invite is None
+                or invite.expires <= time.monotonic()
+                or not secrets.compare_digest(data.token, invite.token)
             ):
                 raise HTTPException(401, "Die Einladung ist abgelaufen.")
             if connection.pending_token or connection.device_id or len(self._pending) >= _MAX_DEVICES:
                 raise HTTPException(429, "Es warten bereits mehrere Geräte auf eine Bestätigung.")
             pending = _Pending(
-                secrets.token_urlsafe(12), _device_name(connection.user_agent),
-                f"{secrets.randbelow(1_000_000):06d}", invite.target, invite.expires,
+                secrets.token_urlsafe(12),
+                _device_name(connection.user_agent),
+                f"{secrets.randbelow(1_000_000):06d}",
+                invite.target,
+                invite.expires,
             )
             pending_token = secrets.token_urlsafe(24)
             self._pending[pending_token] = pending
@@ -540,8 +557,12 @@ class LanAccess:
             if pending.state == "rejected":
                 raise HTTPException(403, "Der Computer hat die Verbindung abgelehnt.")
             device = _Device(
-                secrets.token_urlsafe(12), pending.name, pending.target, time.monotonic(),
-                connection, secrets.token_urlsafe(32),
+                secrets.token_urlsafe(12),
+                pending.name,
+                pending.target,
+                time.monotonic(),
+                connection,
+                secrets.token_urlsafe(32),
             )
             self._devices[device.id] = device
             connection.device_id = device.id
@@ -555,7 +576,12 @@ class LanAccess:
             if connection.closed or connection.pending_token or connection.device_id or not self._active_locked():
                 raise HTTPException(401, "Die Gerätefreigabe ist beendet.")
             device = next(
-                (device for device in self._devices.values() if secrets.compare_digest(data.token, device.resume_token)), None,
+                (
+                    device
+                    for device in self._devices.values()
+                    if secrets.compare_digest(data.token, device.resume_token)
+                ),
+                None,
             )
             if device is None:
                 raise HTTPException(401, "Die Gerätefreigabe ist beendet.")
@@ -593,7 +619,8 @@ class LanAccess:
         path, _, query = target.partition("?")
         if (
             method not in {"GET", "POST", "PUT", "DELETE"}
-            or not path.isascii() or not query.isascii()
+            or not path.isascii()
+            or not query.isascii()
             or re.fullmatch(r"/api/lan/[a-z0-9/-]+", path) is None
             or len(target) > 1024
         ):
@@ -636,9 +663,17 @@ class LanAccess:
                 body.extend(chunk)
 
         scope = {
-            "type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"}, "http_version": "3",
-            "method": method, "scheme": "https", "path": path, "root_path": "", "query_string": query.encode(),
-            "client": (connection.peer, 0), "server": ("lan", 0), "headers": [(b"content-type", b"application/json")],
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.4"},
+            "http_version": "3",
+            "method": method,
+            "scheme": "https",
+            "path": path,
+            "root_path": "",
+            "query_string": query.encode(),
+            "client": (connection.peer, 0),
+            "server": ("lan", 0),
+            "headers": [(b"content-type", b"application/json")],
             "state": {"lan_transport": connection, "lan_session_id": device.id if device else None},
         }
         try:

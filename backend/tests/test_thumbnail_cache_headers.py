@@ -62,7 +62,10 @@ class ThumbnailEndpointCacheTest(unittest.IsolatedAsyncioTestCase):
         for target, value in (
             ("get_image_preview_source", lambda _id: dict(self.source) if self.source else None),
             ("get_cached_image_thumbnail", lambda *_args: self.thumbnail),
-            ("get_face_preview_source", lambda _id: {**self.source, "bbox_x": 0, "bbox_y": 0, "bbox_w": 2, "bbox_h": 2}),
+            (
+                "get_face_preview_source",
+                lambda _id: {**self.source, "bbox_x": 0, "bbox_y": 0, "bbox_w": 2, "bbox_h": 2},
+            ),
             ("get_cached_face_thumbnail", lambda *_args: self.thumbnail),
         ):
             patcher = patch.object(app, target, side_effect=value)
@@ -109,8 +112,9 @@ class ThumbnailEndpointCacheTest(unittest.IsolatedAsyncioTestCase):
 
 class ThumbnailVersionPayloadTest(unittest.TestCase):
     def test_photo_and_map_payloads_name_the_thumbnail_version(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(
-            schema, "DB_PATH", str(Path(folder) / "library.sqlite")
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(schema, "DB_PATH", str(Path(folder) / "library.sqlite")),
         ):
             storage.app_cache.clear()
             self.addCleanup(storage.app_cache.clear)
@@ -157,8 +161,9 @@ class ThumbnailVersionPayloadTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             self._library(folder, ((1, "a" * 64), (2, None)))
             covered = albums.create_album("Urlaub", image_ids=[1, 2])
-            self.assertEqual((covered["cover_image_id"], covered["cover_thumbnail_version"]),
-                             (1, photo_thumbnail_version("a" * 64)))
+            self.assertEqual(
+                (covered["cover_image_id"], covered["cover_thumbnail_version"]), (1, photo_thumbnail_version("a" * 64))
+            )
             plain = albums.create_album("Ohne Hash", image_ids=[2])
             self.assertIsNone(plain["cover_thumbnail_version"])
             empty = albums.create_album("Leer")
@@ -190,9 +195,17 @@ class ThumbnailVersionPayloadTest(unittest.TestCase):
                     with closing(schema.get_conn()) as conn:
                         yield conn
 
-            result = visual_api._with_photo_names(Service(), {"items": [
-                {"id": 1, "score": .9}, {"id": 2, "score": .8}, {"id": 3, "score": .7},
-            ]}, app.library.get_generation())
+            result = visual_api._with_photo_names(
+                Service(),
+                {
+                    "items": [
+                        {"id": 1, "score": 0.9},
+                        {"id": 2, "score": 0.8},
+                        {"id": 3, "score": 0.7},
+                    ]
+                },
+                app.library.get_generation(),
+            )
             self.assertEqual(
                 [(item["id"], item["filename"], item["thumbnail_version"]) for item in result["items"]],
                 [(1, "1.jpg", photo_thumbnail_version("a" * 64)), (2, "2.jpg", None)],

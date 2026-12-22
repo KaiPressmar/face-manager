@@ -1,6 +1,11 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { fetchPersonsRaw, onPersonsInvalidated } from "./api";
-import { type ClustersEvent, getVerifiedWorkspaceLibraryId, subscribeToTopic, subscribeToVerifiedLibraryIdentity } from "./events";
+import {
+  type ClustersEvent,
+  getVerifiedWorkspaceLibraryId,
+  subscribeToTopic,
+  subscribeToVerifiedLibraryIdentity,
+} from "./events";
 import { personListChanged } from "./personEvents";
 import { PersonIndex, toPersonRecord, type PersonRecord } from "./personNameCore";
 
@@ -42,25 +47,31 @@ function runLoad(): Promise<PersonRecord[]> {
     return inflight;
   }
   const current = generation;
-  const request: Promise<PersonRecord[]> = fetchPersonsRaw().then(({ items, revision }) => {
-    if (current !== generation) return snapshot.index.persons as PersonRecord[];
-    const records = items.filter((item) => item && typeof item.name === "string").map(toPersonRecord);
-    loadedLibraryId = getVerifiedWorkspaceLibraryId();
-    loadedRevision = revision;
-    publish({ index: new PersonIndex(records), ready: true });
-    return records;
-  }).catch((error) => {
-    // Show full names instead of waiting forever; the next event retries.
-    if (current === generation && !snapshot.ready) publish({ index: snapshot.index, ready: true });
-    throw error;
-  }).finally(() => {
-    if (inflight === request) inflight = null;
-    // A stale request leaves the flag to the current library's request.
-    if (dirty && current === generation) {
-      dirty = false;
-      void runLoad().catch(() => undefined);
-    }
-  });
+  const request: Promise<PersonRecord[]> = fetchPersonsRaw()
+    .then(({ items, revision }) => {
+      if (current !== generation) return snapshot.index.persons as PersonRecord[];
+      const records = items
+        .filter((item) => item && typeof item.name === "string")
+        .map(toPersonRecord);
+      loadedLibraryId = getVerifiedWorkspaceLibraryId();
+      loadedRevision = revision;
+      publish({ index: new PersonIndex(records), ready: true });
+      return records;
+    })
+    .catch((error) => {
+      // Show full names instead of waiting forever; the next event retries.
+      if (current === generation && !snapshot.ready)
+        publish({ index: snapshot.index, ready: true });
+      throw error;
+    })
+    .finally(() => {
+      if (inflight === request) inflight = null;
+      // A stale request leaves the flag to the current library's request.
+      if (dirty && current === generation) {
+        dirty = false;
+        void runLoad().catch(() => undefined);
+      }
+    });
   inflight = request;
   return request;
 }
@@ -92,7 +103,9 @@ export function startPersonStore(): void {
       if (loadedLibraryId !== undefined && loadedLibraryId !== id) resetForLibrary();
       void runLoad().catch(() => undefined);
     }),
-    onPersonsInvalidated(() => { if (started) void runLoad().catch(() => undefined); }),
+    onPersonsInvalidated(() => {
+      if (started) void runLoad().catch(() => undefined);
+    }),
   ];
   void runLoad().catch(() => undefined);
 }
@@ -108,7 +121,9 @@ export function stopPersonStore(): void {
 function subscribe(listener: () => void) {
   startPersonStore();
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 const getSnapshot = () => snapshot;

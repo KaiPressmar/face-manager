@@ -5,7 +5,11 @@ const margin = 12;
 const gap = 14;
 const padding = 4;
 
-interface LayoutViewport { width: number; height: number; scale: number }
+interface LayoutViewport {
+  width: number;
+  height: number;
+  scale: number;
+}
 
 function visibleBounds(target: HTMLElement, { width, height, scale }: LayoutViewport) {
   const rect = target.getBoundingClientRect();
@@ -13,7 +17,11 @@ function visibleBounds(target: HTMLElement, { width, height, scale }: LayoutView
   let top = Math.max(0, rect.top / scale);
   let right = Math.min(width, rect.right / scale);
   let bottom = Math.min(height, rect.bottom / scale);
-  for (let parent = target.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+  for (
+    let parent = target.parentElement;
+    parent && parent !== document.body;
+    parent = parent.parentElement
+  ) {
     const { overflowX, overflowY } = getComputedStyle(parent);
     if (overflowX === "visible" && overflowY === "visible") continue;
     const bounds = parent.getBoundingClientRect();
@@ -35,22 +43,38 @@ function visibleBounds(target: HTMLElement, { width, height, scale }: LayoutView
   };
 }
 
-function placeCard(card: HTMLElement, target: NonNullable<ReturnType<typeof visibleBounds>>, viewport: LayoutViewport) {
+function placeCard(
+  card: HTMLElement,
+  target: NonNullable<ReturnType<typeof visibleBounds>>,
+  viewport: LayoutViewport,
+) {
   const width = card.offsetWidth;
   const fullHeight = Math.min(card.scrollHeight + 2, viewport.height - 2 * margin);
-  const centeredLeft = Math.max(margin, Math.min(viewport.width - margin - width, (target.left + target.right - width) / 2));
+  const centeredLeft = Math.max(
+    margin,
+    Math.min(viewport.width - margin - width, (target.left + target.right - width) / 2),
+  );
   const belowTop = target.bottom + gap;
   const below = viewport.height - margin - belowTop;
   const above = target.top - gap - margin;
   if (below >= fullHeight) return { left: centeredLeft, top: belowTop, maxHeight: below };
-  if (above >= fullHeight) return { left: centeredLeft, top: target.top - gap - fullHeight, maxHeight: above };
+  if (above >= fullHeight)
+    return { left: centeredLeft, top: target.top - gap - fullHeight, maxHeight: above };
 
   const sideTop = Math.max(margin, Math.min(viewport.height - margin - fullHeight, target.top));
   if (viewport.width - margin - target.right - gap >= width) {
-    return { left: target.right + gap, top: sideTop, maxHeight: viewport.height - margin - sideTop };
+    return {
+      left: target.right + gap,
+      top: sideTop,
+      maxHeight: viewport.height - margin - sideTop,
+    };
   }
   if (target.left - gap - margin >= width) {
-    return { left: target.left - gap - width, top: sideTop, maxHeight: viewport.height - margin - sideTop };
+    return {
+      left: target.left - gap - width,
+      top: sideTop,
+      maxHeight: viewport.height - margin - sideTop,
+    };
   }
 
   // On compact screens the card scrolls in the larger space beside the target.
@@ -82,16 +106,29 @@ export function useHelpSpotlight(
       if (!shell || !overlay || !panel || !frame) return;
       animation = 0;
       const scale = workspaceLayoutScale();
-      const viewport = { width: window.innerWidth / scale, height: window.innerHeight / scale, scale };
-      const candidates = anchors.flatMap((anchor) => Array.from(shell.querySelectorAll<HTMLElement>(`[data-help-anchor="${anchor}"]`)))
-        .filter((element) => element.getClientRects().length > 0 && element.checkVisibility?.() !== false
-          && getComputedStyle(element).visibility === "visible" && !element.closest('[hidden], [aria-hidden="true"]'));
+      const viewport = {
+        width: window.innerWidth / scale,
+        height: window.innerHeight / scale,
+        scale,
+      };
+      const candidates = anchors
+        .flatMap((anchor) =>
+          Array.from(shell.querySelectorAll<HTMLElement>(`[data-help-anchor="${anchor}"]`)),
+        )
+        .filter(
+          (element) =>
+            element.getClientRects().length > 0 &&
+            element.checkVisibility?.() !== false &&
+            getComputedStyle(element).visibility === "visible" &&
+            !element.closest('[hidden], [aria-hidden="true"]'),
+        );
       const next = candidates[0];
       if (target !== next) {
         if (target) resize.unobserve(target);
         if (next) {
           resize.observe(next);
-          if (!visibleBounds(next, viewport)) next.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+          if (!visibleBounds(next, viewport))
+            next.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
         }
         target = next;
       }
@@ -119,8 +156,12 @@ export function useHelpSpotlight(
     resize.observe(shell);
     resize.observe(panel);
     const mutations = new MutationObserver(schedule);
-    mutations.observe(shell, { childList: true, subtree: true, attributes: true,
-      attributeFilter: ["class", "style", "hidden", "open", "aria-hidden", "data-help-anchor"] });
+    mutations.observe(shell, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["class", "style", "hidden", "open", "aria-hidden", "data-help-anchor"],
+    });
     document.addEventListener("scroll", schedule, true);
     window.addEventListener("resize", schedule);
     update();

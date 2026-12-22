@@ -1,6 +1,22 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, createElement, type ReactNode } from "react";
-import { getVerifiedWorkspaceLibraryId, subscribeToVerifiedLibraryIdentity } from "../../utils/events";
-import { fetchSemanticSearchStatus, type SemanticModelOperation, type SemanticSearchStatus } from "./semanticSearchApi";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  createElement,
+  type ReactNode,
+} from "react";
+import {
+  getVerifiedWorkspaceLibraryId,
+  subscribeToVerifiedLibraryIdentity,
+} from "../../utils/events";
+import {
+  fetchSemanticSearchStatus,
+  type SemanticModelOperation,
+  type SemanticSearchStatus,
+} from "./semanticSearchApi";
 
 const STATUS_POLL_MS = 4000;
 const MAX_STATUS_RETRY_MS = 30000;
@@ -31,17 +47,21 @@ function useSemanticSearchController() {
     return () => setListeners((count) => count - 1);
   }, []);
 
-  useEffect(() => subscribeToVerifiedLibraryIdentity((id) => {
-    if (libraryId.current === id) return;
-    const previouslyKnown = libraryId.current !== undefined;
-    libraryId.current = id;
-    if (!previouslyKnown) return;
-    readRequest.current?.abort();
-    setStatus(undefined);
-    setError("");
-    setActionError("");
-    retry();
-  }), [retry]);
+  useEffect(
+    () =>
+      subscribeToVerifiedLibraryIdentity((id) => {
+        if (libraryId.current === id) return;
+        const previouslyKnown = libraryId.current !== undefined;
+        libraryId.current = id;
+        if (!previouslyKnown) return;
+        readRequest.current?.abort();
+        setStatus(undefined);
+        setError("");
+        setActionError("");
+        retry();
+      }),
+    [retry],
+  );
 
   useEffect(() => {
     if (!observed || (busy && !trackingModel)) return;
@@ -60,12 +80,21 @@ function useSemanticSearchController() {
         setStatus(next);
         setError("");
         retryDelay = STATUS_POLL_MS;
-        if (trackingModel || next.model_operation || (next.enabled && !next.paused && next.state !== "unavailable")) {
-          timer = window.setTimeout(() => void read(), trackingModel || next.model_operation ? 750 : STATUS_POLL_MS);
+        if (
+          trackingModel ||
+          next.model_operation ||
+          (next.enabled && !next.paused && next.state !== "unavailable")
+        ) {
+          timer = window.setTimeout(
+            () => void read(),
+            trackingModel || next.model_operation ? 750 : STATUS_POLL_MS,
+          );
         }
       } catch (failure) {
         if (controller.signal.aborted) return;
-        setError(failure instanceof Error ? failure.message : "Status konnte nicht geladen werden.");
+        setError(
+          failure instanceof Error ? failure.message : "Status konnte nicht geladen werden.",
+        );
         timer = window.setTimeout(() => void read(), retryDelay);
         retryDelay = Math.min(retryDelay * 2, MAX_STATUS_RETRY_MS);
       }
@@ -98,9 +127,14 @@ function useSemanticSearchController() {
       return true;
     } catch (failure) {
       readRequest.current?.abort();
-      const message = failure instanceof Error ? failure.message : "Die Änderung konnte nicht gespeichert werden.";
+      const message =
+        failure instanceof Error
+          ? failure.message
+          : "Die Änderung konnte nicht gespeichert werden.";
       if (model) {
-        setStatus((current) => current?.model_operation ? { ...current, model_operation: undefined } : current);
+        setStatus((current) =>
+          current?.model_operation ? { ...current, model_operation: undefined } : current,
+        );
         setModelActivity({ method: model, state: "failed", error: message });
       }
       if (!startingLibrary || libraryId.current === startingLibrary) setActionError(message);
@@ -114,11 +148,23 @@ function useSemanticSearchController() {
 
   const operation = status?.model_operation;
   const displayedActivity: ModelActivity | undefined = operation
-    ? { method: operation.method, state: "running", operation } : modelActivity;
-  return { status, error, actionError, busy: busy || Boolean(operation), change, retry, observe, modelActivity: displayedActivity };
+    ? { method: operation.method, state: "running", operation }
+    : modelActivity;
+  return {
+    status,
+    error,
+    actionError,
+    busy: busy || Boolean(operation),
+    change,
+    retry,
+    observe,
+    modelActivity: displayedActivity,
+  };
 }
 
-const SemanticSearchContext = createContext<ReturnType<typeof useSemanticSearchController> | null>(null);
+const SemanticSearchContext = createContext<ReturnType<typeof useSemanticSearchController> | null>(
+  null,
+);
 
 export function SemanticSearchStatusProvider({ children }: { children: ReactNode }) {
   const controller = useSemanticSearchController();
@@ -137,6 +183,6 @@ export function useSemanticModelActivity() {
 
 export function useSemanticSearchStatus(active = true) {
   const { observe, ...state } = useSemanticSearchContext();
-  useEffect(() => active ? observe() : undefined, [active, observe]);
+  useEffect(() => (active ? observe() : undefined), [active, observe]);
   return state;
 }

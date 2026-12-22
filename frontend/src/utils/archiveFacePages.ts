@@ -5,7 +5,10 @@
  */
 import type { FaceReviewGroupDetails } from "./api";
 
-export type FetchArchivePage = (page: { offset: number; limit: number }) => Promise<FaceReviewGroupDetails | null>;
+export type FetchArchivePage = (page: {
+  offset: number;
+  limit: number;
+}) => Promise<FaceReviewGroupDetails | null>;
 
 /** Faces still missing after the loaded pages; 0 when the queue came in one piece. */
 export function missingArchiveFaces(details: FaceReviewGroupDetails | null | undefined) {
@@ -28,7 +31,8 @@ export async function loadArchiveFaces(
     const page = await fetchPage({ offset: details?.faces.length ?? 0, limit: pageSize });
     if (!page) return details;
     if (page.total === undefined) return page;
-    if (page.faces.length === 0) return { ...page, faces: details?.faces ?? [], total: details?.faces.length ?? 0 };
+    if (page.faces.length === 0)
+      return { ...page, faces: details?.faces ?? [], total: details?.faces.length ?? 0 };
     if (!details) {
       details = page;
       continue;

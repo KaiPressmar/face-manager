@@ -49,10 +49,13 @@ def count_pending_faces(conn, space: str) -> int:
 
 def pending_image_ids(conn, space: str, after_id: int, limit: int) -> list[int]:
     """Return photos with faces outside ``space`` in image order."""
-    return [row[0] for row in conn.execute(
-        f"SELECT DISTINCT image_id FROM face WHERE image_id > ? AND {_PENDING} ORDER BY image_id LIMIT ?",
-        (after_id, space, limit),
-    )]
+    return [
+        row[0]
+        for row in conn.execute(
+            f"SELECT DISTINCT image_id FROM face WHERE image_id > ? AND {_PENDING} ORDER BY image_id LIMIT ?",
+            (after_id, space, limit),
+        )
+    ]
 
 
 def _box(row) -> tuple[float, float, float, float] | None:
@@ -76,8 +79,11 @@ def box_iou(first, second) -> float:
 def match_faces(stored: dict[int, tuple], detected: list[tuple]) -> dict[int, int]:
     """Pair stored and detected boxes one-to-one, greedily by descending IoU."""
     pairs = sorted(
-        ((box_iou(box, candidate), face_id, index)
-         for face_id, box in stored.items() for index, candidate in enumerate(detected)),
+        (
+            (box_iou(box, candidate), face_id, index)
+            for face_id, box in stored.items()
+            for index, candidate in enumerate(detected)
+        ),
         key=lambda pair: (-pair[0], pair[1], pair[2]),
     )
     matches: dict[int, int] = {}
@@ -126,12 +132,19 @@ class EmbeddingRefresh:
     """A low-priority, resumable worker that yields to imports and user work."""
 
     def __init__(
-        self, *, get_model: Callable, generation: Callable, write_lock,
-        work_slot=lambda: nullcontext(True), model_slot=try_face_processing_slot,
-        activities=None, on_batch: Callable[[list[int]], None] | None = None,
+        self,
+        *,
+        get_model: Callable,
+        generation: Callable,
+        write_lock,
+        work_slot=lambda: nullcontext(True),
+        model_slot=try_face_processing_slot,
+        activities=None,
+        on_batch: Callable[[list[int]], None] | None = None,
         on_unavailable: Callable[[str], None] | None = None,
         source_available: Callable[[str], bool] = lambda _path: True,
-        batch_size: int = _BATCH_IMAGES, retry_seconds: float = _RETRY_SECONDS,
+        batch_size: int = _BATCH_IMAGES,
+        retry_seconds: float = _RETRY_SECONDS,
     ):
         self._get_model = get_model
         self._generation = generation
@@ -225,7 +238,7 @@ class EmbeddingRefresh:
                         continue
                     with self._work_slot() as admitted:
                         if not admitted:
-                            self._wait(.25)
+                            self._wait(0.25)
                             continue
                         with closing(get_conn()) as conn:
                             batch = pending_image_ids(conn, state.space, after_id, self._batch_size)
@@ -239,12 +252,12 @@ class EmbeddingRefresh:
                         continue
                     changed = self._refresh_batch(state, batch, deferred, generation)
                     if changed is None:
-                        self._wait(.25)
+                        self._wait(0.25)
                         continue
                     after_id = changed[1]
                     if changed[0] and self._on_batch is not None:
                         self._on_batch(changed[0])
-                    self._wait(.05)
+                    self._wait(0.05)
                 except Exception:
                     # A library switch, an unavailable model or writer
                     # contention ends this pass. Pending faces stay recorded.
@@ -308,16 +321,20 @@ class EmbeddingRefresh:
     def _snapshot(self, image_id: int, space: str):
         with closing(get_conn()) as conn:
             image = conn.execute(
-                "SELECT content_hash, exif_orientation, raw_width, raw_height FROM image WHERE id = ?", (image_id,),
+                "SELECT content_hash, exif_orientation, raw_width, raw_height FROM image WHERE id = ?",
+                (image_id,),
             ).fetchone()
             if image is None:
                 return None, [], []
-            paths = [row[0] for row in conn.execute(
-                """SELECT l.path FROM image_location l JOIN image i ON i.id = l.image_id
+            paths = [
+                row[0]
+                for row in conn.execute(
+                    """SELECT l.path FROM image_location l JOIN image i ON i.id = l.image_id
                    WHERE l.image_id = ? AND COALESCE(l.content_hash, i.content_hash) = i.content_hash
                    ORDER BY l.id""",
-                (image_id,),
-            )]
+                    (image_id,),
+                )
+            ]
             faces = conn.execute(
                 f"""SELECT id, bbox_x, bbox_y, bbox_w, bbox_h, ({_PENDING}) AS pending
                     FROM face WHERE image_id = ? ORDER BY id""",
@@ -377,8 +394,11 @@ class EmbeddingRefresh:
                 # whole photo, for example when it is small. Retry its area.
                 nearby = _crop_detections(state.model, pixels, box, geometry)
                 nearby_match = match_faces(
-                    {other: other_box for other, other_box in stored.items()
-                     if other == face_id or other not in matches},
+                    {
+                        other: other_box
+                        for other, other_box in stored.items()
+                        if other == face_id or other not in matches
+                    },
                     [face["bbox"] for face in nearby],
                 ).get(face_id)
                 if nearby_match is not None:
@@ -462,10 +482,17 @@ class _Pass:
             if not self.processed and not self.unavailable:
                 return
             self.id = uuid4().hex
-        self.activities.update(BackgroundActivity(
-            self.id, EMBEDDING_REFRESH_ACTIVITY, status, self.processed,
-            max(self.total, self.processed), self.unavailable, finished_at,
-        ))
+        self.activities.update(
+            BackgroundActivity(
+                self.id,
+                EMBEDDING_REFRESH_ACTIVITY,
+                status,
+                self.processed,
+                max(self.total, self.processed),
+                self.unavailable,
+                finished_at,
+            )
+        )
 
     def finish(self, status: ActivityStatus) -> None:
         if self.activities is None or self.id is None:

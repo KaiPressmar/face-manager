@@ -4,8 +4,14 @@ import "./LoadingStatus.css";
 
 export default function LoadingStatus({ children }: { children: ReactNode }) {
   const animate = useDelayedFlag(true, 180);
-  return <p className="loading-status" role="status">
-    <span className="loading-status__indicator" aria-hidden="true" data-animate={animate || undefined} />
-    {children}
-  </p>;
+  return (
+    <p className="loading-status" role="status">
+      <span
+        className="loading-status__indicator"
+        aria-hidden="true"
+        data-animate={animate || undefined}
+      />
+      {children}
+    </p>
+  );
 }

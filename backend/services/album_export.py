@@ -55,8 +55,11 @@ def _decode_album_png(encoded: str) -> bytes:
         with Image.open(BytesIO(data), formats=("PNG",)) as image:
             width, height = image.size
             short, long = sorted((width, height))
-            ordinary_page = (_MIN_PAGE_EDGE <= short <= long <= _MAX_PAGE_EDGE
-                             and long <= 2 * short and width * height <= _MAX_PAGE_PIXELS)
+            ordinary_page = (
+                _MIN_PAGE_EDGE <= short <= long <= _MAX_PAGE_EDGE
+                and long <= 2 * short
+                and width * height <= _MAX_PAGE_PIXELS
+            )
             if not ordinary_page and (width, height) not in _SUPPORTED_SPREADS:
                 raise ValueError("Invalid album page dimensions")
             image.verify()
@@ -85,8 +88,11 @@ class AlbumPngExport:
 
     @staticmethod
     def _prepare_zip(pages: list[str]) -> BinaryIO:
-        if (not isinstance(pages, list) or not 2 <= len(pages) <= _MAX_ZIP_PAGES
-                or any(not isinstance(page, str) or not 0 < len(page) <= _MAX_ENCODED_LENGTH for page in pages)):
+        if (
+            not isinstance(pages, list)
+            or not 2 <= len(pages) <= _MAX_ZIP_PAGES
+            or any(not isinstance(page, str) or not 0 < len(page) <= _MAX_ENCODED_LENGTH for page in pages)
+        ):
             raise ValueError("Ein ZIP kann 2 bis 32 Albumseiten enthalten.")
         if sum(map(len, pages)) > 4 * ((_MAX_ZIP_PNG_BYTES + 2) // 3 + len(pages)):
             raise ValueError("Das ZIP ist zu groß. Speichere die Seiten einzeln.")

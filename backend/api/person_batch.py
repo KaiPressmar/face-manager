@@ -50,7 +50,11 @@ def create_person_batch_router(
         """List proposed unnamed faces per person, grouped by their current group."""
         generation = library.get_generation()
         result = get_person_batch_suggestions(
-            person_id=person_id, limit=limit, offset=offset, group_limit=group_limit, group_offset=group_offset,
+            person_id=person_id,
+            limit=limit,
+            offset=offset,
+            group_limit=group_limit,
+            group_offset=group_offset,
         )
         library.get_generation(generation)
         if not result["reviewable"]:
@@ -70,22 +74,32 @@ def create_person_batch_router(
         if not isinstance(token, str) or not token:
             raise HTTPException(status_code=409, detail="Lade die Vorschläge neu und wähle die Gesichter erneut aus.")
         continue_history = data.get("continue_history")
-        if continue_history is not None and (not isinstance(continue_history, str) or not 0 < len(continue_history) <= 64):
+        if continue_history is not None and (
+            not isinstance(continue_history, str) or not 0 < len(continue_history) <= 64
+        ):
             raise HTTPException(status_code=400, detail="Der vorige Teilschritt ist ungültig.")
         try:
             history_action = None
-            with handle_sqlite_write_contention(), shared_library_preview.local_face_history_allowed() as history_available:
+            with (
+                handle_sqlite_write_contention(),
+                shared_library_preview.local_face_history_allowed() as history_available,
+            ):
                 accepted, cluster_ids, history_action = accept_person_batch(
-                    person_id, token, data.get("face_ids"),
+                    person_id,
+                    token,
+                    data.get("face_ids"),
                     record_history=data.get("record_history") is True and history_available,
                     continue_history=continue_history,
                 )
         except PersonSuggestionPhotoConflict as exc:
-            return JSONResponse(status_code=409, content={
-                "code": "person_suggestion_photo_conflict",
-                "detail": str(exc),
-                "conflicts": exc.conflicts,
-            })
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "code": "person_suggestion_photo_conflict",
+                    "detail": str(exc),
+                    "conflicts": exc.conflicts,
+                },
+            )
         except StalePersonBatchError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except (TypeError, ValueError) as exc:
@@ -94,7 +108,9 @@ def create_person_batch_router(
         mark_cluster_assignments_dirty("accept_person_batch_suggestions")
         notify_clusters_changed("accept_person_batch_suggestions")
         return {
-            "status": "ok", "accepted_count": accepted, "cluster_ids": cluster_ids,
+            "status": "ok",
+            "accepted_count": accepted,
+            "cluster_ids": cluster_ids,
             "history_action": history_action,
             "history_continued": bool(history_action and history_action.get("continued")),
         }

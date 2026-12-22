@@ -33,12 +33,15 @@ class LibraryWorkerStartTest(unittest.IsolatedAsyncioTestCase):
             await library_worker_start.start_workers_after_recovery(library, actions.start_workers)
 
         self.assertEqual(sleep.await_args_list, [call(0.25), call(0.25)])
-        self.assertEqual(actions.mock_calls, [
-            call.writer.acquire(blocking=False),
-            call.writer.acquire(blocking=False),
-            call.start_workers(),
-            call.writer.release(),
-        ])
+        self.assertEqual(
+            actions.mock_calls,
+            [
+                call.writer.acquire(blocking=False),
+                call.writer.acquire(blocking=False),
+                call.start_workers(),
+                call.writer.release(),
+            ],
+        )
 
     async def test_rechecks_both_recovery_flags_after_acquiring_the_writer(self):
         for changed_flag in ("restoring", "recovery_required"):

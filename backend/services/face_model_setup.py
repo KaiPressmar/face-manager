@@ -33,7 +33,9 @@ _install_lock = Lock()
 class FaceModelUnavailable(RuntimeError):
     """No supported local face model is available."""
 
-    def __init__(self, message: str = "Richte die Gesichtserkennung unter „Einstellungen → Daten und Wartung → Modelle“ ein."):
+    def __init__(
+        self, message: str = "Richte die Gesichtserkennung unter „Einstellungen → Daten und Wartung → Modelle“ ein."
+    ):
         super().__init__(message)
 
 
@@ -77,8 +79,12 @@ def weight_sha256(path: Path) -> str:
             cache = {}
         entry = cache.get(key)
         identity = list(weight_identity(path.stat()))
-        if (isinstance(entry, dict) and entry.get("identity") == identity
-                and isinstance(entry.get("sha256"), str) and re.fullmatch(r"[a-f0-9]{64}", entry["sha256"])):
+        if (
+            isinstance(entry, dict)
+            and entry.get("identity") == identity
+            and isinstance(entry.get("sha256"), str)
+            and re.fullmatch(r"[a-f0-9]{64}", entry["sha256"])
+        ):
             return entry["sha256"]
         digest, hashed_identity = _hash_weight_file(path)
         # Keep the cache small and never rely on it for incoming ZIP bytes.
@@ -141,8 +147,9 @@ def _legacy_custom_files(directory: Path) -> tuple[Path, ...]:
     # enters this location, and the known auxiliary models cannot serve either
     # of the two supported tasks.
     try:
-        return tuple(sorted(path for path in directory.glob("*.onnx")
-                            if path.is_file() and path.name not in _BUFFALO_UNUSED))
+        return tuple(
+            sorted(path for path in directory.glob("*.onnx") if path.is_file() and path.name not in _BUFFALO_UNUSED)
+        )
     except OSError:
         return ()
 
@@ -226,11 +233,16 @@ def _copy_verified_weights(archive: BinaryIO, destination: Path) -> None:
             for task, name in BUFFALO_WEIGHTS.items():
                 candidates = [info for info in members if info.filename in {name, f"buffalo_l/{name}"}]
                 if len(candidates) != 1:
-                    raise FaceModelImportError("Die ZIP-Datei muss beide unterstützten Modelldateien genau einmal enthalten.")
-                info, = candidates
+                    raise FaceModelImportError(
+                        "Die ZIP-Datei muss beide unterstützten Modelldateien genau einmal enthalten."
+                    )
+                (info,) = candidates
                 expected = _WEIGHT_BYTES[task]
-                if (info.file_size != expected or info.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
-                        or stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG)):
+                if (
+                    info.file_size != expected
+                    or info.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
+                    or stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG)
+                ):
                     raise FaceModelImportError("Die ZIP-Datei enthält eine unerwartete Modelldatei.")
                 digest = hashlib.sha256()
                 remaining = expected
@@ -242,7 +254,9 @@ def _copy_verified_weights(archive: BinaryIO, destination: Path) -> None:
                         file.write(block)
                         digest.update(block)
                     if remaining or digest.hexdigest() != PINNED_WEIGHT_SHA256[task]:
-                        raise FaceModelImportError("Die Dateien für die Gesichtserkennung stimmen nicht mit dem unterstützten Modell überein.")
+                        raise FaceModelImportError(
+                            "Die Dateien für die Gesichtserkennung stimmen nicht mit dem unterstützten Modell überein."
+                        )
                     file.flush()
                     os.fsync(file.fileno())
     except (BadZipFile, EOFError, NotImplementedError, RuntimeError, zlib.error) as error:

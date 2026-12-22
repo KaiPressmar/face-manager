@@ -47,6 +47,7 @@ class PersonActionHistoryTest(unittest.TestCase):
         """)
         with closing(schema.get_conn()) as connection, connection:
             from backend.services.person_names import sync_person_name_parts
+
             sync_person_name_parts(connection.cursor())
 
     def execute(self, sql):
@@ -75,7 +76,9 @@ class PersonActionHistoryTest(unittest.TestCase):
         history = app.api_face_action_history()
         action = history["redo"] if redo else history["undo"]
         payload = app._FaceActionReplay(
-            action_id=action["id"], revision=history["revision"], library_id=history["library_id"],
+            action_id=action["id"],
+            revision=history["revision"],
+            library_id=history["library_id"],
         )
         return (app.api_redo_face_action if redo else app.api_undo_face_action)(payload)
 
@@ -88,12 +91,21 @@ class PersonActionHistoryTest(unittest.TestCase):
         return conflict.exception.detail
 
     def rename(self, person_id, name, expected_name):
-        return person_endpoints()["api_rename_person"](person_id, {
-            "name": name, "first_name": None, "last_name": None, "nickname": name, "expected_name": expected_name,
-        })
+        return person_endpoints()["api_rename_person"](
+            person_id,
+            {
+                "name": name,
+                "first_name": None,
+                "last_name": None,
+                "nickname": name,
+                "expected_name": expected_name,
+            },
+        )
 
     def merge(self):
-        return person_endpoints()["api_rename_person"](1, {"name": "Thomas", "expected_target_person_id": 2, "expected_source_name": "Tom"})
+        return person_endpoints()["api_rename_person"](
+            1, {"name": "Thomas", "expected_target_person_id": 2, "expected_source_name": "Tom"}
+        )
 
     def test_rename_undo_and_redo_restore_every_name_field(self):
         original = self.person(1)
@@ -110,7 +122,9 @@ class PersonActionHistoryTest(unittest.TestCase):
         self.replay(redo=True)
         self.assertEqual(self.person(1), renamed)
 
-        plain = person_endpoints()["api_rename_person"](1, {"name": "Tommy", "expected_target_person_id": None, "expected_source_name": "Tom M."})
+        plain = person_endpoints()["api_rename_person"](
+            1, {"name": "Tommy", "expected_target_person_id": None, "expected_source_name": "Tom M."}
+        )
         self.assertEqual(plain["history_action"]["previous_name"], "Tom M.")
         split = self.person(1)
         self.replay()
@@ -125,10 +139,12 @@ class PersonActionHistoryTest(unittest.TestCase):
         self.execute("UPDATE person SET last_name = NULL WHERE id = 1;")
         self.replay()
         self.assertEqual(self.person(1)["name"], "Tom")
-        self.execute("DELETE FROM face_person_rejection WHERE person_id = 1; DELETE FROM shared_sync_person_link;"
-                     "DELETE FROM cluster_person_suggestion; UPDATE cluster SET person_id = NULL WHERE person_id = 1;"
-                     "UPDATE face_assignment_metadata SET trusted_person_id = NULL WHERE trusted_person_id = 1;"
-                     "DELETE FROM person WHERE id = 1;")
+        self.execute(
+            "DELETE FROM face_person_rejection WHERE person_id = 1; DELETE FROM shared_sync_person_link;"
+            "DELETE FROM cluster_person_suggestion; UPDATE cluster SET person_id = NULL WHERE person_id = 1;"
+            "UPDATE face_assignment_metadata SET trusted_person_id = NULL WHERE trusted_person_id = 1;"
+            "DELETE FROM person WHERE id = 1;"
+        )
         self.assert_conflict(redo=True)
 
     def test_undo_fails_cleanly_if_another_person_took_the_name(self):
@@ -193,9 +209,11 @@ class PersonActionHistoryTest(unittest.TestCase):
     def test_redo_merge_conflicts_if_new_references_would_be_dropped(self):
         self.merge()
         self.replay()
-        self.execute("INSERT INTO cluster(id, label, person_id) VALUES (12, NULL, 1);"
-                     "INSERT INTO face(id, image_id, cluster_id, review_status, bbox_x, bbox_y, bbox_w, bbox_h)"
-                     " VALUES (10, 2, 12, 'active', 80, 80, 10, 10);")
+        self.execute(
+            "INSERT INTO cluster(id, label, person_id) VALUES (12, NULL, 1);"
+            "INSERT INTO face(id, image_id, cluster_id, review_status, bbox_x, bbox_y, bbox_w, bbox_h)"
+            " VALUES (10, 2, 12, 'active', 80, 80, 10, 10);"
+        )
         self.assert_conflict(redo=True)
 
     def test_older_face_action_conflicts_while_the_rename_stands(self):
@@ -236,13 +254,18 @@ class PersonActionHistoryTest(unittest.TestCase):
         ):
             self.assertTrue(app.api_face_action_history()["blocked_reason"])
             with self.assertRaises(HTTPException) as guarded:
-                app.api_undo_face_action(app._FaceActionReplay(
-                    action_id=history["undo"]["id"], revision=history["revision"], library_id=history["library_id"],
-                ))
+                app.api_undo_face_action(
+                    app._FaceActionReplay(
+                        action_id=history["undo"]["id"],
+                        revision=history["revision"],
+                        library_id=history["library_id"],
+                    )
+                )
             self.assertEqual(guarded.exception.status_code, 409)
             self.assertNotIn("history_action", self.rename(1, "Tom B.", "Tom M."))
             merged = person_endpoints()["api_rename_person"](
-                1, {"name": "Thomas", "expected_target_person_id": 2, "expected_source_name": "Tom B."},
+                1,
+                {"name": "Thomas", "expected_target_person_id": 2, "expected_source_name": "Tom B."},
             )
             self.assertNotIn("history_action", merged)
         self.assertEqual(app.api_face_action_history()["undo"]["id"], history["undo"]["id"])

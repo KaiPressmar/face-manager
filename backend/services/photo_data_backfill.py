@@ -66,9 +66,16 @@ def _photo_data(row, stop_event: threading.Event) -> tuple[VerifiedPhotoData | N
     expected_hash = location_hash or photo_hash
     if expected_hash is not None and not isinstance(expected_hash, str):
         return None, "unverified"
-    known_identity = tuple(row[name] for name in (
-        "file_device", "file_inode", "file_size", "modified_at_ns", "file_changed_at_ns",
-    ))
+    known_identity = tuple(
+        row[name]
+        for name in (
+            "file_device",
+            "file_inode",
+            "file_size",
+            "modified_at_ns",
+            "file_changed_at_ns",
+        )
+    )
     if not expected_hash and None in known_identity:
         # A returning path without any registered identity cannot distinguish an
         # original from a different file mounted at the same path.
@@ -115,11 +122,14 @@ def _photo_data(row, stop_event: threading.Event) -> tuple[VerifiedPhotoData | N
                 except (OSError, ValueError, Image.DecompressionBombError):
                     # Identity verification still permits location metadata.
                     pass
-            if (file_identity(os.fstat(source.fileno())) != identity
-                    or file_identity(os.stat(path)) != identity):
+            if file_identity(os.fstat(source.fileno())) != identity or file_identity(os.stat(path)) != identity:
                 return None, "changed"
             return VerifiedPhotoData(
-                content_hash, identity, get_file_created_at(path, before), geometry, visual_hash,
+                content_hash,
+                identity,
+                get_file_created_at(path, before),
+                geometry,
+                visual_hash,
             ), "verified"
     except OSError:
         return None, "unavailable"
@@ -129,8 +139,13 @@ class PhotoDataBackfill:
     """A low-priority, resumable scan; never updates photo ownership or face data."""
 
     def __init__(
-        self, *, generation, write_lock, work_slot=lambda: nullcontext(True),
-        on_change=None, on_unavailable=None,
+        self,
+        *,
+        generation,
+        write_lock,
+        work_slot=lambda: nullcontext(True),
+        on_change=None,
+        on_unavailable=None,
     ):
         self._generation = generation
         self._write_lock = write_lock
@@ -206,7 +221,7 @@ class PhotoDataBackfill:
                     previous_generation = generation
                 with self._work_slot() as admitted:
                     if not admitted:
-                        self._wait(.25)
+                        self._wait(0.25)
                         continue
                     rows = self._pending(last_id, retry_unavailable=retry_unavailable)
                 if not rows:
@@ -229,7 +244,7 @@ class PhotoDataBackfill:
                         # Read the row again later without holding a stale snapshot.
                         break
                     last_id = row["location_id"]
-                self._wait(.1)
+                self._wait(0.1)
             except Exception:
                 # Restore gates or transient writer contention can temporarily
                 # invalidate a pass. Never publish against the old generation.
@@ -271,7 +286,8 @@ class PhotoDataBackfill:
                     changed, outcome = self._write_values(conn, row, data)
                 if outcome == "complete":
                     conn.execute(
-                        "DELETE FROM photo_data_backfill_retry WHERE location_id = ?", (row["location_id"],),
+                        "DELETE FROM photo_data_backfill_retry WHERE location_id = ?",
+                        (row["location_id"],),
                     )
                 else:
                     delay = _RETRY_UNAVAILABLE if outcome == "unavailable" else _RETRY_UNVERIFIED
@@ -310,8 +326,11 @@ class PhotoDataBackfill:
         old_hash = row["photo_hash"]
         can_fill_image = (isinstance(old_hash, str) and data.digest == old_hash.lower()) or new_hash is not None
         image_values = (
-            new_hash, width if can_fill_image else None, height if can_fill_image else None,
-            orientation if can_fill_image else None, data.visual_hash if can_fill_image else None,
+            new_hash,
+            width if can_fill_image else None,
+            height if can_fill_image else None,
+            orientation if can_fill_image else None,
+            data.visual_hash if can_fill_image else None,
         )
         image_names = ("photo_hash", "raw_width", "raw_height", "exif_orientation", "visual_hash")
         changed = False
@@ -327,7 +346,9 @@ class PhotoDataBackfill:
         device, inode, size, modified, ctime = database_file_identity(data.identity)
         location_names = ("file_size", "modified_at_ns", "file_device", "file_inode", "file_changed_at_ns")
         location_values = (size, modified, device, inode, ctime)
-        needs_identity = any(row[name] is None and value is not None for name, value in zip(location_names, location_values))
+        needs_identity = any(
+            row[name] is None and value is not None for name, value in zip(location_names, location_values)
+        )
         if needs_identity or (row["created_at"] is None and data.created_at is not None):
             # Identity is one observation. Never mix old stat fields with a
             # newly verified file at the same path.
@@ -340,6 +361,7 @@ class PhotoDataBackfill:
             )
             changed = True
         pending = conn.execute(
-            f"{_FIELDS} WHERE l.id = ? AND {_PENDING}", (row["location_id"],),
+            f"{_FIELDS} WHERE l.id = ? AND {_PENDING}",
+            (row["location_id"],),
         ).fetchone()
         return changed, "unverified" if pending else "complete"

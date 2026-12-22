@@ -3,12 +3,23 @@ import React, { useEffect, useRef, useState } from "react";
 type OpenFolderResult = { status: "opened" } | { status: "error"; message: string };
 
 function nativeFolderApi() {
-  return (window as Window & { pywebview?: { api?: {
-    open_folder?: (path: string, isFile: boolean) => Promise<OpenFolderResult>;
-  } } }).pywebview?.api;
+  return (
+    window as Window & {
+      pywebview?: {
+        api?: {
+          open_folder?: (path: string, isFile: boolean) => Promise<OpenFolderResult>;
+        };
+      };
+    }
+  ).pywebview?.api;
 }
 
-export default function OpenPathFolder({ path, isFile = false, label = "Ordner öffnen", disabled = false }: {
+export default function OpenPathFolder({
+  path,
+  isFile = false,
+  label = "Ordner öffnen",
+  disabled = false,
+}: {
   path?: string | null;
   isFile?: boolean;
   label?: string;
@@ -48,11 +59,20 @@ export default function OpenPathFolder({ path, isFile = false, label = "Ordner �
 
   return (
     <span className="settings-path-action">
-      <button type="button" className="secondary-button" title={path} disabled={disabled || opening}
-        onClick={() => void openFolder(path)}>
+      <button
+        type="button"
+        className="secondary-button"
+        title={path}
+        disabled={disabled || opening}
+        onClick={() => void openFolder(path)}
+      >
         {opening ? "Ordner wird geöffnet …" : label}
       </button>
-      {error?.path === path && <span className="settings-feedback settings-feedback--error" role="alert">{error.message}</span>}
+      {error?.path === path && (
+        <span className="settings-feedback settings-feedback--error" role="alert">
+          {error.message}
+        </span>
+      )}
     </span>
   );
 }

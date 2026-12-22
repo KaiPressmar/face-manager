@@ -134,7 +134,7 @@ def build_pool_write_plan(partition, reused_cluster_ids, snapshot: PoolSnapshot 
 
 def _chunks(face_ids: Sequence[int], size: int):
     for start in range(0, len(face_ids), size):
-        yield tuple(face_ids[start:start + size])
+        yield tuple(face_ids[start : start + size])
 
 
 def plan_write_steps(plan: PoolWritePlan, max_faces: int | None = None) -> list[WriteStep]:
@@ -158,12 +158,14 @@ def plan_write_steps(plan: PoolWritePlan, max_faces: int | None = None) -> list[
 
     steps = [
         WriteStep("move", label, chunk)
-        for label, members in groups.items() if label not in order
+        for label, members in groups.items()
+        if label not in order
         for chunk in _chunks(members, size)
     ]
     for label in kept:
         leavers = sorted(
-            face_id for face_id in members_of.get(label, ())
+            face_id
+            for face_id in members_of.get(label, ())
             if target[face_id] != label and target[face_id] in order and order[target[face_id]] > order[label]
         )
         steps.extend(WriteStep("evict", label, chunk) for chunk in _chunks(leavers, size))
@@ -172,20 +174,30 @@ def plan_write_steps(plan: PoolWritePlan, max_faces: int | None = None) -> list[
 
 
 def _table_exists(cur, name: str) -> bool:
-    return cur.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,),
-    ).fetchone() is not None
+    return (
+        cur.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (name,),
+        ).fetchone()
+        is not None
+    )
 
 
 def _owned_faces(cur, face_ids, state: _WriteState) -> dict[int, int | None]:
     """Return the faces still exactly where the plan (or this run) left them."""
-    selection = json.dumps([
-        [face_id, *state.expected.get(face_id, (None, None)), state.revisions.get(face_id, 0)]
-        for face_id in face_ids if face_id in state.expected
-    ])
+    selection = json.dumps(
+        [
+            [face_id, *state.expected.get(face_id, (None, None)), state.revisions.get(face_id, 0)]
+            for face_id in face_ids
+            if face_id in state.expected
+        ]
+    )
     watch_join = "LEFT JOIN face_action_watch w ON w.face_id = f.id" if state.watch_table else ""
     watch_revision = "COALESCE(w.revision, 0)" if state.watch_table else "0"
-    return {int(row[0]): row[1] for row in cur.execute(f"""
+    return {
+        int(row[0]): row[1]
+        for row in cur.execute(
+            f"""
         SELECT f.id, f.cluster_id FROM json_each(?) j
         CROSS JOIN face f ON f.id = json_extract(j.value, '$[0]')  -- look faces up by id, never scan them
         LEFT JOIN cluster c ON c.id = f.cluster_id
@@ -195,7 +207,10 @@ def _owned_faces(cur, face_ids, state: _WriteState) -> dict[int, int | None]:
           AND (f.cluster_id IS NULL OR (
               c.id IS NOT NULL AND c.person_id IS NULL AND c.label IS json_extract(j.value, '$[2]')))
           AND {watch_revision} = json_extract(j.value, '$[3]')
-    """, (selection, _ACTIVE)).fetchall()}
+    """,
+            (selection, _ACTIVE),
+        ).fetchall()
+    }
 
 
 def _usable_target(cur, cluster_id: int, label: str | None) -> bool:
@@ -226,7 +241,8 @@ def _apply_step(cur, step: WriteStep, plan: PoolWritePlan, state: _WriteState):
     movers = sorted(face_id for face_id, cluster_id in owned.items() if cluster_id != target)
     if movers:
         cur.execute(
-            "UPDATE face SET cluster_id = ? WHERE id IN (SELECT value FROM json_each(?))", (target, json.dumps(movers)),
+            "UPDATE face SET cluster_id = ? WHERE id IN (SELECT value FROM json_each(?))",
+            (target, json.dumps(movers)),
         )
         # Later steps of the same transaction compare against this state.
         state.expected.update((face_id, (target, label)) for face_id in movers)
@@ -241,10 +257,13 @@ def _apply_step(cur, step: WriteStep, plan: PoolWritePlan, state: _WriteState):
     sources -= {cluster_id for cluster_id, _ in state.targets.values()}
     sources -= plan.reused_cluster_ids
     if sources:
-        cur.execute("""
+        cur.execute(
+            """
             DELETE FROM cluster WHERE id IN (SELECT value FROM json_each(?))
               AND NOT EXISTS (SELECT 1 FROM face WHERE face.cluster_id = cluster.id)
-        """, (json.dumps(sorted(sources)),))
+        """,
+            (json.dumps(sorted(sources)),),
+        )
     return owned, len(movers), target
 
 
@@ -288,7 +307,8 @@ def _isolate_separated_faces(cur, cluster_ids, state: _WriteState) -> dict[int, 
     Same rule: per conflicting pair the second face moves out if this run owns
     it, else the first; a face is isolated at most once.
     """
-    conflicts = cur.execute("""
+    conflicts = cur.execute(
+        """
         SELECT a.id, b.id FROM face_pair_separation s
         CROSS JOIN face a ON a.id = s.first_face_id
         CROSS JOIN face b ON b.id = s.second_face_id AND b.cluster_id = a.cluster_id
@@ -296,7 +316,9 @@ def _isolate_separated_faces(cur, cluster_ids, state: _WriteState) -> dict[int, 
         WHERE c.person_id IS NULL AND a.review_status = ? AND b.review_status = ?
           AND c.id IN (SELECT value FROM json_each(?))
         ORDER BY a.id, b.id
-    """, (_ACTIVE, _ACTIVE, json.dumps(sorted(cluster_ids)))).fetchall()
+    """,
+        (_ACTIVE, _ACTIVE, json.dumps(sorted(cluster_ids))),
+    ).fetchall()
     if not conflicts:
         return {}
     candidates = {int(face_id) for pair in conflicts for face_id in pair}
@@ -436,8 +458,10 @@ def write_pool_plan(
                 if cancel_admitted_write():
                     return result
                 check_identity()
-                with (pause_face_action_watch(cur, enabled=history_watch_enabled),
-                      preserve_metadata_during_regrouping(cur)):
+                with (
+                    pause_face_action_watch(cur, enabled=history_watch_enabled),
+                    preserve_metadata_during_regrouping(cur),
+                ):
                     written, moved, skipped = apply_write_transaction(cur, batch, plan, state)
                 cur.execute("COMMIT")
             except Exception:
@@ -465,10 +489,13 @@ def write_pool_plan(
                 return result
             check_identity()
             if state.touched or state.targets:
-                cur.execute("""
+                cur.execute(
+                    """
                     DELETE FROM cluster WHERE id IN (SELECT value FROM json_each(?))
                       AND NOT EXISTS (SELECT 1 FROM face WHERE face.cluster_id = cluster.id)
-                """, (json.dumps(sorted(state.touched | {cluster_id for cluster_id, _ in state.targets.values()})),))
+                """,
+                    (json.dumps(sorted(state.touched | {cluster_id for cluster_id, _ in state.targets.values()})),),
+                )
             if finish is not None:
                 finish(cur)
             cur.execute("COMMIT")
@@ -484,14 +511,30 @@ def write_pool_plan(
 
 def pool_still_has_ungrouped_faces(cur, comparable_condition: str) -> bool:
     """Whether active pool faces wait without any group (they need the next rebuild)."""
-    return cur.execute(f"""
+    return (
+        cur.execute(
+            f"""
         SELECT 1 FROM face f WHERE f.review_status = ? AND f.cluster_id IS NULL AND {comparable_condition} LIMIT 1
-    """, (_ACTIVE,)).fetchone() is not None
+    """,
+            (_ACTIVE,),
+        ).fetchone()
+        is not None
+    )
 
 
 __all__ = [
-    "MAX_WRITE_STALL_SECONDS", "PLANNING_CHECKPOINT_SECONDS", "PROGRESS_EVENT_SECONDS", "PoolSnapshot",
-    "PoolWritePlan", "PoolWriteResult", "WRITE_CHUNK_FACES", "WriteStep", "apply_write_transaction",
-    "build_pool_write_plan", "plan_write_steps", "pool_still_has_ungrouped_faces", "read_pool_snapshot",
+    "MAX_WRITE_STALL_SECONDS",
+    "PLANNING_CHECKPOINT_SECONDS",
+    "PROGRESS_EVENT_SECONDS",
+    "PoolSnapshot",
+    "PoolWritePlan",
+    "PoolWriteResult",
+    "WRITE_CHUNK_FACES",
+    "WriteStep",
+    "apply_write_transaction",
+    "build_pool_write_plan",
+    "plan_write_steps",
+    "pool_still_has_ungrouped_faces",
+    "read_pool_snapshot",
     "write_pool_plan",
 ]

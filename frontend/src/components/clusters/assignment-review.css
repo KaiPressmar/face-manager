@@ -77,7 +77,10 @@
   border-block-end: 1px solid var(--border);
 }
 
-.assignment-review :is(.assignment-review__tabs button, .assignment-review__mode)[aria-pressed="true"]:not(:disabled) {
+.assignment-review
+  :is(.assignment-review__tabs button, .assignment-review__mode)[aria-pressed="true"]:not(
+    :disabled
+  ) {
   border-block-end-color: var(--theme-action);
   background: var(--theme-selected);
   color: var(--theme-selected-text);
@@ -189,7 +192,8 @@
   background: var(--theme-group);
 }
 
-.assignment-review :is(.assignment-review__case-open, .assignment-review__face-photo):focus-visible {
+.assignment-review
+  :is(.assignment-review__case-open, .assignment-review__face-photo):focus-visible {
   outline: 2px solid var(--theme-focus);
   outline-offset: -2px;
 }
@@ -204,7 +208,7 @@
 .assignment-review__case-open > span > span,
 .assignment-review__face small {
   color: var(--text-muted);
-  font-size: .82rem;
+  font-size: 0.82rem;
 }
 
 .assignment-review__case-open :is(img, .assignment-review__crop-missing) {
@@ -232,7 +236,7 @@
   padding: 4px;
   color: var(--text-muted);
   background: var(--surface-2);
-  font-size: .75rem;
+  font-size: 0.75rem;
   text-align: center;
   overflow-wrap: anywhere;
 }
@@ -248,7 +252,13 @@
   overflow-wrap: anywhere;
 }
 
-.assignment-review :is(.assignment-review__archive-mark, .assignment-review__face-choice, .assignment-review__weak-pair-filter) input {
+.assignment-review
+  :is(
+    .assignment-review__archive-mark,
+    .assignment-review__face-choice,
+    .assignment-review__weak-pair-filter
+  )
+  input {
   accent-color: var(--accent);
   flex-shrink: 0;
 }

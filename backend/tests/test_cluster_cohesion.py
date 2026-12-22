@@ -52,9 +52,7 @@ class ClusterCohesionTest(unittest.TestCase):
         self.assertNotEqual(int(cluster_ids[0]), 7)
 
     def test_final_audit_splits_heterogeneous_rebuilt_cluster(self):
-        embeddings = np.vstack(
-            [self._vector(angle) for angle in [0, 10, 20, 70, 80, 90]]
-        )
+        embeddings = np.vstack([self._vector(angle) for angle in [0, 10, 20, 70, 80, 90]])
 
         result = split_heterogeneous_clusters(
             embeddings,
@@ -68,9 +66,7 @@ class ClusterCohesionTest(unittest.TestCase):
         self.assertNotEqual(result[0], result[3])
 
     def test_final_audit_keeps_compact_cluster(self):
-        embeddings = np.vstack(
-            [self._vector(angle) for angle in [0, 5, 10, 15, 20]]
-        )
+        embeddings = np.vstack([self._vector(angle) for angle in [0, 5, 10, 15, 20]])
 
         result = split_heterogeneous_clusters(
             embeddings,

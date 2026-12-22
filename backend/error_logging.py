@@ -27,9 +27,7 @@ def normalize_file_log_level(value: str | None) -> str:
     normalized = str(value or "").strip().upper()
     if normalized not in VALID_FILE_LOG_LEVELS:
         raise ValueError(
-            "File log level must be one of: "
-            + ", ".join(level.lower() for level in VALID_FILE_LOG_LEVELS)
-            + "."
+            "File log level must be one of: " + ", ".join(level.lower() for level in VALID_FILE_LOG_LEVELS) + "."
         )
     return normalized
 
@@ -94,11 +92,7 @@ def configure_error_logging() -> Path:
             backupCount=BACKUP_COUNT,
             encoding="utf-8",
         )
-        handler.setFormatter(
-            logging.Formatter(
-                "%(asctime)s %(levelname)s [%(name)s] %(threadName)s: %(message)s"
-            )
-        )
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s [%(name)s] %(threadName)s: %(message)s"))
 
         for logger_name in ("face_manager", "uvicorn", "uvicorn.error"):
             logger = logging.getLogger(logger_name)

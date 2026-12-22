@@ -9,8 +9,14 @@ const zoomLevels = [1, 1.5, 2, 3, 4];
 
 function scrollFraction(view: HTMLElement) {
   return {
-    x: view.scrollWidth > view.clientWidth ? view.scrollLeft / (view.scrollWidth - view.clientWidth) : .5,
-    y: view.scrollHeight > view.clientHeight ? view.scrollTop / (view.scrollHeight - view.clientHeight) : .5,
+    x:
+      view.scrollWidth > view.clientWidth
+        ? view.scrollLeft / (view.scrollWidth - view.clientWidth)
+        : 0.5,
+    y:
+      view.scrollHeight > view.clientHeight
+        ? view.scrollTop / (view.scrollHeight - view.clientHeight)
+        : 0.5,
   };
 }
 
@@ -46,18 +52,22 @@ type PhotoMedia =
 function PhotoPane({ photo, index, zoom, onZoom, onScroll, viewRef, favorites }: PhotoPaneProps) {
   const view = useRef<HTMLDivElement | null>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
-  const position = useRef({ x: .5, y: .5 });
+  const position = useRef({ x: 0.5, y: 0.5 });
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [media, setMedia] = useState<PhotoMedia>({ kind: "loading", source: "original" });
   const [retry, setRetry] = useState<number>();
   const name = photo.filename || `Foto ${index + 1}`;
-  const fit = media.kind === "ready" ? Math.min(viewport.width / media.width, viewport.height / media.height) : 0;
+  const fit =
+    media.kind === "ready"
+      ? Math.min(viewport.width / media.width, viewport.height / media.height)
+      : 0;
   const previewReady = media.kind === "ready" && media.source === "preview";
   const canRetry = previewReady || media.kind === "unavailable";
 
   useLayoutEffect(() => {
     const scroller = view.current!;
-    const measure = () => setViewport({ width: scroller.clientWidth, height: scroller.clientHeight });
+    const measure = () =>
+      setViewport({ width: scroller.clientWidth, height: scroller.clientHeight });
     const observer = new ResizeObserver(measure);
     observer.observe(scroller);
     measure();
@@ -68,51 +78,122 @@ function PhotoPane({ photo, index, zoom, onZoom, onScroll, viewRef, favorites }:
     if (view.current && fit > 0) moveTo(view.current, position.current);
   }, [fit, zoom]);
 
-  return <section className="photo-comparison__pane" aria-label={name}>
-    <header>
-      <h3 title={name}>{name}</h3>
-      {favorites && <FavoriteToggle imageId={photo.id} loaded={photo.is_favorite} filename={name} variant="inline" showLabel />}
-      <div className="photo-comparison__zoom" role="group" aria-label={`Zoom für ${name}`}>
-        {zoomLevels.map((level) => <button key={level} type="button" aria-pressed={zoom === level}
-          onClick={() => onZoom(level)}>{level === 1 ? "Einpassen" : `${level * 100} %`}</button>)}
-      </div>
-    </header>
-    <div className="photo-comparison__viewport" ref={(element) => {
-      view.current = element;
-      viewRef(element);
-    }} tabIndex={0} aria-label={`Bildausschnitt für ${name}`} onScroll={() => {
-      if (!view.current || media.kind !== "ready") return;
-      position.current = scrollFraction(view.current);
-      onScroll();
-    }}>
-      {media.kind !== "unavailable" && <img key={`${media.source}/${retry}`} alt={name}
-        src={media.source === "preview" ? imageThumbnailUrl(photo, retry) : imageFileUrl(photo.id, retry)}
-        style={media.kind === "ready" ? { width: media.width * fit * zoom, height: media.height * fit * zoom } : { visibility: "hidden" }}
-        onLoad={(event) => {
-          if (media.source === "original" && document.activeElement === retryButton.current) {
-            view.current?.focus({ preventScroll: true });
-          }
-          const { naturalWidth, naturalHeight } = event.currentTarget;
-          setMedia({ kind: "ready", source: media.source, width: naturalWidth, height: naturalHeight });
+  return (
+    <section className="photo-comparison__pane" aria-label={name}>
+      <header>
+        <h3 title={name}>{name}</h3>
+        {favorites && (
+          <FavoriteToggle
+            imageId={photo.id}
+            loaded={photo.is_favorite}
+            filename={name}
+            variant="inline"
+            showLabel
+          />
+        )}
+        <div className="photo-comparison__zoom" role="group" aria-label={`Zoom für ${name}`}>
+          {zoomLevels.map((level) => (
+            <button
+              key={level}
+              type="button"
+              aria-pressed={zoom === level}
+              onClick={() => onZoom(level)}
+            >
+              {level === 1 ? "Einpassen" : `${level * 100} %`}
+            </button>
+          ))}
+        </div>
+      </header>
+      <div
+        className="photo-comparison__viewport"
+        ref={(element) => {
+          view.current = element;
+          viewRef(element);
         }}
-        onError={() => setMedia(media.source === "preview" ? { kind: "unavailable" } : { kind: "loading", source: "preview" })} />}
-      {media.kind !== "ready" && <div className="photo-comparison__status">
-        {media.kind === "unavailable" ? <p role="status">Original und Vorschau sind nicht verfügbar.</p>
-          : <LoadingStatus>{media.source === "original" ? "Original wird geladen …" : "Original nicht verfügbar. Vorschau wird geladen …"}</LoadingStatus>}
-      </div>}
-    </div>
-    {(canRetry || (retry !== undefined && media.kind === "loading")) && <footer>
-      {previewReady && <span role="status">Original nicht verfügbar · Vorschau</span>}
-      <button ref={retryButton} type="button" className="secondary-button" aria-disabled={!canRetry} onClick={() => {
-        if (!canRetry) return;
-        setRetry(Date.now());
-        setMedia({ kind: "loading", source: "original" });
-      }}>Original erneut laden</button>
-    </footer>}
-  </section>;
+        tabIndex={0}
+        aria-label={`Bildausschnitt für ${name}`}
+        onScroll={() => {
+          if (!view.current || media.kind !== "ready") return;
+          position.current = scrollFraction(view.current);
+          onScroll();
+        }}
+      >
+        {media.kind !== "unavailable" && (
+          <img
+            key={`${media.source}/${retry}`}
+            alt={name}
+            src={
+              media.source === "preview"
+                ? imageThumbnailUrl(photo, retry)
+                : imageFileUrl(photo.id, retry)
+            }
+            style={
+              media.kind === "ready"
+                ? { width: media.width * fit * zoom, height: media.height * fit * zoom }
+                : { visibility: "hidden" }
+            }
+            onLoad={(event) => {
+              if (media.source === "original" && document.activeElement === retryButton.current) {
+                view.current?.focus({ preventScroll: true });
+              }
+              const { naturalWidth, naturalHeight } = event.currentTarget;
+              setMedia({
+                kind: "ready",
+                source: media.source,
+                width: naturalWidth,
+                height: naturalHeight,
+              });
+            }}
+            onError={() =>
+              setMedia(
+                media.source === "preview"
+                  ? { kind: "unavailable" }
+                  : { kind: "loading", source: "preview" },
+              )
+            }
+          />
+        )}
+        {media.kind !== "ready" && (
+          <div className="photo-comparison__status">
+            {media.kind === "unavailable" ? (
+              <p role="status">Original und Vorschau sind nicht verfügbar.</p>
+            ) : (
+              <LoadingStatus>
+                {media.source === "original"
+                  ? "Original wird geladen …"
+                  : "Original nicht verfügbar. Vorschau wird geladen …"}
+              </LoadingStatus>
+            )}
+          </div>
+        )}
+      </div>
+      {(canRetry || (retry !== undefined && media.kind === "loading")) && (
+        <footer>
+          {previewReady && <span role="status">Original nicht verfügbar · Vorschau</span>}
+          <button
+            ref={retryButton}
+            type="button"
+            className="secondary-button"
+            aria-disabled={!canRetry}
+            onClick={() => {
+              if (!canRetry) return;
+              setRetry(Date.now());
+              setMedia({ kind: "loading", source: "original" });
+            }}
+          >
+            Original erneut laden
+          </button>
+        </footer>
+      )}
+    </section>
+  );
 }
 
-export default function PhotoComparisonDialog({ photos, onClose, favorites = false }: {
+export default function PhotoComparisonDialog({
+  photos,
+  onClose,
+  favorites = false,
+}: {
   photos: readonly [ComparisonPhoto, ComparisonPhoto];
   onClose: () => void;
   /** Show the heart per photo; only for full photo data from the library. */
@@ -145,26 +226,59 @@ export default function PhotoComparisonDialog({ photos, onClose, favorites = fal
     }
   };
 
-  return <div className="photo-comparison-backdrop">
-    <div ref={dialog} className="photo-comparison" role="dialog" aria-modal="true" aria-label="Fotos vergleichen">
-      <header className="photo-comparison__header">
-        <h2>Fotos vergleichen</h2>
-        <label><input type="checkbox" checked={sync} onChange={(event) => {
-          setSync(event.target.checked);
-          mirroredScroll.current = [];
-          if (event.target.checked) {
-            setZoom([zoom[0], zoom[0]]);
-            if (viewports.current[0] && viewports.current[1]) moveTo(viewports.current[1], scrollFraction(viewports.current[0]));
-          }
-        }} /> Zoom und Ausschnitt koppeln</label>
-        <small className="photo-comparison__hint">Pfeiltasten verschieben den Ausschnitt</small>
-        <button type="button" className="secondary-button" onClick={onClose}>Schließen</button>
-      </header>
-      <div className="photo-comparison__panes">
-        {photos.map((photo, index) => <PhotoPane key={photo.id} photo={photo} index={index} zoom={zoom[index]} favorites={favorites}
-          onZoom={(value) => setZoom((current) => sync ? [value, value] : index === 0 ? [value, current[1]] : [current[0], value])}
-          viewRef={(element) => { viewports.current[index] = element; }} onScroll={() => syncScroll(index)} />)}
+  return (
+    <div className="photo-comparison-backdrop">
+      <div
+        ref={dialog}
+        className="photo-comparison"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Fotos vergleichen"
+      >
+        <header className="photo-comparison__header">
+          <h2>Fotos vergleichen</h2>
+          <label>
+            <input
+              type="checkbox"
+              checked={sync}
+              onChange={(event) => {
+                setSync(event.target.checked);
+                mirroredScroll.current = [];
+                if (event.target.checked) {
+                  setZoom([zoom[0], zoom[0]]);
+                  if (viewports.current[0] && viewports.current[1])
+                    moveTo(viewports.current[1], scrollFraction(viewports.current[0]));
+                }
+              }}
+            />{" "}
+            Zoom und Ausschnitt koppeln
+          </label>
+          <small className="photo-comparison__hint">Pfeiltasten verschieben den Ausschnitt</small>
+          <button type="button" className="secondary-button" onClick={onClose}>
+            Schließen
+          </button>
+        </header>
+        <div className="photo-comparison__panes">
+          {photos.map((photo, index) => (
+            <PhotoPane
+              key={photo.id}
+              photo={photo}
+              index={index}
+              zoom={zoom[index]}
+              favorites={favorites}
+              onZoom={(value) =>
+                setZoom((current) =>
+                  sync ? [value, value] : index === 0 ? [value, current[1]] : [current[0], value],
+                )
+              }
+              viewRef={(element) => {
+                viewports.current[index] = element;
+              }}
+              onScroll={() => syncScroll(index)}
+            />
+          ))}
+        </div>
       </div>
     </div>
-  </div>;
+  );
 }

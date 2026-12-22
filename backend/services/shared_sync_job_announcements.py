@@ -24,8 +24,10 @@ def portable_job_path(value: str) -> str:
         raise InvalidTransportData("Invalid shared analysis source name")
     for part in value.split("/"):
         if (
-            part in ("", ".", "..") or part.casefold() == ".fm"
-            or PureWindowsPath(part).is_reserved() or part.endswith((".", " "))
+            part in ("", ".", "..")
+            or part.casefold() == ".fm"
+            or PureWindowsPath(part).is_reserved()
+            or part.endswith((".", " "))
             or any(char in '<>:"|?*' or ord(char) < 32 or 0xD800 <= ord(char) <= 0xDFFF for char in part)
         ):
             raise InvalidTransportData("Invalid shared analysis source name")
@@ -35,9 +37,7 @@ def portable_job_path(value: str) -> str:
 def make_job_announcement(manifest: dict, job: dict, relative_path: str) -> dict:
     job = validate_job_descriptor(manifest, job)
     relative_path = portable_job_path(relative_path)
-    identity = json.dumps(
-        [job["job_id"], relative_path], ensure_ascii=False, separators=(",", ":")
-    ).encode("utf-8")
+    identity = json.dumps([job["job_id"], relative_path], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return {
         "announcement_id": hashlib.sha256(b"face-manager-analysis-announcement\0" + identity).hexdigest(),
         "job": job,
@@ -62,9 +62,7 @@ def publish_job_announcement(transport: ShareTransport, job: dict, relative_path
     return announcement
 
 
-def list_job_announcements(
-    transport: ShareTransport, *, after: str | None = None, limit: int = 16
-) -> dict:
+def list_job_announcements(transport: ShareTransport, *, after: str | None = None, limit: int = 16) -> dict:
     """Read one stable-ID page, resuming a fair sweep after the supplied ID."""
     if type(limit) is not int or not 1 <= limit <= MAX_ANNOUNCEMENT_PAGE:
         raise InvalidTransportData("Invalid shared analysis work page size")

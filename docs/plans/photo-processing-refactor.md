@@ -47,17 +47,17 @@ denen der Originalpfad 45 erkannte. Alle Zeiten sind Median-CPU-Zeiten auf
 Linux. Die Pfade nutzten Pillow und das produktive Modell.
 
 | Lange Kante | Erkannte Zielgesichter | RGB-Puffer | Dekodierung | Max. Abstand zum Originalmerkmal |
-|---|---:|---:|---:|---:|
-| Original | 45 | 23,73 MiB | 88,67 ms | 0 |
-| 768 px | 42 | 0,95 MiB | 25,27 ms | 0,843 |
-| 1.024 px | 45 | 1,69 MiB | 40,42 ms | 0,626 |
-| 1.280 px | 44 | 2,64 MiB | 45,57 ms | 0,474 |
-| 1.536 px | 45 | 3,80 MiB | 53,39 ms | 0,371 |
-| 1.792 px | 44 | 5,17 MiB | 52,27 ms | 0,275 |
-| 1.920 px | 45 | 5,93 MiB | 21,07 ms | 0,186 |
-| 2.048 px | 45 | 6,75 MiB | 148,29 ms | 0,167 |
-| 2.560 px | 45 | 10,55 MiB | 145,56 ms | 0,081 |
-| 3.072 px | 45 | 15,19 MiB | 155,31 ms | 0,029 |
+| ----------- | ---------------------: | ---------: | ----------: | -------------------------------: |
+| Original    |                     45 |  23,73 MiB |    88,67 ms |                                0 |
+| 768 px      |                     42 |   0,95 MiB |    25,27 ms |                            0,843 |
+| 1.024 px    |                     45 |   1,69 MiB |    40,42 ms |                            0,626 |
+| 1.280 px    |                     44 |   2,64 MiB |    45,57 ms |                            0,474 |
+| 1.536 px    |                     45 |   3,80 MiB |    53,39 ms |                            0,371 |
+| 1.792 px    |                     44 |   5,17 MiB |    52,27 ms |                            0,275 |
+| 1.920 px    |                     45 |   5,93 MiB |    21,07 ms |                            0,186 |
+| 2.048 px    |                     45 |   6,75 MiB |   148,29 ms |                            0,167 |
+| 2.560 px    |                     45 |  10,55 MiB |   145,56 ms |                            0,081 |
+| 3.072 px    |                     45 |  15,19 MiB |   155,31 ms |                            0,029 |
 
 **Geeigneter nächster Kandidat für 4K-JPEGs ist die native Halbdekodierung.**
 Bei 3.840 Pixeln führt sie zu 1.920 Pixeln und hat im Test alle zuvor
@@ -115,13 +115,13 @@ vor und nach dem Skalieren.
 
 ## Weitere Schritte mit eigenen Messungen
 
-| Bereich | Entscheidung |
-|---|---|
-| Manuelle Gesichtsmarkierung und Vorschläge | Beide verifizieren und dekodieren dieselbe Quelle. Der Prototyp teilt den vorhandenen 1.536-Pixel-Puffer und erzeugt identische Ausgabe und Koordinaten. Bei getrennten Requests einen kurzlebigen Speicherdeckel, Quell- und Bibliotheksversion sowie das Verfahren für den Originalnachweis gemeinsam absichern. |
-| Optionale Bildanalyse | Eine Variante mit reduziertem Dekodieren oder vorhandenem Galerie-JPEG braucht eine definierte Vorverarbeitungsversion. Cache-Fehler, Originalgrenzen und unterschiedliche Dateiformate mitprüfen. Kleine Schreibgruppen für den SQLite-Index erst nach einer getrennten Messung des Hintergrundschreibens erwägen. |
-| SQLite und Fotosuche | Der Primärschlüsselzugriff für 250 Vektoren lag bei etwa 0,60 ms gegenüber 48,62 ms für alle 15.191. SQLite/WAL und die lokale Trennung des Bildindex sind sinnvoll. Bei weiterem Wachstum Dateinamensuche und Offset mit echten Bibliotheken messen. FTS5, Cursor oder ein anderer Index brauchen Abnahme für Teilstrings, Unicode, Navigation und exakte Treffer. |
-| App-Cache | Acht parallele Anfragen nach einem synthetischen kalten Schlüssel führten acht Loader aus. Auf realen Routen Häufigkeit, Kosten und Invalidierungen messen, bevor Cache-Ladevorgänge allgemein zusammengeführt werden. |
-| Frameworks und API | React/Vite, FastAPI und pywebview beibehalten. Die Galerie rendert bereits fensterweise und Karte, Tour und visuelle Suche werden verzögert geladen. Startzeiten nach SQL, Netzwerk und Rendering aufschlüsseln. API-Funktionen schrittweise in fachliche Router ziehen, sobald ihr Verhalten mit Tests abgesichert ist. |
+| Bereich                                    | Entscheidung                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Manuelle Gesichtsmarkierung und Vorschläge | Beide verifizieren und dekodieren dieselbe Quelle. Der Prototyp teilt den vorhandenen 1.536-Pixel-Puffer und erzeugt identische Ausgabe und Koordinaten. Bei getrennten Requests einen kurzlebigen Speicherdeckel, Quell- und Bibliotheksversion sowie das Verfahren für den Originalnachweis gemeinsam absichern.                                                  |
+| Optionale Bildanalyse                      | Eine Variante mit reduziertem Dekodieren oder vorhandenem Galerie-JPEG braucht eine definierte Vorverarbeitungsversion. Cache-Fehler, Originalgrenzen und unterschiedliche Dateiformate mitprüfen. Kleine Schreibgruppen für den SQLite-Index erst nach einer getrennten Messung des Hintergrundschreibens erwägen.                                                 |
+| SQLite und Fotosuche                       | Der Primärschlüsselzugriff für 250 Vektoren lag bei etwa 0,60 ms gegenüber 48,62 ms für alle 15.191. SQLite/WAL und die lokale Trennung des Bildindex sind sinnvoll. Bei weiterem Wachstum Dateinamensuche und Offset mit echten Bibliotheken messen. FTS5, Cursor oder ein anderer Index brauchen Abnahme für Teilstrings, Unicode, Navigation und exakte Treffer. |
+| App-Cache                                  | Acht parallele Anfragen nach einem synthetischen kalten Schlüssel führten acht Loader aus. Auf realen Routen Häufigkeit, Kosten und Invalidierungen messen, bevor Cache-Ladevorgänge allgemein zusammengeführt werden.                                                                                                                                              |
+| Frameworks und API                         | React/Vite, FastAPI und pywebview beibehalten. Die Galerie rendert bereits fensterweise und Karte, Tour und visuelle Suche werden verzögert geladen. Startzeiten nach SQL, Netzwerk und Rendering aufschlüsseln. API-Funktionen schrittweise in fachliche Router ziehen, sobald ihr Verhalten mit Tests abgesichert ist.                                            |
 
 ## Abnahme
 

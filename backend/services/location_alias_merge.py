@@ -59,13 +59,16 @@ def _protected_images(conn: sqlite3.Connection, image_ids: list[int]) -> set[int
     protected: set[int] = set()
     for table in _existing_tables(conn, ("image_rename_intent", "image_rename_quarantine")):
         protected.update(
-            row[0] for row in conn.execute(
-                f"SELECT DISTINCT image_id FROM {table} WHERE image_id IN ({marks})", image_ids,
+            row[0]
+            for row in conn.execute(
+                f"SELECT DISTINCT image_id FROM {table} WHERE image_id IN ({marks})",
+                image_ids,
             )
         )
     for table in _existing_tables(conn, _SHARED_SYNC_FACE_TABLES):
         protected.update(
-            row[0] for row in conn.execute(
+            row[0]
+            for row in conn.execute(
                 f"""SELECT DISTINCT face.image_id FROM face
                     JOIN {table} AS provenance ON provenance.face_id = face.id
                     WHERE face.image_id IN ({marks})""",
@@ -87,7 +90,8 @@ def _merges_for_images(conn: sqlite3.Connection, image_ids: list[int]) -> list[_
     by_id = {row[0]: row for row in rows}
     return [
         _Merge(row[1], row[0], row[2], by_id[winners[row[0]]][2], by_id[winners[row[0]]][3], by_id[winners[row[0]]][4])
-        for row in rows if row[0] in winners
+        for row in rows
+        if row[0] in winners
     ]
 
 
@@ -99,9 +103,10 @@ def _candidate_image_ids(conn: sqlite3.Connection) -> list[int]:
     owners: set[int] = set()
     ordered = sorted(ids)
     for start in range(0, len(ordered), 500):
-        chunk = ordered[start:start + 500]
+        chunk = ordered[start : start + 500]
         owners.update(
-            row[0] for row in conn.execute(
+            row[0]
+            for row in conn.execute(
                 f"SELECT DISTINCT image_id FROM image_location WHERE id IN ({','.join('?' * len(chunk))})",
                 chunk,
             )
@@ -117,7 +122,7 @@ def preview_alias_merge(conn: sqlite3.Connection, *, example_limit: int = _EXAMP
     examples: list[dict] = []
     image_ids = _candidate_image_ids(conn)
     for start in range(0, len(image_ids), _BATCH_IMAGES):
-        chunk = image_ids[start:start + _BATCH_IMAGES]
+        chunk = image_ids[start : start + _BATCH_IMAGES]
         protected = _protected_images(conn, chunk)
         merges = [merge for merge in _merges_for_images(conn, chunk) if merge.image_id not in protected]
         skipped += len(protected)
@@ -130,7 +135,9 @@ def preview_alias_merge(conn: sqlite3.Connection, *, example_limit: int = _EXAMP
 
 
 def merge_alias_locations(
-    conn: sqlite3.Connection, *, should_stop: Callable[[], bool] | None = None,
+    conn: sqlite3.Connection,
+    *,
+    should_stop: Callable[[], bool] | None = None,
 ) -> int:
     """Delete alias duplicate locations. Return how many rows were removed.
 
@@ -145,7 +152,7 @@ def merge_alias_locations(
     for start in range(0, len(image_ids), _BATCH_IMAGES):
         if should_stop is not None and should_stop():
             break
-        chunk = image_ids[start:start + _BATCH_IMAGES]
+        chunk = image_ids[start : start + _BATCH_IMAGES]
         conn.execute("BEGIN IMMEDIATE")
         try:
             # Re-read inside the writer slot: imports or renames may have run.
@@ -158,8 +165,14 @@ def merge_alias_locations(
                     """UPDATE image SET path = ?, directory = ?, filename = ?
                        WHERE id = ? AND path = ?
                          AND NOT EXISTS (SELECT 1 FROM image WHERE path = ?)""",
-                    (merge.winner_path, merge.winner_directory, merge.winner_filename,
-                     merge.image_id, merge.alias_path, merge.winner_path),
+                    (
+                        merge.winner_path,
+                        merge.winner_directory,
+                        merge.winner_filename,
+                        merge.image_id,
+                        merge.alias_path,
+                        merge.winner_path,
+                    ),
                 )
             conn.commit()
         except BaseException:
@@ -169,6 +182,7 @@ def merge_alias_locations(
     if removed or skipped:
         logger.info(
             "Merged %d symlink alias image locations; skipped %d photos with rename or shared-sync state",
-            removed, skipped,
+            removed,
+            skipped,
         )
     return removed

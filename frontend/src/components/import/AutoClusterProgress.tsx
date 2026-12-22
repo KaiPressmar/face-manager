@@ -9,9 +9,7 @@ function formatDuration(seconds: number | null) {
   const minutes = Math.floor(rounded / 60);
   const remainingSeconds = rounded % 60;
   if (minutes < 60) {
-    return remainingSeconds > 0
-      ? `${minutes} Min. ${remainingSeconds} Sek.`
-      : `${minutes} Min.`;
+    return remainingSeconds > 0 ? `${minutes} Min. ${remainingSeconds} Sek.` : `${minutes} Min.`;
   }
   const hours = Math.floor(minutes / 60);
   const remainingMinutes = minutes % 60;
@@ -49,8 +47,7 @@ function taskTitle(task: AutoClusterTask) {
 }
 
 function taskStageLabel(task: AutoClusterTask) {
-  const isRecluster =
-    task.kind === "unassigned_recluster" || task.kind === "full_recluster";
+  const isRecluster = task.kind === "unassigned_recluster" || task.kind === "full_recluster";
   if (task.stage === "preparing") {
     return isRecluster
       ? task.kind === "full_recluster"
@@ -76,15 +73,14 @@ const AutoClusterProgress = () => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const unsubscribeTask = subscribeToTopic<AutoClusterTaskState>(
-      "autocluster",
-      (next) => {
-        setTask(next.task);
-        setError(null);
-      },
-    );
+    const unsubscribeTask = subscribeToTopic<AutoClusterTaskState>("autocluster", (next) => {
+      setTask(next.task);
+      setError(null);
+    });
     const unsubscribeStatus = subscribeToConnectionStatus((status) => {
-      setError(status === "closed" ? "Status der automatischen Gruppierung nicht erreichbar" : null);
+      setError(
+        status === "closed" ? "Status der automatischen Gruppierung nicht erreichbar" : null,
+      );
     });
     return () => {
       unsubscribeTask();
@@ -106,10 +102,16 @@ const AutoClusterProgress = () => {
       {task && (
         <>
           <div className="import-queue__summary">
-            <span>Status: {isActive ? "Läuft" : task.status === "failed" ? "Fehler" : "Fertig"}</span>
-            <span>Gesichter: {task.processed_faces} / {task.total_faces}</span>
+            <span>
+              Status: {isActive ? "Läuft" : task.status === "failed" ? "Fehler" : "Fertig"}
+            </span>
+            <span>
+              Gesichter: {task.processed_faces} / {task.total_faces}
+            </span>
           </div>
-          <article className={`import-job import-job--${task.status === "failed" ? "failed" : isActive ? "running" : "completed"}`}>
+          <article
+            className={`import-job import-job--${task.status === "failed" ? "failed" : isActive ? "running" : "completed"}`}
+          >
             <div className="import-job__header">
               <strong>{taskTitle(task)}</strong>
               <span>{reasonLabel(task.reason)}</span>
@@ -125,9 +127,7 @@ const AutoClusterProgress = () => {
               Gesichter geprüft: {task.processed_faces} / {task.total_faces}
             </div>
             {!isActive && task.status === "completed" && (
-              <div className="import-job__meta">
-                Korrigiert: {task.repaired_faces}
-              </div>
+              <div className="import-job__meta">Korrigiert: {task.repaired_faces}</div>
             )}
             {elapsed && (
               <div className="import-job__timing">

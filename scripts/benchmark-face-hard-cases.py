@@ -30,8 +30,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 benchmark = import_module("benchmark-face-clustering")
 sys.path.insert(0, str(benchmark.ROOT))
 
-CONDITIONS = ("original", "low_light", "motion_blur", "small_32px", "upper_cover",
-              "lower_cover", "dark_small", "low_light_clahe")
+CONDITIONS = (
+    "original",
+    "low_light",
+    "motion_blur",
+    "small_32px",
+    "upper_cover",
+    "lower_cover",
+    "dark_small",
+    "low_light_clahe",
+)
 REFERENCE_COUNT = 3
 
 
@@ -41,8 +49,7 @@ def center_face(model, pixels):
     height, width = pixels.shape[:2]
     center = np.array([width / 2, height / 2])
     boxes, landmarks = model.det_model.detect(pixels)
-    matches = [index for index, box in enumerate(boxes) if np.all(box[:2] <= center)
-               and np.all(center <= box[2:4])]
+    matches = [index for index, box in enumerate(boxes) if np.all(box[:2] <= center) and np.all(center <= box[2:4])]
     if not matches:
         return None, None
     index = min(matches, key=lambda idx: np.linalg.norm((boxes[idx, :2] + boxes[idx, 2:4]) / 2 - center))
@@ -60,8 +67,9 @@ def dim_image(pixels):
 def shrink_face(pixels, box, face_width):
     height, width = pixels.shape[:2]
     scale = min(1.0, face_width / (box[2] - box[0]))
-    small = cv2.resize(pixels, (max(1, round(width * scale)), max(1, round(height * scale))),
-                       interpolation=cv2.INTER_AREA)
+    small = cv2.resize(
+        pixels, (max(1, round(width * scale)), max(1, round(height * scale))), interpolation=cv2.INTER_AREA
+    )
     return cv2.resize(small, (width, height), interpolation=cv2.INTER_LINEAR)
 
 
@@ -77,8 +85,7 @@ def cover_face(pixels, face, above):
         top, bottom = float(face.kps[2, 1] - 0.03 * height), y0 + 0.90 * height
         color = (107, 130, 141)
     edited = pixels.copy()
-    cv2.rectangle(edited, (round(x0 + 0.04 * width), round(top)),
-                  (round(x1 - 0.04 * width), round(bottom)), color, -1)
+    cv2.rectangle(edited, (round(x0 + 0.04 * width), round(top)), (round(x1 - 0.04 * width), round(bottom)), color, -1)
     return edited
 
 
@@ -174,15 +181,26 @@ def extract(args):
     if not rows or len(set(membership)) < 2:
         raise ValueError("Both splits must contain usable identities")
     refs, probes, quality = zip(*rows)
-    metadata = {"input_sha256": benchmark.file_digest(args.photos) if args.photos.is_file() else None,
-                "selected_manifest_sha256": manifest, "candidate_source_files": source_files,
-                "weight_sha256": weights, "seed": args.seed, "detector_pixels": args.detector_pixels,
-                "selected_identities": args.identities, "usable_identities": len(rows),
-                "edits": CONDITIONS, "sources_used": len(rows) * (REFERENCE_COUNT + 1)}
-    benchmark.save_private_npz(args.cache, references=np.asarray(refs, dtype=np.float32),
-                               probes=np.asarray(probes, dtype=np.float32), split=np.asarray(membership),
-                               quality=np.asarray(quality),
-                               metadata=np.asarray(json.dumps(metadata)))
+    metadata = {
+        "input_sha256": benchmark.file_digest(args.photos) if args.photos.is_file() else None,
+        "selected_manifest_sha256": manifest,
+        "candidate_source_files": source_files,
+        "weight_sha256": weights,
+        "seed": args.seed,
+        "detector_pixels": args.detector_pixels,
+        "selected_identities": args.identities,
+        "usable_identities": len(rows),
+        "edits": CONDITIONS,
+        "sources_used": len(rows) * (REFERENCE_COUNT + 1),
+    }
+    benchmark.save_private_npz(
+        args.cache,
+        references=np.asarray(refs, dtype=np.float32),
+        probes=np.asarray(probes, dtype=np.float32),
+        split=np.asarray(membership),
+        quality=np.asarray(quality),
+        metadata=np.asarray(json.dumps(metadata)),
+    )
 
 
 def scored_review(references, probes, owners, source_people, quality=None):
@@ -199,15 +217,19 @@ def scored_review(references, probes, owners, source_people, quality=None):
                 training_owners = np.repeat(np.arange(count), REFERENCE_COUNT)
                 truth = np.concatenate((np.zeros(len(training_owners), dtype=bool), source_people != owners))
                 corpus = {"embeddings": vectors, "capture_ids": np.arange(len(vectors))}
-                fixture = {"eval_row_indices": np.arange(len(vectors)),
-                           "eval_owner_ids": np.concatenate((training_owners, owners)),
-                           "eval_trusted": np.arange(len(vectors)) < len(training_owners),
-                           "eval_wrong": truth}
+                fixture = {
+                    "eval_row_indices": np.arange(len(vectors)),
+                    "eval_owner_ids": np.concatenate((training_owners, owners)),
+                    "eval_trusted": np.arange(len(vectors)) < len(training_owners),
+                    "eval_wrong": truth,
+                }
                 known = benchmark.populate_profiles(conn, root, corpus, fixture, "eval")
                 if quality is not None:
-                    probe_faces = sorted(known)[len(training_owners):]
-                    conn.executemany("UPDATE face SET comparison_quality = ? WHERE id = ?",
-                                     ((str(flag), face) for face, flag in zip(probe_faces, quality) if flag))
+                    probe_faces = sorted(known)[len(training_owners) :]
+                    conn.executemany(
+                        "UPDATE face SET comparison_quality = ? WHERE id = ?",
+                        ((str(flag), face) for face, flag in zip(probe_faces, quality) if flag),
+                    )
                 items = benchmark.anomaly_window(assignment_review, conn)
                 neutral_faces = set()
                 if quality is not None:
@@ -215,17 +237,21 @@ def scored_review(references, probes, owners, source_people, quality=None):
                     while True:
                         page = assignment_review.profile_comparison_window(scan_after=after, connection=conn)
                         for item in page["items"]:
-                            neutral_faces.update(face["face_id"] for face in (*item["faces"], *item["comparison_faces"]))
+                            neutral_faces.update(
+                                face["face_id"] for face in (*item["faces"], *item["comparison_faces"])
+                            )
                         after = page["next_scan_after"]
                         if after is None:
                             break
     # Trusted anchors do not count toward the genuine probe denominator.
-    probe_faces = sorted(known)[len(training_owners):]
+    probe_faces = sorted(known)[len(training_owners) :]
     flagged = {face["face_id"] for item in items for face in item["faces"]}
     reasons = Counter(item.get("reason_code", item["kind"]) for item in items)
     metrics = {"flagged_probes": sum(face in flagged for face in probe_faces), "warning_reasons": dict(reasons)}
     if quality is not None:
-        metrics["probes_in_review_or_comparison"] = sum(face in flagged or face in neutral_faces for face in probe_faces)
+        metrics["probes_in_review_or_comparison"] = sum(
+            face in flagged or face in neutral_faces for face in probe_faces
+        )
     return metrics
 
 
@@ -252,7 +278,9 @@ def score_corpus(cache, selected_split):
         # The nearest wrong profile is selected using the clean original only.
         # Every condition faces the same competitor, including when the edit
         # changes which person appears nearest.
-        similarities = (cache["probes"][eligible, 0, :] @ anchors.T).reshape(people_count, people_count, REFERENCE_COUNT)
+        similarities = (cache["probes"][eligible, 0, :] @ anchors.T).reshape(
+            people_count, people_count, REFERENCE_COUNT
+        )
         best_other = similarities.max(axis=2)
         np.fill_diagonal(best_other, -np.inf)
         nearest = best_other.argmax(axis=1)
@@ -263,34 +291,51 @@ def score_corpus(cache, selected_split):
             probes = values[active]
             vectors = np.concatenate((anchors, probes), axis=0)
             captures = np.arange(len(vectors))
-            labels = cluster_inbox_faces(vectors, profile["neighbor_threshold"], capture_ids=captures, photo_ids=captures,
-                                         cohesion_threshold=profile["cohesion_threshold"],
-                                         outlier_threshold=profile["outlier_threshold"],
-                                         merge_threshold=profile["merge_threshold"])
+            labels = cluster_inbox_faces(
+                vectors,
+                profile["neighbor_threshold"],
+                capture_ids=captures,
+                photo_ids=captures,
+                cohesion_threshold=profile["cohesion_threshold"],
+                outlier_threshold=profile["outlier_threshold"],
+                merge_threshold=profile["merge_threshold"],
+            )
             people = np.concatenate((reference_owners, active))
-            anchor_labels = labels[:len(anchors)].reshape(people_count, REFERENCE_COUNT)
-            probe_labels = labels[len(anchors):]
+            anchor_labels = labels[: len(anchors)].reshape(people_count, REFERENCE_COUNT)
+            probe_labels = labels[len(anchors) :]
             own_links = anchor_labels[active] == probe_labels[:, None]
             cross_links = [(labels == label) & (people != person) for person, label in zip(active, probe_labels)]
             # A failed detection remains excluded from review and counts as
             # a missed attachment in the end-to-end denominator.
             genuine = scored_review(all_refs, probes, active, active) if len(active) else {"flagged_probes": 0}
             wrong = scored_review(all_refs, probes, nearest[active], active) if len(active) else {"flagged_probes": 0}
-            conditions[condition] = {"detected": len(active), "expected": people_count,
-                                     "joined_own": int(own_links.any(axis=1).sum()),
-                                     "joined_foreign": sum(bool(np.any(links)) for links in cross_links),
-                                     "own_anchor_links": int(own_links.sum()),
-                                     "all_cross_person_links": benchmark.clustering_metrics(people, labels)["cross_identity_pairs"],
-                                     "genuine_review": genuine, "wrong_owner_review": wrong}
+            conditions[condition] = {
+                "detected": len(active),
+                "expected": people_count,
+                "joined_own": int(own_links.any(axis=1).sum()),
+                "joined_foreign": sum(bool(np.any(links)) for links in cross_links),
+                "own_anchor_links": int(own_links.sum()),
+                "all_cross_person_links": benchmark.clustering_metrics(people, labels)["cross_identity_pairs"],
+                "genuine_review": genuine,
+                "wrong_owner_review": wrong,
+            }
             if captured_quality is not None:
                 quality = captured_quality[active, index]
                 conditions[condition]["limited_quality"] = int(np.count_nonzero(quality))
                 if np.any(quality):
-                    conditions[condition]["genuine_review_with_quality"] = scored_review(all_refs, probes, active, active, quality)
-                    conditions[condition]["wrong_owner_review_with_quality"] = scored_review(all_refs, probes, nearest[active], active, quality)
+                    conditions[condition]["genuine_review_with_quality"] = scored_review(
+                        all_refs, probes, active, active, quality
+                    )
+                    conditions[condition]["wrong_owner_review_with_quality"] = scored_review(
+                        all_refs, probes, nearest[active], active, quality
+                    )
         results[split] = conditions
-    return {"git_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=benchmark.ROOT, text=True).strip(),
-            "corpus": metadata, "profile": profile, "results": results}
+    return {
+        "git_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=benchmark.ROOT, text=True).strip(),
+        "corpus": metadata,
+        "profile": profile,
+        "results": results,
+    }
 
 
 def main():

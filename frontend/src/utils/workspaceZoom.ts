@@ -6,10 +6,16 @@ const WHEEL_IDLE_MS = 180;
 export const WORKSPACE_VIEWPORT_CHANGED = "face-manager:workspace-viewport";
 
 function desktopZoomApi() {
-  return (window as Window & { pywebview?: { api?: {
-    get_workspace_zoom?: () => Promise<number | null>;
-    set_workspace_zoom?: (scale: number) => Promise<boolean>;
-  } } }).pywebview?.api;
+  return (
+    window as Window & {
+      pywebview?: {
+        api?: {
+          get_workspace_zoom?: () => Promise<number | null>;
+          set_workspace_zoom?: (scale: number) => Promise<boolean>;
+        };
+      };
+    }
+  ).pywebview?.api;
 }
 
 /** Divide viewport geometry by this scale to get the layout units used by scrollTop and offsetWidth. */
@@ -50,7 +56,11 @@ export function installWorkspaceZoom(): void {
     const save = desktopZoomApi()?.set_workspace_zoom;
     if (!save) return;
     const scale = SCALE_LEVELS[preferredLevel];
-    stored = stored.then(async () => { await save(scale); }).catch(() => undefined);
+    stored = stored
+      .then(async () => {
+        await save(scale);
+      })
+      .catch(() => undefined);
   };
 
   const restoreDesktopZoom = () => {
@@ -61,13 +71,15 @@ export function installWorkspaceZoom(): void {
       persistDesktopZoom();
       return;
     }
-    void load().then((scale) => {
-      const level = scale === null ? -1 : SCALE_LEVELS.indexOf(scale);
-      if (!zoomChanged && level >= 0) {
-        preferredLevel = level;
-        applyScale();
-      }
-    }).catch(() => undefined);
+    void load()
+      .then((scale) => {
+        const level = scale === null ? -1 : SCALE_LEVELS.indexOf(scale);
+        if (!zoomChanged && level >= 0) {
+          preferredLevel = level;
+          applyScale();
+        }
+      })
+      .catch(() => undefined);
   };
 
   const applyScale = () => {
@@ -102,21 +114,45 @@ export function installWorkspaceZoom(): void {
   if (!supportsZoom) return;
   window.addEventListener("pywebviewready", restoreDesktopZoom);
   restoreDesktopZoom();
-  window.addEventListener("wheel", (event) => {
-    if (!event.ctrlKey || event.defaultPrevented || !event.deltaY ||
-        event.composedPath().some((node) => node instanceof Element && node.hasAttribute("data-map-zoom"))) return;
-    event.preventDefault();
-    if (event.timeStamp - lastWheelEvent > WHEEL_IDLE_MS || Math.sign(event.deltaY) !== Math.sign(wheelDelta)) wheelDelta = 0;
-    lastWheelEvent = event.timeStamp;
-    wheelDelta += event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1);
-    if (Math.abs(wheelDelta) >= WHEEL_STEP_PIXELS) {
-      selectLevel(appliedLevel - Math.sign(wheelDelta));
-      wheelDelta = 0;
-    }
-  }, { passive: false });
+  window.addEventListener(
+    "wheel",
+    (event) => {
+      if (
+        !event.ctrlKey ||
+        event.defaultPrevented ||
+        !event.deltaY ||
+        event
+          .composedPath()
+          .some((node) => node instanceof Element && node.hasAttribute("data-map-zoom"))
+      )
+        return;
+      event.preventDefault();
+      if (
+        event.timeStamp - lastWheelEvent > WHEEL_IDLE_MS ||
+        Math.sign(event.deltaY) !== Math.sign(wheelDelta)
+      )
+        wheelDelta = 0;
+      lastWheelEvent = event.timeStamp;
+      wheelDelta +=
+        event.deltaY *
+        (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1);
+      if (Math.abs(wheelDelta) >= WHEEL_STEP_PIXELS) {
+        selectLevel(appliedLevel - Math.sign(wheelDelta));
+        wheelDelta = 0;
+      }
+    },
+    { passive: false },
+  );
 
   window.addEventListener("keydown", (event) => {
-    if (!event.ctrlKey || event.altKey || event.metaKey || event.isComposing || event.defaultPrevented) return;
+    if (
+      !event.ctrlKey ||
+      event.altKey ||
+      event.metaKey ||
+      event.isComposing ||
+      event.defaultPrevented
+    )
+      return;
     if (event.key === "0") {
       event.preventDefault();
       selectLevel(DEFAULT_LEVEL);

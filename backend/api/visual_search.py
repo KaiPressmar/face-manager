@@ -13,7 +13,13 @@ from starlette.requests import ClientDisconnect
 from . import library
 from ..services.geo_query import GeoPhotoSelection, validate_photo_selection
 from ..services.thumbnail_cache_headers import photo_thumbnail_version
-from ..services.visual_search import MAX_IMAGE_PIXELS, RESULT_DEPTH, PhotoSearchScope, VisualSearchError, VisualSearchService
+from ..services.visual_search import (
+    MAX_IMAGE_PIXELS,
+    RESULT_DEPTH,
+    PhotoSearchScope,
+    VisualSearchError,
+    VisualSearchService,
+)
 
 
 _MAX_EXAMPLE_BYTES = 16 * 1024 * 1024
@@ -48,16 +54,23 @@ def _with_photo_names(service: VisualSearchService, result: dict, generation: in
     if items:
         marks = ",".join("?" for _ in items)
         with service.library_read(generation) as conn:
-            names = {row[0]: (row[1], bool(row[2]), row[3]) for row in conn.execute(
-                f"""SELECT id, path, id IN (SELECT image_id FROM image_favorite), content_hash
+            names = {
+                row[0]: (row[1], bool(row[2]), row[3])
+                for row in conn.execute(
+                    f"""SELECT id, path, id IN (SELECT image_id FROM image_favorite), content_hash
                     FROM image WHERE id IN ({marks})""",
-                [item["id"] for item in items],
-            ).fetchall()}
+                    [item["id"] for item in items],
+                ).fetchall()
+            }
         result["items"] = [
-            {**item, "filename": names[item["id"]][0].replace("\\", "/").rsplit("/", 1)[-1],
-             "is_favorite": names[item["id"]][1],
-             "thumbnail_version": photo_thumbnail_version(names[item["id"]][2])}
-            for item in items if item["id"] in names
+            {
+                **item,
+                "filename": names[item["id"]][0].replace("\\", "/").rsplit("/", 1)[-1],
+                "is_favorite": names[item["id"]][1],
+                "thumbnail_version": photo_thumbnail_version(names[item["id"]][2]),
+            }
+            for item in items
+            if item["id"] in names
         ]
     library.get_generation(generation)
     return result
@@ -100,14 +113,19 @@ def create_visual_search_router(service: VisualSearchService) -> APIRouter:
         if not service.enabled:
             raise HTTPException(409, "Aktiviere zuerst die visuelle Suche.")
         try:
-            result = service.similar(body.image_id, limit=RESULT_DEPTH, eligible_ids=_scope(body.album_id, body.person_id, body.favorites_only))
+            result = service.similar(
+                body.image_id,
+                limit=RESULT_DEPTH,
+                eligible_ids=_scope(body.album_id, body.person_id, body.favorites_only),
+            )
             return _with_photo_names(service, result, generation)
         except VisualSearchError as error:
             headers = {"X-Face-Manager-Reference-Pending": "1"} if error.reference_pending else None
             raise HTTPException(error.status_code, error.detail, headers=headers) from error
 
-    def query_example(body: bytearray, album_id: str | None, person_id: int | None, generation: int,
-                      favorites_only: bool = False):
+    def query_example(
+        body: bytearray, album_id: str | None, person_id: int | None, generation: int, favorites_only: bool = False
+    ):
         library.get_generation(generation)
         try:
             with Image.open(BytesIO(body), formats=_EXAMPLE_FORMATS) as image:
@@ -115,7 +133,9 @@ def create_visual_search_router(service: VisualSearchService) -> APIRouter:
                     raise HTTPException(422, "Das Beispielbild darf höchstens 40 Megapixel haben.")
                 if getattr(image, "n_frames", 1) != 1:
                     raise HTTPException(422, "Wähle ein Bild mit einer einzelnen Aufnahme.")
-                result = service.search_image(image, limit=RESULT_DEPTH, eligible_ids=_scope(album_id, person_id, favorites_only))
+                result = service.search_image(
+                    image, limit=RESULT_DEPTH, eligible_ids=_scope(album_id, person_id, favorites_only)
+                )
             return _with_photo_names(service, result, generation)
         except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
             raise HTTPException(422, "Wähle ein lesbares JPEG-, PNG- oder WebP-Bild.") from error

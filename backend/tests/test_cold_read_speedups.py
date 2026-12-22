@@ -35,11 +35,23 @@ class NameShortcutTest(unittest.TestCase):
             short = rng.sample(self.NAMES, rng.randrange(0, 2))
             library = rng.sample(self.NAMES, 4)
             quick = filename_format._extract_trailing_person_names(
-                stem, detected, " ", ", ", expected_names=detected, short_names=short, library_names=library,
+                stem,
+                detected,
+                " ",
+                ", ",
+                expected_names=detected,
+                short_names=short,
+                library_names=library,
             )
             with patch.object(filename_format, "_names_occur_in", return_value=True):
                 full = filename_format._extract_trailing_person_names(
-                    stem, detected, " ", ", ", expected_names=detected, short_names=short, library_names=library,
+                    stem,
+                    detected,
+                    " ",
+                    ", ",
+                    expected_names=detected,
+                    short_names=short,
+                    library_names=library,
                 )
             self.assertEqual(quick, full, (stem, detected, short))
             checked += 1
@@ -76,8 +88,10 @@ class CanonicalDirectoryMemoTest(AliasLibraryCase):
             (self.real / name).mkdir()
         location_aliases.memoized_canonical_directory(str(self.alias_of(self.real)))
         with patch.object(os.path, "realpath", wraps=os.path.realpath) as realpath:
-            resolved = [location_aliases.memoized_canonical_directory(str(self.alias_of(self.real / n)))
-                        for n in ("x", "y", "z")]
+            resolved = [
+                location_aliases.memoized_canonical_directory(str(self.alias_of(self.real / n)))
+                for n in ("x", "y", "z")
+            ]
         self.assertEqual(resolved, [str(self.real / n) for n in ("x", "y", "z")])
         self.assertEqual(realpath.call_count, 0)
 
@@ -111,7 +125,8 @@ class CanonicalDirectoryMemoTest(AliasLibraryCase):
             location_aliases.memoized_canonical_directory(directory)
             time.sleep(0.005)
             self.assertEqual(
-                location_aliases.memoized_canonical_directory(directory), str(other / "media"),
+                location_aliases.memoized_canonical_directory(directory),
+                str(other / "media"),
             )
 
     def test_reader_helpers_use_the_memo_and_the_alias_result_is_unchanged(self):

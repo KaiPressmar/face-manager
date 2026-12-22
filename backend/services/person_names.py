@@ -13,21 +13,62 @@ from typing import NamedTuple
 
 MAX_PERSON_NAME_PART_LENGTH = 255
 
-NAME_PARTICLES = frozenset({
-    "von", "vom", "van", "de", "der", "den", "del", "della", "di", "da", "du",
-    "le", "la", "zu", "zur", "zum", "ten", "ter", "dos", "das",
-})
+NAME_PARTICLES = frozenset(
+    {
+        "von",
+        "vom",
+        "van",
+        "de",
+        "der",
+        "den",
+        "del",
+        "della",
+        "di",
+        "da",
+        "du",
+        "le",
+        "la",
+        "zu",
+        "zur",
+        "zum",
+        "ten",
+        "ter",
+        "dos",
+        "das",
+    }
+)
 _TITLES = frozenset({"dr.", "dr", "prof.", "prof", "med."})
 _SALUTATIONS = frozenset({"herr", "frau"})
-_KINSHIP_WORDS = frozenset({
-    "oma", "opa", "uroma", "uropa", "omi", "opi", "tante", "onkel",
-    "mama", "papa", "mutti", "vati",
-})
+_KINSHIP_WORDS = frozenset(
+    {
+        "oma",
+        "opa",
+        "uroma",
+        "uropa",
+        "omi",
+        "opi",
+        "tante",
+        "onkel",
+        "mama",
+        "papa",
+        "mutti",
+        "vati",
+    }
+)
 _GROUP_WORDS = frozenset({"und", "u."})
 _GROUP_CHARACTERS = frozenset("&+/")
 _QUOTE_PAIRS = (
-    ('"', '"'), ("„", "“"), ("„", "”"), ("“", "”"), ("”", "”"), ("‚", "‘"),
-    ("‘", "’"), ("«", "»"), ("»", "«"), ("‹", "›"), ("›", "‹"),
+    ('"', '"'),
+    ("„", "“"),
+    ("„", "”"),
+    ("“", "”"),
+    ("”", "”"),
+    ("‚", "‘"),
+    ("‘", "’"),
+    ("«", "»"),
+    ("»", "«"),
+    ("‹", "›"),
+    ("›", "‹"),
 )
 _QUOTED_NICKNAME = re.compile(
     "|".join(f"{re.escape(start)}([^{re.escape(start + end)}]+){re.escape(end)}" for start, end in _QUOTE_PAIRS)
@@ -130,7 +171,7 @@ def split_person_name(name: str | None, *, entered: bool = False) -> NameParts:
     quoted = _QUOTED_NICKNAME.search(rest)
     if quoted is not None:
         nickname = clean_person_name_part(next(group for group in quoted.groups() if group is not None))
-        rest = clean_person_name_part(rest[:quoted.start()] + " " + rest[quoted.end():]) or ""
+        rest = clean_person_name_part(rest[: quoted.start()] + " " + rest[quoted.end() :]) or ""
 
     without_suffix = clean_person_name_part(_PARENTHETICAL.sub(" ", rest)) or ""
     if without_suffix != rest:
@@ -205,6 +246,7 @@ def sync_person_name_parts(cur, person_id: int | None = None, *, entered: bool =
 # Labels
 # -----------------------------
 
+
 def _graphemes(text: str) -> list[str]:
     """Split text into extended grapheme approximations without dependencies."""
     clusters: list[str] = []
@@ -220,7 +262,9 @@ def _graphemes(text: str) -> list[str]:
             or code == 0x200D
         )
         regional_pair = (
-            0x1F1E6 <= code <= 0x1F1FF and clusters and len(clusters[-1]) == 1
+            0x1F1E6 <= code <= 0x1F1FF
+            and clusters
+            and len(clusters[-1]) == 1
             and 0x1F1E6 <= ord(clusters[-1]) <= 0x1F1FF
         )
         if clusters and (extends or join_next or regional_pair):
@@ -340,7 +384,11 @@ def compute_person_labels(
                 continue
             core, keys = cores[person_id]
             shared = max(
-                (_common_prefix(keys, other_keys) for other_id, (_, other_keys) in cores.items() if other_id != person_id),
+                (
+                    _common_prefix(keys, other_keys)
+                    for other_id, (_, other_keys) in cores.items()
+                    if other_id != person_id
+                ),
                 default=0,
             )
             length = shared + 1

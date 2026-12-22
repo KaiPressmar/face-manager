@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import numpy as np
 
 from backend.db import schema
-from backend.services import inbox_placement, reclustering, storage
+from backend.services import reclustering, storage
 from backend.services.pipeline import ImportProcessor
 
 from .test_inbox_placement import InboxPlacementTest, _vector
@@ -25,12 +25,19 @@ class ImportPlacementTest(InboxPlacementTest):
         embedding = np.frombuffer(_vector(axis, self.rng), dtype=np.float32)
         with closing(schema.get_conn()) as conn:
             self.image += 1
-            conn.execute("INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '', ?)",
-                         (self.image, f"/p/{self.image}.jpg", f"{self.image}.jpg"))
+            conn.execute(
+                "INSERT INTO image(id, path, directory, filename) VALUES (?, ?, '', ?)",
+                (self.image, f"/p/{self.image}.jpg", f"{self.image}.jpg"),
+            )
             conn.commit()
             _, _, faces = processor._commit_faces(
-                conn.cursor(), conn, self.image, [{"embedding": embedding, "bbox": (10, 10, 40, 40)}],
-                clusterer, 0.5, None,
+                conn.cursor(),
+                conn,
+                self.image,
+                [{"embedding": embedding, "bbox": (10, 10, 40, 40)}],
+                clusterer,
+                0.5,
+                None,
             )
         return faces[0][0]
 
@@ -96,8 +103,7 @@ class ImportPlacementMergeTest(ImportPlacementTest):
     def test_separated_faces_are_not_merged_into_the_group(self):
         imported = self._import_group(0, 3)
         with closing(schema.get_conn()) as conn, conn:
-            conn.execute("INSERT INTO face_pair_separation VALUES (?, ?)",
-                         sorted((imported[0], self.zero_faces[0])))
+            conn.execute("INSERT INTO face_pair_separation VALUES (?, ?)", sorted((imported[0], self.zero_faces[0])))
         reclustering.place_pending_inbox_faces()
         self.assertNotIn(self.pool_zero, {self._cluster_of(face)["cluster_id"] for face in imported})
         self.assertEqual(self._queued(), {})
@@ -105,8 +111,10 @@ class ImportPlacementMergeTest(ImportPlacementTest):
     def test_a_rejected_person_never_gets_the_imported_faces(self):
         imported = self._import_group(0, 3)
         with closing(schema.get_conn()) as conn, conn:
-            conn.executemany("INSERT INTO face_person_rejection(face_id, person_id) VALUES (?, ?)",
-                             [(face, self.anna) for face in imported])
+            conn.executemany(
+                "INSERT INTO face_person_rejection(face_id, person_id) VALUES (?, ?)",
+                [(face, self.anna) for face in imported],
+            )
         reclustering.place_pending_inbox_faces()
         for face in imported:
             self.assertNotEqual(self._cluster_of(face)["cluster_id"], self.anna_cluster)

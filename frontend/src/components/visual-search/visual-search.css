@@ -49,7 +49,7 @@
 
 .visual-search-dialog h2 {
   font-size: clamp(1.125rem, 3vw, 1.5rem);
-  letter-spacing: -.02em;
+  letter-spacing: -0.02em;
   line-height: 1.15;
 }
 
@@ -90,7 +90,10 @@
   flex: 1 1 220px;
   min-width: 0;
 }
-.visual-search-dialog__status p:first-child { color: var(--theme-text); font-weight: 650; }
+.visual-search-dialog__status p:first-child {
+  color: var(--theme-text);
+  font-weight: 650;
+}
 
 .visual-search-dialog progress {
   display: block;
@@ -119,8 +122,14 @@
   font-weight: 700;
   box-shadow: none;
 }
-.visual-search-dialog :is(.primary-button, .neon-button):not(:disabled):hover { background: var(--theme-action-hover); }
-.visual-search-dialog :is(.primary-button, .neon-button):disabled { border-color: var(--theme-border); background: var(--theme-group); color: var(--theme-text-secondary); }
+.visual-search-dialog :is(.primary-button, .neon-button):not(:disabled):hover {
+  background: var(--theme-action-hover);
+}
+.visual-search-dialog :is(.primary-button, .neon-button):disabled {
+  border-color: var(--theme-border);
+  background: var(--theme-group);
+  color: var(--theme-text-secondary);
+}
 .visual-search-dialog .secondary-button {
   padding-inline: 12px;
   border: 1px solid transparent;
@@ -130,7 +139,9 @@
   font-weight: 600;
   box-shadow: none;
 }
-.visual-search-dialog .secondary-button:hover:not(:disabled) { background: var(--theme-group); }
+.visual-search-dialog .secondary-button:hover:not(:disabled) {
+  background: var(--theme-group);
+}
 
 .visual-search-dialog select {
   border: 1px solid var(--theme-control-border);
@@ -203,7 +214,9 @@
   min-width: 0;
 }
 
-.visual-search-dialog__match-item { position: relative; }
+.visual-search-dialog__match-item {
+  position: relative;
+}
 
 /* Display-only heart over the thumbnail corner; the match button stays one control. */
 .visual-search-dialog__match-favorite {
@@ -228,7 +241,9 @@
   overflow-wrap: anywhere;
 }
 
-.visual-search-dialog__match:hover:not(:disabled, [aria-pressed="true"]) { background: var(--theme-group); }
+.visual-search-dialog__match:hover:not(:disabled, [aria-pressed="true"]) {
+  background: var(--theme-group);
+}
 .visual-search-dialog__match[aria-pressed="true"] {
   border-color: var(--theme-action);
   background: var(--theme-selected);
@@ -247,8 +262,13 @@
   cursor: pointer;
   font-weight: 650;
 }
-.visual-search-dialog__settings > summary:hover { background: var(--theme-group); }
-.visual-search-dialog__settings[open] > summary { background: var(--theme-selected); color: var(--theme-selected-text); }
+.visual-search-dialog__settings > summary:hover {
+  background: var(--theme-group);
+}
+.visual-search-dialog__settings[open] > summary {
+  background: var(--theme-selected);
+  color: var(--theme-selected-text);
+}
 
 .visual-search-dialog__settings :is(p, .visual-search-dialog__tools) {
   margin-top: 8px;
@@ -273,7 +293,9 @@
   align-items: end;
   gap: var(--toolbar-gap, 8px) 12px;
 }
-.semantic-search-form:has(select) { grid-template-columns: minmax(0, 1fr) minmax(0, max-content) max-content; }
+.semantic-search-form:has(select) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content) max-content;
+}
 
 .semantic-search-form label {
   display: grid;
@@ -293,14 +315,26 @@
   border-radius: var(--radius-md);
 }
 
-.semantic-search-form p { grid-column: 1 / -1; }
+.semantic-search-form p {
+  grid-column: 1 / -1;
+}
 
 @media (max-width: 680px) {
-  .semantic-search-form, .semantic-search-form:has(select) { grid-template-columns: minmax(0, 1fr); }
-  .semantic-search-form button { justify-self: start; }
-  .visual-search-dialog__scope { flex-basis: 100%; margin-inline-start: 0; }
+  .semantic-search-form,
+  .semantic-search-form:has(select) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .semantic-search-form button {
+    justify-self: start;
+  }
+  .visual-search-dialog__scope {
+    flex-basis: 100%;
+    margin-inline-start: 0;
+  }
 }
 
 @media (max-width: 540px), (pointer: coarse) {
-  .visual-search-dialog :is(button, input, select, summary) { min-height: 44px; }
+  .visual-search-dialog :is(button, input, select, summary) {
+    min-height: 44px;
+  }
 }

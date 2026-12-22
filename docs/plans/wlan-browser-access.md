@@ -28,12 +28,12 @@ Eine Zeile steht für einen gekoppelten Browser-Tab. Browser und Plattform diene
 
 ## Funktionsumfang der ersten Version
 
-| Am Handy verfügbar | Umfang |
-| --- | --- |
-| **Bilder** | Fotos in der Galerie ansehen, blättern und Details öffnen. Nach Datum, Personen und Favoriten filtern. Die Volltext-, Inhalts- und Ähnlichkeitssuche bleiben am Desktop. Vorschauen passend zur Bildschirmgröße bereitstellen. |
-| **Personen** | Personenverzeichnis und Profile mit ihren Fotos ansehen. |
-| **Weltkarte** | Lokale Karte erkunden, Orte und zugehörige Fotos öffnen. |
-| **Favoriten** | Einzelne Herzen setzen und entfernen, Favoriten filtern. Die Änderung erscheint am Rechner und in anderen verbundenen Browsern. |
+| Am Handy verfügbar | Umfang                                                                                                                                                                                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Bilder**         | Fotos in der Galerie ansehen, blättern und Details öffnen. Nach Datum, Personen und Favoriten filtern. Die Volltext-, Inhalts- und Ähnlichkeitssuche bleiben am Desktop. Vorschauen passend zur Bildschirmgröße bereitstellen. |
+| **Personen**       | Personenverzeichnis und Profile mit ihren Fotos ansehen.                                                                                                                                                                       |
+| **Weltkarte**      | Lokale Karte erkunden, Orte und zugehörige Fotos öffnen.                                                                                                                                                                       |
+| **Favoriten**      | Einzelne Herzen setzen und entfernen, Favoriten filtern. Die Änderung erscheint am Rechner und in anderen verbundenen Browsern.                                                                                                |
 
 Import, Speicherorte, Originaldateien, Export, Gesichtszuordnung, Bibliothekswartung, Updates und rechnerweite Einstellungen bleiben am Desktop. Das mobile Menü zeigt die verfügbaren Ansichten. Darstellung, Zoom und andere lokale Vorlieben speichert der Browser innerhalb seiner eigenen Sitzung oder seines Browserprofils. Vor der ersten Bibliotheksanfrage muss die Anwendung ihren Zugriffsmodus kennen. Aktuell laden die globalen Provider und die obere Leiste unter anderem Einstellungen und Rechnerinformationen, und einige Ansichten speichern ihre Einstellungen auf dem Host. [Frontend-Start](https://github.com/KaiPressmar/face-manager/blob/f6dddc23f9be21ef4db1a9e5493584d000b71932/frontend/src/main.tsx#L17-L29) · [UI-Einstellungen](https://github.com/KaiPressmar/face-manager/blob/f6dddc23f9be21ef4db1a9e5493584d000b71932/frontend/src/hooks/useUiPreferences.tsx#L49) · [Favoriten-API](https://github.com/KaiPressmar/face-manager/blob/f6dddc23f9be21ef4db1a9e5493584d000b71932/backend/api/favorites.py#L24-L57)
 
@@ -70,11 +70,11 @@ Nach der ersten Abnahme lassen sich Alben und einzelne Schritte der Gesichtsprü
 
 ## Review-Ergebnis
 
-| Befund | Entscheidung im Plan |
-| --- | --- |
-| **Freigabekriterium.** Eine Einladung und die Desktop-Zustimmung ersetzen keine Transportverschlüsselung. Der reibungslose QR-Einstieg über lokales HTTPS ist noch unbewiesen. | Den Namens- und Zertifikatsbetrieb vor der Feature-Umsetzung auf realen Geräten erproben. |
-| **Hoch.** Ein Fotolink kann als Freigabe nur dieses Fotos verstanden werden. | Die Freigabe der aktiven Bibliothek bei der konkreten Zustimmung anzeigen. Das Foto ist das Einstiegsziel. |
-| **Hoch.** Der Desktop-API-Zugriff und ihre Nutzdaten reichen deutlich über die mobile Begleitansicht hinaus. | Eigener abgesicherter Listener mit zugriffsbeschränkten Routen, mobilen Antwortfeldern und Bildderivaten. Desktop-Steuerung über die native Bridge. |
-| **Hoch.** Offene Tabs und Streams können nach Ablauf sichtbar bleiben. Eine unterbrochene Favoritenantwort lässt den Erfolg offen. | Sitzungen und Streams serverseitig widerrufen, offene Bibliotheksansichten bei bestätigtem Widerruf leeren und nach einer Unterbrechung mit der Bibliothek abgleichen. |
-| **Mittel.** Ein schlafendes Handy kann weiter gekoppelt sein. | Aktive und gekoppelte Browser getrennt zählen. Inaktive Sitzungen bleiben bis Ablauf einzeln widerrufbar. |
-| **Freigabekriterium für FRITZ!Box.** Ein direkter HTTPS-Link mit bereitgestelltem Zertifikat setzt einen lokal aufgelösten Namen und ein dafür gültiges Zertifikat voraus. | Öffentlichen HTTPS-Einstieg mit direktem, zertifikatsgebundenem WebTransport verwenden. Zur Browser-Abnahme gehört mindestens aktuelles iOS-Safari und Android-Chrome. |
+| Befund                                                                                                                                                                         | Entscheidung im Plan                                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Freigabekriterium.** Eine Einladung und die Desktop-Zustimmung ersetzen keine Transportverschlüsselung. Der reibungslose QR-Einstieg über lokales HTTPS ist noch unbewiesen. | Den Namens- und Zertifikatsbetrieb vor der Feature-Umsetzung auf realen Geräten erproben.                                                                              |
+| **Hoch.** Ein Fotolink kann als Freigabe nur dieses Fotos verstanden werden.                                                                                                   | Die Freigabe der aktiven Bibliothek bei der konkreten Zustimmung anzeigen. Das Foto ist das Einstiegsziel.                                                             |
+| **Hoch.** Der Desktop-API-Zugriff und ihre Nutzdaten reichen deutlich über die mobile Begleitansicht hinaus.                                                                   | Eigener abgesicherter Listener mit zugriffsbeschränkten Routen, mobilen Antwortfeldern und Bildderivaten. Desktop-Steuerung über die native Bridge.                    |
+| **Hoch.** Offene Tabs und Streams können nach Ablauf sichtbar bleiben. Eine unterbrochene Favoritenantwort lässt den Erfolg offen.                                             | Sitzungen und Streams serverseitig widerrufen, offene Bibliotheksansichten bei bestätigtem Widerruf leeren und nach einer Unterbrechung mit der Bibliothek abgleichen. |
+| **Mittel.** Ein schlafendes Handy kann weiter gekoppelt sein.                                                                                                                  | Aktive und gekoppelte Browser getrennt zählen. Inaktive Sitzungen bleiben bis Ablauf einzeln widerrufbar.                                                              |
+| **Freigabekriterium für FRITZ!Box.** Ein direkter HTTPS-Link mit bereitgestelltem Zertifikat setzt einen lokal aufgelösten Namen und ein dafür gültiges Zertifikat voraus.     | Öffentlichen HTTPS-Einstieg mit direktem, zertifikatsgebundenem WebTransport verwenden. Zur Browser-Abnahme gehört mindestens aktuelles iOS-Safari und Android-Chrome. |

@@ -11,10 +11,19 @@ from ..db.schema import FACE_REVIEW_STATUS_ACTIVE, get_conn
 from .assignment_review_metadata import assignment_metadata_available
 
 _ACTIONS = (
-    "assign_person", "mark_unknown_person", "mark_not_face", "move_to_unnamed", "restore_to_review",
-    "trust_example", "untrust_example", "reject_person",
-    "accept_person_suggestions", "accept_review_suggestions", "accept_person_batch",
-    "split_weak_pair", "confirm_weak_pair",
+    "assign_person",
+    "mark_unknown_person",
+    "mark_not_face",
+    "move_to_unnamed",
+    "restore_to_review",
+    "trust_example",
+    "untrust_example",
+    "reject_person",
+    "accept_person_suggestions",
+    "accept_review_suggestions",
+    "accept_person_batch",
+    "split_weak_pair",
+    "confirm_weak_pair",
 )
 _PERSON_ACTIONS = ("rename_person", "merge_persons")
 _HISTORY_LIMIT = 50
@@ -94,19 +103,32 @@ def initialize_face_action_history(cur):
         )
     """)
     triggers = (
-        ("face_update", """AFTER UPDATE OF image_id, cluster_id, review_status, bbox_x, bbox_y, bbox_w, bbox_h, is_manual ON face
+        (
+            "face_update",
+            """AFTER UPDATE OF image_id, cluster_id, review_status, bbox_x, bbox_y, bbox_w, bbox_h, is_manual ON face
                            WHEN OLD.image_id IS NOT NEW.image_id OR OLD.cluster_id IS NOT NEW.cluster_id
                              OR OLD.review_status IS NOT NEW.review_status OR OLD.is_manual IS NOT NEW.is_manual
                              OR OLD.bbox_x IS NOT NEW.bbox_x OR OLD.bbox_y IS NOT NEW.bbox_y
-                             OR OLD.bbox_w IS NOT NEW.bbox_w OR OLD.bbox_h IS NOT NEW.bbox_h""", "OLD.id"),
+                             OR OLD.bbox_w IS NOT NEW.bbox_w OR OLD.bbox_h IS NOT NEW.bbox_h""",
+            "OLD.id",
+        ),
         ("face_delete", "AFTER DELETE ON face", "OLD.id"),
-        ("cluster_update", """AFTER UPDATE OF label, person_id ON cluster
+        (
+            "cluster_update",
+            """AFTER UPDATE OF label, person_id ON cluster
                               WHEN OLD.label IS NOT NEW.label OR OLD.person_id IS NOT NEW.person_id""",
-         "SELECT id FROM face WHERE cluster_id = OLD.id"),
-        ("person_update", "AFTER UPDATE OF name ON person WHEN OLD.name IS NOT NEW.name",
-         "SELECT f.id FROM face f JOIN cluster c ON c.id = f.cluster_id WHERE c.person_id = OLD.id"),
-        ("image_update", "AFTER UPDATE OF content_hash ON image WHEN OLD.content_hash IS NOT NEW.content_hash",
-         "SELECT id FROM face WHERE image_id = OLD.id"),
+            "SELECT id FROM face WHERE cluster_id = OLD.id",
+        ),
+        (
+            "person_update",
+            "AFTER UPDATE OF name ON person WHEN OLD.name IS NOT NEW.name",
+            "SELECT f.id FROM face f JOIN cluster c ON c.id = f.cluster_id WHERE c.person_id = OLD.id",
+        ),
+        (
+            "image_update",
+            "AFTER UPDATE OF content_hash ON image WHEN OLD.content_hash IS NOT NEW.content_hash",
+            "SELECT id FROM face WHERE image_id = OLD.id",
+        ),
     )
     for name, event, affected in triggers:
         cur.execute(f"""
@@ -133,9 +155,10 @@ def initialize_face_action_history(cur):
 
 
 def face_action_watch_available(cur):
-    return cur.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'face_action_state'"
-    ).fetchone() is not None
+    return (
+        cur.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'face_action_state'").fetchone()
+        is not None
+    )
 
 
 @contextmanager
@@ -156,13 +179,20 @@ def _json(value):
 
 def _selected_states(cur, face_ids):
     metadata = assignment_metadata_available(cur)
-    fields = """, m.provenance, m.trusted_person_id, (
+    fields = (
+        """, m.provenance, m.trusted_person_id, (
         SELECT json_group_array(person_id) FROM (
             SELECT person_id FROM face_person_rejection WHERE face_id = f.id ORDER BY person_id
         )
-    ) AS rejected_person_ids""" if metadata else ""
+    ) AS rejected_person_ids"""
+        if metadata
+        else ""
+    )
     join = "LEFT JOIN face_assignment_metadata m ON m.face_id = f.id" if metadata else ""
-    rows = [dict(row) for row in cur.execute(f"""
+    rows = [
+        dict(row)
+        for row in cur.execute(
+            f"""
         SELECT f.id, f.image_id, f.is_manual, i.content_hash,
                f.bbox_x, f.bbox_y, f.bbox_w, f.bbox_h,
                f.review_status, f.cluster_id, c.label AS cluster_label, c.person_id, p.name AS person_name,
@@ -172,7 +202,10 @@ def _selected_states(cur, face_ids):
         LEFT JOIN face_action_watch w ON w.face_id = f.id
         {join}
         WHERE f.id IN (SELECT value FROM json_each(?)) ORDER BY f.id
-    """, (_json(face_ids),))]
+    """,
+            (_json(face_ids),),
+        )
+    ]
     for row in rows:
         if metadata:
             row["rejected_person_ids"] = json.loads(row["rejected_person_ids"])
@@ -181,8 +214,12 @@ def _selected_states(cur, face_ids):
 
 def _summary(row, *, detailed=False) -> dict:
     summary = {
-        "id": row["id"], "action": row["action"], "face_count": row["face_count"],
-        "person_name": row["person_name"], "created_at": row["created_at"], "undone": bool(row["undone"]),
+        "id": row["id"],
+        "action": row["action"],
+        "face_count": row["face_count"],
+        "person_name": row["person_name"],
+        "created_at": row["created_at"],
+        "undone": bool(row["undone"]),
     }
     if row["action"] in _PERSON_ACTIONS:
         summary["previous_name"] = row["previous_name"]
@@ -193,10 +230,13 @@ def _summary(row, *, detailed=False) -> dict:
 
 
 def _include_pair_confirmation(cur, rows, case_id):
-    confirmed = cur.execute(
-        "SELECT 1 FROM face_pair_confirmation WHERE fingerprint = ?",
-        (case_id,),
-    ).fetchone() is not None
+    confirmed = (
+        cur.execute(
+            "SELECT 1 FROM face_pair_confirmation WHERE fingerprint = ?",
+            (case_id,),
+        ).fetchone()
+        is not None
+    )
     for row in rows:
         row["weak_case_confirmation"] = [case_id, confirmed]
 
@@ -227,10 +267,22 @@ def record_face_action(cur, face_ids, action, mutation, *, case_id=None, continu
     previous, current = map(list, zip(*changed))
     person_names = {row["person_name"] for row in current}
     cur.executemany("INSERT OR IGNORE INTO face_action_watch(face_id) VALUES (?)", ((row["id"],) for row in previous))
-    person_name = next(iter(person_names)) \
-        if len(person_names) == 1 and action in ("assign_person", "accept_person_suggestions", "accept_person_batch") else None
-    entry = None if continue_entry is None else _continue_history(
-        cur, continue_entry, action, person_name, previous, current,
+    person_name = (
+        next(iter(person_names))
+        if len(person_names) == 1 and action in ("assign_person", "accept_person_suggestions", "accept_person_batch")
+        else None
+    )
+    entry = (
+        None
+        if continue_entry is None
+        else _continue_history(
+            cur,
+            continue_entry,
+            action,
+            person_name,
+            previous,
+            current,
+        )
     )
     if entry is None:
         entry = _append_history(cur, action, person_name, len(changed), previous, current)
@@ -246,8 +298,14 @@ def _continue_history(cur, entry_id, action, person_name, before, after):
         "SELECT id, action, person_name, face_count, created_at, undone FROM face_action_history"
         " ORDER BY position DESC LIMIT 1"
     ).fetchone()
-    if head is None or head["id"] != entry_id or head["undone"] or head["action"] != action \
-            or head["person_name"] != person_name or head["face_count"] + len(after) > MAX_GROUPED_FACES:
+    if (
+        head is None
+        or head["id"] != entry_id
+        or head["undone"]
+        or head["action"] != action
+        or head["person_name"] != person_name
+        or head["face_count"] + len(after) > MAX_GROUPED_FACES
+    ):
         return None
     try:
         age = datetime.now(timezone.utc) - datetime.fromisoformat(head["created_at"])
@@ -256,22 +314,36 @@ def _continue_history(cur, entry_id, action, person_name, before, after):
     if age > GROUP_WINDOW:
         return None
     # Parts are disjoint (accepted faces are no longer proposable); never journal a face twice.
-    if cur.execute("""
+    if (
+        cur.execute(
+            """
         SELECT 1 FROM json_each((SELECT after_state FROM face_action_history WHERE id = ?))
         WHERE json_extract(value, '$.id') IN (SELECT value FROM json_each(?)) LIMIT 1
-    """, (entry_id, _json([row["id"] for row in after]))).fetchone() is not None:
+    """,
+            (entry_id, _json([row["id"] for row in after])),
+        ).fetchone()
+        is not None
+    ):
         return None
     # Splice the new array in as text: appending does not re-parse the growing JSON blob.
-    cur.execute("""
+    cur.execute(
+        """
         UPDATE face_action_history SET face_count = face_count + :added,
             before_state = substr(before_state, 1, length(before_state) - 1) || ',' || substr(:before, 2),
             after_state = substr(after_state, 1, length(after_state) - 1) || ',' || substr(:after, 2)
         WHERE id = :id
-    """, {"added": len(after), "before": _json(before), "after": _json(after), "id": entry_id})
+    """,
+        {"added": len(after), "before": _json(before), "after": _json(after), "id": entry_id},
+    )
     cur.execute("UPDATE face_action_state SET revision = revision + 1 WHERE id = 1")
     return {
-        "id": entry_id, "action": action, "face_count": head["face_count"] + len(after),
-        "person_name": person_name, "created_at": head["created_at"], "undone": False, "_continued": True,
+        "id": entry_id,
+        "action": action,
+        "face_count": head["face_count"] + len(after),
+        "person_name": person_name,
+        "created_at": head["created_at"],
+        "undone": False,
+        "_continued": True,
     }
 
 
@@ -279,19 +351,29 @@ def _append_history(cur, action, person_name, face_count, before, after, *, prev
     """Journal one action as the new head; it discards the redo branch."""
     cur.execute("DELETE FROM face_action_history WHERE undone = 1")
     entry = {
-        "id": uuid4().hex, "action": action, "face_count": face_count, "person_name": person_name,
-        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "undone": False,
+        "id": uuid4().hex,
+        "action": action,
+        "face_count": face_count,
+        "person_name": person_name,
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "undone": False,
     }
-    cur.execute("""
+    cur.execute(
+        """
         INSERT INTO face_action_history (id, action, person_name, face_count, created_at, before_state, after_state)
         VALUES (:id, :action, :person_name, :face_count, :created_at, :before_state, :after_state)
-    """, {**entry, "before_state": _json(before), "after_state": _json(after)})
+    """,
+        {**entry, "before_state": _json(before), "after_state": _json(after)},
+    )
     cur.execute("UPDATE face_action_state SET revision = revision + 1 WHERE id = 1")
-    cur.execute("""
+    cur.execute(
+        """
         DELETE FROM face_action_history WHERE position < (
             SELECT position FROM face_action_history ORDER BY position DESC LIMIT 1 OFFSET ?
         )
-    """, (_HISTORY_LIMIT - 1,))
+    """,
+        (_HISTORY_LIMIT - 1,),
+    )
     if action in _PERSON_ACTIONS:
         entry["previous_name"] = previous_name
     return entry
@@ -324,18 +406,30 @@ def _person_face_ids(cur, person_id):
 def _person_links(cur, person_id):
     if not _table_exists(cur, "shared_sync_person_link"):
         return []
-    return [list(row) for row in cur.execute("""
+    return [
+        list(row)
+        for row in cur.execute(
+            """
         SELECT scope, shared_person_key FROM shared_sync_person_link
         WHERE person_id = ? ORDER BY scope, shared_person_key
-    """, (person_id,))]
+    """,
+            (person_id,),
+        )
+    ]
 
 
 def _dismissed_suggestions(cur, person_id):
     if not _table_exists(cur, "cluster_person_suggestion"):
         return []
-    return [dict(row) for row in cur.execute("""
+    return [
+        dict(row)
+        for row in cur.execute(
+            """
         SELECT * FROM cluster_person_suggestion WHERE person_id = ? AND status = 'dismissed' ORDER BY cluster_id
-    """, (person_id,))]
+    """,
+            (person_id,),
+        )
+    ]
 
 
 def record_person_rename(cur, person_id, mutation):
@@ -353,8 +447,12 @@ def record_person_rename(cur, person_id, mutation):
     if after is None or after == before:
         return result, None
     entry = _append_history(
-        cur, "rename_person", after["name"], 0,
-        {"label": before["name"], "person": before}, {"label": after["name"], "person": after},
+        cur,
+        "rename_person",
+        after["name"],
+        0,
+        {"label": before["name"], "person": before},
+        {"label": after["name"], "person": after},
         previous_name=before["name"],
     )
     return result, entry
@@ -368,11 +466,17 @@ def record_person_merge(cur, source_id, target_id, mutation):
         return mutation(), None
     face_ids = _person_face_ids(cur, source_id)
     before = {
-        "label": source["name"], "source": source, "target": target,
+        "label": source["name"],
+        "source": source,
+        "target": target,
         "faces": _selected_states(cur, face_ids),
-        "clusters": [list(row) for row in cur.execute(
-            "SELECT id, label FROM cluster WHERE person_id = ? ORDER BY id", (source_id,),
-        )],
+        "clusters": [
+            list(row)
+            for row in cur.execute(
+                "SELECT id, label FROM cluster WHERE person_id = ? ORDER BY id",
+                (source_id,),
+            )
+        ],
         "links": _person_links(cur, source_id),
         "dismissed": _dismissed_suggestions(cur, source_id),
     }
@@ -382,18 +486,26 @@ def record_person_merge(cur, source_id, target_id, mutation):
         return result, None
     cur.executemany("INSERT OR IGNORE INTO face_action_watch(face_id) VALUES (?)", ((face_id,) for face_id in face_ids))
     after_target = _person_row(cur, target_id)
-    after = {"label": after_target["name"], "source": None, "target": after_target,
-             "faces": _selected_states(cur, face_ids)}
+    after = {
+        "label": after_target["name"],
+        "source": None,
+        "target": after_target,
+        "faces": _selected_states(cur, face_ids),
+    }
     moved = sum(1 for row in before["faces"] if row["person_id"] == source_id and row["review_status"] == "active")
-    entry = _append_history(cur, "merge_persons", after_target["name"], moved, before, after,
-                            previous_name=source["name"])
+    entry = _append_history(
+        cur, "merge_persons", after_target["name"], moved, before, after, previous_name=source["name"]
+    )
     return result, entry
 
 
 def _newest_person_id(cur):
     """The highest person ID ever issued; people created later have a larger one (AUTOINCREMENT)."""
-    sequence = cur.execute("SELECT seq FROM sqlite_sequence WHERE name = 'person'").fetchone() \
-        if _table_exists(cur, "sqlite_sequence") else None
+    sequence = (
+        cur.execute("SELECT seq FROM sqlite_sequence WHERE name = 'person'").fetchone()
+        if _table_exists(cur, "sqlite_sequence")
+        else None
+    )
     newest = cur.execute("SELECT MAX(id) FROM person").fetchone()[0]
     return max(sequence[0] if sequence else 0, newest or 0)
 
@@ -402,19 +514,25 @@ def _remember_created_people(cur, action_id, newest_before):
     """Note the people an action created so that undo can remove them again."""
     if not _table_exists(cur, "face_action_created_person"):
         return
-    cur.execute("""
+    cur.execute(
+        """
         INSERT OR IGNORE INTO face_action_created_person(action_id, person_id, person_name)
         SELECT ?, id, name FROM person WHERE id > ?
-    """, (action_id, newest_before))
+    """,
+        (action_id, newest_before),
+    )
 
 
 def _created_people(cur, action_id):
     if not _table_exists(cur, "face_action_created_person"):
         return []
-    return [(row[0], row[1]) for row in cur.execute(
-        "SELECT person_id, person_name FROM face_action_created_person WHERE action_id = ? ORDER BY person_id",
-        (action_id,),
-    )]
+    return [
+        (row[0], row[1])
+        for row in cur.execute(
+            "SELECT person_id, person_name FROM face_action_created_person WHERE action_id = ? ORDER BY person_id",
+            (action_id,),
+        )
+    ]
 
 
 # Everything that still points at a person and is not derived data. A pending suggestion is
@@ -423,16 +541,24 @@ _PERSON_REFERENCES = (
     ("person_batch_dismissal", "SELECT 1 FROM person_batch_dismissal WHERE person_id = :person"),
     ("face_person_rejection", "SELECT 1 FROM face_person_rejection WHERE person_id = :person"),
     ("face_assignment_metadata", "SELECT 1 FROM face_assignment_metadata WHERE trusted_person_id = :person"),
-    ("cluster_person_suggestion",
-     "SELECT 1 FROM cluster_person_suggestion WHERE person_id = :person AND status = 'dismissed'"),
+    (
+        "cluster_person_suggestion",
+        "SELECT 1 FROM cluster_person_suggestion WHERE person_id = :person AND status = 'dismissed'",
+    ),
     ("shared_sync_person_link", "SELECT 1 FROM shared_sync_person_link WHERE person_id = :person"),
 )
 
 
 def _person_is_unused(cur, person):
-    if cur.execute("""
+    if (
+        cur.execute(
+            """
         SELECT 1 FROM face f JOIN cluster c ON c.id = f.cluster_id WHERE c.person_id = ? LIMIT 1
-    """, (person,)).fetchone() is not None:
+    """,
+            (person,),
+        ).fetchone()
+        is not None
+    ):
         return False
     return not any(
         _table_exists(cur, table) and cur.execute(f"{sql} LIMIT 1", {"person": person}).fetchone() is not None
@@ -473,23 +599,33 @@ def _history_head(cur, undone, *, with_states=False):
     order = "ASC" if undone else "DESC"
     fields = f"{_SUMMARY_FIELDS}, before_state, after_state" if with_states else _SUMMARY_FIELDS
     return cur.execute(
-        f"SELECT {fields} FROM face_action_history WHERE undone = ? ORDER BY position {order} LIMIT 1", (undone,),
+        f"SELECT {fields} FROM face_action_history WHERE undone = ? ORDER BY position {order} LIMIT 1",
+        (undone,),
     ).fetchone()
 
 
 def _history(cur, library_id, *, blocked_reason=None, limit=_PREVIEW_LIMIT):
     revision = cur.execute("SELECT revision FROM face_action_state WHERE id = 1").fetchone()[0]
     if blocked_reason:
-        return {"library_id": library_id, "revision": revision, "undo": None, "redo": None,
-                "entries": [], "blocked_reason": blocked_reason}
+        return {
+            "library_id": library_id,
+            "revision": revision,
+            "undo": None,
+            "redo": None,
+            "entries": [],
+            "blocked_reason": blocked_reason,
+        }
     undo, redo = (_history_head(cur, undone) for undone in (False, True))
     entries = cur.execute(
         f"SELECT {_ENTRY_FIELDS} FROM face_action_history ORDER BY position DESC LIMIT ?",
         (max(1, min(limit, _MAX_ENTRIES)),),
     ).fetchall()
     return {
-        "library_id": library_id, "revision": revision, "undo": _summary(undo) if undo else None,
-        "redo": _summary(redo) if redo else None, "entries": [_summary(row, detailed=True) for row in entries],
+        "library_id": library_id,
+        "revision": revision,
+        "undo": _summary(undo) if undo else None,
+        "redo": _summary(redo) if redo else None,
+        "entries": [_summary(row, detailed=True) for row in entries],
     }
 
 
@@ -504,7 +640,9 @@ def _same_assignment(actual, expected):
     # person or archive decision. The watch revision catches manual regrouping.
     actual = {**_ASSIGNMENT_METADATA_DEFAULTS, **actual}
     expected = {**_ASSIGNMENT_METADATA_DEFAULTS, **expected}
-    ignored = {"cluster_id", "cluster_label"} if actual["review_status"] == expected["review_status"] == "active" else set()
+    ignored = (
+        {"cluster_id", "cluster_label"} if actual["review_status"] == expected["review_status"] == "active" else set()
+    )
     return all(actual.get(key) == expected.get(key) for key in actual.keys() | expected.keys() if key not in ignored)
 
 
@@ -520,15 +658,23 @@ def _check_weak_pair_replay(cur, actual, expected, desired, redo):
     if (actual[0]["cluster_id"] == actual[1]["cluster_id"]) != (expected[0]["cluster_id"] == expected[1]["cluster_id"]):
         raise FaceActionConflict(_CONFLICT)
     clusters = sorted({row["cluster_id"] for row in [*actual, *desired]})
-    outsiders = cur.execute("""
+    outsiders = cur.execute(
+        """
         SELECT 1 FROM face WHERE cluster_id IN (SELECT value FROM json_each(?))
           AND id NOT IN (SELECT value FROM json_each(?)) LIMIT 1
-    """, (_json(clusters), _json(ids))).fetchone()
-    previously_separated = cur.execute("""
+    """,
+        (_json(clusters), _json(ids)),
+    ).fetchone()
+    previously_separated = cur.execute(
+        """
         SELECT 1 FROM face_pair_separation WHERE first_face_id = ? AND second_face_id = ?
-    """, ids).fetchone()
-    if outsiders or bool(previously_separated) != (not redo) or any(
-        row["cluster_label"] != snapshot["cluster_label"] for row, snapshot in zip(actual, expected)
+    """,
+        ids,
+    ).fetchone()
+    if (
+        outsiders
+        or bool(previously_separated) != (not redo)
+        or any(row["cluster_label"] != snapshot["cluster_label"] for row, snapshot in zip(actual, expected))
     ):
         raise FaceActionConflict("Die frühere Gesichtsgruppe wurde inzwischen geändert.")
     return ids
@@ -551,10 +697,13 @@ def _restore_states(cur, actual, desired):
             recreated_clusters.add(cluster_id)
             continue
         if tuple(cluster) != identity:
-            outsiders = cur.execute("""
+            outsiders = cur.execute(
+                """
                 SELECT 1 FROM face WHERE cluster_id = ?
                 AND id NOT IN (SELECT value FROM json_each(?)) LIMIT 1
-            """, (cluster_id, affected_ids)).fetchone()
+            """,
+                (cluster_id, affected_ids),
+            ).fetchone()
             if outsiders or active_clusters.get(cluster_id) != tuple(cluster):
                 raise FaceActionConflict("Eine frühere Gesichtsgruppe wurde inzwischen geändert.")
             cur.execute("UPDATE cluster SET label = ?, person_id = ? WHERE id = ?", (*identity, cluster_id))
@@ -564,7 +713,8 @@ def _restore_states(cur, actual, desired):
     )
     if assignment_metadata_available(cur):
         trusted_or_rejected = {
-            person_id for row in desired
+            person_id
+            for row in desired
             for person_id in [row.get("trusted_person_id"), *row.get("rejected_person_ids", [])]
             if person_id is not None
         }
@@ -575,20 +725,30 @@ def _restore_states(cur, actual, desired):
             ).fetchone()[0]
             if people != len(trusted_or_rejected):
                 raise FaceActionConflict("Eine Person aus der früheren Zuordnungsprüfung wurde inzwischen gelöscht.")
-        cur.execute("DELETE FROM face_assignment_metadata WHERE face_id IN (SELECT value FROM json_each(?))", (affected_ids,))
-        cur.execute("DELETE FROM face_person_rejection WHERE face_id IN (SELECT value FROM json_each(?))", (affected_ids,))
+        cur.execute(
+            "DELETE FROM face_assignment_metadata WHERE face_id IN (SELECT value FROM json_each(?))", (affected_ids,)
+        )
+        cur.execute(
+            "DELETE FROM face_person_rejection WHERE face_id IN (SELECT value FROM json_each(?))", (affected_ids,)
+        )
         cur.executemany(
             "INSERT INTO face_assignment_metadata(face_id, provenance, trusted_person_id) VALUES (?, ?, ?)",
-            ((row["id"], row.get("provenance"), row.get("trusted_person_id")) for row in desired
-             if row.get("provenance") is not None or row.get("trusted_person_id") is not None),
+            (
+                (row["id"], row.get("provenance"), row.get("trusted_person_id"))
+                for row in desired
+                if row.get("provenance") is not None or row.get("trusted_person_id") is not None
+            ),
         )
         cur.executemany(
             "INSERT INTO face_person_rejection(face_id, person_id) VALUES (?, ?)",
             ((row["id"], person_id) for row in desired for person_id in row.get("rejected_person_ids", [])),
         )
-    cur.executemany("""
+    cur.executemany(
+        """
         DELETE FROM cluster WHERE id = ? AND NOT EXISTS (SELECT 1 FROM face WHERE cluster_id = cluster.id)
-    """, ((cluster_id,) for cluster_id in active_clusters.keys() - target_clusters.keys()))
+    """,
+        ((cluster_id,) for cluster_id in active_clusters.keys() - target_clusters.keys()),
+    )
     _queue_recreated_single_faces(cur, recreated_clusters, desired)
 
 
@@ -598,9 +758,14 @@ def _queue_recreated_single_faces(cur, recreated_clusters, desired) -> None:
     for row in desired:
         if row["cluster_id"] in recreated_clusters:
             members.setdefault(row["cluster_id"], []).append(row)
-    single = [rows[0]["id"] for rows in members.values()
-              if len(rows) == 1 and rows[0]["person_id"] is None and rows[0].get("cluster_label") is None
-              and rows[0]["review_status"] == FACE_REVIEW_STATUS_ACTIVE]
+    single = [
+        rows[0]["id"]
+        for rows in members.values()
+        if len(rows) == 1
+        and rows[0]["person_id"] is None
+        and rows[0].get("cluster_label") is None
+        and rows[0]["review_status"] == FACE_REVIEW_STATUS_ACTIVE
+    ]
     if single:
         from .inbox_placement import queue_inbox_placement
 
@@ -622,17 +787,22 @@ def _replay_pair_confirmation(cur, case_id, face_ids, redo):
 
 def _check_faces(cur, expected, message=_CONFLICT):
     actual = _selected_states(cur, [row["id"] for row in expected])
-    if len(actual) != len(expected) or any(not _same_assignment(row, snapshot) for row, snapshot in zip(actual, expected)):
+    if len(actual) != len(expected) or any(
+        not _same_assignment(row, snapshot) for row, snapshot in zip(actual, expected)
+    ):
         raise FaceActionConflict(message)
     return actual
 
 
 def _require_free_person_name(cur, name, person_id):
-    owner = cur.execute("""
+    owner = cur.execute(
+        """
         SELECT 1 FROM person
         WHERE id != ? AND (person_name_key(name) = person_name_key(?) OR TRIM(name) = TRIM(?) COLLATE NOCASE)
         LIMIT 1
-    """, (person_id, name, name)).fetchone()
+    """,
+        (person_id, name, name),
+    ).fetchone()
     if owner is not None:
         raise FaceActionConflict(
             f"Der Name „{name}“ gehört inzwischen einer anderen Person. Benenne diese Person zuerst um."
@@ -645,8 +815,10 @@ def _write_person(cur, person, *, insert=False):
         raise FaceActionConflict(_PERSON_CONFLICT)
     if insert:
         names = ", ".join(f'"{column}"' for column in columns)
-        cur.execute(f"INSERT INTO person({names}) VALUES ({', '.join('?' for _ in columns)})",
-                    [person[column] for column in columns])
+        cur.execute(
+            f"INSERT INTO person({names}) VALUES ({', '.join('?' for _ in columns)})",
+            [person[column] for column in columns],
+        )
         return
     fields = [column for column in columns if column != "id"]
     assignments = ", ".join('"' + column + '" = ?' for column in fields)
@@ -671,25 +843,38 @@ def _undo_merge(cur, before, after):
     _restore_states(cur, actual, before["faces"])
     # Groups without faces are not covered by the face states.
     occupied = {row["cluster_id"] for row in before["faces"]}
-    cur.executemany("""
+    cur.executemany(
+        """
         UPDATE cluster SET person_id = ? WHERE id = ? AND person_id = ?
           AND NOT EXISTS (SELECT 1 FROM face WHERE cluster_id = cluster.id)
-    """, ((source["id"], cluster_id, target["id"]) for cluster_id, _ in before["clusters"] if cluster_id not in occupied))
+    """,
+        (
+            (source["id"], cluster_id, target["id"])
+            for cluster_id, _ in before["clusters"]
+            if cluster_id not in occupied
+        ),
+    )
     for scope, key in before["links"]:
-        link = cur.execute("""
+        link = cur.execute(
+            """
             SELECT person_id FROM shared_sync_person_link WHERE scope = ? AND shared_person_key = ?
-        """, (scope, key)).fetchone()
+        """,
+            (scope, key),
+        ).fetchone()
         if link is None:
             continue  # The shared library was removed together with its links.
         if link[0] is not None:
             raise FaceActionConflict(_MERGE_CONFLICT)
-        cur.execute("UPDATE shared_sync_person_link SET person_id = ? WHERE scope = ? AND shared_person_key = ?",
-                    (source["id"], scope, key))
+        cur.execute(
+            "UPDATE shared_sync_person_link SET person_id = ? WHERE scope = ? AND shared_person_key = ?",
+            (source["id"], scope, key),
+        )
     if before["dismissed"]:
         columns = {row[1] for row in cur.execute("PRAGMA table_info(cluster_person_suggestion)")}
         for row in before["dismissed"]:
             current = cur.execute(
-                "SELECT status FROM cluster_person_suggestion WHERE cluster_id = ?", (row["cluster_id"],),
+                "SELECT status FROM cluster_person_suggestion WHERE cluster_id = ?",
+                (row["cluster_id"],),
             ).fetchone()
             exists = cur.execute("SELECT 1 FROM cluster WHERE id = ?", (row["cluster_id"],)).fetchone()
             if exists is None or (current is not None and current[0] == "dismissed"):
@@ -697,7 +882,8 @@ def _undo_merge(cur, before, after):
             fields = [field for field in row if field in columns]
             cur.execute(
                 f"INSERT OR REPLACE INTO cluster_person_suggestion({', '.join(fields)}) "
-                f"VALUES ({', '.join('?' for _ in fields)})", [row[field] for field in fields],
+                f"VALUES ({', '.join('?' for _ in fields)})",
+                [row[field] for field in fields],
             )
     return {source["id"], target["id"]}
 
@@ -760,9 +946,15 @@ def replay_face_action(action_id, revision, library_id, *, redo=False):
             confirmation = expected[0]["weak_case_confirmation"][0] if entry["action"] == "confirm_weak_pair" else None
             if confirmation is not None:
                 _include_pair_confirmation(cur, actual, confirmation)
-            if len(actual) != len(expected) or any(not _same_assignment(row, snapshot) for row, snapshot in zip(actual, expected)):
+            if len(actual) != len(expected) or any(
+                not _same_assignment(row, snapshot) for row, snapshot in zip(actual, expected)
+            ):
                 raise FaceActionConflict(_GROUP_CONFLICT if entry["face_count"] > MAX_PART_FACES else _CONFLICT)
-            split_pair_ids = _check_weak_pair_replay(cur, actual, expected, desired, redo) if entry["action"] == "split_weak_pair" else None
+            split_pair_ids = (
+                _check_weak_pair_replay(cur, actual, expected, desired, redo)
+                if entry["action"] == "split_weak_pair"
+                else None
+            )
             with pause_face_action_watch(cur):
                 if confirmation is None:
                     if redo:
@@ -773,13 +965,18 @@ def replay_face_action(action_id, revision, library_id, *, redo=False):
                 else:
                     _replay_pair_confirmation(cur, confirmation, [row["id"] for row in actual], redo)
                 if split_pair_ids is not None:
-                    sql = "INSERT INTO face_pair_separation VALUES (?, ?)" if redo else """
+                    sql = (
+                        "INSERT INTO face_pair_separation VALUES (?, ?)"
+                        if redo
+                        else """
                         DELETE FROM face_pair_separation WHERE first_face_id = ? AND second_face_id = ?
                     """
+                    )
                     cur.execute(sql, split_pair_ids)
             # Restored states keep their groups; only faces left without one need the unnamed pool rebuilt.
             mark_persons_dirty_for_recluster(
-                cur, {row["person_id"] for row in [*actual, *desired]} - removed_people.keys(),
+                cur,
+                {row["person_id"] for row in [*actual, *desired]} - removed_people.keys(),
                 include_unassigned=any(
                     row["cluster_id"] is None and row["review_status"] == FACE_REVIEW_STATUS_ACTIVE for row in desired
                 ),

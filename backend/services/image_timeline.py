@@ -52,8 +52,13 @@ def list_timeline_buckets(
 
     def load():
         filters = dict(
-            folders=folders, persons=persons, face_statuses=face_statuses, all_photos=all_photos,
-            selection=selection, import_job_id=import_job_id, search=search,
+            folders=folders,
+            persons=persons,
+            face_statuses=face_statuses,
+            all_photos=all_photos,
+            selection=selection,
+            import_job_id=import_job_id,
+            search=search,
         )
         cte, params = _matching_images_cte(**filters, include_locations=True)
         direction = "ASC" if sort_direction == "asc" else "DESC"
@@ -94,8 +99,16 @@ def list_timeline_buckets(
     if selection is not None or import_job_id is not None:
         return load()
     return app_cache.get_or_set(
-        ("image_timeline", tuple(folders), tuple(persons), tuple(face_statuses), sort_by, sort_direction,
-         all_photos, search),
+        (
+            "image_timeline",
+            tuple(folders),
+            tuple(persons),
+            tuple(face_statuses),
+            sort_by,
+            sort_direction,
+            all_photos,
+            search,
+        ),
         load,
         ttl_seconds=QUERY_CACHE_TTL_SECONDS,
         tags={QUERY_CACHE_TAG_IMAGES, QUERY_CACHE_TAG_PERSONS},

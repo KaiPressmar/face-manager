@@ -6,7 +6,10 @@ const REQUEST_TIMEOUT_MS = 5000;
 const WATCH_LIMIT_MS = 120_000;
 
 export function useUbuntuUpdateOutcome(active: boolean, version?: string) {
-  const [snapshot, setSnapshot] = useState<{ version?: string; outcome: UbuntuInstallResult | null }>({ outcome: null });
+  const [snapshot, setSnapshot] = useState<{
+    version?: string;
+    outcome: UbuntuInstallResult | null;
+  }>({ outcome: null });
 
   useEffect(() => {
     if (!active) return;
@@ -31,12 +34,19 @@ export function useUbuntuUpdateOutcome(active: boolean, version?: string) {
       try {
         const { ubuntu_installation } = await fetchUpdateDownloadState(current.signal);
         if (stopped) return;
-        const outcome = !version || ubuntu_installation?.version === version ? ubuntu_installation ?? null : null;
+        const outcome =
+          !version || ubuntu_installation?.version === version
+            ? (ubuntu_installation ?? null)
+            : null;
         pending = outcome?.status === "pending";
-        setSnapshot((previous) => previous.version === version &&
-          previous.outcome?.version === outcome?.version && previous.outcome?.status === outcome?.status &&
+        setSnapshot((previous) =>
+          previous.version === version &&
+          previous.outcome?.version === outcome?.version &&
+          previous.outcome?.status === outcome?.status &&
           previous.outcome?.exit_code === outcome?.exit_code
-          ? previous : { version, outcome });
+            ? previous
+            : { version, outcome },
+        );
       } catch {
         // A transient failure may be retried while a pending outcome is known.
       } finally {

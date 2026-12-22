@@ -40,7 +40,9 @@ def render_face_preview(paths, content_hash: str | None) -> FacePreview | None:
             return None
         try:
             with snapshot_preview_source(
-                path, maximum_bytes=FACE_PREVIEW_MAX_SOURCE_BYTES, require_stable_path=not expected_hash,
+                path,
+                maximum_bytes=FACE_PREVIEW_MAX_SOURCE_BYTES,
+                require_stable_path=not expected_hash,
             ) as (source, digest):
                 if expected_hash and digest != expected_hash:
                     continue
@@ -60,7 +62,9 @@ def find_preview_source(paths, source_hash: str) -> str | None:
             return None
         try:
             with snapshot_preview_source(
-                path, maximum_bytes=FACE_PREVIEW_MAX_SOURCE_BYTES, require_stable_path=True,
+                path,
+                maximum_bytes=FACE_PREVIEW_MAX_SOURCE_BYTES,
+                require_stable_path=True,
             ) as (_, digest):
                 if digest == source_hash:
                     return path

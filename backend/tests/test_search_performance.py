@@ -26,8 +26,18 @@ ITERATIONS = 3
 P95_BOUND_MS = 1500
 
 _FAMILY_NAMES = (
-    "Müller", "Mu\u0308ller", "Straße", "STRASSE", "Schröder", "Scho\u0308n", "Nguyen", "Smith",
-    "Łukasz", "Çelik", "Åberg", "Brown",
+    "Müller",
+    "Mu\u0308ller",
+    "Straße",
+    "STRASSE",
+    "Schröder",
+    "Scho\u0308n",
+    "Nguyen",
+    "Smith",
+    "Łukasz",
+    "Çelik",
+    "Åberg",
+    "Brown",
 )
 _EVENTS = ("Urlaub", "Geburtstag", "Weihnachten", "Hochzeit", "Ausflug", "Familie")
 
@@ -53,7 +63,8 @@ def seed_library(conn, count=LOCATION_COUNT, *, with_keys=True):
     """Insert ``count`` images with faces and locations, as an import would."""
     rows = list(_rows(count))
     conn.executemany(
-        "INSERT INTO image(path, directory, filename) VALUES (?, ?, ?)", rows,
+        "INSERT INTO image(path, directory, filename) VALUES (?, ?, ?)",
+        rows,
     )
     conn.execute("INSERT INTO face(image_id) SELECT id FROM image")
     if with_keys:
@@ -62,8 +73,14 @@ def seed_library(conn, count=LOCATION_COUNT, *, with_keys=True):
                                           search_filename_key, search_path_key)
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
             [
-                (number + 1, path, directory, filename, f"2020-01-01T00:00:{number % 60:02d}",
-                 *location_search_keys(path, filename))
+                (
+                    number + 1,
+                    path,
+                    directory,
+                    filename,
+                    f"2020-01-01T00:00:{number % 60:02d}",
+                    *location_search_keys(path, filename),
+                )
                 for number, (path, directory, filename) in enumerate(rows)
             ],
         )

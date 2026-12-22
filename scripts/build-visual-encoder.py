@@ -32,16 +32,19 @@ def build(checkpoint: Path, output_dir: Path) -> None:
 
     state = torch.load(io.BytesIO(checkpoint_data), weights_only=True, map_location="cpu")
     encoder = Encoder().eval()
-    encoder.layers.load_state_dict({
-        name.removeprefix("features."): tensor
-        for name, tensor in state.items()
-        if name.startswith("features.")
-    })
+    encoder.layers.load_state_dict(
+        {name.removeprefix("features."): tensor for name, tensor in state.items() if name.startswith("features.")}
+    )
     exported = io.BytesIO()
     torch.onnx.export(
-        encoder, torch.zeros((1, 3, 224, 224)), exported,
-        input_names=["pixel_values"], output_names=["embedding"], opset_version=17,
-        do_constant_folding=False, dynamo=False,
+        encoder,
+        torch.zeros((1, 3, 224, 224)),
+        exported,
+        input_names=["pixel_values"],
+        output_names=["embedding"],
+        opset_version=17,
+        do_constant_folding=False,
+        dynamo=False,
     )
     graph = onnx.load_model_from_string(exported.getvalue())
 
@@ -49,9 +52,7 @@ def build(checkpoint: Path, output_dir: Path) -> None:
     offset = 0
     with zipfile.ZipFile(io.BytesIO(checkpoint_data)) as archive:
         by_digest = {
-            hashlib.sha256(archive.read(name)).digest(): name
-            for name in archive.namelist()
-            if "/data/" in name
+            hashlib.sha256(archive.read(name)).digest(): name for name in archive.namelist() if "/data/" in name
         }
         for tensor in graph.graph.initializer:
             data = tensor.raw_data

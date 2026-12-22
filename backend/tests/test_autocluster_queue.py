@@ -92,6 +92,7 @@ class AutoClusterQueueTest(unittest.TestCase):
                 cancel_token.wait_if_paused()
                 time.sleep(0.01)
             return 0
+
         return repair
 
     def test_cancel_reason_tells_superseded_user_and_shutdown_cancellations_apart(self):
@@ -104,7 +105,10 @@ class AutoClusterQueueTest(unittest.TestCase):
         cancelled = queue.snapshot()["task"]
         self.assertEqual((cancelled["status"], cancelled["cancel_reason"]), ("cancelled", "superseded"))
 
-        for cancel, reason in ((lambda task_id: queue.cancel(task_id), "user"), (lambda task_id: queue.request_stop(), "shutdown")):
+        for cancel, reason in (
+            (lambda task_id: queue.cancel(task_id), "user"),
+            (lambda task_id: queue.request_stop(), "shutdown"),
+        ):
             with self.subTest(reason=reason):
                 entered.clear()
                 queue.resume_after_shutdown()
@@ -120,7 +124,8 @@ class AutoClusterQueueTest(unittest.TestCase):
         queue.start("deferred")
         self.assertTrue(queue.request_cancel())
         self.assertEqual(
-            (self._status(queue), queue.snapshot()["task"]["cancel_reason"]), ("cancelled", "superseded"),
+            (self._status(queue), queue.snapshot()["task"]["cancel_reason"]),
+            ("cancelled", "superseded"),
         )
         entered = threading.Event()
         running = self._new_queue(count_callable=lambda: 1, repair_callable=self._cancellable_repair(entered))
@@ -215,9 +220,7 @@ class AutoClusterQueueTest(unittest.TestCase):
         )
 
         queue.start("idle", kind="unassigned_recluster", priority=PRIORITY_IDLE_RECLUSTER)
-        superseded = queue.start(
-            "manual", kind="full_recluster", priority=PRIORITY_MANUAL_RECLUSTER
-        )
+        superseded = queue.start("manual", kind="full_recluster", priority=PRIORITY_MANUAL_RECLUSTER)
 
         self.assertEqual(superseded["kind"], "full_recluster")
         self.assertEqual(self._status(queue), "queued")
@@ -312,7 +315,10 @@ class AutoClusterQueueTest(unittest.TestCase):
         release_first, ran = threading.Event(), threading.Event()
         queue = self._new_queue(count_callable=lambda: 1)
         first = self._start_first_and_queue_second(
-            queue, lambda: 0, lambda progress_callback=None: ran.set() or 0, release_first,
+            queue,
+            lambda: 0,
+            lambda progress_callback=None: ran.set() or 0,
+            release_first,
         )
         release_first.set()
         self.assertTrue(_wait_for(lambda: self._status(queue) == "completed"))
@@ -349,8 +355,11 @@ class AutoClusterQueueTest(unittest.TestCase):
         queue = self._new_queue(count_callable=lambda: 1)
         self._start_first_and_queue_second(queue, broken_count, lambda progress_callback=None: 0, release_first)
         release_first.set()
-        self.assertTrue(_wait_for(lambda: (queue.snapshot()["task"] or {}).get("reason") == "second"
-                                  and self._status(queue) == "failed"))
+        self.assertTrue(
+            _wait_for(
+                lambda: (queue.snapshot()["task"] or {}).get("reason") == "second" and self._status(queue) == "failed"
+            )
+        )
         task = queue.snapshot()["task"]
         self.assertEqual((task["last_error"], task["stage"]), ("count failed", "failed"))
 
@@ -540,6 +549,7 @@ class YieldingRegroupTest(unittest.TestCase):
                 time.sleep(0.01)
             regroup_activity.writing(False)
             return 0
+
         return repair, seen
 
     def test_writes_do_not_cancel_a_yielding_regroup_and_planning_is_not_busy(self):
@@ -548,8 +558,13 @@ class YieldingRegroupTest(unittest.TestCase):
         phase, release = queue_module.Queue(), threading.Event()
         repair, seen = self._regroup(phase, release)
         queue = self._new_queue(count_callable=lambda: 1)
-        task = queue.start("idle", kind="full_recluster", repair_callable=repair,
-                           priority=PRIORITY_IDLE_RECLUSTER, yields_to_writes=True)
+        task = queue.start(
+            "idle",
+            kind="full_recluster",
+            repair_callable=repair,
+            priority=PRIORITY_IDLE_RECLUSTER,
+            yields_to_writes=True,
+        )
         self.assertTrue(task["yields_to_writes"])
         self.assertEqual(phase.get(timeout=2), "planning")
         self.assertIsNotNone(seen["activity"])
@@ -605,8 +620,13 @@ class YieldingRegroupTest(unittest.TestCase):
             return 3
 
         queue = self._new_queue(count_callable=lambda: 1, repair_callable=place, on_success=successes.append)
-        queue.start("idle", kind="full_recluster", repair_callable=repair,
-                    priority=PRIORITY_IDLE_RECLUSTER, yields_to_writes=True)
+        queue.start(
+            "idle",
+            kind="full_recluster",
+            repair_callable=repair,
+            priority=PRIORITY_IDLE_RECLUSTER,
+            yields_to_writes=True,
+        )
         self.assertEqual(phase.get(timeout=2), "planning")
         queue.start("inbox_placement:import")
         self.assertTrue(_wait_for(lambda: placed == [None]))
@@ -614,8 +634,13 @@ class YieldingRegroupTest(unittest.TestCase):
         self.assertEqual(busy_inside, [True])
         self.assertEqual(queue.snapshot()["task"]["kind"], "full_recluster")
         # A regroup request is never run inline: it waits for the running one.
-        queue.start("idle-again", kind="full_recluster", repair_callable=repair,
-                    priority=PRIORITY_IDLE_RECLUSTER, yields_to_writes=True)
+        queue.start(
+            "idle-again",
+            kind="full_recluster",
+            repair_callable=repair,
+            priority=PRIORITY_IDLE_RECLUSTER,
+            yields_to_writes=True,
+        )
         time.sleep(0.05)
         self.assertEqual(placed, [None])
         release.set()
@@ -637,8 +662,13 @@ class YieldingRegroupTest(unittest.TestCase):
         queue.start("placement")
         self.assertTrue(blocker_entered.wait(2))
         # The regroup waits behind the running task and is promoted when it ends.
-        queue.start("idle", kind="full_recluster", repair_callable=repair,
-                    priority=PRIORITY_IDLE_RECLUSTER, yields_to_writes=True)
+        queue.start(
+            "idle",
+            kind="full_recluster",
+            repair_callable=repair,
+            priority=PRIORITY_IDLE_RECLUSTER,
+            yields_to_writes=True,
+        )
         blocker_release.set()
         self.assertEqual(phase.get(timeout=2), "planning")
         self.assertTrue(queue.snapshot()["task"]["yields_to_writes"])
@@ -662,14 +692,21 @@ class YieldingRegroupTest(unittest.TestCase):
 
                     def fetchone(self):
                         return None
+
                 return _Cursor()
 
         def repair(progress_callback=None, cancel_token=None, regroup_activity=None):
             plan = PoolWritePlan([1], [-1], frozenset(), PoolSnapshot({1: 5}, {5: None}))
             entered.set()
-            results.append(write_pool_plan(
-                _NoConnection(), plan, may_write=lambda: False, cancel_token=cancel_token, activity=regroup_activity,
-            ))
+            results.append(
+                write_pool_plan(
+                    _NoConnection(),
+                    plan,
+                    may_write=lambda: False,
+                    cancel_token=cancel_token,
+                    activity=regroup_activity,
+                )
+            )
             return 0
 
         queue = AutoClusterQueue(count_callable=lambda: 1, repair_callable=repair)

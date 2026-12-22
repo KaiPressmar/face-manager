@@ -30,7 +30,11 @@ export function clampSectionRange(range: SectionRange, total: number): SectionRa
  * window; one that would make it larger than `SECTION_MAX` starts a fresh
  * window right at the active section.
  */
-export function rangeAroundActive(range: SectionRange, total: number, activeIndex: number): SectionRange {
+export function rangeAroundActive(
+  range: SectionRange,
+  total: number,
+  activeIndex: number,
+): SectionRange {
   if (activeIndex < 0 || activeIndex >= total) return range;
   const current = clampSectionRange(range, total);
   const lead = Math.max(0, activeIndex - SECTION_LEAD);

@@ -54,9 +54,7 @@ MEDIA_TOKEN_QUERY = "m"
 # Bump the revision whenever the crop bytes rendered for the same face row
 # change (cropping margin, orientation handling, resampling, file format).
 _CROP_RENDER_REVISION = 1
-CROP_RENDER_TAG = (
-    f"registered-v1/r{_CROP_RENDER_REVISION}/{FACE_THUMBNAIL_MAX_SIZE}px/q{FACE_THUMBNAIL_QUALITY}/jpeg"
-)
+CROP_RENDER_TAG = f"registered-v1/r{_CROP_RENDER_REVISION}/{FACE_THUMBNAIL_MAX_SIZE}px/q{FACE_THUMBNAIL_QUALITY}/jpeg"
 _TOKEN_MAX_AGE_SECONDS = 1.0
 
 _lock = threading.Lock()
@@ -124,8 +122,12 @@ def current_media_token(*, max_age: float = _TOKEN_MAX_AGE_SECONDS) -> str | Non
 async def media_token(*, fresh: bool = False) -> str | None:
     """Return the token without blocking the event loop when the cache is current."""
     cached = _cached
-    if not fresh and cached is not None and cached[0] == get_library_epoch() \
-            and time.monotonic() - cached[2] < _TOKEN_MAX_AGE_SECONDS:
+    if (
+        not fresh
+        and cached is not None
+        and cached[0] == get_library_epoch()
+        and time.monotonic() - cached[2] < _TOKEN_MAX_AGE_SECONDS
+    ):
         return cached[1]
     return await run_in_threadpool(current_media_token, max_age=0.0 if fresh else _TOKEN_MAX_AGE_SECONDS)
 

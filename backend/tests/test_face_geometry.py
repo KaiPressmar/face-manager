@@ -22,7 +22,9 @@ class UprightFaceDetectionTest(unittest.TestCase):
                     reference = np.asarray(reference_image)
                 rows, columns = np.nonzero(reference[:, :, 2])
                 detected_box = (
-                    columns.min(), rows.min(), columns.max() - columns.min() + 1,
+                    columns.min(),
+                    rows.min(),
+                    columns.max() - columns.min() + 1,
                     rows.max() - rows.min() + 1,
                 )
                 model = Mock()

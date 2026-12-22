@@ -34,7 +34,7 @@ def build_tiles(raster: Path, output: Path) -> None:
             raise ValueError("Unexpected Natural Earth raster dimensions or sample format")
         native_level = (height // TILE_SIZE).bit_length() - 1
         for level in range(native_level + 1):
-            rows = 2 ** level
+            rows = 2**level
             columns = rows * 2
             for first_row in range(0, rows, PACK_SIDE):
                 for first_column in range(0, columns, PACK_SIDE):
@@ -43,16 +43,27 @@ def build_tiles(raster: Path, output: Path) -> None:
                         for column in range(first_column, min(first_column + PACK_SIDE, columns)):
                             for row in range(first_row, min(first_row + PACK_SIDE, rows)):
                                 bounds = (
-                                    width * column / columns, height * row / rows,
-                                    width * (column + 1) / columns, height * (row + 1) / rows,
+                                    width * column / columns,
+                                    height * row / rows,
+                                    width * (column + 1) / columns,
+                                    height * (row + 1) / rows,
                                 )
                                 start = pack.tell()
                                 with image.resize((TILE_SIZE, TILE_SIZE), Image.Resampling.LANCZOS, box=bounds) as tile:
                                     tile.save(pack, "WEBP", quality=83)
                                 catalog[f"{level}/{column}/{row}"] = [pack_name, start, pack.tell() - start]
-    (output / "manifest.json").write_text(json.dumps({
-        "source": SOURCE, "nativeLevel": native_level, "tiles": catalog,
-    }, separators=(",", ":"), sort_keys=True) + "\n")
+    (output / "manifest.json").write_text(
+        json.dumps(
+            {
+                "source": SOURCE,
+                "nativeLevel": native_level,
+                "tiles": catalog,
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+        + "\n"
+    )
 
 
 if __name__ == "__main__":

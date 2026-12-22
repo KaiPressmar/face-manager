@@ -24,8 +24,10 @@ class SourceStageTest(unittest.TestCase):
         self.source.write_bytes(b"registered photo contents")
         self.output = self.ipc / "staged.jpg"
         self.request = {
-            "action": "stage_source", "source_root": str(self.photo_root),
-            "relative_path": self.source.name, "output_path": str(self.output),
+            "action": "stage_source",
+            "source_root": str(self.photo_root),
+            "relative_path": self.source.name,
+            "output_path": str(self.output),
             "expected_hash": hashlib.sha256(self.source.read_bytes()).hexdigest(),
         }
 
@@ -60,8 +62,11 @@ class SourceStageTest(unittest.TestCase):
 
         Image.new("RGB", (80, 60), "#42798b").save(self.source)
         request = {
-            "action": "conflict_preview", "source_root": str(self.photo_root), "relative_path": self.source.name,
-            "expected_hash": hashlib.sha256(self.source.read_bytes()).hexdigest(), "geometry": [1, 80, 60],
+            "action": "conflict_preview",
+            "source_root": str(self.photo_root),
+            "relative_path": self.source.name,
+            "expected_hash": hashlib.sha256(self.source.read_bytes()).hexdigest(),
+            "geometry": [1, 80, 60],
             "boxes": {"local": [0.1, 0.1, 0.5, 0.7], "shared": [0.12, 0.1, 0.52, 0.7]},
         }
         result = worker.run_request(request)
@@ -73,14 +78,20 @@ class SourceStageTest(unittest.TestCase):
         self.assertEqual(worker.run_request(request), {"status": "source_changed"})
 
     def test_batch_keeps_verified_changed_and_unavailable_sources_distinct(self):
-        request = {"action": "verify_sources", "source_root": str(self.photo_root), "sources": [
-            {"relative_path": self.source.name, "expected_hash": self.request["expected_hash"]},
-            {"relative_path": "missing.jpg", "expected_hash": self.request["expected_hash"]},
-            {"relative_path": self.source.name, "expected_hash": "a" * 64},
-        ]}
+        request = {
+            "action": "verify_sources",
+            "source_root": str(self.photo_root),
+            "sources": [
+                {"relative_path": self.source.name, "expected_hash": self.request["expected_hash"]},
+                {"relative_path": "missing.jpg", "expected_hash": self.request["expected_hash"]},
+                {"relative_path": self.source.name, "expected_hash": "a" * 64},
+            ],
+        }
         result = worker.run_request(request)
         self.assertEqual(result["status"], "verified_sources")
-        self.assertEqual([proof["status"] for proof in result["results"]], ["verified", "unavailable", "source_changed"])
+        self.assertEqual(
+            [proof["status"] for proof in result["results"]], ["verified", "unavailable", "source_changed"]
+        )
         self.assertEqual(result["results"][0]["photo_sha256"], self.request["expected_hash"])
 
     def test_cannot_write_outside_private_directory_or_overwrite_existing_files(self):
@@ -114,8 +125,12 @@ class SharedJobWorkerTest(unittest.TestCase):
             self.skipTest("Local filesystem has no supported immutable publication")
         self.manifest = share.open(create=True)
         self.request = {
-            "action": "job", "sync_root": str(self.root), "known_manifest": self.manifest,
-            "allow_writes": True, "device_id": uuid4().hex, "session_id": uuid4().hex,
+            "action": "job",
+            "sync_root": str(self.root),
+            "known_manifest": self.manifest,
+            "allow_writes": True,
+            "device_id": uuid4().hex,
+            "session_id": uuid4().hex,
             "job": make_job_descriptor(self.manifest, "1" * 64, "2" * 64),
         }
 
@@ -145,10 +160,13 @@ class SharedJobWorkerTest(unittest.TestCase):
         with self.assertRaises(transport.InvalidTransportData):
             worker.run_request({**self.request, "operation": "claim", "known_manifest": None})
         self.assertEqual(
-            worker.run_request({
-                **self.request, "operation": "claim",
-                "known_manifest": {**self.manifest, "generation": uuid4().hex},
-            }),
+            worker.run_request(
+                {
+                    **self.request,
+                    "operation": "claim",
+                    "known_manifest": {**self.manifest, "generation": uuid4().hex},
+                }
+            ),
             {"status": "share_changed"},
         )
         self.assertEqual(self.operation("inspect")["state"], "pending")
@@ -171,8 +189,12 @@ class SharedJobWorkerTest(unittest.TestCase):
     def test_reconcile_only_reads_fixed_slot_and_checks_exact_intent(self):
         producer = uuid4().hex
         request = {
-            "action": "exchange", "sync_root": str(self.root), "known_manifest": self.manifest,
-            "reconcile_only": True, "allow_writes": True, "producer_id": producer,
+            "action": "exchange",
+            "sync_root": str(self.root),
+            "known_manifest": self.manifest,
+            "reconcile_only": True,
+            "allow_writes": True,
+            "producer_id": producer,
             "outgoing": {"batch": 1, "first_sequence": 1, "events": [{"ready": True}]},
         }
         with (
@@ -193,9 +215,12 @@ class SharedJobWorkerTest(unittest.TestCase):
         self.assertEqual(answer["batch"], published)
         self.assertEqual(answer["digest"], worker._json_digest(published))
         with self.assertRaises(transport.PublishConflictError):
-            worker.run_request({
-                **request, "outgoing": {"batch": 1, "first_sequence": 1, "events": [{"ready": 1}]},
-            })
+            worker.run_request(
+                {
+                    **request,
+                    "outgoing": {"batch": 1, "first_sequence": 1, "events": [{"ready": 1}]},
+                }
+            )
 
 
 if __name__ == "__main__":

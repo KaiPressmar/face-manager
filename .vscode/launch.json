@@ -28,7 +28,6 @@
       "console": "integratedTerminal",
       "justMyCode": true,
       "subProcess": true,
-      "python": "${workspaceFolder}/backend/.venv/bin/python",
       "env": {
         "PYTHONPATH": "${workspaceFolder}"
       },
@@ -39,17 +38,14 @@
       "type": "chrome",
       "request": "launch",
       "url": "http://127.0.0.1:5173",
-      "webRoot": "${workspaceFolder}/frontend/src",
+      "webRoot": "${workspaceFolder}/frontend",
       "preLaunchTask": "Frontend: Dev server"
     }
   ],
   "compounds": [
     {
       "name": "Full Stack: Debug",
-      "configurations": [
-        "Backend: FastAPI",
-        "Frontend: Chrome"
-      ],
+      "configurations": ["Backend: FastAPI", "Frontend: Chrome"],
       "stopAll": true
     }
   ]

@@ -1,0 +1,12 @@
+# Generated artifacts, upstream materials and released notes are maintained separately.
+.agents/
+CHANGELOG.md
+THIRD_PARTY_NOTICES.md
+backend/models/visual-assets/mobilenet.json
+frontend/dist/
+frontend/dist-lan/
+frontend/eslint-suppressions.json
+frontend/licenses/
+frontend/package-lock.json
+frontend/public/map/
+skills-lock.json

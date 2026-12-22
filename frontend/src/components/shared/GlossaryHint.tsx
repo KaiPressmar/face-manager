@@ -11,7 +11,13 @@ const EDGE = 8;
  * tooltip: click, Enter or Space opens it, Esc, a second click or a click elsewhere closes it, and the
  * open explanation also describes the button for screen readers.
  */
-export default function GlossaryHint({ term, className }: { term: ExplainedTermKey; className?: string }) {
+export default function GlossaryHint({
+  term,
+  className,
+}: {
+  term: ExplainedTermKey;
+  className?: string;
+}) {
   const { label, explanation } = REVIEW_TERMS[term];
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLSpanElement>(null);
@@ -28,7 +34,12 @@ export default function GlossaryHint({ term, className }: { term: ExplainedTermK
       panel.style.setProperty("--glossary-shift", "0px");
       const rect = panel.getBoundingClientRect();
       const width = document.documentElement.clientWidth;
-      const next = rect.left < EDGE ? EDGE - rect.left : rect.right > width - EDGE ? width - EDGE - rect.right : 0;
+      const next =
+        rect.left < EDGE
+          ? EDGE - rect.left
+          : rect.right > width - EDGE
+            ? width - EDGE - rect.right
+            : 0;
       panel.style.setProperty("--glossary-shift", `${next}px`);
     };
     place();
@@ -50,7 +61,9 @@ export default function GlossaryHint({ term, className }: { term: ExplainedTermK
   }, [open]);
 
   return (
-    <span ref={rootRef} className={className ? `glossary-hint ${className}` : "glossary-hint"}
+    <span
+      ref={rootRef}
+      className={className ? `glossary-hint ${className}` : "glossary-hint"}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || !open) return;
         // Esc closes only the explanation, not a dialog or menu around it.
@@ -58,15 +71,22 @@ export default function GlossaryHint({ term, className }: { term: ExplainedTermK
         event.stopPropagation();
         setOpen(false);
         buttonRef.current?.focus();
-      }}>
-      <button ref={buttonRef} type="button" className="glossary-hint__button"
-        aria-label={`Was bedeutet „${label}“?`} aria-expanded={open} aria-controls={panelId}
+      }}
+    >
+      <button
+        ref={buttonRef}
+        type="button"
+        className="glossary-hint__button"
+        aria-label={`Was bedeutet „${label}“?`}
+        aria-expanded={open}
+        aria-controls={panelId}
         aria-describedby={open ? panelId : undefined}
         onClick={(event) => {
           // A hint inside a clickable card header must not trigger the header as well.
           event.stopPropagation();
           setOpen((value) => !value);
-        }}>
+        }}
+      >
         ?
       </button>
       <span ref={panelRef} id={panelId} className="glossary-hint__panel" hidden={!open}>

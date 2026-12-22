@@ -203,8 +203,11 @@ def load_known(path: Path | None) -> list[dict]:
     return entries
 
 
-def classify(results: dict[str, dict], known: list[dict], size: str | None = None,
-             ) -> tuple[dict[str, dict], list[dict], list[dict]]:
+def classify(
+    results: dict[str, dict],
+    known: list[dict],
+    size: str | None = None,
+) -> tuple[dict[str, dict], list[dict], list[dict]]:
     """Mark each result PASS/FAIL/KNOWN/SKIP; return (results, fixed, unused known entries).
 
     A known entry is FIXED when it matches at least one measured check and none
@@ -262,8 +265,13 @@ def parse_log(path: Path, since: float = 0.0) -> list[dict]:
             match = _LOG_START.match(line)
             if match:
                 stamp = datetime.strptime(match.group(1), "%Y-%m-%d %H:%M:%S").timestamp() + int(match.group(2)) / 1000
-                current = {"t": stamp, "level": match.group(3), "logger": match.group(4),
-                           "thread": match.group(5), "lines": [match.group(6)]}
+                current = {
+                    "t": stamp,
+                    "level": match.group(3),
+                    "logger": match.group(4),
+                    "thread": match.group(5),
+                    "lines": [match.group(6)],
+                }
                 if current["level"] in ("WARNING", "ERROR", "CRITICAL") and stamp >= since - 1:
                     records.append(current)
                 else:
@@ -281,8 +289,13 @@ def lock_samples(records: list[dict]) -> dict[str, list[dict]]:
         if not match:
             continue
         seconds = float(match.group("s"))
-        sample = {"s": seconds, "status": None, "t": record["t"] - seconds, "end": record["t"],
-                  "note": f"{match.group('state')} in {match.group('thread')}"}
+        sample = {
+            "s": seconds,
+            "status": None,
+            "t": record["t"] - seconds,
+            "end": record["t"],
+            "note": f"{match.group('state')} in {match.group('thread')}",
+        }
         if match.group("state") == "not acquired":
             sample["fail"] = f"lock not acquired after {seconds:.1f}s"
         samples.setdefault(f"lock-wait:{match.group('lock')}", []).append(sample)
@@ -302,16 +315,26 @@ def error_samples(records: list[dict]) -> dict[str, list[dict]]:
     samples: dict[str, list[dict]] = {}
     for record in records:
         if record["level"] in ("ERROR", "CRITICAL"):
-            samples.setdefault(error_signature(record), []).append({
-                "s": 0.0, "status": None, "t": record["t"], "end": record["t"],
-                "fail": f"{record['logger']}: {record['lines'][0][:140]}"})
+            samples.setdefault(error_signature(record), []).append(
+                {
+                    "s": 0.0,
+                    "status": None,
+                    "t": record["t"],
+                    "end": record["t"],
+                    "fail": f"{record['logger']}: {record['lines'][0][:140]}",
+                }
+            )
     return samples
 
 
 def trim_record(record: dict, head: int = 2, tail: int = 10) -> str:
     lines = record["lines"]
     stamp = datetime.fromtimestamp(record["t"]).strftime("%H:%M:%S")
-    body = lines if len(lines) <= head + tail else [*lines[:head], f"    ... {len(lines) - head - tail} lines ...", *lines[-tail:]]
+    body = (
+        lines
+        if len(lines) <= head + tail
+        else [*lines[:head], f"    ... {len(lines) - head - tail} lines ...", *lines[-tail:]]
+    )
     return f"{stamp} {record['level']} [{record['logger']}] {record['thread']}: " + "\n".join(body)
 
 
@@ -325,9 +348,14 @@ def excerpts_for(check: str, bad: list[dict], records: list[dict], limit: int = 
     if check.startswith("lock-wait:"):
         lock = check.split(":", 1)[1]
         inside = [record for record in inside if record["lines"][0].startswith(lock)]
+
     def rank(record):
         text = record["lines"][0]
-        return (0 if "held by" in text else 1 if "Slow requests" in text else 2 if record["level"] == "ERROR" else 3, record["t"])
+        return (
+            0 if "held by" in text else 1 if "Slow requests" in text else 2 if record["level"] == "ERROR" else 3,
+            record["t"],
+        )
+
     return [trim_record(record) for record in sorted(inside, key=rank)[:limit]]
 
 
@@ -390,8 +418,16 @@ class Client:
             parsed = payload.decode("utf-8", "replace")[:500]
         return Reply(status, reply_headers, parsed, seconds)
 
-    def call(self, check: str | None, method: str, path: str, body: object = None, *, retry_busy: bool = False,
-             note: str = "") -> Reply:
+    def call(
+        self,
+        check: str | None,
+        method: str,
+        path: str,
+        body: object = None,
+        *,
+        retry_busy: bool = False,
+        note: str = "",
+    ) -> Reply:
         """One user action. Writes repeat on 503+Retry-After like the UI; each attempt is a sample."""
         attempt = 1
         while True:
@@ -399,8 +435,14 @@ class Client:
             reply = self.raw(method, path, body)
             busy = reply.status == 503 and "retry-after" in reply.headers
             if check:
-                sample = {"s": round(reply.seconds, 4), "status": reply.status, "retry_after": busy, "t": wall,
-                          "end": wall + reply.seconds, "note": f"{method} {path}"[:160] + (f" {note}" if note else "")}
+                sample = {
+                    "s": round(reply.seconds, 4),
+                    "status": reply.status,
+                    "retry_after": busy,
+                    "t": wall,
+                    "end": wall + reply.seconds,
+                    "note": f"{method} {path}"[:160] + (f" {note}" if note else ""),
+                }
                 if reply.status >= 400 and isinstance(reply.body, (dict, str)):
                     detail = reply.body.get("detail") if isinstance(reply.body, dict) else reply.body
                     sample["detail"] = str(detail)[:200]
@@ -434,8 +476,10 @@ def fail(recorder: Recorder, check: str, reason: str, seconds: float = 0.0) -> N
 
 def measure(recorder: Recorder, check: str, seconds: float, note: str = "", t: float | None = None) -> None:
     now = time.time()
-    recorder.add(check, {"s": round(seconds, 3), "status": None, "t": t if t is not None else now - seconds,
-                         "end": now, "note": note})
+    recorder.add(
+        check,
+        {"s": round(seconds, 3), "status": None, "t": t if t is not None else now - seconds, "end": now, "note": note},
+    )
 
 
 class Driver:
@@ -481,7 +525,9 @@ class Driver:
         reply = self.client.get("poll:person-suggestions", "/api/person-suggestions")
         state["pending"] = reply.headers.get("x-person-suggestions-pending")
         state["reviewable"] = reply.headers.get("x-person-suggestions-reviewable")
-        reply = self.client.get("poll:person-batch-suggestions", "/api/person-batch-suggestions?limit=10&group_limit=40")
+        reply = self.client.get(
+            "poll:person-batch-suggestions", "/api/person-batch-suggestions?limit=10&group_limit=40"
+        )
         if ok(reply) and isinstance(reply.body, dict):
             state["batch_pending"] = reply.body.get("pending")
             state["batch_reviewable"] = reply.body.get("reviewable")
@@ -523,7 +569,9 @@ class Driver:
         persons = self.persons()
         meta = self._library_meta()
         outlier_person = meta.get("special", {}).get("outlier_person_id") or (persons[0]["id"] if persons else 1)
-        count = self.client.get("read:image-renames-count:cold", "/api/image-renames/count?sort_by=date&sort_direction=desc")
+        count = self.client.get(
+            "read:image-renames-count:cold", "/api/image-renames/count?sort_by=date&sort_direction=desc"
+        )
         total = int(count.body.get("total", 0)) if ok(count) and isinstance(count.body, dict) else 0
         self._rename_total = total
         page = 100
@@ -560,7 +608,9 @@ class Driver:
         for _ in range(self.args.warm_repeats):
             for name, path in paths:
                 self.client.get(f"read:{name}:warm", path)
-            self.client.get("read:image-renames-count:warm", "/api/image-renames/count?sort_by=date&sort_direction=desc")
+            self.client.get(
+                "read:image-renames-count:warm", "/api/image-renames/count?sort_by=date&sort_direction=desc"
+            )
         after = self.client.get(None, "/api/image-renames/count?sort_by=date&sort_direction=desc")
         total_after = after.body.get("total") if ok(after) and isinstance(after.body, dict) else None
         check = "consistency:image-renames-count"
@@ -589,20 +639,41 @@ class Driver:
                 return
             item = next((entry for entry in items if entry.get("recommended")), items[0])
             # The card accepts what it shows: the preview faces (ReviewInbox personDecision(..., "preview")).
-            decision = {"cluster_id": item["cluster_id"], "person_id": item["person_id"],
-                        "proposal_token": item["proposal_token"],
-                        "face_ids": item.get("preview_face_ids") or item["face_ids"], "scope": "preview"}
+            decision = {
+                "cluster_id": item["cluster_id"],
+                "person_id": item["person_id"],
+                "proposal_token": item["proposal_token"],
+                "face_ids": item.get("preview_face_ids") or item["face_ids"],
+                "scope": "preview",
+            }
             read_at = time.time()
             # Not recorded directly: a 409 here is reported as a conflict below, like the UI reloads and retries.
-            reply = self.client.call(None, "POST", "/api/person-suggestions/accept",
-                                     {"assignments": [decision], "record_history": True}, retry_busy=True)
-            sample = {"s": round(reply.seconds, 4), "status": reply.status, "retry_after": "retry-after" in reply.headers,
-                      "t": read_at, "end": time.time(), "note": f"attempt {attempt}"}
+            reply = self.client.call(
+                None,
+                "POST",
+                "/api/person-suggestions/accept",
+                {"assignments": [decision], "record_history": True},
+                retry_busy=True,
+            )
+            sample = {
+                "s": round(reply.seconds, 4),
+                "status": reply.status,
+                "retry_after": "retry-after" in reply.headers,
+                "t": read_at,
+                "end": time.time(),
+                "note": f"attempt {attempt}",
+            }
             if reply.status == 409:
                 detail = reply.body.get("detail") if isinstance(reply.body, dict) else reply.body
-                self.recorder.add("conflict:accept-suggestion", {
-                    **sample, "status": None, "s": round(time.time() - read_at, 3),
-                    "fail": f"409 {str(detail)[:120]!r} right after a reviewable listing"})
+                self.recorder.add(
+                    "conflict:accept-suggestion",
+                    {
+                        **sample,
+                        "status": None,
+                        "s": round(time.time() - read_at, 3),
+                        "fail": f"409 {str(detail)[:120]!r} right after a reviewable listing",
+                    },
+                )
                 self.recorder.note(f"accept-quiet: accept answered 409 ({detail}); reloading like the UI")
                 continue
             self.recorder.add("write:accept-suggestion", sample)
@@ -610,7 +681,9 @@ class Driver:
         if reply is None or not ok(reply):
             return
         accepted = time.time()
-        self.recorder.note(f"accept-quiet: accepted {len(decision['face_ids'])} faces for person {item['person_id']}; polling")
+        self.recorder.note(
+            f"accept-quiet: accepted {len(decision['face_ids'])} faces for person {item['person_id']}; polling"
+        )
         first_reviewable = None
         stable_since = None
         settled = None
@@ -623,7 +696,8 @@ class Driver:
             task = state.get("task")
             label = (f"task={task.get('reason')}:{task.get('status')}" if task else "task=none") + (
                 f" pending={state.get('pending')} reviewable={state.get('reviewable')}"
-                f" batch_pending={state.get('batch_pending')} batch_reviewable={state.get('batch_reviewable')}")
+                f" batch_pending={state.get('batch_pending')} batch_reviewable={state.get('batch_reviewable')}"
+            )
             if label != last_task:
                 self.recorder.note(f"accept-quiet: {label} at +{time.time() - accepted:.0f}s")
                 last_task = label
@@ -651,27 +725,43 @@ class Driver:
                 settled_since = None
             time.sleep(max(0.0, self.poll_seconds - (time.monotonic() - started)))
         if first_reviewable is None:
-            fail(self.recorder, "liveness:first-reviewable", f"not reviewable within {self.deadline_seconds:.0f}s",
-                 seconds=time.time() - accepted)
+            fail(
+                self.recorder,
+                "liveness:first-reviewable",
+                f"not reviewable within {self.deadline_seconds:.0f}s",
+                seconds=time.time() - accepted,
+            )
         else:
             measure(self.recorder, "liveness:first-reviewable", first_reviewable, t=accepted)
         if stable_since is None or time.time() - stable_since < SETTLE_SECONDS - self.poll_seconds:
-            fail(self.recorder, "liveness:stable-reviewable",
-                 f"not reviewable and quiet for {SETTLE_SECONDS:.0f}s within {self.deadline_seconds:.0f}s",
-                 seconds=time.time() - accepted)
+            fail(
+                self.recorder,
+                "liveness:stable-reviewable",
+                f"not reviewable and quiet for {SETTLE_SECONDS:.0f}s within {self.deadline_seconds:.0f}s",
+                seconds=time.time() - accepted,
+            )
         else:
             measure(self.recorder, "liveness:stable-reviewable", stable_since - accepted, t=accepted)
         if settled is None:
-            fail(self.recorder, "settle:suggestions-quiet",
-                 f"suggestions still recomputing after {self.deadline_seconds:.0f}s",
-                 seconds=time.time() - accepted)
+            fail(
+                self.recorder,
+                "settle:suggestions-quiet",
+                f"suggestions still recomputing after {self.deadline_seconds:.0f}s",
+                seconds=time.time() - accepted,
+            )
         else:
             measure(self.recorder, "settle:suggestions-quiet", settled, t=accepted)
 
     # -- scenario: writes while a recluster runs, with undo/redo --------
 
-    SCRATCH = ["Anton Skalentest", "Berta Skalentest", "Carla Skalentest",
-               "Dora Skalentest", "Emil Skalentest", "Fritz Skalentest"]
+    SCRATCH = [
+        "Anton Skalentest",
+        "Berta Skalentest",
+        "Carla Skalentest",
+        "Dora Skalentest",
+        "Emil Skalentest",
+        "Fritz Skalentest",
+    ]
 
     def undo_redo(self, name: str, reply: Reply) -> None:
         if not self.args.undo_redo or not ok(reply) or not isinstance(reply.body, dict):
@@ -689,15 +779,25 @@ class Driver:
             fail(self.recorder, check, f"history head {head} is not the write {action.get('id')}")
             return
         measure(self.recorder, check, 0.0, note="head ok")
-        undo = self.client.write(f"undo:{name}", "POST", "/api/faces/action-history/undo",
-                                 {"library_id": history["library_id"], "revision": history["revision"],
-                                  "action_id": action["id"]})
+        undo = self.client.write(
+            f"undo:{name}",
+            "POST",
+            "/api/faces/action-history/undo",
+            {"library_id": history["library_id"], "revision": history["revision"], "action_id": action["id"]},
+        )
         if not ok(undo) or not isinstance(undo.body, dict):
             return
         after = undo.body.get("history") or {}
-        self.client.write(f"redo:{name}", "POST", "/api/faces/action-history/redo",
-                          {"library_id": after.get("library_id", history["library_id"]),
-                           "revision": after.get("revision", history["revision"]), "action_id": action["id"]})
+        self.client.write(
+            f"redo:{name}",
+            "POST",
+            "/api/faces/action-history/redo",
+            {
+                "library_id": after.get("library_id", history["library_id"]),
+                "revision": after.get("revision", history["revision"]),
+                "action_id": action["id"],
+            },
+        )
 
     def keep_background_busy(self) -> None:
         if not self.args.background:
@@ -713,29 +813,45 @@ class Driver:
 
     @staticmethod
     def expected(face: dict) -> dict:
-        return {"id": face["id"], "cluster_id": face.get("cluster_id"), "review_status": face.get("review_status", "active"),
-                "person_name": face.get("person_name")}
+        return {
+            "id": face["id"],
+            "cluster_id": face.get("cluster_id"),
+            "review_status": face.get("review_status", "active"),
+            "person_name": face.get("person_name"),
+        }
 
     def create_scratch_persons(self) -> dict[str, int]:
-        clusters = [c for c in self.overview().get("clusters", [])
-                    if c.get("person_name") is None and not c.get("cluster_label") and 2 <= c.get("face_count", 0) <= 4]
+        clusters = [
+            c
+            for c in self.overview().get("clusters", [])
+            if c.get("person_name") is None and not c.get("cluster_label") and 2 <= c.get("face_count", 0) <= 4
+        ]
         created: dict[str, int] = {}
-        for name, cluster in zip(self.SCRATCH, clusters[len(clusters) // 3:]):
+        for name, cluster in zip(self.SCRATCH, clusters[len(clusters) // 3 :]):
             faces = self.client.get(None, f"/api/clusters/{cluster['cluster_id']}/faces")
             if not ok(faces):
                 continue
             items = [face for face in faces.body.get("faces", []) if face.get("review_status") == "active"]
-            reply = self.client.write("write:assign-person", "POST", "/api/faces/batch", {
-                "action": "assign_person", "face_ids": [face["id"] for face in items], "person_name": name,
-                "expected_faces": [self.expected(face) for face in items],
-            })
+            reply = self.client.write(
+                "write:assign-person",
+                "POST",
+                "/api/faces/batch",
+                {
+                    "action": "assign_person",
+                    "face_ids": [face["id"] for face in items],
+                    "person_name": name,
+                    "expected_faces": [self.expected(face) for face in items],
+                },
+            )
             if name == self.SCRATCH[0]:
                 self.undo_redo("assign-person", reply)
             person_id = self.person_id(name)
             if person_id:
                 created[name] = person_id
         if len(created) < len(self.SCRATCH):
-            fail(self.recorder, "setup:scratch-persons", f"created {len(created)} of {len(self.SCRATCH)} scratch persons")
+            fail(
+                self.recorder, "setup:scratch-persons", f"created {len(created)} of {len(self.SCRATCH)} scratch persons"
+            )
         return created
 
     def review_faces(self, person_id: int, count: int) -> list[dict]:
@@ -743,7 +859,10 @@ class Driver:
         faces = self.client.get(None, f"/api/persons/{person_id}/faces")
         result = []
         for face in (faces.body if ok(faces) and isinstance(faces.body, list) else [])[:count]:
-            review = self.client.get("read:assignment-review-face", f"/api/assignment-review?face_id={face['id']}&include_archive=false&limit=1")
+            review = self.client.get(
+                "read:assignment-review-face",
+                f"/api/assignment-review?face_id={face['id']}&include_archive=false&limit=1",
+            )
             info = review.body.get("face") if ok(review) and isinstance(review.body, dict) else None
             if info:
                 result.append(info)
@@ -772,67 +891,132 @@ class Driver:
             self.keep_background_busy()
             if a:
                 new_name = "Anton Skalentest-Neu"
-                reply = self.client.write("write:rename-person", "PATCH", f"/api/persons/{a}", {
-                    "name": new_name, "expected_target_person_id": None, "expected_library_id": library_id,
-                    "expected_source_name": self.SCRATCH[0]})
+                reply = self.client.write(
+                    "write:rename-person",
+                    "PATCH",
+                    f"/api/persons/{a}",
+                    {
+                        "name": new_name,
+                        "expected_target_person_id": None,
+                        "expected_library_id": library_id,
+                        "expected_source_name": self.SCRATCH[0],
+                    },
+                )
                 self.undo_redo("rename-person", reply)
             self.keep_background_busy()
             if b and c:
-                reply = self.client.write("write:merge-person", "PATCH", f"/api/persons/{b}", {
-                    "name": self.SCRATCH[2], "expected_target_person_id": c, "expected_library_id": library_id,
-                    "expected_source_name": self.SCRATCH[1]})
+                reply = self.client.write(
+                    "write:merge-person",
+                    "PATCH",
+                    f"/api/persons/{b}",
+                    {
+                        "name": self.SCRATCH[2],
+                        "expected_target_person_id": c,
+                        "expected_library_id": library_id,
+                        "expected_source_name": self.SCRATCH[1],
+                    },
+                )
                 self.undo_redo("merge-person", reply)
             self.keep_background_busy()
-            clusters = [cl for cl in self.overview().get("clusters", [])
-                        if cl.get("person_name") is None and not cl.get("cluster_label")]
+            clusters = [
+                cl
+                for cl in self.overview().get("clusters", [])
+                if cl.get("person_name") is None and not cl.get("cluster_label")
+            ]
             if clusters:
                 target = clusters[len(clusters) // 2]
-                self.client.write("write:rename-cluster", "PATCH", f"/api/clusters/{target['cluster_id']}",
-                                  {"label": "Skalentest Gruppe"})
+                self.client.write(
+                    "write:rename-cluster",
+                    "PATCH",
+                    f"/api/clusters/{target['cluster_id']}",
+                    {"label": "Skalentest Gruppe"},
+                )
             self.keep_background_busy()
             archived = self.client.get(None, "/api/face-review-groups/unknown_person/faces")
             faces = archived.body.get("faces", [])[:2] if ok(archived) and isinstance(archived.body, dict) else []
             if faces:
-                reply = self.client.write("write:restore-to-review", "POST", "/api/faces/batch", {
-                    "action": "restore_to_manual_review", "face_ids": [face["id"] for face in faces],
-                    "expected_faces": [self.expected(face) for face in faces]})
+                reply = self.client.write(
+                    "write:restore-to-review",
+                    "POST",
+                    "/api/faces/batch",
+                    {
+                        "action": "restore_to_manual_review",
+                        "face_ids": [face["id"] for face in faces],
+                        "expected_faces": [self.expected(face) for face in faces],
+                    },
+                )
                 self.undo_redo("restore-to-review", reply)
             self.keep_background_busy()
             if a:
                 faces = self.review_faces(a, 1)
                 if faces:
-                    reply = self.client.write("write:move-to-unnamed", "POST", "/api/faces/batch", {
-                        "action": "move_to_unnamed", "face_ids": [face["face_id"] for face in faces],
-                        "review_source_person_id": a, "expected_library_id": library_id,
-                        "expected_faces": [{
-                            "id": face["face_id"], "cluster_id": face["cluster_id"], "review_status": face["review_status"],
-                            "person_name": face["person_name"], "assignment_origin": face["assignment_origin"],
-                            "is_trusted": face.get("is_trusted") is True} for face in faces]})
+                    reply = self.client.write(
+                        "write:move-to-unnamed",
+                        "POST",
+                        "/api/faces/batch",
+                        {
+                            "action": "move_to_unnamed",
+                            "face_ids": [face["face_id"] for face in faces],
+                            "review_source_person_id": a,
+                            "expected_library_id": library_id,
+                            "expected_faces": [
+                                {
+                                    "id": face["face_id"],
+                                    "cluster_id": face["cluster_id"],
+                                    "review_status": face["review_status"],
+                                    "person_name": face["person_name"],
+                                    "assignment_origin": face["assignment_origin"],
+                                    "is_trusted": face.get("is_trusted") is True,
+                                }
+                                for face in faces
+                            ],
+                        },
+                    )
                     self.undo_redo("move-to-unnamed", reply)
             self.keep_background_busy()
             if c:
                 faces = self.client.get(None, f"/api/persons/{c}/faces")
                 items = faces.body[:1] if ok(faces) and isinstance(faces.body, list) else []
                 if items and items[0].get("cluster_id"):
-                    reply = self.client.write("write:remove-from-person", "POST", "/api/faces/batch", {
-                        "action": "remove_from_cluster", "cluster_id": items[0]["cluster_id"],
-                        "face_ids": [items[0]["id"]], "expected_faces": [self.expected(items[0])]})
+                    reply = self.client.write(
+                        "write:remove-from-person",
+                        "POST",
+                        "/api/faces/batch",
+                        {
+                            "action": "remove_from_cluster",
+                            "cluster_id": items[0]["cluster_id"],
+                            "face_ids": [items[0]["id"]],
+                            "expected_faces": [self.expected(items[0])],
+                        },
+                    )
                     self.undo_redo("remove-from-person", reply)
             for person, group in ((d, "unassigned"), (e, "unknown_person"), (f, "not_face")):
                 self.keep_background_busy()
                 if person:
-                    query = urllib.parse.urlencode({"reassignment_group": group, "expected_library_id": library_id or ""})
+                    query = urllib.parse.urlencode(
+                        {"reassignment_group": group, "expected_library_id": library_id or ""}
+                    )
                     self.client.write(f"write:delete-person:{group}", "DELETE", f"/api/persons/{person}?{query}")
-            self.recorder.note(f"writes: done; background active before {self._background_hits} of "
-                               f"{self._background_hits + self._background_misses} write steps")
-            measure(self.recorder, "background:active-write-steps", float(self._background_hits),
-                    note=f"{self._background_hits}/{self._background_hits + self._background_misses} write steps ran during a recluster")
+            self.recorder.note(
+                f"writes: done; background active before {self._background_hits} of "
+                f"{self._background_hits + self._background_misses} write steps"
+            )
+            measure(
+                self.recorder,
+                "background:active-write-steps",
+                float(self._background_hits),
+                note=f"{self._background_hits}/{self._background_hits + self._background_misses} write steps ran during a recluster",
+            )
             limit = time.time() + self.deadline_seconds
             while time.time() < limit and self.active(self.task()):
                 time.sleep(self.poll_seconds)
             task = self.task()
             if self.active(task):
-                fail(self.recorder, "background:recluster-finished", f"recluster still {task.get('status')} after {self.deadline_seconds:.0f}s")
+                fail(
+                    self.recorder,
+                    "background:recluster-finished",
+                    f"recluster still {task.get('status')} after {self.deadline_seconds:.0f}s",
+                )
             else:
                 measure(self.recorder, "background:writes-scenario", time.time() - started, t=started)
                 if task and task.get("status") == "failed":
@@ -851,9 +1035,13 @@ class Driver:
         finished = None
         last = None
         log = Path(self.args.data_dir) / "logs" / "error.log"
-        paths = [("clusters-overview", "/api/clusters-overview"), ("persons", "/api/persons"),
-                 ("person-suggestions", "/api/person-suggestions"), ("folders", "/api/folders"),
-                 ("action-history", "/api/faces/action-history")]
+        paths = [
+            ("clusters-overview", "/api/clusters-overview"),
+            ("persons", "/api/persons"),
+            ("person-suggestions", "/api/person-suggestions"),
+            ("folders", "/api/folders"),
+            ("action-history", "/api/faces/action-history"),
+        ]
         while time.time() < deadline:
             started = time.monotonic()
             reply = self.client.get("upgrade:read:autocluster-tasks", "/api/autocluster-tasks")
@@ -861,7 +1049,11 @@ class Driver:
             for name, path in paths:
                 self.client.get(f"upgrade:read:{name}", path)
             is_recipe = bool(task) and str(task.get("reason", "")).startswith("clustering_recipe")
-            label = f"{task.get('reason')}:{task.get('status')}:{task.get('processed_faces')}/{task.get('total_faces')}" if task else None
+            label = (
+                f"{task.get('reason')}:{task.get('status')}:{task.get('processed_faces')}/{task.get('total_faces')}"
+                if task
+                else None
+            )
             if label != last:
                 self.recorder.note(f"upgrade: task {label} at +{time.time() - ready:.0f}s")
                 last = label
@@ -877,11 +1069,20 @@ class Driver:
                 break
             time.sleep(max(0.0, self.poll_seconds - (time.monotonic() - started)))
         if finished is None:
-            fail(self.recorder, "upgrade:regroup", f"regroup not finished within {self.deadline_seconds:.0f}s",
-                 seconds=time.time() - ready)
+            fail(
+                self.recorder,
+                "upgrade:regroup",
+                f"regroup not finished within {self.deadline_seconds:.0f}s",
+                seconds=time.time() - ready,
+            )
         else:
-            measure(self.recorder, "upgrade:regroup", finished - ready, t=ready,
-                    note="seen running" if seen else "finished before first poll")
+            measure(
+                self.recorder,
+                "upgrade:regroup",
+                finished - ready,
+                t=ready,
+                note="seen running" if seen else "finished before first poll",
+            )
 
     # -- entry -------------------------------------------------------------
 
@@ -920,7 +1121,9 @@ def parse_scenarios(value: str) -> list[str]:
         return list(SCENARIOS)
     unknown = [name for name in names if name not in SCENARIOS]
     if unknown:
-        raise argparse.ArgumentTypeError(f"unknown scenario(s) {', '.join(unknown)}; choose from {', '.join(SCENARIOS)}")
+        raise argparse.ArgumentTypeError(
+            f"unknown scenario(s) {', '.join(unknown)}; choose from {', '.join(SCENARIOS)}"
+        )
     return names
 
 
@@ -943,10 +1146,24 @@ def command_run(args) -> int:
             for sample in samples:
                 recorder.add(check, sample)
         raw = {
-            "phase": args.phase, "scenarios": scenarios, "size": args.size, "base_url": args.base_url, "git": git,
-            "started": started, "finished": time.time(), "samples": recorder.samples, "notes": recorder.notes,
-            "log": [{**record, "lines": record["lines"][:60] + record["lines"][-30:] if len(record["lines"]) > 90 else record["lines"]}
-                    for record in records],
+            "phase": args.phase,
+            "scenarios": scenarios,
+            "size": args.size,
+            "base_url": args.base_url,
+            "git": git,
+            "started": started,
+            "finished": time.time(),
+            "samples": recorder.samples,
+            "notes": recorder.notes,
+            "log": [
+                {
+                    **record,
+                    "lines": record["lines"][:60] + record["lines"][-30:]
+                    if len(record["lines"]) > 90
+                    else record["lines"],
+                }
+                for record in records
+            ],
             "server_log": str(log),
         }
         Path(args.out).write_text(json.dumps(raw, indent=1), encoding="utf-8")
@@ -964,7 +1181,11 @@ def git_state() -> dict:
             return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=20).stdout.rstrip()
         except (OSError, subprocess.SubprocessError):
             return ""
-    return {"commit": run("git", "rev-parse", "HEAD"), "status": [line for line in run("git", "status", "--porcelain").splitlines() if line.strip()]}
+
+    return {
+        "commit": run("git", "rev-parse", "HEAD"),
+        "status": [line for line in run("git", "status", "--porcelain").splitlines() if line.strip()],
+    }
 
 
 def build_report(raws: list[dict], known: list[dict]) -> dict:
@@ -983,8 +1204,14 @@ def build_report(raws: list[dict], known: list[dict]) -> dict:
         result["check"] = check
         if result["violations"]:
             bad = violating_samples(samples[check], budget)
-            result["examples"] = [{key: sample.get(key) for key in ("s", "status", "note", "detail", "fail") if sample.get(key) is not None}
-                                  for sample in sorted(bad, key=lambda item: -float(item.get("s") or 0))[:3]]
+            result["examples"] = [
+                {
+                    key: sample.get(key)
+                    for key in ("s", "status", "note", "detail", "fail")
+                    if sample.get(key) is not None
+                }
+                for sample in sorted(bad, key=lambda item: -float(item.get("s") or 0))[:3]
+            ]
             result["log_excerpts"] = excerpts_for(check.removeprefix("upgrade:"), bad, records)
         results[check] = result
     size = next((raw.get("size") for raw in raws if raw.get("size")), None)
@@ -992,9 +1219,16 @@ def build_report(raws: list[dict], known: list[dict]) -> dict:
     return {
         "git": git_state(),
         "size": next((raw.get("size") for raw in raws if raw.get("size")), None),
-        "runs": [{"phase": raw.get("phase"), "scenarios": raw.get("scenarios"), "git": raw.get("git"),
-                  "seconds": round(raw.get("finished", 0) - raw.get("started", 0), 1), "notes": raw.get("notes", [])}
-                 for raw in raws],
+        "runs": [
+            {
+                "phase": raw.get("phase"),
+                "scenarios": raw.get("scenarios"),
+                "git": raw.get("git"),
+                "seconds": round(raw.get("finished", 0) - raw.get("started", 0), 1),
+                "notes": raw.get("notes", []),
+            }
+            for raw in raws
+        ],
         "checks": list(results.values()),
         "fixed": fixed,
         "known_not_run": unused,
@@ -1009,24 +1243,41 @@ def _fmt(value) -> str:
 def render(report: dict) -> str:
     out = []
     git = report["git"]
-    out.append(f"Scale check  size={report['size']}  commit={git['commit'][:12]}  "
-               f"dirty={len(git['status'])} path(s)")
+    out.append(f"Scale check  size={report['size']}  commit={git['commit'][:12]}  dirty={len(git['status'])} path(s)")
     for path in git["status"]:
         out.append(f"  {path}")
     for run in report["runs"]:
         run_git = run.get("git") or {}
-        changed = "" if run_git == git or not run_git else (
-            f" (backend started at commit {run_git.get('commit', '')[:12]}, {len(run_git.get('status', []))} dirty path(s))")
+        changed = (
+            ""
+            if run_git == git or not run_git
+            else (
+                f" (backend started at commit {run_git.get('commit', '')[:12]}, {len(run_git.get('status', []))} dirty path(s))"
+            )
+        )
         out.append(f"Phase {run['phase']}: {','.join(run['scenarios'] or [])} in {run['seconds']:.0f}s{changed}")
     rows = [("check", "n", "p50", "p95", "max", "budget", "status")]
     for result in report["checks"]:
         name = result["check"] if len(result["check"]) <= 72 else result["check"][:71] + "~"
-        rows.append((name, str(result["n"]), _fmt(result["p50"]), _fmt(result["p95"]), _fmt(result["max"]),
-                     result["budget"], status_label(result)))
+        rows.append(
+            (
+                name,
+                str(result["n"]),
+                _fmt(result["p50"]),
+                _fmt(result["p95"]),
+                _fmt(result["max"]),
+                result["budget"],
+                status_label(result),
+            )
+        )
     widths = [max(len(row[index]) for row in rows) for index in range(len(rows[0]))]
     for number, row in enumerate(rows):
-        out.append("  ".join(cell.ljust(widths[index]) if index in (0, 5, 6) else cell.rjust(widths[index])
-                             for index, cell in enumerate(row)).rstrip())
+        out.append(
+            "  ".join(
+                cell.ljust(widths[index]) if index in (0, 5, 6) else cell.rjust(widths[index])
+                for index, cell in enumerate(row)
+            ).rstrip()
+        )
         if number == 0:
             out.append("  ".join("-" * width for width in widths))
     violations = [result for result in report["checks"] if result["violations"]]
@@ -1040,8 +1291,11 @@ def render(report: dict) -> str:
         for excerpt in result.get("log_excerpts", []):
             out.extend("    | " + line for line in excerpt.splitlines())
     for entry in report["fixed"]:
-        hint = ("remove it from scale-known-issues.json" if report["size"] == "large"
-                else "remove it from scale-known-issues.json once it also passes at --size large")
+        hint = (
+            "remove it from scale-known-issues.json"
+            if report["size"] == "large"
+            else "remove it from scale-known-issues.json once it also passes at --size large"
+        )
         out.append(f"FIXED: {entry['check']} (#{entry['issue']}) passed in this run (size={report['size']}); {hint}")
     out.append("")
     if report["failed"]:

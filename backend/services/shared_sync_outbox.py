@@ -48,11 +48,15 @@ def _row_triggers(table: str, key: str, watched: tuple[str, ...]):
 
 def _triggers():
     yield from _row_triggers(
-        "image", "id", ("id", "path", "content_hash", "processed_at", "raw_width", "raw_height", "exif_orientation"),
+        "image",
+        "id",
+        ("id", "path", "content_hash", "processed_at", "raw_width", "raw_height", "exif_orientation"),
     )
     yield from _row_triggers("image_location", "image_id", ("image_id", "path"))
     yield from _row_triggers(
-        "face", "image_id", ("id", "image_id", "cluster_id", "review_status", "bbox_x", "bbox_y", "bbox_w", "bbox_h", "embedding"),
+        "face",
+        "image_id",
+        ("id", "image_id", "cluster_id", "review_status", "bbox_x", "bbox_y", "bbox_w", "bbox_h", "embedding"),
     )
     yield (
         "cluster_person",
@@ -163,7 +167,11 @@ def enqueue_baseline_page(conn: sqlite3.Connection, scope_id: str, *, limit: int
 
 
 def pending_changes(
-    conn: sqlite3.Connection, scope_id: str, *, limit: int = 64, after: DirtyImage | None = None,
+    conn: sqlite3.Connection,
+    scope_id: str,
+    *,
+    limit: int = 64,
+    after: DirtyImage | None = None,
 ) -> tuple[DirtyImage, ...]:
     """Read opaque local IDs, oldest dirty revisions first.
 

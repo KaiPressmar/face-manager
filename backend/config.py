@@ -7,6 +7,7 @@ WSL_DRIVE_MAP = {
     "C:": "/mnt/c",
 }
 
+
 def to_wsl_path(win_path: str) -> str:
     """Convert a Windows drive path to its conventional WSL mount path.
 
@@ -20,6 +21,7 @@ def to_wsl_path(win_path: str) -> str:
     drive, rest = win_path.split(":", 1)
     base = WSL_DRIVE_MAP.get(f"{drive}:", f"/mnt/{drive.lower()}")
     return base + rest
+
 
 EMBEDDING_DIM = 512
 
@@ -42,9 +44,7 @@ def get_data_root() -> Path:
 
     if getattr(sys, "frozen", False):
         if sys.platform == "win32":
-            local_app_data = Path(
-                os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")
-            )
+            local_app_data = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
             return local_app_data / "FaceManager"
         return Path.home() / ".face-manager"
 

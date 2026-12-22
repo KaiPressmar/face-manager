@@ -64,8 +64,11 @@ def load_cluster_summaries(conn) -> list[dict]:
     ).fetchall()
     return [
         {
-            "cluster_id": cluster_id, "cluster_label": label, "person_name": name,
-            "face_count": int(face_count), "representative_face_id": representative,
+            "cluster_id": cluster_id,
+            "cluster_label": label,
+            "person_name": name,
+            "face_count": int(face_count),
+            "representative_face_id": representative,
         }
         for cluster_id, label, name, face_count, representative in rows
     ]
@@ -94,12 +97,14 @@ def _overview(library_id: str, include_first_cluster: bool, pending: frozenset[i
         summary = get_cluster_summary(first_cluster_id)
         if summary is not None:
             first_cluster = {**summary, "faces": get_cluster_faces(first_cluster_id)}
-    return encode_json({
-        "clusters": clusters,
-        "review_groups": list_face_review_groups(),
-        "first_cluster": first_cluster,
-        "assignment_library_id": library_id,
-    })
+    return encode_json(
+        {
+            "clusters": clusters,
+            "review_groups": list_face_review_groups(),
+            "first_cluster": first_cluster,
+            "assignment_library_id": library_id,
+        }
+    )
 
 
 def _cached(key, build, tags) -> EncodedBody:
@@ -107,7 +112,10 @@ def _cached(key, build, tags) -> EncodedBody:
         generation = _library_generation(conn)
     pending = placement_pending_cluster_ids()
     return app_cache.get_or_set(
-        (*key, generation, pending), lambda: build(pending), ttl_seconds=_OVERVIEW_TTL_SECONDS, tags=tags,
+        (*key, generation, pending),
+        lambda: build(pending),
+        ttl_seconds=_OVERVIEW_TTL_SECONDS,
+        tags=tags,
     )
 
 
@@ -119,7 +127,8 @@ def cluster_overview_json(library_id: str, *, include_first_cluster: bool = Fals
     tags = _TAGS | {QUERY_CACHE_TAG_CLUSTER_FACES} if include_first_cluster else _TAGS
     return _cached(
         ("cluster_overview_json", library_id, include_first_cluster),
-        lambda pending: _overview(library_id, include_first_cluster, pending), set(tags),
+        lambda pending: _overview(library_id, include_first_cluster, pending),
+        set(tags),
     )
 
 

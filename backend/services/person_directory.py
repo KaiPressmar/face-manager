@@ -78,19 +78,24 @@ def _rename_person_in_transaction(cur, person_id, normalized_name, expected_targ
         if target_ids != expected_ids:
             conflict = {"id": targets[0]["id"], "name": targets[0]["name"]} if targets else None
             raise StalePersonRenameTargetError(
-                "Das Namensziel hat sich geändert. Prüfe den Namen und die Personen erneut.", conflict,
+                "Das Namensziel hat sich geändert. Prüfe den Namen und die Personen erneut.",
+                conflict,
             )
         canonical_person_id = person_id if expected_target_person_id is None else expected_target_person_id
         if canonical_person_id == person_id:
-            cur.execute("UPDATE person SET name = ? WHERE id = ? AND name != ?",
-                        (normalized_name, person_id, normalized_name))
+            cur.execute(
+                "UPDATE person SET name = ? WHERE id = ? AND name != ?", (normalized_name, person_id, normalized_name)
+            )
 
     if canonical_person_id != person_id:
-        moved_faces = [row["id"] for row in cur.execute(
-            """SELECT f.id FROM face f JOIN cluster c ON c.id = f.cluster_id
+        moved_faces = [
+            row["id"]
+            for row in cur.execute(
+                """SELECT f.id FROM face f JOIN cluster c ON c.id = f.cluster_id
                WHERE c.person_id = ? AND f.review_status = ?""",
-            (person_id, FACE_REVIEW_STATUS_ACTIVE),
-        )]
+                (person_id, FACE_REVIEW_STATUS_ACTIVE),
+            )
+        ]
         cur.execute(
             "UPDATE cluster SET person_id = ? WHERE person_id = ?",
             (canonical_person_id, person_id),
@@ -109,7 +114,8 @@ def _write_person_name_parts(cur, person_id: int, name_parts: dict) -> None:
         cur.execute("UPDATE person SET name_needs_review = 0 WHERE id = ? AND name_needs_review != 0", (person_id,))
         return
     current = cur.execute(
-        "SELECT first_name, last_name, nickname FROM person WHERE id = ?", (person_id,),
+        "SELECT first_name, last_name, nickname FROM person WHERE id = ?",
+        (person_id,),
     ).fetchone()
     if current is None:
         raise LookupError(f"Person {person_id} not found")
@@ -127,8 +133,7 @@ def _write_person_name_parts(cur, person_id: int, name_parts: dict) -> None:
 
 def _record_person_change(cur, person_id, merge_target_person_id, mutate, record_history):
     """Journal a confirmed rename or merge; an unguarded legacy rename stays unrecorded."""
-    if (not record_history or merge_target_person_id is _UNGUARDED_PERSON_RENAME
-            or not face_action_watch_available(cur)):
+    if not record_history or merge_target_person_id is _UNGUARDED_PERSON_RENAME or not face_action_watch_available(cur):
         return mutate(), None
     if merge_target_person_id is None:
         return record_person_rename(cur, person_id, mutate)
@@ -154,9 +159,15 @@ def rename_person(
         cur = conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
         canonical_person_id, history_action = _record_person_change(
-            cur, person_id, expected_target_person_id,
+            cur,
+            person_id,
+            expected_target_person_id,
             lambda: _rename_person_in_transaction(
-                cur, person_id, normalized_name, expected_target_person_id, expected_source_name,
+                cur,
+                person_id,
+                normalized_name,
+                expected_target_person_id,
+                expected_source_name,
             ),
             record_history,
         )
@@ -195,7 +206,11 @@ def update_person_names(
             result_person_id = person_id
             if renamed:
                 result_person_id = _rename_person_in_transaction(
-                    cur, person_id, normalized_name, expected_target_person_id, expected_source_name,
+                    cur,
+                    person_id,
+                    normalized_name,
+                    expected_target_person_id,
+                    expected_source_name,
                 )
             # A rename without parts keeps the review mark its new split may set.
             if result_person_id == person_id and (name_parts or not renamed):
@@ -203,7 +218,11 @@ def update_person_names(
             return result_person_id
 
         result_person_id, history_action = _record_person_change(
-            cur, person_id, expected_target_person_id if renamed else None, mutate, record_history,
+            cur,
+            person_id,
+            expected_target_person_id if renamed else None,
+            mutate,
+            record_history,
         )
     if renamed:
         invalidate_image_query_cache()
@@ -348,9 +367,7 @@ def _person_name_item(row, labels) -> dict:
 
 def _load_person_name_rows() -> list[dict]:
     with closing(get_conn()) as conn:
-        rows = conn.execute(
-            f"SELECT {_PERSON_NAME_COLUMNS} FROM person ORDER BY name COLLATE NOCASE, id"
-        ).fetchall()
+        rows = conn.execute(f"SELECT {_PERSON_NAME_COLUMNS} FROM person ORDER BY name COLLATE NOCASE, id").fetchall()
     return [dict(row) for row in rows]
 
 
@@ -392,7 +409,8 @@ def preview_person_names(
     elif not edited["name"]:
         edited["name"] = (
             " ".join(edited[field] for field in ("first_name", "last_name") if edited[field])
-            or edited["nickname"] or ""
+            or edited["nickname"]
+            or ""
         )
     before = {person["id"]: person.get("label", person["name"]) for person in people}
     after = compute_person_labels([edited if person["id"] == person_id else person for person in people])
@@ -406,8 +424,12 @@ def preview_person_names(
         None,
     )
     affected = [
-        {"id": person["id"], "name": person["name"], "label_before": before[person["id"]],
-         "label_after": after[person["id"]]}
+        {
+            "id": person["id"],
+            "name": person["name"],
+            "label_before": before[person["id"]],
+            "label_after": after[person["id"]],
+        }
         for person in people
         if person["id"] != person_id and before[person["id"]] != after[person["id"]]
     ]
@@ -448,7 +470,12 @@ _PERSON_DIRECTORY_FACE_COUNTS = f"""
 
 
 def list_person_directory(
-    search: str = "", limit: int = 24, offset: int = 0, *, needs_review: bool = False, sort: str = "name",
+    search: str = "",
+    limit: int = 24,
+    offset: int = 0,
+    *,
+    needs_review: bool = False,
+    sort: str = "name",
 ) -> dict:
     """Return one page of profiles, aggregating faces only for the requested people.
 
@@ -494,7 +521,10 @@ def list_person_directory(
                 ).fetchall()
         items = [_person_name_item(row, labels) for row in rows]
         return {
-            "items": items, "total": total, "offset": offset, "limit": limit,
+            "items": items,
+            "total": total,
+            "offset": offset,
+            "limit": limit,
             "has_more": offset + len(items) < total,
         }
 
@@ -536,6 +566,7 @@ def person_review_counts() -> dict:
 
 def get_person_directory_entry(person_id: int) -> dict | None:
     """Read one profile using the same portrait and photo scope as the directory."""
+
     def load_entry():
         labels = person_labels()
         with closing(get_conn()) as conn:

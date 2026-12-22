@@ -53,8 +53,9 @@ class PersonListRevisionTest(unittest.TestCase):
 
         self.assertFalse(self._changes(assign))  # Assigning faces does not touch persons.
         self.assertTrue(self._changes(lambda: rename_person(1, "Anna Neu", expected_target_person_id=None)))
-        self.assertTrue(self._changes(lambda: update_person_names(
-            1, expected_name="Anna Neu", name_parts={"nickname": "Anni"})))
+        self.assertTrue(
+            self._changes(lambda: update_person_names(1, expected_name="Anna Neu", name_parts={"nickname": "Anni"}))
+        )
         self.assertTrue(self._changes(lambda: rename_person(2, "Anna Neu", expected_target_person_id=1)))  # Merge.
         with closing(schema.get_conn()) as conn, conn:
             conn.execute("INSERT INTO person(id, name) VALUES (3, 'Cara')")
@@ -76,16 +77,23 @@ class PersonListRevisionTest(unittest.TestCase):
         self.assertEqual([item[1]["persons_revision"] for item in published], [revision, revision])
 
     def test_payload_without_database_has_no_revision(self):
-        with patch.object(library, "person_list_revision", create=True), \
-                patch("backend.services.person_directory.person_list_revision", side_effect=OSError):
+        with (
+            patch.object(library, "person_list_revision", create=True),
+            patch("backend.services.person_directory.person_list_revision", side_effect=OSError),
+        ):
             self.assertIsNone(library._current_persons_revision())
 
     def test_publish_cluster_change_adds_the_revision_to_the_payload(self):
-        with patch.object(events.event_hub, "publish") as publish, \
-                patch("backend.services.library_epoch.get_library_epoch", return_value="lib"):
+        with (
+            patch.object(events.event_hub, "publish") as publish,
+            patch("backend.services.library_epoch.get_library_epoch", return_value="lib"),
+        ):
             events.publish_cluster_change("assign_person", persons_revision="abc")
             events.publish_cluster_change("assign_person")
-        self.assertEqual(publish.call_args_list[0].args[1], {"reason": "assign_person", "library_id": "lib", "persons_revision": "abc"})
+        self.assertEqual(
+            publish.call_args_list[0].args[1],
+            {"reason": "assign_person", "library_id": "lib", "persons_revision": "abc"},
+        )
         self.assertNotIn("persons_revision", publish.call_args_list[1].args[1])
 
 

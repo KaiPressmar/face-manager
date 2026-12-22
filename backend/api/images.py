@@ -58,9 +58,20 @@ def create_images_router(get_display_platform, group_image_rows):
             Paginated image dictionaries containing nested face data.
         """
         selection = _query_selection(west, east, south, north, from_date, to_date, album_id, favorites_only)
-        return _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                                face_statuses, all_photos, selection, import_job_id, search)
-
+        return _get_images_page(
+            request,
+            folders,
+            persons,
+            sort_by,
+            sort_direction,
+            limit,
+            offset,
+            face_statuses,
+            all_photos,
+            selection,
+            import_job_id,
+            search,
+        )
 
     @router.get("/api/images/timeline")
     def get_images_timeline(
@@ -103,8 +114,10 @@ def create_images_router(get_display_platform, group_image_rows):
             **({"search": search} if search is not None else {}),
         )
         library.get_generation(generation)
-        return {**{key: value for key, value in timeline.items() if key != "marker"},
-                "generation": f"{generation}:{timeline['marker']}"}
+        return {
+            **{key: value for key, value in timeline.items() if key != "marker"},
+            "generation": f"{generation}:{timeline['marker']}",
+        }
 
     @router.post("/api/images/search")
     def search_selected_images(
@@ -122,20 +135,49 @@ def create_images_router(get_display_platform, group_image_rows):
         search: Annotated[str | None, Query(max_length=1024)] = None,
     ):
         """Apply regular library filters to an explicit photo selection."""
-        return _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                                face_statuses, all_photos, selection.to_selection(), import_job_id, search)
-
+        return _get_images_page(
+            request,
+            folders,
+            persons,
+            sort_by,
+            sort_direction,
+            limit,
+            offset,
+            face_statuses,
+            all_photos,
+            selection.to_selection(),
+            import_job_id,
+            search,
+        )
 
     def _query_selection(west, east, south, north, from_date, to_date, album_id, favorites_only):
         bounds = optional_map_bounds(west, east, south, north)
         if not (bounds or from_date or to_date or album_id is not None or favorites_only):
             return None
-        return validated_photo_selection(GeoPhotoSelection(
-            bounds, from_date, to_date, album_id=album_id, favorites_only=favorites_only,
-        ))
+        return validated_photo_selection(
+            GeoPhotoSelection(
+                bounds,
+                from_date,
+                to_date,
+                album_id=album_id,
+                favorites_only=favorites_only,
+            )
+        )
 
-    def _get_images_page(request, folders, persons, sort_by, sort_direction, limit, offset,
-                         face_statuses, all_photos, selection, import_job_id=None, search=None):
+    def _get_images_page(
+        request,
+        folders,
+        persons,
+        sort_by,
+        sort_direction,
+        limit,
+        offset,
+        face_statuses,
+        all_photos,
+        selection,
+        import_job_id=None,
+        search=None,
+    ):
         generation = library.get_generation()
         display_platform = get_display_platform(request)
         normalized_folders = [normalize_import_folder_path(folder) for folder in folders]

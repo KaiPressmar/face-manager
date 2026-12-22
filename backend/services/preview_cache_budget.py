@@ -211,8 +211,10 @@ def _is_directory(path: Path) -> bool:
 
 
 def _is_preview_file(info: os.stat_result) -> bool:
-    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not (
-        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    return (
+        stat.S_ISREG(info.st_mode)
+        and info.st_nlink == 1
+        and not (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
     )
 
 
@@ -403,8 +405,13 @@ def _windows_preview_handle(path: Path, observed: os.stat_result, access: int):
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     open_file = kernel.CreateFileW
     open_file.argtypes = (
-        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
-        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
     )
     open_file.restype = wintypes.HANDLE
     share_all = 0x01 | 0x02 | 0x04

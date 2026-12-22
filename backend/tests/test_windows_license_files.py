@@ -27,7 +27,7 @@ class LicenseFilesTest(unittest.TestCase):
             (root / name / "licenses" / "License.txt").touch()
         with self.assertRaisesRegex(RuntimeError, "opencv-python-headless"):
             validate(self.app)
-        (root / "opencv_python_headless-5.1" ).mkdir()
+        (root / "opencv_python_headless-5.1").mkdir()
         (root / "opencv_python_headless-5.1" / "LICENSE-3RD-PARTY.txt").touch()
         validate(self.app)
 

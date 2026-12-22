@@ -6,10 +6,10 @@ description: >-
 inputs:
   packages:
     description: Newline-separated package paths to sign; empty only installs the tool
-    default: ''
+    default: ""
   signing-key:
     description: Base64 Ed25519 private key (repository secret UPDATE_SIGNING_KEY)
-    default: ''
+    default: ""
 
 runs:
   using: composite

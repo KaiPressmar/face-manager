@@ -33,8 +33,12 @@ class ModelPackageActivity:
             correlation["request_id"] = request_id
         with self._lock:
             self._snapshot = {
-                "id": uuid4().hex, "method": method, "state": "running", "phase": phase,
-                "received_bytes": 0 if total_bytes else None, "total_bytes": total_bytes,
+                "id": uuid4().hex,
+                "method": method,
+                "state": "running",
+                "phase": phase,
+                "received_bytes": 0 if total_bytes else None,
+                "total_bytes": total_bytes,
                 **correlation,
             }
 
@@ -48,7 +52,8 @@ class ModelPackageActivity:
             if not self._snapshot or self._snapshot["state"] != "running":
                 return
             self._snapshot = {
-                "id": self._snapshot["id"], "method": self._snapshot["method"],
+                "id": self._snapshot["id"],
+                "method": self._snapshot["method"],
                 "state": "failed" if error else "completed",
                 "finished_at": datetime.now(timezone.utc).isoformat(),
                 **({"error": error} if error else {}),

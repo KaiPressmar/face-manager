@@ -52,13 +52,15 @@ class UpdateSigningTest(unittest.TestCase):
         for private_key in (old, new):
             signature = update_signing.sign_update(private_key, ASSET, SHA256)
             self.assertTrue(update_signing.verify_update_signature(ASSET, SHA256, signature, keys))
-        self.assertFalse(update_signing.verify_update_signature(
-            ASSET, SHA256, update_signing.sign_update(old, ASSET, SHA256), keys[1:]
-        ))
+        self.assertFalse(
+            update_signing.verify_update_signature(
+                ASSET, SHA256, update_signing.sign_update(old, ASSET, SHA256), keys[1:]
+            )
+        )
         self.assertFalse(update_signing.verify_update_signature(ASSET, SHA256, "", keys))
-        self.assertFalse(update_signing.verify_update_signature(
-            ASSET, SHA256, update_signing.sign_update(old, ASSET, SHA256), ()
-        ))
+        self.assertFalse(
+            update_signing.verify_update_signature(ASSET, SHA256, update_signing.sign_update(old, ASSET, SHA256), ())
+        )
 
 
 class UpdateSigningToolTest(unittest.TestCase):
@@ -78,7 +80,11 @@ class UpdateSigningToolTest(unittest.TestCase):
             self.assertEqual(key_path.read_text(encoding="ascii").strip(), private_key)
 
             code, signature, _ = run(
-                "sign", "--asset", ASSET, "--sha256", SHA256,
+                "sign",
+                "--asset",
+                ASSET,
+                "--sha256",
+                SHA256,
                 environment={"UPDATE_SIGNING_KEY": private_key},
             )
             self.assertEqual(code, 0)
@@ -86,18 +92,19 @@ class UpdateSigningToolTest(unittest.TestCase):
             signature_path = Path(folder) / f"{ASSET}.sig"
             signature_path.write_text(signature, encoding="ascii")
 
-            with patch.object(tool, "load_signing", return_value=update_signing), patch.object(
-                update_signing, "UPDATE_SIGNING_PUBLIC_KEYS", (public_key,)
+            with (
+                patch.object(tool, "load_signing", return_value=update_signing),
+                patch.object(update_signing, "UPDATE_SIGNING_PUBLIC_KEYS", (public_key,)),
             ):
                 self.assertEqual(run("configured")[1], "true\n")
-                self.assertEqual(run(
-                    "verify", "--asset", ASSET, "--sha256", SHA256, "--signature-file", str(signature_path)
-                )[0], 0)
+                self.assertEqual(
+                    run("verify", "--asset", ASSET, "--sha256", SHA256, "--signature-file", str(signature_path))[0], 0
+                )
                 for asset, digest in (("FaceManager-Setup-1.1.0.exe", SHA256), (ASSET, "cd" * 32)):
                     with self.subTest(asset=asset, digest=digest):
-                        self.assertEqual(run(
-                            "verify", "--asset", asset, "--sha256", digest, "--signature", signature.strip()
-                        )[0], 1)
+                        self.assertEqual(
+                            run("verify", "--asset", asset, "--sha256", digest, "--signature", signature.strip())[0], 1
+                        )
 
     def test_sign_requires_the_environment_key(self):
         code, output, error = run("sign", "--asset", ASSET, "--sha256", SHA256)
@@ -106,8 +113,9 @@ class UpdateSigningToolTest(unittest.TestCase):
         self.assertIn("UPDATE_SIGNING_KEY", error)
 
     def test_verify_fails_without_configured_keys(self):
-        with patch.object(tool, "load_signing", return_value=update_signing), patch.object(
-            update_signing, "UPDATE_SIGNING_PUBLIC_KEYS", ()
+        with (
+            patch.object(tool, "load_signing", return_value=update_signing),
+            patch.object(update_signing, "UPDATE_SIGNING_PUBLIC_KEYS", ()),
         ):
             self.assertEqual(run("configured")[1], "false\n")
             self.assertEqual(run("verify", "--asset", ASSET, "--sha256", SHA256, "--signature", "AA==")[0], 1)

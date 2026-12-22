@@ -75,11 +75,16 @@ def open_registered_photo(path, content_hash, identity):
 
 
 def visual_photo_hash(
-    image: Image.Image, geometry: tuple[int, int, int], rgb_pixels: np.ndarray | None = None,
+    image: Image.Image,
+    geometry: tuple[int, int, int],
+    rgb_pixels: np.ndarray | None = None,
 ) -> str | None:
     """Identify exact decoded pixels, orientation, and rendering metadata."""
-    if (image.format not in {"JPEG", "PNG"} or getattr(image, "n_frames", 1) != 1
-            or image.mode not in {"1", "L", "LA", "P", "RGB", "RGBA"}):
+    if (
+        image.format not in {"JPEG", "PNG"}
+        or getattr(image, "n_frames", 1) != 1
+        or image.mode not in {"1", "L", "LA", "P", "RGB", "RGBA"}
+    ):
         # Preserve the original byte identity for formats we cannot compare
         # losslessly with this decoder, including animated and high-bit-depth PNG.
         return None
@@ -92,9 +97,19 @@ def visual_photo_hash(
     digest.update(struct.pack(">BII", *geometry))
     digest.update(mode.encode("ascii"))
     digest.update(hashlib.sha256(profile).digest())
-    digest.update(repr(tuple(image.info.get(key) for key in (
-        "gamma", "chromaticity", "srgb", "adobe_transform",
-    ))).encode("ascii"))
+    digest.update(
+        repr(
+            tuple(
+                image.info.get(key)
+                for key in (
+                    "gamma",
+                    "chromaticity",
+                    "srgb",
+                    "adobe_transform",
+                )
+            )
+        ).encode("ascii")
+    )
     if rgb_pixels is not None and not has_alpha:
         digest.update(memoryview(rgb_pixels).cast("B"))
     else:

@@ -39,8 +39,7 @@ def load_previous_clusters(cur, face_table: str) -> tuple[dict[int, int], dict[i
     previous = {
         int(row[0]): int(row[1])
         for row in cur.execute(
-            f"SELECT f.id, f.cluster_id FROM face f JOIN {face_table} t ON t.id = f.id "
-            "WHERE f.cluster_id IS NOT NULL"
+            f"SELECT f.id, f.cluster_id FROM face f JOIN {face_table} t ON t.id = f.id WHERE f.cluster_id IS NOT NULL"
         ).fetchall()
     }
     sizes = {
@@ -66,15 +65,11 @@ def match_cluster_identities(
 ) -> dict[object, int]:
     """Map new group keys to the old cluster ID each one may keep."""
     in_group = Counter(previous_cluster_by_face.values())
-    reusable = {
-        cluster_id for cluster_id, count in in_group.items()
-        if previous_cluster_sizes.get(cluster_id) == count
-    }
+    reusable = {cluster_id for cluster_id, count in in_group.items() if previous_cluster_sizes.get(cluster_id) == count}
     candidates = []
     for order, (key, face_ids) in enumerate(groups.items()):
         overlaps = Counter(
-            previous_cluster_by_face[face_id] for face_id in face_ids
-            if face_id in previous_cluster_by_face
+            previous_cluster_by_face[face_id] for face_id in face_ids if face_id in previous_cluster_by_face
         )
         for cluster_id, overlap in overlaps.items():
             if cluster_id in reusable and 2 * overlap > len(face_ids) and 2 * overlap > in_group[cluster_id]:
@@ -111,10 +106,7 @@ def reuse_cluster_ids(
         groups[("single", int(face_id))] = [int(face_id)]
     matched = match_cluster_identities(groups, previous_cluster_by_face, previous_cluster_sizes)
 
-    resolved = {
-        key: matched.get(key, -index)
-        for index, key in enumerate(groups, start=1)
-    }
+    resolved = {key: matched.get(key, -index) for index, key in enumerate(groups, start=1)}
     new_face_ids: list[int] = []
     new_labels: list[int] = []
     for key, members in groups.items():

@@ -26,14 +26,15 @@ def synthetic(seed=1):
     rng = np.random.default_rng(seed)
     centers = np.linalg.qr(rng.standard_normal((512, 16)))[0].T.astype(np.float32)
     a = centers[0]
-    b = 0.45 * a + np.sqrt(1 - 0.45 ** 2) * centers[1]
+    b = 0.45 * a + np.sqrt(1 - 0.45**2) * centers[1]
     return person(rng, a, 30), person(rng, b, 30), [person(rng, centers[2 + i], 12) for i in range(12)]
 
 
 class PairParsingTest(unittest.TestCase):
     def test_parses_pairs_with_spaces(self):
-        self.assertEqual(bench.parse_pairs(" Anna Maria : Bernd ,Clara:Dora"),
-                         [("Anna Maria", "Bernd"), ("Clara", "Dora")])
+        self.assertEqual(
+            bench.parse_pairs(" Anna Maria : Bernd ,Clara:Dora"), [("Anna Maria", "Bernd"), ("Clara", "Dora")]
+        )
 
     def test_rejects_malformed_pairs(self):
         for text in ("", "A", "A:", ":B", "A:B:C", "A:a", "A:B,", ",".join(f"a{i}:b{i}" for i in range(21))):
@@ -70,8 +71,10 @@ class EvaluateTest(unittest.TestCase):
         self.assertEqual(baseline.get("stranger_k3_flagged_injected", 0), 0)
         self.assertEqual(split["stranger_k3_flagged_injected"], split["stranger_k3_injected"])
         self.assertEqual(split.get("stranger_k3_flagged_own", 0), 0)
-        self.assertEqual(report["mixed_group_false_splits"],
-                         {"single_person_groups": 2 + len(others), "faces": len(vectors), "false_splits": 0})
+        self.assertEqual(
+            report["mixed_group_false_splits"],
+            {"single_person_groups": 2 + len(others), "faces": len(vectors), "false_splits": 0},
+        )
 
 
 class PrivateReportTest(unittest.TestCase):
@@ -96,13 +99,16 @@ class PrivateReportTest(unittest.TestCase):
                 CREATE TABLE cluster (id INTEGER PRIMARY KEY, person_id INTEGER);
                 CREATE TABLE face (id INTEGER PRIMARY KEY, cluster_id INTEGER, review_status TEXT,
                                    embedding_space TEXT, embedding BLOB);""")
-            for index, (name, vectors) in enumerate([(NAMES[0], first), (NAMES[1], second),
-                                                     *[(f"Other {i}", v) for i, v in enumerate(others)]], 1):
+            for index, (name, vectors) in enumerate(
+                [(NAMES[0], first), (NAMES[1], second), *[(f"Other {i}", v) for i, v in enumerate(others)]], 1
+            ):
                 conn.execute("INSERT INTO person VALUES (?, ?)", (index, name))
                 conn.execute("INSERT INTO cluster VALUES (?, ?)", (index, index))
-                conn.executemany("INSERT INTO face (cluster_id, review_status, embedding_space, embedding)"
-                                 " VALUES (?, 'active', 'space', ?)",
-                                 [(index, vector.astype(np.float32).tobytes()) for vector in vectors])
+                conn.executemany(
+                    "INSERT INTO face (cluster_id, review_status, embedding_space, embedding)"
+                    " VALUES (?, 'active', 'space', ?)",
+                    [(index, vector.astype(np.float32).tobytes()) for vector in vectors],
+                )
             conn.commit()
             conn.close()
             pairs = bench.parse_pairs(f"{NAMES[0].lower()}:{NAMES[1]},Nobody:Else")

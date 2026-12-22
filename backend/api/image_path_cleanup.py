@@ -57,11 +57,16 @@ def create_image_path_cleanup_router(cleanup: ImagePathCleanup) -> APIRouter:
         with library.write_lock:
             generation = library.get_generation()
             if request.library_id != get_library_epoch():
-                raise HTTPException(status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Ordnerliste neu.")
+                raise HTTPException(
+                    status_code=409, detail="Die Bibliothek wurde gewechselt. Lade die Ordnerliste neu."
+                )
             try:
                 scope = FolderCleanupScope.resolve(request.source_id, request.library_id, request.relative_path)
                 return cleanup.start(
-                    "manual" if token else "manual_review", generation=generation, review_token=token, scope=scope,
+                    "manual" if token else "manual_review",
+                    generation=generation,
+                    review_token=token,
+                    scope=scope,
                 )
             except LookupError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc

@@ -27,9 +27,9 @@ _LOAD_CHUNK = 2048
 class VectorMatrix(NamedTuple):
     """Every joined photo of an index. Rows that are not usable stay marked invalid."""
 
-    ids: np.ndarray       # int64 photo ids
-    vectors: np.ndarray   # float16, one row per id (zeros for unusable rows)
-    valid: np.ndarray     # bool: right size, finite and unit length
+    ids: np.ndarray  # int64 photo ids
+    vectors: np.ndarray  # float16, one row per id (zeros for unusable rows)
+    valid: np.ndarray  # bool: right size, finite and unit length
 
 
 class MatrixTooLarge(Exception):
@@ -37,9 +37,9 @@ class MatrixTooLarge(Exception):
 
 
 class RankedVectors(NamedTuple):
-    top: list[tuple[int, float]]   # (photo id, score), best first, at most ``limit``
-    counted: int                   # usable photos in scope
-    unusable: bool                 # a photo in scope had an unusable vector
+    top: list[tuple[int, float]]  # (photo id, score), best first, at most ``limit``
+    counted: int  # usable photos in scope
+    unusable: bool  # a photo in scope had an unusable vector
 
 
 def build_matrix(
@@ -81,9 +81,9 @@ def build_matrix(
     valid = np.ones(len(ids), dtype=bool)
     valid[malformed] = False
     for start in range(0, len(ids), _SCORE_CHUNK):
-        part = vectors[start:start + _SCORE_CHUNK].astype(np.float32)
+        part = vectors[start : start + _SCORE_CHUNK].astype(np.float32)
         square_norms = np.einsum("ij,ij->i", part, part)
-        valid[start:start + len(part)] &= (square_norms >= 0.9) & (square_norms <= 1.1)
+        valid[start : start + len(part)] &= (square_norms >= 0.9) & (square_norms <= 1.1)
     return VectorMatrix(np.asarray(ids, dtype=np.int64), vectors, valid)
 
 
@@ -106,8 +106,8 @@ def rank_matrix(
     scores = np.empty(len(matrix.ids), dtype=np.float32)
     for start in range(0, len(scores), _SCORE_CHUNK):
         check()
-        part = matrix.vectors[start:start + _SCORE_CHUNK].astype(np.float32)
-        scores[start:start + len(part)] = np.clip(np.einsum("ij,j->i", part, query), -1, 1)
+        part = matrix.vectors[start : start + _SCORE_CHUNK].astype(np.float32)
+        scores[start : start + len(part)] = np.clip(np.einsum("ij,j->i", part, query), -1, 1)
     usable &= np.isfinite(scores)
     candidates = np.flatnonzero(usable)
     counted = int(candidates.size)

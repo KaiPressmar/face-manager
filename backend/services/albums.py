@@ -83,9 +83,10 @@ def _get_album(conn, album_id: str) -> dict:
 
 def list_albums() -> list[dict]:
     with closing(get_conn()) as conn:
-        return [_serialize(row) for row in conn.execute(
-            f"{_ALBUM_SUMMARY} ORDER BY a.updated_at DESC, a.name COLLATE NOCASE, a.id"
-        )]
+        return [
+            _serialize(row)
+            for row in conn.execute(f"{_ALBUM_SUMMARY} ORDER BY a.updated_at DESC, a.name COLLATE NOCASE, a.id")
+        ]
 
 
 def get_album(album_id: str) -> dict:
@@ -106,7 +107,10 @@ def _album_write():
 
 
 def _insert_photos(
-    conn, album_id: str, image_ids: list[int] | None, selection: GeoPhotoSelection | None,
+    conn,
+    album_id: str,
+    image_ids: list[int] | None,
+    selection: GeoPhotoSelection | None,
 ) -> int:
     if image_ids is not None and selection is not None:
         raise ValueError("Gib entweder Fotos oder eine Auswahl an.")
@@ -121,8 +125,14 @@ def _insert_photos(
         if matched != len(unique_ids):
             raise AlbumPhotosMissingError("Einige Fotos sind nicht mehr in der Bibliothek. Lade die Auswahl erneut.")
     else:
-        if not (selection.bounds or selection.from_date or selection.to_date or
-                selection.image_ids is not None or selection.album_id or selection.favorites_only):
+        if not (
+            selection.bounds
+            or selection.from_date
+            or selection.to_date
+            or selection.image_ids is not None
+            or selection.album_id
+            or selection.favorites_only
+        ):
             raise ValueError("Die Fotoauswahl benötigt mindestens einen Filter.")
         if selection.album_id is not None:
             _get_album(conn, selection.album_id)
@@ -147,16 +157,26 @@ def _insert_photos(
 
 
 def create_album(
-    name: str, *, image_ids: list[int] | None = None, selection: GeoPhotoSelection | None = None,
-    journey: dict | None = None, layout_draft: dict | None = None,
+    name: str,
+    *,
+    image_ids: list[int] | None = None,
+    selection: GeoPhotoSelection | None = None,
+    journey: dict | None = None,
+    layout_draft: dict | None = None,
 ) -> dict:
     album_id, timestamp = uuid4().hex, _now()
     with _album_write() as conn:
         conn.execute(
             """INSERT INTO album(id, name, journey, layout_draft, created_at, updated_at)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            (album_id, _name(name), _settings(journey),
-             _settings(layout_draft, max_bytes=MAX_ALBUM_LAYOUT_DRAFT_BYTES), timestamp, timestamp),
+            (
+                album_id,
+                _name(name),
+                _settings(journey),
+                _settings(layout_draft, max_bytes=MAX_ALBUM_LAYOUT_DRAFT_BYTES),
+                timestamp,
+                timestamp,
+            ),
         )
         _insert_photos(conn, album_id, image_ids, selection)
         return _get_album(conn, album_id)
@@ -170,9 +190,13 @@ def update_album(album_id: str, changes: dict) -> dict:
             values["name"] = _name(changes["name"])
         if "cover_image_id" in changes:
             cover = changes["cover_image_id"]
-            if cover is not None and not conn.execute(
-                "SELECT 1 FROM album_photo WHERE album_id = ? AND image_id = ?", (album_id, cover),
-            ).fetchone():
+            if (
+                cover is not None
+                and not conn.execute(
+                    "SELECT 1 FROM album_photo WHERE album_id = ? AND image_id = ?",
+                    (album_id, cover),
+                ).fetchone()
+            ):
                 raise ValueError("Das Titelbild muss zum Album gehören.")
             values["cover_image_id"] = cover
         if "journey" in changes:
@@ -195,7 +219,10 @@ def delete_album(album_id: str) -> None:
 
 
 def add_album_photos(
-    album_id: str, *, image_ids: list[int] | None = None, selection: GeoPhotoSelection | None = None,
+    album_id: str,
+    *,
+    image_ids: list[int] | None = None,
+    selection: GeoPhotoSelection | None = None,
 ) -> dict:
     if image_ids is None and selection is None:
         raise ValueError("Wähle Fotos für das Album aus.")

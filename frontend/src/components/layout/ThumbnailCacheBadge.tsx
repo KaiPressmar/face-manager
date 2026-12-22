@@ -37,10 +37,7 @@ const ThumbnailCacheBadge: React.FC = () => {
   const [task, setTask] = useState<ThumbnailWarmupTask | null>(null);
 
   useEffect(() => {
-    return subscribeToTopic<ThumbnailWarmupState>(
-      "thumbnail-warmup",
-      (next) => setTask(next.task),
-    );
+    return subscribeToTopic<ThumbnailWarmupState>("thumbnail-warmup", (next) => setTask(next.task));
   }, []);
 
   const badge = buildCacheBadge(task);

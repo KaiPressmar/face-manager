@@ -35,9 +35,14 @@ class AssignmentReviewWorkerTest(unittest.TestCase):
 
     def test_activity_reports_only_regular_calculation_and_durable_progress(self):
         def assert_activity(phase, checked_faces):
-            self.assertEqual(worker.assignment_review_activity(), {
-                "library_id": library_epoch.get_library_epoch(), "phase": phase, "checked_faces": checked_faces,
-            })
+            self.assertEqual(
+                worker.assignment_review_activity(),
+                {
+                    "library_id": library_epoch.get_library_epoch(),
+                    "phase": phase,
+                    "checked_faces": checked_faces,
+                },
+            )
 
         scan_window = review.assignment_review_window
 
@@ -76,9 +81,14 @@ class AssignmentReviewWorkerTest(unittest.TestCase):
         def fail_window(**_arguments):
             self.assertEqual(worker.assignment_review_activity()["phase"], "running")
             with patch.object(library_epoch, "get_library_epoch", return_value="replacement"):
-                self.assertEqual(worker.assignment_review_activity(), {
-                    "library_id": "replacement", "phase": "waiting", "checked_faces": 0,
-                })
+                self.assertEqual(
+                    worker.assignment_review_activity(),
+                    {
+                        "library_id": "replacement",
+                        "phase": "waiting",
+                        "checked_faces": 0,
+                    },
+                )
             raise RuntimeError("could not scan")
 
         with patch.object(review, "assignment_review_window", side_effect=fail_window):
@@ -116,8 +126,9 @@ class AssignmentReviewWorkerTest(unittest.TestCase):
         self.assertEqual(hint["faces"][0]["face_id"], 2)
         self.assertEqual(worker.cached_assignment_review(person_id=2)[0]["items"], [])
         with closing(schema.get_conn()) as conn, conn:
-            self.assertEqual(tuple(conn.execute("SELECT cluster_id, review_status FROM face WHERE id = 2").fetchone()),
-                             (1, "active"))
+            self.assertEqual(
+                tuple(conn.execute("SELECT cluster_id, review_status FROM face WHERE id = 2").fetchone()), (1, "active")
+            )
         dismiss_evidence(hint["id"])
         self.assertEqual(worker.cached_assignment_review()[0]["items"], [])
         self.assertEqual(worker.assignment_review_status()["suggestions"], 0)

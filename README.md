@@ -12,12 +12,12 @@ Face Manager ordnet deine Fotos auf deinem PC oder Laptop mit Windows oder Ubunt
 
 Wähle unter **Assets** das Paket für dein System. Zu den Installationspaketen gibt es SHA-256-Prüfsummen. [Aktuelle Version herunterladen](https://github.com/KaiPressmar/face-manager/releases/latest)
 
-| System | Paket | Installation |
-| --- | --- | --- |
-| Windows 11 x64 | `FaceManager-Setup-X.Y.Z.exe` | Öffne den Installer. |
+| System                 | Paket                                       | Installation                                    |
+| ---------------------- | ------------------------------------------- | ----------------------------------------------- |
+| Windows 11 x64         | `FaceManager-Setup-X.Y.Z.exe`               | Öffne den Installer.                            |
 | Ubuntu 22.04 LTS amd64 | `face-manager_X.Y.Z_ubuntu-22.04_amd64.deb` | Installiere die heruntergeladene Datei mit APT. |
 | Ubuntu 24.04 LTS amd64 | `face-manager_X.Y.Z_ubuntu-24.04_amd64.deb` | Installiere die heruntergeladene Datei mit APT. |
-| Ubuntu 26.04 LTS amd64 | `face-manager_X.Y.Z_amd64.deb` | Installiere die heruntergeladene Datei mit APT. |
+| Ubuntu 26.04 LTS amd64 | `face-manager_X.Y.Z_amd64.deb`              | Installiere die heruntergeladene Datei mit APT. |
 
 Führe unter Ubuntu im Download-Ordner `sudo apt install` mit dem Dateinamen des passenden Pakets aus. Für ein manuelles Update schließt du zuerst Face Manager und verwendest denselben Befehl mit der neuen Datei. Nach einem Upgrade von Ubuntu installierst du das Paket für die neue Ubuntu-Version.
 
@@ -548,7 +548,9 @@ cd face-manager
 ./scripts/setup-dev.sh
 ```
 
-Starte im Projektordner `./scripts/dev-backend.sh` und in einem zweiten Terminal `npm --prefix frontend run dev`. Beide Entwicklungsserver sind standardmäßig auf diesem Rechner erreichbar. Setze `FACE_MANAGER_DEV_HOST` für Zugriffe aus einem vertrauenswürdigen Testnetz ausdrücklich auf eine passende Netzwerkadresse. [Anwendung öffnen](http://127.0.0.1:5173) · [API-Dokumentation](http://127.0.0.1:8000/docs) · [Entwicklung und Beiträge](CONTRIBUTING.md)
+**Mit VS Code:** Öffne den Projektstamm, unter Windows im Ubuntu-WSL-Fenster (in Ubuntu aus dem Projektordner: `code .`). Installiere die empfohlenen Erweiterungen. Der Task **Setup: Development environment** führt das gleiche Setup aus. Danach startet **Full Stack: Debug** Backend und Frontend. Wenn VS Code noch einen anderen Python-Interpreter aus einer früheren Sitzung verwendet, wähle unter **Python: Select Interpreter** die Umgebung `backend/.venv` dieses Checkouts aus.
+
+**Ohne VS Code:** Starte im Projektordner `./scripts/dev-backend.sh` und in einem zweiten Terminal `npm --prefix frontend run dev`. Beide Entwicklungsserver sind standardmäßig auf diesem Rechner erreichbar. Setze `FACE_MANAGER_DEV_HOST` für Zugriffe aus einem vertrauenswürdigen Testnetz ausdrücklich auf eine passende Netzwerkadresse. [Anwendung öffnen](http://127.0.0.1:5173) · [API-Dokumentation](http://127.0.0.1:8000/docs) · [Entwicklung und Beiträge](CONTRIBUTING.md)
 
 <a id="build-desktop-installers"></a>
 

@@ -5,9 +5,7 @@ from uuid import uuid4
 
 
 def create_import_source_tables(cur) -> None:
-    existed = cur.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'import_source'"
-    ).fetchone()
+    existed = cur.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'import_source'").fetchone()
     cur.execute(
         """
         CREATE TABLE IF NOT EXISTS import_source (

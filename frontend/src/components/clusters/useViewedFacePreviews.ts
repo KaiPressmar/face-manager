@@ -29,35 +29,41 @@ export function useViewedFacePreviews(rootRef: RefObject<HTMLDivElement>, shown:
           window.clearTimeout(timers.get(image));
           timers.delete(image);
         } else if (!timers.has(image)) {
-          timers.set(image, window.setTimeout(() => {
-            timers.delete(image);
-            if (!intersecting.has(image) || !isPreviewVisible(image)) return;
-            observer.unobserve(image);
-            intersecting.delete(image);
-            if (viewedRef.current.has(id)) return;
-            viewedRef.current = new Set(viewedRef.current).add(id);
-            setViewed(viewedRef.current);
-          }, VIEW_DWELL_MS));
+          timers.set(
+            image,
+            window.setTimeout(() => {
+              timers.delete(image);
+              if (!intersecting.has(image) || !isPreviewVisible(image)) return;
+              observer.unobserve(image);
+              intersecting.delete(image);
+              if (viewedRef.current.has(id)) return;
+              viewedRef.current = new Set(viewedRef.current).add(id);
+              setViewed(viewedRef.current);
+            }, VIEW_DWELL_MS),
+          );
         }
       }
     };
     const scheduleDwell = () => {
       if (!frame && intersecting.size) frame = window.requestAnimationFrame(updateDwell);
     };
-    const observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        const image = entry.target as HTMLImageElement;
-        if (entry.isIntersecting && entry.intersectionRatio >= MIN_VISIBLE_RATIO) {
-          intersecting.set(image, Number(image.parentElement?.dataset.batchFace));
-        } else {
-          intersecting.delete(image);
-          window.clearTimeout(timers.get(image));
-          timers.delete(image);
-          if (!image.isConnected) observer.unobserve(image);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const image = entry.target as HTMLImageElement;
+          if (entry.isIntersecting && entry.intersectionRatio >= MIN_VISIBLE_RATIO) {
+            intersecting.set(image, Number(image.parentElement?.dataset.batchFace));
+          } else {
+            intersecting.delete(image);
+            window.clearTimeout(timers.get(image));
+            timers.delete(image);
+            if (!image.isConnected) observer.unobserve(image);
+          }
         }
-      }
-      scheduleDwell();
-    }, { threshold: MIN_VISIBLE_RATIO });
+        scheduleDwell();
+      },
+      { threshold: MIN_VISIBLE_RATIO },
+    );
     const observeLoaded = (image: EventTarget | null) => {
       if (!(image instanceof HTMLImageElement) || !image.complete || !image.naturalWidth) return;
       const id = Number(image.parentElement?.dataset.batchFace);

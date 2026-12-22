@@ -46,17 +46,18 @@ HF_FILE = "data/train-00000-of-00001.parquet"
 HF_REVISION = "0ee47979927a48dadf11083cb53b51439fa92dc9"
 HF_SHA256 = "40a011f060ab5f67b9363c5bcf228a7bcde1d871e313717d7967fe592684f91b"
 SELECTION_SEED = 20261213
-FAMILY_CAP = 60          # faces per relative (George_W_Bush alone has 530)
-BACKGROUND_MIN = 10      # identities with at least this many images are background persons
+FAMILY_CAP = 60  # faces per relative (George_W_Bush alone has 530)
+BACKGROUND_MIN = 10  # identities with at least this many images are background persons
 BACKGROUND_CAP = 20
-SINGLETONS = 800         # identities with a single image: unrelated unknown faces
-DETECTOR_PIXELS = 320    # LFW crops are 250 px; as in the other benchmarks
+SINGLETONS = 800  # identities with a single image: unrelated unknown faces
+DETECTOR_PIXELS = 320  # LFW crops are 250 px; as in the other benchmarks
 PRIVATE_PAIR_CAP = 200
 PRIVATE_BACKGROUND_PERSONS = 150
 MAX_PAIRS = 20
 
 
 # --------------------------------------------------------------------------- pure helpers
+
 
 def parse_pairs(text: str) -> list[tuple[str, str]]:
     """Parse ``"A:B,C:D"`` into name pairs. Names may contain spaces, not ':' or ','."""
@@ -119,14 +120,19 @@ class Corpus:
             if len(labels) >= 2:
                 self.members[key] = labels
                 self.family_of.update({label: key for label in labels})
-        self.background = sorted(label for label, n in self.count.items() if label not in self.family_of and n >= BACKGROUND_MIN)
-        self.singletons = sorted(label for label, n in self.count.items() if label not in self.family_of and n < BACKGROUND_MIN)
+        self.background = sorted(
+            label for label, n in self.count.items() if label not in self.family_of and n >= BACKGROUND_MIN
+        )
+        self.singletons = sorted(
+            label for label, n in self.count.items() if label not in self.family_of and n < BACKGROUND_MIN
+        )
         self.rows_of = defaultdict(list)
         for row, label in enumerate(self.labels.tolist()):
             self.rows_of[label].append(row)
 
 
 # --------------------------------------------------------------------------- production code binding
+
 
 def production():
     """Import the app's real scoring and clustering code (kept lazy: the helpers above need no backend)."""
@@ -135,6 +141,7 @@ def production():
     from backend.services import person_face_scoring as scoring
     from backend.services.cluster_merge import group_merge_threshold
     from backend.services.storage import _derive_clustering_profile
+
     return scoring, cluster_inbox_faces, group_merge_threshold, _derive_clustering_profile
 
 
@@ -145,34 +152,45 @@ def _centroid(corpus, rows):
 
 def distances(corpus):
     cents = {label: _centroid(corpus, rows) for label, rows in corpus.rows_of.items() if len(rows) >= 3}
-    within = [float(np.mean(1 - corpus.vectors[rows] @ cents[label])) for label, rows in corpus.rows_of.items() if label in cents]
+    within = [
+        float(np.mean(1 - corpus.vectors[rows] @ cents[label]))
+        for label, rows in corpus.rows_of.items()
+        if label in cents
+    ]
     relatives = []
     for key, members in corpus.members.items():
         for i, a in enumerate(members):
-            for b in members[i + 1:]:
+            for b in members[i + 1 :]:
                 if a in cents and b in cents:
                     relatives.append([key, corpus.names[a], corpus.names[b], round(1 - float(cents[a] @ cents[b]), 3)])
     background = [label for label in corpus.background if label in cents]
-    unrelated = [1 - float(cents[a] @ cents[b]) for i, a in enumerate(background) for b in background[i + 1:]]
+    unrelated = [1 - float(cents[a] @ cents[b]) for i, a in enumerate(background) for b in background[i + 1 :]]
 
     def q(values, p):
         return round(float(np.quantile(values, p)), 3) if len(values) else None
 
-    return {"within_person_mean_distance_to_centre": {"median": q(within, .5), "p90": q(within, .9)},
-            "relative_centre_distances": relatives,
-            "unrelated_centre_distances": {"min": q(unrelated, 0), "p1": q(unrelated, .01), "p5": q(unrelated, .05),
-                                           "median": q(unrelated, .5)}}
+    return {
+        "within_person_mean_distance_to_centre": {"median": q(within, 0.5), "p90": q(within, 0.9)},
+        "relative_centre_distances": relatives,
+        "unrelated_centre_distances": {
+            "min": q(unrelated, 0),
+            "p1": q(unrelated, 0.01),
+            "p5": q(unrelated, 0.05),
+            "median": q(unrelated, 0.5),
+        },
+    }
 
 
 def vote(corpus, scoring, named_rows, named_labels, query_rows):
     """Proposals of the production vote: query row -> person label (only qualifying ones)."""
     order = np.argsort(named_labels, kind="stable")
     named_rows, named_labels = np.asarray(named_rows)[order], np.asarray(named_labels)[order]
-    refs = scoring._References.build(corpus.vectors[named_rows], named_labels, np.asarray(named_rows),
-                                     np.full(len(named_rows), -1))
+    refs = scoring._References.build(
+        corpus.vectors[named_rows], named_labels, np.asarray(named_rows), np.full(len(named_rows), -1)
+    )
     out = {}
     for start in range(0, len(query_rows), 1024):
-        chunk = np.asarray(query_rows[start:start + 1024])
+        chunk = np.asarray(query_rows[start : start + 1024])
         result = scoring._vote(corpus.vectors[chunk], refs, min_similarity=1.0 - scoring.MAX_DISTANCE)
         best, votes, distance, _, second = scoring._winners(result)
         ok = scoring._qualifies(votes, distance, second - distance)
@@ -187,18 +205,29 @@ def batch_scenarios(corpus, scoring, seed):
     for label, rows in corpus.rows_of.items():
         rows = list(rows)
         rng.shuffle(rows)
-        split[label] = (rows[:len(rows) // 2], rows[len(rows) // 2:])
-    persons = [label for ms in corpus.members.values() for label in ms if len(corpus.rows_of[label]) >= 2] + corpus.background
+        split[label] = (rows[: len(rows) // 2], rows[len(rows) // 2 :])
+    persons = [
+        label for ms in corpus.members.values() for label in ms if len(corpus.rows_of[label]) >= 2
+    ] + corpus.background
     results = {"both_named": Counter(), "one_unknown": Counter(), "unrelated_unknown": Counter()}
     named_rows = [r for label in persons for r in split[label][0]]
     named_labels = [label for label in persons for _ in split[label][0]]
-    queries = [r for label in persons for r in split[label][1]] + [r for label in corpus.singletons for r in corpus.rows_of[label]]
+    queries = [r for label in persons for r in split[label][1]] + [
+        r for label in corpus.singletons for r in corpus.rows_of[label]
+    ]
     proposals = vote(corpus, scoring, named_rows, named_labels, queries)
     for row in queries:
         truth, got = int(corpus.labels[row]), proposals.get(row)
         if truth in corpus.family_of:
-            kind = ("none" if got is None else "correct" if got == truth else
-                    "relative" if corpus.family_of.get(got) == corpus.family_of[truth] else "other")
+            kind = (
+                "none"
+                if got is None
+                else "correct"
+                if got == truth
+                else "relative"
+                if corpus.family_of.get(got) == corpus.family_of[truth]
+                else "other"
+            )
             results["both_named"][kind] += 1
         elif truth in corpus.singletons:
             results["unrelated_unknown"]["proposed" if got is not None else "none"] += 1
@@ -212,7 +241,9 @@ def batch_scenarios(corpus, scoring, seed):
             got = vote(corpus, scoring, named_rows_k, named_labels_k, corpus.rows_of[unknown])
             for row in corpus.rows_of[unknown]:
                 g = got.get(row)
-                results["one_unknown"]["none" if g is None else "relative" if corpus.family_of.get(g) == key else "other"] += 1
+                results["one_unknown"][
+                    "none" if g is None else "relative" if corpus.family_of.get(g) == key else "other"
+                ] += 1
     return results
 
 
@@ -220,13 +251,20 @@ def grouping(corpus):
     """Cluster all faces without any names (the unnamed pool) with the app's derived profile."""
     scoring, cluster_inbox_faces, group_merge_threshold, derive_profile = production()
     profile = derive_profile(0.5)
-    rows = np.asarray([r for ms in corpus.members.values() for label in ms for r in corpus.rows_of[label]] +
-                      [r for label in corpus.background for r in corpus.rows_of[label]] +
-                      [r for label in corpus.singletons for r in corpus.rows_of[label]])
-    out = cluster_inbox_faces(corpus.vectors[rows], profile["neighbor_threshold"], photo_ids=rows.tolist(),
-                              stable_ids=rows.tolist(), cohesion_threshold=profile["cohesion_threshold"],
-                              outlier_threshold=profile["outlier_threshold"],
-                              merge_threshold=group_merge_threshold(profile, None))
+    rows = np.asarray(
+        [r for ms in corpus.members.values() for label in ms for r in corpus.rows_of[label]]
+        + [r for label in corpus.background for r in corpus.rows_of[label]]
+        + [r for label in corpus.singletons for r in corpus.rows_of[label]]
+    )
+    out = cluster_inbox_faces(
+        corpus.vectors[rows],
+        profile["neighbor_threshold"],
+        photo_ids=rows.tolist(),
+        stable_ids=rows.tolist(),
+        cohesion_threshold=profile["cohesion_threshold"],
+        outlier_threshold=profile["outlier_threshold"],
+        merge_threshold=group_merge_threshold(profile, None),
+    )
     clusters = defaultdict(list)
     for row, cluster in zip(rows.tolist(), out.tolist()):
         clusters[cluster].append(int(corpus.labels[row]))
@@ -245,10 +283,17 @@ def grouping(corpus):
         for label, n in c.items():
             precision.extend([n / len(members)] * n)
             recall.extend([n / size_of[label]] * n)
-    return {"faces": len(rows), "clusters": len(clusters), "impure_clusters": impure, "faces_in_impure": faces_in_impure,
-            "clusters_mixing_relatives": mixed_relatives, "faces_in_relative_mixes": mixed_relative_faces,
-            "family_faces": int(sum(1 for r in rows.tolist() if corpus.labels[r] in corpus.family_of)),
-            "bcubed_precision": round(float(np.mean(precision)), 4), "bcubed_recall": round(float(np.mean(recall)), 4)}
+    return {
+        "faces": len(rows),
+        "clusters": len(clusters),
+        "impure_clusters": impure,
+        "faces_in_impure": faces_in_impure,
+        "clusters_mixing_relatives": mixed_relatives,
+        "faces_in_relative_mixes": mixed_relative_faces,
+        "family_faces": int(sum(1 for r in rows.tolist() if corpus.labels[r] in corpus.family_of)),
+        "bcubed_precision": round(float(np.mean(precision)), 4),
+        "bcubed_recall": round(float(np.mean(recall)), 4),
+    }
 
 
 def _named(corpus, scoring, rows, other_labels):
@@ -263,10 +308,18 @@ def _named(corpus, scoring, rows, other_labels):
     all_rows = np.asarray(all_rows)[order]
     n = len(all_rows)
     return scoring._Named(
-        face_ids=all_rows.astype(np.int64), image_ids=all_rows.astype(np.int64),
-        cluster_ids=list(np.asarray(all_clusters)[order]), person_ids=np.asarray(all_persons)[order],
-        vectors=corpus.vectors[all_rows], groups=all_rows.astype(np.int64), folders=np.full(n, -1),
-        is_reference=np.ones(n, dtype=bool), rejections=set(), photo_boxes={}, trusted=np.zeros(n, dtype=bool))
+        face_ids=all_rows.astype(np.int64),
+        image_ids=all_rows.astype(np.int64),
+        cluster_ids=list(np.asarray(all_clusters)[order]),
+        person_ids=np.asarray(all_persons)[order],
+        vectors=corpus.vectors[all_rows],
+        groups=all_rows.astype(np.int64),
+        folders=np.full(n, -1),
+        is_reference=np.ones(n, dtype=bool),
+        rejections=set(),
+        photo_boxes={},
+        trusted=np.zeros(n, dtype=bool),
+    )
 
 
 def mixed_groups(corpus, scoring, seed, *, split=True):
@@ -322,23 +375,30 @@ def false_splits(corpus, min_faces=6):
 def evaluate(corpus, seeds=5, *, with_grouping=True):
     """Run all scenarios. Counts are summed over ``seeds`` deterministic shuffles (seed 0 .. seeds-1)."""
     scoring = production()[0]
-    report = {"faces": int(len(corpus.vectors)), "identities": len(corpus.count),
-              "families": {key: [corpus.names[m] for m in ms] for key, ms in corpus.members.items()},
-              "family_faces": {corpus.names[m]: len(corpus.rows_of[m]) for ms in corpus.members.values() for m in ms},
-              "distances": distances(corpus), "seeds": seeds}
+    report = {
+        "faces": int(len(corpus.vectors)),
+        "identities": len(corpus.count),
+        "families": {key: [corpus.names[m] for m in ms] for key, ms in corpus.members.items()},
+        "family_faces": {corpus.names[m]: len(corpus.rows_of[m]) for ms in corpus.members.values() for m in ms},
+        "distances": distances(corpus),
+        "seeds": seeds,
+    }
     runs = [batch_scenarios(corpus, scoring, seed) for seed in range(seeds)]
     batch = {key: aggregate(run[key] for run in runs) for key in ("both_named", "one_unknown", "unrelated_unknown")}
     report["batch_suggestions"] = batch
     report["batch_suggestions_percent"] = {key: shares(value) for key, value in batch.items()}
     if with_grouping:
         report["grouping_unnamed"] = grouping(corpus)
-    report["mixed_group_baseline"] = aggregate(mixed_groups(corpus, scoring, seed, split=False) for seed in range(seeds))
+    report["mixed_group_baseline"] = aggregate(
+        mixed_groups(corpus, scoring, seed, split=False) for seed in range(seeds)
+    )
     report["mixed_group_with_split"] = aggregate(mixed_groups(corpus, scoring, seed) for seed in range(seeds))
     report["mixed_group_false_splits"] = false_splits(corpus)
     return report
 
 
 # --------------------------------------------------------------------------- private mode
+
 
 def private_corpus(first, second, other_groups, *, seed=0) -> Corpus:
     """Corpus of two persons (+ background persons) with anonymous names.
@@ -381,10 +441,15 @@ def private_report(pairs_data, seeds=5):
         one.pop("family_faces")
         pairs.append(one)
     good = [p for p in pairs if "error" not in p]
-    return {"mode": "private-library", "privacy": "aggregate counts only; no names, ids, paths or images",
-            "pairs": pairs, "seeds": seeds,
-            "totals": {key: aggregate(p["batch_suggestions"][key] for p in good)
-                       for key in ("both_named", "one_unknown")} if good else {}}
+    return {
+        "mode": "private-library",
+        "privacy": "aggregate counts only; no names, ids, paths or images",
+        "pairs": pairs,
+        "seeds": seeds,
+        "totals": {key: aggregate(p["batch_suggestions"][key] for p in good) for key in ("both_named", "one_unknown")}
+        if good
+        else {},
+    }
 
 
 def pair_distance(corpus):
@@ -424,18 +489,27 @@ def read_private_pairs(data_dir: Path, pairs, seed=0):
             for space, vectors in by_person[person_id].items():
                 spaces[space] += len(vectors)
         space = max(spaces, key=lambda s: min(len(by_person[i].get(s, ())) for i in ids) * 10**6 + spaces[s])
-        first, second = (np.vstack(by_person[i][space]) if by_person[i].get(space) else np.zeros((0, 512), np.float32) for i in ids)
-        others = [np.vstack(spaces_of[space]) for person_id, spaces_of in by_person.items()
-                  if person_id not in ids and len(spaces_of.get(space, ())) >= BACKGROUND_MIN]
+        first, second = (
+            np.vstack(by_person[i][space]) if by_person[i].get(space) else np.zeros((0, 512), np.float32) for i in ids
+        )
+        others = [
+            np.vstack(spaces_of[space])
+            for person_id, spaces_of in by_person.items()
+            if person_id not in ids and len(spaces_of.get(space, ())) >= BACKGROUND_MIN
+        ]
         picked = rng.permutation(len(others))[:PRIVATE_BACKGROUND_PERSONS]
         yield first, second, [others[i] for i in sorted(picked)]
 
 
 # --------------------------------------------------------------------------- public mode
 
+
 def download_lfw(cache: Path) -> Path:
     from huggingface_hub import hf_hub_download
-    path = Path(hf_hub_download(HF_REPO, HF_FILE, repo_type="dataset", revision=HF_REVISION, local_dir=str(cache / "lfw")))
+
+    path = Path(
+        hf_hub_download(HF_REPO, HF_FILE, repo_type="dataset", revision=HF_REVISION, local_dir=str(cache / "lfw"))
+    )
     digest = sha256_file(path)
     if digest != HF_SHA256:
         raise SystemExit(f"Downloaded LFW parquet has SHA-256 {digest}, expected {HF_SHA256}")
@@ -467,6 +541,7 @@ def embed_lfw(parquet: Path, families, output: Path):
 
     sys.path.insert(0, str(ROOT))
     import backend.models.face_model as face_model
+
     # LFW crops are 250 px; a 320 px detector input finds the same faces much faster. Recognition still
     # aligns every face from its landmarks, exactly as in the app.
     face_model.DETECTION_SIZE = (DETECTOR_PIXELS, DETECTOR_PIXELS)
@@ -493,9 +568,16 @@ def embed_lfw(parquet: Path, families, output: Path):
         keep.append(row)
         if count % 250 == 0:
             print(f"embedded {count}/{len(selected)} ({round(time.time() - started)} s)", file=sys.stderr, flush=True)
-    np.savez_compressed(output, vectors=np.vstack(vectors), rows=np.asarray(keep), labels=labels[keep],
-                        names=np.asarray(names), embedding_space=model.embedding_space,
-                        seconds=round(time.time() - started), requested=len(selected))
+    np.savez_compressed(
+        output,
+        vectors=np.vstack(vectors),
+        rows=np.asarray(keep),
+        labels=labels[keep],
+        names=np.asarray(names),
+        embedding_space=model.embedding_space,
+        seconds=round(time.time() - started),
+        requested=len(selected),
+    )
     return model.embedding_space
 
 
@@ -511,12 +593,18 @@ def prepare_environment(cache: Path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--cache", type=Path, help="Directory for downloads, model weights and embeddings (default: temporary)")
+    parser.add_argument(
+        "--cache", type=Path, help="Directory for downloads, model weights and embeddings (default: temporary)"
+    )
     parser.add_argument("--seeds", type=int, default=5)
     parser.add_argument("--output", type=Path, help="JSON report path (default: CACHE/report.json)")
     parser.add_argument("--pylib", type=Path, help="Directory with pyarrow (pip install --target DIR pyarrow)")
-    parser.add_argument("--private-library", type=Path, metavar="DATA_DIR",
-                        help="Measure persons of your own library (read-only, aggregate counts only)")
+    parser.add_argument(
+        "--private-library",
+        type=Path,
+        metavar="DATA_DIR",
+        help="Measure persons of your own library (read-only, aggregate counts only)",
+    )
     parser.add_argument("--pairs", help='Person pairs for --private-library, e.g. "Anna:Bernd,Clara:Dora"')
     args = parser.parse_args(argv)
     if args.seeds < 1:
@@ -543,9 +631,13 @@ def main(argv=None):
         data = np.load(npz, allow_pickle=False)
         corpus = Corpus(data["vectors"], data["labels"], [str(n) for n in data["names"]], families)
         report = evaluate(corpus, args.seeds)
-        report["dataset"] = {"source": f"{HF_REPO}@{HF_REVISION}", "sha256": HF_SHA256,
-                             "embedding_space": str(data["embedding_space"]),
-                             "embedding_seconds": int(data["seconds"]), "images_requested": int(data["requested"])}
+        report["dataset"] = {
+            "source": f"{HF_REPO}@{HF_REVISION}",
+            "sha256": HF_SHA256,
+            "embedding_space": str(data["embedding_space"]),
+            "embedding_seconds": int(data["seconds"]),
+            "images_requested": int(data["requested"]),
+        }
     text = json.dumps(report, indent=1)
     output.write_text(text + "\n", encoding="utf-8")
     print(text)

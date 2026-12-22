@@ -1,4 +1,3 @@
-import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -31,8 +30,15 @@ class SharedSyncSnapshotTest(unittest.TestCase):
             INSERT INTO image(id,path,directory,filename,content_hash,processed_at,raw_width,raw_height,exif_orientation)
             VALUES(?,?,?,?,?,?,?,?,?)
             """,
-            (image_id, stored, str(Path(stored).parent), Path(stored).name,
-             digest, "done" if processed else None, *geometry),
+            (
+                image_id,
+                stored,
+                str(Path(stored).parent),
+                Path(stored).name,
+                digest,
+                "done" if processed else None,
+                *geometry,
+            ),
         )
         self.conn.executemany(
             "INSERT INTO image_location(image_id,path,directory,filename) VALUES(?,?,?,?)",
@@ -65,7 +71,7 @@ class SharedSyncSnapshotTest(unittest.TestCase):
 
         with patch("pathlib.Path.exists", side_effect=AssertionError("source was accessed")):
             page = self.read_snapshot()
-        record, = page.records
+        (record,) = page.records
         self.assertIsNone(page.next_image_id)
         self.assertEqual(page.skipped_images, 0)
         self.assertEqual(record.relative_paths, ("Kopie.jpg", "Unterordner/Urlaub.jpg"))
@@ -103,7 +109,7 @@ class SharedSyncSnapshotTest(unittest.TestCase):
         self.assertEqual((first.records, first.next_image_id, first.skipped_images), ((), 2, 2))
         second = capture_library(self.conn, self.root, "device-a", after_image_id=2, limit=2)
         self.assertEqual((second.next_image_id, second.skipped_images), (5, 1))
-        record, = second.records
+        (record,) = second.records
         self.assertEqual(record.photo_sha256, DIGEST)
         self.assertEqual(record.faces[0].decision.archive_status, "unknown_person")
         self.assertFalse(record.faces[0].geometry_reliable)
@@ -161,7 +167,7 @@ class SharedSyncSnapshotTest(unittest.TestCase):
         self.conn.execute("BEGIN")
         self.assertEqual(capture_library(self.conn, self.root, "device-a", after_image_id=1).records, ())
         with self.assertRaises(ValueError):
-            capture_library(self.conn, self.root, "device-a", limit=MAX_SNAPSHOT_PAGE+1)
+            capture_library(self.conn, self.root, "device-a", limit=MAX_SNAPSHOT_PAGE + 1)
 
 
 if __name__ == "__main__":

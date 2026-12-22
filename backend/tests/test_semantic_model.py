@@ -91,7 +91,7 @@ class SearchService:
         self.last_query = text, eligible_ids
         if self.replace_during_query:
             self.generation += 1
-        return {"items": [{"id": 1, "score": .5}], "status": self.status(), "coverage": {"indexed": 1, "total": 1}}
+        return {"items": [{"id": 1, "score": 0.5}], "status": self.status(), "coverage": {"indexed": 1, "total": 1}}
 
 
 class SemanticModelTest(unittest.TestCase):
@@ -132,7 +132,9 @@ class SemanticModelTest(unittest.TestCase):
             semantic_model._verified_asset(self.root, "models/image.onnx")
         semantic_model.install_semantic_model(self.root, BytesIO(self.zipped))
         self.assertEqual(semantic_model._verified_asset(self.root, "models/image.onnx"), _ASSETS["models/image.onnx"])
-        self.assertNotEqual(corrupted.parent.parent, semantic_model._active_bundle(semantic_model._model_root(self.root)))
+        self.assertNotEqual(
+            corrupted.parent.parent, semantic_model._active_bundle(semantic_model._model_root(self.root))
+        )
 
     def test_repeated_replacement_keeps_one_verified_rollback_without_directory_sync(self):
         root = semantic_model._model_root(self.root)
@@ -253,17 +255,23 @@ class SemanticModelTest(unittest.TestCase):
             ]
             progress = []
             semantic_model.download_semantic_model(self.root, lambda *step: progress.append(step))
-            self.assertEqual(progress, [
-                ("transferring", 0),
-                ("transferring", len(self.zipped)),
-                ("installing", len(self.zipped)),
-            ])
+            self.assertEqual(
+                progress,
+                [
+                    ("transferring", 0),
+                    ("transferring", len(self.zipped)),
+                    ("installing", len(self.zipped)),
+                ],
+            )
             installed = next(self.root.rglob("image.onnx"))
             self.assertEqual(open_response.call_args.args[0].full_url, semantic_model.SEMANTIC_ARCHIVE_URL)
             self.assertRegex(semantic_model.SEMANTIC_ARCHIVE_URL, r"/face-manager/[0-9a-f]{40}/model-assets/")
             self.assertEqual(semantic_model.semantic_model_health(self.root), "ready")
-            for error in (semantic_model.SemanticModelDownloadError, semantic_model.SemanticModelError,
-                          semantic_model.SemanticModelDownloadError):
+            for error in (
+                semantic_model.SemanticModelDownloadError,
+                semantic_model.SemanticModelError,
+                semantic_model.SemanticModelDownloadError,
+            ):
                 with self.assertRaises(error):
                     semantic_model.download_semantic_model(self.root)
                 self.assertEqual(list(self.root.rglob("image.onnx")), [installed])
@@ -271,7 +279,12 @@ class SemanticModelTest(unittest.TestCase):
     def test_redirect_to_another_model_host_is_rejected(self):
         with self.assertRaises(semantic_model.SemanticModelDownloadError):
             semantic_model._ModelRedirects().redirect_request(
-                None, None, 302, "", {}, "https://example.com/model.zip",
+                None,
+                None,
+                302,
+                "",
+                {},
+                "https://example.com/model.zip",
             )
 
     def test_failed_publication_keeps_previous_model(self):
@@ -288,13 +301,17 @@ class SemanticModelTest(unittest.TestCase):
         self.addCleanup(service.conn.close)
         self.patches.enter_context(patch.object(semantic_search, "SEMANTIC_ARCHIVE_BYTES", len(self.zipped)))
         self.patches.enter_context(patch.object(semantic_search.library, "get_generation", service.get_generation))
+
         async def run_disk_operation(operation, *args):
             return operation(*args)
 
         self.patches.enter_context(patch.object(semantic_search, "run_in_threadpool", run_disk_operation))
         router = semantic_search.create_semantic_search_router(service, self.root)
-        routes = {(method, route.path.removeprefix("/api/semantic-search")): route.endpoint
-                  for route in router.routes for method in route.methods}
+        routes = {
+            (method, route.path.removeprefix("/api/semantic-search")): route.endpoint
+            for route in router.routes
+            for method in route.methods
+        }
         status = routes["GET", "/status"]
         change = routes["PATCH", "/status"]
         query = routes["POST", "/query"]
@@ -313,14 +330,23 @@ class SemanticModelTest(unittest.TestCase):
                 asyncio.run(upload(request))
             self.assertEqual(error.exception.status_code, expected)
         response = asyncio.run(upload(RawUpload([self.zipped[:23], self.zipped[23:]])))
-        self.assertEqual(response, {
-            "enabled": False, "model_installed": True, "model_health": "ready", "model_bytes": len(self.zipped),
-            "model_download_url": semantic_model.SEMANTIC_ARCHIVE_URL,
-        })
+        self.assertEqual(
+            response,
+            {
+                "enabled": False,
+                "model_installed": True,
+                "model_health": "ready",
+                "model_bytes": len(self.zipped),
+                "model_download_url": semantic_model.SEMANTIC_ARCHIVE_URL,
+            },
+        )
         next(self.root.rglob("image.onnx")).write_bytes(b"other")
         self.assertEqual(status()["model_health"], "damaged")
-        with patch.object(semantic_search, "download_semantic_model", side_effect=lambda root, _progress:
-                          semantic_model.install_semantic_model(root, BytesIO(self.zipped))):
+        with patch.object(
+            semantic_search,
+            "download_semantic_model",
+            side_effect=lambda root, _progress: semantic_model.install_semantic_model(root, BytesIO(self.zipped)),
+        ):
             self.assertEqual(asyncio.run(routes["POST", "/model/download"]())["model_health"], "ready")
         self.assertTrue(change(semantic_search.VisualSearchOptions(enabled=True))["enabled"])
         for invalid in (
@@ -330,12 +356,16 @@ class SemanticModelTest(unittest.TestCase):
             with self.assertRaises(HTTPException) as error:
                 query(invalid)
             self.assertEqual(error.exception.status_code, 422)
-        scoped = semantic_search.SemanticQuery(text="  roter Kreis  ", album_id=_ALBUM_ID,
-                                               from_date="2025-01-03", to_date="2025-01-03")
+        scoped = semantic_search.SemanticQuery(
+            text="  roter Kreis  ", album_id=_ALBUM_ID, from_date="2025-01-03", to_date="2025-01-03"
+        )
         result = query(scoped)
         self.assertEqual(service.last_query, ("roter Kreis", {1}))
         self.assertEqual(result["coverage"], {"indexed": 1, "total": 1})
-        self.assertEqual(result["items"], [{"id": 1, "score": .5, "filename": "a.jpg", "is_favorite": False, "thumbnail_version": None}])
+        self.assertEqual(
+            result["items"],
+            [{"id": 1, "score": 0.5, "filename": "a.jpg", "is_favorite": False, "thumbnail_version": None}],
+        )
         service.replace_during_query = True
         with self.assertRaises(HTTPException) as error:
             query(scoped)
@@ -348,8 +378,11 @@ class SemanticModelTest(unittest.TestCase):
         total = len(self.zipped)
         self.patches.enter_context(patch.object(semantic_search, "SEMANTIC_ARCHIVE_BYTES", total))
         router = semantic_search.create_semantic_search_router(service, self.root)
-        routes = {(method, route.path.removeprefix("/api/semantic-search")): route.endpoint
-                  for route in router.routes for method in route.methods}
+        routes = {
+            (method, route.path.removeprefix("/api/semantic-search")): route.endpoint
+            for route in router.routes
+            for method in route.methods
+        }
         status = routes["GET", "/status"]
         upload = routes["POST", "/model"]
         download = routes["POST", "/model/download"]
@@ -384,13 +417,16 @@ class SemanticModelTest(unittest.TestCase):
             self.assertEqual(interrupted.exception.status_code, 400)
             self.assertTrue(status()["model_installed"])
             self.assertNotIn("model_operation", status())
-        self.assertEqual([(item["method"], item["phase"], item["received_bytes"]) for item in snapshots], [
-            ("download", "connecting", 0),
-            ("download", "transferring", 23),
-            ("download", "installing", total),
-            ("file", "transferring", 0),
-            ("file", "transferring", 23),
-        ])
+        self.assertEqual(
+            [(item["method"], item["phase"], item["received_bytes"]) for item in snapshots],
+            [
+                ("download", "connecting", 0),
+                ("download", "transferring", 23),
+                ("download", "installing", total),
+                ("file", "transferring", 0),
+                ("file", "transferring", 23),
+            ],
+        )
         self.assertEqual({item["total_bytes"] for item in snapshots}, {total})
         self.assertEqual(len({item["id"] for item in snapshots[:3]}), 1)
         self.assertEqual(snapshots[3]["id"], snapshots[4]["id"])

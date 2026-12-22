@@ -155,8 +155,11 @@ def changed_references(old: ReferenceSet, new: ReferenceSet, candidates: int) ->
     if count > max(MAX_CHANGED_REFERENCES, MAX_CHANGED_REFERENCE_SHARE * len(new)):
         return None
     dimension = new.vectors.shape[1] if new.vectors.ndim == 2 else 512
-    vectors = np.vstack([old.vectors[old_changed], new.vectors[new_changed]]) if count else np.zeros(
-        (0, dimension), dtype=np.float32)
+    vectors = (
+        np.vstack([old.vectors[old_changed], new.vectors[new_changed]])
+        if count
+        else np.zeros((0, dimension), dtype=np.float32)
+    )
     return ReferenceChanges(
         np.ascontiguousarray(vectors, dtype=np.float32),
         np.concatenate([old.labels[old_changed], new.labels[new_changed]]).astype(np.int64),
@@ -176,16 +179,25 @@ class QueryVotes:
 
     @classmethod
     def empty(cls) -> "QueryVotes":
-        return cls(np.zeros(0, np.int64), np.zeros(0, bool), np.zeros(0, np.int64), np.zeros(0, np.float32),
-                   np.zeros(0, np.float32))
+        return cls(
+            np.zeros(0, np.int64),
+            np.zeros(0, bool),
+            np.zeros(0, np.int64),
+            np.zeros(0, np.float32),
+            np.zeros(0, np.float32),
+        )
 
     @classmethod
     def concatenate(cls, parts) -> "QueryVotes":
         parts = [part for part in parts if len(part.face_ids)]
         if not parts:
             return cls.empty()
-        merged = cls(*(np.concatenate([getattr(part, name) for part in parts]) for name in (
-            "face_ids", "kept", "best", "tau", "pm2")))
+        merged = cls(
+            *(
+                np.concatenate([getattr(part, name) for part in parts])
+                for name in ("face_ids", "kept", "best", "tau", "pm2")
+            )
+        )
         order = np.argsort(merged.face_ids, kind="stable")
         return merged.select(order)
 
@@ -288,15 +300,18 @@ def plan_incremental(index: ScoreIndex | None, inputs) -> Plan | None:
     old_cluster, new_cluster = old.cluster_ids[old_unnamed][old_at], new.cluster_ids[new_unnamed][new_at]
     changed = np.concatenate([np.setdiff1d(new_ids, common, assume_unique=True), common[old_hash != new_hash]])
     regrouped_at = (old_hash == new_hash) & (old_cluster != new_cluster)
-    regrouped = {int(face_id): (None if cluster < 0 else int(cluster))
-                 for face_id, cluster in zip(common[regrouped_at], new_cluster[regrouped_at])}
+    regrouped = {
+        int(face_id): (None if cluster < 0 else int(cluster))
+        for face_id, cluster in zip(common[regrouped_at], new_cluster[regrouped_at])
+    }
     if len(changed) > MAX_RESCORED_SHARE * max(1, unnamed_count):
         return None
     return Plan(index, np.sort(changed), np.setdiff1d(old_ids, common, assume_unique=True), regrouped, unnamed_count)
 
 
-def affected_rows(queries: QueryVotes, face_ids, vectors, changed_faces, changes: ReferenceChanges,
-                  min_similarity: float) -> np.ndarray:
+def affected_rows(
+    queries: QueryVotes, face_ids, vectors, changed_faces, changes: ReferenceChanges, min_similarity: float
+) -> np.ndarray:
     """Return a mask of the rows that must be voted again (rules 1-4 of the module docstring)."""
     face_ids = np.asarray(face_ids, dtype=np.int64)
     if not len(queries):
@@ -344,7 +359,9 @@ def _close(first, second, tolerance) -> bool:
     if isinstance(first, (list, tuple)) and isinstance(second, (list, tuple)):
         return len(first) == len(second) and all(_close(a, b, tolerance) for a, b in zip(first, second))
     if hasattr(first, "__dataclass_fields__") and type(first) is type(second):
-        return all(_close(getattr(first, name), getattr(second, name), tolerance) for name in first.__dataclass_fields__)
+        return all(
+            _close(getattr(first, name), getattr(second, name), tolerance) for name in first.__dataclass_fields__
+        )
     return first == second
 
 

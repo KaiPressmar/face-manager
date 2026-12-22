@@ -44,9 +44,7 @@ def get_generation(expected: int | None = None) -> int:
     with state_lock:
         if recovery_required:
             raise HTTPException(503, recovery_message())
-        if restoring or (
-            expected is not None and expected != generation
-        ):
+        if restoring or (expected is not None and expected != generation):
             raise HTTPException(
                 status_code=409,
                 detail="Die Bibliothek wird gewechselt. Bitte versuche es erneut.",
@@ -126,4 +124,5 @@ def publish_active_cluster_change(reason: str, *, source: str | None = None) -> 
                 publish_cluster_change(reason, persons_revision=persons_revision)
             else:
                 publish_cluster_change(
-                    reason, source=source, revision=next(_background_revisions), persons_revision=persons_revision)
+                    reason, source=source, revision=next(_background_revisions), persons_revision=persons_revision
+                )

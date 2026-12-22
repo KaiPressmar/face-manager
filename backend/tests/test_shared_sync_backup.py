@@ -33,8 +33,10 @@ class SharedSyncBackupTests(unittest.TestCase):
 
     def _save(self, connection=None, *, scope=SCOPE, device=DEVICE, directory=None):
         return ensure_initial_share_backup(
-            connection if connection is not None else self.source, directory or self.directory,
-            library_scope=scope, producer_id=device,
+            connection if connection is not None else self.source,
+            directory or self.directory,
+            library_scope=scope,
+            producer_id=device,
         )
 
     def _add_person(self, value):
@@ -88,9 +90,7 @@ class SharedSyncBackupTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "linux", "Linux mount detection")
     def test_known_network_filesystem_cannot_be_used_as_data_root(self):
         mounts = self.root / "mountinfo"
-        mounts.write_text(
-            f"1 0 0:0 / / rw - ext4 /dev/root rw\n2 1 0:1 / {self.root} rw - cifs //nas/library rw\n"
-        )
+        mounts.write_text(f"1 0 0:0 / / rw - ext4 /dev/root rw\n2 1 0:1 / {self.root} rw - cifs //nas/library rw\n")
         self._add_person("Privat")
         with patch.object(shared_sync_backup, "_MOUNT_INFO", mounts), self.assertRaises(ValueError):
             self._save()

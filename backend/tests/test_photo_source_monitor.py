@@ -7,8 +7,12 @@ import unittest
 from unittest.mock import patch
 
 from backend.services.photo_source_monitor import PhotoSourceMonitor
-from backend.services.source_availability import (PhotoSourceProbe, VerifiedSourcePhoto, library_uses_photo_source,
-                                                  probe_photo_source)
+from backend.services.source_availability import (
+    PhotoSourceProbe,
+    VerifiedSourcePhoto,
+    library_uses_photo_source,
+    probe_photo_source,
+)
 
 
 class PhotoSourceMonitorTest(unittest.TestCase):
@@ -40,7 +44,9 @@ class PhotoSourceMonitorTest(unittest.TestCase):
                 self.assertTrue(library_uses_photo_source(conn, str(root / "empty-managed")))
 
             monitor = PhotoSourceMonitor(
-                roots=lambda: (4, []), probe=probe, publish=publish,
+                roots=lambda: (4, []),
+                probe=probe,
+                publish=publish,
                 recovered=lambda *args: recovered.append(args),
             )
             monitor.observe_failure(str(original))
@@ -76,16 +82,25 @@ class PhotoSourceMonitorTest(unittest.TestCase):
             monitor = PhotoSourceMonitor(
                 roots=lambda: (4, [str(source)]),
                 probe=lambda _generation, path, stop: probe_photo_source(path, stop=stop),
-                publish=publish, recovered=on_return,
+                publish=publish,
+                recovered=on_return,
             )
             monitor.start()
             try:
                 self.assertTrue(warning.wait(3))
                 self.assertTrue(monitor.is_unavailable(str(source / "sample.jpg")))
-                self.assertEqual(monitor.snapshot(), {
-                    "unavailable": [{"path": str(source), "folders": [str(source)],
-                                     "reasons": ["Der Bilderordner ist nicht erreichbar"]}],
-                })
+                self.assertEqual(
+                    monitor.snapshot(),
+                    {
+                        "unavailable": [
+                            {
+                                "path": str(source),
+                                "folders": [str(source)],
+                                "reasons": ["Der Bilderordner ist nicht erreichbar"],
+                            }
+                        ],
+                    },
+                )
                 source.mkdir()
                 monitor.retry()
                 self.assertTrue(resumed.wait(3))
@@ -111,7 +126,8 @@ class PhotoSourceMonitorTest(unittest.TestCase):
             return PhotoSourceProbe(proof == photo)
 
         monitor = PhotoSourceMonitor(
-            roots=lambda: (4, [root]), probe=probe,
+            roots=lambda: (4, [root]),
+            probe=probe,
             publish=lambda state: warning.set() if state["unavailable"] else None,
             recovered=lambda *_: resumed.set(),
         )
@@ -149,7 +165,8 @@ class PhotoSourceMonitorTest(unittest.TestCase):
             return PhotoSourceProbe(True)
 
         monitor = PhotoSourceMonitor(
-            roots=lambda: (4, [path]), probe=probe,
+            roots=lambda: (4, [path]),
+            probe=probe,
             publish=lambda state: warning.set() if state["unavailable"] else None,
             recovered=lambda *_: recovered.set(),
         )
@@ -205,8 +222,11 @@ class PhotoSourceMonitorTest(unittest.TestCase):
             resumed.set()
 
         monitor = PhotoSourceMonitor(
-            roots=lambda: (4, [root]), probe=probe, publish=lambda *_: None,
-            recovered=lambda *_: None, media_recovered=transient,
+            roots=lambda: (4, [root]),
+            probe=probe,
+            publish=lambda *_: None,
+            recovered=lambda *_: None,
+            media_recovered=transient,
         )
         monitor.start()
         try:
@@ -239,7 +259,8 @@ class PhotoSourceMonitorTest(unittest.TestCase):
             monitor = PhotoSourceMonitor(
                 roots=lambda: (4, [str(source)]),
                 probe=lambda _generation, path, stop: probe_photo_source(path, stop=stop),
-                publish=publish, recovered=on_return,
+                publish=publish,
+                recovered=on_return,
             )
             monitor.start()
             try:
@@ -268,8 +289,10 @@ class PhotoSourceMonitorTest(unittest.TestCase):
             return PhotoSourceProbe(True)
 
         monitor = PhotoSourceMonitor(
-            roots=lambda: (generation, [f"/test-source-{generation}"]), probe=probe,
-            publish=warnings.append, recovered=lambda *_: None,
+            roots=lambda: (generation, [f"/test-source-{generation}"]),
+            probe=probe,
+            publish=warnings.append,
+            recovered=lambda *_: None,
         )
         monitor.start()
         try:

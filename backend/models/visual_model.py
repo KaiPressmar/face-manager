@@ -88,8 +88,12 @@ class VisualEncoder:
         x = round((scaled_width - 224) / 2)
         y = round((scaled_height - 224) / 2)
         # Resize only the central region, especially for very wide panoramas.
-        box = (x * width / scaled_width, y * height / scaled_height,
-               (x + 224) * width / scaled_width, (y + 224) * height / scaled_height)
+        box = (
+            x * width / scaled_width,
+            y * height / scaled_height,
+            (x + 224) * width / scaled_width,
+            (y + 224) * height / scaled_height,
+        )
         image_crop = rgb.resize((224, 224), Image.Resampling.BILINEAR, box=box)
         pixels = np.asarray(image_crop, dtype=np.float32) / 255
         pixels = np.ascontiguousarray(((pixels - _MEAN) / _STD).transpose(2, 0, 1)[None])

@@ -80,6 +80,7 @@ class TrailingThrottle:
                 self._timer.cancel()
                 self._timer = None
 
+
 # Seconds of silence after which the stream emits a keepalive comment. Keeps
 # intermediaries and the browser from treating an idle connection as dead.
 HEARTBEAT_SECONDS = 15.0
@@ -174,9 +175,7 @@ class EventHub:
                 yield format_sse(topic, data)
             while True:
                 try:
-                    items = await asyncio.wait_for(
-                        subscriber.drain(), timeout=HEARTBEAT_SECONDS
-                    )
+                    items = await asyncio.wait_for(subscriber.drain(), timeout=HEARTBEAT_SECONDS)
                 except asyncio.TimeoutError:
                     yield ": keepalive\n\n"
                     continue
@@ -193,7 +192,11 @@ event_hub = EventHub()
 
 
 def publish_cluster_change(
-    reason: str, *, source: str | None = None, revision: int | None = None, persons_revision: str | None = None,
+    reason: str,
+    *,
+    source: str | None = None,
+    revision: int | None = None,
+    persons_revision: str | None = None,
 ) -> None:
     """Carry the active library identity and person list revision in every coalesced cluster event."""
     from .library_epoch import get_library_epoch

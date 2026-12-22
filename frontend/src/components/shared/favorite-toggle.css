@@ -48,9 +48,9 @@
   min-height: 32px;
   justify-content: center;
   padding: 5px;
-  border: 1px solid rgb(255 255 255 / .28);
+  border: 1px solid rgb(255 255 255 / 0.28);
   border-radius: 999px;
-  background: rgb(10 10 16 / .62);
+  background: rgb(10 10 16 / 0.62);
   color: #fff;
   font-size: 1rem;
   line-height: 1;
@@ -62,7 +62,7 @@
 }
 
 .favorite-toggle--overlay:hover {
-  background: rgb(10 10 16 / .82);
+  background: rgb(10 10 16 / 0.82);
 }
 
 .favorite-toggle--badge {
@@ -84,5 +84,5 @@
 
 .favorite-toggle__error {
   color: var(--theme-danger);
-  font-size: .8125rem;
+  font-size: 0.8125rem;
 }

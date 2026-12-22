@@ -21,47 +21,57 @@ export function useSharedLibrary() {
     setReadError(null);
   }, []);
 
-  const refresh = useCallback(async (force = false) => {
-    if (mutationInFlight.current || (readInFlight.current && !force)) return null;
-    readInFlight.current?.abort();
-    const controller = new AbortController();
-    readInFlight.current = controller;
-    try {
-      const next = await fetchSharedLibrary(controller.signal);
-      if (controller.signal.aborted) return null;
-      publish(next);
-      return next;
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        setReadError(error instanceof Error ? error.message : "Der gemeinsame Stand konnte nicht geladen werden.");
+  const refresh = useCallback(
+    async (force = false) => {
+      if (mutationInFlight.current || (readInFlight.current && !force)) return null;
+      readInFlight.current?.abort();
+      const controller = new AbortController();
+      readInFlight.current = controller;
+      try {
+        const next = await fetchSharedLibrary(controller.signal);
+        if (controller.signal.aborted) return null;
+        publish(next);
+        return next;
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setReadError(
+            error instanceof Error
+              ? error.message
+              : "Der gemeinsame Stand konnte nicht geladen werden.",
+          );
+        }
+        return null;
+      } finally {
+        if (readInFlight.current === controller) readInFlight.current = null;
       }
-      return null;
-    } finally {
-      if (readInFlight.current === controller) readInFlight.current = null;
-    }
-  }, [publish]);
+    },
+    [publish],
+  );
 
-  const mutate = useCallback(async (action: () => Promise<SharedLibraryState>) => {
-    if (mutationInFlight.current) return null;
-    const startedIn = libraryGeneration.current;
-    mutationInFlight.current = true;
-    readInFlight.current?.abort();
-    readInFlight.current = null;
-    setWorking(true);
-    try {
-      const next = await action();
-      if (startedIn !== libraryGeneration.current) return null;
-      publish(next);
-      return next;
-    } catch (error) {
-      if (startedIn !== libraryGeneration.current) return null;
-      throw error;
-    } finally {
-      mutationInFlight.current = false;
-      setWorking(false);
-      if (startedIn !== libraryGeneration.current) void refresh();
-    }
-  }, [publish, refresh]);
+  const mutate = useCallback(
+    async (action: () => Promise<SharedLibraryState>) => {
+      if (mutationInFlight.current) return null;
+      const startedIn = libraryGeneration.current;
+      mutationInFlight.current = true;
+      readInFlight.current?.abort();
+      readInFlight.current = null;
+      setWorking(true);
+      try {
+        const next = await action();
+        if (startedIn !== libraryGeneration.current) return null;
+        publish(next);
+        return next;
+      } catch (error) {
+        if (startedIn !== libraryGeneration.current) return null;
+        throw error;
+      } finally {
+        mutationInFlight.current = false;
+        setWorking(false);
+        if (startedIn !== libraryGeneration.current) void refresh();
+      }
+    },
+    [publish, refresh],
+  );
 
   useEffect(() => {
     void refresh();
@@ -88,7 +98,9 @@ export function useSharedLibrary() {
   const configured = folders.length > 0;
   useEffect(() => {
     if (!configured) return;
-    const refreshVisible = () => { if (!document.hidden) void refresh(); };
+    const refreshVisible = () => {
+      if (!document.hidden) void refresh();
+    };
     const timer = window.setInterval(refreshVisible, 5000);
     document.addEventListener("visibilitychange", refreshVisible);
     return () => {
@@ -97,8 +109,10 @@ export function useSharedLibrary() {
     };
   }, [configured, refresh]);
 
-  return useMemo(() => ({ resource, readError, working, configured, folders, refresh, mutate }),
-    [resource, readError, working, configured, folders, refresh, mutate]);
+  return useMemo(
+    () => ({ resource, readError, working, configured, folders, refresh, mutate }),
+    [resource, readError, working, configured, folders, refresh, mutate],
+  );
 }
 
 export type SharedLibraryController = ReturnType<typeof useSharedLibrary>;

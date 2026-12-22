@@ -12,8 +12,15 @@ from fastapi.testclient import TestClient
 
 from backend.db import migrations, schema
 from backend.db.migrations import (
-    LEGACY_EMBEDDING_SPACE, PRE_MIGRATION_BACKUP_DIR, SCHEMA_VERSION, LibraryNewerThanAppError, Migration,
-    PreMigrationBackupError, apply_migrations, read_schema_version, snapshot_before_migration,
+    LEGACY_EMBEDDING_SPACE,
+    PRE_MIGRATION_BACKUP_DIR,
+    SCHEMA_VERSION,
+    LibraryNewerThanAppError,
+    Migration,
+    PreMigrationBackupError,
+    apply_migrations,
+    read_schema_version,
+    snapshot_before_migration,
 )
 
 
@@ -120,7 +127,7 @@ class SchemaVersioningTest(unittest.TestCase):
             schema.init_db(scan_sources=False)
 
         apply.assert_called_once()
-        self.assertEqual([path.name[:len("database-v1-to-")] for path in self.snapshots()], ["database-v1-to-"])
+        self.assertEqual([path.name[: len("database-v1-to-")] for path in self.snapshots()], ["database-v1-to-"])
         self.assertEqual(_version(self.db_path), SCHEMA_VERSION)
 
     def test_version_five_library_gains_deferred_review_state_once(self):
@@ -139,10 +146,15 @@ class SchemaVersioningTest(unittest.TestCase):
         self.assertEqual(len(self.snapshots()), 1)
         with closing(sqlite3.connect(self.db_path)) as conn:
             names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
-        self.assertTrue({
-            "face_inbox_placement", "face_action_created_person",
-            "idx_face_person_rejection_person", "idx_face_assignment_metadata_trusted_person",
-        } <= names)
+        self.assertTrue(
+            {
+                "face_inbox_placement",
+                "face_action_created_person",
+                "idx_face_person_rejection_person",
+                "idx_face_assignment_metadata_trusted_person",
+            }
+            <= names
+        )
 
     def test_version_six_library_ignores_relabelled_missing_capture_times(self):
         schema.init_db(scan_sources=False)
@@ -176,8 +188,9 @@ class SchemaVersioningTest(unittest.TestCase):
             self.assertEqual(generation(), before + 1)
             conn.execute("UPDATE image SET capture_time_source = 'unavailable' WHERE id = ?", (image_id,))
             self.assertEqual(generation(), before + 2)
-        self.assertEqual(_columns(self.db_path, "face_inbox_placement"),
-                         {"face_id", "excluded_cluster_id", "queued_at"})
+        self.assertEqual(
+            _columns(self.db_path, "face_inbox_placement"), {"face_id", "excluded_cluster_id", "queued_at"}
+        )
 
     def test_newer_library_is_refused_and_left_unchanged(self):
         schema.init_db(scan_sources=False)
@@ -186,7 +199,10 @@ class SchemaVersioningTest(unittest.TestCase):
             conn.execute("CREATE TABLE future_feature (value TEXT)")
         before = self.db_path.read_bytes()
 
-        with patch.object(schema, "_initialize_schema") as baseline, self.assertRaises(LibraryNewerThanAppError) as caught:
+        with (
+            patch.object(schema, "_initialize_schema") as baseline,
+            self.assertRaises(LibraryNewerThanAppError) as caught,
+        ):
             schema.init_db(scan_sources=False)
 
         baseline.assert_not_called()
@@ -235,9 +251,7 @@ class SchemaVersioningTest(unittest.TestCase):
 
     def test_snapshot_retention_keeps_the_newest_three(self):
         self.backups.mkdir()
-        older = [
-            self.backups / f"database-v0-to-v2-2020010{day}-000000-000000.sqlite" for day in range(1, 5)
-        ]
+        older = [self.backups / f"database-v0-to-v2-2020010{day}-000000-000000.sqlite" for day in range(1, 5)]
         for path in older:
             path.write_bytes(b"old")
         unrelated = self.backups / "notes.txt"

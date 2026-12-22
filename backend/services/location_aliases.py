@@ -117,7 +117,9 @@ def _key(path: str) -> str:
 
 
 def alias_location_winners(
-    locations: Iterable[tuple[int, int, str]], *, memoized: bool = False,
+    locations: Iterable[tuple[int, int, str]],
+    *,
+    memoized: bool = False,
 ) -> dict[int, int]:
     """Map each alias location id to the id of the location it repeats.
 

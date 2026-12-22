@@ -27,10 +27,14 @@ class JourneyTest(unittest.TestCase):
         return Observation(image_id, 0, longitude, wall, instant)
 
     def test_stop_radius_uses_a_fixed_anchor_and_repeated_visits_are_distinct(self):
-        result = build_journey([
-            self.photo(1, 0, 0), self.photo(2, 0.007, 2),
-            self.photo(3, 0.014, 3), self.photo(4, 0, 4),
-        ])
+        result = build_journey(
+            [
+                self.photo(1, 0, 0),
+                self.photo(2, 0.007, 2),
+                self.photo(3, 0.014, 3),
+                self.photo(4, 0, 4),
+            ]
+        )
         self.assertEqual([stop["image_ids"] for stop in result["stops"]], [[1, 2], [3], [4]])
         self.assertEqual(len(result["connections"]), 2)
         self.assertEqual(result["connections"][0]["from"]["longitude"], 0)
@@ -41,8 +45,10 @@ class JourneyTest(unittest.TestCase):
 
     def test_city_detail_separates_city_blocks_and_visits_over_45_minutes_apart(self):
         photos = [
-            self.photo(1, 0, 0), self.photo(2, 0.0008, 0.75),
-            self.photo(3, 0.0012, 0.9), self.photo(4, 0.0012, 1.651),
+            self.photo(1, 0, 0),
+            self.photo(2, 0.0008, 0.75),
+            self.photo(3, 0.0012, 0.9),
+            self.photo(4, 0.0012, 1.651),
         ]
         trip = build_journey(photos)
         city = build_journey(photos, "city")
@@ -54,7 +60,8 @@ class JourneyTest(unittest.TestCase):
 
     def test_city_detail_uses_its_own_radius_for_simultaneous_locations(self):
         photos = [
-            self.photo(1, 0, 0), self.photo(2, 0.002, 0),
+            self.photo(1, 0, 0),
+            self.photo(2, 0.002, 0),
             self.photo(3, 0.006, 1),
         ]
         trip = build_journey(photos)
@@ -67,20 +74,30 @@ class JourneyTest(unittest.TestCase):
         self.assertEqual(city["connections"], [])
 
     def test_dateline_neighbours_group_and_gaps_break_only_after_twenty_four_hours(self):
-        result = build_journey([
-            self.photo(1, 179.998, 0), self.photo(2, -179.998, 2),
-            self.photo(3, -179.5, 26), self.photo(4, -179.6, 50.001),
-        ])
+        result = build_journey(
+            [
+                self.photo(1, 179.998, 0),
+                self.photo(2, -179.998, 2),
+                self.photo(3, -179.5, 26),
+                self.photo(4, -179.6, 50.001),
+            ]
+        )
         self.assertEqual([stop["image_ids"] for stop in result["stops"]], [[1, 2], [3], [4]])
         self.assertEqual([stop["section"] for stop in result["stops"]], [1, 1, 2])
         self.assertEqual(len(result["connections"]), 1)
 
     def test_utc_precedes_wall_order_and_uncertain_observations_do_not_connect(self):
-        result = build_journey([
-            self.photo(1, 1, 1, wall_hours=2), self.photo(2, 2, 2, wall_hours=1),
-            self.photo(3, 3, 3, utc=False), self.photo(4, 4, 4),
-            self.photo(5, 5, 4), self.photo(6, 6, 5), self.photo(7, 7, 6),
-        ])
+        result = build_journey(
+            [
+                self.photo(1, 1, 1, wall_hours=2),
+                self.photo(2, 2, 2, wall_hours=1),
+                self.photo(3, 3, 3, utc=False),
+                self.photo(4, 4, 4),
+                self.photo(5, 5, 4),
+                self.photo(6, 6, 5),
+                self.photo(7, 7, 6),
+            ]
+        )
         self.assertEqual([stop["image_ids"] for stop in result["stops"]], [[i] for i in range(1, 8)])
         self.assertEqual([stop["number"] for stop in result["stops"] if stop["uncertain"]], [3, 4, 5])
         self.assertEqual(result["uncertain_count"], 3)
@@ -90,10 +107,16 @@ class JourneyTest(unittest.TestCase):
         start = datetime(2025, 7, 14, 10)
         observations = [
             Observation(1, 52.52, 13.405, start, start.replace(tzinfo=timezone.utc)),
-            Observation(2, 48.2082, 16.3738, start + timedelta(minutes=20),
-                        start.replace(tzinfo=timezone.utc) + timedelta(minutes=20)),
-            Observation(3, 48.250, 16.400, start + timedelta(hours=2),
-                        start.replace(tzinfo=timezone.utc) + timedelta(hours=2)),
+            Observation(
+                2,
+                48.2082,
+                16.3738,
+                start + timedelta(minutes=20),
+                start.replace(tzinfo=timezone.utc) + timedelta(minutes=20),
+            ),
+            Observation(
+                3, 48.250, 16.400, start + timedelta(hours=2), start.replace(tzinfo=timezone.utc) + timedelta(hours=2)
+            ),
         ]
         result = build_journey(observations)
         self.assertEqual([stop["image_ids"] for stop in result["stops"]], [[1], [2], [3]])
@@ -101,17 +124,18 @@ class JourneyTest(unittest.TestCase):
         self.assertEqual([(leg["from_stop_id"], leg["to_stop_id"]) for leg in result["connections"]], [("2", "3")])
 
     def test_camera_date_filters_utc_order_and_keeps_exact_stop_ids_for_large_groups(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(schema, "DB_PATH", str(Path(folder) / "journey.sqlite")):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(schema, "DB_PATH", str(Path(folder) / "journey.sqlite")),
+        ):
             schema.init_db(scan_sources=False)
             with closing(schema.get_conn()) as connection:
                 connection.executemany(
                     """INSERT INTO image (id, path, directory, filename, latitude, longitude,
                                           captured_at, captured_at_utc)
                        VALUES (?, ?, '', '', ?, ?, ?, ?)""",
-                    [
-                        (i, str(i), 35, 140, "2024-01-02T01:00:00", "2024-01-01T16:00:00+00:00")
-                        for i in range(1, 521)
-                    ] + [
+                    [(i, str(i), 35, 140, "2024-01-02T01:00:00", "2024-01-01T16:00:00+00:00") for i in range(1, 521)]
+                    + [
                         (521, "missing-location", 35, None, "2024-01-02T05:00:00", None),
                         (522, "missing-time", 35, 140, None, None),
                         (523, "outside-range", 35, 140, "2024-01-01T18:00:00", None),
@@ -129,11 +153,18 @@ class JourneyTest(unittest.TestCase):
             self.assertEqual(raised.exception.status_code, 422)
 
     def test_area_returns_exact_members_and_restarts_the_route_after_leaving(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(schema, "DB_PATH", str(Path(folder) / "journey.sqlite")):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(schema, "DB_PATH", str(Path(folder) / "journey.sqlite")),
+        ):
             schema.init_db(scan_sources=False)
             photos = [
-                self.photo(1, -0.002, 0), self.photo(2, 0, 0.1), self.photo(3, 0.006, 0.2),
-                self.photo(4, -0.002, 0.3), self.photo(5, 0.005, 0.4), self.photo(6, 0.2, 1),
+                self.photo(1, -0.002, 0),
+                self.photo(2, 0, 0.1),
+                self.photo(3, 0.006, 0.2),
+                self.photo(4, -0.002, 0.3),
+                self.photo(5, 0.005, 0.4),
+                self.photo(6, 0.2, 1),
             ]
             self._insert_photos(photos)
             whole_journey = list_journey(None, None)
@@ -149,18 +180,30 @@ class JourneyTest(unittest.TestCase):
             )
 
     def test_wrapped_area_keeps_dates_counts_and_hidden_timing_conflicts(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(schema, "DB_PATH", str(Path(folder) / "journey.sqlite")):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(schema, "DB_PATH", str(Path(folder) / "journey.sqlite")),
+        ):
             schema.init_db(scan_sources=False)
-            self._insert_photos([
-                self.photo(1, 179, 0), self.photo(2, 0, 1), self.photo(3, -179, 1),
-                self.photo(4, -178, 2), self.photo(5, 178, 3), self.photo(6, 177, 25),
-            ])
+            self._insert_photos(
+                [
+                    self.photo(1, 179, 0),
+                    self.photo(2, 0, 1),
+                    self.photo(3, -179, 1),
+                    self.photo(4, -178, 2),
+                    self.photo(5, 178, 3),
+                    self.photo(6, 177, 25),
+                ]
+            )
             with closing(schema.get_conn()) as connection:
                 connection.executemany(
                     "INSERT INTO image (id, path, directory, filename, latitude, longitude, captured_at) "
                     "VALUES (?, ?, '', '', ?, ?, ?)",
-                    [(7, "undated-inside", 0, 179, None), (8, "undated-outside", 0, 0, None),
-                     (9, "no-location", None, None, "2024-01-01T12:00:00")],
+                    [
+                        (7, "undated-inside", 0, 179, None),
+                        (8, "undated-outside", 0, 0, None),
+                        (9, "no-location", None, None, "2024-01-01T12:00:00"),
+                    ],
                 )
                 connection.commit()
             day = date(2024, 1, 1)
@@ -193,12 +236,19 @@ class JourneyTest(unittest.TestCase):
         detail = next(parameter["schema"] for parameter in parameters if parameter["name"] == "detail")
         self.assertEqual(detail["enum"], ["trip", "city"])
         self.assertEqual(detail["default"], "trip")
-        with tempfile.TemporaryDirectory() as folder, patch.object(schema, "DB_PATH", str(Path(folder) / "journey.sqlite")):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(schema, "DB_PATH", str(Path(folder) / "journey.sqlite")),
+        ):
             schema.init_db(scan_sources=False)
-            self._insert_photos([
-                self.photo(1, 0, 0), self.photo(2, 0.005, 1),
-                self.photo(3, 0.1, 2), self.photo(4, 0.001, 25),
-            ])
+            self._insert_photos(
+                [
+                    self.photo(1, 0, 0),
+                    self.photo(2, 0.005, 1),
+                    self.photo(3, 0.1, 2),
+                    self.photo(4, 0.001, 25),
+                ]
+            )
             area = {"west": -0.01, "east": 0.01, "south": -1, "north": 1}
             day = date(2024, 1, 1)
             trip = get_map_journey(from_date=day, to_date=day, **area)
@@ -221,8 +271,17 @@ class JourneyTest(unittest.TestCase):
             connection.executemany(
                 "INSERT INTO image (id, path, directory, filename, latitude, longitude, captured_at, captured_at_utc) "
                 "VALUES (?, ?, '', '', ?, ?, ?, ?)",
-                [(photo.image_id, str(photo.image_id), photo.latitude, photo.longitude, photo.wall_time.isoformat(),
-                  photo.utc_time.isoformat() if photo.utc_time else None) for photo in photos],
+                [
+                    (
+                        photo.image_id,
+                        str(photo.image_id),
+                        photo.latitude,
+                        photo.longitude,
+                        photo.wall_time.isoformat(),
+                        photo.utc_time.isoformat() if photo.utc_time else None,
+                    )
+                    for photo in photos
+                ],
             )
             connection.commit()
 
@@ -230,8 +289,7 @@ class JourneyTest(unittest.TestCase):
 class CaptureClockTest(unittest.TestCase):
     def _save_photo(self, path, *, offset=None, gps_hour=None, camera_time=True, gps_date=True):
         rational = TiffImagePlugin.IFDRational
-        gps = {1: "N", 2: tuple(map(rational, (52, 30, 0))),
-               3: "E", 4: tuple(map(rational, (13, 24, 0)))}
+        gps = {1: "N", 2: tuple(map(rational, (52, 30, 0))), 3: "E", 4: tuple(map(rational, (13, 24, 0)))}
         if gps_hour is not None:
             gps[7] = tuple(map(rational, (gps_hour, 45, 0)))
             if gps_date:
@@ -249,28 +307,41 @@ class CaptureClockTest(unittest.TestCase):
             photo = Path(folder) / "photo.jpg"
             self._save_photo(photo, offset="+02:00")
             metadata = extract_image_metadata(photo, include_timing=True)
-            self.assertEqual(metadata[2:], (
-                "2024-01-02T00:45:00", "2024-01-01T22:45:00.000000+00:00", "exif_original_offset",
-            ))
+            self.assertEqual(
+                metadata[2:],
+                (
+                    "2024-01-02T00:45:00",
+                    "2024-01-01T22:45:00.000000+00:00",
+                    "exif_original_offset",
+                ),
+            )
             self._save_photo(photo, gps_hour=22, gps_date=False)
-            self.assertEqual(extract_image_metadata(photo, include_timing=True)[2:],
-                             ("2024-01-02T00:45:00", None, "local"))
+            self.assertEqual(
+                extract_image_metadata(photo, include_timing=True)[2:], ("2024-01-02T00:45:00", None, "local")
+            )
             self._save_photo(photo, gps_hour=22, camera_time=False)
-            self.assertEqual(extract_image_metadata(photo, include_timing=True)[2:],
-                             ("2024-01-01T22:45:00", "2024-01-01T22:45:00.000000+00:00", "gps_utc"))
+            self.assertEqual(
+                extract_image_metadata(photo, include_timing=True)[2:],
+                ("2024-01-01T22:45:00", "2024-01-01T22:45:00.000000+00:00", "gps_utc"),
+            )
 
     def test_conflicting_offset_and_gps_clock_have_no_reliable_instant(self):
         with tempfile.TemporaryDirectory() as folder:
             photo = Path(folder) / "photo.jpg"
             self._save_photo(photo, offset="+02:00", gps_hour=21)
-            self.assertEqual(extract_image_metadata(photo, include_timing=True)[2:],
-                             ("2024-01-02T00:45:00", None, "conflict"))
+            self.assertEqual(
+                extract_image_metadata(photo, include_timing=True)[2:], ("2024-01-02T00:45:00", None, "conflict")
+            )
             self._save_photo(photo, gps_hour=1)
-            self.assertEqual(extract_image_metadata(photo, include_timing=True)[2:],
-                             ("2024-01-02T00:45:00", None, "conflict"))
+            self.assertEqual(
+                extract_image_metadata(photo, include_timing=True)[2:], ("2024-01-02T00:45:00", None, "conflict")
+            )
 
     def test_upgrade_from_indexed_v0150_data_preserves_map_and_backfills_clocks(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(schema, "DB_PATH", str(Path(folder) / "legacy.sqlite")):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(schema, "DB_PATH", str(Path(folder) / "legacy.sqlite")),
+        ):
             offline = Path(folder) / "offline.jpg"
             available = Path(folder) / "available.jpg"
             self._save_photo(available, offset="+02:00")
@@ -310,9 +381,14 @@ class CaptureClockTest(unittest.TestCase):
                     """INSERT INTO image (id, path, directory, filename, content_hash,
                                           latitude, longitude, captured_at, metadata_scanned_at)
                        VALUES (?, ?, ?, ?, ?, 52.5, 13.4, '2024-01-02T00:45:00', '2024-01-02T01:00:00')""",
-                    [(i, str(photo), folder, photo.name, photo_hashes[photo]) for i, photo in enumerate((offline, available), 1)],
+                    [
+                        (i, str(photo), folder, photo.name, photo_hashes[photo])
+                        for i, photo in enumerate((offline, available), 1)
+                    ],
                 )
-                connection.execute("INSERT INTO image_location(image_id,path,directory,filename) SELECT id,path,directory,filename FROM image")
+                connection.execute(
+                    "INSERT INTO image_location(image_id,path,directory,filename) SELECT id,path,directory,filename FROM image"
+                )
                 connection.commit()
 
             schema.init_db(recover=False, scan_sources=False)
@@ -329,25 +405,39 @@ class CaptureClockTest(unittest.TestCase):
                     """SELECT latitude, longitude, captured_at, captured_at_utc, capture_time_source, metadata_scanned_at
                        FROM image ORDER BY id"""
                 ).fetchall()
-                self.assertEqual(tuple(rows[0]), (52.5, 13.4, "2024-01-02T00:45:00", None, "unavailable", "2024-01-02T01:00:00"))
-                self.assertEqual(tuple(rows[1][3:]), ("2024-01-01T22:45:00.000000+00:00", "exif_original_offset", "2024-01-02T01:00:00"))
+                self.assertEqual(
+                    tuple(rows[0]), (52.5, 13.4, "2024-01-02T00:45:00", None, "unavailable", "2024-01-02T01:00:00")
+                )
+                self.assertEqual(
+                    tuple(rows[1][3:]),
+                    ("2024-01-01T22:45:00.000000+00:00", "exif_original_offset", "2024-01-02T01:00:00"),
+                )
             self.assertEqual(list_journey(day, day)["uncertain_count"], 1)
             disconnected.rename(offline)
             for _ in range(2):
                 schema.init_db(recover=False, scan_sources=False)
                 worker._run()
             with closing(schema.get_conn()) as connection:
-                rows = connection.execute("SELECT captured_at_utc, capture_time_source FROM image ORDER BY id").fetchall()
-                self.assertEqual([tuple(row) for row in rows], [("2024-01-01T22:45:00.000000+00:00", "exif_original_offset")] * 2)
+                rows = connection.execute(
+                    "SELECT captured_at_utc, capture_time_source FROM image ORDER BY id"
+                ).fetchall()
+                self.assertEqual(
+                    [tuple(row) for row in rows], [("2024-01-01T22:45:00.000000+00:00", "exif_original_offset")] * 2
+                )
             result = list_journey(day, day)
             self.assertEqual(result["uncertain_count"], 0)
             self.assertEqual(result["stops"][0]["image_ids"], [1, 2])
 
     def test_legacy_clock_verifies_file_identity_and_tries_all_registered_sources(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(schema, "DB_PATH", str(Path(folder) / "identity.sqlite")):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(schema, "DB_PATH", str(Path(folder) / "identity.sqlite")),
+        ):
             schema.init_db(scan_sources=False)
             root = Path(folder)
-            replaced, alternate, known, unknown = (root / f"{name}.jpg" for name in ("replaced", "alternate", "known", "unknown"))
+            replaced, alternate, known, unknown = (
+                root / f"{name}.jpg" for name in ("replaced", "alternate", "known", "unknown")
+            )
             for path, offset in ((replaced, "-05:00"), (alternate, "+02:00"), (known, "+03:00"), (unknown, "+04:00")):
                 self._save_photo(path, offset=offset)
             alternate_hash = hashlib.sha256(alternate.read_bytes()).hexdigest()
@@ -357,29 +447,46 @@ class CaptureClockTest(unittest.TestCase):
                     """INSERT INTO image (id, path, directory, filename, content_hash,
                                           latitude, longitude, captured_at, metadata_scanned_at)
                        VALUES (?, ?, ?, ?, ?, 52.5, 13.4, '2024-01-02T00:45:00', 'done')""",
-                    [(i, str(path), folder, path.name, digest) for i, (path, digest) in enumerate(
-                        ((replaced, alternate_hash), (known, None), (unknown, None)), 1)],
+                    [
+                        (i, str(path), folder, path.name, digest)
+                        for i, (path, digest) in enumerate(
+                            ((replaced, alternate_hash), (known, None), (unknown, None)), 1
+                        )
+                    ],
                 )
                 connection.executemany(
                     """INSERT INTO image_location(image_id,path,directory,filename)
                        VALUES (?,?,?,?)""",
-                    [(i, str(path), folder, path.name) for i, path in
-                     ((1, replaced), (1, alternate), (2, known), (3, unknown))],
+                    [
+                        (i, str(path), folder, path.name)
+                        for i, path in ((1, replaced), (1, alternate), (2, known), (3, unknown))
+                    ],
                 )
                 connection.execute(
                     """UPDATE image_location SET file_device = ?, file_inode = ?, file_size = ?,
                            modified_at_ns = ?, file_changed_at_ns = ? WHERE image_id = 2""",
-                    (known_stat.st_dev, known_stat.st_ino, known_stat.st_size, known_stat.st_mtime_ns, known_stat.st_ctime_ns),
+                    (
+                        known_stat.st_dev,
+                        known_stat.st_ino,
+                        known_stat.st_size,
+                        known_stat.st_mtime_ns,
+                        known_stat.st_ctime_ns,
+                    ),
                 )
                 connection.commit()
             GeoBackfill()._run()
             with closing(schema.get_conn()) as connection:
-                rows = connection.execute("SELECT captured_at_utc, capture_time_source FROM image ORDER BY id").fetchall()
-            self.assertEqual([tuple(row) for row in rows], [
-                ("2024-01-01T22:45:00.000000+00:00", "exif_original_offset"),
-                ("2024-01-01T21:45:00.000000+00:00", "exif_original_offset"),
-                (None, "local"),
-            ])
+                rows = connection.execute(
+                    "SELECT captured_at_utc, capture_time_source FROM image ORDER BY id"
+                ).fetchall()
+            self.assertEqual(
+                [tuple(row) for row in rows],
+                [
+                    ("2024-01-01T22:45:00.000000+00:00", "exif_original_offset"),
+                    ("2024-01-01T21:45:00.000000+00:00", "exif_original_offset"),
+                    (None, "local"),
+                ],
+            )
 
 
 if __name__ == "__main__":

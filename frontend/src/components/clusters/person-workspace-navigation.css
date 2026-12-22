@@ -68,7 +68,7 @@
   padding-inline-start: 0;
   color: var(--text-muted);
   text-decoration: underline;
-  text-underline-offset: .2em;
+  text-underline-offset: 0.2em;
 }
 
 .person-workspace-navigation a:hover {

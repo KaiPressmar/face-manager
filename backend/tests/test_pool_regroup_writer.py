@@ -70,8 +70,9 @@ def _seed_pool(path, *, clusters=300, seed=7):
     source = {}
     face_id = 0
     for cluster_id in range(1, clusters + 1):
-        connection.execute("INSERT INTO cluster(id, label) VALUES (?, ?)",
-                           (cluster_id, "Urlaub" if cluster_id == 3 else None))
+        connection.execute(
+            "INSERT INTO cluster(id, label) VALUES (?, ?)", (cluster_id, "Urlaub" if cluster_id == 3 else None)
+        )
         for _ in range(8 if cluster_id <= 2 else rng.randint(3, 15)):
             face_id += 1
             connection.execute("INSERT INTO image(id, path) VALUES (?, ?)", (face_id, f"/{face_id}.jpg"))
@@ -85,8 +86,10 @@ def _seed_pool(path, *, clusters=300, seed=7):
     connection.execute("INSERT INTO recluster_dirty_person VALUES (-1)")
     connection.execute("INSERT INTO face_inbox_placement(face_id) SELECT id FROM face WHERE id % 7 = 0")
     # Separated pairs inside old groups that the plans below keep together.
-    connection.execute("INSERT INTO face_pair_separation SELECT f.id, g.id FROM face f JOIN face g "
-                       "ON g.cluster_id = f.cluster_id AND g.id = f.id + 2 WHERE f.cluster_id % 9 = 4")
+    connection.execute(
+        "INSERT INTO face_pair_separation SELECT f.id, g.id FROM face f JOIN face g "
+        "ON g.cluster_id = f.cluster_id AND g.id = f.id + 2 WHERE f.cluster_id % 9 = 4"
+    )
     connection.execute("COMMIT")
     connection.close()
     return source
@@ -118,7 +121,7 @@ def _random_plan(source, seed=11):
         members = sorted(by_cluster[cluster_id])
         roll = rng.random()
         if roll < 0.25:  # split in halves
-            for face_id in members[len(members) // 2:]:
+            for face_id in members[len(members) // 2 :]:
                 labels[face_id] = next_label
             next_label += 1
         elif roll < 0.45 and cluster_id + 1 in by_cluster:  # merge into the next group
@@ -189,8 +192,12 @@ class PoolRegroupWriterTest(unittest.TestCase):
         connection = _connect(self.path)
         try:
             return write_pool_plan(
-                connection, plan, max_faces=max_faces, observe=observe,
-                finish=lambda cur: reclustering._clear_dirty_recluster_person(cur, None), **options,
+                connection,
+                plan,
+                max_faces=max_faces,
+                observe=observe,
+                finish=lambda cur: reclustering._clear_dirty_recluster_person(cur, None),
+                **options,
             )
         finally:
             connection.close()
@@ -212,7 +219,12 @@ class PoolRegroupWriterTest(unittest.TestCase):
             cur = connection.cursor()
             cur.execute("BEGIN IMMEDIATE")
             reclustering._write_recluster_group(
-                cur, None, sorted(source), relabelled, history_watch_enabled=True, existing_cluster_ids=reused,
+                cur,
+                None,
+                sorted(source),
+                relabelled,
+                history_watch_enabled=True,
+                existing_cluster_ids=reused,
             )
             storage._delete_empty_clusters(cur)
             cur.execute("COMMIT")
@@ -243,8 +255,10 @@ class PoolRegroupWriterTest(unittest.TestCase):
                     self.assertEqual(actual_faces[face_id], cluster_id)
             cluster_rows = "SELECT id, label, person_id FROM cluster WHERE id IN (SELECT value FROM json_each(?))"
             reused_json = str(sorted(reused))
-            self.assertEqual(actual.execute(cluster_rows, (reused_json,)).fetchall(),
-                             expected.execute(cluster_rows, (reused_json,)).fetchall())
+            self.assertEqual(
+                actual.execute(cluster_rows, (reused_json,)).fetchall(),
+                expected.execute(cluster_rows, (reused_json,)).fetchall(),
+            )
             count = "SELECT COUNT(*) FROM cluster"
             self.assertEqual(actual.execute(count).fetchone()[0], expected.execute(count).fetchone()[0])
             self.assertEqual(actual.execute("SELECT label FROM cluster WHERE id = 3").fetchone()[0], "Urlaub")
@@ -300,10 +314,14 @@ class PoolRegroupWriterTest(unittest.TestCase):
                 user.execute("INSERT INTO image(id, path) VALUES (9999, '/new.jpg')")
                 user.execute("INSERT INTO face(id, image_id, cluster_id) VALUES (9999, 9999, 1)")
                 user.execute("COMMIT")
-                user_state.update(dict(user.execute(
-                    "SELECT id, cluster_id FROM face WHERE id IN (?, ?, ?, ?, ?, 9999)",
-                    (assigned, moved, archived, separated, revised),
-                ).fetchall()))
+                user_state.update(
+                    dict(
+                        user.execute(
+                            "SELECT id, cluster_id FROM face WHERE id IN (?, ?, ?, ?, ?, 9999)",
+                            (assigned, moved, archived, separated, revised),
+                        ).fetchall()
+                    )
+                )
 
         def user_faces(check):
             return {row[0] for row in check.execute("SELECT id FROM face WHERE cluster_id = ?", (labelled_group,))}
@@ -314,18 +332,26 @@ class PoolRegroupWriterTest(unittest.TestCase):
         with _connect(self.path) as check:
             faces = dict(check.execute("SELECT id, cluster_id FROM face").fetchall())
             self.assertEqual({face_id: faces[face_id] for face_id in user_state}, user_state)
-            self.assertEqual(check.execute("SELECT review_status FROM face WHERE id = ?", (archived,)).fetchone()[0],
-                             "unknown_person")
-            self.assertEqual(check.execute("SELECT label FROM cluster WHERE id = ?", (labelled_group,)).fetchone()[0],
-                             "Schule")
+            self.assertEqual(
+                check.execute("SELECT review_status FROM face WHERE id = ?", (archived,)).fetchone()[0],
+                "unknown_person",
+            )
+            self.assertEqual(
+                check.execute("SELECT label FROM cluster WHERE id = ?", (labelled_group,)).fetchone()[0], "Schule"
+            )
             self.assertNotEqual(faces[separated], faces[b[3]])
             # The labelled group kept the faces the plan had not moved yet.
             self.assertTrue(user_faces(check) & set(b))
             # Everything not touched by anybody else follows the plan.
             isolated = {row[0] for row in check.execute("SELECT second_face_id FROM face_pair_separation")}
-            untouched = [face_id for face_id in planned
-                         if face_id not in user_state and source[face_id] != labelled_group
-                         and planned[face_id] != labelled_group and face_id not in isolated]
+            untouched = [
+                face_id
+                for face_id in planned
+                if face_id not in user_state
+                and source[face_id] != labelled_group
+                and planned[face_id] != labelled_group
+                and face_id not in isolated
+            ]
             planned_groups = {}
             for face_id in untouched:
                 planned_groups.setdefault(planned[face_id], set()).add(faces[face_id])
@@ -393,13 +419,19 @@ class PoolRegroupWriterTest(unittest.TestCase):
                 try:
                     connection.set_trace_callback(trace)
                     result = write_pool_plan(
-                        connection, plan, max_faces=10_000, cancel_token=cancel, observe=observe,
+                        connection,
+                        plan,
+                        max_faces=10_000,
+                        cancel_token=cancel,
+                        observe=observe,
                         finish=lambda cur: reclustering._clear_dirty_recluster_person(cur, None),
                     )
                     self.assertFalse(connection.in_transaction)
                     self.assertFalse(result.completed)
                     self.assertEqual(result.transactions, int(cancel_during_cleanup))
-                    self.assertEqual(connection.execute("SELECT person_id FROM recluster_dirty_person").fetchone()[0], -1)
+                    self.assertEqual(
+                        connection.execute("SELECT person_id FROM recluster_dirty_person").fetchone()[0], -1
+                    )
                     current = dict(connection.execute("SELECT id, cluster_id FROM face").fetchall())
                     self.assertEqual(current != source, cancel_during_cleanup)
                 finally:
@@ -423,7 +455,11 @@ class PoolRegroupWriterTest(unittest.TestCase):
             now[0] += seconds
 
         result = self._write_chunked(
-            plan, may_write=lambda: False, activity=Activity(), clock=lambda: now[0], wait=wait,
+            plan,
+            may_write=lambda: False,
+            activity=Activity(),
+            clock=lambda: now[0],
+            wait=wait,
         )
         self.assertTrue(result.stalled)
         self.assertFalse(result.completed)
@@ -435,7 +471,11 @@ class PoolRegroupWriterTest(unittest.TestCase):
         events.clear()
         allowed = iter([False, False, True])
         result = self._write_chunked(
-            plan, may_write=lambda: next(allowed, True), activity=Activity(), clock=lambda: now[0], wait=wait,
+            plan,
+            may_write=lambda: next(allowed, True),
+            activity=Activity(),
+            clock=lambda: now[0],
+            wait=wait,
         )
         self.assertTrue(result.completed)
         self.assertEqual(events[:3], [("writing", False), ("checkpoint",), ("writing", False)])
@@ -478,7 +518,8 @@ class PoolRegroupThroughReclusteringTest(unittest.TestCase):
                 connection.execute("INSERT INTO image(id, path) VALUES (?, ?)", (face_id, f"/{face_id}.jpg"))
                 connection.execute(
                     "INSERT INTO face(id, image_id, bbox_x, bbox_y, bbox_w, bbox_h, cluster_id, embedding) "
-                    "VALUES (?, ?, 0, 0, 1, 1, ?, ?)", (face_id, face_id, face_id, self._embedding(face_id % 2 * 90)),
+                    "VALUES (?, ?, 0, 0, 1, 1, ?, ?)",
+                    (face_id, face_id, face_id, self._embedding(face_id % 2 * 90)),
                 )
             connection.execute("INSERT INTO recluster_dirty_person VALUES (-1)")
             connection.close()

@@ -153,9 +153,15 @@ def create_import_sources_router(sources, display_platform):
     def confirm_catalog_visibility(source_id: str, body: _CatalogVisibilityConfirmation, request: Request):
         expected = body.expected
         with _edit(body.library_id):
-            return display(sources.catalog_visibility(
-                source_id, expected.relative_path, hidden=expected.hidden, expected=expected.model_dump(),
-            ), request)
+            return display(
+                sources.catalog_visibility(
+                    source_id,
+                    expected.relative_path,
+                    hidden=expected.hidden,
+                    expected=expected.model_dump(),
+                ),
+                request,
+            )
 
     @router.delete("/{source_id}", status_code=204)
     def remove_source(source_id: str, library_id: str):
@@ -182,8 +188,13 @@ def create_import_sources_router(sources, display_platform):
     @router.post("/{source_id}/resolve", status_code=202)
     def resolve_source(source_id: str, body: _ResolutionRequest, request: Request):
         with _edit(body.library_id):
-            return display(sources.resolve(
-                source_id, normalized_source_path(body.original_path), normalized_source_path(body.new_path),
-            ), request)
+            return display(
+                sources.resolve(
+                    source_id,
+                    normalized_source_path(body.original_path),
+                    normalized_source_path(body.new_path),
+                ),
+                request,
+            )
 
     return router

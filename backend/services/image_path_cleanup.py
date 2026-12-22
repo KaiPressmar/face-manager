@@ -128,15 +128,23 @@ class ImagePathCleanup:
         }
 
     def start(
-        self, reason: str = "manual_check", *, generation: int | None = None, review_token: str | None = None,
+        self,
+        reason: str = "manual_check",
+        *,
+        generation: int | None = None,
+        review_token: str | None = None,
         scope: FolderCleanupScope | None = None,
     ) -> dict:
         """Check paths or queue a preview-bound removal."""
         with self._lock:
             review = self._review if reason == "manual" else None
             if reason == "manual" and (
-                review is None or review.token != review_token or review.generation != generation
-                or review.scope != scope or not review.locations or self._state["status"] != "completed"
+                review is None
+                or review.token != review_token
+                or review.generation != generation
+                or review.scope != scope
+                or not review.locations
+                or self._state["status"] != "completed"
             ):
                 raise CleanupReviewChanged()
             if self._worker is not None and self._worker.is_alive():
@@ -215,6 +223,7 @@ class ImagePathCleanup:
             if self._timer is not None:
                 self._timer.cancel()
                 self._timer = None
+
     def stop(self, timeout: float = 5.0) -> bool:
         """Request a stop and report whether the current worker has exited."""
         self.request_stop()
@@ -368,7 +377,9 @@ class ImagePathCleanup:
                 if missing_paths:
                     conn = get_conn()
                     try:
-                        observed.extend(self._observe_paths(conn, missing_paths, self._stop_event, scope, source_evidence))
+                        observed.extend(
+                            self._observe_paths(conn, missing_paths, self._stop_event, scope, source_evidence)
+                        )
                     finally:
                         conn.close()
             self._notify(self.snapshot())
@@ -419,8 +430,11 @@ class ImagePathCleanup:
 
     @staticmethod
     def _observe_paths(
-        conn: sqlite3.Connection, paths: list[str], stop_event: threading.Event | None,
-        scope: FolderCleanupScope | None = None, source_evidence: FolderCleanupEvidence | None = None,
+        conn: sqlite3.Connection,
+        paths: list[str],
+        stop_event: threading.Event | None,
+        scope: FolderCleanupScope | None = None,
+        source_evidence: FolderCleanupEvidence | None = None,
     ) -> list[sqlite3.Row]:
         observed = []
         folder_online: dict[str, bool] = {}
@@ -450,7 +464,8 @@ class ImagePathCleanup:
 
     @staticmethod
     def _stage_candidates(
-        conn: sqlite3.Connection, observed: list[sqlite3.Row],
+        conn: sqlite3.Connection,
+        observed: list[sqlite3.Row],
     ) -> tuple[sqlite3.Row, ...]:
         """Ignore locations changed while checking the filesystem."""
         conn.execute(f"CREATE TEMP TABLE cleanup_candidate ({_LOCATION_FIELDS})")
@@ -490,32 +505,46 @@ class ImagePathCleanup:
     def _impact(conn: sqlite3.Connection) -> _CleanupImpact:
         return _CleanupImpact(
             photo_ids=tuple(row[0] for row in conn.execute("SELECT id FROM cleanup_photo ORDER BY id")),
-            faces=tuple(tuple(row) for row in conn.execute(
-                """SELECT face.id, face.image_id, face.cluster_id, cluster.person_id, face.review_status
+            faces=tuple(
+                tuple(row)
+                for row in conn.execute(
+                    """SELECT face.id, face.image_id, face.cluster_id, cluster.person_id, face.review_status
                    FROM cleanup_photo JOIN face ON face.image_id = cleanup_photo.id
                    LEFT JOIN cluster ON cluster.id = face.cluster_id
                    ORDER BY face.id"""
-            )),
-            memberships=tuple(tuple(row) for row in conn.execute(
-                """SELECT album_photo.album_id, album_photo.image_id
+                )
+            ),
+            memberships=tuple(
+                tuple(row)
+                for row in conn.execute(
+                    """SELECT album_photo.album_id, album_photo.image_id
                    FROM cleanup_photo JOIN album_photo ON album_photo.image_id = cleanup_photo.id
                    ORDER BY album_photo.album_id, album_photo.image_id"""
-            )),
-            album_covers=tuple(tuple(row) for row in conn.execute(
-                """SELECT album.id, album.cover_image_id FROM cleanup_photo
+                )
+            ),
+            album_covers=tuple(
+                tuple(row)
+                for row in conn.execute(
+                    """SELECT album.id, album.cover_image_id FROM cleanup_photo
                    JOIN album ON album.cover_image_id = cleanup_photo.id
                    ORDER BY album.id"""
-            )),
-            favorites=tuple(row[0] for row in conn.execute(
-                """SELECT image_favorite.image_id
+                )
+            ),
+            favorites=tuple(
+                row[0]
+                for row in conn.execute(
+                    """SELECT image_favorite.image_id
                    FROM cleanup_photo JOIN image_favorite ON image_favorite.image_id = cleanup_photo.id
                    ORDER BY image_favorite.image_id"""
-            )),
+                )
+            ),
         )
 
     @classmethod
     def _remove_missing(
-        cls, review: _CleanupReview, stop_event: threading.Event,
+        cls,
+        review: _CleanupReview,
+        stop_event: threading.Event,
     ) -> tuple[int, int, list[int]]:
         """Remove exactly the still-missing locations and their reviewed effects."""
         conn = get_conn()
@@ -526,7 +555,11 @@ class ImagePathCleanup:
             if scope is not None:
                 cls._validate_scope(conn, scope, review.source_evidence, stop_event)
             observed = cls._observe_paths(
-                conn, [row["path"] for row in review.locations], stop_event, scope, review.source_evidence,
+                conn,
+                [row["path"] for row in review.locations],
+                stop_event,
+                scope,
+                review.source_evidence,
             )
             if stop_event.is_set():
                 return 0, 0, []

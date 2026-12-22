@@ -43,16 +43,16 @@ it never writes originals into the repository.
 README_SCREENSHOTS_ONLY=people-review,photo-map ./scripts/readme-screenshots.sh
 ```
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `README_SCREENSHOT_API_PORT` / `README_SCREENSHOT_WEB_PORT` | `8197` / `5197` | Backend and preview ports. |
-| `README_SCREENSHOT_OUT` | `docs/screenshots` | Output folder for the WebP files. |
-| `README_SCREENSHOT_SOURCES` | inside the work folder | Reusable download cache for source photos. |
-| `README_SCREENSHOT_MODELS` | `SOURCES/models` | Reusable cache for the two search models (about 375 MB), which the `search` and `indexing` phases download from the app's own sources. They are never committed. |
-| `README_SCREENSHOTS_ONLY` | all scenes | Comma-separated scene names. |
-| `README_SCREENSHOT_DEBUG_DIR` | unset | Folder for a screenshot of a failed scene. |
-| `README_SCREENSHOT_WORK` | `/tmp/face-manager-demo` | Work folder; it must not exist yet. Photo paths in some pictures show it. |
-| `README_SCREENSHOT_KEEP` | unset | Set to `1` to keep the work folder. |
+| Variable                                                    | Default                  | Purpose                                                                                                                                                          |
+| ----------------------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `README_SCREENSHOT_API_PORT` / `README_SCREENSHOT_WEB_PORT` | `8197` / `5197`          | Backend and preview ports.                                                                                                                                       |
+| `README_SCREENSHOT_OUT`                                     | `docs/screenshots`       | Output folder for the WebP files.                                                                                                                                |
+| `README_SCREENSHOT_SOURCES`                                 | inside the work folder   | Reusable download cache for source photos.                                                                                                                       |
+| `README_SCREENSHOT_MODELS`                                  | `SOURCES/models`         | Reusable cache for the two search models (about 375 MB), which the `search` and `indexing` phases download from the app's own sources. They are never committed. |
+| `README_SCREENSHOTS_ONLY`                                   | all scenes               | Comma-separated scene names.                                                                                                                                     |
+| `README_SCREENSHOT_DEBUG_DIR`                               | unset                    | Folder for a screenshot of a failed scene.                                                                                                                       |
+| `README_SCREENSHOT_WORK`                                    | `/tmp/face-manager-demo` | Work folder; it must not exist yet. Photo paths in some pictures show it.                                                                                        |
+| `README_SCREENSHOT_KEEP`                                    | unset                    | Set to `1` to keep the work folder.                                                                                                                              |
 
 The fixture stores synthetic face embeddings, so the app computes suggestions,
 Pro Person batches, outliers, and assignment review itself at startup. The
@@ -62,15 +62,15 @@ Moab“. Scenes that assign faces (`people-unnamed`, `people-history`) run last.
 Later phases restart the backend on fresh copies of the library, prepared with
 `readme-screenshot-fixture.py --variant <phase>`:
 
-| Phase | Library state | Scenes |
-| --- | --- | --- |
-| `import-review` | A finished import with two new faces and a skipped WebP file | `people-import-review`, `activities` |
-| `source-offline` | A managed folder that is missing, with an import waiting for it | `photo-source-unavailable` |
-| `shared-library` | An empty sync folder; the backend runs with `FACE_MANAGER_SHARED_LIBRARY_PREVIEW=1` and `FACE_MANAGER_SHARED_LIBRARY_WRITE_TEST=1` | `shared-library` |
-| `recovery` | An interrupted restore that asks for an external backup | `settings-recovery` |
-| `search` | Both search models installed; the scenes switch the indexes on and wait until all 155 photos are prepared | `semantic-photo-search`, `visual-photo-search` (real queries and results) |
-| `indexing` | Both models installed, indexes off; the scene switches them on and captures the activity popover while the content index is between 35 % and 65 % | `photo-index-activities` (real, not mocked; no „Wartezeit“ is shown because nothing waits on a healthy computer) |
-| `wlan` | The API is served by `scripts/lan-ui-fixture.py` together with the phone page (a build of `frontend/lan`) | `wlan-access` (also writes `wlan-mobile` and `wlan-access-compact`) |
+| Phase            | Library state                                                                                                                                     | Scenes                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `import-review`  | A finished import with two new faces and a skipped WebP file                                                                                      | `people-import-review`, `activities`                                                                             |
+| `source-offline` | A managed folder that is missing, with an import waiting for it                                                                                   | `photo-source-unavailable`                                                                                       |
+| `shared-library` | An empty sync folder; the backend runs with `FACE_MANAGER_SHARED_LIBRARY_PREVIEW=1` and `FACE_MANAGER_SHARED_LIBRARY_WRITE_TEST=1`                | `shared-library`                                                                                                 |
+| `recovery`       | An interrupted restore that asks for an external backup                                                                                           | `settings-recovery`                                                                                              |
+| `search`         | Both search models installed; the scenes switch the indexes on and wait until all 155 photos are prepared                                         | `semantic-photo-search`, `visual-photo-search` (real queries and results)                                        |
+| `indexing`       | Both models installed, indexes off; the scene switches them on and captures the activity popover while the content index is between 35 % and 65 % | `photo-index-activities` (real, not mocked; no „Wartezeit“ is shown because nothing waits on a healthy computer) |
+| `wlan`           | The API is served by `scripts/lan-ui-fixture.py` together with the phone page (a build of `frontend/lan`)                                         | `wlan-access` (also writes `wlan-mobile` and `wlan-access-compact`)                                              |
 
 The `wlan` scenes run the real pairing flow: a desktop window with the app's `window.pywebview.api.lan_access` bridge
 (backed by the fixture's control routes), a phone-sized browser that opens the invitation, „Zulassen“ in the dialog, and

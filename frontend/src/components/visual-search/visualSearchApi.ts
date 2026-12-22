@@ -22,7 +22,8 @@ export interface VisualSearchStatus {
 
 export const visualSearchStateLabels: Record<VisualSearchStatus["state"], string> = {
   disabled: "Die visuelle Suche ist ausgeschaltet.",
-  pending: "Die Vorbereitung startet, sobald die Bibliothek nicht mit anderen Aufgaben beschäftigt ist.",
+  pending:
+    "Die Vorbereitung startet, sobald die Bibliothek nicht mit anderen Aufgaben beschäftigt ist.",
   paused: "Die Vorbereitung ist pausiert. Bereits vorbereitete Fotos bleiben durchsuchbar.",
   indexing: "Fotos werden im Hintergrund für die Suche vorbereitet.",
   ready: "Die Vorbereitung ist abgeschlossen.",
@@ -58,13 +59,17 @@ const indexBlockers: Readonly<Record<string, string>> = {
 };
 
 export function photoIndexBlockedReasonLabel(reason?: string | null) {
-  return reason && Object.prototype.hasOwnProperty.call(indexBlockers, reason) ? indexBlockers[reason] : undefined;
+  return reason && Object.prototype.hasOwnProperty.call(indexBlockers, reason)
+    ? indexBlockers[reason]
+    : undefined;
 }
 
 export function photoIndexPhaseLabel(status: VisualSearchStatus) {
   if (status.paused) return "Pausiert";
   const phase = status.phase;
-  return phase && Object.prototype.hasOwnProperty.call(indexPhases, phase) ? indexPhases[phase] : undefined;
+  return phase && Object.prototype.hasOwnProperty.call(indexPhases, phase)
+    ? indexPhases[phase]
+    : undefined;
 }
 
 export function visualSearchStatusLabel(status: VisualSearchStatus) {
@@ -74,9 +79,11 @@ export function visualSearchStatusLabel(status: VisualSearchStatus) {
   if (status.enabled && !status.paused) {
     const blocker = photoIndexBlockedReasonLabel(status.blocked_reason);
     if (blocker) return blocker;
-    if (status.phase === "reconciling") return "Vorhandene Suchdaten werden mit der Bibliothek abgeglichen.";
+    if (status.phase === "reconciling")
+      return "Vorhandene Suchdaten werden mit der Bibliothek abgeglichen.";
     if (status.phase === "preparing") return "Das Suchmodell wird geladen.";
-    if (status.phase === "fingerprints") return "Bildvarianten bereits erfasster Fotos werden geprüft.";
+    if (status.phase === "fingerprints")
+      return "Bildvarianten bereits erfasster Fotos werden geprüft.";
   }
   return visualSearchStateLabels[status.state];
 }
@@ -111,26 +118,43 @@ async function visualRequest<T>(path: string, fallback: string, init?: RequestIn
   const response = await fetch(`${API_BASE}/visual-search${path}`, init);
   if (!response.ok) {
     const message = await readApiError(response, fallback);
-    if (response.status === 409 && response.headers.get("X-Face-Manager-Reference-Pending") === "1") {
+    if (
+      response.status === 409 &&
+      response.headers.get("X-Face-Manager-Reference-Pending") === "1"
+    ) {
       throw new VisualReferencePendingError(message);
     }
     throw new Error(message);
   }
-  return await response.json() as T;
+  return (await response.json()) as T;
 }
 
 export const fetchVisualSearchStatus = (signal?: AbortSignal) =>
-  visualRequest<VisualSearchStatus>("/status", "Der Stand der visuellen Suche konnte nicht geladen werden.", { signal });
+  visualRequest<VisualSearchStatus>(
+    "/status",
+    "Der Stand der visuellen Suche konnte nicht geladen werden.",
+    { signal },
+  );
 
 export const updateVisualSearchSettings = (change: SettingsChange, signal?: AbortSignal) =>
   visualRequest<VisualSearchStatus>("/status", "Die Einstellung konnte nicht gespeichert werden.", {
-    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change), signal,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(change),
+    signal,
   });
 
 export const clearVisualSearchIndex = (signal?: AbortSignal) =>
-  visualRequest<VisualSearchStatus>("/index", "Der Suchindex konnte nicht gelöscht werden.", { method: "DELETE", signal });
+  visualRequest<VisualSearchStatus>("/index", "Der Suchindex konnte nicht gelöscht werden.", {
+    method: "DELETE",
+    signal,
+  });
 
-export function searchSimilarPhotos(source: SearchSource, scope?: SearchScope, signal?: AbortSignal) {
+export function searchSimilarPhotos(
+  source: SearchSource,
+  scope?: SearchScope,
+  signal?: AbortSignal,
+) {
   const fallback = "Ähnliche Fotos konnten nicht gesucht werden.";
   const albumId = scope?.albumId;
   const personId = scope?.personId;
@@ -151,7 +175,12 @@ export function searchSimilarPhotos(source: SearchSource, scope?: SearchScope, s
   return visualRequest<VisualSearchResult>("/query", fallback, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image_id: source.imageId, album_id: albumId, person_id: personId, favorites_only: favoritesOnly }),
+    body: JSON.stringify({
+      image_id: source.imageId,
+      album_id: albumId,
+      person_id: personId,
+      favorites_only: favoritesOnly,
+    }),
     signal,
   });
 }

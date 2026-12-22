@@ -23,20 +23,50 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def _snapshot(epoch="old-epoch", inputs=123456789012345678901234567890):
     proposal = scoring._Proposal(
-        face_id=7, image_id=3, cluster_id=None, person_id=2, confidence=np.float32(0.75), distance=0.1234,
-        votes=np.int64(8), neighbours=9, margin=0.21, kth_similarity=0.66, box=(10, 12.5, 50, 50.25),
+        face_id=7,
+        image_id=3,
+        cluster_id=None,
+        person_id=2,
+        confidence=np.float32(0.75),
+        distance=0.1234,
+        votes=np.int64(8),
+        neighbours=9,
+        margin=0.21,
+        kth_similarity=0.66,
+        box=(10, 12.5, 50, 50.25),
     )
     outlier = scoring._Outlier(
-        face_id=4, image_id=1, cluster_id=5, score=0.91, mode_distance=0.5, agreement=0.2, margin=-0.1,
-        reason_code="foreign_group", related_person_id=3, suggested_person_id=None, group_id=5,
+        face_id=4,
+        image_id=1,
+        cluster_id=5,
+        score=0.91,
+        mode_distance=0.5,
+        agreement=0.2,
+        margin=-0.1,
+        reason_code="foreign_group",
+        related_person_id=3,
+        suggested_person_id=None,
+        group_id=5,
         distance_to_core=0.75,
     )
-    group = scoring._ForeignGroup(group_id=5, faces=[(4, 1), (6, 2)], distance_to_core=0.75, core_face_count=12,
-                                  nearest_other_person_id=3, nearest_other_distance=0.8)
+    group = scoring._ForeignGroup(
+        group_id=5,
+        faces=[(4, 1), (6, 2)],
+        distance_to_core=0.75,
+        core_face_count=12,
+        nearest_other_person_id=3,
+        nearest_other_distance=0.8,
+    )
     return scoring._Snapshot(
-        epoch, 41, {2: [proposal]}, {2: scoring._digest(2, [7])}, {2: [outlier], 3: []},
-        {"named_faces": 2, "scored_faces": 1, "seconds": 1.5}, foreign_groups={2: [group]},
-        named={4: (2, True, 10, 10.5, 50, 50, "space"), 9: (3, False, 1.0, 2.0, 3.0, 4.0, None)}, inputs=inputs,
+        epoch,
+        41,
+        {2: [proposal]},
+        {2: scoring._digest(2, [7])},
+        {2: [outlier], 3: []},
+        {"named_faces": 2, "scored_faces": 1, "seconds": 1.5},
+        foreign_groups={2: [group]},
+        named={4: (2, True, 10, 10.5, 50, 50, "space"), 9: (3, False, 1.0, 2.0, 3.0, 4.0, None)},
+        inputs=inputs,
         cores={2: scoring._Core(face_count=12, confirmed=False, preview=[(8, 4), (9, 5)])},
     )
 
@@ -181,10 +211,18 @@ class StableInputsDigestTest(unittest.TestCase):
                 suggestion_inputs._cache = None
             outputs = []
             for seed in ("1", "2"):
-                environment = dict(os.environ, PYTHONHASHSEED=seed, FACE_MANAGER_DATA_DIR=directory,
-                                   PYTHONPATH=str(ROOT))
-                result = subprocess.run([sys.executable, "-c", _DIGEST_SCRIPT], cwd=ROOT, env=environment,
-                                        capture_output=True, text=True, timeout=120, check=True)
+                environment = dict(
+                    os.environ, PYTHONHASHSEED=seed, FACE_MANAGER_DATA_DIR=directory, PYTHONPATH=str(ROOT)
+                )
+                result = subprocess.run(
+                    [sys.executable, "-c", _DIGEST_SCRIPT],
+                    cwd=ROOT,
+                    env=environment,
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                    check=True,
+                )
                 outputs.append(result.stdout.split())
         (first, first_hash), (second, second_hash) = outputs
         self.assertNotEqual(first_hash, second_hash)  # The seeds do change hash().

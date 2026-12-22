@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
 
-import { fetchPersonSuggestion, type PersonSuggestion, type PersonSuggestionSummary } from "../../utils/api";
+import {
+  fetchPersonSuggestion,
+  type PersonSuggestion,
+  type PersonSuggestionSummary,
+} from "../../utils/api";
 
 /**
  * One suggestion with all its faces. List pages leave the faces out, so a
@@ -14,8 +18,9 @@ export interface PersonSuggestionDetail {
 
 const IDLE: PersonSuggestionDetail = { status: "idle" };
 
-export const hasSuggestionFaces = (item: PersonSuggestionSummary | undefined | null): item is PersonSuggestion =>
-  Array.isArray(item?.face_ids);
+export const hasSuggestionFaces = (
+  item: PersonSuggestionSummary | undefined | null,
+): item is PersonSuggestion => Array.isArray(item?.face_ids);
 
 /**
  * `listed` is the suggestion as the loaded list shows it, if it is there.
@@ -27,16 +32,30 @@ export function usePersonSuggestionDetail(
   listed: PersonSuggestionSummary | undefined,
   revision: number,
 ): PersonSuggestionDetail {
-  const [loaded, setLoaded] = useState<{ key: string; clusterId: number; detail: PersonSuggestionDetail }>();
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    clusterId: number;
+    detail: PersonSuggestionDetail;
+  }>();
   const listedComplete = hasSuggestionFaces(listed);
-  const key = clusterId === null || listedComplete ? null : `${clusterId}:${listed?.proposal_token ?? ""}:${revision}`;
+  const key =
+    clusterId === null || listedComplete
+      ? null
+      : `${clusterId}:${listed?.proposal_token ?? ""}:${revision}`;
 
   useEffect(() => {
     if (key === null || clusterId === null) return;
     const controller = new AbortController();
     fetchPersonSuggestion(clusterId, controller.signal).then(
-      (item) => setLoaded({ key, clusterId, detail: item ? { status: "ready", item } : { status: "missing", item: null } }),
-      () => { if (!controller.signal.aborted) setLoaded({ key, clusterId, detail: { status: "error" } }); },
+      (item) =>
+        setLoaded({
+          key,
+          clusterId,
+          detail: item ? { status: "ready", item } : { status: "missing", item: null },
+        }),
+      () => {
+        if (!controller.signal.aborted) setLoaded({ key, clusterId, detail: { status: "error" } });
+      },
     );
     return () => controller.abort();
   }, [clusterId, key]);
@@ -45,6 +64,7 @@ export function usePersonSuggestionDetail(
   if (listedComplete) return { status: "ready", item: listed };
   if (loaded?.key === key) return loaded.detail;
   const previous = loaded?.clusterId === clusterId ? loaded.detail.item : undefined;
-  if (previous && (!listed || previous.proposal_token === listed.proposal_token)) return { status: "ready", item: previous };
+  if (previous && (!listed || previous.proposal_token === listed.proposal_token))
+    return { status: "ready", item: previous };
   return { status: "loading" };
 }

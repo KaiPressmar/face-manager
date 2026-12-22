@@ -32,5 +32,6 @@ def embedding_space_for(detection_sha256: str, recognition_sha256: str) -> str:
 
 
 CANONICAL_EMBEDDING_SPACE = embedding_space_for(
-    PINNED_WEIGHT_SHA256["detection"], PINNED_WEIGHT_SHA256["recognition"],
+    PINNED_WEIGHT_SHA256["detection"],
+    PINNED_WEIGHT_SHA256["recognition"],
 )

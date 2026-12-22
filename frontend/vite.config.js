@@ -6,9 +6,7 @@ import react from "@vitejs/plugin-react";
 import { frontendLicenseNotices } from "./license-notices.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
-const appVersion = fs
-  .readFileSync(path.resolve(currentDir, "../VERSION"), "utf8")
-  .trim();
+const appVersion = fs.readFileSync(path.resolve(currentDir, "../VERSION"), "utf8").trim();
 
 export default defineConfig({
   define: {

@@ -31,35 +31,60 @@ def seed_journeys(conn, root: Path, now: str, *, large: bool = False) -> int:
         ("2026-03-10", (tokyo, east, west, east, tokyo, east, west)),
         ("2026-04-05", (paris, lisbon, paris, berlin, paris, geneva, paris)),
         ("2026-08-01", (nice, lyon, paris, marseille, lyon, geneva, paris)),
-        ("2026-09-22", (berlin, ("Stephansplatz", 48.2085, 16.3720), ("Graben", 48.2087, 16.3687),
-                        ("Hofburg", 48.2070, 16.3659), ("Heldenplatz", 48.2057, 16.3623),
-                        ("Museumsquartier", 48.2037, 16.3593), berlin)),
+        (
+            "2026-09-22",
+            (
+                berlin,
+                ("Stephansplatz", 48.2085, 16.3720),
+                ("Graben", 48.2087, 16.3687),
+                ("Hofburg", 48.2070, 16.3659),
+                ("Heldenplatz", 48.2057, 16.3623),
+                ("Museumsquartier", 48.2037, 16.3593),
+                berlin,
+            ),
+        ),
     )
     if large:
         start = datetime(2019, 1, 3)
         routes = [stops for _, stops in trips[:5]]
-        trips += tuple(((start + timedelta(days=index * 15)).date().isoformat(), routes[index % len(routes)])
-                       for index in range(72))
+        trips += tuple(
+            ((start + timedelta(days=index * 15)).date().isoformat(), routes[index % len(routes)])
+            for index in range(72)
+        )
     count = 0
     for trip, (day, stops) in enumerate(trips, 1):
         start = datetime.fromisoformat(day).replace(tzinfo=timezone.utc)
-        offsets = (480, 600, 628, 656, 684, 712, 1080) if day == "2026-09-22" else (480, 660, 900, 1260, 1920, 2220, 2520)
+        offsets = (
+            (480, 600, 628, 656, 684, 712, 1080) if day == "2026-09-22" else (480, 660, 900, 1260, 1920, 2220, 2520)
+        )
         for stop, ((city, latitude, longitude), minute) in enumerate(zip(stops, offsets), 1):
             for picture in range(5):
                 captured = start + timedelta(minutes=minute + picture * 5)
                 missing_location = day == "2026-09-22" and stop == 2 and picture == 2
-                coordinates = (None, None) if missing_location else (latitude + picture * .0002, longitude)
+                coordinates = (None, None) if missing_location else (latitude + picture * 0.0002, longitude)
                 time_source = "exif_original_offset" if missing_location else "gps_utc"
                 path = root / f"Reise-{trip:02d}-{stop:02d}-{picture + 1}-{city}.jpg"
-                with Image.new("RGB", (320, 240), (42 + 21 * ((trip - 1) % 9 + 1), 75 + 13 * stop, 115 + 18 * picture)) as image:
+                with Image.new(
+                    "RGB", (320, 240), (42 + 21 * ((trip - 1) % 9 + 1), 75 + 13 * stop, 115 + 18 * picture)
+                ) as image:
                     ImageDraw.Draw(image).text((18, 34), f"{city} · {captured.date()}", fill="#ffffff")
                     image.save(path, "JPEG")
                 cursor = conn.execute(
                     """INSERT INTO image(path, directory, filename, latitude, longitude, captured_at, captured_at_utc,
                        capture_time_source, metadata_scanned_at, processed_at, content_hash)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (str(path), str(root), path.name, *coordinates, captured.replace(tzinfo=None).isoformat(),
-                     captured.isoformat(), time_source, now, now, sha256(path.read_bytes()).hexdigest()),
+                    (
+                        str(path),
+                        str(root),
+                        path.name,
+                        *coordinates,
+                        captured.replace(tzinfo=None).isoformat(),
+                        captured.isoformat(),
+                        time_source,
+                        now,
+                        now,
+                        sha256(path.read_bytes()).hexdigest(),
+                    ),
                 )
                 info = path.stat()
                 conn.execute(
@@ -111,8 +136,17 @@ def main() -> None:
         cursor = conn.execute(
             """INSERT INTO image(path, directory, filename, latitude, longitude,
                captured_at, metadata_scanned_at, processed_at, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (str(path), str(root), filename, latitude, longitude, captured_at, now, now,
-             sha256(path.read_bytes()).hexdigest()),
+            (
+                str(path),
+                str(root),
+                filename,
+                latitude,
+                longitude,
+                captured_at,
+                now,
+                now,
+                sha256(path.read_bytes()).hexdigest(),
+            ),
         )
         image_id = cursor.lastrowid
         conn.execute(
@@ -128,13 +162,17 @@ def main() -> None:
             )
     conn.executemany(
         "INSERT INTO app_settings(key, value) VALUES (?, ?)",
-        [("last_seen_changelog_version", (Path(__file__).resolve().parent.parent / "VERSION").read_text().strip()),
-         ("automatic_update_checks", "0")],
+        [
+            ("last_seen_changelog_version", (Path(__file__).resolve().parent.parent / "VERSION").read_text().strip()),
+            ("automatic_update_checks", "0"),
+        ],
     )
     journey_count = seed_journeys(conn, root, now, large="--large-journey" in sys.argv[2:]) if len(sys.argv) == 3 else 0
     conn.commit()
     conn.close()
-    print(f"Seeded {85 + journey_count} photos ({journey_count} journey photos), 2 people, 3 clusters, 12 faces in {root}")
+    print(
+        f"Seeded {85 + journey_count} photos ({journey_count} journey photos), 2 people, 3 clusters, 12 faces in {root}"
+    )
 
 
 if __name__ == "__main__":

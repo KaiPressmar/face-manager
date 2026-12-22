@@ -93,10 +93,10 @@ class SharedSyncOutboxTest(unittest.TestCase):
         self.initialize("scope-a", "scope-b")
         with self.conn:
             self.photo(1)
-        original, = self.pending()
+        (original,) = self.pending()
         with self.conn:
             self.conn.execute("UPDATE image SET raw_width = 90 WHERE id = 1")
-        revised, = self.pending()
+        (revised,) = self.pending()
         self.assertGreater(revised.revision, original.revision)
         self.assertEqual(self.acknowledge((original,)), 0)
         self.assertEqual(self.pending(), (revised,))
@@ -113,9 +113,9 @@ class SharedSyncOutboxTest(unittest.TestCase):
                 self.photo(image_id)
         self.initialize("scope-a")
         self.assertFalse(self.baseline())
-        first, = self.pending(limit=1)
-        second, = self.pending(after=first, limit=1)
-        third, = self.pending(after=second)
+        (first,) = self.pending(limit=1)
+        (second,) = self.pending(after=first, limit=1)
+        (third,) = self.pending(after=second)
         self.assertEqual(first.revision, second.revision)
         self.assertEqual([first.image_id, second.image_id, third.image_id], [1, 2, 3])
         self.assertEqual(self.pending(after=third), ())
@@ -123,7 +123,7 @@ class SharedSyncOutboxTest(unittest.TestCase):
         self.assertEqual(self.pending(), (first,))
         with self.conn:
             self.conn.execute("UPDATE image SET raw_height = 100 WHERE id = 1")
-        moved, = self.pending(after=third)
+        (moved,) = self.pending(after=third)
         self.assertEqual(moved.image_id, first.image_id)
         self.assertGreater(moved.revision, third.revision)
 

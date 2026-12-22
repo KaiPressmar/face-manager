@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from backend.app import app  # Load shared dependencies before substituting native WebView.
+from backend.app import app as app  # Load shared dependencies before substituting native WebView.
 from backend.services import album_export
 
 
@@ -25,7 +25,9 @@ def load_desktop():
     module = importlib.util.module_from_spec(spec)
     webview = SimpleNamespace(create_window=Mock(), start=Mock(), SAVE_DIALOG=30)
     webview.create_window.return_value.events = SimpleNamespace(
-        before_show=Callbacks(), closing=Callbacks(), loaded=Callbacks(),
+        before_show=Callbacks(),
+        closing=Callbacks(),
+        loaded=Callbacks(),
     )
     menu = SimpleNamespace(
         Menu=lambda label, actions: SimpleNamespace(title=label, items=actions),
@@ -139,7 +141,7 @@ class DesktopStartupTests(unittest.TestCase):
             self.desktop.webview.start.call_args.kwargs["menu"][0].items[0].function()
             window.evaluate_js.assert_called_once_with(
                 'window.location.origin === "http://127.0.0.1:12345" && '
-            'window.dispatchEvent(new CustomEvent("face-manager:command", {detail: "import"}))'
+                'window.dispatchEvent(new CustomEvent("face-manager:command", {detail: "import"}))'
             )
 
     def test_minimized_windows_reopens_maximized_with_normal_bounds(self):
@@ -167,7 +169,7 @@ class DesktopStartupTests(unittest.TestCase):
     def test_gtk_menu_uses_valid_action_ids_for_localized_labels(self):
         window = self.desktop.webview.create_window.return_value
         window.native = Mock()
-        app = window.native.get_application.return_value
+        gtk_app = window.native.get_application.return_value
         menubar, submenu = Mock(), Mock()
         gio = SimpleNamespace(Menu=Mock(side_effect=[menubar, submenu]), SimpleAction=Mock())
         menu_item = SimpleNamespace(title="Bilder hinzufügen …", function=Mock())
@@ -181,7 +183,7 @@ class DesktopStartupTests(unittest.TestCase):
         gio.SimpleAction.new.assert_called_once_with("face-manager-0-0", None)
         submenu.append.assert_called_once_with(menu_item.title, "app.face-manager-0-0")
         menubar.append_submenu.assert_called_once_with("Datei", submenu)
-        app.set_menubar.assert_called_once_with(menubar)
+        gtk_app.set_menubar.assert_called_once_with(menubar)
 
     def test_gtk_side_button_press_and_release_dispatch_one_guarded_history_command(self):
         class GtkWebView:
@@ -282,8 +284,10 @@ class DesktopStartupTests(unittest.TestCase):
         self.assertEqual(save_album_png.__name__, "save_album_png")
         self.assertEqual(save_album_zip.__name__, "save_album_zip")
 
-        with (tempfile.TemporaryDirectory() as folder,
-              patch.object(album_export, "_decode_album_png", return_value=b"png bytes")):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(album_export, "_decode_album_png", return_value=b"png bytes"),
+        ):
             for wrap in (lambda path: path, lambda path: (path,)):
                 destination = Path(folder) / "target.png"
                 window.create_file_dialog.return_value = wrap(str(destination))
@@ -295,7 +299,9 @@ class DesktopStartupTests(unittest.TestCase):
                 window.get_current_url.return_value = "http://127.0.0.1:12345/#/weltkarte"
                 self.assertEqual(save_album_png("Album.png", "payload"), {"status": "saved"})
                 window.create_file_dialog.assert_called_once_with(
-                    self.desktop.webview.SAVE_DIALOG, save_filename="Album.png", file_types=("PNG (*.png)",),
+                    self.desktop.webview.SAVE_DIALOG,
+                    save_filename="Album.png",
+                    file_types=("PNG (*.png)",),
                 )
                 self.assertEqual(destination.read_bytes(), b"png bytes")
                 destination.unlink()
@@ -309,7 +315,9 @@ class DesktopStartupTests(unittest.TestCase):
             window.get_current_url.return_value = "http://127.0.0.1:12345/#/weltkarte"
             self.assertEqual(save_album_zip("Reise.zip", ["first", "second"]), {"status": "saved"})
             window.create_file_dialog.assert_called_once_with(
-                self.desktop.webview.SAVE_DIALOG, save_filename="Reise.zip", file_types=("ZIP (*.zip)",),
+                self.desktop.webview.SAVE_DIALOG,
+                save_filename="Reise.zip",
+                file_types=("ZIP (*.zip)",),
             )
             self.assertTrue(archive_path.is_file())
 
@@ -359,9 +367,13 @@ class DesktopStartupTests(unittest.TestCase):
             connection.getresponse.return_value = response
             self.assertEqual(save_library_backup(), {"status": "saved", "path": str(target)})
             connection.request.assert_called_once_with("GET", "/api/database/export")
-            self.assertEqual(window.create_file_dialog.call_args.kwargs, {
-                "save_filename": "face-manager-database.sqlite", "file_types": ("SQLite (*.sqlite)",),
-            })
+            self.assertEqual(
+                window.create_file_dialog.call_args.kwargs,
+                {
+                    "save_filename": "face-manager-database.sqlite",
+                    "file_types": ("SQLite (*.sqlite)",),
+                },
+            )
             with closing(sqlite3.connect(target)) as db:
                 self.assertEqual(db.execute("SELECT name FROM photo").fetchall(), [("Sommer.jpg",)])
 

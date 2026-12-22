@@ -22,22 +22,40 @@ from ..db import schema
 from ..db.schema import get_conn
 from .cache import app_cache
 from .desktop import normalize_import_folder_path
-from .events import event_hub, publish_cluster_change
+from .events import publish_cluster_change
 from .shared_sync_apply import (
-    apply_unambiguous, compare_for_scope, confirmed_conflict_head, is_competing_assignment_available, is_conflict_person_available,
-    resolve_competing_face_conflict, resolve_face_conflict, scoped_snapshot,
+    apply_unambiguous,
+    compare_for_scope,
+    confirmed_conflict_head,
+    is_competing_assignment_available,
+    is_conflict_person_available,
+    resolve_competing_face_conflict,
+    resolve_face_conflict,
+    scoped_snapshot,
 )
 from .shared_sync_conflicts import (
-    ConflictEvidencePending, apply_verified_choice, build_competing_conflict_case, build_conflict_case,
-    reserve_conflict_guard, stage_conflict_choice, validate_conflict_packet, verified_competing_parents,
+    ConflictEvidencePending,
+    apply_verified_choice,
+    build_competing_conflict_case,
+    build_conflict_case,
+    reserve_conflict_guard,
+    stage_conflict_choice,
+    validate_conflict_packet,
+    verified_competing_parents,
     verified_current_parents,
 )
 from .shared_sync_io import SharedSyncLane, SharedSyncProcess
 from .shared_sync_import import ImportShare
 from .shared_sync_journal import ExchangeJournal, digest, encode
 from .shared_sync_outbox import (
-    DirtyImage, acknowledge_changes, enqueue_baseline_page, initialize_outbox, pending_changes, register_scope,
-    retire_scope, revisions_match,
+    DirtyImage,
+    acknowledge_changes,
+    enqueue_baseline_page,
+    initialize_outbox,
+    pending_changes,
+    register_scope,
+    retire_scope,
+    revisions_match,
 )
 from .shared_sync_reconcile import compare_verified_photo, matching_source_path, photo_event
 from .shared_sync_resolution import record_resolution, shared_library_scope
@@ -70,14 +88,17 @@ def _decision(face, device: str) -> dict:
         return {"kind": "detected", "device": device}
     return {
         "kind": decision.archive_status if decision.kind == "archived" else decision.kind,
-        "person_name": decision.person_name, "device": device,
+        "person_name": decision.person_name,
+        "device": device,
     }
 
 
 class SharedLibraryPreview:
     """Keep status reads and local writes independent of shared filesystem I/O."""
 
-    def __init__(self, config_path: str = "shared-library-preview.json", *, claim_manifest=None, trusted_share=False) -> None:
+    def __init__(
+        self, config_path: str = "shared-library-preview.json", *, claim_manifest=None, trusted_share=False
+    ) -> None:
         self._config_path = config_path
         self._claim_manifest = claim_manifest
         self._trusted_share = trusted_share
@@ -89,9 +110,15 @@ class SharedLibraryPreview:
         self._process = SharedSyncProcess(publish_capable=True)
         self._device = socket.gethostname()[:255]
         self._config = {
-            "source_path": None, "sync_path": None, "paused": False,
-            "share_embeddings": False, "write_enabled": False, "initialize_share": False, "assist_paused": False,
-            "linked_paths": [], "blocked_paths": [],
+            "source_path": None,
+            "sync_path": None,
+            "paused": False,
+            "share_embeddings": False,
+            "write_enabled": False,
+            "initialize_share": False,
+            "assist_paused": False,
+            "linked_paths": [],
+            "blocked_paths": [],
         }
         self._status = {"status": "off"}
         self._revision = 0
@@ -118,15 +145,24 @@ class SharedLibraryPreview:
 
     @staticmethod
     def analysis_available() -> bool:
-        return SharedLibraryPreview.write_available() and os.environ.get("FACE_MANAGER_SHARED_LIBRARY_ANALYSIS_TEST") == "1"
+        return (
+            SharedLibraryPreview.write_available()
+            and os.environ.get("FACE_MANAGER_SHARED_LIBRARY_ANALYSIS_TEST") == "1"
+        )
 
     def analysis_share(self):
         with self._lock:
             if self._restoring or self._config["paused"] or not self._config["share_embeddings"]:
                 return None
-            return replace(
-                self._analysis_share, assist_paused=self._config["assist_paused"], excluded_roots=self._excluded_paths,
-            ) if self._analysis_share else None
+            return (
+                replace(
+                    self._analysis_share,
+                    assist_paused=self._config["assist_paused"],
+                    excluded_roots=self._excluded_paths,
+                )
+                if self._analysis_share
+                else None
+            )
 
     def contains_source(self, path: str) -> bool:
         """Check configured membership without opening a network directory."""
@@ -147,7 +183,8 @@ class SharedLibraryPreview:
             excluded = self._excluded_paths
         return not any(
             contains_path(boundary, os.path.join(source, *relative.split("/")))
-            for relative in relatives for boundary in excluded
+            for relative in relatives
+            for boundary in excluded
         )
 
     def _adopt_manifest(self, manifest: dict, revision: int) -> bool:
@@ -155,16 +192,23 @@ class SharedLibraryPreview:
             if not self._current(revision):
                 return False
             if self._claim_manifest and not self._claim_manifest(manifest):
-                self._update(revision, status="attention", error="Dieser gemeinsame Stand ist bereits unter einem anderen Pfad eingerichtet.")
+                self._update(
+                    revision,
+                    status="attention",
+                    error="Dieser gemeinsame Stand ist bereits unter einem anderen Pfad eingerichtet.",
+                )
                 return False
             return True
 
     def snapshot(self) -> dict:
         with self._lock:
             visible = {
-                **self._config, **self._status,
-                "available": self.available(), "preview": not self._config["write_enabled"],
-                "write_available": self.write_available(), "analysis_available": self.analysis_available(),
+                **self._config,
+                **self._status,
+                "available": self.available(),
+                "preview": not self._config["write_enabled"],
+                "write_available": self.write_available(),
+                "analysis_available": self.analysis_available(),
                 "device_name": self._device,
             }
             if self._selected_choice is not None:
@@ -175,7 +219,9 @@ class SharedLibraryPreview:
                     for case in visible.get("conflicts", [])
                 ]
             if self._analysis_peer_names:
-                visible["peer_names"] = sorted(set(visible.get("peer_names", ())) | set(self._analysis_peer_names), key=str.casefold)
+                visible["peer_names"] = sorted(
+                    set(visible.get("peer_names", ())) | set(self._analysis_peer_names), key=str.casefold
+                )
             return visible
 
     def note_analysis_peer(self, name: str) -> None:
@@ -191,9 +237,13 @@ class SharedLibraryPreview:
         with self._lock:
             offered = self._visible_choices.get(case_id) if isinstance(case_id, str) else None
             if (
-                self._status.get("status") != "online" or self._restoring or not offered
-                or offered[0].revision != case_revision or choice not in ("local", "shared")
-                or self._selected_choice is not None or not offered[2 if choice == "shared" else 3]
+                self._status.get("status") != "online"
+                or self._restoring
+                or not offered
+                or offered[0].revision != case_revision
+                or choice not in ("local", "shared")
+                or self._selected_choice is not None
+                or not offered[2 if choice == "shared" else 3]
             ):
                 raise ValueError("Der Fall ist gerade nicht verfügbar. Lade ihn neu und prüfe beide Entscheidungen.")
             self._selected_choice = (case_id, case_revision, choice, *offered)
@@ -220,8 +270,10 @@ class SharedLibraryPreview:
             self._media_request_lock.release()
         with self._lock:
             if (
-                self._revision != revision or self._visible_media.get(case_id) != media
-                or result.get("status") != "ready" or result.get("photo_sha256") != media[1]["expected_hash"]
+                self._revision != revision
+                or self._visible_media.get(case_id) != media
+                or result.get("status") != "ready"
+                or result.get("photo_sha256") != media[1]["expected_hash"]
             ):
                 return None
             images = result["images"]
@@ -276,7 +328,11 @@ class SharedLibraryPreview:
         """Fence the local library switch while a publication outcome is outstanding."""
         with self._lock:
             try:
-                if self._preparing_backup or (self._mutating and self._process.busy) or self._journal().publications_pending():
+                if (
+                    self._preparing_backup
+                    or (self._mutating and self._process.busy)
+                    or self._journal().publications_pending()
+                ):
                     return False
             except sqlite3.Error:
                 return False
@@ -297,7 +353,9 @@ class SharedLibraryPreview:
             if value is not None and (not isinstance(value, str) or len(value) > 4096 or "\0" in value):
                 raise ValueError("Die Ordnerpfade sind ungültig.")
             value = normalize_import_folder_path(value) if value and value.strip() else None
-            if value is not None and (not os.path.isabs(value) or any(part.casefold() == ".fm" for part in Path(value).parts)):
+            if value is not None and (
+                not os.path.isabs(value) or any(part.casefold() == ".fm" for part in Path(value).parts)
+            ):
                 raise ValueError("Wähle den übergeordneten Ordner als absoluten Pfad aus.")
             paths.append(value)
         source, sync = paths
@@ -308,7 +366,10 @@ class SharedLibraryPreview:
         write_enabled = raw.get("write_enabled", False)
         initialize_share = raw.get("initialize_share", False)
         assist_paused = raw.get("assist_paused", False)
-        if any(type(value) is not bool for value in (paused, share_embeddings, write_enabled, initialize_share, assist_paused)):
+        if any(
+            type(value) is not bool
+            for value in (paused, share_embeddings, write_enabled, initialize_share, assist_paused)
+        ):
             raise ValueError("Die Einstellungen sind ungültig.")
         if share_embeddings and not (write_enabled and SharedLibraryPreview.analysis_available()):
             raise ValueError("Der gemeinsame Abgleich von Gesichtsmerkmalen ist für diesen Ordner nicht verfügbar.")
@@ -317,8 +378,12 @@ class SharedLibraryPreview:
         if initialize_share and not write_enabled:
             raise ValueError("Für einen neuen gemeinsamen Stand muss der Abgleichordner beschreibbar sein.")
         return {
-            "source_path": source, "sync_path": sync, "paused": paused,
-            "share_embeddings": share_embeddings, "write_enabled": write_enabled, "initialize_share": initialize_share,
+            "source_path": source,
+            "sync_path": sync,
+            "paused": paused,
+            "share_embeddings": share_embeddings,
+            "write_enabled": write_enabled,
+            "initialize_share": initialize_share,
             "assist_paused": assist_paused and share_embeddings,
         }
 
@@ -345,25 +410,35 @@ class SharedLibraryPreview:
         with self._lock:
             if self._restoring:
                 raise ValueError("Die Fotobibliothek wird gerade wiederhergestellt.")
-            config["linked_paths"] = list(linked_paths if linked_paths is not None else (
-                self._config["linked_paths"] if config["source_path"] == self._config["source_path"] else ()
-            ))
-            config["blocked_paths"] = list(blocked_paths if blocked_paths is not None else (
-                self._config["blocked_paths"] if config["source_path"] == self._config["source_path"] else ()
-            ))
+            config["linked_paths"] = list(
+                linked_paths
+                if linked_paths is not None
+                else (self._config["linked_paths"] if config["source_path"] == self._config["source_path"] else ())
+            )
+            config["blocked_paths"] = list(
+                blocked_paths
+                if blocked_paths is not None
+                else (self._config["blocked_paths"] if config["source_path"] == self._config["source_path"] else ())
+            )
             if (
-                "initialize_share" not in raw and config["write_enabled"] and self._config["initialize_share"]
-                and (config["source_path"], config["sync_path"]) == (self._config["source_path"], self._config["sync_path"])
+                "initialize_share" not in raw
+                and config["write_enabled"]
+                and self._config["initialize_share"]
+                and (config["source_path"], config["sync_path"])
+                == (self._config["source_path"], self._config["sync_path"])
             ):
                 config["initialize_share"] = True
             retiring = None
             if self._config["write_enabled"] and (
-                not config["write_enabled"] or config["source_path"] != self._config["source_path"]
+                not config["write_enabled"]
+                or config["source_path"] != self._config["source_path"]
                 or config["sync_path"] != self._config["sync_path"]
             ):
                 journal, scope = self._journal(), self._scope(self._config)
                 if self._publication_pending(journal, scope):
-                    raise ValueError("Warte auf die Bestätigung der laufenden Freigabeänderung, bevor du den Ordner wechselst.")
+                    raise ValueError(
+                        "Warte auf die Bestätigung der laufenden Freigabeänderung, bevor du den Ordner wechselst."
+                    )
                 previous = journal.checkpoint(scope)
                 manifest = previous["known_manifest"]
                 if manifest:
@@ -372,7 +447,10 @@ class SharedLibraryPreview:
             self._save_config(config)
             if any(config[key] != self._config[key] for key in ("source_path", "sync_path")):
                 self._analysis_peer_names.clear()
-            if any(config[key] != self._config[key] for key in ("source_path", "sync_path", "paused", "write_enabled", "share_embeddings")):
+            if any(
+                config[key] != self._config[key]
+                for key in ("source_path", "sync_path", "paused", "write_enabled", "share_embeddings")
+            ):
                 self._analysis_share = None
             self._config = config
             self._visible_choices = {}
@@ -405,11 +483,24 @@ class SharedLibraryPreview:
                 self._config = self._validated(config)
                 for key in ("linked_paths", "blocked_paths"):
                     paths = config.get(key, [])
-                    self._config[key] = [
-                        path for path in paths if isinstance(path, str) and path != self._config["source_path"]
-                        and contains_path(self._config["source_path"], path)
-                    ][:128] if isinstance(paths, list) else []
-                self._status = {"status": "paused" if self._config["paused"] else "checking" if self._config["source_path"] else "off"}
+                    self._config[key] = (
+                        [
+                            path
+                            for path in paths
+                            if isinstance(path, str)
+                            and path != self._config["source_path"]
+                            and contains_path(self._config["source_path"], path)
+                        ][:128]
+                        if isinstance(paths, list)
+                        else []
+                    )
+                self._status = {
+                    "status": "paused"
+                    if self._config["paused"]
+                    else "checking"
+                    if self._config["source_path"]
+                    else "off"
+                }
         except (OSError, ValueError, TypeError):
             logger.warning("Could not load the shared library preview configuration")
 
@@ -486,12 +577,18 @@ class SharedLibraryPreview:
         try:
             with closing(get_conn()) as connection:
                 ensure_initial_share_backup(
-                    connection, get_data_root() / "shared-library-backups",
-                    library_scope=logical_scope, producer_id=device_id,
+                    connection,
+                    get_data_root() / "shared-library-backups",
+                    library_scope=logical_scope,
+                    producer_id=device_id,
                 )
         except (OSError, ValueError, sqlite3.Error):
             logger.warning("Could not prepare the local library before shared sync", exc_info=True)
-            self._update(revision, status="attention", error="Die bestehende Fotobibliothek konnte vor dem Abgleich nicht gesichert werden.")
+            self._update(
+                revision,
+                status="attention",
+                error="Die bestehende Fotobibliothek konnte vor dem Abgleich nicht gesichert werden.",
+            )
             return False
         finally:
             with self._lock:
@@ -508,7 +605,9 @@ class SharedLibraryPreview:
                 self._selected_choice = None
                 self._update(revision, choice_error=message)
 
-    def _stage_choice(self, journal, scope, outbox_scope, decision_scope, manifest, config, device_id, peer, state, revision):
+    def _stage_choice(
+        self, journal, scope, outbox_scope, decision_scope, manifest, config, device_id, peer, state, revision
+    ):
         with self._lock:
             selected = self._selected_choice
         if selected is None or state.get("staged_choice") is selected:
@@ -517,10 +616,15 @@ class SharedLibraryPreview:
         if not self._in_scope(config["source_path"], (case.relative_path,)):
             self._finish_choice(revision, selected, "Der Fotoordner wurde inzwischen separat eingerichtet.")
             return False
-        result = self._request({
-            "action": "verify_source", "source_root": config["source_path"],
-            "relative_path": case.relative_path, "expected_hash": case.photo_sha256,
-        }, revision)
+        result = self._request(
+            {
+                "action": "verify_source",
+                "source_root": config["source_path"],
+                "relative_path": case.relative_path,
+                "expected_hash": case.photo_sha256,
+            },
+            revision,
+        )
         if result["status"] in ("unavailable", "interrupted"):
             return False
         try:
@@ -539,34 +643,57 @@ class SharedLibraryPreview:
                     if case.resolution_proofs:
                         if local is None:
                             raise ValueError("The reviewed photo disappeared")
-                        witnessed = validate_conflict_packet(journal, scope, manifest, device_id, peer, device_id, case.packet(chosen.revision))
+                        witnessed = validate_conflict_packet(
+                            journal, scope, manifest, device_id, peer, device_id, case.packet(chosen.revision)
+                        )
                         mapped = scoped_snapshot(connection, scope=decision_scope, device_id=device_id, local=local)
-                        parents = verified_competing_parents(connection, journal, scope, decision_scope, witnessed, mapped)
+                        parents = verified_competing_parents(
+                            connection, journal, scope, decision_scope, witnessed, mapped
+                        )
                         face = next((face for face in mapped.faces if face.face_id == case.local_proof.face_id), None)
-                        if not parents or not self._choice_available(connection, decision_scope, device_id, face, chosen.decision):
+                        if not parents or not self._choice_available(
+                            connection, decision_scope, device_id, face, chosen.decision
+                        ):
                             raise ValueError("The competing decisions changed")
                         fresh = witnessed.case
                     else:
-                        fresh = self._current_conflict(journal, scope, decision_scope, manifest, device_id,
-                                                       peer, case, local, connection)
+                        fresh = self._current_conflict(
+                            journal, scope, decision_scope, manifest, device_id, peer, case, local, connection
+                        )
                     if fresh is None or fresh.revision != expected:
                         raise ValueError("The reviewed decisions changed")
                     if side == "shared" and not case.resolution_proofs:
                         remote = journal.latest_published_photo(scope, peer, case.photo_sha256).event
-                        plan = compare_for_scope(connection, scope=decision_scope, device_id=device_id,
-                                                 local=local, remote=remote, verified_hash=case.photo_sha256)
+                        plan = compare_for_scope(
+                            connection,
+                            scope=decision_scope,
+                            device_id=device_id,
+                            local=local,
+                            remote=remote,
+                            verified_hash=case.photo_sha256,
+                        )
                         if not any(
                             len(issue.local) == len(issue.shared) == 1
                             and issue.local[0].face_id == case.local_proof.face_id
                             and issue.shared[0].face_id == case.peer_proof.face_id
-                            and is_conflict_person_available(connection, scope=decision_scope,
-                                                             left=issue.local[0], right=issue.shared[0])
+                            and is_conflict_person_available(
+                                connection, scope=decision_scope, left=issue.local[0], right=issue.shared[0]
+                            )
                             for issue in plan.conflicts
                         ):
                             raise ValueError("Shared person is no longer available")
                     dirty = reserve_conflict_guard(connection, outbox_scope, image_id)
-                    stage_conflict_choice(connection, journal, scope, outbox_scope, fresh, expected, chosen.revision, dirty,
-                                          current_parents=parents)
+                    stage_conflict_choice(
+                        connection,
+                        journal,
+                        scope,
+                        outbox_scope,
+                        fresh,
+                        expected,
+                        chosen.revision,
+                        dirty,
+                        current_parents=parents,
+                    )
                 state["staged_choice"] = selected
                 return True
         except ValueError:
@@ -579,60 +706,123 @@ class SharedLibraryPreview:
             return None
         mapped = scoped_snapshot(connection, scope=decision_scope, device_id=device_id, local=local)
         return build_conflict_case(
-            journal, scope, manifest, device_id, peer, mapped, case.local_proof.face_id, case.peer_proof.face_id,
-            verified_hash=case.photo_sha256, verified_relative_path=case.relative_path,
+            journal,
+            scope,
+            manifest,
+            device_id,
+            peer,
+            mapped,
+            case.local_proof.face_id,
+            case.peer_proof.face_id,
+            verified_hash=case.photo_sha256,
+            verified_relative_path=case.relative_path,
         )
 
     @staticmethod
     def _choice_available(connection, scope, device_id, face, decision) -> bool:
         return face is not None and is_competing_assignment_available(
-            connection, scope=scope, device_id=device_id, face=face, decision=decision,
+            connection,
+            scope=scope,
+            device_id=device_id,
+            face=face,
+            decision=decision,
         )
 
-    def _register_competing_case(self, connection, journal, scope, decision_scope, manifest, device_id, peer,
-                                 entry, related, mapped, state, source_path):
+    def _register_competing_case(
+        self,
+        connection,
+        journal,
+        scope,
+        decision_scope,
+        manifest,
+        device_id,
+        peer,
+        entry,
+        related,
+        mapped,
+        state,
+        source_path,
+    ):
         for other in related:
             try:
                 case = build_competing_conflict_case(journal, scope, manifest, device_id, peer, entry, other)
             except ValueError:
                 continue
-            witnessed = validate_conflict_packet(journal, scope, manifest, device_id, peer, device_id,
-                                                  case.packet(case.local_branch.revision))
+            witnessed = validate_conflict_packet(
+                journal, scope, manifest, device_id, peer, device_id, case.packet(case.local_branch.revision)
+            )
             parents = verified_competing_parents(connection, journal, scope, decision_scope, witnessed, mapped)
             face = next((face for face in mapped.faces if face.face_id == case.local_proof.face_id), None)
-            local_allowed = bool(parents) and self._choice_available(connection, decision_scope, device_id, face, case.local_branch.decision)
-            shared_allowed = bool(parents) and self._choice_available(connection, decision_scope, device_id, face, case.peer_branch.decision)
+            local_allowed = bool(parents) and self._choice_available(
+                connection, decision_scope, device_id, face, case.local_branch.decision
+            )
+            shared_allowed = bool(parents) and self._choice_available(
+                connection, decision_scope, device_id, face, case.peer_branch.decision
+            )
             case_id = digest(["competing-face-choices", case.subject_id, case.revision])
             original = witnessed.original_case
-            left = _decision(replace(face, decision=case.local_branch.decision), self._device) if face else {"kind": "missing", "device": self._device}
+            left = (
+                _decision(replace(face, decision=case.local_branch.decision), self._device)
+                if face
+                else {"kind": "missing", "device": self._device}
+            )
             peer_name = witnessed.peer_event.event["device_name"]
-            right = _decision(replace(face, decision=case.peer_branch.decision), peer_name) if face else {"kind": "missing", "device": peer_name}
+            right = (
+                _decision(replace(face, decision=case.peer_branch.decision), peer_name)
+                if face
+                else {"kind": "missing", "device": peer_name}
+            )
             evidence = None
             if mapped.exif_orientation and mapped.raw_width and mapped.raw_height:
                 boxes = {}
-                for side, published, proof in (("local", witnessed.local_event, original.local_proof),
-                                                ("shared", witnessed.peer_event, original.peer_proof)):
-                    box = next((item["bbox"] for item in published.event["faces"] if item["face_id"] == proof.face_id), None)
+                for side, published, proof in (
+                    ("local", witnessed.local_event, original.local_proof),
+                    ("shared", witnessed.peer_event, original.peer_proof),
+                ):
+                    box = next(
+                        (item["bbox"] for item in published.event["faces"] if item["face_id"] == proof.face_id), None
+                    )
                     if box is not None:
                         boxes[side] = box
                 if len(boxes) == 2:
-                    evidence = (case.revision, {
-                        "action": "conflict_preview", "source_root": source_path, "relative_path": case.relative_path,
-                        "expected_hash": case.photo_sha256, "geometry": (mapped.exif_orientation, mapped.raw_width, mapped.raw_height),
-                        "boxes": boxes,
-                    })
+                    evidence = (
+                        case.revision,
+                        {
+                            "action": "conflict_preview",
+                            "source_root": source_path,
+                            "relative_path": case.relative_path,
+                            "expected_hash": case.photo_sha256,
+                            "geometry": (mapped.exif_orientation, mapped.raw_width, mapped.raw_height),
+                            "boxes": boxes,
+                        },
+                    )
             visible = {
-                "id": case_id, "revision": case.revision, "subject_id": case.subject_id, "evidence_available": evidence is not None,
+                "id": case_id,
+                "revision": case.revision,
+                "subject_id": case.subject_id,
+                "evidence_available": evidence is not None,
                 "can_resolve": evidence is not None and (local_allowed or shared_allowed),
-                "can_keep_local": local_allowed, "can_use_shared": shared_allowed,
-                "relative_path": case.relative_path, "reason": "concurrent_choices", "local": left, "shared": right,
+                "can_keep_local": local_allowed,
+                "can_use_shared": shared_allowed,
+                "relative_path": case.relative_path,
+                "reason": "concurrent_choices",
+                "local": left,
+                "shared": right,
             }
-            state.setdefault("competing_cases", {})[case.subject_id] = (visible, (case, mapped.image_id, shared_allowed, local_allowed), evidence)
+            state.setdefault("competing_cases", {})[case.subject_id] = (
+                visible,
+                (case, mapped.image_id, shared_allowed, local_allowed),
+                evidence,
+            )
             return
 
-    def _consume_choice(self, journal, scope, decision_scope, manifest, config, device_id, peer, entry, revision, state):
+    def _consume_choice(
+        self, journal, scope, decision_scope, manifest, config, device_id, peer, entry, revision, state
+    ):
         try:
-            witnessed = validate_conflict_packet(journal, scope, manifest, device_id, peer, entry.producer, entry.event, published=entry)
+            witnessed = validate_conflict_packet(
+                journal, scope, manifest, device_id, peer, entry.producer, entry.event, published=entry
+            )
         except ConflictEvidencePending:
             return "retry"
         except ValueError:
@@ -650,15 +840,22 @@ class SharedLibraryPreview:
             if packet == entry or packet.producer not in (peer, device_id):
                 continue
             try:
-                other = validate_conflict_packet(journal, scope, manifest, device_id, peer, packet.producer, packet.event, published=packet)
+                other = validate_conflict_packet(
+                    journal, scope, manifest, device_id, peer, packet.producer, packet.event, published=packet
+                )
             except ValueError:
                 continue
             if other.resolution.subject_id == resolution.subject_id and other.resolution.parents == resolution.parents:
                 competing.append((packet, other.resolution))
-        result = self._request({
-            "action": "verify_source", "source_root": config["source_path"],
-            "relative_path": case.relative_path, "expected_hash": case.photo_sha256,
-        }, revision)
+        result = self._request(
+            {
+                "action": "verify_source",
+                "source_root": config["source_path"],
+                "relative_path": case.relative_path,
+                "expected_hash": case.photo_sha256,
+            },
+            revision,
+        )
         if result["status"] in ("unavailable", "interrupted"):
             return "retry"
         if result.get("photo_sha256") != case.photo_sha256:
@@ -669,19 +866,26 @@ class SharedLibraryPreview:
                     return "retry"
                 with closing(get_conn()) as connection, connection:
                     connection.execute("BEGIN IMMEDIATE")
-                    row = connection.execute("SELECT id FROM image WHERE content_hash = ?", (case.photo_sha256,)).fetchone()
+                    row = connection.execute(
+                        "SELECT id FROM image WHERE content_hash = ?", (case.photo_sha256,)
+                    ).fetchone()
                     if row is None:
                         return "retry"
                     image_id = row["id"]
                     local = capture_image(connection, config["source_path"], device_id, image_id)
                     if local and not self._in_scope(config["source_path"], local.relative_paths):
                         return "ignored"
-                    mapped = scoped_snapshot(connection, scope=decision_scope, device_id=device_id, local=local) if local else None
+                    mapped = (
+                        scoped_snapshot(connection, scope=decision_scope, device_id=device_id, local=local)
+                        if local
+                        else None
+                    )
                     parents = ()
                     if mapped:
                         parents = (
                             verified_competing_parents(connection, journal, scope, decision_scope, witnessed, mapped)
-                            if witnessed.original_case else verified_current_parents(journal, scope, witnessed, mapped)
+                            if witnessed.original_case
+                            else verified_current_parents(journal, scope, witnessed, mapped)
                         )
                     for _, other in competing:
                         record_resolution(connection, other)
@@ -689,21 +893,38 @@ class SharedLibraryPreview:
                     def write(assignment, event_id):
                         if witnessed.original_case:
                             face = next(face for face in mapped.faces if face.face_id == case.local_proof.face_id)
-                            head = confirmed_conflict_head(connection, scope=decision_scope, image_id=image_id,
-                                                           device_id=device_id, face=face)
+                            head = confirmed_conflict_head(
+                                connection, scope=decision_scope, image_id=image_id, device_id=device_id, face=face
+                            )
                             resolve_competing_face_conflict(
-                                connection, scope=decision_scope, source_path=config["source_path"], device_id=device_id,
-                                image_id=image_id, original_remote=witnessed.peer_event.event, verified_hash=case.photo_sha256,
-                                verified_relative_path=case.relative_path, local_face_id=case.local_proof.face_id,
-                                shared_face_id=case.peer_proof.face_id, expected_local=face.decision, expected_head=head,
-                                chosen=assignment, resolution_event_id=event_id,
+                                connection,
+                                scope=decision_scope,
+                                source_path=config["source_path"],
+                                device_id=device_id,
+                                image_id=image_id,
+                                original_remote=witnessed.peer_event.event,
+                                verified_hash=case.photo_sha256,
+                                verified_relative_path=case.relative_path,
+                                local_face_id=case.local_proof.face_id,
+                                shared_face_id=case.peer_proof.face_id,
+                                expected_local=face.decision,
+                                expected_head=head,
+                                chosen=assignment,
+                                resolution_event_id=event_id,
                             )
                             return
                         resolve_face_conflict(
-                            connection, scope=decision_scope, source_path=config["source_path"], device_id=device_id,
-                            image_id=image_id, remote=witnessed.peer_event.event, verified_hash=case.photo_sha256,
-                            verified_relative_path=case.relative_path, local_face_id=case.local_proof.face_id,
-                            shared_face_id=case.peer_proof.face_id, expected_local=case.local_branch.decision,
+                            connection,
+                            scope=decision_scope,
+                            source_path=config["source_path"],
+                            device_id=device_id,
+                            image_id=image_id,
+                            remote=witnessed.peer_event.event,
+                            verified_hash=case.photo_sha256,
+                            verified_relative_path=case.relative_path,
+                            local_face_id=case.local_proof.face_id,
+                            shared_face_id=case.peer_proof.face_id,
+                            expected_local=case.local_branch.decision,
                             expected_shared=case.peer_branch.decision,
                             choice="local" if resolution.selected_revision == case.local_branch.revision else "shared",
                             resolution_event_id=event_id,
@@ -711,9 +932,20 @@ class SharedLibraryPreview:
 
                     result = apply_verified_choice(connection, witnessed, parents, write)
                     if result == "concurrent" and mapped:
-                        self._register_competing_case(connection, journal, scope, decision_scope, manifest, device_id,
-                                                      peer, entry, (packet for packet, _ in competing), mapped, state,
-                                                      config["source_path"])
+                        self._register_competing_case(
+                            connection,
+                            journal,
+                            scope,
+                            decision_scope,
+                            manifest,
+                            device_id,
+                            peer,
+                            entry,
+                            (packet for packet, _ in competing),
+                            mapped,
+                            state,
+                            config["source_path"],
+                        )
                     if result == "applied" and witnessed.original_case:
                         projected = state.setdefault("competing_cases", {})
                         current = projected.get(case.subject_id)
@@ -738,7 +970,9 @@ class SharedLibraryPreview:
         attempted, receipts = local
         current = self._local_revisions_match(outbox_scope, receipts)
         if current:
-            current = all(self._in_scope(config["source_path"], event["relative_paths"]) for event in outgoing["events"])
+            current = all(
+                self._in_scope(config["source_path"], event["relative_paths"]) for event in outgoing["events"]
+            )
         if current:
             for verification in self._verify_outgoing_sources(config["source_path"], outgoing["events"], revision):
                 if verification["status"] == "source_changed":
@@ -766,8 +1000,7 @@ class SharedLibraryPreview:
     def _verify_outgoing_sources(self, source_root: str, events: list[dict], revision: int):
         check = {"source_root": source_root}
         sources = [
-            {"relative_path": event["relative_paths"][0], "expected_hash": event["photo_sha256"]}
-            for event in events
+            {"relative_path": event["relative_paths"][0], "expected_hash": event["photo_sha256"]} for event in events
         ]
         if 1 < len(sources) <= MAX_SOURCE_CHECKS:
             result = self._request({"action": "verify_sources", "sources": sources, **check}, revision)
@@ -791,7 +1024,10 @@ class SharedLibraryPreview:
                 more_baseline = enqueue_baseline_page(connection, outbox_scope)
                 candidates = pending_changes(connection, outbox_scope, limit=8, after=state.get("outbox_cursor"))
                 captured = capture_images(
-                    connection, config["source_path"], device_id, tuple(change.image_id for change in candidates),
+                    connection,
+                    config["source_path"],
+                    device_id,
+                    tuple(change.image_id for change in candidates),
                 )
                 snapshots = {
                     image_id: scoped_snapshot(connection, scope=decision_scope, device_id=device_id, local=photo)
@@ -831,7 +1067,8 @@ class SharedLibraryPreview:
 
         verified = self._verify_outgoing_sources(config["source_path"], events, revision)
         verified_candidates = [
-            (event, receipt) for event, receipt, proof in zip(events, receipts, verified)
+            (event, receipt)
+            for event, receipt, proof in zip(events, receipts, verified)
             if proof.get("status") == "verified" and proof.get("photo_sha256") == event["photo_sha256"]
         ]
 
@@ -855,11 +1092,28 @@ class SharedLibraryPreview:
                         if row and row[0] == captured_revision:
                             current.append((event, receipt))
                     if current:
-                        journal.stage(scope, [event for event, _ in current], local_rows=tuple(row for _, row in current))
+                        journal.stage(
+                            scope, [event for event, _ in current], local_rows=tuple(row for _, row in current)
+                        )
         return bool(verified_candidates or skipped or more_baseline)
 
-    def _review(self, journal, scope, producer, batch, source_path, cases, proposed, device_id, revision,
-                *, decision_scope=None, apply=False, stats=None, manifest=None) -> bool:
+    def _review(
+        self,
+        journal,
+        scope,
+        producer,
+        batch,
+        source_path,
+        cases,
+        proposed,
+        device_id,
+        revision,
+        *,
+        decision_scope=None,
+        apply=False,
+        stats=None,
+        manifest=None,
+    ) -> bool:
         needs_retry = False
         current_positions = journal.latest_photo_positions(scope, producer, batch)
         for position, remote in enumerate(journal.events(scope, producer, batch)):
@@ -886,10 +1140,15 @@ class SharedLibraryPreview:
             relative = matching_source_path(local, remote)
             if relative is None:
                 continue
-            result = self._request({
-                "action": "verify_source", "source_root": source_path,
-                "relative_path": relative, "expected_hash": photo_hash,
-            }, revision)
+            result = self._request(
+                {
+                    "action": "verify_source",
+                    "source_root": source_path,
+                    "relative_path": relative,
+                    "expected_hash": photo_hash,
+                },
+                revision,
+            )
             if not self._current(revision):
                 return False
             if result["status"] != "verified" or result.get("photo_sha256") != photo_hash:
@@ -906,8 +1165,11 @@ class SharedLibraryPreview:
                     with closing(get_conn()) as connection, connection:
                         connection.execute("BEGIN IMMEDIATE" if apply else "BEGIN")
                         fresh = capture_image(connection, source_path, device_id, local.image_id)
-                        if (fresh is None or relative not in fresh.relative_paths
-                                or not self._in_scope(source_path, fresh.relative_paths)):
+                        if (
+                            fresh is None
+                            or relative not in fresh.relative_paths
+                            or not self._in_scope(source_path, fresh.relative_paths)
+                        ):
                             group = producer, photo_hash
                             cases.pop(group, None)
                             proposed.pop(group, None)
@@ -918,27 +1180,50 @@ class SharedLibraryPreview:
                         else:
                             if apply:
                                 applied = apply_unambiguous(
-                                    connection, scope=decision_scope, source_path=source_path, device_id=device_id,
-                                    image_id=local.image_id, remote=remote, verified_hash=photo_hash,
-                                    verified_relative_path=relative, remote_producer=producer, remote_sequence=batch,
+                                    connection,
+                                    scope=decision_scope,
+                                    source_path=source_path,
+                                    device_id=device_id,
+                                    image_id=local.image_id,
+                                    remote=remote,
+                                    verified_hash=photo_hash,
+                                    verified_relative_path=relative,
+                                    remote_producer=producer,
+                                    remote_sequence=batch,
                                 )
                                 local = capture_image(connection, source_path, device_id, local.image_id)
                             plan = compare_for_scope(
-                                connection, scope=decision_scope, device_id=device_id, local=local,
-                                remote=remote, verified_hash=photo_hash,
+                                connection,
+                                scope=decision_scope,
+                                device_id=device_id,
+                                local=local,
+                                remote=remote,
+                                verified_hash=photo_hash,
                             )
                             if apply:
-                                mapped = scoped_snapshot(connection, scope=decision_scope, device_id=device_id, local=local)
+                                mapped = scoped_snapshot(
+                                    connection, scope=decision_scope, device_id=device_id, local=local
+                                )
                                 for issue in plan.conflicts:
                                     if len(issue.local) != 1 or len(issue.shared) != 1:
                                         continue
                                     left, right = issue.local[0], issue.shared[0]
                                     case = build_conflict_case(
-                                        journal, scope, manifest, device_id, producer, mapped,
-                                        left.face_id, right.face_id, verified_hash=photo_hash, verified_relative_path=relative,
+                                        journal,
+                                        scope,
+                                        manifest,
+                                        device_id,
+                                        producer,
+                                        mapped,
+                                        left.face_id,
+                                        right.face_id,
+                                        verified_hash=photo_hash,
+                                        verified_relative_path=relative,
                                     )
                                     if case:
-                                        allowed = is_conflict_person_available(connection, scope=decision_scope, left=left, right=right)
+                                        allowed = is_conflict_person_available(
+                                            connection, scope=decision_scope, left=left, right=right
+                                        )
                                         actionable[left.face_id, right.face_id] = (case, local.image_id, allowed, True)
                 if applied:
                     stats["applied"] = stats.get("applied", 0) + applied
@@ -956,8 +1241,11 @@ class SharedLibraryPreview:
             else:
                 proposed.pop(group_key, None)
             open_faces = [
-                (issue.reason, issue.local[0] if len(issue.local) == 1 else None,
-                 issue.shared[0] if len(issue.shared) == 1 else None)
+                (
+                    issue.reason,
+                    issue.local[0] if len(issue.local) == 1 else None,
+                    issue.shared[0] if len(issue.shared) == 1 else None,
+                )
                 for issue in plan.conflicts
             ]
             open_faces.extend(("unmatched", face, None) for face in plan.unmatched_local if face.decision is not None)
@@ -971,28 +1259,61 @@ class SharedLibraryPreview:
                 continue
             seen = cases[group_key] = []
             for index, (reason, left, right) in enumerate(open_faces):
-                case_id = digest([producer, photo_hash, reason, left.face_id if left else None,
-                                  right.face_id if right else None, index])
+                case_id = digest(
+                    [
+                        producer,
+                        photo_hash,
+                        reason,
+                        left.face_id if left else None,
+                        right.face_id if right else None,
+                        index,
+                    ]
+                )
                 offer = actionable.get((left.face_id, right.face_id)) if left and right else None
                 if offer:
                     offers[case_id] = offer
                 case_revision = offer[0].revision if offer else digest([batch, case_id])
-                has_geometry = all(type(value) is int for value in (local.exif_orientation, local.raw_width, local.raw_height))
+                has_geometry = all(
+                    type(value) is int for value in (local.exif_orientation, local.raw_width, local.raw_height)
+                )
                 if has_geometry:
-                    media[case_id] = (case_revision, {
-                        "action": "conflict_preview", "source_root": source_path, "relative_path": relative,
-                        "expected_hash": photo_hash, "geometry": (local.exif_orientation, local.raw_width, local.raw_height),
-                        "boxes": {key: face.bbox for key, face in (("local", left), ("shared", right)) if face and face.geometry_reliable},
-                    })
-                seen.append({
-                    "id": case_id, "revision": case_revision, "evidence_available": has_geometry,
-                    "subject_id": digest(["photo-conflict-face-v1", photo_hash, sorted((left.face_id, right.face_id))]) if left and right else None,
-                    "can_resolve": offer is not None, "can_keep_local": offer is not None,
-                    "can_use_shared": bool(offer and offer[2]),
-                    "relative_path": relative,
-                    "reason": {"different_decisions": "different_decision", "unverified_person_identity": "different_person"}.get(reason, reason),
-                    "local": _decision(left, self._device), "shared": _decision(right, remote["device_name"]),
-                })
+                    media[case_id] = (
+                        case_revision,
+                        {
+                            "action": "conflict_preview",
+                            "source_root": source_path,
+                            "relative_path": relative,
+                            "expected_hash": photo_hash,
+                            "geometry": (local.exif_orientation, local.raw_width, local.raw_height),
+                            "boxes": {
+                                key: face.bbox
+                                for key, face in (("local", left), ("shared", right))
+                                if face and face.geometry_reliable
+                            },
+                        },
+                    )
+                seen.append(
+                    {
+                        "id": case_id,
+                        "revision": case_revision,
+                        "evidence_available": has_geometry,
+                        "subject_id": digest(
+                            ["photo-conflict-face-v1", photo_hash, sorted((left.face_id, right.face_id))]
+                        )
+                        if left and right
+                        else None,
+                        "can_resolve": offer is not None,
+                        "can_keep_local": offer is not None,
+                        "can_use_shared": bool(offer and offer[2]),
+                        "relative_path": relative,
+                        "reason": {
+                            "different_decisions": "different_decision",
+                            "unverified_person_identity": "different_person",
+                        }.get(reason, reason),
+                        "local": _decision(left, self._device),
+                        "shared": _decision(right, remote["device_name"]),
+                    }
+                )
         return needs_retry
 
     def _reproject_photos(self, journal, scope, producer, photo_hashes, read_state):
@@ -1002,7 +1323,9 @@ class SharedLibraryPreview:
             if latest is not None:
                 pending[producer, latest.batch] = None
 
-    def _project_choices(self, journal, scope, decision_scope, manifest, config, device_id, peer, state, revision) -> bool:
+    def _project_choices(
+        self, journal, scope, decision_scope, manifest, config, device_id, peer, state, revision
+    ) -> bool:
         packets = journal.resolution_packets(scope, state.get("resolution_cursor", 0), limit=1)
         retries = state.setdefault("resolution_retries", {})
         fresh = bool(packets)
@@ -1017,7 +1340,9 @@ class SharedLibraryPreview:
                 state["resolution_cursor"] = sequence
             if entry.producer not in (peer, device_id):
                 return fresh
-            result = self._consume_choice(journal, scope, decision_scope, manifest, config, device_id, peer, entry, revision, state)
+            result = self._consume_choice(
+                journal, scope, decision_scope, manifest, config, device_id, peer, entry, revision, state
+            )
             if result == "retry":
                 retries[sequence] = (entry.producer, entry.batch, entry.position)
                 return fresh
@@ -1034,7 +1359,9 @@ class SharedLibraryPreview:
                 _, _, side, case, _, _, _ = selected
                 branch = case.local_branch if side == "local" else case.peer_branch
                 if entry.event["resolution"]["event_id"] == case.packet(branch.revision)["resolution"]["event_id"]:
-                    message = None if result == "applied" else "Der Fall bleibt offen. Prüfe den aktuellen gemeinsamen Stand."
+                    message = (
+                        None if result == "applied" else "Der Fall bleibt offen. Prüfe den aktuellen gemeinsamen Stand."
+                    )
                     self._finish_choice(revision, selected, message)
                     state.pop("staged_choice", None)
             return True
@@ -1047,7 +1374,9 @@ class SharedLibraryPreview:
         except (OSError, sqlite3.Error):
             logger.exception("Could not initialize the shared library journal")
             with self._lock:
-                self._update(self._revision, status="attention", error="Der lokale Abgleichverlauf konnte nicht geöffnet werden.")
+                self._update(
+                    self._revision, status="attention", error="Der lokale Abgleichverlauf konnte nicht geöffnet werden."
+                )
             return
         last_revision, read_state, cases, proposed = -1, {}, {}, {}
         while not self._stop.is_set():
@@ -1065,13 +1394,24 @@ class SharedLibraryPreview:
                     if write_requested and not read_state.get("writable"):
                         known = request["known_manifest"]
                         initialize = config["initialize_share"] and self._consume_initialization(revision)
-                        probe = self._request({
-                            "action": "probe", "sync_root": config["sync_path"], "allow_writes": True,
-                            "known_manifest": known, "initialize_share": initialize and known is None,
-                            "find_parent": config["source_path"] == config["sync_path"],
-                        }, revision)
+                        probe = self._request(
+                            {
+                                "action": "probe",
+                                "sync_root": config["sync_path"],
+                                "allow_writes": True,
+                                "known_manifest": known,
+                                "initialize_share": initialize and known is None,
+                                "find_parent": config["source_path"] == config["sync_path"],
+                            },
+                            revision,
+                        )
                         if probe.get("status") == "parent_share":
-                            self._update(revision, status="attention", error="In einem übergeordneten Fotoordner gibt es bereits einen gemeinsamen Stand.", parent_source_path=probe["parent"])
+                            self._update(
+                                revision,
+                                status="attention",
+                                error="In einem übergeordneten Fotoordner gibt es bereits einen gemeinsamen Stand.",
+                                parent_source_path=probe["parent"],
+                            )
                             self._wake.wait(3)
                             self._wake.clear()
                             continue
@@ -1105,7 +1445,9 @@ class SharedLibraryPreview:
                             if publication == "discarded":
                                 selected = read_state.pop("staged_choice", None)
                                 if selected is not None:
-                                    self._finish_choice(revision, selected, "Der Fall hat sich vor der Veröffentlichung geändert.")
+                                    self._finish_choice(
+                                        revision, selected, "Der Fall hat sich vor der Veröffentlichung geändert."
+                                    )
                                 self._wake.set()
                             else:
                                 self._update(revision, status="offline", error=None)
@@ -1117,16 +1459,27 @@ class SharedLibraryPreview:
                         batch_number = request["outgoing"]["batch"]
                         _, rows = journal.pending_local_rows(scope, batch_number)
                         request["local_verification"] = {
-                            "path": str(Path(schema.DB_PATH).absolute()), "scope": outbox_scope, "rows": rows,
+                            "path": str(Path(schema.DB_PATH).absolute()),
+                            "scope": outbox_scope,
+                            "rows": rows,
                         }
-                        allowed_to_start = lambda: self._mark_publication_started(journal, scope, outbox_scope, batch_number)
-                    result = self._request({
-                        "action": "exchange", "sync_root": config["sync_path"],
-                        "find_parent": config["source_path"] == config["sync_path"],
-                        "after_device": read_state.get("last_producer", ""),
-                        "audit_cursors": read_state.get("audit_cursors", {}), "allow_writes": publication == "publish",
-                        "reconcile_only": publication == "reconcile", **request,
-                    }, revision, before_start=allowed_to_start)
+                        allowed_to_start = lambda: self._mark_publication_started(
+                            journal, scope, outbox_scope, batch_number
+                        )
+                    result = self._request(
+                        {
+                            "action": "exchange",
+                            "sync_root": config["sync_path"],
+                            "find_parent": config["source_path"] == config["sync_path"],
+                            "after_device": read_state.get("last_producer", ""),
+                            "audit_cursors": read_state.get("audit_cursors", {}),
+                            "allow_writes": publication == "publish",
+                            "reconcile_only": publication == "reconcile",
+                            **request,
+                        },
+                        revision,
+                        before_start=allowed_to_start,
+                    )
                     if not self._current(revision):
                         continue
                     status = result["status"]
@@ -1136,11 +1489,21 @@ class SharedLibraryPreview:
                                 continue
                             journal.accept(scope, device_id, result["batch"], result["digest"])
                             self._drain_receipt(journal, scope, outbox_scope)
-                        peer = read_state.get("approved_peer") or os.environ.get("FACE_MANAGER_SHARED_LIBRARY_TEST_PEER")
+                        peer = read_state.get("approved_peer") or os.environ.get(
+                            "FACE_MANAGER_SHARED_LIBRARY_TEST_PEER"
+                        )
                         if peer:
-                            self._reproject_photos(journal, scope, peer, (
-                                entry["photo_sha256"] for entry in result["batch"]["events"] if entry.get("type") == "photo_snapshot"
-                            ), read_state)
+                            self._reproject_photos(
+                                journal,
+                                scope,
+                                peer,
+                                (
+                                    entry["photo_sha256"]
+                                    for entry in result["batch"]["events"]
+                                    if entry.get("type") == "photo_snapshot"
+                                ),
+                                read_state,
+                            )
                         did_work = True
                     elif status == "received" and writable:
                         producer, batch = result["producer"], result["batch"]
@@ -1165,7 +1528,9 @@ class SharedLibraryPreview:
                         projected = read_state.setdefault("projected", {})
                         pending = read_state.setdefault("pending", {})
                         local_producers = set(request["local_producers"])
-                        remote_producers = {key: tail for key, tail in request["cursor"].items() if key not in local_producers}
+                        remote_producers = {
+                            key: tail for key, tail in request["cursor"].items() if key not in local_producers
+                        }
                         approved_peer = os.environ.get("FACE_MANAGER_SHARED_LIBRARY_TEST_PEER")
                         if self._trusted_share and not approved_peer and len(remote_producers) == 1:
                             approved_peer = next(iter(remote_producers))
@@ -1173,17 +1538,37 @@ class SharedLibraryPreview:
                         apply = writable and set(remote_producers) == {approved_peer}
                         review = {
                             "decision_scope": decision_scope if writable else None,
-                            "apply": apply, "stats": read_state, "manifest": manifest,
+                            "apply": apply,
+                            "stats": read_state,
+                            "manifest": manifest,
                         }
                         if apply:
                             did_work = self._project_choices(
-                                journal, scope, decision_scope, manifest, config, device_id, approved_peer, read_state, revision,
+                                journal,
+                                scope,
+                                decision_scope,
+                                manifest,
+                                config,
+                                device_id,
+                                approved_peer,
+                                read_state,
+                                revision,
                             )
                         for producer, tail in remote_producers.items():
                             next_batch = projected.get(producer, 0) + 1
                             if next_batch <= tail:
-                                needs_retry = self._review(journal, scope, producer, next_batch, config["source_path"],
-                                                           cases, proposed, device_id, revision, **review)
+                                needs_retry = self._review(
+                                    journal,
+                                    scope,
+                                    producer,
+                                    next_batch,
+                                    config["source_path"],
+                                    cases,
+                                    proposed,
+                                    device_id,
+                                    revision,
+                                    **review,
+                                )
                                 if needs_retry:
                                     pending[producer, next_batch] = None
                                 projected[producer] = next_batch
@@ -1192,8 +1577,18 @@ class SharedLibraryPreview:
                         if not did_work and pending:
                             producer, previous_batch = next(iter(pending))
                             del pending[producer, previous_batch]
-                            if self._review(journal, scope, producer, previous_batch, config["source_path"],
-                                            cases, proposed, device_id, revision, **review):
+                            if self._review(
+                                journal,
+                                scope,
+                                producer,
+                                previous_batch,
+                                config["source_path"],
+                                cases,
+                                proposed,
+                                device_id,
+                                revision,
+                                **review,
+                            ):
                                 pending[producer, previous_batch] = None
                         competing_cases = read_state.get("competing_cases", {}) if apply else {}
                         visible = [case for case, _, _ in list(competing_cases.values())[:_MAX_VISIBLE_CASES]]
@@ -1201,44 +1596,89 @@ class SharedLibraryPreview:
                         for group in cases.values():
                             distinct = [case for case in group if case.get("subject_id") not in competing_cases]
                             normal_count += len(distinct)
-                            visible.extend(distinct[:_MAX_VISIBLE_CASES - len(visible)])
+                            visible.extend(distinct[: _MAX_VISIBLE_CASES - len(visible)])
                         with self._lock:
                             if self._current(revision):
                                 choices = {
                                     **read_state.get("choices", {}),
-                                    **{case["id"]: offer for case, offer, _ in competing_cases.values() if case["can_resolve"]},
+                                    **{
+                                        case["id"]: offer
+                                        for case, offer, _ in competing_cases.values()
+                                        if case["can_resolve"]
+                                    },
                                 }
-                                self._visible_choices = {case["id"]: choices[case["id"]] for case in visible if case["id"] in choices} if apply else {}
+                                self._visible_choices = (
+                                    {case["id"]: choices[case["id"]] for case in visible if case["id"] in choices}
+                                    if apply
+                                    else {}
+                                )
                                 media = {
                                     **read_state.get("media", {}),
-                                    **{case["id"]: evidence for case, _, evidence in competing_cases.values() if evidence},
+                                    **{
+                                        case["id"]: evidence
+                                        for case, _, evidence in competing_cases.values()
+                                        if evidence
+                                    },
                                 }
-                                self._visible_media = {case["id"]: media[case["id"]] for case in visible if case["id"] in media}
+                                self._visible_media = {
+                                    case["id"]: media[case["id"]] for case in visible if case["id"] in media
+                                }
                         if writable and config["share_embeddings"] and self.analysis_available():
                             with self._lock:
                                 if self._current(revision) and self._analysis_share is None:
                                     self._analysis_share = ImportShare(
-                                        config["source_path"], config["sync_path"], manifest, device_id, uuid4().hex,
-                                        fresh_reads=os.environ.get("FACE_MANAGER_SHARED_LIBRARY_FRESH_READ_TEST") == "1",
+                                        config["source_path"],
+                                        config["sync_path"],
+                                        manifest,
+                                        device_id,
+                                        uuid4().hex,
+                                        fresh_reads=os.environ.get("FACE_MANAGER_SHARED_LIBRARY_FRESH_READ_TEST")
+                                        == "1",
                                         device_name=self._device,
                                     )
-                        self._update(revision, status="online" if writable else "read_only", conflicts=visible,
-                                     imported_decisions=read_state.get("applied", 0),
-                                     peer_names=sorted(set(read_state.get("peer_names", {}).values()), key=str.casefold),
-                                     concurrent_choices=bool(competing_cases),
-                                     conflict_count=normal_count + len(competing_cases), proposed_count=sum(proposed.values()), error=None,
-                                     parent_source_path=None)
+                        self._update(
+                            revision,
+                            status="online" if writable else "read_only",
+                            conflicts=visible,
+                            imported_decisions=read_state.get("applied", 0),
+                            peer_names=sorted(set(read_state.get("peer_names", {}).values()), key=str.casefold),
+                            concurrent_choices=bool(competing_cases),
+                            conflict_count=normal_count + len(competing_cases),
+                            proposed_count=sum(proposed.values()),
+                            error=None,
+                            parent_source_path=None,
+                        )
                         if writable and not did_work:
                             did_work = apply and self._stage_choice(
-                                journal, scope, outbox_scope, decision_scope, manifest, config, device_id, approved_peer,
-                                read_state, revision,
+                                journal,
+                                scope,
+                                outbox_scope,
+                                decision_scope,
+                                manifest,
+                                config,
+                                device_id,
+                                approved_peer,
+                                read_state,
+                                revision,
                             )
                         if writable and not did_work:
                             did_work = self._stage_local(
-                                journal, scope, outbox_scope, decision_scope, config, device_id, read_state, revision,
+                                journal,
+                                scope,
+                                outbox_scope,
+                                decision_scope,
+                                config,
+                                device_id,
+                                read_state,
+                                revision,
                             )
                     elif status == "parent_share":
-                        self._update(revision, status="attention", error="In einem übergeordneten Fotoordner gibt es bereits einen gemeinsamen Stand.", parent_source_path=result["parent"])
+                        self._update(
+                            revision,
+                            status="attention",
+                            error="In einem übergeordneten Fotoordner gibt es bereits einen gemeinsamen Stand.",
+                            parent_source_path=result["parent"],
+                        )
                     elif status == "stale":
                         did_work = True
                     elif status == "unpublished" and publication == "reconcile":
@@ -1247,7 +1687,11 @@ class SharedLibraryPreview:
                                 continue
                             journal.abandon_attempted(scope, request["outgoing"]["batch"])
                             if (selected := read_state.get("staged_choice")) is not None:
-                                self._finish_choice(revision, selected, "Die Entscheidung konnte nach der Unterbrechung nicht bestätigt werden.")
+                                self._finish_choice(
+                                    revision,
+                                    selected,
+                                    "Die Entscheidung konnte nach der Unterbrechung nicht bestätigt werden.",
+                                )
                             read_state.clear()
                             with closing(get_conn()) as connection, connection:
                                 connection.execute("BEGIN IMMEDIATE")

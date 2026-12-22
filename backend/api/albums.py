@@ -139,9 +139,20 @@ class _AlbumLayoutDraftBody(_AlbumDraftOptions):
     version: Literal[1]
     title: Annotated[str, Field(max_length=72)] | None = None
     subtitle: Annotated[str, Field(max_length=100)] | None = None
-    format: Literal[
-        "a4", "portrait", "square", "square-210", "square-300", "book-landscape", "book-portrait", "book-spread", "custom",
-    ] | None = None
+    format: (
+        Literal[
+            "a4",
+            "portrait",
+            "square",
+            "square-210",
+            "square-300",
+            "book-landscape",
+            "book-portrait",
+            "book-spread",
+            "custom",
+        ]
+        | None
+    ) = None
     foldGuide: bool | None = None
     foldWidth: Annotated[int, Field(ge=4, le=30, multiple_of=2)] | None = None
     dimensions: _AlbumDraftDimensions | None = None
@@ -155,10 +166,13 @@ class _AlbumLayoutDraftBody(_AlbumDraftOptions):
     useViewport: bool | None = None
     viewportSnapshot: _AlbumDraftViewport | None = None
     source: _AlbumDraftSource | None = None
-    transports: dict[
-        Annotated[str, Field(pattern=r"^[0-9]{1,19}:[0-9]{1,19}$")],
-        Literal["car", "train", "plane", "walk", "bike", "boat"],
-    ] | None = None
+    transports: (
+        dict[
+            Annotated[str, Field(pattern=r"^[0-9]{1,19}:[0-9]{1,19}$")],
+            Literal["car", "train", "plane", "walk", "bike", "boat"],
+        ]
+        | None
+    ) = None
     style: Literal["standard", "landscape", "satellite"] | None = None
     showNames: bool | None = None
     showPeriod: bool | None = None
@@ -168,11 +182,16 @@ class _AlbumLayoutDraftBody(_AlbumDraftOptions):
     markerStyle: Literal["standard", "dots", "none"] | None = None
     showPlaceNames: bool | None = None
     showRoute: bool | None = None
-    placeNames: dict[
-        Annotated[str, Field(pattern=r"^[0-9]{1,19}$")],
-        Annotated[str, Field(max_length=60)],
-    ] | None = None
-    stopAnchors: dict[_AlbumDraftStopId, Annotated[list[_AlbumDraftStopId], Field(min_length=1, max_length=8)]] | None = None
+    placeNames: (
+        dict[
+            Annotated[str, Field(pattern=r"^[0-9]{1,19}$")],
+            Annotated[str, Field(max_length=60)],
+        ]
+        | None
+    ) = None
+    stopAnchors: (
+        dict[_AlbumDraftStopId, Annotated[list[_AlbumDraftStopId], Field(min_length=1, max_length=8)]] | None
+    ) = None
     stopOverrides: Annotated[dict[_AlbumDraftStopId, _AlbumDraftStopOverride], Field(max_length=512)] | None = None
 
 
@@ -217,7 +236,7 @@ def _album_call(operation, *args, write=False, **kwargs):
     generation = library.get_generation()
     # The database restore takes the same operation lock before it replaces
     # the library. A write cannot commit into a newly imported database.
-    with (library.write_lock if write else nullcontext()):
+    with library.write_lock if write else nullcontext():
         library.get_generation(generation)
         try:
             result = operation(*args, **kwargs)
@@ -257,7 +276,10 @@ def get_album(album_id: str):
 @router.post("", status_code=201)
 def create_album(data: _AlbumCreateBody):
     return _album_call(
-        albums.create_album, data.name, write=True, **data.photo_kwargs(),
+        albums.create_album,
+        data.name,
+        write=True,
+        **data.photo_kwargs(),
         journey=data.journey.metadata() if data.journey is not None else None,
         layout_draft=data.layout_draft.model_dump(exclude_none=True) if data.layout_draft is not None else None,
     )

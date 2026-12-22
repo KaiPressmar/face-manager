@@ -29,11 +29,19 @@ class FilenameRenamePreviewTest(unittest.TestCase):
         for separator, joiner in (("_", " und "), ("_", ""), ("", " und ")):
             with self.subTest(separator=separator, joiner=joiner):
                 preview = build_person_filename_preview(
-                    "Sommerurlaub.jpg", ["Kai", "Regina"], block_separator=separator, joiner=joiner,
+                    "Sommerurlaub.jpg",
+                    ["Kai", "Regina"],
+                    block_separator=separator,
+                    joiner=joiner,
                 )
-                self.assertIsNone(build_person_filename_preview(
-                    preview["proposed_filename"], ["Kai", "Regina"], block_separator=separator, joiner=joiner,
-                ))
+                self.assertIsNone(
+                    build_person_filename_preview(
+                        preview["proposed_filename"],
+                        ["Kai", "Regina"],
+                        block_separator=separator,
+                        joiner=joiner,
+                    )
+                )
 
     def test_parenthesis_in_base_filename_is_preserved(self):
         preview = build_person_filename_preview(
@@ -158,7 +166,8 @@ class FilenameRenamePrefixPageTest(test_location_aliases.AliasLibraryCase):
         if not missing:
             path.touch()
         image_id = conn.execute(
-            "INSERT INTO image(path,directory,filename) VALUES (?,?,?)", (str(path), str(directory), name),
+            "INSERT INTO image(path,directory,filename) VALUES (?,?,?)",
+            (str(path), str(directory), name),
         ).lastrowid
         conn.execute("INSERT INTO face(image_id,cluster_id) VALUES (?,?)", (image_id, self.cluster))
         locations = [(self.alias_of(path), when) for when in aliases] + [(path, created)]
@@ -175,14 +184,12 @@ class FilenameRenamePrefixPageTest(test_location_aliases.AliasLibraryCase):
     def assert_prefix_is_head(self, spec, offsets, limit=5):
         storage.app_cache.clear()
         with patch.object(filename_rename, "_fetch_filename_rename_candidate_rows") as full_scan:
-            pages = {
-                offset: filename_rename._filename_rename_prefix_page(spec, limit, offset) for offset in offsets
-            }
+            pages = {offset: filename_rename._filename_rename_prefix_page(spec, limit, offset) for offset in offsets}
         full_scan.assert_not_called()
         full = filename_rename._cached_candidate_list(spec)
         for offset, page in pages.items():
             self.assertIsNotNone(page, offset)
-            self.assertEqual(page, full[offset:offset + limit], offset)
+            self.assertEqual(page, full[offset : offset + limit], offset)
         return full
 
     def test_prefix_equals_the_head_of_the_full_list_in_both_directions(self):
@@ -209,8 +216,13 @@ class FilenameRenamePrefixPageTest(test_location_aliases.AliasLibraryCase):
         sub = self.real / "sub"
         with closing(schema.get_conn()) as conn:
             for index in range(12):
-                self.photo(conn, f"sub-{index}.jpg", f"2026-04-{index % 3 + 1:02d}T00:00:00", folder=sub,
-                           missing=index % 4 == 0)
+                self.photo(
+                    conn,
+                    f"sub-{index}.jpg",
+                    f"2026-04-{index % 3 + 1:02d}T00:00:00",
+                    folder=sub,
+                    missing=index % 4 == 0,
+                )
             conn.commit()
         full = self.assert_prefix_is_head(self.spec(), (0, 5), limit=5)
         self.assertFalse([item for item in full if item["path"].endswith(("sub-0.jpg", "sub-4.jpg"))])

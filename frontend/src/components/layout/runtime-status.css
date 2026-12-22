@@ -14,8 +14,14 @@
   font-family: inherit;
 }
 
-.runtime-status__badge-copy strong { color: var(--text); font-size: .875rem; }
-.runtime-status__badge-copy small { color: var(--text-faint); font-size: .75rem; }
+.runtime-status__badge-copy strong {
+  color: var(--text);
+  font-size: 0.875rem;
+}
+.runtime-status__badge-copy small {
+  color: var(--text-faint);
+  font-size: 0.75rem;
+}
 
 .runtime-status__panel {
   margin-top: 8px;
@@ -47,7 +53,7 @@
 
 .runtime-status__timings {
   margin-bottom: 9px;
-  font-size: .875rem;
+  font-size: 0.875rem;
 }
 
 .runtime-status__timings summary {

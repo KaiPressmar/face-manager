@@ -57,8 +57,11 @@ def save_private_npz(path, **arrays):
 
 def photo_paths(source):
     if source.is_dir():
-        return [path.relative_to(source).as_posix() for path in sorted(source.glob("*/*"))
-                if path.is_file() and path.suffix.lower() in PHOTO_SUFFIXES]
+        return [
+            path.relative_to(source).as_posix()
+            for path in sorted(source.glob("*/*"))
+            if path.is_file() and path.suffix.lower() in PHOTO_SUFFIXES
+        ]
     if source.suffix.lower() == ".zip":
         with zipfile.ZipFile(source) as archive:
             return [name for name in archive.namelist() if is_photo_path(name)]
@@ -81,11 +84,11 @@ def select_photos(args, paths):
     repeated = [person for person, names in people.items() if len(names) >= args.min_person_photos]
     singletons = [person for person, names in people.items() if len(names) == 1]
     selected = {}
-    cohort = list(random.permutation(repeated)[:args.sample_identities])
-    cohort.extend(random.permutation(singletons)[:args.sample_singletons])
+    cohort = list(random.permutation(repeated)[: args.sample_identities])
+    cohort.extend(random.permutation(singletons)[: args.sample_singletons])
     for person in cohort:
         names = people[person]
-        selected.update(dict.fromkeys(random.permutation(names)[:args.max_person_photos]))
+        selected.update(dict.fromkeys(random.permutation(names)[: args.max_person_photos]))
     return selected.keys()
 
 
@@ -146,8 +149,7 @@ def centered_embedding(model, pixels):
     height, width = pixels.shape[:2]
     center = np.asarray([width / 2, height / 2])
     boxes, landmarks = model.det_model.detect(pixels)
-    containing_center = np.flatnonzero(np.all(boxes[:, :2] <= center, axis=1)
-                                      & np.all(center <= boxes[:, 2:4], axis=1))
+    containing_center = np.flatnonzero(np.all(boxes[:, :2] <= center, axis=1) & np.all(center <= boxes[:, 2:4], axis=1))
     if len(containing_center) == 0:
         return None
     from insightface.app.common import Face
@@ -163,6 +165,7 @@ def centered_embedding(model, pixels):
 
 def duplicate_hashes(image):
     pixels = np.asarray(image.convert("L").resize((9, 8), Image.Resampling.LANCZOS))
+
     def encode(values):
         return int.from_bytes(np.packbits(values[:, 1:] > values[:, :-1]).tobytes(), "big")
 
@@ -209,6 +212,7 @@ def extract(args):
     skipped = Counter()
     source_manifest = sha256()
     started = perf_counter()
+
     def unique_photos(source):
         for i, (person, name, data) in enumerate(source):
             digest = sha256(data).digest()
@@ -220,8 +224,11 @@ def extract(args):
             try:
                 with Image.open(BytesIO(data)) as image:
                     variants = duplicate_hashes(image)
-                    if any((variant ^ known).bit_count() <= args.dedup_distance
-                           for variant in variants for known in by_person[person]):
+                    if any(
+                        (variant ^ known).bit_count() <= args.dedup_distance
+                        for variant in variants
+                        for known in by_person[person]
+                    ):
                         skipped["perceptual_duplicate"] += 1
                         continue
                     pixels = np.asarray(image.convert("RGB"))
@@ -233,8 +240,11 @@ def extract(args):
 
     selected = None
     if args.sample_identities is not None or args.exclude_prefix:
-        paths = [name for name in photo_paths(args.photos)
-                 if not any(PurePosixPath(name).is_relative_to(prefix) for prefix in args.exclude_prefix)]
+        paths = [
+            name
+            for name in photo_paths(args.photos)
+            if not any(PurePosixPath(name).is_relative_to(prefix) for prefix in args.exclude_prefix)
+        ]
         selected = set(paths) if args.sample_identities is None else select_photos(args, paths)
     source = islice(photos(args.photos, selected), args.max_photos)
     for (i, person, name), embedding in encoded_photos(model, unique_photos(source), args.workers):
@@ -257,29 +267,43 @@ def extract(args):
     if len(np.unique(split)) != 2:
         raise ValueError("Need labeled photos in both identity-disjoint splits")
     metadata = {
-        "dataset": args.dataset, "source_sha256": source_digest, "photo_manifest_sha256": source_manifest.hexdigest(),
-        "weight_sha256": weights, "detector_pixels": args.detector_pixels, "seed": args.seed,
+        "dataset": args.dataset,
+        "source_sha256": source_digest,
+        "photo_manifest_sha256": source_manifest.hexdigest(),
+        "weight_sha256": weights,
+        "detector_pixels": args.detector_pixels,
+        "seed": args.seed,
         "capture_manifest_sha256": file_digest(args.capture_manifest) if args.capture_manifest else None,
         "capture_per_identity": args.capture_per_identity,
         "excluded_prefixes": args.exclude_prefix,
-        "sample_identities": args.sample_identities, "sample_singletons": args.sample_singletons,
-        "min_person_photos": args.min_person_photos, "max_person_photos": args.max_person_photos,
-        "dedup_distance": args.dedup_distance, "embeddings": len(labels), "people": len(identities),
-        "skipped": dict(skipped), "seconds": round(perf_counter() - started, 3),
+        "sample_identities": args.sample_identities,
+        "sample_singletons": args.sample_singletons,
+        "min_person_photos": args.min_person_photos,
+        "max_person_photos": args.max_person_photos,
+        "dedup_distance": args.dedup_distance,
+        "embeddings": len(labels),
+        "people": len(identities),
+        "skipped": dict(skipped),
+        "seconds": round(perf_counter() - started, 3),
     }
-    save_private_npz(args.output, embeddings=np.asarray(embeddings, dtype=np.float32),
-                     person_ids=labels, photo_ids=np.asarray(photo_ids, dtype=np.int32),
-                     capture_ids=np.asarray(capture_ids, dtype=np.int32), split=split,
-                     metadata=np.asarray(json.dumps(metadata)))
+    save_private_npz(
+        args.output,
+        embeddings=np.asarray(embeddings, dtype=np.float32),
+        person_ids=labels,
+        photo_ids=np.asarray(photo_ids, dtype=np.int32),
+        capture_ids=np.asarray(capture_ids, dtype=np.int32),
+        split=split,
+        metadata=np.asarray(json.dumps(metadata)),
+    )
     print(json.dumps(metadata, indent=2))
 
 
 def baseline_labels(module, vectors, threshold):
     clusterer = module.FaceClustering()
-    labels = np.asarray([
-        clusterer.add_and_assign(vector[None, :], threshold, allow_person_matches=False)[0][0]
-        for vector in vectors
-    ], dtype=np.int64)
+    labels = np.asarray(
+        [clusterer.add_and_assign(vector[None, :], threshold, allow_person_matches=False)[0][0] for vector in vectors],
+        dtype=np.int64,
+    )
     labels = module.consolidate_small_clusters(vectors, labels, threshold)
     return module.split_heterogeneous_clusters(vectors, labels, threshold, outlier_threshold=min(1, threshold * 1.12))
 
@@ -314,15 +338,22 @@ def clustering_metrics(person_ids, cluster_ids):
     reviewable_faces = sum(size for size in clusters.values() if size > 1)
     mixed = [cluster for cluster, count in references_per_cluster.items() if count > 1]
     return {
-        "faces": len(person_ids), "identities": len(people), "clusters": len(clusters),
+        "faces": len(person_ids),
+        "identities": len(people),
+        "clusters": len(clusters),
         "singleton_faces": sum(size == 1 for size in clusters.values()),
-        "reviewable_faces": reviewable_faces, "mixed_clusters": len(mixed),
+        "reviewable_faces": reviewable_faces,
+        "mixed_clusters": len(mixed),
         "faces_in_mixed_clusters": sum(clusters[cluster] for cluster in mixed),
         "cross_identity_pairs": predicted_pairs - correct_pairs,
-        "correct_pairs": correct_pairs, "predicted_pairs": predicted_pairs, "same_identity_pairs": same_person_pairs,
-        "pair_precision": ratio(correct_pairs, predicted_pairs), "pair_recall": ratio(correct_pairs, same_person_pairs),
-        "fragmented_multi_photo_identities": sum(people[person] > 1 and count > 1
-                                                for person, count in split_people.items()),
+        "correct_pairs": correct_pairs,
+        "predicted_pairs": predicted_pairs,
+        "same_identity_pairs": same_person_pairs,
+        "pair_precision": ratio(correct_pairs, predicted_pairs),
+        "pair_recall": ratio(correct_pairs, same_person_pairs),
+        "fragmented_multi_photo_identities": sum(
+            people[person] > 1 and count > 1 for person, count in split_people.items()
+        ),
     }
 
 
@@ -353,10 +384,15 @@ def compare(args):
                 if method == "baseline":
                     clusters = baseline_labels(baseline, vectors, args.threshold)
                 else:
-                    clusters = cluster_inbox_faces(vectors, args.threshold,
-                        capture_ids=captures[order], photo_ids=photos[order],
-                        cohesion_threshold=args.cohesion_threshold, outlier_threshold=args.outlier_threshold,
-                        merge_threshold=args.merge_threshold)
+                    clusters = cluster_inbox_faces(
+                        vectors,
+                        args.threshold,
+                        capture_ids=captures[order],
+                        photo_ids=photos[order],
+                        cohesion_threshold=args.cohesion_threshold,
+                        outlier_threshold=args.outlier_threshold,
+                        merge_threshold=args.merge_threshold,
+                    )
                 elapsed = round(perf_counter() - start, 3)
                 partition = clusters[np.argsort(order)]
                 metrics = clustering_metrics(people, partition)
@@ -364,8 +400,14 @@ def compare(args):
                     canonical = partition
                     rows[method] = {**metrics, "seconds": elapsed}
                 else:
-                    order_trials.append({"seed": seed, "pair_recall": metrics["pair_recall"],
-                                         "seconds": elapsed, "changed_pairs": changed_pairs(canonical, partition)})
+                    order_trials.append(
+                        {
+                            "seed": seed,
+                            "pair_recall": metrics["pair_recall"],
+                            "seconds": elapsed,
+                            "changed_pairs": changed_pairs(canonical, partition),
+                        }
+                    )
             if order_trials:
                 rows[method]["alternate_orders"] = order_trials
         result["results"][name] = rows
@@ -435,19 +477,29 @@ def contaminated_profiles(corpus, split, *, seed=76, profile_limit=48, wrong_per
             owners.extend([person] * len(negatives))
             trusted.extend([False] * len(negatives))
             wrong.extend([True] * len(negatives))
-    return {key: np.asarray(value) for key, value in
-            (("row_indices", chosen), ("owner_ids", owners), ("trusted", trusted), ("wrong", wrong))}
+    return {
+        key: np.asarray(value)
+        for key, value in (("row_indices", chosen), ("owner_ids", owners), ("trusted", trusted), ("wrong", wrong))
+    }
 
 
 def contaminate(args):
     corpus = np.load(args.embeddings, allow_pickle=False)
     data = {}
     for split, name in enumerate(SPLIT_NAMES):
-        profiles = contaminated_profiles(corpus, split, seed=args.seed, profile_limit=args.profile_limit,
-                                         wrong_per_profile=args.wrong_per_profile, pair_distance=args.pair_distance)
+        profiles = contaminated_profiles(
+            corpus,
+            split,
+            seed=args.seed,
+            profile_limit=args.profile_limit,
+            wrong_per_profile=args.wrong_per_profile,
+            pair_distance=args.pair_distance,
+        )
         data.update({f"{name}_{key}": value for key, value in profiles.items()})
-        print(f"{name}: {len(profiles['row_indices'])} faces, "
-              f"{len(np.unique(profiles['owner_ids']))} profiles, {int(profiles['wrong'].sum())} wrong assignments")
+        print(
+            f"{name}: {len(profiles['row_indices'])} faces, "
+            f"{len(np.unique(profiles['owner_ids']))} profiles, {int(profiles['wrong'].sum())} wrong assignments"
+        )
     save_private_npz(args.output, **data)
 
 
@@ -462,15 +514,21 @@ def anomaly_metrics(scores, wrong, k=10):
     top = ranked[:k]
     correct = int(wrong[top].sum())
     return {
-        "k": k, "hints_at_k": len(top), "wrong_at_k": correct, "wrong_total": int(wrong.sum()),
-        "precision_at_k": ratio(correct, len(top)), "recall_at_k": ratio(correct, int(wrong.sum())),
-        "hints_total": len(ranked), "wrong_with_hint": int(wrong[ranked].sum()),
+        "k": k,
+        "hints_at_k": len(top),
+        "wrong_at_k": correct,
+        "wrong_total": int(wrong.sum()),
+        "precision_at_k": ratio(correct, len(top)),
+        "recall_at_k": ratio(correct, int(wrong.sum())),
+        "hints_total": len(ranked),
+        "wrong_with_hint": int(wrong[ranked].sum()),
     }
 
 
 def populate_profiles(conn, root, corpus, probes, split, *, unnamed=False):
-    row_ids, owners, trusted, wrong = (probes[f"{split}_{key}"]
-                                         for key in ("row_indices", "owner_ids", "trusted", "wrong"))
+    row_ids, owners, trusted, wrong = (
+        probes[f"{split}_{key}"] for key in ("row_indices", "owner_ids", "trusted", "wrong")
+    )
     embeddings = corpus["embeddings"]
     capture_ids = corpus["capture_ids"]
     owner_rows = {}
@@ -524,8 +582,10 @@ def anomaly_window(review, conn):
         after = result["next_scan_after"]
         if after is None:
             break
-    return sorted(all_items.values(),
-                  key=lambda item: (review.review_hint_rank(item["kind"]), item["faces"][0]["face_id"], item["id"]))
+    return sorted(
+        all_items.values(),
+        key=lambda item: (review.review_hint_rank(item["kind"]), item["faces"][0]["face_id"], item["id"]),
+    )
 
 
 def anomaly_summary(items, known, top_k):
@@ -544,10 +604,14 @@ def anomaly_summary(items, known, top_k):
             wrong_items += wrong_faces == len(faces)
     top_items = min(len(items), top_k)
     metrics = anomaly_metrics(list(score.values()), list(known.values()), top_k)
-    return {**metrics, "genuine_total": len(known) - metrics["wrong_total"],
-            "items_at_k": top_items,
-            "all_wrong_items_at_k": wrong_items, "item_precision_at_k": ratio(wrong_items, top_items),
-            "reasons": {reason: dict(counts) for reason, counts in reasons.items()}}
+    return {
+        **metrics,
+        "genuine_total": len(known) - metrics["wrong_total"],
+        "items_at_k": top_items,
+        "all_wrong_items_at_k": wrong_items,
+        "item_precision_at_k": ratio(wrong_items, top_items),
+        "reasons": {reason: dict(counts) for reason, counts in reasons.items()},
+    }
 
 
 def compare_anomalies(args):
@@ -570,13 +634,18 @@ def compare_anomalies(args):
                     known = populate_profiles(conn, root, corpus, probes, split)
                     methods = {}
                     for method in ("baseline", "candidate"):
-                        disable_pair = (patch.object(review, "_mixed_cluster_pair", return_value=None)
-                                        if method == "baseline" else nullcontext())
+                        disable_pair = (
+                            patch.object(review, "_mixed_cluster_pair", return_value=None)
+                            if method == "baseline"
+                            else nullcontext()
+                        )
                         with disable_pair:
                             started = perf_counter()
                             items = anomaly_window(review, conn)
-                        methods[method] = {**anomaly_summary(items, known, args.top_k),
-                                           "seconds": round(perf_counter() - started, 3)}
+                        methods[method] = {
+                            **anomaly_summary(items, known, args.top_k),
+                            "seconds": round(perf_counter() - started, 3),
+                        }
                     result["results"][split] = {"profile": get_clustering_profile(conn), **methods}
     print(json.dumps(result, indent=2))
 
@@ -586,24 +655,36 @@ def proposal_summary(proposals, known):
     groups = defaultdict(list)
     for person, group in known.values():
         groups[group].append(person is not None)
-    selected = {(face, proposal["person_id"])
-                for proposal in proposals for face in proposal["face_ids"]}
+    selected = {(face, proposal["person_id"]) for proposal in proposals for face in proposal["face_ids"]}
     correct = sum(expected[face] == person for face, person in selected)
-    recommended = {(face, proposal["person_id"]) for proposal in proposals if proposal["recommended"]
-                   for face in proposal["preview_face_ids"]}
+    recommended = {
+        (face, proposal["person_id"])
+        for proposal in proposals
+        if proposal["recommended"]
+        for face in proposal["preview_face_ids"]
+    }
     genuine = sum(person is not None for person in expected.values())
     top = proposals[:10]
     correct_top = sum(all(expected[face] == proposal["person_id"] for face in proposal["face_ids"]) for proposal in top)
-    return {"target_faces": len(expected), "genuine_targets": genuine,
-            "unknown_targets": len(expected) - genuine, "pure_genuine_groups": sum(all(group) for group in groups.values()),
-            "mixed_groups": sum(any(group) and not all(group) for group in groups.values()),
-            "unknown_only_groups": sum(not any(group) for group in groups.values()),
-            "proposal_count": len(proposals), "proposed_faces": len(selected), "correct_proposed_faces": correct,
-            "wrong_proposed_faces": len(selected) - correct, "face_precision": ratio(correct, len(selected)),
-            "genuine_face_recall": ratio(correct, genuine), "recommended_faces": len(recommended),
-            "incorrect_recommended_faces": sum(expected[face] != person for face, person in recommended),
-            "proposals_at_10": len(top), "wholly_correct_proposals_at_10": correct_top,
-            "proposal_precision_at_10": ratio(correct_top, len(top))}
+    return {
+        "target_faces": len(expected),
+        "genuine_targets": genuine,
+        "unknown_targets": len(expected) - genuine,
+        "pure_genuine_groups": sum(all(group) for group in groups.values()),
+        "mixed_groups": sum(any(group) and not all(group) for group in groups.values()),
+        "unknown_only_groups": sum(not any(group) for group in groups.values()),
+        "proposal_count": len(proposals),
+        "proposed_faces": len(selected),
+        "correct_proposed_faces": correct,
+        "wrong_proposed_faces": len(selected) - correct,
+        "face_precision": ratio(correct, len(selected)),
+        "genuine_face_recall": ratio(correct, genuine),
+        "recommended_faces": len(recommended),
+        "incorrect_recommended_faces": sum(expected[face] != person for face, person in recommended),
+        "proposals_at_10": len(top),
+        "wholly_correct_proposals_at_10": correct_top,
+        "proposal_precision_at_10": ratio(correct_top, len(top)),
+    }
 
 
 def measure_proposals(args):
@@ -629,8 +710,10 @@ def measure_proposals(args):
                 proposals, pending, _, reviewable = person_suggestions.get_person_suggestion_snapshot()
                 if pending or not reviewable:
                     raise RuntimeError("The seeded snapshot is not ready for review")
-                result["results"][split] = {**proposal_summary(proposals, known),
-                                           "seconds": round(perf_counter() - started, 3)}
+                result["results"][split] = {
+                    **proposal_summary(proposals, known),
+                    "seconds": round(perf_counter() - started, 3),
+                }
     print(json.dumps(result, indent=2))
 
 
@@ -641,19 +724,34 @@ def main():
     extraction.add_argument("photos", type=Path)
     extraction.add_argument("output", type=Path)
     extraction.add_argument("--dataset", required=True)
-    extraction.add_argument("--weights", required=True, type=Path, help="Directory with the existing buffalo_l ONNX models")
-    extraction.add_argument("--capture-manifest", type=Path, help="Optional JSON map from photo path to capture session")
-    extraction.add_argument("--capture-per-identity", action="store_true",
-                            help="Use one session per person, e.g. images extracted from a single video")
-    extraction.add_argument("--exclude-prefix", action="append", default=[],
-                            help="Exclude an archive preview or index directory, relative to the source")
-    extraction.add_argument("--verify-lfw", action="store_true", help="Require the scikit-learn original LFW archive SHA-256")
+    extraction.add_argument(
+        "--weights", required=True, type=Path, help="Directory with the existing buffalo_l ONNX models"
+    )
+    extraction.add_argument(
+        "--capture-manifest", type=Path, help="Optional JSON map from photo path to capture session"
+    )
+    extraction.add_argument(
+        "--capture-per-identity",
+        action="store_true",
+        help="Use one session per person, e.g. images extracted from a single video",
+    )
+    extraction.add_argument(
+        "--exclude-prefix",
+        action="append",
+        default=[],
+        help="Exclude an archive preview or index directory, relative to the source",
+    )
+    extraction.add_argument(
+        "--verify-lfw", action="store_true", help="Require the scikit-learn original LFW archive SHA-256"
+    )
     extraction.add_argument("--seed", default=76, type=int)
     extraction.add_argument("--detector-pixels", default=320, type=int)
     extraction.add_argument("--threads", default=1, type=int)
     extraction.add_argument("--workers", default=1, type=int)
     extraction.add_argument("--max-photos", type=int)
-    extraction.add_argument("--sample-identities", type=int, help="Sample this many repeat identities at the fixed seed")
+    extraction.add_argument(
+        "--sample-identities", type=int, help="Sample this many repeat identities at the fixed seed"
+    )
     extraction.add_argument("--sample-singletons", default=0, type=int)
     extraction.add_argument("--min-person-photos", default=6, type=int)
     extraction.add_argument("--max-person-photos", default=10, type=int)
@@ -678,13 +776,17 @@ def main():
     contamination.add_argument("--wrong-per-profile", choices=(1, 2), default=1, type=int)
     contamination.add_argument("--pair-distance", default=0.35, type=float)
     contamination.set_defaults(run=contaminate)
-    anomaly = commands.add_parser("compare-anomalies", help="Compare named-profile hints with the mixed pair rule off/on")
+    anomaly = commands.add_parser(
+        "compare-anomalies", help="Compare named-profile hints with the mixed pair rule off/on"
+    )
     anomaly.add_argument("embeddings", type=Path)
     anomaly.add_argument("probes", type=Path)
     anomaly.add_argument("--split", choices=("both", *SPLIT_NAMES), default="both")
     anomaly.add_argument("--top-k", default=10, type=int)
     anomaly.set_defaults(run=compare_anomalies)
-    proposals = commands.add_parser("measure-proposals", help="Evaluate published suggestions for known and unknown faces")
+    proposals = commands.add_parser(
+        "measure-proposals", help="Evaluate published suggestions for known and unknown faces"
+    )
     proposals.add_argument("embeddings", type=Path)
     proposals.add_argument("probes", type=Path)
     proposals.add_argument("--split", choices=("both", *SPLIT_NAMES), default="both")

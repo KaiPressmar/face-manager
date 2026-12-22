@@ -39,14 +39,32 @@ const Sidebar: React.FC<{
   const renderItem = (item: NavItem) => (
     <a
       key={item.page}
-      data-help-anchor={item.page === "review" ? "nav-people" : item.page === "map" ? "nav-map" : item.page === "settings" ? "nav-settings" : undefined}
-      href={navigationHash(item.page === "review" ? { page: "review", reviewView: "directory" } : { page: item.page })}
+      data-help-anchor={
+        item.page === "review"
+          ? "nav-people"
+          : item.page === "map"
+            ? "nav-map"
+            : item.page === "settings"
+              ? "nav-settings"
+              : undefined
+      }
+      href={navigationHash(
+        item.page === "review" ? { page: "review", reviewView: "directory" } : { page: item.page },
+      )}
       className={`neon-card${page === item.page ? " neon-card--active" : ""}`}
       aria-current={page === item.page ? "page" : undefined}
       aria-label={item.label}
       title={item.hint}
       onClick={(event) => {
-        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        if (
+          event.defaultPrevented ||
+          event.button !== 0 ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey ||
+          event.altKey
+        )
+          return;
         event.preventDefault();
         openPage(item);
       }}
@@ -122,22 +140,45 @@ const Sidebar: React.FC<{
             aria-label={secondaryPage ? `Mehr, aktuelle Ansicht: ${secondaryPage.label}` : "Mehr"}
             onClick={() => setMoreOpen((open) => !open)}
           >
-            <span aria-hidden="true">···</span><strong>Mehr</strong>
+            <span aria-hidden="true">···</span>
+            <strong>Mehr</strong>
           </button>
-          <div id="additional-navigation" className="workflow-sidebar__additional" ref={additionalRef}>
+          <div
+            id="additional-navigation"
+            className="workflow-sidebar__additional"
+            ref={additionalRef}
+          >
             <div className="sidebar__section-label">Werkzeuge</div>
             {SECONDARY_ITEMS.map(renderItem)}
             <div className="workflow-sidebar__compact-info">
-              {onShowReleaseNotes ? <button type="button" className="secondary-button" onClick={() => {
-                moreRef.current?.focus();
-                setMoreOpen(false);
-                onShowReleaseNotes();
-              }}>Face Manager {__APP_VERSION__}</button> : <span>Face Manager {__APP_VERSION__}</span>}
-              {onShowUpdate && <button type="button" className="secondary-button" onClick={() => {
-                moreRef.current?.focus();
-                setMoreOpen(false);
-                onShowUpdate();
-              }}>Update verfügbar</button>}
+              {onShowReleaseNotes ? (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => {
+                    moreRef.current?.focus();
+                    setMoreOpen(false);
+                    onShowReleaseNotes();
+                  }}
+                >
+                  Face Manager {__APP_VERSION__}
+                </button>
+              ) : (
+                <span>Face Manager {__APP_VERSION__}</span>
+              )}
+              {onShowUpdate && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => {
+                    moreRef.current?.focus();
+                    setMoreOpen(false);
+                    onShowUpdate();
+                  }}
+                >
+                  Update verfügbar
+                </button>
+              )}
             </div>
           </div>
         </div>

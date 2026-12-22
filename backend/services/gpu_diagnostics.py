@@ -42,16 +42,24 @@ def _run_diagnostic_worker():
                 cwd = None
             elif _PROJECT_ROOT == _UBUNTU_APP_ROOT:
                 command = [
-                    sys.executable, "-I", str(_PROJECT_ROOT / "launch.py"),
-                    "--gpu-diagnostic-worker", str(result_path),
+                    sys.executable,
+                    "-I",
+                    str(_PROJECT_ROOT / "launch.py"),
+                    "--gpu-diagnostic-worker",
+                    str(result_path),
                 ]
                 cwd = None
             else:
                 command = [sys.executable, "-E", "-s", "-m", "backend.services.gpu_diagnostics", str(result_path)]
                 cwd = _PROJECT_ROOT
             completed = subprocess.run(
-                command, cwd=cwd, env=env, timeout=_TIMEOUT_SECONDS,
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                command,
+                cwd=cwd,
+                env=env,
+                timeout=_TIMEOUT_SECONDS,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if completed.returncode or result_path.stat().st_size > _MAX_REPLY_BYTES:
@@ -81,7 +89,11 @@ def run_gpu_diagnostic():
 
 def _check_installed_models():
     from backend.models.face_model import (
-        CPU_PROVIDER, FaceModel, FaceModelUnavailable, ModelWeightsInvalid, _check_accelerated_sessions,
+        CPU_PROVIDER,
+        FaceModel,
+        FaceModelUnavailable,
+        ModelWeightsInvalid,
+        _check_accelerated_sessions,
         get_runtime_provider_details,
     )
 

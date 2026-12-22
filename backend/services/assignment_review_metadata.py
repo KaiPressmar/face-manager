@@ -83,11 +83,14 @@ def initialize_assignment_review_metadata(cur):
         END
     """)
     for table, events in (
-        ("face_assignment_metadata", (
-            ("insert", "AFTER INSERT", "NEW.trusted_person_id IS NOT NULL"),
-            ("update", "AFTER UPDATE OF trusted_person_id", "NEW.trusted_person_id IS NOT OLD.trusted_person_id"),
-            ("delete", "AFTER DELETE", "OLD.trusted_person_id IS NOT NULL"),
-        )),
+        (
+            "face_assignment_metadata",
+            (
+                ("insert", "AFTER INSERT", "NEW.trusted_person_id IS NOT NULL"),
+                ("update", "AFTER UPDATE OF trusted_person_id", "NEW.trusted_person_id IS NOT OLD.trusted_person_id"),
+                ("delete", "AFTER DELETE", "OLD.trusted_person_id IS NOT NULL"),
+            ),
+        ),
         ("face_person_rejection", (("insert", "AFTER INSERT", "1"), ("delete", "AFTER DELETE", "1"))),
     ):
         for name, event, changed in events:
@@ -109,9 +112,12 @@ def initialize_assignment_review_metadata(cur):
 
 
 def assignment_metadata_available(cur) -> bool:
-    return cur.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'face_assignment_metadata'",
-    ).fetchone() is not None
+    return (
+        cur.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'face_assignment_metadata'",
+        ).fetchone()
+        is not None
+    )
 
 
 @contextmanager
@@ -130,44 +136,59 @@ def preserve_metadata_during_regrouping(cur):
 def record_assignment_provenance(cur, face_ids, provenance: str):
     if not face_ids or not assignment_metadata_available(cur):
         return
-    cur.execute("""
+    cur.execute(
+        """
         INSERT INTO face_assignment_metadata(face_id, provenance)
         SELECT value, ? FROM json_each(?) WHERE 1
         ON CONFLICT(face_id) DO UPDATE SET provenance = excluded.provenance
         WHERE face_assignment_metadata.provenance IS NOT excluded.provenance
-    """, (provenance, json.dumps(face_ids)))
+    """,
+        (provenance, json.dumps(face_ids)),
+    )
 
 
 def set_trusted_person(cur, face_ids, person_id: int, trusted: bool):
     if trusted:
-        cur.execute("""
+        cur.execute(
+            """
             INSERT INTO face_assignment_metadata(face_id, trusted_person_id)
             SELECT value, ? FROM json_each(?) WHERE 1
             ON CONFLICT(face_id) DO UPDATE SET trusted_person_id = excluded.trusted_person_id
             WHERE face_assignment_metadata.trusted_person_id IS NOT excluded.trusted_person_id
-        """, (person_id, json.dumps(face_ids)))
+        """,
+            (person_id, json.dumps(face_ids)),
+        )
         clear_person_rejection(cur, face_ids, person_id)
     else:
-        cur.execute("""
+        cur.execute(
+            """
             UPDATE face_assignment_metadata SET trusted_person_id = NULL
             WHERE trusted_person_id = ? AND face_id IN (SELECT value FROM json_each(?))
-        """, (person_id, json.dumps(face_ids)))
+        """,
+            (person_id, json.dumps(face_ids)),
+        )
 
 
 def record_person_rejection(cur, face_ids, person_id: int):
-    cur.execute("""
+    cur.execute(
+        """
         INSERT OR IGNORE INTO face_person_rejection(face_id, person_id)
         SELECT value, ? FROM json_each(?)
-    """, (person_id, json.dumps(face_ids)))
+    """,
+        (person_id, json.dumps(face_ids)),
+    )
     set_trusted_person(cur, face_ids, person_id, False)
 
 
 def clear_person_rejection(cur, face_ids, person_id: int):
     if not face_ids or not assignment_metadata_available(cur):
         return
-    cur.execute("""
+    cur.execute(
+        """
         DELETE FROM face_person_rejection WHERE person_id = ? AND face_id IN (SELECT value FROM json_each(?))
-    """, (person_id, json.dumps(face_ids)))
+    """,
+        (person_id, json.dumps(face_ids)),
+    )
 
 
 def enforce_unnamed_pair_separations(cur, cluster_ids, *, movable_face_ids):
@@ -175,7 +196,8 @@ def enforce_unnamed_pair_separations(cur, cluster_ids, *, movable_face_ids):
     if not cluster_ids or not movable_face_ids or not _pair_separation_available(cur):
         return
     movable = set(movable_face_ids)
-    conflicts = cur.execute("""
+    conflicts = cur.execute(
+        """
         SELECT a.id, b.id
         FROM face_pair_separation s
         JOIN face a ON a.id = s.first_face_id
@@ -184,7 +206,9 @@ def enforce_unnamed_pair_separations(cur, cluster_ids, *, movable_face_ids):
         WHERE c.person_id IS NULL AND a.review_status = 'active' AND b.review_status = 'active'
           AND c.id IN (SELECT value FROM json_each(?))
         ORDER BY a.id, b.id
-    """, (json.dumps(list(cluster_ids)),)).fetchall()
+    """,
+        (json.dumps(list(cluster_ids)),),
+    ).fetchall()
     isolated = set()
     for first, second in conflicts:
         if first in isolated or second in isolated:
@@ -200,17 +224,23 @@ def clear_unnamed_pair_separations(cur, face_ids):
     if len(face_ids) < 2 or not _pair_separation_available(cur):
         return
     selection = json.dumps(list(face_ids))
-    cur.execute("""
+    cur.execute(
+        """
         DELETE FROM face_pair_separation
         WHERE first_face_id IN (SELECT value FROM json_each(?))
           AND second_face_id IN (SELECT value FROM json_each(?))
-    """, (selection, selection))
+    """,
+        (selection, selection),
+    )
 
 
 def _pair_separation_available(cur):
-    return cur.execute("""
+    return (
+        cur.execute("""
         SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'face_pair_separation'
-    """).fetchone() is not None
+    """).fetchone()
+        is not None
+    )
 
 
 def dismiss_evidence(fingerprint: str) -> bool:
@@ -218,6 +248,10 @@ def dismiss_evidence(fingerprint: str) -> bool:
     if not isinstance(fingerprint, str) or not fingerprint.strip() or len(fingerprint) > 256:
         raise ValueError("Der Prüffall konnte nicht erkannt werden.")
     with closing(get_conn()) as conn, conn:
-        return conn.execute(
-            "INSERT OR IGNORE INTO assignment_review_dismissal(fingerprint) VALUES (?)", (fingerprint,),
-        ).rowcount > 0
+        return (
+            conn.execute(
+                "INSERT OR IGNORE INTO assignment_review_dismissal(fingerprint) VALUES (?)",
+                (fingerprint,),
+            ).rowcount
+            > 0
+        )

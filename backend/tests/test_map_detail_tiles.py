@@ -27,7 +27,9 @@ class MapDetailTilesTest(unittest.TestCase):
     @patch.object(tiles, "build_opener")
     def test_raster_tiles_get_the_expected_geographic_bbox_and_safe_headers(self, opener):
         jpeg = b"\xff\xd8\xffpreview"
-        opener.return_value.open.return_value = ProviderResponse(jpeg, "image/jpeg", **{"Cache-Control": "public, max-age=1800"})
+        opener.return_value.open.return_value = ProviderResponse(
+            jpeg, "image/jpeg", **{"Cache-Control": "public, max-age=1800"}
+        )
 
         result = get_map_detail_tile("satellite", 2, 4, 1)
         self.assertEqual(result.body, jpeg)
@@ -42,7 +44,9 @@ class MapDetailTilesTest(unittest.TestCase):
         self.assertEqual(query["SRS"], ["EPSG:4326"])
         self.assertEqual(query["BBOX"], ["0,0,45,45"])
         self.assertEqual(query["WIDTH"], ["256"])
-        self.assertEqual({key.lower() for key, _ in request.header_items()}, {"user-agent", "accept", "accept-encoding"})
+        self.assertEqual(
+            {key.lower() for key, _ in request.header_items()}, {"user-agent", "accept", "accept-encoding"}
+        )
         self.assertEqual(opener.return_value.open.call_args.kwargs["timeout"], 5)
         redirect_handler = opener.call_args.args[0]
         self.assertIsNone(redirect_handler.redirect_request(None, None, 302, "Found", {}, "https://elsewhere.invalid"))
@@ -51,8 +55,12 @@ class MapDetailTilesTest(unittest.TestCase):
     def test_print_blocks_request_larger_satellite_images_within_native_resolution(self, opener):
         jpeg = b"\xff\xd8\xffpreview"
         opener.return_value.open.return_value = ProviderResponse(jpeg, "image/jpeg")
-        for source, zoom, pixels in (("satellite", 12, 1024), ("satellite", 11, 768),
-                                     ("landscape", 11, 1024), ("street", 11, 1024)):
+        for source, zoom, pixels in (
+            ("satellite", 12, 1024),
+            ("satellite", 11, 768),
+            ("landscape", 11, 1024),
+            ("street", 11, 1024),
+        ):
             with self.assertRaises(HTTPException) as failure:
                 get_map_detail_tile(source, zoom, 0, 0, pixels)
             self.assertEqual(failure.exception.status_code, 422)
@@ -66,25 +74,39 @@ class MapDetailTilesTest(unittest.TestCase):
     def test_vector_gzip_is_decompressed_with_a_size_limit(self, opener):
         vector_bytes = b"\x1a\x03map"
         provider = opener.return_value.open
-        provider.return_value = ProviderResponse(compress(vector_bytes), "application/x-protobuf", **{
-            "Content-Encoding": "gzip", "Cache-Control": "no-store",
-        })
+        provider.return_value = ProviderResponse(
+            compress(vector_bytes),
+            "application/x-protobuf",
+            **{
+                "Content-Encoding": "gzip",
+                "Cache-Control": "no-store",
+            },
+        )
         result = get_map_detail_tile("street", 14, 8192, 4000)
         self.assertEqual(result.body, vector_bytes)
         self.assertEqual(result.headers["content-type"], "application/vnd.mapbox-vector-tile")
         self.assertNotIn("content-encoding", result.headers)
         self.assertEqual(result.headers["cache-control"], "private, no-store")
-        self.assertEqual(provider.call_args.args[0].full_url, "https://tiles.openfreemap.org/planet/latest/14/8192/4000.pbf")
+        self.assertEqual(
+            provider.call_args.args[0].full_url, "https://tiles.openfreemap.org/planet/latest/14/8192/4000.pbf"
+        )
 
-        provider.return_value = ProviderResponse(compress(b"x" * 129), "application/x-protobuf", **{"Content-Encoding": "gzip"})
+        provider.return_value = ProviderResponse(
+            compress(b"x" * 129), "application/x-protobuf", **{"Content-Encoding": "gzip"}
+        )
         with patch.object(tiles, "_MAX_TILE_BYTES", 128), self.assertRaises(HTTPException) as failure:
             get_map_detail_tile("street", 14, 8192, 4000)
         self.assertEqual(failure.exception.status_code, 502)
 
     @patch.object(tiles, "build_opener")
     def test_invalid_tiles_and_capacity_rejection_never_contact_provider(self, opener):
-        for args in (("street", 14, 16384, 0), ("satellite", 14, 0, 0), ("landscape", 14, 0, 16384),
-                     ("landscape", 14, -1, 0), ("absolute-url", 0, 0, 0)):
+        for args in (
+            ("street", 14, 16384, 0),
+            ("satellite", 14, 0, 0),
+            ("landscape", 14, 0, 16384),
+            ("landscape", 14, -1, 0),
+            ("absolute-url", 0, 0, 0),
+        ):
             with self.subTest(args=args), self.assertRaises(HTTPException) as failure:
                 get_map_detail_tile(*args)
             self.assertEqual(failure.exception.status_code, 422)

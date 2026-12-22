@@ -1,12 +1,27 @@
-import React, { Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FaceImage, fetchImageDetail, fetchImages, fetchImportQueue, ImagePage, type AutoClusterTaskState, type ImportQueueState } from "../../utils/api";
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  FaceImage,
+  fetchImageDetail,
+  fetchImages,
+  fetchImportQueue,
+  ImagePage,
+  type AutoClusterTaskState,
+  type ImportQueueState,
+} from "../../utils/api";
 import { parseNavigationHash } from "../../utils/navigation";
 import type { GeoPhotoSelection } from "../../utils/geoPhotoSelection";
 import LibraryFilterBar from "../shared/LibraryFilterBar";
-import ImageGrid, {
-  type FaceOverlayMode,
-  type ImageGridSize,
-} from "./ImageGrid";
+import ImageGrid, { type FaceOverlayMode, type ImageGridSize } from "./ImageGrid";
 import PhotoTimelineFilter, { monthLabel } from "./PhotoTimelineFilter";
 import { SELECT_ALL_CAP, useSelectAllPhotos, type PhotoListQuery } from "./useSelectAllPhotos";
 import ConfirmActionDialog from "../shared/ConfirmActionDialog";
@@ -16,7 +31,12 @@ import { countWithLabel } from "../../utils/germanFormatting";
 import FolderFilterModal from "../shared/FolderFilterModal";
 import FolderPickerModal from "../shared/FolderPickerModal";
 import AlbumPickerDialog, { AlbumLibraryDialog } from "../shared/AlbumPickerDialog";
-import { removePhotoAlbumImages, updatePhotoAlbum, usePhotoAlbums, type PhotoAlbum } from "../../utils/photoAlbums";
+import {
+  removePhotoAlbumImages,
+  updatePhotoAlbum,
+  usePhotoAlbums,
+  type PhotoAlbum,
+} from "../../utils/photoAlbums";
 import { subscribeToConnectionStatus, subscribeToTopic } from "../../utils/events";
 import { workspaceLayoutScale } from "../../utils/workspaceZoom";
 import type { NavigateToFaceGroup } from "./FaceOverlay";
@@ -72,13 +92,24 @@ interface PhotoWorkspace {
 }
 
 /** A jump on the timeline: the list starts at `offset` instead of the first photo of the query. */
-interface PhotoJump { queryKey: string; offset: number; month: string | null }
+interface PhotoJump {
+  queryKey: string;
+  offset: number;
+  month: string | null;
+}
 
-type PhotoWorkspacePosition = Pick<PhotoWorkspace, "queryKey" | "loadedCount" | "scrollTop" | "selection">;
+type PhotoWorkspacePosition = Pick<
+  PhotoWorkspace,
+  "queryKey" | "loadedCount" | "scrollTop" | "selection"
+>;
 type AlbumStatus = { text: string; error?: boolean; action?: { label: string; run: () => void } };
 type PhotoRefresh = "import-progress" | "import-completed" | "full";
 type PhotoLibraryUpdate = { reason?: string; source?: "import" | "recluster" };
-const REFRESH_PRIORITY: Record<PhotoRefresh, number> = { "import-progress": 1, "import-completed": 2, full: 3 };
+const REFRESH_PRIORITY: Record<PhotoRefresh, number> = {
+  "import-progress": 1,
+  "import-completed": 2,
+  full: 3,
+};
 type ReclusterStatus = NonNullable<AutoClusterTaskState["task"]>["status"];
 const reclusterStopped = (status?: ReclusterStatus) =>
   status === "paused" || status === "completed" || status === "cancelled" || status === "failed";
@@ -86,9 +117,15 @@ const reclusterStopped = (status?: ReclusterStatus) =>
 function applyImageGeometry(image: FaceImage, geometry?: ResolvedImageGeometry): FaceImage {
   if (!geometry || (image.image_width && image.image_height)) return image;
   const { source, detail } = geometry;
-  if (source.image_path !== image.image_path || source.content_hash !== image.content_hash ||
-      detail.id !== image.id || detail.content_hash !== image.content_hash ||
-      !detail.image_width || !detail.image_height) return image;
+  if (
+    source.image_path !== image.image_path ||
+    source.content_hash !== image.content_hash ||
+    detail.id !== image.id ||
+    detail.content_hash !== image.content_hash ||
+    !detail.image_width ||
+    !detail.image_height
+  )
+    return image;
 
   const originalFaces = new Map(source.faces.map((face) => [face.id, face]));
   const orientedFaces = new Map(detail.faces.map((face) => [face.id, face]));
@@ -97,13 +134,33 @@ function applyImageGeometry(image: FaceImage, geometry?: ResolvedImageGeometry):
   const faces = image.faces.flatMap((face) => {
     const original = originalFaces.get(face.id);
     const oriented = orientedFaces.get(face.id);
-    if (!original || !oriented || original.bbox_x !== face.bbox_x || original.bbox_y !== face.bbox_y ||
-        original.bbox_w !== face.bbox_w || original.bbox_h !== face.bbox_h) return [];
-    return [{ ...face, bbox_x: oriented.bbox_x, bbox_y: oriented.bbox_y, bbox_w: oriented.bbox_w, bbox_h: oriented.bbox_h }];
+    if (
+      !original ||
+      !oriented ||
+      original.bbox_x !== face.bbox_x ||
+      original.bbox_y !== face.bbox_y ||
+      original.bbox_w !== face.bbox_w ||
+      original.bbox_h !== face.bbox_h
+    )
+      return [];
+    return [
+      {
+        ...face,
+        bbox_x: oriented.bbox_x,
+        bbox_y: oriented.bbox_y,
+        bbox_w: oriented.bbox_w,
+        bbox_h: oriented.bbox_h,
+      },
+    ];
   });
-  return faces.length === image.faces.length ? {
-    ...image, image_width: detail.image_width, image_height: detail.image_height, faces,
-  } : image;
+  return faces.length === image.faces.length
+    ? {
+        ...image,
+        image_width: detail.image_width,
+        image_height: detail.image_height,
+        faces,
+      }
+    : image;
 }
 
 // A photo outside the loaded window can still belong to the selection.
@@ -149,15 +206,23 @@ interface PeoplePageProps {
 
 const MONTH_PICK_YEARS = 41;
 const monthNames = Array.from({ length: 12 }, (_, month) =>
-  new Date(2000, month, 1).toLocaleDateString("de-DE", { month: "long" }));
+  new Date(2000, month, 1).toLocaleDateString("de-DE", { month: "long" }),
+);
 
 /** Calendar month as an inclusive range of ISO days. */
 function monthRange(year: number, month: number) {
   const pad = (value: number) => String(value).padStart(2, "0");
-  return { from: `${year}-${pad(month)}-01`, to: `${year}-${pad(month)}-${pad(new Date(year, month, 0).getDate())}` };
+  return {
+    from: `${year}-${pad(month)}-01`,
+    to: `${year}-${pad(month)}-${pad(new Date(year, month, 0).getDate())}`,
+  };
 }
 
-function PhotoDateFilter({ from, to, onApply }: {
+function PhotoDateFilter({
+  from,
+  to,
+  onApply,
+}: {
   from?: string;
   to?: string;
   onApply: (from?: string, to?: string) => void;
@@ -176,46 +241,104 @@ function PhotoDateFilter({ from, to, onApply }: {
   };
   return (
     <details ref={details} className="filter-bar__view library-date-filter">
-      <summary className="filter-bar__control" data-help-anchor="photo-dates">Zeitraum</summary>
-      <form key={`${from ?? ""}/${to ?? ""}`} className="library-date-filter__form" onChange={() => setRangeError(false)} onSubmit={(event) => {
-        event.preventDefault();
-        const data = new FormData(event.currentTarget);
-        const start = String(data.get("from") ?? "");
-        const end = String(data.get("to") ?? "");
-        if (start && end && start > end) {
-          setRangeError(true);
-          return;
-        }
-        onApply(start || undefined, end || undefined);
-        details.current?.querySelector("summary")?.focus();
-        if (details.current) details.current.open = false;
-      }}>
-        <label>Aufgenommen ab <input type="date" name="from" defaultValue={from} aria-invalid={rangeError || undefined} aria-describedby={rangeError ? errorId : undefined} /></label>
-        <label>Aufgenommen bis <input type="date" name="to" defaultValue={to} aria-invalid={rangeError || undefined} aria-describedby={rangeError ? errorId : undefined} /></label>
-        <button type="submit" className="secondary-button">Zeitraum anwenden</button>
-        {rangeError && <p role="alert" id={errorId}>Das Enddatum muss am oder nach dem Startdatum liegen.</p>}
+      <summary className="filter-bar__control" data-help-anchor="photo-dates">
+        Zeitraum
+      </summary>
+      <form
+        key={`${from ?? ""}/${to ?? ""}`}
+        className="library-date-filter__form"
+        onChange={() => setRangeError(false)}
+        onSubmit={(event) => {
+          event.preventDefault();
+          const data = new FormData(event.currentTarget);
+          const start = String(data.get("from") ?? "");
+          const end = String(data.get("to") ?? "");
+          if (start && end && start > end) {
+            setRangeError(true);
+            return;
+          }
+          onApply(start || undefined, end || undefined);
+          details.current?.querySelector("summary")?.focus();
+          if (details.current) details.current.open = false;
+        }}
+      >
+        <label>
+          Aufgenommen ab{" "}
+          <input
+            type="date"
+            name="from"
+            defaultValue={from}
+            aria-invalid={rangeError || undefined}
+            aria-describedby={rangeError ? errorId : undefined}
+          />
+        </label>
+        <label>
+          Aufgenommen bis{" "}
+          <input
+            type="date"
+            name="to"
+            defaultValue={to}
+            aria-invalid={rangeError || undefined}
+            aria-describedby={rangeError ? errorId : undefined}
+          />
+        </label>
+        <button type="submit" className="secondary-button">
+          Zeitraum anwenden
+        </button>
+        {rangeError && (
+          <p role="alert" id={errorId}>
+            Das Enddatum muss am oder nach dem Startdatum liegen.
+          </p>
+        )}
         <fieldset className="library-date-filter__month">
           <legend>Nur Monat anzeigen (nach Aufnahmedatum)</legend>
-          <label>Monat
-            <select value={pickMonth} onChange={(event) => setPickMonth(Number(event.target.value))}>
-              {monthNames.map((name, index) => <option key={name} value={index + 1}>{name}</option>)}
+          <label>
+            Monat
+            <select
+              value={pickMonth}
+              onChange={(event) => setPickMonth(Number(event.target.value))}
+            >
+              {monthNames.map((name, index) => (
+                <option key={name} value={index + 1}>
+                  {name}
+                </option>
+              ))}
             </select>
           </label>
-          <label>Jahr
+          <label>
+            Jahr
             <select value={pickYear} onChange={(event) => setPickYear(Number(event.target.value))}>
-              {Array.from({ length: MONTH_PICK_YEARS }, (_, index) => now.getFullYear() - index).map((year) =>
-                <option key={year} value={year}>{year}</option>)}
+              {Array.from(
+                { length: MONTH_PICK_YEARS },
+                (_, index) => now.getFullYear() - index,
+              ).map((year) => (
+                <option key={year} value={year}>
+                  {year}
+                </option>
+              ))}
             </select>
           </label>
-          <button type="button" className="secondary-button" onClick={applyMonth}>Nur diesen Monat anzeigen</button>
+          <button type="button" className="secondary-button" onClick={applyMonth}>
+            Nur diesen Monat anzeigen
+          </button>
         </fieldset>
       </form>
     </details>
   );
 }
 
-const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmptyChange, onNavigateToCluster, onOpenPeople,
-  geoSelection, onChangeGeoSelection, onOpenAlbumMap, onOpenPhotoMap, onManageFolders }) => {
+const PeoplePage: React.FC<PeoplePageProps> = ({
+  active,
+  suspended,
+  onLibraryEmptyChange,
+  onNavigateToCluster,
+  onOpenPeople,
+  geoSelection,
+  onChangeGeoSelection,
+  onOpenAlbumMap,
+  onOpenPhotoMap,
+  onManageFolders,
+}) => {
   const [images, setImages] = useState<FaceImage[]>([]);
   const [availablePersons, setAvailablePersons] = useState<string[]>([]);
   // A link from a profile (`#/bilder/person/<Name>`) opens the list with that person preselected.
@@ -248,7 +371,11 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
   const [showVisualSearch, setShowVisualSearch] = useState(false);
   const [showSemanticSearch, setShowSemanticSearch] = useState(false);
   const [albumPickerIds, setAlbumPickerIds] = useState<readonly number[] | null>(null);
-  const [albumRemoval, setAlbumRemoval] = useState<{ albumId: string; name: string; ids: number[] } | null>(null);
+  const [albumRemoval, setAlbumRemoval] = useState<{
+    albumId: string;
+    name: string;
+    ids: number[];
+  } | null>(null);
   const albumLibraryButton = useRef<HTMLButtonElement>(null);
   const albumSelectionButton = useRef<HTMLButtonElement>(null);
   const albumSelectionToolbar = useRef<HTMLDivElement>(null);
@@ -264,13 +391,21 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
   const [albumStatus, setAlbumStatus] = useState<AlbumStatus>();
   const [albumPending, setAlbumPending] = useState(false);
   const albumMutation = useRef(false);
-  const { albums, loading: albumsLoading, error: albumsError, reload: reloadAlbums } = usePhotoAlbums(active);
+  const {
+    albums,
+    loading: albumsLoading,
+    error: albumsError,
+    reload: reloadAlbums,
+  } = usePhotoAlbums(active);
   const albumId = geoSelection?.album_id;
   const activeAlbum = albums.find((album) => album.id === albumId);
   const favoritesOnly = Boolean(geoSelection?.favorites_only);
   // Archived faces are hidden unless explicitly filtered for.
   const [faceStatuses, setFaceStatuses] = useState<string[]>([]);
-  const { values: { image_grid_size: imageGridSize, photo_face_overlay_mode: faceOverlayMode }, setPreference } = useUiPreferences();
+  const {
+    values: { image_grid_size: imageGridSize, photo_face_overlay_mode: faceOverlayMode },
+    setPreference,
+  } = useUiPreferences();
   const [queryRevision, setQueryRevision] = useState(0);
   const [libraryGridRevision, setLibraryGridRevision] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
@@ -287,21 +422,47 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
   const newPhotosRef = useRef(0);
   const showNewPhotos = useRef(false);
   const galleryOpen = useRef(false);
-  const onGalleryOpenChange = useCallback((open: boolean) => { galleryOpen.current = open; }, []);
+  const onGalleryOpenChange = useCallback((open: boolean) => {
+    galleryOpen.current = open;
+  }, []);
   // Unfiltered library size, so the bar can say "162 von 3.000".
   const [libraryTotal, setLibraryTotal] = useState<number | null>(null);
   const [groupingMode, setGroupingMode] = useState<ImageGroupingMode>("date");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
   const [displayedQueryKey, setDisplayedQueryKey] = useState("");
   const [jump, setJump] = useState<PhotoJump>();
-  const photoQuery = useMemo<PhotoListQuery>(() => ({
-    folders: selectedFolders, persons: selectedPersons, faceStatuses, selection: geoSelection, search: photoSearch,
-    sortBy: groupingMode, sortDirection,
-  }), [faceStatuses, geoSelection, groupingMode, photoSearch, selectedFolders, selectedPersons, sortDirection]);
+  const photoQuery = useMemo<PhotoListQuery>(
+    () => ({
+      folders: selectedFolders,
+      persons: selectedPersons,
+      faceStatuses,
+      selection: geoSelection,
+      search: photoSearch,
+      sortBy: groupingMode,
+      sortDirection,
+    }),
+    [
+      faceStatuses,
+      geoSelection,
+      groupingMode,
+      photoSearch,
+      selectedFolders,
+      selectedPersons,
+      sortDirection,
+    ],
+  );
   // Keep the key format used by remembered workspace positions.
   const filterQueryKey = useMemo(() => {
     const { selection, search, folders, persons, faceStatuses, sortBy, sortDirection } = photoQuery;
-    return JSON.stringify({ folders, persons, faceStatuses, geoSelection: selection, photoSearch: search, sortBy, sortDirection });
+    return JSON.stringify({
+      folders,
+      persons,
+      faceStatuses,
+      geoSelection: selection,
+      photoSearch: search,
+      sortBy,
+      sortDirection,
+    });
   }, [photoQuery]);
   // After a jump on the timeline the list starts at `baseOffset`: images[0] is photo #baseOffset of the query.
   // The jump only applies to the filters it was made for.
@@ -309,8 +470,15 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
   const requestedQueryKey = baseOffset ? `${filterQueryKey}#${baseOffset}` : filterQueryKey;
   const searchResultsPending = displayedPhotoSearch !== photoSearchDraft.trim();
   const staleResults = searchResultsPending || displayedQueryKey !== requestedQueryKey;
-  const { progress: selectAllProgress, cancel: cancelSelectAll, selectAll } =
-    useSelectAllPhotos(photoQuery, requestedQueryKey, active && photoSelectionActive && !staleResults);
+  const {
+    progress: selectAllProgress,
+    cancel: cancelSelectAll,
+    selectAll,
+  } = useSelectAllPhotos(
+    photoQuery,
+    requestedQueryKey,
+    active && photoSelectionActive && !staleResults,
+  );
   const latestQueryRef = useRef(0);
   const queryRequestRef = useRef<AbortController | null>(null);
   const loadMoreRequestRef = useRef(0);
@@ -329,7 +497,12 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
   const resolvedGeometryRef = useRef(new Map<number, ResolvedImageGeometry>());
   const queryKeyRef = useRef("");
   const pageHeaderRef = useRef<HTMLElement | null>(null);
-  const refreshAnchorRef = useRef<{ scroller: HTMLElement; imageId: string; offset: number; requestId: number }>();
+  const refreshAnchorRef = useRef<{
+    scroller: HTMLElement;
+    imageId: string;
+    offset: number;
+    requestId: number;
+  }>();
   const pendingResume = useRef<PhotoWorkspacePosition>();
   const loadedResume = useRef<{ position: PhotoWorkspacePosition; requestId: number }>();
   const liveRefreshTimerRef = useRef<number | null>(null);
@@ -364,7 +537,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
     selectionViewAnchor.current = undefined;
     const card = anchor.scroller.querySelector<HTMLElement>(`[data-image-id="${anchor.imageId}"]`);
     if (!card) return;
-    const offset = (card.getBoundingClientRect().top - anchor.scroller.getBoundingClientRect().top) / workspaceLayoutScale();
+    const offset =
+      (card.getBoundingClientRect().top - anchor.scroller.getBoundingClientRect().top) /
+      workspaceLayoutScale();
     anchor.scroller.scrollTop += offset - anchor.offset;
   }, [photoSelectionActive]);
 
@@ -373,9 +548,11 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
     const viewport = toolbar?.closest<HTMLElement>(".page-content");
     if (!active || !photoSelectionActive || !toolbar || !viewport) return;
 
-    const measure = () => viewport.style.setProperty("--photo-selection-height", `${toolbar.offsetHeight}px`);
+    const measure = () =>
+      viewport.style.setProperty("--photo-selection-height", `${toolbar.offsetHeight}px`);
     measure();
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+    const observer =
+      typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
     observer?.observe(toolbar);
     return () => {
       observer?.disconnect();
@@ -397,19 +574,30 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
   }, []);
 
   const { checkpoint } = useWorkspaceNavigation<PhotoWorkspace>("people", {
-    captureScrollTop: () => pendingResume.current?.queryKey === requestedQueryKey
-      ? pendingResume.current.scrollTop : undefined,
+    captureScrollTop: () =>
+      pendingResume.current?.queryKey === requestedQueryKey
+        ? pendingResume.current.scrollTop
+        : undefined,
     capture: () => {
-      const resume = pendingResume.current?.queryKey === requestedQueryKey ? pendingResume.current : undefined;
+      const resume =
+        pendingResume.current?.queryKey === requestedQueryKey ? pendingResume.current : undefined;
       return {
-        folders: selectedFolders, persons: selectedPersons, statuses: faceStatuses,
+        folders: selectedFolders,
+        persons: selectedPersons,
+        statuses: faceStatuses,
         photoSearch: photoSearchDraft,
-        sortBy: groupingMode, sortDirection, queryKey: requestedQueryKey,
+        sortBy: groupingMode,
+        sortDirection,
+        queryKey: requestedQueryKey,
         loadedCount: resume?.loadedCount ?? images.length,
         jump: baseOffset ? jump : undefined,
-        scrollTop: resume?.scrollTop ?? pageHeaderRef.current?.closest(".page-content")?.scrollTop ?? 0,
-        selection: resume?.selection ?? (selectedAlbumImages && displayedQueryKey === requestedQueryKey
-          ? [...selectedAlbumImages] : undefined),
+        scrollTop:
+          resume?.scrollTop ?? pageHeaderRef.current?.closest(".page-content")?.scrollTop ?? 0,
+        selection:
+          resume?.selection ??
+          (selectedAlbumImages && displayedQueryKey === requestedQueryKey
+            ? [...selectedAlbumImages]
+            : undefined),
       };
     },
     restore: (snapshot) => {
@@ -453,7 +641,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
     if (!active || !anchor || latestQueryRef.current !== anchor.requestId) return;
     const card = anchor.scroller.querySelector<HTMLElement>(`[data-image-id="${anchor.imageId}"]`);
     if (!card) return;
-    const offset = (card.getBoundingClientRect().top - anchor.scroller.getBoundingClientRect().top) / workspaceLayoutScale();
+    const offset =
+      (card.getBoundingClientRect().top - anchor.scroller.getBoundingClientRect().top) /
+      workspaceLayoutScale();
     anchor.scroller.scrollTop += offset - anchor.offset;
   }, [active, images]);
 
@@ -463,7 +653,12 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
     if (isLoading) return;
     const resume = loadedResume.current;
     loadedResume.current = undefined;
-    if (!resume || resume.position !== pendingResume.current || resume.requestId !== latestQueryRef.current) return;
+    if (
+      !resume ||
+      resume.position !== pendingResume.current ||
+      resume.requestId !== latestQueryRef.current
+    )
+      return;
     pageHeaderRef.current?.closest(".page-content")?.scrollTo({ top: resume.position.scrollTop });
     pendingResume.current = undefined;
   }, [images, isLoading]);
@@ -483,8 +678,15 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         const geometry = { source: image, detail };
         if (signal.aborted || applyImageGeometry(image, geometry) === image) return;
         if (image.content_hash) resolvedGeometryRef.current.set(image.id, geometry);
-        setImages((current) => signal.aborted ? current : current.map((item) =>
-          item === image || (image.content_hash && item.id === image.id) ? applyImageGeometry(item, geometry) : item));
+        setImages((current) =>
+          signal.aborted
+            ? current
+            : current.map((item) =>
+                item === image || (image.content_hash && item.id === image.id)
+                  ? applyImageGeometry(item, geometry)
+                  : item,
+              ),
+        );
         return;
       } catch {
         // A preview can succeed while the geometry request is temporarily busy.
@@ -495,27 +697,35 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
     }
   }, []);
 
-  const drainGeometryQueue = useCallback(function drain() {
-    for (const image of geometryQueueRef.current.values()) {
-      if (geometryRequestsRef.current.size >= MAX_GEOMETRY_REQUESTS) return;
-      if (geometryRequestsRef.current.has(image.id)) continue;
-      geometryQueueRef.current.delete(image.id);
-      if (applyImageGeometry(image, resolvedGeometryRef.current.get(image.id)) !== image) continue;
-      const request = new AbortController();
-      geometryRequestsRef.current.set(image.id, request);
-      void resolveImageGeometry(image, request.signal).finally(() => {
-        if (geometryRequestsRef.current.get(image.id) === request) geometryRequestsRef.current.delete(image.id);
-        drain();
-      });
-    }
-  }, [resolveImageGeometry]);
+  const drainGeometryQueue = useCallback(
+    function drain() {
+      for (const image of geometryQueueRef.current.values()) {
+        if (geometryRequestsRef.current.size >= MAX_GEOMETRY_REQUESTS) return;
+        if (geometryRequestsRef.current.has(image.id)) continue;
+        geometryQueueRef.current.delete(image.id);
+        if (applyImageGeometry(image, resolvedGeometryRef.current.get(image.id)) !== image)
+          continue;
+        const request = new AbortController();
+        geometryRequestsRef.current.set(image.id, request);
+        void resolveImageGeometry(image, request.signal).finally(() => {
+          if (geometryRequestsRef.current.get(image.id) === request)
+            geometryRequestsRef.current.delete(image.id);
+          drain();
+        });
+      }
+    },
+    [resolveImageGeometry],
+  );
 
-  const requestImageGeometry = useCallback((image: FaceImage) => {
-    if (isFetchingFirstPageRef.current || requestedGeometryRef.current.has(image)) return;
-    requestedGeometryRef.current.add(image);
-    geometryQueueRef.current.set(image.id, image);
-    drainGeometryQueue();
-  }, [drainGeometryQueue]);
+  const requestImageGeometry = useCallback(
+    (image: FaceImage) => {
+      if (isFetchingFirstPageRef.current || requestedGeometryRef.current.has(image)) return;
+      requestedGeometryRef.current.add(image);
+      geometryQueueRef.current.set(image.id, image);
+      drainGeometryQueue();
+    },
+    [drainGeometryQueue],
+  );
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -548,7 +758,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         prefetch: true,
       });
       if (
-        signal?.aborted || !isMountedRef.current ||
+        signal?.aborted ||
+        !isMountedRef.current ||
         prefetchPromiseRef.current !== prefetchPromise ||
         latestQueryRef.current !== requestId ||
         queryKeyRef.current !== expectedQueryKey ||
@@ -614,7 +825,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         do {
           page = await fetchImages({
             ...photoQuery,
-            limit: Math.min(REFRESH_PAGE_SIZE, targetCount - items.length), offset: baseOffset + items.length,
+            limit: Math.min(REFRESH_PAGE_SIZE, targetCount - items.length),
+            offset: baseOffset + items.length,
             signal: request.signal,
           });
           if (!isMounted || latestQueryRef.current !== requestId) return;
@@ -630,7 +842,11 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         const restoredSelection = resume?.selection;
         let missing: ReadonlySet<number> | undefined;
         if (restoredSelection?.length) {
-          missing = await findMissingSelectedPhotos(restoredSelection, new Set(items.map((image) => image.id)), request.signal);
+          missing = await findMissingSelectedPhotos(
+            restoredSelection,
+            new Set(items.map((image) => image.id)),
+            request.signal,
+          );
           if (request.signal.aborted || !isMounted || latestQueryRef.current !== requestId) return;
         }
         setImages(items);
@@ -712,11 +928,15 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
       setLibraryGridRevision((value) => value + 1);
     };
     // A list that starts at a timeline jump must not shift under the user when photos arrive.
-    const keepPhotoView = () => galleryOpen.current || selectedAlbumImagesRef.current !== null || baseOffset > 0 ||
+    const keepPhotoView = () =>
+      galleryOpen.current ||
+      selectedAlbumImagesRef.current !== null ||
+      baseOffset > 0 ||
       (pageHeaderRef.current?.closest(".page-content")?.scrollTop ?? 0) >= 80;
     const queueRefreshKind = (kind: PhotoRefresh) => {
       const current = pendingPhotoRefresh.current;
-      if (!current || REFRESH_PRIORITY[kind] >= REFRESH_PRIORITY[current]) pendingPhotoRefresh.current = kind;
+      if (!current || REFRESH_PRIORITY[kind] >= REFRESH_PRIORITY[current])
+        pendingPhotoRefresh.current = kind;
     };
     const markDirty = (kind: PhotoRefresh) => {
       queueRefreshKind(kind);
@@ -741,12 +961,20 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         reclusterChangedPhotos.current = true;
         return false;
       }
-      if (update?.reason === "background_progress" && !update.source &&
-          loadedCountRef.current > REFRESH_PAGE_SIZE && !keepPhotoView()) return false;
+      if (
+        update?.reason === "background_progress" &&
+        !update.source &&
+        loadedCountRef.current > REFRESH_PAGE_SIZE &&
+        !keepPhotoView()
+      )
+        return false;
       if (update?.reason === "autocluster") reclusterChangedPhotos.current = false;
       if (update?.reason === "background_progress" && update.source === "import") {
         markDirty("import-progress");
-      } else if (update?.reason === "import_completed" || update?.reason === "background_progress") {
+      } else if (
+        update?.reason === "import_completed" ||
+        update?.reason === "background_progress"
+      ) {
         markDirty("import-completed");
       } else {
         markDirty("full");
@@ -776,7 +1004,11 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         }
         photoConnectionOpened.current = true;
       });
-      return () => { unsubscribeClusters(); unsubscribeTasks(); unsubscribeConnection(); };
+      return () => {
+        unsubscribeClusters();
+        unsubscribeTasks();
+        unsubscribeConnection();
+      };
     };
     if (!active) return subscribeRefresh(() => {});
     let isMounted = true;
@@ -809,11 +1041,18 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
       const count = loadedCountRef.current;
       try {
         const deepImport = kind === "import-progress" && count > REFRESH_PAGE_SIZE;
-        if (kind !== "full" && !showNewPhotos.current && (deepImport || keepPhotoView() || newPhotosRef.current > 0)) {
+        if (
+          kind !== "full" &&
+          !showNewPhotos.current &&
+          (deepImport || keepPhotoView() || newPhotosRef.current > 0)
+        ) {
           const preview = await fetchImages({
-            ...photoQuery, limit: 1, signal: request.signal,
+            ...photoQuery,
+            limit: 1,
+            signal: request.signal,
           });
-          if (request.signal.aborted || !isMounted || latestQueryRef.current !== requestId) return false;
+          if (request.signal.aborted || !isMounted || latestQueryRef.current !== requestId)
+            return false;
           const added = Math.max(0, preview.total - totalImagesRef.current);
           newPhotosRef.current = added;
           setNewPhotos(added);
@@ -830,7 +1069,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
             offset: baseOffset + offset,
             signal: request.signal,
           });
-          if (request.signal.aborted || !isMounted || latestQueryRef.current !== requestId) return false;
+          if (request.signal.aborted || !isMounted || latestQueryRef.current !== requestId)
+            return false;
           page.items.forEach((image) => freshById.set(image.id, image));
           offset += page.items.length;
         } while (offset < count && page.items.length > 0 && page.has_more);
@@ -841,7 +1081,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         const selected = selectedAlbumImagesRef.current;
         if (selected?.size) {
           const missing = await findMissingSelectedPhotos(selected, freshById, request.signal);
-          if (request.signal.aborted || !isMounted || latestQueryRef.current !== requestId) return false;
+          if (request.signal.aborted || !isMounted || latestQueryRef.current !== requestId)
+            return false;
           removeMissingAlbumPhotos(missing);
         }
         const fresh = Array.from(freshById.values());
@@ -851,16 +1092,14 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         // below the top. New imports are appended to this live snapshot instead
         // of redistributing the masonry columns underneath the user's pointer.
         setImages((current) => {
-          if (request.signal.aborted || !isMounted || latestQueryRef.current !== requestId) return current;
+          if (request.signal.aborted || !isMounted || latestQueryRef.current !== requestId)
+            return current;
           if (!anchor) return fresh;
           const stable = current
             .map((image) => freshById.get(image.id))
             .filter((image): image is FaceImage => image !== undefined);
           const knownIds = new Set(stable.map((image) => image.id));
-          return [
-            ...stable,
-            ...fresh.filter((image) => !knownIds.has(image.id)),
-          ];
+          return [...stable, ...fresh.filter((image) => !knownIds.has(image.id))];
         });
         setAvailablePersons(page.available_persons);
         totalImagesRef.current = page.total;
@@ -902,7 +1141,8 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         if (isMounted && latestQueryRef.current === requestId) setLibraryTotal(page.total);
         return true;
       } catch (error) {
-        if (isMounted && !libraryTotalRequest.signal.aborted) console.error("Bibliotheksgröße konnte nicht geladen werden:", error);
+        if (isMounted && !libraryTotalRequest.signal.aborted)
+          console.error("Bibliotheksgröße konnte nicht geladen werden:", error);
         return false;
       }
     };
@@ -927,7 +1167,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
       const revision = liveRevision.current;
       const kind = pendingPhotoRefresh.current ?? "full";
       pendingPhotoRefresh.current = undefined;
-      const preserveDuringImport = kind === "import-progress" && !showNewPhotos.current &&
+      const preserveDuringImport =
+        kind === "import-progress" &&
+        !showNewPhotos.current &&
         (loadedCountRef.current > REFRESH_PAGE_SIZE || keepPhotoView() || newPhotosRef.current > 0);
       try {
         const [imagesUpdated, totalUpdated] = await Promise.all([
@@ -969,7 +1211,10 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
     };
 
     const refreshIfChanged = () => {
-      if (document.visibilityState === "visible" && liveRevision.current !== appliedLiveRevision.current) {
+      if (
+        document.visibilityState === "visible" &&
+        liveRevision.current !== appliedLiveRevision.current
+      ) {
         scheduleRefresh(true, FINAL_REFRESH_DELAY_MS, true);
       }
     };
@@ -981,7 +1226,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
     document.addEventListener("scroll", noteUserActivity, true);
     document.addEventListener("pointerdown", noteUserActivity, true);
     window.addEventListener("focus", refreshIfChanged);
-    const unsubscribeRefresh = subscribeRefresh((delay, replace) => scheduleRefresh(true, delay, replace));
+    const unsubscribeRefresh = subscribeRefresh((delay, replace) =>
+      scheduleRefresh(true, delay, replace),
+    );
 
     if (retryRefresh !== handledRetry.current) {
       handledRetry.current = retryRefresh;
@@ -1010,11 +1257,31 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
       document.removeEventListener("pointerdown", noteUserActivity, true);
       window.removeEventListener("focus", refreshIfChanged);
     };
-  }, [active, baseOffset, cancelSelectAll, clearGeometryRequests, isLoadingMore, photoQuery, queryRevision, removeMissingAlbumPhotos, requestedQueryKey, retryRefresh]);
+  }, [
+    active,
+    baseOffset,
+    cancelSelectAll,
+    clearGeometryRequests,
+    isLoadingMore,
+    photoQuery,
+    queryRevision,
+    removeMissingAlbumPhotos,
+    requestedQueryKey,
+    retryRefresh,
+  ]);
 
   const loadMoreImages = async () => {
-    if (!isMountedRef.current || staleResults || isLoading || loadingPageRef.current !== undefined ||
-        isFetchingFirstPageRef.current || refreshImagesRequestRef.current || loadError || !hasMore) return;
+    if (
+      !isMountedRef.current ||
+      staleResults ||
+      isLoading ||
+      loadingPageRef.current !== undefined ||
+      isFetchingFirstPageRef.current ||
+      refreshImagesRequestRef.current ||
+      loadError ||
+      !hasMore
+    )
+      return;
     const loadMoreRequest = ++loadMoreRequestRef.current;
     const requestId = latestQueryRef.current;
     const signal = queryRequestRef.current?.signal;
@@ -1028,7 +1295,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
     };
 
     const appendPage = (page: ImagePage) => {
-      const pageItems = page.items.map((image) => applyImageGeometry(image, resolvedGeometryRef.current.get(image.id)));
+      const pageItems = page.items.map((image) =>
+        applyImageGeometry(image, resolvedGeometryRef.current.get(image.id)),
+      );
       setImages((current) => {
         const merged = new Map(current.map((image) => [image.id, image]));
         pageItems.forEach((image) => merged.set(image.id, image));
@@ -1041,11 +1310,7 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
       setHasMore(page.has_more);
       setLoadMoreError(false);
       if (page.has_more) {
-        void scheduleNextPagePrefetch(
-          requestId,
-          offset + page.items.length,
-          queryKeyRef.current,
-        );
+        void scheduleNextPagePrefetch(requestId, offset + page.items.length, queryKeyRef.current);
       }
     };
 
@@ -1059,48 +1324,80 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
     setIsLoadingMore(true);
     setLoadMoreError(false);
     try {
-      if (prefetchRequestOffset.current === offset) await prefetchPromiseRef.current?.catch(() => undefined);
+      if (prefetchRequestOffset.current === offset)
+        await prefetchPromiseRef.current?.catch(() => undefined);
       if (signal?.aborted || latestQueryRef.current !== requestId) return;
-      const page = takePrefetchedPage() ?? await fetchImages({
-        ...photoQuery,
-        limit: PAGE_SIZE,
-        offset,
-        signal,
-      });
-      if (signal?.aborted || !isMountedRef.current || latestQueryRef.current !== requestId || loadMoreRequestRef.current !== loadMoreRequest) return;
+      const page =
+        takePrefetchedPage() ??
+        (await fetchImages({
+          ...photoQuery,
+          limit: PAGE_SIZE,
+          offset,
+          signal,
+        }));
+      if (
+        signal?.aborted ||
+        !isMountedRef.current ||
+        latestQueryRef.current !== requestId ||
+        loadMoreRequestRef.current !== loadMoreRequest
+      )
+        return;
       appendPage(page);
     } catch (error) {
-      if (signal?.aborted || !isMountedRef.current || latestQueryRef.current !== requestId || loadMoreRequestRef.current !== loadMoreRequest) return;
+      if (
+        signal?.aborted ||
+        !isMountedRef.current ||
+        latestQueryRef.current !== requestId ||
+        loadMoreRequestRef.current !== loadMoreRequest
+      )
+        return;
       console.error("Weitere Bilder konnten nicht geladen werden:", error);
       setLoadMoreError(true);
     } finally {
       if (loadingPageRef.current === loadMoreRequest) loadingPageRef.current = undefined;
-      if (isMountedRef.current && loadMoreRequestRef.current === loadMoreRequest) setIsLoadingMore(false);
+      if (isMountedRef.current && loadMoreRequestRef.current === loadMoreRequest)
+        setIsLoadingMore(false);
     }
   };
 
   const hasActiveFilters =
-    Boolean(geoSelection || photoSearchDraft.trim()) || selectedPersons.length > 0 ||
+    Boolean(geoSelection || photoSearchDraft.trim()) ||
+    selectedPersons.length > 0 ||
     selectedFolders.length > 0 ||
     faceStatuses.length > 0;
-  const otherFiltersActive = Boolean(photoSearchDraft.trim()) || selectedPersons.length > 0 ||
-    selectedFolders.length > 0 || faceStatuses.length > 0 ||
-    Boolean(geoSelection && Object.entries(geoSelection).some(([key, value]) => key !== "favorites_only" && value !== undefined));
+  const otherFiltersActive =
+    Boolean(photoSearchDraft.trim()) ||
+    selectedPersons.length > 0 ||
+    selectedFolders.length > 0 ||
+    faceStatuses.length > 0 ||
+    Boolean(
+      geoSelection &&
+      Object.entries(geoSelection).some(
+        ([key, value]) => key !== "favorites_only" && value !== undefined,
+      ),
+    );
   // An album without further filters that shows no photo has no photos yet.
-  const emptyAlbumView = Boolean(albumId) && !favoritesOnly && !photoSearchDraft.trim() && selectedPersons.length === 0 &&
-    selectedFolders.length === 0 && faceStatuses.length === 0 &&
-    !(geoSelection && Object.entries(geoSelection).some(([key, value]) => key !== "album_id" && value !== undefined)) &&
-    !isLoading && !loadError && !staleResults && images.length === 0;
+  const emptyAlbumView =
+    Boolean(albumId) &&
+    !favoritesOnly &&
+    !photoSearchDraft.trim() &&
+    selectedPersons.length === 0 &&
+    selectedFolders.length === 0 &&
+    faceStatuses.length === 0 &&
+    !(
+      geoSelection &&
+      Object.entries(geoSelection).some(([key, value]) => key !== "album_id" && value !== undefined)
+    ) &&
+    !isLoading &&
+    !loadError &&
+    !staleResults &&
+    images.length === 0;
   // Only the unfiltered total can decide whether setup is still required.
   // The current result may legitimately be empty for a status/person/folder.
   const knownLibraryTotal =
     libraryTotal ?? (!hasActiveFilters && !staleResults ? totalImages : null);
   const libraryIsEmpty =
-    !isLoading &&
-    !loadError &&
-    !albumId &&
-    totalImages === 0 &&
-    knownLibraryTotal === 0;
+    !isLoading && !loadError && !albumId && totalImages === 0 && knownLibraryTotal === 0;
 
   useEffect(() => {
     if (active) onLibraryEmptyChange?.(libraryIsEmpty);
@@ -1111,19 +1408,23 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
     let live = true;
     let receivedEvent = false;
     const applyQueue = (queue: ImportQueueState) => {
-      setImportPending(queue.jobs.some((job) =>
-        ["queued", "waiting_for_source", "running", "paused", "cancelling"].includes(job.status),
-      ));
+      setImportPending(
+        queue.jobs.some((job) =>
+          ["queued", "waiting_for_source", "running", "paused", "cancelling"].includes(job.status),
+        ),
+      );
     };
     const unsubscribe = subscribeToTopic<ImportQueueState>("imports", (queue) => {
       receivedEvent = true;
       applyQueue(queue);
     });
-    void fetchImportQueue().then((queue) => {
-      if (live && !receivedEvent) applyQueue(queue);
-    }).catch(() => {
-      // The activity panel exposes connection and import errors.
-    });
+    void fetchImportQueue()
+      .then((queue) => {
+        if (live && !receivedEvent) applyQueue(queue);
+      })
+      .catch(() => {
+        // The activity panel exposes connection and import errors.
+      });
     return () => {
       live = false;
       unsubscribe();
@@ -1145,20 +1446,35 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
   const pageHeader = (
     <header ref={pageHeaderRef} className="people-page-heading people-page-heading--with-actions">
       <h1>Bilder</h1>
-      <button type="button" className="secondary-button" data-help-anchor="folders"
-        onClick={onManageFolders}>Ordner verwalten</button>
+      <button
+        type="button"
+        className="secondary-button"
+        data-help-anchor="folders"
+        onClick={onManageFolders}
+      >
+        Ordner verwalten
+      </button>
     </header>
   );
   const visualSearchScope: VisualSearchScope | undefined = activeAlbum
-    ? { albumId: activeAlbum.id, label: favoritesOnly ? `Album „${activeAlbum.name}“, nur Favoriten` : `Album „${activeAlbum.name}“`,
-      ...(favoritesOnly && { favoritesOnly: true as const }) }
-    : favoritesOnly ? { favoritesOnly: true, label: "Favoriten" } : undefined;
+    ? {
+        albumId: activeAlbum.id,
+        label: favoritesOnly
+          ? `Album „${activeAlbum.name}“, nur Favoriten`
+          : `Album „${activeAlbum.name}“`,
+        ...(favoritesOnly && { favoritesOnly: true as const }),
+      }
+    : favoritesOnly
+      ? { favoritesOnly: true, label: "Favoriten" }
+      : undefined;
 
   const importDialog = showImport && (
-    <FolderPickerModal onClose={(started) => {
-      if (started.length) setImportPending(true);
-      setShowImport(false);
-    }} />
+    <FolderPickerModal
+      onClose={(started) => {
+        if (started.length) setImportPending(true);
+        setShowImport(false);
+      }}
+    />
   );
   const resetFilters = () => {
     pendingResume.current = undefined;
@@ -1182,10 +1498,14 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
   };
   const startDate = geoSelection?.from_date;
   const endDate = geoSelection?.to_date;
-  const displayDate = (value: string) => new Date(`${value}T12:00:00`).toLocaleDateString("de-DE", { dateStyle: "medium" });
+  const displayDate = (value: string) =>
+    new Date(`${value}T12:00:00`).toLocaleDateString("de-DE", { dateStyle: "medium" });
   let dateRange = "";
   if (startDate && endDate) {
-    dateRange = startDate === endDate ? displayDate(startDate) : `${displayDate(startDate)} – ${displayDate(endDate)}`;
+    dateRange =
+      startDate === endDate
+        ? displayDate(startDate)
+        : `${displayDate(startDate)} – ${displayDate(endDate)}`;
   } else if (startDate) {
     dateRange = `Ab ${displayDate(startDate)}`;
   } else if (endDate) {
@@ -1224,64 +1544,139 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
   };
   // Months need the file date order; an explicit list of photos (similar-photo search) has no timeline.
   const timelineAvailable = groupingMode === "date" && geoSelection?.image_ids === undefined;
-  const activeFilterChips = (geoSelection?.import_job_id || albumId || geoSelection?.bounds || startDate || endDate ||
-    geoSelection?.image_ids || favoritesOnly) ? <>
-      {geoSelection?.import_job_id && <button type="button" data-remove-filter aria-label="Importfilter entfernen"
-        onClick={() => onChangeGeoSelection({ ...geoSelection, import_job_id: undefined })}>
-        Ausgewählter Import <b aria-hidden="true">×</b>
-      </button>}
-      {albumId && <button type="button" data-remove-filter aria-label="Albumfilter entfernen" onClick={() => setAlbumFilter()}>
-        {activeAlbum?.name ?? "Album"} <b aria-hidden="true">×</b>
-      </button>}
-      {activeAlbum && onOpenAlbumMap && albumId && !emptyAlbumView && <button type="button" className="library-active-filters__action"
-        onClick={() => onOpenAlbumMap(albumId)}>Auf Karte zeigen</button>}
-      {geoSelection?.bounds && <button type="button" data-remove-filter aria-label="Kartenausschnitt entfernen"
-        onClick={() => onChangeGeoSelection({ ...geoSelection, bounds: undefined })}>
-        Kartenausschnitt <b aria-hidden="true">×</b>
-      </button>}
-      {favoritesOnly && <button type="button" data-remove-filter aria-label="Favoritenfilter entfernen"
-        onClick={() => setFavoritesFilter(false)}>
-        Favoriten <b aria-hidden="true">×</b>
-      </button>}
-      {(startDate || endDate) && <button type="button" data-remove-filter aria-label="Aufnahmezeitraum entfernen"
-        onClick={() => setDateRange()}>
-        {dateRange} <b aria-hidden="true">×</b>
-      </button>}
-      {geoSelection?.image_ids && <button type="button" data-remove-filter
-        aria-label={geoSelection.visual_search === "semantic" ? "Treffer der Inhaltssuche entfernen"
-          : geoSelection.visual_search ? "Filter für ähnliche Fotos entfernen" : "Reisestopp entfernen"}
-        onClick={() => onChangeGeoSelection({ ...geoSelection, image_ids: undefined, visual_search: undefined })}>
-        {geoSelection.visual_search === "semantic" ? "Inhaltssuche" : geoSelection.visual_search ? "Ähnliche Fotos" : "Reisestopp"} <b aria-hidden="true">×</b>
-      </button>}
-    </> : undefined;
+  const activeFilterChips =
+    geoSelection?.import_job_id ||
+    albumId ||
+    geoSelection?.bounds ||
+    startDate ||
+    endDate ||
+    geoSelection?.image_ids ||
+    favoritesOnly ? (
+      <>
+        {geoSelection?.import_job_id && (
+          <button
+            type="button"
+            data-remove-filter
+            aria-label="Importfilter entfernen"
+            onClick={() => onChangeGeoSelection({ ...geoSelection, import_job_id: undefined })}
+          >
+            Ausgewählter Import <b aria-hidden="true">×</b>
+          </button>
+        )}
+        {albumId && (
+          <button
+            type="button"
+            data-remove-filter
+            aria-label="Albumfilter entfernen"
+            onClick={() => setAlbumFilter()}
+          >
+            {activeAlbum?.name ?? "Album"} <b aria-hidden="true">×</b>
+          </button>
+        )}
+        {activeAlbum && onOpenAlbumMap && albumId && !emptyAlbumView && (
+          <button
+            type="button"
+            className="library-active-filters__action"
+            onClick={() => onOpenAlbumMap(albumId)}
+          >
+            Auf Karte zeigen
+          </button>
+        )}
+        {geoSelection?.bounds && (
+          <button
+            type="button"
+            data-remove-filter
+            aria-label="Kartenausschnitt entfernen"
+            onClick={() => onChangeGeoSelection({ ...geoSelection, bounds: undefined })}
+          >
+            Kartenausschnitt <b aria-hidden="true">×</b>
+          </button>
+        )}
+        {favoritesOnly && (
+          <button
+            type="button"
+            data-remove-filter
+            aria-label="Favoritenfilter entfernen"
+            onClick={() => setFavoritesFilter(false)}
+          >
+            Favoriten <b aria-hidden="true">×</b>
+          </button>
+        )}
+        {(startDate || endDate) && (
+          <button
+            type="button"
+            data-remove-filter
+            aria-label="Aufnahmezeitraum entfernen"
+            onClick={() => setDateRange()}
+          >
+            {dateRange} <b aria-hidden="true">×</b>
+          </button>
+        )}
+        {geoSelection?.image_ids && (
+          <button
+            type="button"
+            data-remove-filter
+            aria-label={
+              geoSelection.visual_search === "semantic"
+                ? "Treffer der Inhaltssuche entfernen"
+                : geoSelection.visual_search
+                  ? "Filter für ähnliche Fotos entfernen"
+                  : "Reisestopp entfernen"
+            }
+            onClick={() =>
+              onChangeGeoSelection({
+                ...geoSelection,
+                image_ids: undefined,
+                visual_search: undefined,
+              })
+            }
+          >
+            {geoSelection.visual_search === "semantic"
+              ? "Inhaltssuche"
+              : geoSelection.visual_search
+                ? "Ähnliche Fotos"
+                : "Reisestopp"}{" "}
+            <b aria-hidden="true">×</b>
+          </button>
+        )}
+      </>
+    ) : undefined;
   const selectedCount = selectedAlbumImages?.size ?? 0;
   const selectionBlocked = albumPending || staleResults || isLoading || loadError;
   const bulkActionsBlocked = selectionBlocked || selectAllProgress !== null;
-  const comparisonPhotos = selectedCount === 2 ? images.filter((image) => selectedAlbumImages?.has(image.id)) : [];
-  const toggleAlbumPhoto = useCallback((id: number, extend: boolean) => {
-    if (bulkActionsBlocked) return;
-    if (extend && selectionAnchor.current !== null) {
-      const start = images.findIndex((image) => image.id === selectionAnchor.current);
-      const end = images.findIndex((image) => image.id === id);
-      if (start >= 0 && end >= 0) {
-        const range = images.slice(Math.min(start, end), Math.max(start, end) + 1);
-        setSelectedAlbumImages((current) => current && new Set([...current, ...range.map((image) => image.id)]));
-        return;
+  const comparisonPhotos =
+    selectedCount === 2 ? images.filter((image) => selectedAlbumImages?.has(image.id)) : [];
+  const toggleAlbumPhoto = useCallback(
+    (id: number, extend: boolean) => {
+      if (bulkActionsBlocked) return;
+      if (extend && selectionAnchor.current !== null) {
+        const start = images.findIndex((image) => image.id === selectionAnchor.current);
+        const end = images.findIndex((image) => image.id === id);
+        if (start >= 0 && end >= 0) {
+          const range = images.slice(Math.min(start, end), Math.max(start, end) + 1);
+          setSelectedAlbumImages(
+            (current) => current && new Set([...current, ...range.map((image) => image.id)]),
+          );
+          return;
+        }
       }
-    }
 
-    selectionAnchor.current = id;
-    setSelectedAlbumImages((current) => {
-      const next = new Set(current ?? []);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }, [bulkActionsBlocked, images]);
+      selectionAnchor.current = id;
+      setSelectedAlbumImages((current) => {
+        const next = new Set(current ?? []);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+    },
+    [bulkActionsBlocked, images],
+  );
   const selectShown = () => {
     if (bulkActionsBlocked) return;
     selectionAnchor.current = null;
-    setSelectedAlbumImages((current) => new Set([...(current ?? []), ...images.map((image) => image.id)]));
+    setSelectedAlbumImages(
+      (current) => new Set([...(current ?? []), ...images.map((image) => image.id)]),
+    );
   };
   const selectAllHits = () => {
     if (bulkActionsBlocked || totalImages <= images.length) return;
@@ -1290,12 +1685,19 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
       onComplete: (ids) => {
         selectionAnchor.current = null;
         setSelectedAlbumImages((current) => current && new Set([...current, ...ids]));
-        setAlbumStatus({ text: totalImages > SELECT_ALL_CAP
-          ? `Es sind nur die ersten ${SELECT_ALL_CAP.toLocaleString("de-DE")} Treffer gewählt.`
-          : `${countWithLabel(ids.length, "Treffer", "Treffer")} gewählt.` });
+        setAlbumStatus({
+          text:
+            totalImages > SELECT_ALL_CAP
+              ? `Es sind nur die ersten ${SELECT_ALL_CAP.toLocaleString("de-DE")} Treffer gewählt.`
+              : `${countWithLabel(ids.length, "Treffer", "Treffer")} gewählt.`,
+        });
       },
       onError: (error) => {
-        setAlbumStatus({ text: error instanceof Error ? error.message : "Die Treffer konnten nicht gewählt werden.", error: true });
+        setAlbumStatus({
+          text:
+            error instanceof Error ? error.message : "Die Treffer konnten nicht gewählt werden.",
+          error: true,
+        });
       },
     });
   };
@@ -1307,7 +1709,11 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
     for (const card of scroller.querySelectorAll<HTMLElement>("[data-image-id]")) {
       const bounds = card.getBoundingClientRect();
       if (bounds.bottom > top && card.dataset.imageId) {
-        selectionViewAnchor.current = { scroller, imageId: card.dataset.imageId, offset: (bounds.top - top) / workspaceLayoutScale() };
+        selectionViewAnchor.current = {
+          scroller,
+          imageId: card.dataset.imageId,
+          offset: (bounds.top - top) / workspaceLayoutScale(),
+        };
         return;
       }
     }
@@ -1318,8 +1724,10 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
   };
   const endSelection = () => {
     if (albumPending) return;
-    const target = images.length > 0 && !staleResults && !isLoading && !loadError
-      ? albumSelectionButton.current : albumLibraryButton.current;
+    const target =
+      images.length > 0 && !staleResults && !isLoading && !loadError
+        ? albumSelectionButton.current
+        : albumLibraryButton.current;
     target?.focus({ preventScroll: true });
     selectionAnchor.current = null;
     cancelSelectAll();
@@ -1329,8 +1737,12 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
     setSelectedAlbumImages(null);
   };
   const updateActiveAlbum = async (removal?: NonNullable<typeof albumRemoval>) => {
-    if (!albumId || albumMutation.current || bulkActionsBlocked ||
-        (removal && removal.albumId !== albumId)) {
+    if (
+      !albumId ||
+      albumMutation.current ||
+      bulkActionsBlocked ||
+      (removal && removal.albumId !== albumId)
+    ) {
       if (removal) throw new Error("Die Albumauswahl ist nicht verfügbar. Lade die Fotos erneut.");
       return;
     }
@@ -1353,7 +1765,10 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
       setSelectedAlbumImages(null);
     } catch (error) {
       if (removal) throw error;
-      setAlbumStatus({ text: error instanceof Error ? error.message : "Das Album konnte nicht bearbeitet werden.", error: true });
+      setAlbumStatus({
+        text: error instanceof Error ? error.message : "Das Album konnte nicht bearbeitet werden.",
+        error: true,
+      });
     } finally {
       albumMutation.current = false;
       setAlbumPending(false);
@@ -1378,54 +1793,99 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         return;
       }
       setSelectedAlbumImages(null);
-      setAlbumStatus({ text: `${countWithLabel(ids.length, "Foto", "Fotos")} ${favorite ? "zu Favoriten hinzugefügt" : "aus Favoriten entfernt"}.` });
-      window.requestAnimationFrame(() => albumSelectionButton.current?.focus({ preventScroll: true }));
+      setAlbumStatus({
+        text: `${countWithLabel(ids.length, "Foto", "Fotos")} ${favorite ? "zu Favoriten hinzugefügt" : "aus Favoriten entfernt"}.`,
+      });
+      window.requestAnimationFrame(() =>
+        albumSelectionButton.current?.focus({ preventScroll: true }),
+      );
     } catch (error) {
-      setAlbumStatus({ text: error instanceof Error ? error.message : "Die Favoriten konnten nicht gespeichert werden.", error: true });
+      setAlbumStatus({
+        text:
+          error instanceof Error
+            ? error.message
+            : "Die Favoriten konnten nicht gespeichert werden.",
+        error: true,
+      });
     } finally {
       albumMutation.current = false;
       setAlbumPending(false);
     }
   };
-  const albumDialogs = <>
-    {albumRemoval && <ConfirmActionDialog title="Fotos aus dem Album entfernen?"
-      confirmLabel="Fotos entfernen" onConfirm={() => updateActiveAlbum(albumRemoval)}
-      onClose={() => setAlbumRemoval(null)} returnFocusRef={albumLibraryButton}
-      errorMessage="Die Fotos konnten nicht aus dem Album entfernt werden.">
-      <p>{countWithLabel(albumRemoval.ids.length, "Foto", "Fotos")} aus „{albumRemoval.name}“ entfernen? Die Fotos bleiben in der Bibliothek.</p>
-    </ConfirmActionDialog>}
-    {showAlbumLibrary && <AlbumLibraryDialog suspended={albumPickerIds !== null}
-      albums={albums} loading={albumsLoading} error={albumsError} reload={reloadAlbums} activeAlbumId={albumId}
-      onClose={() => setShowAlbumLibrary(false)} onSelect={(album) => setAlbumFilter(album, true)}
-      onCreate={() => setAlbumPickerIds([])}
-      onOpenDraft={onOpenAlbumMap ? (album) => {
-        setShowAlbumLibrary(false);
-        onOpenAlbumMap(album.id, true);
-      } : undefined}
-      onDeleted={(id) => { if (albumId === id) setAlbumFilter(); }}
-    />}
-    {albumPickerIds !== null && <AlbumPickerDialog imageIds={albumPickerIds}
-      onClose={() => setAlbumPickerIds(null)} onSaved={(album, { created }) => {
-        cancelSelectAll();
-        const empty = albumPickerIds.length === 0;
-        if (empty) setAlbumFilter(album, true);
-        rememberViewportAnchor();
-        setSelectionMoreOpen(false);
-        setSelectedAlbumImages(null);
-        // The slot stays where the toolbar was; the album can be opened from it.
-        setAlbumStatus({
-          text: created ? `Album „${album.name}“ erstellt.` : `Fotos zu Album „${album.name}“ ergänzt.`,
-          action: empty || album.id === albumId ? undefined : {
-            label: "Album anzeigen",
-            run: () => {
-              setAlbumStatus(undefined);
-              setAlbumFilter(album, true);
-              albumLibraryButton.current?.focus({ preventScroll: true });
-            },
-          },
-        });
-      }} />}
-  </>;
+  const albumDialogs = (
+    <>
+      {albumRemoval && (
+        <ConfirmActionDialog
+          title="Fotos aus dem Album entfernen?"
+          confirmLabel="Fotos entfernen"
+          onConfirm={() => updateActiveAlbum(albumRemoval)}
+          onClose={() => setAlbumRemoval(null)}
+          returnFocusRef={albumLibraryButton}
+          errorMessage="Die Fotos konnten nicht aus dem Album entfernt werden."
+        >
+          <p>
+            {countWithLabel(albumRemoval.ids.length, "Foto", "Fotos")} aus „{albumRemoval.name}“
+            entfernen? Die Fotos bleiben in der Bibliothek.
+          </p>
+        </ConfirmActionDialog>
+      )}
+      {showAlbumLibrary && (
+        <AlbumLibraryDialog
+          suspended={albumPickerIds !== null}
+          albums={albums}
+          loading={albumsLoading}
+          error={albumsError}
+          reload={reloadAlbums}
+          activeAlbumId={albumId}
+          onClose={() => setShowAlbumLibrary(false)}
+          onSelect={(album) => setAlbumFilter(album, true)}
+          onCreate={() => setAlbumPickerIds([])}
+          onOpenDraft={
+            onOpenAlbumMap
+              ? (album) => {
+                  setShowAlbumLibrary(false);
+                  onOpenAlbumMap(album.id, true);
+                }
+              : undefined
+          }
+          onDeleted={(id) => {
+            if (albumId === id) setAlbumFilter();
+          }}
+        />
+      )}
+      {albumPickerIds !== null && (
+        <AlbumPickerDialog
+          imageIds={albumPickerIds}
+          onClose={() => setAlbumPickerIds(null)}
+          onSaved={(album, { created }) => {
+            cancelSelectAll();
+            const empty = albumPickerIds.length === 0;
+            if (empty) setAlbumFilter(album, true);
+            rememberViewportAnchor();
+            setSelectionMoreOpen(false);
+            setSelectedAlbumImages(null);
+            // The slot stays where the toolbar was; the album can be opened from it.
+            setAlbumStatus({
+              text: created
+                ? `Album „${album.name}“ erstellt.`
+                : `Fotos zu Album „${album.name}“ ergänzt.`,
+              action:
+                empty || album.id === albumId
+                  ? undefined
+                  : {
+                      label: "Album anzeigen",
+                      run: () => {
+                        setAlbumStatus(undefined);
+                        setAlbumFilter(album, true);
+                        albumLibraryButton.current?.focus({ preventScroll: true });
+                      },
+                    },
+            });
+          }}
+        />
+      )}
+    </>
+  );
 
   if (suspended) return null;
 
@@ -1436,21 +1896,40 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         <section className="collection-start" aria-labelledby="collection-start-title">
           <div className="collection-start__intro">
             <h2 id="collection-start-title">Deine Fotos an einem Ort</h2>
-            <p>Wähle Bilderordner von deinem Gerät oder einem verbundenen Laufwerk. Face Manager erfasst auch ihre Unterordner.</p>
+            <p>
+              Wähle Bilderordner von deinem Gerät oder einem verbundenen Laufwerk. Face Manager
+              erfasst auch ihre Unterordner.
+            </p>
             {importPending && (
               <p className="collection-start__notice" role="status">
-                Deine Quellen stehen unter „Aktivitäten“. Sobald Fotos eingelesen sind, erscheinen sie hier.
+                Deine Quellen stehen unter „Aktivitäten“. Sobald Fotos eingelesen sind, erscheinen
+                sie hier.
               </p>
             )}
             <button className="neon-button" onClick={() => setShowImport(true)} type="button">
               {importPending ? "Weitere Ordner hinzufügen" : "Bilderordner auswählen"}
             </button>
-            <button className="text-button collection-start__albums" type="button" onClick={openAlbumLibrary}>Alben öffnen</button>
+            <button
+              className="text-button collection-start__albums"
+              type="button"
+              onClick={openAlbumLibrary}
+            >
+              Alben öffnen
+            </button>
           </div>
           <ul className="collection-start__steps">
-            <li><strong>Doppelte Fotos zusammenfassen</strong><span>Identische Dateien erscheinen einmal. Alle Speicherorte bleiben erhalten.</span></li>
-            <li><strong>Ähnliche Gesichter gruppieren</strong><span>Face Manager sucht passende Gruppen und schlägt bekannte Personen vor.</span></li>
-            <li><strong>Personen Namen geben</strong><span>Ein Name pro Gruppe genügt. Vorschläge prüfst du unter „Personen“.</span></li>
+            <li>
+              <strong>Doppelte Fotos zusammenfassen</strong>
+              <span>Identische Dateien erscheinen einmal. Alle Speicherorte bleiben erhalten.</span>
+            </li>
+            <li>
+              <strong>Ähnliche Gesichter gruppieren</strong>
+              <span>Face Manager sucht passende Gruppen und schlägt bekannte Personen vor.</span>
+            </li>
+            <li>
+              <strong>Personen Namen geben</strong>
+              <span>Ein Name pro Gruppe genügt. Vorschläge prüfst du unter „Personen“.</span>
+            </li>
           </ul>
         </section>
         {importDialog}
@@ -1462,20 +1941,40 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
   return (
     <>
       {pageHeader}
-      {!isLoading && !loadError && !hasActiveFilters &&
-        availablePersons.length === 1 && availablePersons[0] === "Unbekannt" && (
+      {!isLoading &&
+        !loadError &&
+        !hasActiveFilters &&
+        availablePersons.length === 1 &&
+        availablePersons[0] === "Unbekannt" && (
           <div className="collection-next">
-            <p>Deine ersten Gesichter sind bereit. Gib einer Gruppe einen Namen, um ihre Fotos zusammen zu finden.</p>
-            <button className="secondary-button" type="button" onClick={onOpenPeople}>Personen zuordnen</button>
+            <p>
+              Deine ersten Gesichter sind bereit. Gib einer Gruppe einen Namen, um ihre Fotos
+              zusammen zu finden.
+            </p>
+            <button className="secondary-button" type="button" onClick={onOpenPeople}>
+              Personen zuordnen
+            </button>
           </div>
         )}
-      {newPhotos > 0 && <div className="collection-next">
-        <p role="status">{newPhotos === 1 ? "1 neues Foto verfügbar" : `${newPhotos.toLocaleString("de-DE")} neue Fotos verfügbar`}</p>
-        <button type="button" className="secondary-button" onClick={() => {
-          showNewPhotos.current = true;
-          setRetryRefresh((value) => value + 1);
-        }}>Anzeigen</button>
-      </div>}
+      {newPhotos > 0 && (
+        <div className="collection-next">
+          <p role="status">
+            {newPhotos === 1
+              ? "1 neues Foto verfügbar"
+              : `${newPhotos.toLocaleString("de-DE")} neue Fotos verfügbar`}
+          </p>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => {
+              showNewPhotos.current = true;
+              setRetryRefresh((value) => value + 1);
+            }}
+          >
+            Anzeigen
+          </button>
+        </div>
+      )}
       <LibraryFilterBar
         persons={availablePersons}
         selectedPersons={selectedPersons}
@@ -1487,7 +1986,9 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
           setSortDirection(nextDirection);
         }}
         selectedFolders={selectedFolders}
-        onRemoveFolder={(folder) => setSelectedFolders((current) => current.filter((entry) => entry !== folder))}
+        onRemoveFolder={(folder) =>
+          setSelectedFolders((current) => current.filter((entry) => entry !== folder))
+        }
         onOpenFolderFilter={() => setShowFolderFilter(true)}
         resultCount={isLoading || staleResults || loadError ? null : totalImages}
         totalCount={libraryTotal}
@@ -1495,99 +1996,209 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         resultSingular="Bild"
         resultsUnavailable={loadError}
         panelContext={active ? queryRevision : -1}
-        photoSearch={<div className="photo-library-search">
-          <form className="filter-bar__photo-search" role="search" aria-label="Fotobibliothek" data-help-anchor="photo-search"
-            onSubmit={(event) => {
-              event.preventDefault();
-              setPhotoSearch(photoSearchDraft.trim());
-            }}>
-            <div className="photo-library-search__field">
-              <input ref={photoSearchInput} className="filter-bar__search" type="search" aria-label="Fotos suchen"
-                autoComplete="off" maxLength={PHOTO_SEARCH_MAX_LENGTH} placeholder="Dateiname oder Ordner"
-                value={photoSearchDraft} onChange={(event) => setPhotoSearchDraft(event.target.value)} />
-              {photoSearchDraft && <button type="button" className="photo-library-search__clear" aria-label="Suche leeren"
-                title="Suche leeren" onClick={() => {
-                  setPhotoSearchDraft("");
-                  setPhotoSearch("");
-                  photoSearchInput.current?.focus({ preventScroll: true });
-                }}>×</button>}
-            </div>
-            <button type="submit" className="filter-bar__control photo-library-search__submit" aria-label="Suchen" title="Suchen">
-              <span className="photo-library-search__submit-icon" aria-hidden="true" />
-              <span className="photo-library-search__submit-label">Suchen</span>
-            </button>
-          </form>
-          <div className="photo-library-search__modes" onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) setSearchModesOpen(false);
-          }} onKeyDown={(event) => {
-            if (!searchModesOpen || event.key !== "Escape") return;
-            event.preventDefault();
-            event.stopPropagation();
-            searchModesButton.current?.focus({ preventScroll: true });
-            setSearchModesOpen(false);
-          }}>
-            <button ref={searchModesButton} type="button" className="filter-bar__control"
-              data-help-anchor="visual-photo-search" aria-expanded={searchModesOpen} aria-controls={searchModesId}
-              onClick={() => setSearchModesOpen((open) => !open)}>
-              Sucharten
-            </button>
-            <div id={searchModesId} hidden={!searchModesOpen} className="photo-library-search__modes-panel"
-              role="group" aria-label="Weitere Fotosuchen">
-              <button type="button" className="filter-bar__control" aria-haspopup="dialog"
-                onClick={() => openPhotoSearchMode("visual")}>Mit Bild suchen</button>
-              <button type="button" className="filter-bar__control" aria-haspopup="dialog"
-                onClick={() => openPhotoSearchMode("semantic")}>Fotos nach Inhalt suchen</button>
+        photoSearch={
+          <div className="photo-library-search">
+            <form
+              className="filter-bar__photo-search"
+              role="search"
+              aria-label="Fotobibliothek"
+              data-help-anchor="photo-search"
+              onSubmit={(event) => {
+                event.preventDefault();
+                setPhotoSearch(photoSearchDraft.trim());
+              }}
+            >
+              <div className="photo-library-search__field">
+                <input
+                  ref={photoSearchInput}
+                  className="filter-bar__search"
+                  type="search"
+                  aria-label="Fotos suchen"
+                  autoComplete="off"
+                  maxLength={PHOTO_SEARCH_MAX_LENGTH}
+                  placeholder="Dateiname oder Ordner"
+                  value={photoSearchDraft}
+                  onChange={(event) => setPhotoSearchDraft(event.target.value)}
+                />
+                {photoSearchDraft && (
+                  <button
+                    type="button"
+                    className="photo-library-search__clear"
+                    aria-label="Suche leeren"
+                    title="Suche leeren"
+                    onClick={() => {
+                      setPhotoSearchDraft("");
+                      setPhotoSearch("");
+                      photoSearchInput.current?.focus({ preventScroll: true });
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+              <button
+                type="submit"
+                className="filter-bar__control photo-library-search__submit"
+                aria-label="Suchen"
+                title="Suchen"
+              >
+                <span className="photo-library-search__submit-icon" aria-hidden="true" />
+                <span className="photo-library-search__submit-label">Suchen</span>
+              </button>
+            </form>
+            <div
+              className="photo-library-search__modes"
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setSearchModesOpen(false);
+              }}
+              onKeyDown={(event) => {
+                if (!searchModesOpen || event.key !== "Escape") return;
+                event.preventDefault();
+                event.stopPropagation();
+                searchModesButton.current?.focus({ preventScroll: true });
+                setSearchModesOpen(false);
+              }}
+            >
+              <button
+                ref={searchModesButton}
+                type="button"
+                className="filter-bar__control"
+                data-help-anchor="visual-photo-search"
+                aria-expanded={searchModesOpen}
+                aria-controls={searchModesId}
+                onClick={() => setSearchModesOpen((open) => !open)}
+              >
+                Sucharten
+              </button>
+              <div
+                id={searchModesId}
+                hidden={!searchModesOpen}
+                className="photo-library-search__modes-panel"
+                role="group"
+                aria-label="Weitere Fotosuchen"
+              >
+                <button
+                  type="button"
+                  className="filter-bar__control"
+                  aria-haspopup="dialog"
+                  onClick={() => openPhotoSearchMode("visual")}
+                >
+                  Mit Bild suchen
+                </button>
+                <button
+                  type="button"
+                  className="filter-bar__control"
+                  aria-haspopup="dialog"
+                  onClick={() => openPhotoSearchMode("semantic")}
+                >
+                  Fotos nach Inhalt suchen
+                </button>
+              </div>
             </div>
           </div>
-        </div>}
+        }
         faceStatuses={faceStatuses}
         onFaceStatusesChange={setFaceStatuses}
         onResetFilters={hasActiveFilters ? resetFilters : undefined}
-        photoTools={<>
-          <PhotoDateFilter from={startDate} to={endDate} onApply={setDateRange} />
-          {timelineAvailable && <PhotoTimelineFilter filterKey={filterQueryKey} onJump={jumpToOffset}
-            query={photoQuery} />}
-          <SavedPhotoFilters
-            value={{ search: photoSearchDraft.trim(), folders: selectedFolders, persons: selectedPersons, statuses: faceStatuses,
-              fromDate: startDate, toDate: endDate, ...(favoritesOnly && { favoritesOnly: true }) }}
-            canSave={!geoSelection?.bounds && !geoSelection?.image_ids && !geoSelection?.import_job_id && !geoSelection?.visual_search && !albumId}
-            onApply={({ search, folders, persons, statuses, fromDate, toDate, favoritesOnly: onlyFavorites }) => {
-              checkpoint();
-              pendingResume.current = undefined;
-              // A saved filter without the favorites field clears the favorites filter.
-              if (geoSelection || fromDate || toDate || onlyFavorites) {
-                onChangeGeoSelection({ from_date: fromDate, to_date: toDate, favorites_only: onlyFavorites === true ? true : undefined });
+        photoTools={
+          <>
+            <PhotoDateFilter from={startDate} to={endDate} onApply={setDateRange} />
+            {timelineAvailable && (
+              <PhotoTimelineFilter
+                filterKey={filterQueryKey}
+                onJump={jumpToOffset}
+                query={photoQuery}
+              />
+            )}
+            <SavedPhotoFilters
+              value={{
+                search: photoSearchDraft.trim(),
+                folders: selectedFolders,
+                persons: selectedPersons,
+                statuses: faceStatuses,
+                fromDate: startDate,
+                toDate: endDate,
+                ...(favoritesOnly && { favoritesOnly: true }),
+              }}
+              canSave={
+                !geoSelection?.bounds &&
+                !geoSelection?.image_ids &&
+                !geoSelection?.import_job_id &&
+                !geoSelection?.visual_search &&
+                !albumId
               }
-              setPhotoSearchDraft(search);
-              setPhotoSearch(search);
-              setSelectedFolders(folders);
-              changePersons(persons);
-              setFaceStatuses(statuses);
-            }} />
-        </>}
+              onApply={({
+                search,
+                folders,
+                persons,
+                statuses,
+                fromDate,
+                toDate,
+                favoritesOnly: onlyFavorites,
+              }) => {
+                checkpoint();
+                pendingResume.current = undefined;
+                // A saved filter without the favorites field clears the favorites filter.
+                if (geoSelection || fromDate || toDate || onlyFavorites) {
+                  onChangeGeoSelection({
+                    from_date: fromDate,
+                    to_date: toDate,
+                    favorites_only: onlyFavorites === true ? true : undefined,
+                  });
+                }
+                setPhotoSearchDraft(search);
+                setPhotoSearch(search);
+                setSelectedFolders(folders);
+                changePersons(persons);
+                setFaceStatuses(statuses);
+              }}
+            />
+          </>
+        }
         activeFilters={activeFilterChips}
-        actions={<>
-          <button type="button" className={`filter-bar__control${albumId ? " filter-bar__control--active" : ""}`}
-            ref={albumLibraryButton} onClick={openAlbumLibrary}>Alben</button>
-          <button type="button" className={`filter-bar__control filter-bar__control--favorites${favoritesOnly ? " filter-bar__control--active" : ""}`}
-            data-help-anchor="photo-favorites" aria-pressed={favoritesOnly}
-            title={favoritesOnly ? "Nur Favoriten werden angezeigt" : "Nur Favoriten anzeigen"}
-            onClick={() => setFavoritesFilter(!favoritesOnly)}>
-            <FavoriteHeartIcon filled={favoritesOnly} />
-            Favoriten
-          </button>
-          {(images.length > 0 || selectedAlbumImages !== null) && <button type="button" className="filter-bar__control"
-            ref={albumSelectionButton} aria-pressed={selectedAlbumImages !== null} disabled={albumPending || staleResults || isLoading || loadError}
-            onClick={() => {
-              if (photoSelectionActive) {
-                endSelection();
-                return;
-              }
-              setAlbumStatus(undefined);
-              selectionAnchor.current = null;
-              setSelectedAlbumImages(new Set());
-            }}>Fotos auswählen</button>}
-        </>}
+        actions={
+          <>
+            <button
+              type="button"
+              className={`filter-bar__control${albumId ? " filter-bar__control--active" : ""}`}
+              ref={albumLibraryButton}
+              onClick={openAlbumLibrary}
+            >
+              Alben
+            </button>
+            <button
+              type="button"
+              className={`filter-bar__control filter-bar__control--favorites${favoritesOnly ? " filter-bar__control--active" : ""}`}
+              data-help-anchor="photo-favorites"
+              aria-pressed={favoritesOnly}
+              title={favoritesOnly ? "Nur Favoriten werden angezeigt" : "Nur Favoriten anzeigen"}
+              onClick={() => setFavoritesFilter(!favoritesOnly)}
+            >
+              <FavoriteHeartIcon filled={favoritesOnly} />
+              Favoriten
+            </button>
+            {(images.length > 0 || selectedAlbumImages !== null) && (
+              <button
+                type="button"
+                className="filter-bar__control"
+                ref={albumSelectionButton}
+                aria-pressed={selectedAlbumImages !== null}
+                disabled={albumPending || staleResults || isLoading || loadError}
+                onClick={() => {
+                  if (photoSelectionActive) {
+                    endSelection();
+                    return;
+                  }
+                  setAlbumStatus(undefined);
+                  selectionAnchor.current = null;
+                  setSelectedAlbumImages(new Set());
+                }}
+              >
+                Fotos auswählen
+              </button>
+            )}
+          </>
+        }
       >
         <label
           className="filter-bar__grid-size"
@@ -1644,105 +2255,240 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
         </select>
       </LibraryFilterBar>
 
-      {selectedAlbumImages && <div ref={albumSelectionToolbar} className="photo-selection-toolbar" role="group" aria-label="Fotoauswahl">
-        <span className="photo-selection-toolbar__count" role="status">{selectAllProgress
-          ? `${selectAllProgress.loaded.toLocaleString("de-DE")} von ${selectAllProgress.total.toLocaleString("de-DE")} werden gewählt …`
-          : `${selectedCount.toLocaleString("de-DE")} ausgewählt`}</span>
-        {selectAllProgress && <button type="button" className="secondary-button"
-          onClick={cancelSelectAll}>Abbrechen</button>}
-        <button type="button" className="neon-button" aria-label="Zum Album hinzufügen"
-          disabled={bulkActionsBlocked || selectedCount === 0}
-          onClick={() => setAlbumPickerIds([...selectedAlbumImages])}>
-          <span>Zum Album<span className="photo-selection-toolbar__album-label-suffix"> hinzufügen</span></span>
-        </button>
-        <div className="photo-selection-toolbar__actions">
-          <button type="button" className="secondary-button" title="Alle ausgewählten Fotos als Favoriten markieren"
+      {selectedAlbumImages && (
+        <div
+          ref={albumSelectionToolbar}
+          className="photo-selection-toolbar"
+          role="group"
+          aria-label="Fotoauswahl"
+        >
+          <span className="photo-selection-toolbar__count" role="status">
+            {selectAllProgress
+              ? `${selectAllProgress.loaded.toLocaleString("de-DE")} von ${selectAllProgress.total.toLocaleString("de-DE")} werden gewählt …`
+              : `${selectedCount.toLocaleString("de-DE")} ausgewählt`}
+          </span>
+          {selectAllProgress && (
+            <button type="button" className="secondary-button" onClick={cancelSelectAll}>
+              Abbrechen
+            </button>
+          )}
+          <button
+            type="button"
+            className="neon-button"
+            aria-label="Zum Album hinzufügen"
             disabled={bulkActionsBlocked || selectedCount === 0}
-            onClick={() => void updateSelectedFavorites(true)}>Zu Favoriten</button>
-          {albumId && <button type="button" className="secondary-button photo-selection-toolbar__remove"
-            disabled={bulkActionsBlocked || selectedCount === 0}
-            onClick={() => setAlbumRemoval({ albumId, name: activeAlbum?.name ?? "Album", ids: [...selectedAlbumImages] })}>
-            Aus Album entfernen
-          </button>}
-          <div className="photo-selection-more" onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) setSelectionMoreOpen(false);
-          }} onKeyDown={(event) => {
-            if (!selectionMoreOpen || event.key !== "Escape") return;
-            event.preventDefault();
-            event.stopPropagation();
-            closeSelectionMore();
-          }}>
-            <button ref={selectionMoreButton} type="button" className="secondary-button" aria-expanded={selectionMoreOpen}
-              aria-controls={selectionMoreId} onClick={() => setSelectionMoreOpen((open) => !open)}>Mehr</button>
-            <div id={selectionMoreId} hidden={!selectionMoreOpen} className="photo-selection-more__panel"
-              role="group" aria-label="Weitere Auswahlaktionen">
-              <button type="button" className="secondary-button"
-                disabled={bulkActionsBlocked}
-                aria-label={`Bisher gezeigte Fotos wählen (${images.length.toLocaleString("de-DE")})`}
-                onClick={() => { selectShown(); closeSelectionMore(); }}>Bisher gezeigte {images.length.toLocaleString("de-DE")} wählen</button>
-              {totalImages > images.length && <button type="button" className="secondary-button"
-                disabled={bulkActionsBlocked}
-                onClick={() => { selectAllHits(); closeSelectionMore(); }}>
-                {totalImages > SELECT_ALL_CAP
-                  ? `Ersten ${SELECT_ALL_CAP.toLocaleString("de-DE")} Treffer wählen`
-                  : `Alle ${totalImages.toLocaleString("de-DE")} Treffer wählen`}
-              </button>}
-              <button type="button" className="secondary-button"
-                disabled={selectionBlocked || (selectedCount === 0 && !selectAllProgress)}
-                onClick={() => {
-                  cancelSelectAll();
-                  selectionAnchor.current = null;
-                  setSelectedAlbumImages(new Set());
-                  closeSelectionMore();
-                }}>Auswahl aufheben</button>
-              <button type="button" className="secondary-button" title="Alle ausgewählten Fotos aus den Favoriten entfernen"
+            onClick={() => setAlbumPickerIds([...selectedAlbumImages])}
+          >
+            <span>
+              Zum Album
+              <span className="photo-selection-toolbar__album-label-suffix"> hinzufügen</span>
+            </span>
+          </button>
+          <div className="photo-selection-toolbar__actions">
+            <button
+              type="button"
+              className="secondary-button"
+              title="Alle ausgewählten Fotos als Favoriten markieren"
+              disabled={bulkActionsBlocked || selectedCount === 0}
+              onClick={() => void updateSelectedFavorites(true)}
+            >
+              Zu Favoriten
+            </button>
+            {albumId && (
+              <button
+                type="button"
+                className="secondary-button photo-selection-toolbar__remove"
                 disabled={bulkActionsBlocked || selectedCount === 0}
-                onClick={() => void updateSelectedFavorites(false)}>Aus Favoriten</button>
-              <button type="button" className="secondary-button"
-                aria-disabled={selectedCount !== 2 || undefined}
-                aria-describedby={selectedCount !== 2 ? "compare-photos-hint" : undefined}
-                title={selectedCount !== 2 ? "Genau 2 Fotos auswählen" : undefined}
-                disabled={selectedCount === 2 && (bulkActionsBlocked || comparisonPhotos.length !== 2)}
-                onClick={() => {
-                  if (selectedCount === 2 && comparisonPhotos.length === 2) {
-                    setComparison([comparisonPhotos[0], comparisonPhotos[1]]);
+                onClick={() =>
+                  setAlbumRemoval({
+                    albumId,
+                    name: activeAlbum?.name ?? "Album",
+                    ids: [...selectedAlbumImages],
+                  })
+                }
+              >
+                Aus Album entfernen
+              </button>
+            )}
+            <div
+              className="photo-selection-more"
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setSelectionMoreOpen(false);
+              }}
+              onKeyDown={(event) => {
+                if (!selectionMoreOpen || event.key !== "Escape") return;
+                event.preventDefault();
+                event.stopPropagation();
+                closeSelectionMore();
+              }}
+            >
+              <button
+                ref={selectionMoreButton}
+                type="button"
+                className="secondary-button"
+                aria-expanded={selectionMoreOpen}
+                aria-controls={selectionMoreId}
+                onClick={() => setSelectionMoreOpen((open) => !open)}
+              >
+                Mehr
+              </button>
+              <div
+                id={selectionMoreId}
+                hidden={!selectionMoreOpen}
+                className="photo-selection-more__panel"
+                role="group"
+                aria-label="Weitere Auswahlaktionen"
+              >
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={bulkActionsBlocked}
+                  aria-label={`Bisher gezeigte Fotos wählen (${images.length.toLocaleString("de-DE")})`}
+                  onClick={() => {
+                    selectShown();
                     closeSelectionMore();
+                  }}
+                >
+                  Bisher gezeigte {images.length.toLocaleString("de-DE")} wählen
+                </button>
+                {totalImages > images.length && (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={bulkActionsBlocked}
+                    onClick={() => {
+                      selectAllHits();
+                      closeSelectionMore();
+                    }}
+                  >
+                    {totalImages > SELECT_ALL_CAP
+                      ? `Ersten ${SELECT_ALL_CAP.toLocaleString("de-DE")} Treffer wählen`
+                      : `Alle ${totalImages.toLocaleString("de-DE")} Treffer wählen`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={selectionBlocked || (selectedCount === 0 && !selectAllProgress)}
+                  onClick={() => {
+                    cancelSelectAll();
+                    selectionAnchor.current = null;
+                    setSelectedAlbumImages(new Set());
+                    closeSelectionMore();
+                  }}
+                >
+                  Auswahl aufheben
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  title="Alle ausgewählten Fotos aus den Favoriten entfernen"
+                  disabled={bulkActionsBlocked || selectedCount === 0}
+                  onClick={() => void updateSelectedFavorites(false)}
+                >
+                  Aus Favoriten
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  aria-disabled={selectedCount !== 2 || undefined}
+                  aria-describedby={selectedCount !== 2 ? "compare-photos-hint" : undefined}
+                  title={selectedCount !== 2 ? "Genau 2 Fotos auswählen" : undefined}
+                  disabled={
+                    selectedCount === 2 && (bulkActionsBlocked || comparisonPhotos.length !== 2)
                   }
-                }}>Fotos vergleichen</button>
-              {selectedCount !== 2 && <span id="compare-photos-hint" className="photo-selection-toolbar__hint">Genau 2 Fotos auswählen</span>}
-              {albumId && selectedCount === 1 && <button type="button" className="secondary-button" disabled={bulkActionsBlocked}
-                onClick={() => void updateActiveAlbum()}>Als Titelbild festlegen</button>}
+                  onClick={() => {
+                    if (selectedCount === 2 && comparisonPhotos.length === 2) {
+                      setComparison([comparisonPhotos[0], comparisonPhotos[1]]);
+                      closeSelectionMore();
+                    }
+                  }}
+                >
+                  Fotos vergleichen
+                </button>
+                {selectedCount !== 2 && (
+                  <span id="compare-photos-hint" className="photo-selection-toolbar__hint">
+                    Genau 2 Fotos auswählen
+                  </span>
+                )}
+                {albumId && selectedCount === 1 && (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={bulkActionsBlocked}
+                    onClick={() => void updateActiveAlbum()}
+                  >
+                    Als Titelbild festlegen
+                  </button>
+                )}
+              </div>
             </div>
           </div>
+          <button
+            type="button"
+            className="secondary-button photo-selection-toolbar__close"
+            aria-label="Auswahl beenden"
+            title="Auswahl beenden"
+            disabled={albumPending}
+            onClick={endSelection}
+          >
+            ×
+          </button>
         </div>
-        <button type="button" className="secondary-button photo-selection-toolbar__close" aria-label="Auswahl beenden"
-          title="Auswahl beenden" disabled={albumPending} onClick={endSelection}>×</button>
-      </div>}
+      )}
       {/* The slot exists before its first message, so screen readers announce it, and keeps its height while the toolbar closes. */}
-      <div className={`photo-status-slot${albumStatus || photoSelectionActive ? " photo-status-slot--reserved" : ""}`} role="status" aria-live="polite">
-        {albumStatus && !albumStatus.error && <p className="image-grid-status">
-          {albumStatus.text}
-          {albumStatus.action && <> <button type="button" className="secondary-button" onClick={albumStatus.action.run}>{albumStatus.action.label}</button></>}
-        </p>}
+      <div
+        className={`photo-status-slot${albumStatus || photoSelectionActive ? " photo-status-slot--reserved" : ""}`}
+        role="status"
+        aria-live="polite"
+      >
+        {albumStatus && !albumStatus.error && (
+          <p className="image-grid-status">
+            {albumStatus.text}
+            {albumStatus.action && (
+              <>
+                {" "}
+                <button type="button" className="secondary-button" onClick={albumStatus.action.run}>
+                  {albumStatus.action.label}
+                </button>
+              </>
+            )}
+          </p>
+        )}
       </div>
-      {albumStatus?.error && <p className="image-grid-status" role="alert">{albumStatus.text}</p>}
+      {albumStatus?.error && (
+        <p className="image-grid-status" role="alert">
+          {albumStatus.text}
+        </p>
+      )}
 
-      {baseOffset > 0 && <div className="image-grid-status photo-jump-chip">
-        <button type="button" className="secondary-button" onClick={returnToStart}
-          title="Zurück zum ersten Foto der Liste">
-          {jump?.month ? `Ab ${monthLabel(jump.month)}` : "Ab Fotos ohne Dateidatum"} · Zum Anfang
-        </button>
-      </div>}
+      {baseOffset > 0 && (
+        <div className="image-grid-status photo-jump-chip">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={returnToStart}
+            title="Zurück zum ersten Foto der Liste"
+          >
+            {jump?.month ? `Ab ${monthLabel(jump.month)}` : "Ab Fotos ohne Dateidatum"} · Zum Anfang
+          </button>
+        </div>
+      )}
 
       {loadError && (
         <div className="image-grid-status" role="alert">
-          Die Auswahl konnte nicht geladen werden. {images.length > 0 && "Der letzte geladene Stand bleibt sichtbar. "}
+          Die Auswahl konnte nicht geladen werden.{" "}
+          {images.length > 0 && "Der letzte geladene Stand bleibt sichtbar. "}
           <button type="button" onClick={() => setRetryLoad((value) => value + 1)}>
             Erneut laden
           </button>
         </div>
       )}
-      {isLoading && images.length > 0 && <p className="image-grid-status" role="status">Bilder werden aktualisiert …</p>}
+      {isLoading && images.length > 0 && (
+        <p className="image-grid-status" role="status">
+          Bilder werden aktualisiert …
+        </p>
+      )}
       {refreshError && !loadError && (
         <div className="image-grid-status" role="alert">
           Die Bibliothek konnte nicht aktualisiert werden.{" "}
@@ -1762,71 +2508,108 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
 
       {(!loadError || (!searchResultsPending && images.length > 0)) && (
         <ImageGrid
-        key={libraryGridRevision}
-        active={active}
-        images={images}
-        // A new search keeps the previous photos, dimmed and inert, so the page does not blank out.
-        isLoading={(isLoading || staleResults) && images.length === 0}
-        interactionsDisabled={staleResults || isLoading || loadError}
-        gallerySelectionStale={staleResults}
-        isUpdating={isLoading}
-        isStale={staleResults && images.length > 0}
-        hasMore={hasMore && !staleResults && !loadMoreError && !loadError}
-        hasUnloadedPhotos={totalImages > images.length}
-        totalPhotos={totalImages}
-        isLoadingMore={isLoadingMore}
-        faceOverlayMode={faceOverlayMode}
-        gridSize={imageGridSize}
-        onNavigateToCluster={onNavigateToCluster}
-        onOpenPhotoMap={onOpenPhotoMap}
-        visualSearchScope={visualSearchScope}
-        onGalleryOpenChange={onGalleryOpenChange}
-        galleryReturnFocusRef={albumLibraryButton}
-        onLoadMore={loadMoreImages}
-        onImageGeometryNeeded={requestImageGeometry}
-        emptyState={emptyAlbumView ? { title: "Dieses Album ist noch leer.",
-          text: "Öffne die Bilderübersicht, wähle mit „Fotos auswählen“ Fotos aus und füge sie mit „Zum Album hinzufügen“ hinzu." } : favoritesOnly ? (otherFiltersActive
-          ? { title: "Keine Favoriten für diese Filter.", text: "Ändere die aktiven Filter, um andere Bilder zu sehen." }
-          : { title: "Noch keine Favoriten. Markiere Fotos mit dem Herz, um sie hier zu sammeln." }) : undefined}
-        photoSelection={selectedAlbumImages ?? undefined}
-        selectionActionsBlocked={selectAllProgress !== null}
-        onToggleSelection={toggleAlbumPhoto}
-        onRemoveFromAlbum={albumId && !selectionBlocked ? (ids) => setAlbumRemoval({ albumId, name: activeAlbum?.name ?? "Album", ids }) : undefined}
-        onSelectShown={selectShown}
-        onEndSelection={endSelection}
-        onAddToAlbum={(ids) => { if (!selectionBlocked) setAlbumPickerIds(ids); }}
-        onManualFaceSaved={(detail, faceId) => {
-          if (faceStatuses.length && !faceStatuses.includes("active")) return;
-          const face = detail.faces.find((item) => item.id === faceId);
-          if (!face || !detail.image_width || !detail.image_height) return;
-          setImages((current) => current.map((image) => {
-            if (image.id !== detail.id || image.content_hash !== detail.content_hash ||
-                image.faces.some((item) => item.id === faceId)) return image;
-            const oriented = applyImageGeometry(image, { source: image, detail });
-            if (oriented.image_width !== detail.image_width || oriented.image_height !== detail.image_height) return image;
-            return { ...oriented, faces: [...oriented.faces, face] };
-          }));
-        }}
-        onImageDeleted={(imageId) => {
-          cancelSelectAll();
-          removeMissingAlbumPhotos(new Set([imageId]));
-          setImages((current) => current.filter((image) => image.id !== imageId));
-          totalImagesRef.current = Math.max(0, totalImagesRef.current - 1);
-          setTotalImages(totalImagesRef.current);
-          setLibraryTotal((current) =>
-            current === null ? current : Math.max(0, current - 1),
-          );
-        }}
+          key={libraryGridRevision}
+          active={active}
+          images={images}
+          // A new search keeps the previous photos, dimmed and inert, so the page does not blank out.
+          isLoading={(isLoading || staleResults) && images.length === 0}
+          interactionsDisabled={staleResults || isLoading || loadError}
+          gallerySelectionStale={staleResults}
+          isUpdating={isLoading}
+          isStale={staleResults && images.length > 0}
+          hasMore={hasMore && !staleResults && !loadMoreError && !loadError}
+          hasUnloadedPhotos={totalImages > images.length}
+          totalPhotos={totalImages}
+          isLoadingMore={isLoadingMore}
+          faceOverlayMode={faceOverlayMode}
+          gridSize={imageGridSize}
+          onNavigateToCluster={onNavigateToCluster}
+          onOpenPhotoMap={onOpenPhotoMap}
+          visualSearchScope={visualSearchScope}
+          onGalleryOpenChange={onGalleryOpenChange}
+          galleryReturnFocusRef={albumLibraryButton}
+          onLoadMore={loadMoreImages}
+          onImageGeometryNeeded={requestImageGeometry}
+          emptyState={
+            emptyAlbumView
+              ? {
+                  title: "Dieses Album ist noch leer.",
+                  text: "Öffne die Bilderübersicht, wähle mit „Fotos auswählen“ Fotos aus und füge sie mit „Zum Album hinzufügen“ hinzu.",
+                }
+              : favoritesOnly
+                ? otherFiltersActive
+                  ? {
+                      title: "Keine Favoriten für diese Filter.",
+                      text: "Ändere die aktiven Filter, um andere Bilder zu sehen.",
+                    }
+                  : {
+                      title:
+                        "Noch keine Favoriten. Markiere Fotos mit dem Herz, um sie hier zu sammeln.",
+                    }
+                : undefined
+          }
+          photoSelection={selectedAlbumImages ?? undefined}
+          selectionActionsBlocked={selectAllProgress !== null}
+          onToggleSelection={toggleAlbumPhoto}
+          onRemoveFromAlbum={
+            albumId && !selectionBlocked
+              ? (ids) => setAlbumRemoval({ albumId, name: activeAlbum?.name ?? "Album", ids })
+              : undefined
+          }
+          onSelectShown={selectShown}
+          onEndSelection={endSelection}
+          onAddToAlbum={(ids) => {
+            if (!selectionBlocked) setAlbumPickerIds(ids);
+          }}
+          onManualFaceSaved={(detail, faceId) => {
+            if (faceStatuses.length && !faceStatuses.includes("active")) return;
+            const face = detail.faces.find((item) => item.id === faceId);
+            if (!face || !detail.image_width || !detail.image_height) return;
+            setImages((current) =>
+              current.map((image) => {
+                if (
+                  image.id !== detail.id ||
+                  image.content_hash !== detail.content_hash ||
+                  image.faces.some((item) => item.id === faceId)
+                )
+                  return image;
+                const oriented = applyImageGeometry(image, { source: image, detail });
+                if (
+                  oriented.image_width !== detail.image_width ||
+                  oriented.image_height !== detail.image_height
+                )
+                  return image;
+                return { ...oriented, faces: [...oriented.faces, face] };
+              }),
+            );
+          }}
+          onImageDeleted={(imageId) => {
+            cancelSelectAll();
+            removeMissingAlbumPhotos(new Set([imageId]));
+            setImages((current) => current.filter((image) => image.id !== imageId));
+            totalImagesRef.current = Math.max(0, totalImagesRef.current - 1);
+            setTotalImages(totalImagesRef.current);
+            setLibraryTotal((current) => (current === null ? current : Math.max(0, current - 1)));
+          }}
         />
       )}
 
-      {active && comparison && <PhotoComparisonDialog photos={comparison} favorites onClose={() => setComparison(undefined)} />}
+      {active && comparison && (
+        <PhotoComparisonDialog
+          photos={comparison}
+          favorites
+          onClose={() => setComparison(undefined)}
+        />
+      )}
 
       {showFolderFilter && (
         <FolderFilterModal
           selected={selectedFolders}
           onClose={() => setShowFolderFilter(false)}
-          onManageFolders={() => { setShowFolderFilter(false); onManageFolders(); }}
+          onManageFolders={() => {
+            setShowFolderFilter(false);
+            onManageFolders();
+          }}
           onApply={(folders) => {
             setSelectedFolders(folders);
             setShowFolderFilter(false);
@@ -1835,14 +2618,31 @@ const PeoplePage: React.FC<PeoplePageProps> = ({ active, suspended, onLibraryEmp
       )}
       {importDialog}
       {albumDialogs}
-      {active && showSemanticSearch && <Suspense fallback={null}>
-        <SemanticSearchDialog scope={albumId || startDate || endDate || favoritesOnly
-          ? { album_id: albumId, from_date: startDate, to_date: endDate, ...(favoritesOnly && { favoritesOnly: true as const }) } : undefined}
-          onClose={() => setShowSemanticSearch(false)} />
-      </Suspense>}
-      {active && showVisualSearch && <Suspense fallback={null}>
-        <VisualSearchDialog scope={visualSearchScope} onClose={() => setShowVisualSearch(false)} />
-      </Suspense>}
+      {active && showSemanticSearch && (
+        <Suspense fallback={null}>
+          <SemanticSearchDialog
+            scope={
+              albumId || startDate || endDate || favoritesOnly
+                ? {
+                    album_id: albumId,
+                    from_date: startDate,
+                    to_date: endDate,
+                    ...(favoritesOnly && { favoritesOnly: true as const }),
+                  }
+                : undefined
+            }
+            onClose={() => setShowSemanticSearch(false)}
+          />
+        </Suspense>
+      )}
+      {active && showVisualSearch && (
+        <Suspense fallback={null}>
+          <VisualSearchDialog
+            scope={visualSearchScope}
+            onClose={() => setShowVisualSearch(false)}
+          />
+        </Suspense>
+      )}
     </>
   );
 };

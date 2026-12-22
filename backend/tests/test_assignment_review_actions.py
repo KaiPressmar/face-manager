@@ -37,11 +37,14 @@ class AssignmentReviewActionsTest(unittest.TestCase):
 
     def _state(self):
         with closing(schema.get_conn()) as conn:
-            return {row[0]: tuple(row[1:]) for row in conn.execute("""
+            return {
+                row[0]: tuple(row[1:])
+                for row in conn.execute("""
                 SELECT f.id, f.cluster_id, c.person_id, f.review_status, m.provenance, m.trusted_person_id
                 FROM face f LEFT JOIN cluster c ON c.id = f.cluster_id
                 LEFT JOIN face_assignment_metadata m ON m.face_id = f.id ORDER BY f.id
-            """)}
+            """)
+            }
 
     def _rejections(self):
         with closing(schema.get_conn()) as conn:
@@ -67,7 +70,9 @@ class AssignmentReviewActionsTest(unittest.TestCase):
         after = self._state()
         self.assertEqual((moved, action["action"], action["face_count"]), (2, "move_to_unnamed", 2))
         self.assertTrue(all(after[face_id][1:] == (None, "active", None, None) for face_id in (1, 2)))
-        self.assertEqual({face_id: after[face_id] for face_id in (3, 4)}, {face_id: before[face_id] for face_id in (3, 4)})
+        self.assertEqual(
+            {face_id: after[face_id] for face_id in (3, 4)}, {face_id: before[face_id] for face_id in (3, 4)}
+        )
         self.assertEqual(self._rejections(), {(1, 1), (2, 1)})
 
         self._replay()
@@ -81,19 +86,25 @@ class AssignmentReviewActionsTest(unittest.TestCase):
         before = self._state()
         for requested_id in (None, 3):
             with self.assertRaises(storage.StaleFaceAssignmentError):
-                storage.assign_faces_to_person([2], "Ben", expected_source_person_id=1,
-                                               expected_target_person_id=requested_id, reject_source=True)
+                storage.assign_faces_to_person(
+                    [2], "Ben", expected_source_person_id=1, expected_target_person_id=requested_id, reject_source=True
+                )
         self.assertEqual(self._state(), before)
 
         _, assigned = storage.assign_faces_to_person(
-            [2], "Ben", expected_source_person_id=1, expected_target_person_id=2,
-            reject_source=True, record_history=True,
+            [2],
+            "Ben",
+            expected_source_person_id=1,
+            expected_target_person_id=2,
+            reject_source=True,
+            record_history=True,
         )
         self.assertEqual(assigned["person_name"], "Ben")
         self.assertEqual(self._state()[2][1:], (2, "active", "manual", None))
         self.assertEqual(self._rejections(), {(2, 1)})
-        storage.mark_faces_with_review_status([2], "not_face", expected_source_person_id=2,
-                                             reject_source=True, record_history=True)
+        storage.mark_faces_with_review_status(
+            [2], "not_face", expected_source_person_id=2, reject_source=True, record_history=True
+        )
         self.assertEqual(self._state()[2][1:], (None, "not_face", None, None))
         self.assertEqual(self._rejections(), {(2, 1), (2, 2)})
         self._replay()
@@ -117,11 +128,21 @@ class AssignmentReviewActionsTest(unittest.TestCase):
         actions = {
             "move": lambda: storage.move_faces_to_unnamed(selected, 1, reject_previous=True, **guard),
             "assign": lambda: storage.assign_faces_to_person(
-                selected, "Ben", expected_source_person_id=1, expected_target_person_id=2, reject_source=True,
-                record_history=True, **guard,
+                selected,
+                "Ben",
+                expected_source_person_id=1,
+                expected_target_person_id=2,
+                reject_source=True,
+                record_history=True,
+                **guard,
             ),
             "archive": lambda: storage.mark_faces_with_review_status(
-                selected, "not_face", expected_source_person_id=1, reject_source=True, record_history=True, **guard,
+                selected,
+                "not_face",
+                expected_source_person_id=1,
+                reject_source=True,
+                record_history=True,
+                **guard,
             ),
             "untrust": lambda: storage.set_trusted_assignment_examples(selected, 1, trusted=False, **guard),
             "reject": lambda: storage.reject_face_person_assignments(selected, 1, **guard),
@@ -194,7 +215,13 @@ class AssignmentReviewActionsTest(unittest.TestCase):
             cur.execute("INSERT INTO image(id, path, directory, filename) VALUES (5, 'e.jpg', '', 'e.jpg')")
             conn.commit()
             _, _, new_thumbnails = ImportProcessor(Mock())._commit_faces(
-                cur, conn, 5, [{"embedding": vector, "bbox": (1, 2, 3, 4)}], clusterer, 0.5, None,
+                cur,
+                conn,
+                5,
+                [{"embedding": vector, "bbox": (1, 2, 3, 4)}],
+                clusterer,
+                0.5,
+                None,
             )
         face_id = new_thumbnails[0][0]
         self.assertEqual(self._state()[face_id][1:], (None, "active", "automatic", None))
@@ -205,8 +232,10 @@ class AssignmentReviewActionsTest(unittest.TestCase):
         vector[0] = 1
         with closing(schema.get_conn()) as conn, conn:
             conn.execute("UPDATE face SET embedding = ? WHERE id = 1", (vector.tobytes(),))
-            conn.executemany("INSERT INTO face(id, image_id, cluster_id, embedding) VALUES (?, ?, 13, ?)",
-                             ((face_id, index, vector.tobytes()) for index, face_id in enumerate(range(5, 9), 1)))
+            conn.executemany(
+                "INSERT INTO face(id, image_id, cluster_id, embedding) VALUES (?, ?, 13, ?)",
+                ((face_id, index, vector.tobytes()) for index, face_id in enumerate(range(5, 9), 1)),
+            )
         storage.set_trusted_assignment_examples([1], 1)
         person_suggestions.refresh_pending_person_suggestions()
         [proposal] = person_suggestions.list_person_suggestions()
@@ -215,14 +244,21 @@ class AssignmentReviewActionsTest(unittest.TestCase):
 
         storage.reject_face_person_assignments([5], 1)
         self.assertEqual(person_suggestions.get_person_suggestion_snapshot()[:2], ([], True))
-        old = {"person_id": 1, "cluster_id": 13, "face_ids": [5], "scope": "detail",
-               "proposal_token": proposal["proposal_token"]}
+        old = {
+            "person_id": 1,
+            "cluster_id": 13,
+            "face_ids": [5],
+            "scope": "detail",
+            "proposal_token": proposal["proposal_token"],
+        }
         with self.assertRaises(person_suggestions.StalePersonSuggestionError):
             person_suggestions.accept_person_suggestion_assignments([old])
         person_suggestions.refresh_pending_person_suggestions()
         [proposal] = person_suggestions.list_person_suggestions()
         self.assertEqual(proposal["face_ids"], [6, 7, 8])
-        person_suggestions.accept_person_suggestion_assignments([{**old, "face_ids": [6], "proposal_token": proposal["proposal_token"]}])
+        person_suggestions.accept_person_suggestion_assignments(
+            [{**old, "face_ids": [6], "proposal_token": proposal["proposal_token"]}]
+        )
         self.assertEqual(self._state()[6][1:], (1, "active", "accepted", None))
         self.assertEqual(self._rejections(), {(5, 1)})
 
@@ -266,10 +302,15 @@ class AssignmentReviewActionsTest(unittest.TestCase):
         before = self._state()
         statuses = {"13": "not_face", "14": "unknown_person"}
         with self.assertRaises(ValueError):
-            review_suggestions.accept_review_suggestions([13, 14], statuses, {"13": [1], "14": [3]}, record_history=True)
+            review_suggestions.accept_review_suggestions(
+                [13, 14], statuses, {"13": [1], "14": [3]}, record_history=True
+            )
         self.assertEqual(self._state(), before)
         count, action = review_suggestions.accept_review_suggestions(
-            [13, 14], statuses, {"13": [1], "14": [2]}, record_history=True,
+            [13, 14],
+            statuses,
+            {"13": [1], "14": [2]},
+            record_history=True,
         )
         self.assertEqual((count, action["action"], action["face_count"]), (2, "accept_review_suggestions", 2))
         after = self._state()

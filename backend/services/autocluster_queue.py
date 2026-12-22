@@ -23,7 +23,7 @@ import inspect
 import logging
 import threading
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from typing import Callable, Optional
 
@@ -75,11 +75,7 @@ def _duration_seconds(started_at: Optional[str], finished_at: Optional[str] = No
         return None
     try:
         start = datetime.fromisoformat(started_at)
-        end = (
-            datetime.fromisoformat(finished_at)
-            if finished_at
-            else datetime.now(timezone.utc)
-        )
+        end = datetime.fromisoformat(finished_at) if finished_at else datetime.now(timezone.utc)
     except ValueError:
         return None
     return max(0.0, (end - start).total_seconds())
@@ -288,21 +284,14 @@ class AutoClusterQueue:
         with self._lock:
             if self._stopping:
                 return
-            if (
-                self._task is not None
-                and self._task.status == "queued"
-                and self._active_request is not None
-            ):
+            if self._task is not None and self._task.status == "queued" and self._active_request is not None:
                 launched = self._maybe_launch_locked()
         if launched:
             self._notify_change()
 
     def _coalesce_pending_locked(self, request: ReclusterRequest) -> None:
         """Keep the highest-priority request in the single pending slot."""
-        if (
-            self._pending_request is None
-            or request.priority >= self._pending_request.priority
-        ):
+        if self._pending_request is None or request.priority >= self._pending_request.priority:
             self._pending_request = request
 
     def _maybe_launch_locked(self) -> bool:
@@ -383,11 +372,7 @@ class AutoClusterQueue:
     def pause(self, task_id: str) -> Optional[dict]:
         """Pause queued or running clustering at a committed group boundary."""
         with self._lock:
-            if (
-                self._task is None
-                or self._task.id != task_id
-                or self._task.status not in {"queued", "running"}
-            ):
+            if self._task is None or self._task.id != task_id or self._task.status not in {"queued", "running"}:
                 return None
             if self._task.status == "running":
                 self._cancel_event.pause()
@@ -414,11 +399,7 @@ class AutoClusterQueue:
     def cancel(self, task_id: str) -> Optional[dict]:
         """Cancel a queued, running, or paused clustering task."""
         with self._lock:
-            if (
-                self._task is None
-                or self._task.id != task_id
-                or self._task.status not in ACTIVE_STATUSES
-            ):
+            if self._task is None or self._task.id != task_id or self._task.status not in ACTIVE_STATUSES:
                 return None
             result = self._request_cancel_locked(CANCEL_USER)
         self._notify_change()
@@ -427,11 +408,7 @@ class AutoClusterQueue:
     def dismiss(self, task_id: str) -> bool:
         """Remove one terminal clustering task from visible history."""
         with self._lock:
-            if (
-                self._task is None
-                or self._task.id != task_id
-                or self._task.status not in TERMINAL_STATUSES
-            ):
+            if self._task is None or self._task.id != task_id or self._task.status not in TERMINAL_STATUSES:
                 return False
             if not self._promote_pending_locked(keep_terminal=False):
                 self._task = None
@@ -486,9 +463,15 @@ class AutoClusterQueue:
         with self._lock:
             request = self._pending_request
             if (
-                self._stopping or self._inline_running or request is None
-                or self._task is None or self._task.id != task_id or not self._task.yields_to_writes
-                or self._task.status != "running" or request.yields_to_writes or request.kind != INLINE_KIND
+                self._stopping
+                or self._inline_running
+                or request is None
+                or self._task is None
+                or self._task.id != task_id
+                or not self._task.yields_to_writes
+                or self._task.status != "running"
+                or request.yields_to_writes
+                or request.kind != INLINE_KIND
             ):
                 return False
             self._pending_request = None
@@ -499,12 +482,16 @@ class AutoClusterQueue:
             if max(0, request.count_callable()) > 0 or request.run_when_empty:
                 optional = {"work_slot": None} if holding_work_slot else {}
                 repaired = _call_repair(
-                    request.repair_callable, lambda _processed, _total: None, cancel_event, lambda _stage: None,
+                    request.repair_callable,
+                    lambda _processed, _total: None,
+                    cancel_event,
+                    lambda _stage: None,
                     **optional,
                 )
                 ran = True
                 if (
-                    not cancel_event.is_set() and self._on_success is not None
+                    not cancel_event.is_set()
+                    and self._on_success is not None
                     and (repaired > 0 or request.run_when_empty)
                 ):
                     self._on_success(repaired)
@@ -559,13 +546,19 @@ class AutoClusterQueue:
             if uncounted and request is not None and not self._count_promoted_task(task_id, request, cancel_event):
                 return
             repair_callable = request.repair_callable if request else self._repair_callable
-            optional = {"regroup_activity": RegroupActivity(self, task_id)} if request and request.yields_to_writes else {}
-            repaired_faces = 0 if cancel_event.is_set() else _call_repair(
-                repair_callable,
-                progress_callback,
-                cancel_event,
-                stage_callback,
-                **optional,
+            optional = (
+                {"regroup_activity": RegroupActivity(self, task_id)} if request and request.yields_to_writes else {}
+            )
+            repaired_faces = (
+                0
+                if cancel_event.is_set()
+                else _call_repair(
+                    repair_callable,
+                    progress_callback,
+                    cancel_event,
+                    stage_callback,
+                    **optional,
+                )
             )
             if cancel_event.is_set():
                 with self._lock:
@@ -639,10 +632,7 @@ class AutoClusterQueue:
     def _promote_pending(self, finished_task_id: str) -> None:
         """Start the coalesced pending request once the worker is free."""
         with self._lock:
-            promoted = (
-                self._task is not None and self._task.id == finished_task_id
-                and self._promote_pending_locked()
-            )
+            promoted = self._task is not None and self._task.id == finished_task_id and self._promote_pending_locked()
         if promoted:
             self._notify_change()
 

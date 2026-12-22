@@ -28,21 +28,40 @@ def run_one(name: str, spec: dict, work: Path, seed: int, reuse: bool = False) -
     shapes = work / f"{name}.shapes.json"
     shapes.write_text(json.dumps(spec.get("shapes", {})), encoding="utf-8")
     log = (work / f"{name}.log").open("w", encoding="utf-8")
-    generate = [sys.executable, str(ROOT / "scripts" / "scale-library.py"), str(library), "--force",
-                "--size", spec.get("size", "small"), "--seed", str(seed), "--workers", "1", "--shapes", str(shapes)]
+    generate = [
+        sys.executable,
+        str(ROOT / "scripts" / "scale-library.py"),
+        str(library),
+        "--force",
+        "--size",
+        spec.get("size", "small"),
+        "--seed",
+        str(seed),
+        "--workers",
+        "1",
+        "--shapes",
+        str(shapes),
+    ]
     if spec.get("difficulty", "normal") != "normal":
         generate += ["--difficulty", spec["difficulty"]]
     if not (reuse and (library / "truth.npz").is_file()):
         shutil.rmtree(library, ignore_errors=True)  # a library of this runner, possibly half-written
         subprocess.run(generate, check=True, stdout=log, stderr=subprocess.STDOUT, cwd=ROOT)
     out = work / f"{name}.json"
-    subprocess.run([sys.executable, str(ROOT / "scripts" / "evaluate-scale-clustering.py"), str(library),
-                    "--json", str(out)], check=True, stdout=subprocess.DEVNULL, stderr=log, cwd=ROOT)
+    subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "evaluate-scale-clustering.py"), str(library), "--json", str(out)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=log,
+        cwd=ROOT,
+    )
     return json.loads(out.read_text(encoding="utf-8"))
 
 
 def summary_row(name: str, result: dict) -> list[str]:
-    pool, pro, outliers, groups = (result.get(key, {}) for key in ("pool", "pro_person", "outliers", "group_suggestions"))
+    pool, pro, outliers, groups = (
+        result.get(key, {}) for key in ("pool", "pro_person", "outliers", "group_suggestions")
+    )
 
     def value(number, digits=3):
         return "-" if number is None else f"{number:.{digits}f}"
@@ -50,10 +69,16 @@ def summary_row(name: str, result: dict) -> list[str]:
     merges = pool.get("merged_identity_pairs", {})
     wrong = pro.get("wrong_by_cause", {})
     return [
-        name, str(pool.get("faces", 0)), value(pool.get("bcubed_precision")), value(pool.get("bcubed_recall")),
-        value(pool.get("false_assignment_rate")), str(sum(merges.values())),
+        name,
+        str(pool.get("faces", 0)),
+        value(pool.get("bcubed_precision")),
+        value(pool.get("bcubed_recall")),
+        value(pool.get("false_assignment_rate")),
+        str(sum(merges.values())),
         value(pool.get("largest_groups", [{}])[0].get("purity") if pool.get("largest_groups") else None, 2),
-        str(pro.get("proposals", 0)), value(pro.get("precision")), value(pro.get("recall")),
+        str(pro.get("proposals", 0)),
+        value(pro.get("precision")),
+        value(pro.get("recall")),
         ",".join(f"{key}:{count}" for key, count in list(wrong.items())[:3]) or "-",
         value(outliers.get("precision_at_wrong")),
         f"{outliers.get('two_people_split_flagged', 0)}/{outliers.get('two_people_under_one_name', 0)}",
@@ -86,8 +111,24 @@ def main() -> int:
                 results[name] = future.result()
             except subprocess.CalledProcessError:
                 failed.append(name)
-    header = ["scenario", "pool", "P", "R", "false", "merges", "top purity", "proposals", "prec", "recall",
-              "wrong (top causes)", "outlier P@w", "split", "groups ok", "import P", "named moved"]
+    header = [
+        "scenario",
+        "pool",
+        "P",
+        "R",
+        "false",
+        "merges",
+        "top purity",
+        "proposals",
+        "prec",
+        "recall",
+        "wrong (top causes)",
+        "outlier P@w",
+        "split",
+        "groups ok",
+        "import P",
+        "named moved",
+    ]
     rows = [header] + [summary_row(name, results[name]) for name in names if name in results]
     widths = [max(len(row[i]) for row in rows) for i in range(len(header))]
     for row in rows:

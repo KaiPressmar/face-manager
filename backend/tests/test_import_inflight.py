@@ -28,9 +28,7 @@ class ImportInflightTest(unittest.TestCase):
         self.photos.mkdir()
         self.photo = self.photos / "photo.png"
         Image.new("RGB", (32, 32), "red").save(self.photo)
-        for target, value in (
-            (schema, {"DB_PATH": str(self.root / "database.sqlite")}),
-        ):
+        for target, value in ((schema, {"DB_PATH": str(self.root / "database.sqlite")}),):
             override = patch.multiple(target, **value)
             override.start()
             self.addCleanup(override.stop)
@@ -57,8 +55,11 @@ class ImportInflightTest(unittest.TestCase):
 
     def run_import(self, updates: list, **options):
         ImportProcessor(self.resources).process(
-            str(self.photos), updates.append, options.pop("cancel_event", threading.Event()),
-            import_job_id="job-1", **options,
+            str(self.photos),
+            updates.append,
+            options.pop("cancel_event", threading.Event()),
+            import_job_id="job-1",
+            **options,
         )
 
     def test_leftover_marker_counts_one_crash_at_startup(self):
@@ -118,8 +119,11 @@ class ImportInflightTest(unittest.TestCase):
         queue = ImportQueue(Mock(), repository=ImportJobRepository(schema.get_conn), auto_start=False)
         issue = {"path": str(self.photo), "kind": ANALYSIS_INTERRUPTED}
         job = ImportJob(
-            id="done", folder_path=str(self.photos), status="completed",
-            issues=[issue], issue_counts={ANALYSIS_INTERRUPTED: 1},
+            id="done",
+            folder_path=str(self.photos),
+            status="completed",
+            issues=[issue],
+            issue_counts={ANALYSIS_INTERRUPTED: 1},
         )
         queue._jobs[job.id] = job
 
@@ -146,7 +150,8 @@ class ImportInflightTest(unittest.TestCase):
 
     def test_pause_cancel_and_ordinary_failure_leave_no_marker(self):
         for error, raised in (
-            (ImportPaused(), ImportPaused), (ImportCancelled(), ImportCancelled),
+            (ImportPaused(), ImportPaused),
+            (ImportCancelled(), ImportCancelled),
             (RuntimeError("inference failed"), ImportFailed),
         ):
             with self.subTest(error=type(error).__name__):

@@ -13,12 +13,12 @@ Die Designprüfung beginnt bei drei häufigen Aufgaben. Ein Foto oder eine Reise
 
 ## Vier verschiedene Wege
 
-| Befehl | Wirkung |
-| --- | --- |
-| Zurück und Vorwärts | Kehren zu einer konkreten früheren Ansicht zurück. Zwei Ansichten derselben Adresse können getrennte Filter, Auswahl und Scrollposition haben. Die App prüft bei einem Bibliothekswechsel alte Auswahlen. |
-| Bereich über die Seitenleiste oder den Schnellwechsel öffnen | Nimmt die zuletzt benutzte Ansicht des Bereichs wieder auf. Ein direkter Verweis aus einem Foto oder Album öffnet seinen ausdrücklich gewählten Zusammenhang. |
-| Zur Ausgangsansicht | Öffnet Bilder, Personen, Karte, Dateinamen oder Einstellungen mit den jeweiligen Standardansichten. Der vorherige Stand ist über Zurück erreichbar. Gerätepräferenzen wie Theme und Kartenstil gelten weiter. |
-| Rückgängig und Wiederholen | Kehren eine aufgezeichnete lokale Namenszuordnung oder Archivaktion an exakt den betroffenen Gesichtern um und wenden sie erneut an. Eine neue Aktion beendet die vorherige Wiederholung. Eine inzwischen bearbeitete Zuordnung löst einen Konflikthinweis aus. |
+| Befehl                                                       | Wirkung                                                                                                                                                                                                                                                         |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Zurück und Vorwärts                                          | Kehren zu einer konkreten früheren Ansicht zurück. Zwei Ansichten derselben Adresse können getrennte Filter, Auswahl und Scrollposition haben. Die App prüft bei einem Bibliothekswechsel alte Auswahlen.                                                       |
+| Bereich über die Seitenleiste oder den Schnellwechsel öffnen | Nimmt die zuletzt benutzte Ansicht des Bereichs wieder auf. Ein direkter Verweis aus einem Foto oder Album öffnet seinen ausdrücklich gewählten Zusammenhang.                                                                                                   |
+| Zur Ausgangsansicht                                          | Öffnet Bilder, Personen, Karte, Dateinamen oder Einstellungen mit den jeweiligen Standardansichten. Der vorherige Stand ist über Zurück erreichbar. Gerätepräferenzen wie Theme und Kartenstil gelten weiter.                                                   |
+| Rückgängig und Wiederholen                                   | Kehren eine aufgezeichnete lokale Namenszuordnung oder Archivaktion an exakt den betroffenen Gesichtern um und wenden sie erneut an. Eine neue Aktion beendet die vorherige Wiederholung. Eine inzwischen bearbeitete Zuordnung löst einen Konflikthinweis aus. |
 
 Die erste Zurück-Aktion bei einem offenen Dialog behandelt die oberste Ebene. Vorwärts löst keine alte Bestätigung erneut aus. Geänderte Entwürfe bekommen beim Schließen einen eigenen Rückweg. Die App verwendet die vorhandenen Hash-Routen, Fokusregeln und Browser-Historie. Bedienelemente zum Zurücksetzen von Filtern, zum Aufheben einer Auswahl und zum Wechsel der Karte bleiben am passenden Ort. [Microsoft Windows-Navigation](https://learn.microsoft.com/en-us/windows/apps/develop/ui/navigation/navigation-history-and-backwards-navigation) · [W3C-Dialogmuster](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)
 

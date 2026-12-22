@@ -30,14 +30,22 @@ export const SUGGESTION_BULK_PAGE_SIZE = 200;
 const MAX_RESTARTS = 3;
 
 export const EMPTY_SUGGESTION_LIST: PersonSuggestionList = {
-  items: [], total: 0, generation: null, libraryId: null, nextCursor: null, pending: false,
+  items: [],
+  total: 0,
+  generation: null,
+  libraryId: null,
+  nextCursor: null,
+  pending: false,
 };
 
 /**
  * Appends a page. A renamed person can list a suggestion a second time on a
  * later page: it keeps its first place and takes the newer data.
  */
-export function appendSuggestionPage(items: readonly PersonSuggestionSummary[], page: readonly PersonSuggestionSummary[]) {
+export function appendSuggestionPage(
+  items: readonly PersonSuggestionSummary[],
+  page: readonly PersonSuggestionSummary[],
+) {
   const index = new Map(items.map((item, position) => [item.cluster_id, position]));
   const merged = items.slice();
   for (const item of page) {
@@ -52,7 +60,10 @@ export function appendSuggestionPage(items: readonly PersonSuggestionSummary[], 
   return merged;
 }
 
-function fromPage(page: PersonSuggestionPage, items: PersonSuggestionSummary[]): PersonSuggestionList {
+function fromPage(
+  page: PersonSuggestionPage,
+  items: PersonSuggestionSummary[],
+): PersonSuggestionList {
   return {
     items,
     total: Math.max(page.total, items.length),
@@ -78,7 +89,11 @@ function pageSize(wanted: number, loaded: number) {
  * (`Infinity`: all of them). When the published generation or the library
  * changes between pages, it starts over so no page mixes two publications.
  */
-export async function loadSuggestionList(fetchPage: FetchSuggestionPage, wanted: number, signal: AbortSignal) {
+export async function loadSuggestionList(
+  fetchPage: FetchSuggestionPage,
+  wanted: number,
+  signal: AbortSignal,
+) {
   return continueSuggestionList(fetchPage, undefined, wanted, signal);
 }
 
@@ -96,10 +111,13 @@ export async function continueSuggestionList(
   let current = list;
   for (;;) {
     if (current && (current.nextCursor === null || current.items.length >= wanted)) return current;
-    const page = await fetchPage({
-      limit: pageSize(wanted, current?.items.length ?? 0),
-      cursor: current?.nextCursor,
-    }, signal);
+    const page = await fetchPage(
+      {
+        limit: pageSize(wanted, current?.items.length ?? 0),
+        cursor: current?.nextCursor,
+      },
+      signal,
+    );
     if (current && !samePublication(current, page)) {
       // The list changed between two pages: start over unless that keeps happening.
       if (restarts >= MAX_RESTARTS) return { ...current, nextCursor: null };
@@ -112,8 +130,15 @@ export async function continueSuggestionList(
 }
 
 /** Removes suggestions that were decided here, keeping the count of the rest. */
-export function withoutSuggestions(list: PersonSuggestionList, keep: (item: PersonSuggestionSummary) => boolean) {
+export function withoutSuggestions(
+  list: PersonSuggestionList,
+  keep: (item: PersonSuggestionSummary) => boolean,
+) {
   const items = list.items.filter(keep);
   if (items.length === list.items.length) return list;
-  return { ...list, items, total: Math.max(items.length, list.total - (list.items.length - items.length)) };
+  return {
+    ...list,
+    items,
+    total: Math.max(items.length, list.total - (list.items.length - items.length)),
+  };
 }

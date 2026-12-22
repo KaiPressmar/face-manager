@@ -132,8 +132,9 @@ class PersonSuggestionWorkerTest(unittest.TestCase):
             refreshed.set()
             return False
 
-        worker = PersonSuggestionWorker(lambda: True, refresh, Mock(), interval_seconds=60,
-                                        work_slot=work_slot, prepare=prepare)
+        worker = PersonSuggestionWorker(
+            lambda: True, refresh, Mock(), interval_seconds=60, work_slot=work_slot, prepare=prepare
+        )
         self.addCleanup(worker.stop)
         worker.start()
         self.assertTrue(refreshed.wait(2))
@@ -145,8 +146,13 @@ class PersonSuggestionWorkerTest(unittest.TestCase):
 
     def test_failed_or_stopped_prepare_still_lets_the_worker_run_and_stop(self):
         refreshed = threading.Event()
-        worker = PersonSuggestionWorker(lambda: True, lambda: refreshed.set() or False, Mock(), interval_seconds=60,
-                                        prepare=Mock(side_effect=RuntimeError("busy")))
+        worker = PersonSuggestionWorker(
+            lambda: True,
+            lambda: refreshed.set() or False,
+            Mock(),
+            interval_seconds=60,
+            prepare=Mock(side_effect=RuntimeError("busy")),
+        )
         self.addCleanup(worker.stop)
         with self.assertLogs("face_manager.person_suggestion_worker", level="ERROR"):
             worker.start()
@@ -162,8 +168,9 @@ class PersonSuggestionWorkerTest(unittest.TestCase):
             release.wait(2)
             stopped.append(may_continue())
 
-        worker = PersonSuggestionWorker(lambda: True, Mock(return_value=False), Mock(), interval_seconds=60,
-                                        prepare=slow_prepare)
+        worker = PersonSuggestionWorker(
+            lambda: True, Mock(return_value=False), Mock(), interval_seconds=60, prepare=slow_prepare
+        )
         worker.start()
         self.assertTrue(started.wait(2))
         worker.request_stop()
@@ -179,16 +186,23 @@ class PersonSuggestionWorkerTest(unittest.TestCase):
         def work_slot():
             yield next(turns, True)
 
-        worker = PersonSuggestionWorker(lambda: True, lambda: refreshed.set() or False, Mock(), interval_seconds=60,
-                                        work_slot=work_slot, retry_seconds=0.01)
+        worker = PersonSuggestionWorker(
+            lambda: True,
+            lambda: refreshed.set() or False,
+            Mock(),
+            interval_seconds=60,
+            work_slot=work_slot,
+            retry_seconds=0.01,
+        )
         self.addCleanup(worker.stop)
         worker.start()
         self.assertTrue(refreshed.wait(2))
         self.assertTrue(worker.stop())
 
         checks = []
-        idle = PersonSuggestionWorker(lambda: checks.append(1) or False, Mock(), Mock(), interval_seconds=60,
-                                      retry_seconds=0.01)
+        idle = PersonSuggestionWorker(
+            lambda: checks.append(1) or False, Mock(), Mock(), interval_seconds=60, retry_seconds=0.01
+        )
         self.addCleanup(idle.stop)
         idle.start()
         threading.Event().wait(0.2)  # Not ready: it waits the whole interval.
@@ -214,8 +228,9 @@ class PersonSuggestionWorkerTest(unittest.TestCase):
             ready.set()  # Ready once the reported delay has passed.
             return 0.05
 
-        worker = PersonSuggestionWorker(is_ready, lambda: refreshed.set() or False, Mock(), interval_seconds=60,
-                                        next_check=next_check)
+        worker = PersonSuggestionWorker(
+            is_ready, lambda: refreshed.set() or False, Mock(), interval_seconds=60, next_check=next_check
+        )
         self.addCleanup(worker.stop)
         worker.start()
         self.assertTrue(refreshed.wait(2))  # Without a wake, long before the interval.
@@ -224,8 +239,13 @@ class PersonSuggestionWorkerTest(unittest.TestCase):
         # Nothing to wait for (0) or unknown (None): the whole interval, never a busy loop.
         for value in (0.0, None):
             checks.clear()
-            idle = PersonSuggestionWorker(lambda: checks.append(1) or False, Mock(), Mock(), interval_seconds=60,
-                                          next_check=lambda value=value: value)
+            idle = PersonSuggestionWorker(
+                lambda: checks.append(1) or False,
+                Mock(),
+                Mock(),
+                interval_seconds=60,
+                next_check=lambda value=value: value,
+            )
             idle.start()
             threading.Event().wait(0.2)
             self.assertTrue(idle.stop())
@@ -251,14 +271,27 @@ class PersonBatchWakeTest(unittest.TestCase):
     def _get(self, reviewable):
         wake = Mock()
         app = FastAPI()
-        app.include_router(person_batch.create_person_batch_router(
-            safe_cluster_mutation=lambda *args, **_kwargs: args[0] if args and callable(args[0]) else (lambda f: f),
-            handle_sqlite_write_contention=nullcontext, shared_library_preview=Mock(),
-            notify_clusters_changed=Mock(), mark_cluster_assignments_dirty=Mock(), reset_import_resources=Mock(),
-            wake_person_suggestions=wake,
-        ))
-        result = {"library_id": "epoch", "generation": None, "pending": True, "reviewable": reviewable,
-                  "total": 0, "offset": 0, "limit": 10, "items": []}
+        app.include_router(
+            person_batch.create_person_batch_router(
+                safe_cluster_mutation=lambda *args, **_kwargs: args[0] if args and callable(args[0]) else (lambda f: f),
+                handle_sqlite_write_contention=nullcontext,
+                shared_library_preview=Mock(),
+                notify_clusters_changed=Mock(),
+                mark_cluster_assignments_dirty=Mock(),
+                reset_import_resources=Mock(),
+                wake_person_suggestions=wake,
+            )
+        )
+        result = {
+            "library_id": "epoch",
+            "generation": None,
+            "pending": True,
+            "reviewable": reviewable,
+            "total": 0,
+            "offset": 0,
+            "limit": 10,
+            "items": [],
+        }
         with patch.object(person_batch, "get_person_batch_suggestions", return_value=result):
             reply = TestClient(app).get("/api/person-batch-suggestions")
         self.assertEqual(reply.status_code, 200)

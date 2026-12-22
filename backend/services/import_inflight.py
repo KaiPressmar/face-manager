@@ -67,9 +67,7 @@ def open_marker_connection(connection_factory) -> sqlite3.Connection:
 def crash_count(connection, path: str) -> int:
     """Return how often the process died while analyzing this photo."""
     try:
-        row = connection.execute(
-            "SELECT crash_count FROM import_crash WHERE path = ?", (crash_key(path),)
-        ).fetchone()
+        row = connection.execute("SELECT crash_count FROM import_crash WHERE path = ?", (crash_key(path),)).fetchone()
     except sqlite3.OperationalError:
         # A library without the table has never recorded a crash.
         return 0
@@ -124,9 +122,12 @@ def clear(connection, marker: InflightMarker | None) -> bool:
 
 
 def _has_tables(connection) -> bool:
-    return connection.execute(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('import_inflight', 'import_crash')"
-    ).fetchone()[0] == 2
+    return (
+        connection.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('import_inflight', 'import_crash')"
+        ).fetchone()[0]
+        == 2
+    )
 
 
 def recover_interrupted_analysis(connection) -> list[str]:

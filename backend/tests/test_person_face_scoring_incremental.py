@@ -52,14 +52,21 @@ class IncrementalLibrary:
                 captured = None if moment is None else (moment + timedelta(seconds=step * number)).isoformat()
                 image_id = conn.execute(
                     "INSERT INTO image(path, directory, filename, captured_at, visual_hash) VALUES (?, ?, ?, ?, ?)",
-                    (f"{directory}/{self.image_number}.jpg", directory, f"{self.image_number}.jpg", captured,
-                     visual_hash),
+                    (
+                        f"{directory}/{self.image_number}.jpg",
+                        directory,
+                        f"{self.image_number}.jpg",
+                        captured,
+                        visual_hash,
+                    ),
                 ).lastrowid
-                ids.append(conn.execute(
-                    "INSERT INTO face(image_id, cluster_id, embedding, bbox_x, bbox_y, bbox_w, bbox_h)"
-                    " VALUES (?, ?, ?, 10, 10, 50, 50)",
-                    (image_id, cluster_id, vector.astype(np.float32).tobytes()),
-                ).lastrowid)
+                ids.append(
+                    conn.execute(
+                        "INSERT INTO face(image_id, cluster_id, embedding, bbox_x, bbox_y, bbox_w, bbox_h)"
+                        " VALUES (?, ?, ?, 10, 10, 50, 50)",
+                        (image_id, cluster_id, vector.astype(np.float32).tobytes()),
+                    ).lastrowid
+                )
         return ids
 
     def build(self, named_per_person=70, unnamed=900):
@@ -71,9 +78,13 @@ class IncrementalLibrary:
             for part in range(3):
                 cluster = self.group(person)
                 # Bursts: faces two seconds apart in one folder form one capture.
-                self.faces(cluster, [self.near(self.centres[index], 0.035) for _ in range(per_group)],
-                           directory=f"/pictures/p{index}-{part}", moment=START + timedelta(days=index * 10 + part),
-                           step=2.0 if part == 0 else 10.0)
+                self.faces(
+                    cluster,
+                    [self.near(self.centres[index], 0.035) for _ in range(per_group)],
+                    directory=f"/pictures/p{index}-{part}",
+                    moment=START + timedelta(days=index * 10 + part),
+                    step=2.0 if part == 0 else 10.0,
+                )
         # Unnamed: near a person, between two, or far away; groups of a few faces.
         remaining = unnamed
         while remaining > 0:
@@ -139,9 +150,22 @@ class IncrementalScoringTest(unittest.TestCase):
         self.assertGreater(scoring._current_snapshot().stats["proposed_faces"], 50)
         accepted = []
         steps = [
-            self._accept, self._undo, self._move_between_persons, self._unassign, self._reject, self._dismiss,
-            self._separate, self._archive, self._delete_named, self._reembed, self._import, self._core_flip,
-            self._merge_persons, self._burst_bridge, self._regroup_person, self._regroup_pool,
+            self._accept,
+            self._undo,
+            self._move_between_persons,
+            self._unassign,
+            self._reject,
+            self._dismiss,
+            self._separate,
+            self._archive,
+            self._delete_named,
+            self._reembed,
+            self._import,
+            self._core_flip,
+            self._merge_persons,
+            self._burst_bridge,
+            self._regroup_person,
+            self._regroup_pool,
         ]
         weights = np.asarray([4, 2, 2, 2, 1, 1, 1, 1, 1, 1, 2, 0.5, 0.5, 1, 1, 2], dtype=float)
         modes, rescored, scored, names = [], 0, 0, []
@@ -167,8 +191,18 @@ class IncrementalScoringTest(unittest.TestCase):
         library = IncrementalLibrary(rng)
         library.build(named_per_person=60, unnamed=500)
         self.assertTrue(scoring.refresh_person_face_scores())
-        steps = [self._accept, self._undo, self._mix_group, self._confirm, self._unmix_group, self._import,
-                 self._move_between_persons, self._regroup_person, self._reject, self._reembed]
+        steps = [
+            self._accept,
+            self._undo,
+            self._mix_group,
+            self._confirm,
+            self._unmix_group,
+            self._import,
+            self._move_between_persons,
+            self._regroup_person,
+            self._reject,
+            self._reembed,
+        ]
         weights = np.asarray([3, 1, 3, 2, 1, 1, 1, 1, 1, 1], dtype=float)
         accepted, modes, pending, splits = [], [], 0, 0
         for number in range(40):
@@ -213,8 +247,9 @@ class IncrementalScoringTest(unittest.TestCase):
         person_id = int(rng.choice(persons))
         cluster = library.sql("SELECT id FROM cluster WHERE person_id = ? ORDER BY id LIMIT 1", (person_id,))[0][0]
         centre = library.centres[PERSONS + int(rng.integers(4))]
-        library.faces(cluster, [library.near(centre, 0.03) for _ in range(int(rng.integers(3, 6)))],
-                      directory=f"/mixed/{cluster}")
+        library.faces(
+            cluster, [library.near(centre, 0.03) for _ in range(int(rng.integers(3, 6)))], directory=f"/mixed/{cluster}"
+        )
 
     def _unmix_group(self, library, rng, accepted):
         rows = library.sql("""
@@ -222,7 +257,9 @@ class IncrementalScoringTest(unittest.TestCase):
             WHERE i.directory LIKE '/mixed/%' AND f.review_status = 'active' ORDER BY f.id
         """)
         if rows:
-            library.sql("UPDATE face SET cluster_id = ? WHERE id = ?", (library.group(), rows[int(rng.integers(len(rows)))][0]))
+            library.sql(
+                "UPDATE face SET cluster_id = ? WHERE id = ?", (library.group(), rows[int(rng.integers(len(rows)))][0])
+            )
 
     def _confirm(self, library, rng, accepted):
         """Confirm references, sometimes among faces of someone else in the person's group."""
@@ -233,25 +270,38 @@ class IncrementalScoringTest(unittest.TestCase):
             """)
             if rows:
                 face_id, person_id = rows[int(rng.integers(len(rows)))]
-                library.sql("INSERT OR REPLACE INTO face_assignment_metadata(face_id, trusted_person_id) VALUES (?, ?)",
-                            (face_id, person_id))
+                library.sql(
+                    "INSERT OR REPLACE INTO face_assignment_metadata(face_id, trusted_person_id) VALUES (?, ?)",
+                    (face_id, person_id),
+                )
                 return
         person_id, faces = self._named_sample(library, rng, 2)
         for face_id in faces:
-            library.sql("INSERT OR REPLACE INTO face_assignment_metadata(face_id, trusted_person_id) VALUES (?, ?)",
-                        (face_id, person_id))
+            library.sql(
+                "INSERT OR REPLACE INTO face_assignment_metadata(face_id, trusted_person_id) VALUES (?, ?)",
+                (face_id, person_id),
+            )
 
     def _person_faces(self, library, person_id):
-        return [row[0] for row in library.sql("""
+        return [
+            row[0]
+            for row in library.sql(
+                """
             SELECT f.id FROM face f JOIN cluster c ON c.id = f.cluster_id
             WHERE c.person_id = ? AND f.review_status = 'active' ORDER BY f.id
-        """, (person_id,))]
+        """,
+                (person_id,),
+            )
+        ]
 
     def _living_persons(self, library):
-        return [row[0] for row in library.sql("""
+        return [
+            row[0]
+            for row in library.sql("""
             SELECT DISTINCT c.person_id FROM cluster c JOIN face f ON f.cluster_id = c.id
             WHERE c.person_id IS NOT NULL AND f.review_status = 'active' ORDER BY c.person_id
-        """)]
+        """)
+        ]
 
     def _pick_proposal(self, rng):
         listing = scoring.get_person_batch_suggestions(limit=100, group_limit=1000)
@@ -296,14 +346,16 @@ class IncrementalScoringTest(unittest.TestCase):
         faces = self._person_faces(library, int(source))
         moved = rng.choice(faces, min(3, len(faces)), replace=False).tolist()
         cluster = library.sql("SELECT id FROM cluster WHERE person_id = ? LIMIT 1", (int(target),))[0][0]
-        library.sql("UPDATE face SET cluster_id = ? WHERE id IN (SELECT value FROM json_each(?))",
-                    (cluster, json.dumps(moved)))
+        library.sql(
+            "UPDATE face SET cluster_id = ? WHERE id IN (SELECT value FROM json_each(?))", (cluster, json.dumps(moved))
+        )
 
     def _unassign(self, library, rng, accepted):
         _person, faces = self._named_sample(library, rng, 4)
         cluster = library.group()
-        library.sql("UPDATE face SET cluster_id = ? WHERE id IN (SELECT value FROM json_each(?))",
-                    (cluster, json.dumps(faces)))
+        library.sql(
+            "UPDATE face SET cluster_id = ? WHERE id IN (SELECT value FROM json_each(?))", (cluster, json.dumps(faces))
+        )
 
     def _reject(self, library, rng, accepted):
         if rng.random() < 0.5:
@@ -312,8 +364,9 @@ class IncrementalScoringTest(unittest.TestCase):
             person_id, _token, faces = self._pick_proposal(rng)
             faces = faces[:1]
         if faces:
-            library.sql("INSERT OR IGNORE INTO face_person_rejection(face_id, person_id) VALUES (?, ?)",
-                        (faces[0], person_id))
+            library.sql(
+                "INSERT OR IGNORE INTO face_person_rejection(face_id, person_id) VALUES (?, ?)", (faces[0], person_id)
+            )
 
     def _dismiss(self, library, rng, accepted):
         person_id, _token, faces = self._pick_proposal(rng)
@@ -324,19 +377,26 @@ class IncrementalScoringTest(unittest.TestCase):
         person_id, _token, faces = self._pick_proposal(rng)
         if faces:
             named = self._person_faces(library, person_id)
-            library.sql("INSERT OR IGNORE INTO face_pair_separation VALUES (?, ?)",
-                        tuple(sorted((faces[0], named[0]))))
+            library.sql("INSERT OR IGNORE INTO face_pair_separation VALUES (?, ?)", tuple(sorted((faces[0], named[0]))))
 
     def _archive(self, library, rng, accepted):
         if rng.random() < 0.5:
             _person, faces = self._named_sample(library, rng, 2)
         else:
-            faces = [row[0] for row in library.sql("""
+            faces = [
+                row[0]
+                for row in library.sql(
+                    """
                 SELECT f.id FROM face f JOIN cluster c ON c.id = f.cluster_id
                 WHERE c.person_id IS NULL AND f.review_status = 'active' ORDER BY f.id LIMIT 2 OFFSET ?
-            """, (int(rng.integers(300)),))]
-        library.sql("UPDATE face SET review_status = 'unknown_person' WHERE id IN (SELECT value FROM json_each(?))",
-                    (json.dumps(faces),))
+            """,
+                    (int(rng.integers(300)),),
+                )
+            ]
+        library.sql(
+            "UPDATE face SET review_status = 'unknown_person' WHERE id IN (SELECT value FROM json_each(?))",
+            (json.dumps(faces),),
+        )
 
     def _delete_named(self, library, rng, accepted):
         _person, faces = self._named_sample(library, rng, 1)
@@ -346,8 +406,10 @@ class IncrementalScoringTest(unittest.TestCase):
         faces = [row[0] for row in library.sql("SELECT id FROM face WHERE review_status = 'active' ORDER BY id")]
         face_id = int(rng.choice(faces))
         centre = library.centres[int(rng.integers(PERSONS))]
-        library.sql("UPDATE face SET bbox_x = bbox_x + 1, embedding = ? WHERE id = ?",
-                    (library.near(centre, 0.04).tobytes(), face_id))
+        library.sql(
+            "UPDATE face SET bbox_x = bbox_x + 1, embedding = ? WHERE id = ?",
+            (library.near(centre, 0.04).tobytes(), face_id),
+        )
 
     def _import(self, library, rng, accepted):
         cluster = library.group()
@@ -378,8 +440,12 @@ class IncrementalScoringTest(unittest.TestCase):
         cluster = library.sql("SELECT id FROM cluster WHERE person_id = ? LIMIT 1", (person_id,))[0][0]
         part = int(rng.integers(1, 3))
         moment = START + timedelta(days=index * 10 + part, seconds=10 * int(rng.integers(5)) + 5)
-        library.faces(cluster, [library.near(library.centres[index], 0.035)], directory=f"/pictures/p{index}-{part}",
-                      moment=moment)
+        library.faces(
+            cluster,
+            [library.near(library.centres[index], 0.035)],
+            directory=f"/pictures/p{index}-{part}",
+            moment=moment,
+        )
 
     def _regroup_person(self, library, rng, accepted):
         person_id, faces = self._named_sample(library, rng, 10)
@@ -416,10 +482,17 @@ class IncrementalScoringTest(unittest.TestCase):
         self.assertEqual((after.stats["mode"], after.stats["rescored_faces"]), ("incremental", 0))
         self.assertFalse(scoring.get_person_batch_suggestions()["pending"])
         # Only groups changed: the same faces with the same votes, some in their new group.
-        strip = {person_id: [(item.face_id, item.votes, item.confidence) for item in items]
-                 for person_id, items in before.proposals.items()}
-        self.assertEqual(strip, {person_id: [(item.face_id, item.votes, item.confidence) for item in items]
-                                 for person_id, items in after.proposals.items()})
+        strip = {
+            person_id: [(item.face_id, item.votes, item.confidence) for item in items]
+            for person_id, items in before.proposals.items()
+        }
+        self.assertEqual(
+            strip,
+            {
+                person_id: [(item.face_id, item.votes, item.confidence) for item in items]
+                for person_id, items in after.proposals.items()
+            },
+        )
         self.assertIs(after.outliers, before.outliers)
         self.assertEqual(after.digests, before.digests)
 
@@ -439,7 +512,8 @@ class IncrementalScoringTest(unittest.TestCase):
         library = IncrementalLibrary(rng)
         centre = library.centres[0]
         first, second = library.persons = [
-            library.sql("INSERT INTO person(name) VALUES (?) RETURNING id", (name,))[0][0] for name in ("A", "B")]
+            library.sql("INSERT INTO person(name) VALUES (?) RETURNING id", (name,))[0][0] for name in ("A", "B")
+        ]
         # 30 distinct faces each, plus identical vectors in both persons around the 40th place.
         twin = library.near(centre, 0.045)
         for person_id in (first, second):
@@ -453,13 +527,21 @@ class IncrementalScoringTest(unittest.TestCase):
         # Adding one more twin before the others moves columns but not the chosen candidates.
         extra = library.group(second)
         library.faces(extra, [twin])
-        library.sql("UPDATE face SET cluster_id = ? WHERE id = (SELECT MIN(id) FROM face WHERE cluster_id = ?)",
-                    (extra, pool))
+        library.sql(
+            "UPDATE face SET cluster_id = ? WHERE id = (SELECT MIN(id) FROM face WHERE cluster_id = ?)", (extra, pool)
+        )
         self.assertTrue(scoring.refresh_person_face_scores())
         self._assert_equal_to_full()
-        votes = scoring._vote(np.vstack([twin, twin]), scoring._References.build(
-            np.vstack([twin] * 50), np.asarray([1] * 25 + [2] * 25), np.arange(50), np.full(50, -1),
-            np.arange(50)[::-1].copy()))
+        votes = scoring._vote(
+            np.vstack([twin, twin]),
+            scoring._References.build(
+                np.vstack([twin] * 50),
+                np.asarray([1] * 25 + [2] * 25),
+                np.arange(50),
+                np.full(50, -1),
+                np.arange(50)[::-1].copy(),
+            ),
+        )
         # Ties at the boundary keep the lowest face ids: the last 40 columns.
         self.assertEqual(int(votes.votes[0].sum()), scoring.NEIGHBOURS)
 
@@ -496,8 +578,12 @@ class IncrementalScoringTest(unittest.TestCase):
         vectors = np.vstack([library.near(library.centres[0], 0.03) for _ in range(5)])
         references = np.vstack([library.near(library.centres[0], 0.03) for _ in range(7)])
         together = score_index.similarities(vectors, references)
-        self.assertTrue(np.allclose(score_index.similarities(vectors[2:3], references), together[2:3], rtol=0.0, atol=1e-6))
-        self.assertTrue(np.allclose(score_index.similarities(vectors, references[4:5]), together[:, 4:5], rtol=0.0, atol=1e-6))
+        self.assertTrue(
+            np.allclose(score_index.similarities(vectors[2:3], references), together[2:3], rtol=0.0, atol=1e-6)
+        )
+        self.assertTrue(
+            np.allclose(score_index.similarities(vectors, references[4:5]), together[:, 4:5], rtol=0.0, atol=1e-6)
+        )
 
     def test_without_an_index_the_next_pass_is_full(self):
         library = self._small_library(np.random.default_rng(15), named_per_person=45, unnamed=200)
@@ -528,8 +614,10 @@ class IncrementalScoringTest(unittest.TestCase):
     def test_verify_mode_logs_a_mismatch(self):
         library = self._small_library(np.random.default_rng(17), named_per_person=45, unnamed=200)
         self._import(library, np.random.default_rng(18), [])
-        with patch.dict("os.environ", {score_index.VERIFY_ENVIRONMENT: "1"}), \
-                self.assertLogs("face_manager.person_face_scoring", "INFO") as logs:
+        with (
+            patch.dict("os.environ", {score_index.VERIFY_ENVIRONMENT: "1"}),
+            self.assertLogs("face_manager.person_face_scoring", "INFO") as logs,
+        ):
             self.assertTrue(scoring.refresh_person_face_scores())
         self.assertTrue(any("verified" in line for line in logs.output), logs.output)
         self._import(library, np.random.default_rng(19), [])
@@ -540,9 +628,11 @@ class IncrementalScoringTest(unittest.TestCase):
             snapshot.stats["proposed_faces"] += 1
             return snapshot
 
-        with patch.dict("os.environ", {score_index.VERIFY_ENVIRONMENT: "1"}), \
-                patch.object(scoring, "_compute", side_effect=tampered), \
-                self.assertLogs("face_manager.person_face_scoring", "ERROR") as logs:
+        with (
+            patch.dict("os.environ", {score_index.VERIFY_ENVIRONMENT: "1"}),
+            patch.object(scoring, "_compute", side_effect=tampered),
+            self.assertLogs("face_manager.person_face_scoring", "ERROR") as logs,
+        ):
             self.assertTrue(scoring.refresh_person_face_scores())
         self.assertIn("differ from a full pass", logs.output[0])
 

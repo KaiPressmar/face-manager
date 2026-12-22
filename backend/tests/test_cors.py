@@ -20,10 +20,12 @@ class CorsTest(unittest.IsolatedAsyncioTestCase):
 
         headers = [] if origin is None else [(b"origin", origin.encode())]
         if method == "OPTIONS":
-            headers.extend([
-                (b"access-control-request-method", b"GET"),
-                (b"access-control-request-headers", b"x-face-manager-display-platform"),
-            ])
+            headers.extend(
+                [
+                    (b"access-control-request-method", b"GET"),
+                    (b"access-control-request-headers", b"x-face-manager-display-platform"),
+                ]
+            )
         scope = {
             "type": "http",
             "method": method,
@@ -55,7 +57,9 @@ class CorsTest(unittest.IsolatedAsyncioTestCase):
         for origin in ("https://photos.example", "http://localhost:5173"):
             with self.subTest(origin=origin):
                 status, headers = await self.request(
-                    method="OPTIONS", origin=origin, allowed_origins=configured,
+                    method="OPTIONS",
+                    origin=origin,
+                    allowed_origins=configured,
                 )
                 self.assertEqual(status, 200)
                 self.assertEqual(headers[b"access-control-allow-origin"], origin.encode())

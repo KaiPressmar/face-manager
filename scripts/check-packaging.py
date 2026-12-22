@@ -54,9 +54,7 @@ def main() -> None:
         if not inventory["frontend_packages"]:
             raise RuntimeError("Dependency inventory has no frontend packages")
 
-    spec = (PROJECT_ROOT / "packaging/windows/face-manager.spec").read_text(
-        encoding="utf-8"
-    )
+    spec = (PROJECT_ROOT / "packaging/windows/face-manager.spec").read_text(encoding="utf-8")
     if "upx=True" in spec or spec.count("upx=False") != 2:
         raise RuntimeError("UPX must remain disabled for Windows release artifacts")
     if "version=str(version_info_path)" not in spec:
@@ -69,28 +67,21 @@ def main() -> None:
     ):
         raise RuntimeError("PyInstaller is not configured to bundle the Windows updater marker")
 
-    build_script = (
-        PROJECT_ROOT / "packaging/windows/build-release.ps1"
-    ).read_text(encoding="utf-8")
+    build_script = (PROJECT_ROOT / "packaging/windows/build-release.ps1").read_text(encoding="utf-8")
     if "python -m venv $buildVenv" not in build_script:
         raise RuntimeError("Windows release builds must install dependencies in an isolated environment")
     for script in ("cuda_runtime.py", "openvino_runtime.py"):
         if f"& $buildPython packaging/windows/{script}" not in build_script:
             raise RuntimeError(f"Windows release builds do not run {script}")
     if (
-        "$installerProductVersion = $installerVersionInfo.ProductVersion.Trim()"
-        not in build_script
+        "$installerProductVersion = $installerVersionInfo.ProductVersion.Trim()" not in build_script
         or "if ($installerProductVersion -ne $version)" not in build_script
     ):
-        raise RuntimeError(
-            "Windows installer validation does not normalize version metadata"
-        )
+        raise RuntimeError("Windows installer validation does not normalize version metadata")
     if "function Invoke-PipInstallWithRetry" not in build_script:
         raise RuntimeError("Windows release dependency downloads are not retried")
 
-    installer = (PROJECT_ROOT / "packaging/windows/FaceManager.iss").read_text(
-        encoding="utf-8"
-    )
+    installer = (PROJECT_ROOT / "packaging/windows/FaceManager.iss").read_text(encoding="utf-8")
     required_installer_metadata = (
         "AppPublisherURL=",
         "AppSupportURL=",
@@ -104,9 +95,7 @@ def main() -> None:
         raise RuntimeError(f"Installer metadata is incomplete: {', '.join(missing)}")
     versioned_icon = 'IconFilename: "{app}\\FaceManager-{#AppVersion}.ico"'
     if installer.count(versioned_icon) != 2:
-        raise RuntimeError(
-            "Windows shortcuts must use the versioned icon path to avoid stale icons"
-        )
+        raise RuntimeError("Windows shortcuts must use the versioned icon path to avoid stale icons")
     if 'DestName: "FaceManager-{#AppVersion}.ico"' not in installer:
         raise RuntimeError("Windows installer does not install the versioned shortcut icon")
     for license_file in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
@@ -140,10 +129,7 @@ def main() -> None:
     if "uses: ./.github/workflows/windows-installer.yml" not in release_build:
         raise RuntimeError("The release must build with the shared Windows installer workflow")
     release_upload = workflow_job(".github/workflows/release.yml", "windows-upload")
-    if (
-        "matrix:" in release_upload
-        or '"dist/FaceManager-Setup-${VERSION}.exe.sha256"' not in release_upload
-    ):
+    if "matrix:" in release_upload or '"dist/FaceManager-Setup-${VERSION}.exe.sha256"' not in release_upload:
         raise RuntimeError("Windows release builds must publish one installer")
 
     run("scripts/test-linux-bundle.py")

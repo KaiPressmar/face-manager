@@ -53,9 +53,13 @@ class TextSearchCacheTest(unittest.TestCase):
         CountingTextEncoder.prepare_error = None
         self.idle = threading.Event()
         self.service = VisualSearchService(
-            self.root / "visual", is_idle=self.idle.is_set, generation=lambda: 1,
-            model_loader=CountingTextEncoder, encoder_version=CountingTextEncoder.version,
-            index_name="semantic-test", fingerprints=False,
+            self.root / "visual",
+            is_idle=self.idle.is_set,
+            generation=lambda: 1,
+            model_loader=CountingTextEncoder,
+            encoder_version=CountingTextEncoder.version,
+            index_name="semantic-test",
+            fingerprints=False,
         )
         self.addCleanup(self.service.stop)
 
@@ -80,7 +84,7 @@ class TextSearchCacheTest(unittest.TestCase):
         self.service.wake()
         deadline = time.monotonic() + 10
         while self.service.status()["state"] != "ready" and time.monotonic() < deadline:
-            time.sleep(.025)
+            time.sleep(0.025)
         self.assertEqual(self.service.status()["state"], "ready")
         self.service.set_paused(True)
 
@@ -134,20 +138,35 @@ class TextSearchCacheTest(unittest.TestCase):
             with self.service._ranking_budget(conn) as deadline:
                 options = dict(fingerprint=None, request=request, deadline=deadline)
                 matrix = self.service._rank_in_memory(
-                    conn, query, CountingTextEncoder.version, limit, scope, source_id, **options)
+                    conn, query, CountingTextEncoder.version, limit, scope, source_id, **options
+                )
                 sql = self.service._rank_batches(
-                    conn, query, CountingTextEncoder.version, limit, scope, source_id, **options)
+                    conn, query, CountingTextEncoder.version, limit, scope, source_id, **options
+                )
         return matrix, sql
 
     def scoped_library(self):
         # Equal colours tie on the score: the lowest photo id must come first on both paths.
-        colours = [(200, 10, 10), (200, 10, 10), (20, 180, 10), (100, 100, 100), (10, 10, 200), (200, 10, 10), (90, 30, 30)]
+        colours = [
+            (200, 10, 10),
+            (200, 10, 10),
+            (20, 180, 10),
+            (100, 100, 100),
+            (10, 10, 200),
+            (200, 10, 10),
+            (90, 30, 30),
+        ]
         ids = [self.photo(f"scope{index}", colour, 22 + index) for index, colour in enumerate(colours)]
         with closing(schema.get_conn()) as conn, conn:
             conn.execute("INSERT INTO album(id, name, created_at, updated_at) VALUES ('a', 'One', 'now', 'now')")
             for position, image_id in enumerate(ids[::2]):
-                conn.execute("INSERT INTO album_photo(album_id, image_id, position) VALUES ('a', ?, ?)", (image_id, position))
-            conn.executemany("INSERT INTO image_favorite(image_id, favorited_at) VALUES (?, 'now')", [(ids[1],), (ids[5],), (ids[6],)])
+                conn.execute(
+                    "INSERT INTO album_photo(album_id, image_id, position) VALUES ('a', ?, ?)", (image_id, position)
+                )
+            conn.executemany(
+                "INSERT INTO image_favorite(image_id, favorited_at) VALUES (?, 'now')",
+                [(ids[1],), (ids[5],), (ids[6],)],
+            )
             person = conn.execute("INSERT INTO person(name) VALUES ('Kai')").lastrowid
             cluster = conn.execute("INSERT INTO cluster(person_id) VALUES (?)", (person,)).lastrowid
             for image_id in (ids[0], ids[3], ids[4]):
@@ -190,7 +209,8 @@ class TextSearchCacheTest(unittest.TestCase):
             first = self.service.search_text("Rot")
             second = self.service.search_text("Rot und mehr", limit=3)
             favorites = self.service.search_text(
-                "Rot", eligible_ids=PhotoSearchScope(GeoPhotoSelection(favorites_only=True)))
+                "Rot", eligible_ids=PhotoSearchScope(GeoPhotoSelection(favorites_only=True))
+            )
             sql.assert_not_called()
         self.assertEqual(self.service._vector_cache.loads, 1)
         self.assertEqual(first["candidates"], len(ids))
@@ -204,7 +224,7 @@ class TextSearchCacheTest(unittest.TestCase):
         self.service.wake()
         deadline = time.monotonic() + 10
         while self.service.status()["indexed"] != len(ids) + 1 and time.monotonic() < deadline:
-            time.sleep(.025)
+            time.sleep(0.025)
         self.assertEqual(self.service.status()["indexed"], len(ids) + 1)
         again = self.service.search_text("Rot und mehr")
         self.assertGreater(self.service._vector_cache.loads, 1)  # reloaded, possibly also by the worker's re-prime
@@ -233,12 +253,23 @@ class TextSearchCacheTest(unittest.TestCase):
         request = self.service._request_state()
         with self.service._read_index(request) as conn:
             conn.execute("BEGIN")
-            with patch.object(self.service, "_has_fingerprints", return_value=True), \
-                    self.service._ranking_budget(conn) as deadline:
+            with (
+                patch.object(self.service, "_has_fingerprints", return_value=True),
+                self.service._ranking_budget(conn) as deadline,
+            ):
                 from backend.services import visual_search
+
                 skipped = self.service._rank_in_memory(
-                    conn, np.eye(1280, dtype=np.float32)[0], CountingTextEncoder.version, 5, None, None,
-                    fingerprint=bytes(visual_search._FINGERPRINT_DTYPE.itemsize), request=request, deadline=deadline)
+                    conn,
+                    np.eye(1280, dtype=np.float32)[0],
+                    CountingTextEncoder.version,
+                    5,
+                    None,
+                    None,
+                    fingerprint=bytes(visual_search._FINGERPRINT_DTYPE.itemsize),
+                    request=request,
+                    deadline=deadline,
+                )
         self.assertIsNone(skipped)
 
     def test_unusable_vectors_are_skipped_like_the_sql_path_and_schedule_an_audit(self):
@@ -273,8 +304,12 @@ class TextSearchCacheTest(unittest.TestCase):
 
     def test_services_with_fingerprints_do_not_prepare_a_text_encoder(self):
         service = VisualSearchService(
-            self.root / "visual-image", is_idle=lambda: True, generation=lambda: 1,
-            model_loader=CountingTextEncoder, encoder_version=CountingTextEncoder.version, index_name="image-test",
+            self.root / "visual-image",
+            is_idle=lambda: True,
+            generation=lambda: 1,
+            model_loader=CountingTextEncoder,
+            encoder_version=CountingTextEncoder.version,
+            index_name="image-test",
         )
         self.addCleanup(service.stop)
         service.set_enabled(True)

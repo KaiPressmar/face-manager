@@ -41,7 +41,11 @@ class PhotoIdentityTest(unittest.IsolatedAsyncioTestCase):
         with closing(schema.get_conn()) as conn:
             photo = conn.execute("SELECT id, content_hash FROM image").fetchone()
         face_id, _ = storage.create_manual_face(
-            photo["id"], photo["content_hash"], (1, 64, 48), (10, 12, 15, 16), "Anna",
+            photo["id"],
+            photo["content_hash"],
+            (1, 64, 48),
+            (10, 12, 15, 16),
+            "Anna",
         )
         with closing(schema.get_conn()) as conn, conn:
             conn.execute("INSERT INTO album(id, name, created_at, updated_at) VALUES ('a', 'Familie', 'now', 'now')")
@@ -50,7 +54,9 @@ class PhotoIdentityTest(unittest.IsolatedAsyncioTestCase):
 
     def assert_links_preserved(self, photo, face_id):
         with closing(schema.get_conn()) as conn:
-            self.assertEqual(conn.execute("SELECT image_id FROM face WHERE id = ?", (face_id,)).fetchone()[0], photo["id"])
+            self.assertEqual(
+                conn.execute("SELECT image_id FROM face WHERE id = ?", (face_id,)).fetchone()[0], photo["id"]
+            )
             self.assertEqual(conn.execute("SELECT image_id FROM album_photo").fetchone()[0], photo["id"])
 
     @staticmethod
@@ -142,8 +148,9 @@ class PhotoIdentityTest(unittest.IsolatedAsyncioTestCase):
         self.import_pictures()
         self.assert_links_preserved(photo, face_id)
         self.assertEqual(storage.get_available_image_path(photo["id"], str(path), require_preferred=True), str(path))
-        self.assertEqual(storage.get_available_image_path(photo["id"], str(alternate), require_preferred=True),
-                         str(alternate))
+        self.assertEqual(
+            storage.get_available_image_path(photo["id"], str(alternate), require_preferred=True), str(alternate)
+        )
         self.model.detect_and_embed.assert_called_once()
 
     async def test_verified_original_supports_byte_ranges(self):

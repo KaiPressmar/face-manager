@@ -49,7 +49,13 @@ class ImageTimelineTest(unittest.TestCase):
             # A second, later-sorting path must not change the preferred location's month.
             conn.execute(
                 "INSERT INTO image_location(image_id, path, directory, filename, created_at) VALUES (?, ?, ?, ?, ?)",
-                (1, str(self.folder / "zz" / "copy.jpg"), str(self.folder / "zz"), "copy.jpg", "2010-01-01T00:00:00+00:00"),
+                (
+                    1,
+                    str(self.folder / "zz" / "copy.jpg"),
+                    str(self.folder / "zz"),
+                    "copy.jpg",
+                    "2010-01-01T00:00:00+00:00",
+                ),
             )
 
     def _add_photo(self, conn, number, created, folder_name, cluster):
@@ -66,7 +72,8 @@ class ImageTimelineTest(unittest.TestCase):
         )
         conn.execute(
             "INSERT INTO face(image_id, cluster_id, review_status, bbox_x, bbox_y, bbox_w, bbox_h) "
-            "VALUES (?, ?, 'active', 0, 0, 1, 1)", (number, cluster),
+            "VALUES (?, ?, 'active', 0, 0, 1, 1)",
+            (number, cluster),
         )
 
     def timeline(self, **kwargs):
@@ -85,7 +92,7 @@ class ImageTimelineTest(unittest.TestCase):
         offset = 0
         for bucket in timeline["buckets"]:
             self.assertEqual(bucket["offset"], offset)
-            expected = months[offset:offset + bucket["count"]]
+            expected = months[offset : offset + bucket["count"]]
             self.assertEqual(expected, [bucket["month"]] * bucket["count"], bucket)
             # Fetching the list at the bucket's offset starts with that month.
             first, _ = self.page(bucket["offset"], limit=1, sort_direction=direction, **filters)
@@ -161,26 +168,63 @@ class ImageTimelineTest(unittest.TestCase):
     def test_endpoint_takes_the_list_filters_and_reports_a_generation(self):
         endpoints = image_endpoints()
         payload = endpoints["get_images_timeline"](
-            folders=[], persons=["Anna"], sort_by="date", sort_direction="desc", face_statuses=[], all_photos=True,
-            west=None, east=None, south=None, north=None, from_date=None, to_date=None, album_id=None,
-            favorites_only=False, import_job_id=None, search=None,
+            folders=[],
+            persons=["Anna"],
+            sort_by="date",
+            sort_direction="desc",
+            face_statuses=[],
+            all_photos=True,
+            west=None,
+            east=None,
+            south=None,
+            north=None,
+            from_date=None,
+            to_date=None,
+            album_id=None,
+            favorites_only=False,
+            import_job_id=None,
+            search=None,
         )
         self.assertNotIn("marker", payload)
         self.assertTrue(payload["generation"])
         listing = endpoints["get_images"](
-            self.request, folders=[], persons=["Anna"], face_statuses=[], limit=200, offset=0, all_photos=True,
+            self.request,
+            folders=[],
+            persons=["Anna"],
+            face_statuses=[],
+            limit=200,
+            offset=0,
+            all_photos=True,
         )
         self.assertEqual(payload["total"], listing["total"])
         for bucket in payload["buckets"]:
             first = endpoints["get_images"](
-                self.request, folders=[], persons=["Anna"], face_statuses=[], limit=1, offset=bucket["offset"],
+                self.request,
+                folders=[],
+                persons=["Anna"],
+                face_statuses=[],
+                limit=1,
+                offset=bucket["offset"],
                 all_photos=True,
             )["items"][0]
             self.assertEqual(listing["items"][bucket["offset"]]["id"], first["id"])
         dated = endpoints["get_images_timeline"](
-            folders=[], persons=[], sort_by="date", sort_direction="asc", face_statuses=[], all_photos=True,
-            west=None, east=None, south=None, north=None, from_date=date(2000, 1, 1), to_date=date(2000, 1, 1),
-            album_id=None, favorites_only=False, import_job_id=None, search=None,
+            folders=[],
+            persons=[],
+            sort_by="date",
+            sort_direction="asc",
+            face_statuses=[],
+            all_photos=True,
+            west=None,
+            east=None,
+            south=None,
+            north=None,
+            from_date=date(2000, 1, 1),
+            to_date=date(2000, 1, 1),
+            album_id=None,
+            favorites_only=False,
+            import_job_id=None,
+            search=None,
         )
         self.assertEqual(dated["total"], 10)
 

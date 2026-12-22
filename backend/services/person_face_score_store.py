@@ -55,16 +55,39 @@ def _scoring():
 def algorithm_version() -> str:
     """The app version, the scoring parameters and the stored layout; any change recomputes."""
     scoring = _scoring()
-    parameters = {name: getattr(scoring, name) for name in (
-        "NEIGHBOURS", "MIN_VOTES", "MAX_DISTANCE", "MIN_MARGIN", "APPEARANCE_MODES", "_BURST_SECONDS",
-        "_CANDIDATES", "_CANDIDATE_ORDER", "_MODE_ITERATIONS", "_ATYPICAL_DISTANCE", "_COMPONENT_LINK", "FOREIGN_GROUP_DISTANCE",
-        "FOREIGN_GROUP_MIN_FACES", "_SUGGEST_GROUP_DISTANCE", "CORE_REFERENCE_FACES",
-    )}
-    parameters.update({f"mixed.{name}": getattr(person_mixed_groups, name) for name in (
-        "SPLIT_DISTANCE", "SPLIT_ITERATIONS",
-    )})
-    layout = {cls.__name__: [item.name for item in dataclasses.fields(cls)]
-              for cls in (scoring._Proposal, scoring._Outlier, scoring._ForeignGroup, scoring._Core)}
+    parameters = {
+        name: getattr(scoring, name)
+        for name in (
+            "NEIGHBOURS",
+            "MIN_VOTES",
+            "MAX_DISTANCE",
+            "MIN_MARGIN",
+            "APPEARANCE_MODES",
+            "_BURST_SECONDS",
+            "_CANDIDATES",
+            "_CANDIDATE_ORDER",
+            "_MODE_ITERATIONS",
+            "_ATYPICAL_DISTANCE",
+            "_COMPONENT_LINK",
+            "FOREIGN_GROUP_DISTANCE",
+            "FOREIGN_GROUP_MIN_FACES",
+            "_SUGGEST_GROUP_DISTANCE",
+            "CORE_REFERENCE_FACES",
+        )
+    }
+    parameters.update(
+        {
+            f"mixed.{name}": getattr(person_mixed_groups, name)
+            for name in (
+                "SPLIT_DISTANCE",
+                "SPLIT_ITERATIONS",
+            )
+        }
+    )
+    layout = {
+        cls.__name__: [item.name for item in dataclasses.fields(cls)]
+        for cls in (scoring._Proposal, scoring._Outlier, scoring._ForeignGroup, scoring._Core)
+    }
     return json.dumps([FORMAT, APP_VERSION, parameters, layout], sort_keys=True)
 
 
@@ -95,7 +118,7 @@ def _records(snapshot):
         yield ["captures", None, sorted(snapshot.reference_captures.items())]
     named = list(snapshot.named.items())
     for start in range(0, len(named), _NAMED_PER_LINE):
-        yield ["named", None, named[start:start + _NAMED_PER_LINE]]
+        yield ["named", None, named[start : start + _NAMED_PER_LINE]]
 
 
 def save_snapshot(snapshot) -> bool:
@@ -106,8 +129,12 @@ def save_snapshot(snapshot) -> bool:
     if snapshot.inputs is None or snapshot.outliers is None:
         return False
     header = {
-        "format": FORMAT, "algorithm": algorithm_version(), "database": _database_name(),
-        "inputs": snapshot.inputs, "generation": snapshot.generation, "stats": snapshot.stats,
+        "format": FORMAT,
+        "algorithm": algorithm_version(),
+        "database": _database_name(),
+        "inputs": snapshot.inputs,
+        "generation": snapshot.generation,
+        "stats": snapshot.stats,
         "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     # Encode record by record: each call holds the interpreter only briefly.
@@ -207,11 +234,23 @@ def _decode(lines, header, epoch, generation, inputs):
             raise _Unusable(f"unknown record {kind!r}")
     else:
         raise _Unusable("end marker missing")
-    digests = {person_id: scoring._digest(person_id, [item.face_id for item in items])
-               for person_id, items in proposals.items()}
-    return scoring._Snapshot(epoch, generation, proposals, digests, outliers, dict(header["stats"]),
-                             foreign_groups=foreign_groups, named=named, inputs=inputs, cores=cores,
-                             reference_captures=captures)
+    digests = {
+        person_id: scoring._digest(person_id, [item.face_id for item in items])
+        for person_id, items in proposals.items()
+    }
+    return scoring._Snapshot(
+        epoch,
+        generation,
+        proposals,
+        digests,
+        outliers,
+        dict(header["stats"]),
+        foreign_groups=foreign_groups,
+        named=named,
+        inputs=inputs,
+        cores=cores,
+        reference_captures=captures,
+    )
 
 
 def load_snapshot(epoch: str, generation: int, inputs: int):
@@ -232,7 +271,10 @@ def load_snapshot(epoch: str, generation: int, inputs: int):
             lines = _lines(handle)
             header = next(lines, None)
             if not isinstance(header, dict) or (
-                header.get("format"), header.get("algorithm"), header.get("database"), header.get("inputs"),
+                header.get("format"),
+                header.get("algorithm"),
+                header.get("database"),
+                header.get("inputs"),
             ) != (FORMAT, algorithm_version(), _database_name(), inputs):
                 return None
             snapshot = _decode(lines, header, epoch, generation, inputs)

@@ -50,8 +50,10 @@ class SharedSyncTransportTest(unittest.TestCase):
             if destination == "manifest.json":
                 ready_to_rename.wait(5)
             os.rename(
-                directory.target(source), directory.target(destination),
-                src_dir_fd=directory.fd, dst_dir_fd=directory.fd,
+                directory.target(source),
+                directory.target(destination),
+                src_dir_fd=directory.fd,
+                dst_dir_fd=directory.fd,
             )
 
         def initialize():
@@ -225,7 +227,7 @@ class SharedSyncTransportTest(unittest.TestCase):
                 self.transport.append_events(producer, 1, 1, [{"name": "A"}])
         self.assertIsNone(self.transport.get_event_batch(producer, 1))
         event_directory = self.root.joinpath(".fm", *self.transport._event_directory(producer, 1))
-        stage, = event_directory.iterdir()
+        (stage,) = event_directory.iterdir()
         self.assertTrue(stage.name.startswith(".pending-"))
         self.assertTrue((stage / "payload.json").is_file())
 

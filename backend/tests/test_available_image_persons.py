@@ -74,8 +74,9 @@ class AvailableImagePersonsTest(unittest.TestCase):
             conn.execute(statement, parameters)
 
     def add_face(self, image_id, cluster_id, status=ACTIVE):
-        self.sql("INSERT INTO face(image_id, cluster_id, review_status) VALUES (?, ?, ?)",
-                 (image_id, cluster_id, status))
+        self.sql(
+            "INSERT INTO face(image_id, cluster_id, review_status) VALUES (?, ?, ?)", (image_id, cluster_id, status)
+        )
 
     def add_people(self, *names):
         for person_id, name in enumerate(names, start=1):

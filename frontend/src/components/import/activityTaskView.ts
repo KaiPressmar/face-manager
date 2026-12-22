@@ -2,7 +2,8 @@ import type { ImportIssue } from "../../utils/api";
 
 export type TaskTone = "active" | "waiting" | "completed" | "attention" | "failed" | "cancelled";
 type TaskKind = "import" | "groups" | "previews" | "library";
-type TaskControlState = "queued" | "waiting_for_source" | "running" | "paused" | "cancelling" | "restarting" | "terminal";
+type TaskControlState =
+  "queued" | "waiting_for_source" | "running" | "paused" | "cancelling" | "restarting" | "terminal";
 
 export type BackgroundTaskView = {
   id: string;

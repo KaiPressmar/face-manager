@@ -1,10 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 
-import {
-  AutoClusterTaskState,
-  ImportQueueState,
-  OPERATION_BLOCKED_EVENT,
-} from "../../utils/api";
+import { AutoClusterTaskState, ImportQueueState, OPERATION_BLOCKED_EVENT } from "../../utils/api";
 import { subscribeToTopic } from "../../utils/events";
 
 type Notice = { id: number; title: string; message: string };
@@ -34,38 +30,35 @@ const BackgroundActivityNotice: React.FC = () => {
       setImportsBusy(busy);
     });
 
-    const unsubscribeClustering = subscribeToTopic<AutoClusterTaskState>(
-      "autocluster",
-      (state) => {
-        const task = state.task;
-        const busy = Boolean(task && (task.status === "queued" || task.status === "running"));
-        if (
-          receivedClusteringSnapshot.current &&
-          clusteringWasBusy.current &&
-          !busy &&
-          task?.status === "completed"
-        ) {
-          setNotice({
-            id: Date.now(),
-            title: "Gesichtsgruppen wurden aktualisiert",
-            message:
-              "Gesichter können jetzt anders gruppiert oder sortiert sein. Die geöffneten Ansichten wurden automatisch neu geladen.",
-          });
-        }
-        if (task?.status === "failed" && clusteringWasBusy.current) {
-          setNotice({
-            id: Date.now(),
-            title: "Gruppierung nicht abgeschlossen",
-            message:
-              task.last_error ||
-              "Die bisherigen Zuordnungen bleiben erhalten. Du kannst den Vorgang später erneut starten.",
-          });
-        }
-        receivedClusteringSnapshot.current = true;
-        clusteringWasBusy.current = busy;
-        setClusteringBusy(busy);
-      },
-    );
+    const unsubscribeClustering = subscribeToTopic<AutoClusterTaskState>("autocluster", (state) => {
+      const task = state.task;
+      const busy = Boolean(task && (task.status === "queued" || task.status === "running"));
+      if (
+        receivedClusteringSnapshot.current &&
+        clusteringWasBusy.current &&
+        !busy &&
+        task?.status === "completed"
+      ) {
+        setNotice({
+          id: Date.now(),
+          title: "Gesichtsgruppen wurden aktualisiert",
+          message:
+            "Gesichter können jetzt anders gruppiert oder sortiert sein. Die geöffneten Ansichten wurden automatisch neu geladen.",
+        });
+      }
+      if (task?.status === "failed" && clusteringWasBusy.current) {
+        setNotice({
+          id: Date.now(),
+          title: "Gruppierung nicht abgeschlossen",
+          message:
+            task.last_error ||
+            "Die bisherigen Zuordnungen bleiben erhalten. Du kannst den Vorgang später erneut starten.",
+        });
+      }
+      receivedClusteringSnapshot.current = true;
+      clusteringWasBusy.current = busy;
+      setClusteringBusy(busy);
+    });
 
     const handleBlockedOperation = (event: Event) => {
       const message = (event as CustomEvent<string>).detail;

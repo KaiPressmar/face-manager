@@ -256,9 +256,7 @@ class FaceThumbnailTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             db_path = Path(temp_dir) / "faces.sqlite"
             conn = sqlite3.connect(db_path)
-            conn.execute(
-                "CREATE TABLE face (id INTEGER PRIMARY KEY, image_id INTEGER)"
-            )
+            conn.execute("CREATE TABLE face (id INTEGER PRIMARY KEY, image_id INTEGER)")
             conn.execute("INSERT INTO face(id, image_id) VALUES (3, 1)")
             conn.execute("INSERT INTO face(id, image_id) VALUES (9, 1)")
             conn.commit()
@@ -269,9 +267,7 @@ class FaceThumbnailTest(unittest.TestCase):
                 test_conn.row_factory = sqlite3.Row
                 return test_conn
 
-            with patch(
-                "backend.services.face_thumbnails.get_conn", side_effect=open_test_conn
-            ):
+            with patch("backend.services.face_thumbnails.get_conn", side_effect=open_test_conn):
                 self.assertEqual(get_face_library_signature(), (2, 9))
 
     def test_warmup_queue_stops_rescanning_when_fully_warm(self):
@@ -315,8 +311,12 @@ class FaceThumbnailTest(unittest.TestCase):
             exists = not first.is_set()
             (first if exists else repaired).set()
             return FaceThumbnailWarmupResult(
-                total_faces=1, scanned_faces=1, highest_face_id=1, reached_end=True,
-                created_thumbnails=int(not exists), skipped_existing=int(exists),
+                total_faces=1,
+                scanned_faces=1,
+                highest_face_id=1,
+                reached_end=True,
+                created_thumbnails=int(not exists),
+                skipped_existing=int(exists),
             )
 
         with (
@@ -332,7 +332,7 @@ class FaceThumbnailTest(unittest.TestCase):
                 self.assertTrue(first.wait(1))
                 deadline = time.monotonic() + 1
                 while not queue.snapshot()["task"]["cache_complete"] and time.monotonic() < deadline:
-                    time.sleep(.01)
+                    time.sleep(0.01)
                 self.assertTrue(queue.snapshot()["task"]["cache_complete"])
                 self.assertFalse(repaired.is_set())
                 now[0] += 901
@@ -389,9 +389,7 @@ class FaceThumbnailTest(unittest.TestCase):
                 restarted.set()
             else:
                 retried.set()
-            return FaceThumbnailWarmupResult(
-                total_faces=1, scanned_faces=1, skipped_missing_source=1, reached_end=True
-            )
+            return FaceThumbnailWarmupResult(total_faces=1, scanned_faces=1, skipped_missing_source=1, reached_end=True)
 
         with (
             patch(
@@ -403,9 +401,7 @@ class FaceThumbnailTest(unittest.TestCase):
                 return_value=(1, 1),
             ),
         ):
-            queue = FaceThumbnailWarmupQueue(
-                is_idle=lambda: True, idle_poll_seconds=0.25, retry_seconds=0.25
-            )
+            queue = FaceThumbnailWarmupQueue(is_idle=lambda: True, idle_poll_seconds=0.25, retry_seconds=0.25)
             queue.start()
             try:
                 self.assertTrue(entered.wait(1))

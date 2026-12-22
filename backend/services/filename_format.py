@@ -22,11 +22,7 @@ def build_filename_person_format_summary(
 ) -> str:
     """Return a human-readable format string for UI display and compatibility."""
     joiner = DEFAULT_FILENAME_PERSON_JOINER if joiner is None else joiner
-    block_separator = (
-        DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR
-        if block_separator is None
-        else block_separator
-    )
+    block_separator = DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR if block_separator is None else block_separator
     names_placeholder = f"Name 1{joiner}Name 2"
     return f"DATEI{block_separator}{names_placeholder}.jpg"
 
@@ -208,11 +204,7 @@ def _extract_trailing_person_names(
     if not stem or not detected_names:
         return stem, []
 
-    block_separator = (
-        DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR
-        if block_separator is None
-        else block_separator
-    )
+    block_separator = DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR if block_separator is None else block_separator
     joiner = DEFAULT_FILENAME_PERSON_JOINER if joiner is None else joiner
     if not block_separator:
         return stem, []
@@ -234,15 +226,12 @@ def _extract_trailing_person_names(
     found = _find_trailing_block(normalized_stem, primary_starts, strict_table, joiner, False)
     expected = [name.casefold() for name in _dedupe_names_in_order(_nfc(name) for name in expected_names or ())]
     if not (found and expected and [name.casefold() for name in found[1]] == expected):
-        found = (
-            _find_trailing_block(normalized_stem, primary_starts, table, joiner, True)
-            or _find_trailing_block(
-                normalized_stem,
-                [(match.start(), match.end()) for match in _FALLBACK_BLOCK_SEPARATOR.finditer(normalized_stem)],
-                table,
-                joiner,
-                True,
-            )
+        found = _find_trailing_block(normalized_stem, primary_starts, table, joiner, True) or _find_trailing_block(
+            normalized_stem,
+            [(match.start(), match.end()) for match in _FALLBACK_BLOCK_SEPARATOR.finditer(normalized_stem)],
+            table,
+            joiner,
+            True,
         )
     if not found:
         return stem, []
@@ -273,11 +262,7 @@ def build_person_filename_preview(
     ordered_names = _dedupe_names_in_order(detected_names)
     if not ordered_names:
         return None
-    block_separator = (
-        DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR
-        if block_separator is None
-        else block_separator
-    )
+    block_separator = DEFAULT_FILENAME_PERSON_BLOCK_SEPARATOR if block_separator is None else block_separator
     joiner = DEFAULT_FILENAME_PERSON_JOINER if joiner is None else joiner
     recognized_names = ordered_names if known_names is None else [*ordered_names, *known_names]
 
@@ -300,7 +285,9 @@ def build_person_filename_preview(
     if stored_block:
         root_stem = _original_prefix(stem, normalized_stem, len(normalized_stem) - len(normalized_suffix))
         parsed_root, current_suffix_names = _extract_trailing_person_names(
-            stem, recognized_names, **parse_options,
+            stem,
+            recognized_names,
+            **parse_options,
         )
         if parsed_root != root_stem:
             current_suffix_names = []
@@ -308,7 +295,9 @@ def build_person_filename_preview(
         if not block_separator and stem.endswith(names_text):
             return None
         root_stem, current_suffix_names = _extract_trailing_person_names(
-            stem, recognized_names, **parse_options,
+            stem,
+            recognized_names,
+            **parse_options,
         )
         if not root_stem:
             root_stem = stem
@@ -337,7 +326,7 @@ def build_person_filename_preview(
         return None
 
     proposed_stem = next_filename[: len(next_filename) - len(extension)] if extension else next_filename
-    appended = proposed_stem[len(root_stem):] if proposed_stem.startswith(root_stem) else ""
+    appended = proposed_stem[len(root_stem) :] if proposed_stem.startswith(root_stem) else ""
     return {
         "current_filename": filename,
         "proposed_filename": next_filename,
@@ -351,7 +340,7 @@ def build_person_filename_preview(
 
 def filename_validation_error(filename: str, maximum: int) -> str | None:
     """Validate the final basename in the filesystem's filename units."""
-    forbidden = '/\\\x00'
+    forbidden = "/\\\x00"
     if os.name == "nt":
         forbidden += '<>:"|?*'
     if not filename or filename in {".", ".."} or any(char in filename for char in forbidden):

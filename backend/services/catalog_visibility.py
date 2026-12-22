@@ -47,7 +47,12 @@ def visible_photo_sql(image_id: str) -> str:
 
 
 def catalog_visibility_preview(
-    conn: sqlite3.Connection, *, source_id: str, relative: str, path_key: str, hidden: bool,
+    conn: sqlite3.Connection,
+    *,
+    source_id: str,
+    relative: str,
+    path_key: str,
+    hidden: bool,
     source_revision: int,
 ) -> dict:
     """Count changed locations and distinct photos using the current library snapshot."""
@@ -59,7 +64,8 @@ def catalog_visibility_preview(
     else:
         affected_visibility = f"NOT ({visible_now}) AND {visible_without_rule}"
         params = [source_id, path_key]
-    locations, photos, still_visible = conn.execute(f"""
+    locations, photos, still_visible = conn.execute(
+        f"""
         WITH roots AS (
             SELECT folder_path AS path FROM import_source WHERE id = ?
             UNION
@@ -83,7 +89,9 @@ def catalog_visibility_preview(
                     )
             )), 0)
         FROM photos
-    """, [source_id, source_id, relative, *params, relative]).fetchone()
+    """,
+        [source_id, source_id, relative, *params, relative],
+    ).fetchone()
     return {
         "source_revision": source_revision,
         "relative_path": relative,

@@ -89,7 +89,9 @@ def create_suggestions_router(
         try:
             after = decode_person_suggestion_cursor(cursor) if cursor is not None else None
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail="Die Seitenangabe ist ungültig. Lade die Vorschläge neu.") from exc
+            raise HTTPException(
+                status_code=400, detail="Die Seitenangabe ist ungültig. Lade die Vorschläge neu."
+            ) from exc
         generation = library.get_generation()
         # No library writer lock: the snapshot reads in its own transaction and
         # takes the epoch under the suggestion lock, and the generation check
@@ -128,7 +130,8 @@ def create_suggestions_router(
         headers = _person_suggestion_headers(page)
         if not page["items"]:
             raise HTTPException(
-                status_code=404, detail="Dieser Vorschlag ist nicht mehr aktuell. Lade die Vorschläge neu.",
+                status_code=404,
+                detail="Dieser Vorschlag ist nicht mehr aktuell. Lade die Vorschläge neu.",
                 headers=headers,
             )
         response.headers.update(headers)
@@ -140,8 +143,7 @@ def create_suggestions_router(
         """Confirm one or several proposals in a single user action."""
         assignments = data.get("assignments")
         if not isinstance(assignments, list) or any(
-            not isinstance(item, dict) or not isinstance(item.get("proposal_token"), str)
-            for item in assignments
+            not isinstance(item, dict) or not isinstance(item.get("proposal_token"), str) for item in assignments
         ):
             raise HTTPException(
                 status_code=409,
@@ -149,17 +151,23 @@ def create_suggestions_router(
             )
         try:
             history_action = None
-            with handle_sqlite_write_contention(), shared_library_preview.local_face_history_allowed() as history_available:
+            with (
+                handle_sqlite_write_contention(),
+                shared_library_preview.local_face_history_allowed() as history_available,
+            ):
                 if data.get("record_history") is True and history_available:
                     updated, history_action = accept_person_suggestion_assignments(assignments, record_history=True)
                 else:
                     updated = accept_person_suggestion_assignments(assignments)
         except PersonSuggestionPhotoConflict as exc:
-            return JSONResponse(status_code=409, content={
-                "code": "person_suggestion_photo_conflict",
-                "detail": str(exc),
-                "conflicts": exc.conflicts,
-            })
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "code": "person_suggestion_photo_conflict",
+                    "detail": str(exc),
+                    "conflicts": exc.conflicts,
+                },
+            )
         except StalePersonSuggestionError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except (TypeError, ValueError) as exc:
@@ -205,10 +213,16 @@ def create_suggestions_router(
             raise HTTPException(status_code=409, detail="Lade die Vorschläge neu und prüfe die Gesichter erneut.")
         try:
             history_action = None
-            with handle_sqlite_write_contention(), shared_library_preview.local_face_history_allowed() as history_available:
+            with (
+                handle_sqlite_write_contention(),
+                shared_library_preview.local_face_history_allowed() as history_available,
+            ):
                 if data.get("record_history") is True and history_available:
                     updated, history_action = accept_review_suggestions(
-                        cluster_ids, expected_statuses, expected_face_ids, record_history=True,
+                        cluster_ids,
+                        expected_statuses,
+                        expected_face_ids,
+                        record_history=True,
                     )
                 else:
                     updated = accept_review_suggestions(cluster_ids, expected_statuses, expected_face_ids)

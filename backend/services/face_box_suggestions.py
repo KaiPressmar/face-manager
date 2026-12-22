@@ -59,7 +59,9 @@ def _photo_source(path: str, content_hash: str | None):
         if stat.st_size > _MAX_PHOTO_BYTES:
             raise OSError("Die Originaldatei ist für diese Analyse zu groß.")
         yield source
-        if _file_identity(os.fstat(source.fileno())) != identity or not _matches_imported_identity(native_path, identity):
+        if _file_identity(os.fstat(source.fileno())) != identity or not _matches_imported_identity(
+            native_path, identity
+        ):
             raise OSError("Die Originaldatei wurde während der Prüfung geändert.")
 
 
@@ -71,8 +73,8 @@ def _read_photo(path, content_hash):
 def _clip_box(x1, y1, x2, y2, width, height) -> FaceBox | None:
     if not all(isfinite(value) for value in (x1, y1, x2, y2)) or x2 <= x1 or y2 <= y1:
         return None
-    left, right = max(0., x1), min(float(width), x2)
-    top, bottom = max(0., y1), min(float(height), y2)
+    left, right = max(0.0, x1), min(float(width), x2)
+    top, bottom = max(0.0, y1), min(float(height), y2)
     return (left, top, right - left, bottom - top) if right > left and bottom > top else None
 
 
@@ -104,9 +106,9 @@ def _choose_boxes(detections, image_size, exclusions):
         if not clipped:
             continue
         x, y, box_width, box_height = clipped
-        if min(box_width, box_height) < minimum_side or not .43 <= box_width / box_height <= 2.2:
+        if min(box_width, box_height) < minimum_side or not 0.43 <= box_width / box_height <= 2.2:
             continue
-        if box_width * box_height < .65 * (x2 - x1) * (y2 - y1):
+        if box_width * box_height < 0.65 * (x2 - x1) * (y2 - y1):
             continue
         normalized = (x / width, y / height, box_width / width, box_height / height)
         if any(face_boxes_overlap(normalized, box) for box in exclusions):
@@ -119,8 +121,10 @@ def _choose_boxes(detections, image_size, exclusions):
 
 
 def suggest_face_boxes(
-    paths: Iterable[str | tuple[str, str]], content_hash: str | None,
-    existing_raw_boxes: Iterable[FaceBox], get_model: Callable,
+    paths: Iterable[str | tuple[str, str]],
+    content_hash: str | None,
+    existing_raw_boxes: Iterable[FaceBox],
+    get_model: Callable,
 ) -> list[dict[str, float]]:
     """Return normalized upright rectangles. Sources and model state stay read-only."""
     if not _SUGGESTION_GATE.acquire(blocking=False):
@@ -142,7 +146,9 @@ def suggest_face_boxes(
             raise FaceBoxSuggestionBusy("Die Fotoquelle antwortet zu langsam. Bitte versuche es erneut.")
         with try_face_processing_slot() as acquired:
             if not acquired:
-                raise FaceBoxSuggestionBusy("Die Gesichtserkennung verarbeitet gerade andere Fotos. Bitte versuche es erneut.")
+                raise FaceBoxSuggestionBusy(
+                    "Die Gesichtserkennung verarbeitet gerade andere Fotos. Bitte versuche es erneut."
+                )
             try:
                 model = get_model()
                 if monotonic() >= deadline:
@@ -153,7 +159,9 @@ def suggest_face_boxes(
                 if detections.ndim != 2 or detections.shape[1] != 5:
                     raise ValueError("Unexpected face detector output")
             except FaceDetectionBusy as exc:
-                raise FaceBoxSuggestionBusy("Die Gesichtserkennung ist gerade ausgelastet. Bitte versuche es erneut.") from exc
+                raise FaceBoxSuggestionBusy(
+                    "Die Gesichtserkennung ist gerade ausgelastet. Bitte versuche es erneut."
+                ) from exc
             except FaceModelUnavailable as exc:
                 raise FaceBoxSuggestionUnavailable(str(exc)) from exc
             except Exception as exc:

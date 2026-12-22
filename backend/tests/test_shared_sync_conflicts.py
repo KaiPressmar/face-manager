@@ -44,8 +44,11 @@ def photo(face_id, decision, *, box=(0.1, 0.1, 0.3, 0.3), sha=PHOTO):
 def receipt(journal, scope, producer, batch_number, events, *, sequence=None):
     first = batch_number if sequence is None else sequence
     batch = {
-        "producer_id": producer, "batch_no": batch_number, "first_sequence": first,
-        "last_sequence": first + len(events) - 1, "events": events,
+        "producer_id": producer,
+        "batch_no": batch_number,
+        "first_sequence": first,
+        "last_sequence": first + len(events) - 1,
+        "events": events,
     }
     journal.accept(scope, producer, batch, digest(batch))
 
@@ -70,8 +73,16 @@ class SharedConflictEvidenceTests(unittest.TestCase):
 
     def case(self, local=None, *, path=PATH):
         return build_conflict_case(
-            self.journal, "local", MANIFEST, self.own, REMOTE, local or self.local_photo,
-            OWN_FACE, PEER_FACE, verified_hash=PHOTO, verified_relative_path=path,
+            self.journal,
+            "local",
+            MANIFEST,
+            self.own,
+            REMOTE,
+            local or self.local_photo,
+            OWN_FACE,
+            PEER_FACE,
+            verified_hash=PHOTO,
+            verified_relative_path=path,
         )
 
     def validate(self, packet, *, author=REMOTE, manifest=MANIFEST):
@@ -83,8 +94,16 @@ class SharedConflictEvidenceTests(unittest.TestCase):
         receipt(self.journal, "local", self.own, 1, [self.first])
         case = self.case()
         inverse = build_conflict_case(
-            self.journal, "local", MANIFEST, REMOTE, self.own, self.remote_photo, PEER_FACE, OWN_FACE,
-            verified_hash=PHOTO, verified_relative_path=PATH,
+            self.journal,
+            "local",
+            MANIFEST,
+            REMOTE,
+            self.own,
+            self.remote_photo,
+            PEER_FACE,
+            OWN_FACE,
+            verified_hash=PHOTO,
+            verified_relative_path=PATH,
         )
         self.assertEqual(case.revision, inverse.revision)
         self.assertEqual(case.packet(case.peer_branch.revision), inverse.packet(inverse.local_branch.revision))
@@ -108,7 +127,9 @@ class SharedConflictEvidenceTests(unittest.TestCase):
         with self.assertRaises(ConflictEvidencePending):
             validate_conflict_packet(lagging, "local", MANIFEST, self.own, REMOTE, REMOTE, packet)
         receipt(lagging, "local", REMOTE, 1, [self.second])
-        self.assertEqual(validate_conflict_packet(lagging, "local", MANIFEST, self.own, REMOTE, REMOTE, packet).case, case)
+        self.assertEqual(
+            validate_conflict_packet(lagging, "local", MANIFEST, self.own, REMOTE, REMOTE, packet).case, case
+        )
 
     def test_old_exact_proofs_can_be_verified_after_newer_snapshot_without_becoming_current(self):
         self.receive_pair()
@@ -166,10 +187,12 @@ class SharedConflictEvidenceTests(unittest.TestCase):
             conn.execute("INSERT INTO shared_sync_outbox_scope VALUES ('images', 4)")
             guard = reserve_conflict_guard(conn, "images", 1)
             with self.assertRaises(ValueError):
-                stage_conflict_choice(conn, self.journal, "local", "images", case, "stale",
-                                      case.peer_branch.revision, guard)
-            stage_conflict_choice(conn, self.journal, "local", "images", case, case.revision,
-                                  case.peer_branch.revision, guard)
+                stage_conflict_choice(
+                    conn, self.journal, "local", "images", case, "stale", case.peer_branch.revision, guard
+                )
+            stage_conflict_choice(
+                conn, self.journal, "local", "images", case, case.revision, case.peer_branch.revision, guard
+            )
             outgoing = self.journal.checkpoint("local")["outgoing"]
             self.assertEqual(outgoing["events"], [case.packet(case.peer_branch.revision)])
             self.assertEqual(self.journal.pending_local_rows("local", 2), (False, [[1, 5]]))
@@ -225,8 +248,8 @@ class SharedConflictEvidenceTests(unittest.TestCase):
         self.assertEqual(self.journal.resolution_packets("local", 0), [])
         receipt(self.journal, "local", REMOTE, 2, [self.second, remote])
         receipt(self.journal, "local", self.own, 2, [local])
-        first, = self.journal.resolution_packets("local", 0, 1)
-        second, = self.journal.resolution_packets("local", first[0], 1)
+        (first,) = self.journal.resolution_packets("local", 0, 1)
+        (second,) = self.journal.resolution_packets("local", first[0], 1)
         self.assertEqual((first[1].producer, first[1].position, first[1].event), (REMOTE, 1, remote))
         self.assertEqual((second[1].producer, second[1].position, second[1].event), (self.own, 0, local))
         receipt(self.journal, "local", self.own, 2, [local])
@@ -244,7 +267,7 @@ class SharedConflictEvidenceTests(unittest.TestCase):
             conn.execute("PRAGMA user_version = 1")
         reopened = ExchangeJournal(self.journal.path)
         reopened.initialize()
-        (sequence, entry), = reopened.resolution_packets("local", 0)
+        ((sequence, entry),) = reopened.resolution_packets("local", 0)
         self.assertEqual(entry.event, remote)
         reopened.initialize()
         self.assertEqual(reopened.resolution_packets("local", 0), [(sequence, entry)])
@@ -268,13 +291,25 @@ class SharedConflictEvidenceTests(unittest.TestCase):
         self.assertEqual(verified.original_case, original)
         self.assertEqual(verified.resolution.chosen_decision, ANNA)
         with self.assertRaises(ValueError):
-            self.validate({**wire, "proofs": [
-                {**wire["proofs"][0], "event_id": "d" * 64}, wire["proofs"][1],
-            ]})
+            self.validate(
+                {
+                    **wire,
+                    "proofs": [
+                        {**wire["proofs"][0], "event_id": "d" * 64},
+                        wire["proofs"][1],
+                    ],
+                }
+            )
         with self.assertRaises(ConflictEvidencePending):
-            self.validate({**wire, "proofs": [
-                {**wire["proofs"][0], "batch": 99}, wire["proofs"][1],
-            ]})
+            self.validate(
+                {
+                    **wire,
+                    "proofs": [
+                        {**wire["proofs"][0], "batch": 99},
+                        wire["proofs"][1],
+                    ],
+                }
+            )
         with self.assertRaises(ValueError):
             build_competing_conflict_case(self.journal, "local", MANIFEST, self.own, REMOTE, first, first)
 
@@ -282,21 +317,25 @@ class SharedConflictEvidenceTests(unittest.TestCase):
             conn.execute("BEGIN IMMEDIATE")
             exact = (case.local_branch, case.peer_branch)
             self.assertEqual(
-                verified_competing_parents(conn, self.journal, "local", "decisions", verified, self.local_photo), exact,
+                verified_competing_parents(conn, self.journal, "local", "decisions", verified, self.local_photo),
+                exact,
             )
             self.assertEqual(
-                verified_competing_parents(conn, self.journal, "local", "decisions", verified, photo(OWN_FACE, BEA)), (),
+                verified_competing_parents(conn, self.journal, "local", "decisions", verified, photo(OWN_FACE, BEA)),
+                (),
             )
             receipt(self.journal, "local", REMOTE, 3, [photo_event(photo(PEER_FACE, ANNA), "Existing device")])
             self.assertEqual(
-                verified_competing_parents(conn, self.journal, "local", "decisions", verified, self.local_photo), exact,
+                verified_competing_parents(conn, self.journal, "local", "decisions", verified, self.local_photo),
+                exact,
             )
             applied = verified.supporting_resolutions[0]
             record_resolution(conn, applied)
             self.assertTrue(mark_resolution_applied(conn, applied, applied.parents))
             # An already applied parent lacking its untouched face marker is never safe to replace.
             self.assertEqual(
-                verified_competing_parents(conn, self.journal, "local", "decisions", verified, self.local_photo), (),
+                verified_competing_parents(conn, self.journal, "local", "decisions", verified, self.local_photo),
+                (),
             )
 
     def test_followup_rejects_later_peer_edit_outside_both_witnessed_choices(self):
@@ -308,7 +347,11 @@ class SharedConflictEvidenceTests(unittest.TestCase):
         receipt(self.journal, "local", self.own, 2, [own])
         receipt(self.journal, "local", REMOTE, 2, [peer])
         case = build_competing_conflict_case(
-            self.journal, "local", MANIFEST, self.own, REMOTE,
+            self.journal,
+            "local",
+            MANIFEST,
+            self.own,
+            REMOTE,
             self.journal.published_event("local", self.own, 2, 0),
             self.journal.published_event("local", REMOTE, 2, 0),
         )
@@ -318,7 +361,8 @@ class SharedConflictEvidenceTests(unittest.TestCase):
         with closing(sqlite3.connect(":memory:")) as conn:
             conn.execute("BEGIN IMMEDIATE")
             self.assertEqual(
-                verified_competing_parents(conn, self.journal, "local", "decisions", verified, self.local_photo), (),
+                verified_competing_parents(conn, self.journal, "local", "decisions", verified, self.local_photo),
+                (),
             )
 
     def _cast_competing_choices(self, case, batch):
@@ -353,11 +397,20 @@ class SharedConflictEvidenceTests(unittest.TestCase):
             record_resolution(conn, original_applied)
             self.assertTrue(mark_resolution_applied(conn, original_applied, original_applied.parents))
             with patch(
-                "backend.services.shared_sync_conflicts.confirmed_conflict_head", return_value=original_applied.event_id,
+                "backend.services.shared_sync_conflicts.confirmed_conflict_head",
+                return_value=original_applied.event_id,
             ):
-                self.assertEqual(verified_competing_parents(
-                    conn, self.journal, "local", "decisions", verified, owned,
-                ), expected)
+                self.assertEqual(
+                    verified_competing_parents(
+                        conn,
+                        self.journal,
+                        "local",
+                        "decisions",
+                        verified,
+                        owned,
+                    ),
+                    expected,
+                )
             self.assertEqual(verified_competing_parents(conn, self.journal, "local", "decisions", verified, owned), ())
 
         with patch("backend.services.shared_sync_conflicts.MAX_CONFLICT_PROOF_DEPTH", 2):
@@ -382,7 +435,13 @@ class SharedConflictEvidenceTests(unittest.TestCase):
         self.assertEqual(self.validate(future, author=self.own).resolution.chosen_decision, ANNA)
         with self.assertRaisesRegex(ValueError, "earlier receipts"):
             validate_conflict_packet(
-                self.journal, "local", MANIFEST, self.own, REMOTE, self.own, future,
+                self.journal,
+                "local",
+                MANIFEST,
+                self.own,
+                REMOTE,
+                self.own,
+                future,
                 published=self.journal.published_event("local", self.own, 3, 0),
             )
 
@@ -401,7 +460,13 @@ class SharedConflictEvidenceTests(unittest.TestCase):
         receipt(self.journal, "local", REMOTE, 3, [peer])
         with self.assertRaisesRegex(ValueError, "cannot reference each other cyclically"):
             validate_conflict_packet(
-                self.journal, "local", MANIFEST, self.own, REMOTE, self.own, own,
+                self.journal,
+                "local",
+                MANIFEST,
+                self.own,
+                REMOTE,
+                self.own,
+                own,
                 published=self.journal.published_event("local", self.own, 3, 0),
             )
 

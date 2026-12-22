@@ -26,7 +26,9 @@ logger = logging.getLogger("face_manager.db.migrations")
 # Photo changes that person suggestions depend on. As in capture_evidence, a
 # capture time marked conflicting or unavailable counts as none, so a metadata
 # retry that only relabels a missing time does not start a new suggestion pass.
-_EFFECTIVE_CAPTURE = "CASE WHEN {row}.capture_time_source IN ('conflict', 'unavailable') THEN NULL ELSE {row}.{column} END"
+_EFFECTIVE_CAPTURE = (
+    "CASE WHEN {row}.capture_time_source IN ('conflict', 'unavailable') THEN NULL ELSE {row}.{column} END"
+)
 IMAGE_CAPTURE_EVIDENCE_TRIGGER = f"""AFTER UPDATE OF content_hash, visual_hash, captured_at,
                                       captured_at_utc, capture_time_source, directory ON image
                                       WHEN OLD.content_hash IS NOT NEW.content_hash
@@ -47,9 +49,7 @@ _BACKUP_NAME = re.compile(r"database-v\d+-to-v\d+-(\d{8}-\d{6}-\d{6})\.sqlite")
 # Manager only ever shipped the standard buffalo_l pack with this
 # preprocessing, so legacy vectors belong to it. Keep this literal frozen:
 # a later model or preprocessing change must not relabel old vectors.
-LEGACY_EMBEDDING_SPACE = (
-    "det-5838f7fe0536+rec-4c06341c33c2+exif-upright-pillow-rgb-insightface-l2-f32le-512-v3"
-)
+LEGACY_EMBEDDING_SPACE = "det-5838f7fe0536+rec-4c06341c33c2+exif-upright-pillow-rgb-insightface-l2-f32le-512-v3"
 
 
 class LibraryNewerThanAppError(RuntimeError):
@@ -166,9 +166,7 @@ def _add_person_batch_dismissals(conn: sqlite3.Connection) -> None:
         ) WITHOUT ROWID
         """
     )
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_person_batch_dismissal_person ON person_batch_dismissal(person_id)"
-    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_person_batch_dismissal_person ON person_batch_dismissal(person_id)")
 
 
 def _add_deferred_review_state(conn: sqlite3.Connection) -> None:
@@ -202,9 +200,7 @@ def _add_deferred_review_state(conn: sqlite3.Connection) -> None:
         ) WITHOUT ROWID
         """
     )
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_face_person_rejection_person ON face_person_rejection(person_id)"
-    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_face_person_rejection_person ON face_person_rejection(person_id)")
     conn.execute(
         """CREATE INDEX IF NOT EXISTS idx_face_assignment_metadata_trusted_person
            ON face_assignment_metadata(trusted_person_id)"""
@@ -229,19 +225,25 @@ def _ignore_relabelled_missing_capture_times(conn: sqlite3.Connection) -> None:
 # AUTOINCREMENT ids); deletions do, so a reused id can never meet a cached crop.
 _MEDIA_REVISION_BUMP = "BEGIN UPDATE media_revision SET revision = revision + 1 WHERE id = 1; END"
 MEDIA_REVISION_TRIGGERS = (
-    ("media_revision_face_box", """AFTER UPDATE OF id, image_id, bbox_x, bbox_y, bbox_w, bbox_h ON face
+    (
+        "media_revision_face_box",
+        """AFTER UPDATE OF id, image_id, bbox_x, bbox_y, bbox_w, bbox_h ON face
                                    WHEN OLD.id IS NOT NEW.id OR OLD.image_id IS NOT NEW.image_id
                                      OR OLD.bbox_x IS NOT NEW.bbox_x OR OLD.bbox_y IS NOT NEW.bbox_y
-                                     OR OLD.bbox_w IS NOT NEW.bbox_w OR OLD.bbox_h IS NOT NEW.bbox_h"""),
+                                     OR OLD.bbox_w IS NOT NEW.bbox_w OR OLD.bbox_h IS NOT NEW.bbox_h""",
+    ),
     ("media_revision_face_delete", "AFTER DELETE ON face"),
     ("media_revision_manual_face", "AFTER INSERT ON face WHEN NEW.is_manual = 1"),
-    ("media_revision_image", """AFTER UPDATE OF id, content_hash, exif_orientation, raw_width, raw_height ON image
+    (
+        "media_revision_image",
+        """AFTER UPDATE OF id, content_hash, exif_orientation, raw_width, raw_height ON image
                                 WHEN OLD.id IS NOT NEW.id
                                   OR (OLD.content_hash IS NOT NULL AND OLD.content_hash IS NOT NEW.content_hash)
                                   OR (OLD.exif_orientation IS NOT NULL
                                       AND OLD.exif_orientation IS NOT NEW.exif_orientation)
                                   OR (OLD.raw_width IS NOT NULL AND OLD.raw_width IS NOT NEW.raw_width)
-                                  OR (OLD.raw_height IS NOT NULL AND OLD.raw_height IS NOT NEW.raw_height)"""),
+                                  OR (OLD.raw_height IS NOT NULL AND OLD.raw_height IS NOT NEW.raw_height)""",
+    ),
 )
 
 
@@ -309,10 +311,10 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(3, "Track photos whose analysis ended the app", _add_import_crash_tracking),
     Migration(4, "Precompute photo search keys for filenames and folders", _add_photo_search_keys),
     Migration(5, "Remember declined per-face person batch suggestions", _add_person_batch_dismissals),
-    Migration(6, "Defer unnamed face placement and remember persons created by an action",
-              _add_deferred_review_state),
-    Migration(7, "Ignore metadata retries that only relabel a missing capture time",
-              _ignore_relabelled_missing_capture_times),
+    Migration(6, "Defer unnamed face placement and remember persons created by an action", _add_deferred_review_state),
+    Migration(
+        7, "Ignore metadata retries that only relabel a missing capture time", _ignore_relabelled_missing_capture_times
+    ),
     Migration(8, "Count changes to face crops so browsers can keep them", _add_media_revision),
     Migration(9, "Remember excluded subfolders of managed import sources", _add_import_folder_exclusions),
     Migration(10, "Remember which managed folder branches are hidden from the catalog", _add_catalog_visibility),
@@ -328,9 +330,10 @@ def read_schema_version(conn: sqlite3.Connection) -> int:
 
 def has_library_tables(conn: sqlite3.Connection) -> bool:
     """Return whether the database already holds any application table."""
-    return conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1"
-    ).fetchone() is not None
+    return (
+        conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1").fetchone()
+        is not None
+    )
 
 
 def _set_schema_version(conn: sqlite3.Connection, version: int) -> None:
@@ -399,7 +402,10 @@ def _prune_pre_migration_backups(folder: Path, keep: int) -> None:
 
 
 def snapshot_before_migration(
-    conn: sqlite3.Connection, data_root: Path, from_version: int, to_version: int,
+    conn: sqlite3.Connection,
+    data_root: Path,
+    from_version: int,
+    to_version: int,
 ) -> Path:
     """Write a consistent, durable copy of the library before it is migrated.
 

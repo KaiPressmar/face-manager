@@ -13,8 +13,15 @@ interface Props {
   errorMessage?: string;
 }
 
-export default function ConfirmActionDialog({ title, children, confirmLabel, onConfirm, onClose,
-  returnFocusRef, errorMessage = "Die Aktion konnte nicht abgeschlossen werden." }: Props) {
+export default function ConfirmActionDialog({
+  title,
+  children,
+  confirmLabel,
+  onConfirm,
+  onClose,
+  returnFocusRef,
+  errorMessage = "Die Aktion konnte nicht abgeschlossen werden.",
+}: Props) {
   const id = useId();
   const running = useRef(false);
   const [pending, setPending] = useState(false);
@@ -37,19 +44,49 @@ export default function ConfirmActionDialog({ title, children, confirmLabel, onC
   }
 
   return createPortal(
-    <div className="modal-backdrop confirm-action-backdrop" onMouseDown={(event) => {
-      event.stopPropagation();
-      if (event.target === event.currentTarget && !running.current) onClose();
-    }} onClick={(event) => event.stopPropagation()}>
-      <DialogFrame title={title} className="confirm-action-dialog" onClose={onClose} busy={pending}
-        describedBy={`${id}-description`} returnFocusRef={returnFocusRef}>
-        <div id={`${id}-description`} className="confirm-action-dialog__description">{children}</div>
-        {error && <p className="confirm-action-dialog__error" role="alert">{error}</p>}
+    <div
+      className="modal-backdrop confirm-action-backdrop"
+      onMouseDown={(event) => {
+        event.stopPropagation();
+        if (event.target === event.currentTarget && !running.current) onClose();
+      }}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <DialogFrame
+        title={title}
+        className="confirm-action-dialog"
+        onClose={onClose}
+        busy={pending}
+        describedBy={`${id}-description`}
+        returnFocusRef={returnFocusRef}
+      >
+        <div id={`${id}-description`} className="confirm-action-dialog__description">
+          {children}
+        </div>
+        {error && (
+          <p className="confirm-action-dialog__error" role="alert">
+            {error}
+          </p>
+        )}
         {pending && <p role="status">Aktion wird ausgeführt …</p>}
         <div className="confirm-action-dialog__actions">
-          <button type="button" className="secondary-button" data-initial-focus disabled={pending} onClick={onClose}>Abbrechen</button>
-          <button type="button" className="primary-button confirm-action-dialog__confirm" disabled={pending}
-            onClick={() => void confirmAction()}>{confirmLabel}</button>
+          <button
+            type="button"
+            className="secondary-button"
+            data-initial-focus
+            disabled={pending}
+            onClick={onClose}
+          >
+            Abbrechen
+          </button>
+          <button
+            type="button"
+            className="primary-button confirm-action-dialog__confirm"
+            disabled={pending}
+            onClick={() => void confirmAction()}
+          >
+            {confirmLabel}
+          </button>
         </div>
       </DialogFrame>
     </div>,

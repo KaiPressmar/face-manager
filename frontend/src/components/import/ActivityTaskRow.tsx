@@ -65,42 +65,100 @@ const ActivityTaskRow: FC<{
 }) => {
   const duration = formatFriendlyDuration(history ? task.elapsedSeconds : task.etaSeconds);
   const { blockingImportActivityId } = task;
-  const pause = !history && ["queued", "waiting_for_source", "running"].includes(task.controlState) ? onPause : undefined;
-  const cancel = !history && !task.waitingForFaceAnalysis && task.controlState !== "cancelling" && task.controlState !== "restarting" ? onCancel : undefined;
-  const resumeLabel = task.waitingForFaceAnalysis ? "Gesichter analysieren"
-    : task.controlState === "waiting_for_source" ? "Jetzt erneut versuchen" : "Fortsetzen";
+  const pause =
+    !history && ["queued", "waiting_for_source", "running"].includes(task.controlState)
+      ? onPause
+      : undefined;
+  const cancel =
+    !history &&
+    !task.waitingForFaceAnalysis &&
+    task.controlState !== "cancelling" &&
+    task.controlState !== "restarting"
+      ? onCancel
+      : undefined;
+  const resumeLabel = task.waitingForFaceAnalysis
+    ? "Gesichter analysieren"
+    : task.controlState === "waiting_for_source"
+      ? "Jetzt erneut versuchen"
+      : "Fortsetzen";
   const pendingFaceAnalysis = task.importResults?.pendingFaceAnalysis ?? 0;
   // Background upkeep is stopped, not "cancelled": only imports are the user's own work to abort.
   const systemTask = task.kind === "groups" || task.kind === "previews";
   return (
-    <article className={`activity-task activity-task--${task.tone}`} tabIndex={-1} data-activity-task={task.id}>
+    <article
+      className={`activity-task activity-task--${task.tone}`}
+      tabIndex={-1}
+      data-activity-task={task.id}
+    >
       <div className="activity-task__topline">
         <strong>{task.title}</strong>
         <span>{task.status}</span>
       </div>
-      {task.summary && (task.animateUnknownProgress && task.controlState === "running" && task.progress === null
-        ? <LoadingStatus>{task.summary}</LoadingStatus> : <p>{task.summary}</p>)}
+      {task.summary &&
+        (task.animateUnknownProgress &&
+        task.controlState === "running" &&
+        task.progress === null ? (
+          <LoadingStatus>{task.summary}</LoadingStatus>
+        ) : (
+          <p>{task.summary}</p>
+        ))}
       {task.progressDetail && <p>{task.progressDetail}</p>}
-      {task.unsupportedFormatSummary && <p data-import-format-summary>{task.unsupportedFormatSummary}</p>}
-      {task.importResults && (task.importResults.photos > 0 || task.importResults.ready || pendingFaceAnalysis > 0) && (
-        <div className="activity-task__results">
-          {task.importResults.photos > 0 && <div>
-            <span>{countWithLabel(task.importResults.photos, "Foto verfügbar", "Fotos verfügbar")}</span>
-            <a href={navigationHash({ page: "people", importJobId: task.sourceId })} onClick={onOpenDetails}>Fotos ansehen</a>
-          </div>}
-          {pendingFaceAnalysis > 0 && <div>
-            <span>Gesichtsanalyse ausstehend: {countWithLabel(pendingFaceAnalysis, "Foto", "Fotos")}</span>
-          </div>}
-          {(!pendingFaceAnalysis || (task.importResults.ready && task.importResults.faces > 0)) && <div>
-            <span>{!task.importResults.ready ? "Gesichter werden verarbeitet"
-              : task.importResults.faces > 0 ? countWithLabel(task.importResults.faces, "Gesicht zu prüfen", "Gesichter zu prüfen")
-                : "Keine Prüfung nötig"}</span>
-            {task.importResults.ready && task.importResults.faces > 0 &&
-              <a href={navigationHash({ page: "review", reviewView: "open", importJobId: task.sourceId })}
-                onClick={onOpenDetails}>Neue Gesichter prüfen</a>}
-          </div>}
-        </div>
+      {task.unsupportedFormatSummary && (
+        <p data-import-format-summary>{task.unsupportedFormatSummary}</p>
       )}
+      {task.importResults &&
+        (task.importResults.photos > 0 || task.importResults.ready || pendingFaceAnalysis > 0) && (
+          <div className="activity-task__results">
+            {task.importResults.photos > 0 && (
+              <div>
+                <span>
+                  {countWithLabel(task.importResults.photos, "Foto verfügbar", "Fotos verfügbar")}
+                </span>
+                <a
+                  href={navigationHash({ page: "people", importJobId: task.sourceId })}
+                  onClick={onOpenDetails}
+                >
+                  Fotos ansehen
+                </a>
+              </div>
+            )}
+            {pendingFaceAnalysis > 0 && (
+              <div>
+                <span>
+                  Gesichtsanalyse ausstehend: {countWithLabel(pendingFaceAnalysis, "Foto", "Fotos")}
+                </span>
+              </div>
+            )}
+            {(!pendingFaceAnalysis ||
+              (task.importResults.ready && task.importResults.faces > 0)) && (
+              <div>
+                <span>
+                  {!task.importResults.ready
+                    ? "Gesichter werden verarbeitet"
+                    : task.importResults.faces > 0
+                      ? countWithLabel(
+                          task.importResults.faces,
+                          "Gesicht zu prüfen",
+                          "Gesichter zu prüfen",
+                        )
+                      : "Keine Prüfung nötig"}
+                </span>
+                {task.importResults.ready && task.importResults.faces > 0 && (
+                  <a
+                    href={navigationHash({
+                      page: "review",
+                      reviewView: "open",
+                      importJobId: task.sourceId,
+                    })}
+                    onClick={onOpenDetails}
+                  >
+                    Neue Gesichter prüfen
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       {task.earlierResult && <p>{task.earlierResult}</p>}
       {task.error && <p className="import-job__error">{task.error}</p>}
       {!!task.issues?.length && (
@@ -116,7 +174,9 @@ const ActivityTaskRow: FC<{
             ))}
           </ul>
           {(task.issueCount ?? 0) > task.issues.length && (
-            <p>{task.issues.length} von {task.issueCount} betroffenen Pfaden werden angezeigt.</p>
+            <p>
+              {task.issues.length} von {task.issueCount} betroffenen Pfaden werden angezeigt.
+            </p>
           )}
         </details>
       )}
@@ -139,51 +199,63 @@ const ActivityTaskRow: FC<{
         </div>
       )}
       <div className="activity-task__actions">
-        {task.details && <a href={task.details.href} onClick={onOpenDetails}>{task.details.label}</a>}
-        {blockingImportActivityId && <button type="button" onClick={() => showActivity(blockingImportActivityId)}>
-          Import ansehen
-        </button>}
+        {task.details && (
+          <a href={task.details.href} onClick={onOpenDetails}>
+            {task.details.label}
+          </a>
+        )}
+        {blockingImportActivityId && (
+          <button type="button" onClick={() => showActivity(blockingImportActivityId)}>
+            Import ansehen
+          </button>
+        )}
         {history && onRetry && (
           <button type="button" disabled={busy} onClick={onRetry}>
-            {task.retryScope === "issues" ? "Ausgelassene Pfade erneut prüfen" : "Ordner erneut prüfen"}
+            {task.retryScope === "issues"
+              ? "Ausgelassene Pfade erneut prüfen"
+              : "Ordner erneut prüfen"}
           </button>
         )}
-        {!history && (task.controlState === "paused" || task.controlState === "waiting_for_source") && onResume && (
-          <button
-            type="button"
-            className="activity-task__action activity-task__action--resume"
-            disabled={busy}
-            onClick={onResume}
-            aria-label={`${task.title} ${resumeLabel.toLocaleLowerCase("de-DE")}`}
-          >
-            {resumeLabel}
-          </button>
+        {!history &&
+          (task.controlState === "paused" || task.controlState === "waiting_for_source") &&
+          onResume && (
+            <button
+              type="button"
+              className="activity-task__action activity-task__action--resume"
+              disabled={busy}
+              onClick={onResume}
+              aria-label={`${task.title} ${resumeLabel.toLocaleLowerCase("de-DE")}`}
+            >
+              {resumeLabel}
+            </button>
+          )}
+        {(pause || cancel) && (
+          <div className="activity-task__controls">
+            {pause && (
+              <button
+                type="button"
+                className="activity-task__action"
+                disabled={busy}
+                onClick={pause}
+                aria-label={`${task.title} pausieren`}
+              >
+                Pausieren
+              </button>
+            )}
+            {cancel && (
+              <button
+                type="button"
+                className={`activity-task__action${systemTask ? "" : " activity-task__action--stop"}`}
+                disabled={busy}
+                onClick={cancel}
+                aria-label={`${task.title} ${systemTask ? "anhalten" : "abbrechen"}`}
+                title={systemTask ? "Hält diese Aufgabe der Hintergrundpflege an" : undefined}
+              >
+                {systemTask ? "Anhalten" : "Abbrechen"}
+              </button>
+            )}
+          </div>
         )}
-        {(pause || cancel) && <div className="activity-task__controls">
-          {pause && (
-            <button
-              type="button"
-              className="activity-task__action"
-              disabled={busy}
-              onClick={pause}
-              aria-label={`${task.title} pausieren`}
-            >
-              Pausieren
-            </button>
-          )}
-          {cancel && (
-            <button
-              type="button"
-              className={`activity-task__action${systemTask ? "" : " activity-task__action--stop"}`}
-              disabled={busy}
-              onClick={cancel}
-              aria-label={`${task.title} ${systemTask ? "anhalten" : "abbrechen"}`}
-              title={systemTask ? "Hält diese Aufgabe der Hintergrundpflege an" : undefined}
-            >
-              {systemTask ? "Anhalten" : "Abbrechen"}
-            </button>
-          )}
-        </div>}
         {history && onDelete && (
           <button
             type="button"

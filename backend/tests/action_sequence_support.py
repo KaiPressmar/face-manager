@@ -107,8 +107,12 @@ def seed_library(conn, rng: random.Random) -> None:
     # An active face whose embedding is missing still has to survive reclustering.
     add_faces(conn.execute("INSERT INTO cluster(person_id) VALUES (NULL)").lastrowid, 40, 1, embedding=False)
     for axis, status in ((NOT_FACE_AXIS, "not_face"), (UNKNOWN_AXIS, "unknown_person")):
-        add_faces(conn.execute("INSERT INTO cluster(label, person_id) VALUES ('Archiv', NULL)").lastrowid,
-                  axis, 3, status=status)
+        add_faces(
+            conn.execute("INSERT INTO cluster(label, person_id) VALUES ('Archiv', NULL)").lastrowid,
+            axis,
+            3,
+            status=status,
+        )
     sync_person_name_parts(conn.cursor())  # startup does this for every library
 
 
@@ -164,10 +168,15 @@ def capture_state() -> State:
         }
         clusters = {row[0]: (row[1], row[2]) for row in conn.execute("SELECT id, person_id, label FROM cluster")}
         persons = {row[0]: row[1] for row in conn.execute("SELECT id, name FROM person")}
-        rejections = frozenset(tuple(row) for row in conn.execute("SELECT face_id, person_id FROM face_person_rejection"))
-        separations = frozenset(tuple(row) for row in conn.execute("SELECT first_face_id, second_face_id FROM face_pair_separation"))
+        rejections = frozenset(
+            tuple(row) for row in conn.execute("SELECT face_id, person_id FROM face_person_rejection")
+        )
+        separations = frozenset(
+            tuple(row) for row in conn.execute("SELECT first_face_id, second_face_id FROM face_pair_separation")
+        )
         decisions = {
-            row[0]: (row[1], row[2]) for row in conn.execute(
+            row[0]: (row[1], row[2])
+            for row in conn.execute(
                 "SELECT face_id, provenance, trusted_person_id FROM face_assignment_metadata "
                 "WHERE provenance IN ('manual', 'accepted') OR trusted_person_id IS NOT NULL"
             )
@@ -178,6 +187,7 @@ def capture_state() -> State:
 @dataclass
 class Entry:
     """What the model knows about one recorded history entry."""
+
     action: str
     faces: frozenset[int]
     persons: frozenset[int]
@@ -193,13 +203,16 @@ class Entry:
 @dataclass
 class StepContext:
     """What one step announces so that the generic checks can verify its outcome."""
+
     expected: dict[int, tuple] = field(default_factory=dict)  # face -> view; other faces must not change
     recorded: bool | None = None  # True: must add a history entry when something changed; False: must not
     kind: str = "mutation"  # mutation | history | background
     new_entry: str | None = None  # id of the history entry the step created
     free: set = field(default_factory=set)  # faces whose view this step may change in ways the model cannot predict
     note: str = ""
-    selected: set = field(default_factory=set)  # faces the request named; its history entry covers them even if their view stays
+    selected: set = field(
+        default_factory=set
+    )  # faces the request named; its history entry covers them even if their view stays
 
 
 class SequenceRun:
@@ -236,7 +249,8 @@ class SequenceRun:
         # Background timers and workers must not run behind the test; the sequence
         # triggers the same code paths itself, in a known order.
         for target, name in (
-            (app.idle_recluster_scheduler, "mark_dirty"), (app.person_suggestion_worker, "wake"),
+            (app.idle_recluster_scheduler, "mark_dirty"),
+            (app.person_suggestion_worker, "wake"),
             (app.assignment_review_worker, "wake"),
         ):
             patcher = patch.object(target, name)
@@ -373,8 +387,9 @@ class SequenceRun:
         if history["revision"] < self.last_revision:
             self.violation(f"history revision went backwards: {self.last_revision} -> {history['revision']}")
         context = self.context
-        if (context.kind == "background" or (context.kind == "mutation" and not context.recorded)) \
-                and history["revision"] != self.last_revision:
+        if (context.kind == "background" or (context.kind == "mutation" and not context.recorded)) and history[
+            "revision"
+        ] != self.last_revision:
             self.violation(f"a {context.kind} step that records nothing changed the history revision")
         self.last_revision = history["revision"]
         if context.new_entry is not None and (history["undo"] or {}).get("id") != context.new_entry:
@@ -415,7 +430,9 @@ class SequenceRun:
             self.violation(f"a recluster dropped rejections {sorted(before.rejections - after.rejections)[:5]}")
         for face_id, decision in before.decisions.items():
             if after.decisions.get(face_id) != decision:
-                self.violation(f"a recluster changed the confirmation of face {face_id}: {decision} -> {after.decisions.get(face_id)}")
+                self.violation(
+                    f"a recluster changed the confirmation of face {face_id}: {decision} -> {after.decisions.get(face_id)}"
+                )
 
     def check_read_models(self, state: State) -> None:
         """Cached read endpoints must show the committed state immediately."""
@@ -433,14 +450,18 @@ class SequenceRun:
                 continue
             expected_name = state.persons.get(person_id) if person_id is not None else None
             if item is None or item["face_count"] != len(active) or item["person_name"] != expected_name:
-                self.violation(f"/api/clusters is stale for cluster {cluster_id}: {item} (database: {expected_name}, {len(active)} faces)")
+                self.violation(
+                    f"/api/clusters is stale for cluster {cluster_id}: {item} (database: {expected_name}, {len(active)} faces)"
+                )
         extra = set(summaries) - set(state.clusters)
         if extra:
             self.violation(f"/api/clusters lists unknown clusters {sorted(extra)}")
         if state.persons:
             person_id = self.rng_reads.choice(sorted(state.persons))
             listed = {face["id"] for face in self.request("GET", f"/api/persons/{person_id}/faces").json()}
-            expected = {face for face, row in state.faces.items() if row.person_id == person_id and row.status == "active"}
+            expected = {
+                face for face, row in state.faces.items() if row.person_id == person_id and row.status == "active"
+            }
             if listed != expected:
                 self.violation(
                     f"/api/persons/{person_id}/faces is stale for {state.persons[person_id]}: "
@@ -457,12 +478,19 @@ class SequenceRun:
             }:
                 self.violation(f"/api/clusters/{cluster_id}/faces does not list the cluster's active faces")
         elif which == "groups":
-            groups = {item["group_key"]: item["face_count"] for item in self.request("GET", "/api/face-review-groups").json()}
+            groups = {
+                item["group_key"]: item["face_count"] for item in self.request("GET", "/api/face-review-groups").json()
+            }
             inbox = sum(1 for row in state.faces.values() if row.status == "active" and row.cluster_id is None)
             if groups.get("unassigned") != inbox:
-                self.violation(f"/api/face-review-groups counts {groups.get('unassigned')} unassigned faces, database has {inbox}")
+                self.violation(
+                    f"/api/face-review-groups counts {groups.get('unassigned')} unassigned faces, database has {inbox}"
+                )
         else:
-            listed = {item["id"]: item for item in self.request("GET", "/api/person-directory", params={"limit": 100}).json()["items"]}
+            listed = {
+                item["id"]: item
+                for item in self.request("GET", "/api/person-directory", params={"limit": 100}).json()["items"]
+            }
             if {item["name"] for item in listed.values()} != set(state.persons.values()):
                 self.violation("/api/person-directory lists other people than the database")
 
@@ -481,18 +509,30 @@ class SequenceRun:
                 )
             return
         self.context.new_entry = history_action["id"]
-        person_ids = {after.faces[face].person_id for face in changed} | {before.faces[face].person_id for face in changed}
+        person_ids = {after.faces[face].person_id for face in changed} | {
+            before.faces[face].person_id for face in changed
+        }
         if history_action["action"] in ("rename_person", "merge_persons"):
             person_ids |= set(before.persons) ^ set(after.persons)
-            person_ids |= {pid for pid in before.persons if pid in after.persons and before.persons[pid] != after.persons[pid]}
+            person_ids |= {
+                pid for pid in before.persons if pid in after.persons and before.persons[pid] != after.persons[pid]
+            }
         self.entries[history_action["id"]] = Entry(
-            action=history_action["action"], faces=frozenset(changed | self.context.selected), persons=frozenset(p for p in person_ids if p is not None),
-            before={face: views_before[face] for face in changed}, after={face: views_after[face] for face in changed},
-            created_persons=frozenset(set(after.persons) - set(before.persons)), born=self.sequence,
+            action=history_action["action"],
+            faces=frozenset(changed | self.context.selected),
+            persons=frozenset(p for p in person_ids if p is not None),
+            before={face: views_before[face] for face in changed},
+            after={face: views_after[face] for face in changed},
+            created_persons=frozenset(set(after.persons) - set(before.persons)),
+            born=self.sequence,
             clusters=frozenset(
-                cluster for face in changed for cluster in (before.faces[face].cluster_id, after.faces[face].cluster_id)
+                cluster
+                for face in changed
+                for cluster in (before.faces[face].cluster_id, after.faces[face].cluster_id)
                 if cluster is not None
-            ) if changed and all(face in before.faces for face in changed) else frozenset(),
+            )
+            if changed and all(face in before.faces for face in changed)
+            else frozenset(),
         )
 
     def rename_seen(self, person_ids, *, state=None, exclude=None) -> None:
@@ -511,22 +551,28 @@ class SequenceRun:
         """
         old, new = before.members(), after.members()
         for entry in self.entries.values():
-            if any(new.get(cluster, frozenset()) != old.get(cluster, frozenset()) and new.get(cluster, frozenset()) - entry.faces
-                   for cluster in entry.clusters):
+            if any(
+                new.get(cluster, frozenset()) != old.get(cluster, frozenset())
+                and new.get(cluster, frozenset()) - entry.faces
+                for cluster in entry.clusters
+            ):
                 entry.tainted = True
 
     def taint(self, before: State, after: State) -> None:
         """An unrecorded change legitimately invalidates history entries it touches."""
         changed = {
-            face for face, row in after.faces.items()
-            if before.faces.get(face) is None or row != before.faces[face]
+            face for face, row in after.faces.items() if before.faces.get(face) is None or row != before.faces[face]
         }
         # Deleting a person also drops the rejections other faces recorded for them.
         changed |= {face for face, _ in before.rejections ^ after.rejections}
-        persons = {after.faces[face].person_id for face in changed} | {before.faces[face].person_id for face in changed if face in before.faces}
+        persons = {after.faces[face].person_id for face in changed} | {
+            before.faces[face].person_id for face in changed if face in before.faces
+        }
         persons |= set(before.persons) ^ set(after.persons)
         persons |= {pid for pid in before.persons if pid in after.persons and before.persons[pid] != after.persons[pid]}
-        regrouped = {cluster for cluster, identity in before.clusters.items() if after.clusters.get(cluster) != identity}
+        regrouped = {
+            cluster for cluster, identity in before.clusters.items() if after.clusters.get(cluster) != identity
+        }
         for entry in self.entries.values():
             if entry.faces & changed or entry.persons & persons or entry.clusters & regrouped:
                 entry.tainted = True

@@ -39,9 +39,7 @@ def collect_openvino_files() -> tuple[list[tuple[str, str]], list[tuple[str, str
         target.append((str(source), entry.parent.as_posix()))
 
     missing = REQUIRED_DLLS - {
-        Path(source).name.lower()
-        for source, directory in binaries
-        if directory == OPENVINO_PACKAGE
+        Path(source).name.lower() for source, directory in binaries if directory == OPENVINO_PACKAGE
     }
     if missing:
         raise RuntimeError(f"Missing required OpenVINO DLLs: {', '.join(sorted(missing))}")

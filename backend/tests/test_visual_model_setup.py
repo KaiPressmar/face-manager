@@ -17,7 +17,10 @@ from backend.services.model_package_activity import ModelPackageActivity
 
 class VisualModelSetupTests(unittest.TestCase):
     def test_inference_without_weights_never_downloads(self):
-        with tempfile.TemporaryDirectory() as temporary, patch("backend.models.visual_model._install_weights") as install:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch("backend.models.visual_model._install_weights") as install,
+        ):
             data = Path(temporary)
             self.assertFalse(visual_model_installed(data))
             with self.assertRaises(VisualModelUnavailable):
@@ -47,15 +50,23 @@ class VisualModelSetupTests(unittest.TestCase):
                 self.assertEqual(operation["request_id"], request_id)
                 observed_ids.append(operation["id"])
 
-        with patch("backend.api.visual_model_setup.visual_model_installed", return_value=False), patch(
-            "backend.api.visual_model_setup.download_visual_model", side_effect=download,
-        ) as install:
+        with (
+            patch("backend.api.visual_model_setup.visual_model_installed", return_value=False),
+            patch(
+                "backend.api.visual_model_setup.download_visual_model",
+                side_effect=download,
+            ) as install,
+        ):
             self.assertEqual(client.get(route).json(), {"installed": False})
             self.assertEqual(client.post(f"{route}/download").status_code, 400)
             install.assert_not_called()
-            response = client.post(f"{route}/download", headers={
-                "X-Model-Setup": "1", "X-Model-Setup-Request-Id": request_id,
-            })
+            response = client.post(
+                f"{route}/download",
+                headers={
+                    "X-Model-Setup": "1",
+                    "X-Model-Setup-Request-Id": request_id,
+                },
+            )
             self.assertEqual(response.json(), {"installed": True})
             install.assert_called_once()
             wake.assert_called_once_with()
@@ -101,8 +112,13 @@ class VisualModelSetupTests(unittest.TestCase):
                 with patch.object(visual_model.urllib.request, "urlopen", return_value=response):
                     visual_model._install_weights(destination, recipe, lambda *phase: updates.append(phase))
                 self.assertEqual(destination.read_bytes(), weights)
-                self.assertEqual(updates, [
-                    ("connecting", None, None), ("downloading", 0, content_length),
-                    ("downloading", len(checkpoint), content_length), ("verifying", None, None),
-                    ("installing", None, None),
-                ])
+                self.assertEqual(
+                    updates,
+                    [
+                        ("connecting", None, None),
+                        ("downloading", 0, content_length),
+                        ("downloading", len(checkpoint), content_length),
+                        ("verifying", None, None),
+                        ("installing", None, None),
+                    ],
+                )

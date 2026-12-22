@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
-import { registerNavigationDialog, topNavigationDialog as activeModal } from "../utils/navigationOverlays";
+import {
+  registerNavigationDialog,
+  topNavigationDialog as activeModal,
+} from "../utils/navigationOverlays";
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), details > summary:first-of-type, [tabindex]:not([tabindex="-1"])';
@@ -12,14 +15,15 @@ const isVisible = (element: HTMLElement) =>
 const canFocus = (element: HTMLElement) => isVisible(element) && !element.matches(":disabled");
 
 function tabStops(dialog: HTMLElement) {
-  return Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE))
-    .filter((element) => canFocus(element) && element.tabIndex >= 0);
+  return Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+    (element) => canFocus(element) && element.tabIndex >= 0,
+  );
 }
 
 function focusDialog(dialog: HTMLElement, preventScroll = false) {
   if (!dialog.hasAttribute("tabindex")) dialog.tabIndex = -1;
   const preferred = dialog.querySelector<HTMLElement>("[data-initial-focus], [autofocus]");
-  const target = preferred && canFocus(preferred) ? preferred : tabStops(dialog)[0] ?? dialog;
+  const target = preferred && canFocus(preferred) ? preferred : (tabStops(dialog)[0] ?? dialog);
   target.focus({ preventScroll });
 }
 
@@ -41,9 +45,8 @@ export function useModalFocus(
   const presentedDialogRef = useRef<HTMLElement | null>(null);
   const wasActiveRef = useRef(false);
   if (active && !wasActiveRef.current) {
-    openerRef.current = document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null;
+    openerRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }
   wasActiveRef.current = active;
   onCloseRef.current = onClose;
@@ -80,10 +83,16 @@ export function useModalFocus(
         if (!dialog.contains(document.activeElement)) {
           event.preventDefault();
           (event.shiftKey ? last : first).focus();
-        } else if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
+        } else if (
+          event.shiftKey &&
+          (document.activeElement === first || document.activeElement === dialog)
+        ) {
           event.preventDefault();
           last.focus();
-        } else if (!event.shiftKey && (document.activeElement === last || document.activeElement === dialog)) {
+        } else if (
+          !event.shiftKey &&
+          (document.activeElement === last || document.activeElement === dialog)
+        ) {
           event.preventDefault();
           first.focus();
         }
@@ -91,7 +100,8 @@ export function useModalFocus(
     };
     const onFocusIn = (event: FocusEvent) => {
       const dialog = dialogRef.current;
-      if (dialog && activeModal() === dialog && !dialog.contains(event.target as Node)) focusDialog(dialog);
+      if (dialog && activeModal() === dialog && !dialog.contains(event.target as Node))
+        focusDialog(dialog);
     };
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("focusin", onFocusIn, true);

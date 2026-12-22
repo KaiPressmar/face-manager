@@ -13,7 +13,7 @@
     {
       "label": "Setup: Verify environment",
       "type": "shell",
-      "command": "./scripts/setup-dev.sh --dry-run --skip-system-packages",
+      "command": "./scripts/setup-dev.sh --check",
       "options": {
         "cwd": "${workspaceFolder}"
       },
@@ -74,6 +74,16 @@
         "kind": "test",
         "isDefault": true
       },
+      "problemMatcher": []
+    },
+    {
+      "label": "Check: Formatting and lint",
+      "type": "process",
+      "command": "./scripts/check-code-quality.sh",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "test",
       "problemMatcher": []
     },
     {

@@ -56,24 +56,45 @@ export class LanRequestError extends Error {
 }
 
 export function sessionEnded(error: unknown): boolean {
-  return error instanceof LanRequestError && (error.status === 401 || error.status === 403 || error.status === 410);
+  return (
+    error instanceof LanRequestError &&
+    (error.status === 401 || error.status === 403 || error.status === 410)
+  );
 }
 
 function isPrivateIPv4(host: string) {
   const octets = host.split(".");
-  if (octets.length !== 4 || octets.some(value => !/^(?:0|[1-9]\d{0,2})$/.test(value) || Number(value) > 255)) return false;
+  if (
+    octets.length !== 4 ||
+    octets.some((value) => !/^(?:0|[1-9]\d{0,2})$/.test(value) || Number(value) > 255)
+  )
+    return false;
   const [first, second] = octets.map(Number);
-  return first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168);
+  return (
+    first === 10 ||
+    (first === 172 && second >= 16 && second <= 31) ||
+    (first === 192 && second === 168)
+  );
 }
 
 export function parseInvitation(fragment: string): LanInvitation | null {
   const params = new URLSearchParams(fragment.replace(/^#/, ""));
   const fields = ["einladung", "host", "port", "pin"];
-  if (Array.from(params.keys()).length !== fields.length || fields.some(field => params.getAll(field).length !== 1)) return null;
-  const [token, host, portString, pin] = fields.map(field => params.get(field) ?? "");
+  if (
+    Array.from(params.keys()).length !== fields.length ||
+    fields.some((field) => params.getAll(field).length !== 1)
+  )
+    return null;
+  const [token, host, portString, pin] = fields.map((field) => params.get(field) ?? "");
   const port = Number(portString);
-  if (!/^[\w-]{43}$/.test(token) || !isPrivateIPv4(host) || !/^[1-9]\d{0,4}$/.test(portString)
-    || port > 65535 || !/^[a-f\d]{64}$/i.test(pin)) return null;
+  if (
+    !/^[\w-]{43}$/.test(token) ||
+    !isPrivateIPv4(host) ||
+    !/^[1-9]\d{0,4}$/.test(portString) ||
+    port > 65535 ||
+    !/^[a-f\d]{64}$/i.test(pin)
+  )
+    return null;
   return { token, host, port, pin };
 }
 
@@ -125,23 +146,33 @@ async function readFrame(reader: ReadableStreamDefaultReader<Uint8Array>, signal
 
 export class LanClient {
   private isOpen = true;
-  private readonly previewQueues = Array.from({ length: PARALLEL_PREVIEWS }, () => Promise.resolve());
+  private readonly previewQueues = Array.from({ length: PARALLEL_PREVIEWS }, () =>
+    Promise.resolve(),
+  );
   private nextPreviewQueue = 0;
   readonly closed: Promise<boolean>;
 
   private constructor(private readonly transport: WebTransport) {
-    this.closed = transport.closed.then(info => {
-      this.isOpen = false;
-      return info?.closeCode === 410;
-    }, () => {
-      this.isOpen = false;
-      return false;
-    });
+    this.closed = transport.closed.then(
+      (info) => {
+        this.isOpen = false;
+        return info?.closeCode === 410;
+      },
+      () => {
+        this.isOpen = false;
+        return false;
+      },
+    );
   }
 
-  static async connect({ host, port, pin }: LanEndpoint, abortSignal: AbortSignal): Promise<LanClient> {
+  static async connect(
+    { host, port, pin }: LanEndpoint,
+    abortSignal: AbortSignal,
+  ): Promise<LanClient> {
     abortSignal.throwIfAborted();
-    const fingerprint = Uint8Array.from(pin.match(/.{2}/g) ?? [], byte => Number.parseInt(byte, 16));
+    const fingerprint = Uint8Array.from(pin.match(/.{2}/g) ?? [], (byte) =>
+      Number.parseInt(byte, 16),
+    );
     const transport = new WebTransport(`https://${host}:${port}/lan`, {
       requireUnreliable: true,
       serverCertificateHashes: [{ algorithm: "sha-256", value: fingerprint }],
@@ -156,7 +187,9 @@ export class LanClient {
     }
   }
 
-  get open() { return this.isOpen; }
+  get open() {
+    return this.isOpen;
+  }
 
   close() {
     if (!this.isOpen) return;
@@ -164,11 +197,14 @@ export class LanClient {
     this.transport.close();
   }
 
-  private async exchange(path: string, { method = "GET", body, signal: abortSignal }: LanRequest = {}) {
+  private async exchange(
+    path: string,
+    { method = "GET", body, signal: abortSignal }: LanRequest = {},
+  ) {
     if (!this.isOpen) throw new Error("Die Verbindung wurde getrennt.");
     const signal = withTimeout(abortSignal);
     signal.throwIfAborted();
-    const opening = this.transport.createBidirectionalStream().then(stream => {
+    const opening = this.transport.createBidirectionalStream().then((stream) => {
       if (signal.aborted) {
         void stream.writable.abort().catch(() => {});
         void stream.readable.cancel().catch(() => {});
@@ -205,10 +241,16 @@ export class LanClient {
     signal.throwIfAborted();
     const queue = this.nextPreviewQueue;
     this.nextPreviewQueue = (queue + 1) % PARALLEL_PREVIEWS;
-    const request = this.previewQueues[queue].then(() => this.exchange(`library/photos/${id}/preview?size=${size}`, { signal }));
-    this.previewQueues[queue] = request.then(() => {}, () => {});
+    const request = this.previewQueues[queue].then(() =>
+      this.exchange(`library/photos/${id}/preview?size=${size}`, { signal }),
+    );
+    this.previewQueues[queue] = request.then(
+      () => {},
+      () => {},
+    );
     const { contentType, bytes } = await abortable(request, signal);
-    if (contentType !== "image/jpeg" || !bytes.length) throw new Error("Die Fotovorschau ist ungültig.");
+    if (contentType !== "image/jpeg" || !bytes.length)
+      throw new Error("Die Fotovorschau ist ungültig.");
     return new Blob([bytes], { type: "image/jpeg" });
   }
 }
