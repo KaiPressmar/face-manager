@@ -469,6 +469,7 @@ def list_images_page(
                 paged_images.created_at,
                 i.content_hash,
                 i.raw_width, i.raw_height, i.exif_orientation,
+                EXISTS (SELECT 1 FROM pending_face_analysis pa WHERE pa.image_id = i.id) AS face_analysis_pending,
                 {location_count} AS location_count,
                 f.id AS face_id,
                 f.bbox_x,

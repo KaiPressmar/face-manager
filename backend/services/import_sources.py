@@ -100,12 +100,17 @@ def _source(conn, source_id: str):
     return row
 
 
+_REGISTERED_PHOTO = """(i.processed_at IS NOT NULL OR EXISTS (
+    SELECT 1 FROM pending_face_analysis pa WHERE pa.image_id = i.id AND pa.content_hash = i.content_hash
+))"""
+
+
 def _locations(conn, root: str) -> list[Location]:
-    fields = """
+    fields = f"""
         SELECT l.id, l.image_id, l.path, COALESCE(l.content_hash, i.content_hash) AS digest,
                l.file_device, l.file_inode, l.file_size, l.modified_at_ns, l.file_changed_at_ns
         FROM image_location l JOIN image i ON i.id = l.image_id
-        WHERE i.processed_at IS NOT NULL
+        WHERE {_REGISTERED_PHOTO}
     """
     prefix = path_key(root).rstrip(os.sep) + os.sep
     if os.name == "nt":
@@ -126,13 +131,13 @@ def _digest_matches(conn, files) -> set[str]:
         batch = digests[start:start + 400]
         placeholders = ",".join("?" for _ in batch)
         known.update(row[0] for row in conn.execute(
-            f"SELECT content_hash FROM image WHERE processed_at IS NOT NULL AND content_hash IN ({placeholders})",
+            f"SELECT i.content_hash FROM image i WHERE {_REGISTERED_PHOTO} AND i.content_hash IN ({placeholders})",
             batch,
         ))
         known.update(row[0] for row in conn.execute(
             f"""SELECT DISTINCT location.content_hash FROM image_location location
-                JOIN image ON image.id = location.image_id
-                WHERE image.processed_at IS NOT NULL AND location.content_hash IN ({placeholders})""",
+                JOIN image i ON i.id = location.image_id
+                WHERE {_REGISTERED_PHOTO} AND location.content_hash IN ({placeholders})""",
             batch,
         ))
     return known

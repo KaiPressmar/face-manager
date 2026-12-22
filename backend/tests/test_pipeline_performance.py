@@ -14,17 +14,19 @@ import numpy as np
 from PIL import Image, PngImagePlugin
 
 from backend.db import schema
-from backend.services import pipeline, reclustering
+from backend.services import image_listing, pipeline, reclustering
 from backend.services import person_suggestions, storage
+from backend.services.face_model_setup import FaceModelUnavailable
 from backend.services.face_image_quality import LIMITED_COMPARISON_QUALITY
 from backend.services.face_thumbnails import get_cached_face_thumbnail
 from backend.services.image_thumbnails import get_cached_image_thumbnail
-from backend.services.import_queue import ImportQueue
+from backend.services.import_queue import ImportJob, ImportJobRepository, ImportQueue
 from backend.services.person_suggestion_worker import PersonSuggestionWorker
 from backend.services.source_availability import probe_photo_source
 from backend.services.pipeline import (
     ImagePreparer,
     ImportCancelled,
+    ImportFaceAnalysisPending,
     ImportFailed,
     ImportHashingInterrupted,
     ImportProcessor,
@@ -1155,6 +1157,85 @@ class ParallelImportIntegrationTest(unittest.TestCase):
 
             resources.get_model.assert_called_once()
             self.assertNotEqual(progress["stage"], "finalizing")
+
+    def test_missing_face_model_registers_photos_and_resume_only_analyzes_matching_pending_files(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            photos = root / "photos"
+            photos.mkdir()
+            one, two = photos / "one.png", photos / "two.png"
+            Image.new("RGB", (42, 32), "red").save(one)
+            Image.new("RGB", (32, 42), "blue").save(two)
+            original_two = two.read_bytes()
+            job_id = "deferred-test"
+
+            with patch.object(schema, "DB_PATH", str(root / "database.sqlite")):
+                schema.init_db()
+                ImportJobRepository().insert(ImportJob(job_id, str(photos)))
+                resources = ImportResources()
+                with patch.object(resources, "get_model", side_effect=FaceModelUnavailable()) as load_model:
+                    with self.assertRaises(ImportFaceAnalysisPending):
+                        ImportProcessor(resources).process(
+                            str(photos), lambda _progress: None, threading.Event(), import_job_id=job_id,
+                        )
+                load_model.assert_called_once()
+
+                with closing(schema.get_conn()) as conn:
+                    saved = conn.execute(
+                        """SELECT i.id, i.filename, i.processed_at, i.raw_width, pa.content_hash, i.content_hash
+                           FROM image i JOIN pending_face_analysis pa ON pa.image_id = i.id ORDER BY i.filename"""
+                    ).fetchall()
+                    self.assertEqual(len(saved), 2)
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM image_location").fetchone()[0], 2)
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM face").fetchone()[0], 0)
+                self.assertEqual([row["raw_width"] for row in saved], [42, 32])
+                self.assertTrue(all(row["processed_at"] is None and row[4] == row[5] for row in saved))
+                self.assertTrue(storage.get_image_detail_rows(saved[0]["id"])[0]["face_analysis_pending"])
+                self.assertTrue(all(
+                    row["face_analysis_pending"]
+                    for row in image_listing.list_images_page(all_photos=True, import_job_id=job_id)[0]
+                ))
+
+                # Another process can reopen this library. A new file in the
+                # folder and changed bytes at the old path are not this job.
+                schema.init_db()
+                model = Mock()
+                model.detect_and_embed.return_value = []
+                with patch.object(resources, "get_model", return_value=model) as restored_model:
+                    with self.assertRaises(ImportFaceAnalysisPending):
+                        ImportProcessor(resources).process(
+                            str(photos), lambda _progress: None, threading.Event(), import_job_id=job_id,
+                        )
+                    restored_model.assert_not_called()
+                Image.new("RGB", (32, 40), "green").save(two)
+                Image.new("RGB", (32, 32), "yellow").save(photos / "new.png")
+                with patch.object(resources, "get_model", return_value=model):
+                    with self.assertRaises(ImportFaceAnalysisPending):
+                        ImportProcessor(resources).process(
+                            str(photos), lambda _progress: None, threading.Event(),
+                            import_job_id=job_id, pending_analysis_only=True,
+                        )
+                    model.detect_and_embed.assert_called_once()
+                    with closing(schema.get_conn()) as conn:
+                        self.assertEqual(conn.execute("SELECT COUNT(*) FROM image").fetchone()[0], 2)
+                        self.assertEqual(conn.execute("SELECT image_id FROM pending_face_analysis").fetchone()[0], saved[1]["id"])
+                    self.assertFalse(storage.get_image_detail_rows(saved[0]["id"])[0]["face_analysis_pending"])
+
+                    two.write_bytes(original_two)
+                    ImportProcessor(resources).process(
+                        str(photos), lambda _progress: None, threading.Event(),
+                        import_job_id=job_id, pending_analysis_only=True,
+                    )
+
+                self.assertEqual(model.detect_and_embed.call_count, 2)
+                with closing(schema.get_conn()) as conn:
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM pending_face_analysis").fetchone()[0], 0)
+                    self.assertEqual(
+                        [row[0] for row in conn.execute(
+                            "SELECT id FROM image WHERE processed_at IS NOT NULL ORDER BY filename"
+                        )],
+                        [row["id"] for row in saved],
+                    )
 
     def test_no_successful_inference_is_reported_as_failed(self):
         with tempfile.TemporaryDirectory() as temp_dir:

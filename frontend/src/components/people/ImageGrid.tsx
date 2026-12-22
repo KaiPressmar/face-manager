@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import Masonry from "react-masonry-css";
 import FaceOverlay, { type NavigateToFaceGroup } from "./FaceOverlay";
 import { assignLabelLanes, collapsedUnnamedFaces } from "../../utils/faceLabels";
@@ -179,6 +179,8 @@ const ImageCard = React.memo(function ImageCard({
   const size = galleryDimensions(img, preview);
   const sourceSize = imageSize && size?.w === imageSize.w && size?.h === imageSize.h ? imageSize : null;
   const aspectRatio = size ? `${size.w} / ${size.h}` : "1/1";
+  const pendingAnalysisId = useId();
+  const showPendingAnalysis = img.face_analysis_pending && !selecting;
 
   return (
     <div
@@ -211,6 +213,7 @@ const ImageCard = React.memo(function ImageCard({
         type="button"
         className="image-gallery-card__open"
         aria-label={selecting ? `${img.filename || "Bild"} auswählen` : `${img.filename || "Bild"} in Galerie öffnen`}
+        aria-describedby={showPendingAnalysis ? pendingAnalysisId : undefined}
         aria-pressed={selecting ? selected : undefined}
         disabled={interactionsDisabled}
         onClick={(event) => {
@@ -283,7 +286,11 @@ const ImageCard = React.memo(function ImageCard({
         variant={selecting ? "badge" : "overlay"} className="image-gallery-card__favorite"
         disabled={interactionsDisabled} />
 
-      {preview !== "error" && !selecting && <span className="image-open-cue" aria-hidden="true">
+      {showPendingAnalysis && <span id={pendingAnalysisId} className="image-gallery-card__face-analysis">
+        Gesichtsanalyse ausstehend
+      </span>}
+
+      {preview !== "error" && !selecting && !showPendingAnalysis && <span className="image-open-cue" aria-hidden="true">
         <span className="image-open-cue__icon">↗</span>
         <span>Vollbild öffnen</span>
       </span>}

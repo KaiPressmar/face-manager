@@ -32,6 +32,10 @@ sudo apt install ./face-manager_X.Y.Z_ubuntu-22.04_amd64.deb
 
 Für den Import neuer Fotos mit Gesichtsanalyse brauchst du ein eingerichtetes Gesichtsmodell. Face Manager lädt `buffalo_l` nicht herunter. Wenn du bereits ein Modellpaket und die erforderlichen Nutzungsrechte hast, kannst du das ZIP im Dialog prüfen und installieren. Vorhandene Bibliotheken und Zuordnungen bleiben auch ohne neues Modell einsehbar.
 
+Fotos kannst du auch ohne Gesichtsmodell importieren. Sie sind unter **Aktivitäten → Fotos ansehen** erreichbar und bleiben als **Gesichtsanalyse ausstehend** gekennzeichnet. Nach der Einrichtung des Modells wählst du beim Import **Gesichter analysieren**. Auch nach einem Neustart wird nur die noch ausstehende Analyse dieses Imports nachgeholt.
+
+Für das Nachholen braucht Face Manager einen registrierten Speicherort des unveränderten Fotos im verknüpften Bilderordner. Wenn der Ordner umgezogen ist, verknüpfe seinen neuen Speicherort vor dem Fortsetzen. Kopien außerhalb dieses Ordners werden nicht automatisch verwendet; solche Fotos bleiben ausstehend.
+
 ![Modelle einrichten mit Gesichtserkennung, ähnlichen Fotos und Inhaltssuche](docs/screenshots/model-setup.webp)
 
 [Modelleinrichtung im schmalen Fenster](docs/screenshots/model-setup-compact.webp)

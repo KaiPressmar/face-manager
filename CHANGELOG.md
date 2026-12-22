@@ -9,6 +9,7 @@ Requests, nicht in diese Versionshinweise.
 
 ### Neu
 
+- Du kannst Fotos auch ohne eingerichtete Gesichtserkennung hinzufügen. Unter „Aktivitäten“ holst du die ausstehende Analyse nach, sobald das Modell eingerichtet ist.
 - Unter „Modelle einrichten“ bereitest du Gesichtserkennung, ähnliche Fotos und Inhaltssuche an einem Ort vor. Vorhandene Modelle werden erkannt; Downloads startest du selbst.
 - Unter „Bilder → Ordner verwalten“ kannst du einzelne Unterordner vom Import ausschließen und wieder einbeziehen, auch wenn sie gerade nicht erreichbar sind.
 - In der Ordnerverwaltung kannst du bereits importierte Fotos eines Zweigs aus der Bibliothek ausblenden und wieder einblenden, ohne Dateien oder Zuordnungen zu löschen. Die Vorschau zeigt dir, welche Fotos betroffen sind.

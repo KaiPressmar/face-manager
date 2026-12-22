@@ -28,5 +28,6 @@ export type BackgroundTaskView = {
   finishedAt: string | null;
   details?: { href: string; label: string };
   blockingImportActivityId?: string;
-  importResults?: { photos: number; faces: number; ready: boolean };
+  importResults?: { photos: number; faces: number; ready: boolean; pendingFaceAnalysis: number };
+  waitingForFaceAnalysis?: boolean;
 };

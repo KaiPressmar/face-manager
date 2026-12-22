@@ -410,6 +410,7 @@ export interface FaceImage {
   thumbnail_version?: string | null;
   image_width?: number | null;
   image_height?: number | null;
+  face_analysis_pending?: boolean;
   /** Personal favorite marker; read through utils/favorites for the live state. */
   is_favorite?: boolean;
   location_count: number;
@@ -595,6 +596,8 @@ export interface ImportJob {
   photos_available?: number;
   review_ready?: boolean;
   review_face_count?: number;
+  pending_face_analysis?: number;
+  face_analysis_only?: boolean;
   has_earlier_run?: boolean;
   earlier_runs_added_images?: number;
   earlier_runs_processed_faces?: number;

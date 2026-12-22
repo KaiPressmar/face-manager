@@ -18,6 +18,7 @@ from statistics import median
 from typing import Callable, ContextManager, Optional, Protocol
 
 from ..db.errors import sqlite_is_busy
+from ..db.migrations import create_pending_face_analysis_schema
 from ..db.schema import create_import_job_table, create_import_review_tables, get_conn, sqlite_busy_timeout
 from ..error_logging import configure_error_logging
 from ..models.face_model import get_compute_mode
@@ -25,6 +26,7 @@ from .pipeline import (
     IMPORT_ISSUE_MESSAGES,
     RECOGNIZED_PHOTO_SUFFIXES,
     ImportCancelled,
+    ImportFaceAnalysisPending,
     ImportHashingInterrupted,
     ImportProcessor,
     ImportSourceUnavailable,
@@ -40,6 +42,7 @@ logger = logging.getLogger("face_manager.import_queue")
 _HASHING_INTERRUPTED_MESSAGE = "Die Fotovorbereitung wurde unterbrochen. Setze den Import fort, um die restlichen Bilder hinzuzufügen."
 MAX_IMPORT_ISSUES = 40
 WAITING_FOR_SOURCE = "waiting_for_source"
+_FACE_ANALYSIS_PENDING = "face_analysis_pending"
 IMPORT_TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
 _MIN_LIVE_TIMING_SAMPLES = 3
 _LIVE_TIMING_WINDOW = 25
@@ -358,6 +361,8 @@ class ImportJob:
     has_earlier_run: bool = False
     earlier_runs_added_images: int = 0
     earlier_runs_processed_faces: int = 0
+    face_analysis_only: bool = False
+    pending_face_analysis: int = 0
 
     def can_retry_issues(self) -> bool:
         return (
@@ -440,6 +445,8 @@ class ImportRunner(Protocol):
         folder_path: str,
         progress_callback: Callable[[dict], None],
         cancel_event: threading.Event,
+        *,
+        pending_analysis_only: bool = False,
     ) -> None:
         """Process one import job.
 
@@ -447,6 +454,7 @@ class ImportRunner(Protocol):
             folder_path: Folder selected by the queued request.
             progress_callback: Callback receiving job progress updates.
             cancel_event: Cooperative cancellation signal.
+            pending_analysis_only: Process only committed photos still awaiting faces.
         """
 
 
@@ -488,7 +496,8 @@ class ImportJobRepository:
                 import_inflight.recover_interrupted_analysis(connection)
             rows = connection.execute(
                 """
-                SELECT *
+                SELECT import_job.*, (SELECT COUNT(*) FROM pending_face_analysis pending
+                    WHERE pending.job_id = import_job.id) AS pending_face_analysis
                 FROM import_job
                 ORDER BY queue_order
                 """
@@ -572,7 +581,8 @@ class ImportJobRepository:
                     stage_total = ?,
                     current_file = ?,
                     last_error = ?,
-                    issue_report = ?
+                    issue_report = ?,
+                    face_analysis_only = ?
                 WHERE id = ?
                 """,
                 (
@@ -593,6 +603,7 @@ class ImportJobRepository:
                     job.current_file,
                     job.last_error,
                     self._serialize_issues(job),
+                    job.face_analysis_only,
                     job.id,
                 ),
             )
@@ -619,16 +630,35 @@ class ImportJobRepository:
         finally:
             connection.close()
 
-    def delete(self, job_id: str) -> None:
-        """Delete a job permanently.
+    def pending_face_analysis_counts(self) -> dict[str, int]:
+        """Read committed pending-photo counts without waiting behind a writer."""
+        with sqlite_busy_timeout(100):
+            connection = self._connection_factory()
+        try:
+            return dict(connection.execute(
+                "SELECT job_id, COUNT(*) FROM pending_face_analysis GROUP BY job_id"
+            ))
+        finally:
+            connection.close()
+
+    def delete(self, job_id: str) -> bool:
+        """Delete a job permanently unless it still owns pending photos.
 
         Args:
             job_id: Job identifier to remove.
         """
         connection = self._connection_factory()
         try:
-            connection.execute("DELETE FROM import_job WHERE id = ?", (job_id,))
+            deleted = connection.execute(
+                """
+                DELETE FROM import_job WHERE id = ? AND NOT EXISTS (
+                    SELECT 1 FROM pending_face_analysis WHERE job_id = import_job.id
+                )
+                """,
+                (job_id,),
+            ).rowcount
             connection.commit()
+            return deleted > 0
         finally:
             connection.close()
 
@@ -661,11 +691,13 @@ class ImportJobRepository:
         """
         connection = self._connection_factory()
         try:
+            connection.execute("BEGIN IMMEDIATE")
             rows = connection.execute(
                 """
                 SELECT id
                 FROM import_job
                 WHERE status IN ('completed', 'failed', 'cancelled')
+                AND NOT EXISTS (SELECT 1 FROM pending_face_analysis WHERE job_id = import_job.id)
                 ORDER BY queue_order DESC
                 LIMIT -1 OFFSET ?
                 """,
@@ -684,27 +716,8 @@ class ImportJobRepository:
             connection.close()
 
     def delete_terminal_history(self) -> set[str]:
-        """Delete every completed, failed, or cancelled job permanently."""
-        connection = self._connection_factory()
-        try:
-            rows = connection.execute(
-                """
-                SELECT id
-                FROM import_job
-                WHERE status IN ('completed', 'failed', 'cancelled')
-                """
-            ).fetchall()
-            deleted_ids = {row["id"] for row in rows}
-            if deleted_ids:
-                placeholders = ",".join("?" for _ in deleted_ids)
-                connection.execute(
-                    f"DELETE FROM import_job WHERE id IN ({placeholders})",
-                    tuple(deleted_ids),
-                )
-                connection.commit()
-            return deleted_ids
-        finally:
-            connection.close()
+        """Delete ended jobs that no longer own pending face analysis."""
+        return self.trim_terminal_history(0)
 
     def _ensure_schema(self) -> None:
         """Create the import job table for standalone queue construction."""
@@ -712,6 +725,7 @@ class ImportJobRepository:
         try:
             create_import_job_table(connection)
             create_import_review_tables(connection)
+            create_pending_face_analysis_schema(connection)
             connection.commit()
         finally:
             connection.close()
@@ -732,9 +746,9 @@ class ImportJobRepository:
                 total_images, processed_images, total_faces, processed_faces,
                 hashed_images, unavailable_images, unreadable_images,
                 stage, stage_started_at, stage_current, stage_total,
-                current_file, last_error, issue_report, retry_paths, queue_order
+                current_file, last_error, issue_report, retry_paths, queue_order, face_analysis_only
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 folder_path = excluded.folder_path,
                 status = excluded.status,
@@ -756,7 +770,8 @@ class ImportJobRepository:
                 last_error = excluded.last_error,
                 issue_report = excluded.issue_report,
                 retry_paths = excluded.retry_paths,
-                queue_order = excluded.queue_order
+                queue_order = excluded.queue_order,
+                face_analysis_only = excluded.face_analysis_only
             """,
             (
                 job.id,
@@ -781,6 +796,7 @@ class ImportJobRepository:
                 ImportJobRepository._serialize_issues(job),
                 json.dumps(job.retry_paths, ensure_ascii=True),
                 queue_order,
+                job.face_analysis_only,
             ),
         )
         ImportJobRepository._finish_review(connection, job)
@@ -855,6 +871,8 @@ class ImportJobRepository:
             has_earlier_run=report.get("has_earlier_run") is True,
             earlier_runs_added_images=count("earlier_runs_added_images") or 0,
             earlier_runs_processed_faces=count("earlier_runs_processed_faces") or 0,
+            face_analysis_only=bool(row["face_analysis_only"]),
+            pending_face_analysis=row["pending_face_analysis"],
         )
 
 
@@ -1124,9 +1142,11 @@ class ImportQueue:
         """Retarget dormant jobs, including caller updates in the same transaction."""
         old_root, new_root = Path(old_path), Path(new_path)
         with self._condition:
+            pending = self._repository.pending_face_analysis_counts()
             candidates = [
                 job for job in self._jobs.values()
-                if Path(job.folder_path) == old_root and job.status not in self.TERMINAL_STATUSES
+                if Path(job.folder_path) == old_root
+                and (job.status not in self.TERMINAL_STATUSES or pending.get(job.id, 0) > 0)
             ]
             if any(job.id in self._active_job_ids for job in candidates):
                 raise ValueError("Der Import für diesen Ordner muss erst beendet werden.")
@@ -1142,7 +1162,8 @@ class ImportQueue:
                         raise ValueError("Ein Wiederholungspfad liegt außerhalb des bisherigen Bilderordners.") from exc
                     retry_paths.append({**entry, "path": str(new_root / relative)})
                 relocated = replace(job, folder_path=new_path, retry_paths=retry_paths, issues=[], issue_counts={})
-                relocated.reset_progress()
+                if job.status not in self.TERMINAL_STATUSES:
+                    relocated.reset_progress()
                 if job.status == WAITING_FOR_SOURCE:
                     relocated.status = "queued"
                 moved.append(relocated)
@@ -1151,7 +1172,8 @@ class ImportQueue:
             for job in moved:
                 self._jobs[job.id] = job
                 self._source_retries.pop(job.id, None)
-                self._cancel_events[job.id] = ImportTaskControl(self._shutdown)
+                if job.status not in self.TERMINAL_STATUSES:
+                    self._cancel_events[job.id] = ImportTaskControl(self._shutdown)
                 if job.status == "queued" and job.id not in self._pending:
                     self._queue_dormant_job(job.id)
             self._condition.notify_all()
@@ -1165,7 +1187,9 @@ class ImportQueue:
             return bool(
                 self._active_job_ids
                 or self._pending
-                or (include_paused and any(job.status == "paused" for job in self._jobs.values()))
+                or (include_paused and any(
+                    job.status == "paused" and not job.face_analysis_only for job in self._jobs.values()
+                ))
             )
 
     def single_running_job_id(self) -> str | None:
@@ -1203,6 +1227,7 @@ class ImportQueue:
             Queue summary suitable for the imports API.
         """
         with self._condition:
+            self._refresh_pending_face_analysis()
             positions = {
                 job_id: index for index, job_id in enumerate(self._pending, start=1)
             }
@@ -1237,6 +1262,18 @@ class ImportQueue:
                     round(overall_eta) if overall_eta is not None else None
                 ),
             }
+
+    def _refresh_pending_face_analysis(self) -> None:
+        if not self._jobs:
+            return
+        try:
+            counts = self._repository.pending_face_analysis_counts()
+        except OperationalError as error:
+            if not sqlite_is_busy(error):
+                raise
+            return  # Keep the last known counts while a database writer owns the lock.
+        for job in self._jobs.values():
+            job.pending_face_analysis = counts.get(job.id, 0)
 
     def _serialize_job(
         self,
@@ -1677,7 +1714,8 @@ class ImportQueue:
                 self._cancel_events[job_id].set()
                 status = "cancelling"
             else:
-                self._repository.delete(job_id)
+                if not self._repository.delete(job_id):
+                    return None
                 if job_id in self._pending:
                     self._pending.remove(job_id)
                 del self._jobs[job_id]
@@ -1710,17 +1748,31 @@ class ImportQueue:
         return {"id": job_id, "status": "paused"}
 
     def resume(self, job_id: str) -> Optional[dict]:
-        """Resume a paused import or immediately retry a parked source."""
+        """Resume an import, including deferred photos left by a failed or cancelled run."""
         with self._condition:
             job = self._jobs.get(job_id)
-            if job is None or job.status not in {"paused", WAITING_FOR_SOURCE}:
+            if job is None:
+                return None
+            face_analysis_only = job.face_analysis_only
+            if job.status in {"failed", "cancelled"}:
+                self._refresh_pending_face_analysis()
+                if not job.pending_face_analysis:
+                    return None
+                # Do not restart the abandoned directory scan: only finish the
+                # face analysis of photos this job had already committed.
+                face_analysis_only = True
+            elif job.status not in {"paused", WAITING_FOR_SOURCE}:
                 return None
             last_error = (
-                None if job.status == WAITING_FOR_SOURCE or job.last_error == _HASHING_INTERRUPTED_MESSAGE
+                None if job.face_analysis_only or job.status in {WAITING_FOR_SOURCE, "failed", "cancelled"}
+                or job.last_error == _HASHING_INTERRUPTED_MESSAGE
                 else job.last_error
             )
-            self._repository.update(replace(job, status="queued", last_error=last_error))
+            self._repository.update(replace(
+                job, status="queued", last_error=last_error, face_analysis_only=face_analysis_only,
+            ))
             job.status, job.last_error = "queued", last_error
+            job.face_analysis_only = face_analysis_only
             self._source_retries.pop(job_id, None)
             # A worker may already be unwinding at its pause checkpoint.
             # Its completion callback queues the same job after releasing it.
@@ -1763,7 +1815,8 @@ class ImportQueue:
             job = self._jobs.get(job_id)
             if job is None or job.status not in self.TERMINAL_STATUSES:
                 return None
-            self._repository.delete(job_id)
+            if not self._repository.delete(job_id):
+                return None
             del self._jobs[job_id]
             self._drop_stable_etas(job_id)
         self._notify_change()
@@ -1920,12 +1973,17 @@ class ImportQueue:
                 return "cancelled", None
             args = (job.folder_path, self._progress_callback(job_id), cancel_event)
             options = {}
-            if job.retry_paths:
+            if job.face_analysis_only:
+                options["pending_analysis_only"] = True
+            elif job.retry_paths:
                 options["retry_paths"] = job.retry_paths
             if isinstance(self._processor, ImportProcessor):
                 self._repository.begin_review(job_id)
                 options["import_job_id"] = job_id
             self._processor.process(*args, **options)
+        except ImportFaceAnalysisPending as error:
+            detail = str(error) if job.face_analysis_only and error.args and error.args[0] else None
+            return _FACE_ANALYSIS_PENDING, detail
         except ImportCancelled:
             return "cancelled", None
         except ImportPaused:
@@ -1974,6 +2032,9 @@ class ImportQueue:
                 if job is None:
                     return
 
+                if final_status == _FACE_ANALYSIS_PENDING:
+                    job.face_analysis_only = True
+                    final_status = "paused"
                 if job.status == "cancelling":
                     final_status, error_message = "cancelled", None
                 elif final_status in {"paused", WAITING_FOR_SOURCE} and job.status in {"paused", "queued"}:

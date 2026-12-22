@@ -3,6 +3,7 @@ import json
 import ntpath
 import sqlite3
 import tempfile
+import time
 import unittest
 from contextlib import closing
 from dataclasses import asdict
@@ -12,11 +13,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
+from PIL import Image
 
 from backend.api.import_sources import _edit
 from backend.db import schema
 from backend.services.albums import create_album, get_album
 from backend.services.folder_exclusions import FolderExclusions
+from backend.services.face_model_setup import FaceModelUnavailable
 from backend.services.geo import list_selected_map_images
 from backend.services.geo_query import GeoPhotoSelection
 from backend.services.image_listing import list_images_page
@@ -24,7 +27,7 @@ from backend.services.import_queue import ImportQueue
 from backend.services import import_sources
 from backend.services.import_sources import ImportSources
 from backend.services.photo_identity import file_identity
-from backend.services.pipeline import ImportProcessor
+from backend.services.pipeline import ImagePreparer, ImportProcessor, ImportResources
 from backend.services.shared_sync_worker import run_request
 from backend.services.source_availability import (
     SOURCE_WITNESS_LIMIT, VerifiedSourcePhoto, load_photo_source_expectation, probe_photo_source,
@@ -597,6 +600,105 @@ class ImportSourcesTest(unittest.TestCase):
         self.assertEqual(self.queue.snapshot()["jobs"][0]["folder_path"], str(destination))
         with closing(schema.get_conn()) as conn:
             self.assertEqual(conn.execute("SELECT path FROM image_location").fetchone()[0], str(destination / "A" / "photo.jpg"))
+
+    def _wait_for_import_status(self, job_id, status):
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            job = next(item for item in self.queue.snapshot()["jobs"] if item["id"] == job_id)
+            if job["status"] == status:
+                return job
+            time.sleep(.025)
+        self.fail(f"Expected {status!r}, got {job['status']!r}: {job['last_error']}")
+
+    def _import_with_missing_model(self):
+        original = self.root / "photo.png"
+        Image.new("RGB", (43, 37), "red").save(original)
+        resources = ImportResources()
+        self.queue = ImportQueue(ImportProcessor(resources), auto_start=False)
+        self.addCleanup(self.queue.stop)
+        self.sources._relocate = self.queue.relocate_source
+        with patch.object(resources, "get_model", side_effect=FaceModelUnavailable()):
+            self.queue.start()
+            job_id = self.queue.enqueue(str(self.root))["id"]
+            parked = self._wait_for_import_status(job_id, "paused")
+        self.assertEqual(parked["pending_face_analysis"], 1)
+        with closing(schema.get_conn()) as conn:
+            image_id = conn.execute("SELECT id FROM image").fetchone()[0]
+        return original, image_id, job_id, resources
+
+    def _check_relink_of_pending_import(self, original_job_status):
+        original, image_id, job_id, resources = self._import_with_missing_model()
+        if original_job_status == "cancelled":
+            self.assertEqual(self.queue.cancel(job_id)["status"], "cancelled")
+        elif original_job_status == "failed":
+            with patch.object(resources, "get_model", side_effect=RuntimeError("test model failure")):
+                self.assertEqual(self.queue.resume(job_id)["status"], "queued")
+                self._wait_for_import_status(job_id, "failed")
+
+        # A legacy half-image without an explicit pending record must not move.
+        legacy = self.root / "legacy.jpg"
+        legacy_id = self.add_photo(legacy, b"legacy half-image")
+        with closing(schema.get_conn()) as conn, conn:
+            conn.execute("UPDATE image SET processed_at = NULL WHERE id = ?", (legacy_id,))
+
+        destination = self.directory / "Moved photos"
+        self.root.rename(destination)
+        self.sources.relink(self.source_id, str(destination), confirm=False)
+        preview = self.run_next()
+        self.assertEqual((preview["status"], preview["relinked_files"], preview["new_files"]), ("preview_ready", 1, 1))
+        self.sources.relink(self.source_id, str(destination), confirm=True)
+        confirmed = self.run_next()
+        self.assertEqual((confirmed["status"], confirmed["relinked_files"]), ("completed", 1))
+        owner = self._wait_for_import_status(job_id, original_job_status)
+        self.assertEqual(owner["folder_path"], str(destination))
+        self.assertEqual(owner["pending_face_analysis"], 1)
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual(dict(conn.execute("SELECT image_id,path FROM image_location")), {
+                image_id: str(destination / original.name),
+                legacy_id: str(legacy),
+            })
+
+        model = Mock()
+        model.detect_and_embed.return_value = []
+        with patch.object(resources, "get_model", return_value=model):
+            self.assertEqual(self.queue.resume(job_id)["status"], "queued")
+            completed = self._wait_for_import_status(job_id, "completed")
+        model.detect_and_embed.assert_called_once()
+        self.assertEqual(completed["pending_face_analysis"], 0)
+        with closing(schema.get_conn()) as conn:
+            self.assertEqual(
+                [row[0] for row in conn.execute("SELECT id FROM image WHERE processed_at IS NOT NULL")],
+                [image_id],
+            )
+
+    def test_relink_moves_deferred_photo_and_explicit_resume_analyzes_it(self):
+        self._check_relink_of_pending_import("paused")
+
+    def test_relink_moves_cancelled_owner_with_deferred_photos(self):
+        self._check_relink_of_pending_import("cancelled")
+
+    def test_relink_moves_failed_owner_with_deferred_photos(self):
+        self._check_relink_of_pending_import("failed")
+
+    def test_deferred_analysis_does_not_use_registered_copy_outside_import_root(self):
+        original, image_id, job_id, resources = self._import_with_missing_model()
+        alternate = self.directory / "Elsewhere" / "copy.png"
+        alternate.parent.mkdir()
+        alternate.write_bytes(original.read_bytes())
+        with closing(schema.get_conn()) as conn, conn:
+            ImportProcessor._attach_location(conn.cursor(), image_id, ImagePreparer.hash_image(alternate))
+            conn.execute("DELETE FROM image_location WHERE path = ?", (str(original),))
+        original.unlink()
+
+        with patch.object(resources, "get_model") as model:
+            self.assertEqual(self.queue.resume(job_id)["status"], "queued")
+            parked = self._wait_for_import_status(job_id, "paused")
+        model.assert_not_called()
+        self.assertEqual(parked["pending_face_analysis"], 1)
+        self.assertIn("im verknüpften Bilderordner", parked["last_error"])
+        with closing(schema.get_conn()) as conn:
+            row = conn.execute("SELECT processed_at FROM image WHERE id = ?", (image_id,)).fetchone()
+            self.assertIsNone(row[0])
 
     def test_relinked_source_keeps_exclusion_and_reconciles_old_locations_when_reincluded(self):
         included_file = self.root / "keep.jpg"

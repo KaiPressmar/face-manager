@@ -249,9 +249,19 @@ function unsupportedFormatSummary(scan: ImportJob["unsupported_format_scan"]): s
   return `${list} ${verb}${scope} wegen ${reason} übersprungen.`;
 }
 
+function importWaitsForFaceAnalysis(job: ImportJob): boolean {
+  return (job.pending_face_analysis ?? 0) > 0
+    && ((job.status === "paused" && job.face_analysis_only === true)
+      || job.status === "failed" || job.status === "cancelled");
+}
+
 function importTask(job: ImportJob): BackgroundTaskView {
+  const { status: jobStatus } = job;
   const skipped = importSkippedImages(job);
   const formatSummary = unsupportedFormatSummary(job.unsupported_format_scan);
+  const pendingFaceAnalysis = job.pending_face_analysis ?? 0;
+  const waitingForFaceAnalysis = importWaitsForFaceAnalysis(job);
+  const isTerminal = jobStatus === "completed" || jobStatus === "failed" || jobStatus === "cancelled";
   const lastRunSummary = [importSummary(job), skipped].filter(Boolean).join(" · ");
   const isCompleted = job.status === "completed";
   const earlierAdded = job.earlier_runs_added_images ?? 0;
@@ -283,32 +293,38 @@ function importTask(job: ImportJob): BackgroundTaskView {
     id: `import:${job.id}`,
     sourceId: job.id,
     kind: "import",
-    controlState: job.status === "completed" || job.status === "failed" || job.status === "cancelled" ? "terminal" : job.status,
+    controlState: waitingForFaceAnalysis ? "paused" : isTerminal ? "terminal" : jobStatus,
     title: `Bilder aus „${folderName(job.folder_path)}“ hinzufügen`,
-    status: status[job.status],
-    summary: isCompleted && job.has_earlier_run ? `Letzter Durchlauf · ${lastRunSummary}` : lastRunSummary,
+    status: waitingForFaceAnalysis ? "Gesichtsanalyse ausstehend" : status[job.status],
+    waitingForFaceAnalysis,
+    summary: waitingForFaceAnalysis
+      ? "Die Fotos sind verfügbar. Richte das Gesichtsmodell ein, falls es noch fehlt, und starte anschließend die Analyse."
+      : isCompleted && job.has_earlier_run ? `Letzter Durchlauf · ${lastRunSummary}` : lastRunSummary,
     unsupportedFormatSummary: formatSummary,
-    earlierResult: TERMINAL_IMPORT_STATUSES.has(job.status) && earlierAdded > 0
+    earlierResult: isTerminal && earlierAdded > 0
       ? `${countWithLabel(earlierAdded, "Foto", "Fotos")} in früheren Durchläufen hinzugefügt.`
       : undefined,
     error: issueCount && job.status !== "failed" && job.status !== "paused" ? null : readableImportError(job.last_error),
-    retryFolder: job.status === "failed" || job.status === "cancelled" || (job.status === "completed" && hasRetryableWarning)
+    retryFolder: !waitingForFaceAnalysis && (job.status === "failed" || job.status === "cancelled" || (isCompleted && hasRetryableWarning))
       ? job.folder_path
       : undefined,
     retryScope: job.can_retry_issues ? "issues" : "folder",
     issues: job.issues,
     issueCount,
-    tone: tone[job.status],
-    progress: importProgress(job),
+    tone: waitingForFaceAnalysis ? "attention" : tone[job.status],
+    progress: waitingForFaceAnalysis ? null : importProgress(job),
     etaSeconds: finiteDuration(job.eta_seconds),
     elapsedSeconds: finiteDuration(job.elapsed_seconds),
     finishedAt: job.finished_at,
-    importResults: job.photos_available === undefined ? undefined : {
-      photos: job.photos_available,
+    importResults: job.photos_available === undefined && !pendingFaceAnalysis ? undefined : {
+      photos: job.photos_available ?? pendingFaceAnalysis,
       faces: job.review_face_count ?? 0,
       ready: job.review_ready === true,
+      pendingFaceAnalysis,
     },
-    details: job.photos_available !== undefined || !isCompleted ? undefined : hasFacesToReview
+    details: waitingForFaceAnalysis
+      ? { href: navigationHash({ page: "settings", settingsSection: "modelle" }), label: "Modelleinstellungen öffnen" }
+      : job.photos_available !== undefined || !isCompleted ? undefined : hasFacesToReview
       ? { href: navigationHash({ page: "review", reviewView: "open" }), label: "Neue Gesichter prüfen" }
       : (job.added_images ?? 0) > 0 || earlierAdded > 0
         ? { href: navigationHash({ page: "people" }), label: "Fotos ansehen" }
@@ -698,7 +714,8 @@ const BackgroundTasksStatus: React.FC<{
     const unsubscribeImports = subscribeToTopic<ImportQueueState>("imports", (next) => {
       queueRevision.current += 1;
       const terminalIds = new Set(
-        next.jobs.filter((job) => TERMINAL_IMPORT_STATUSES.has(job.status)).map((job) => job.id),
+        next.jobs.filter((job) => TERMINAL_IMPORT_STATUSES.has(job.status) && !importWaitsForFaceAnalysis(job))
+          .map((job) => job.id),
       );
       if (knownImportTerminalIds.current) {
         const newlyFinished = [...terminalIds].filter((id) => !knownImportTerminalIds.current?.has(id));
@@ -827,10 +844,9 @@ const BackgroundTasksStatus: React.FC<{
   const attentionNotes = localActivities.filter((task) => task.controlState === "terminal" && task.tone === "attention");
   const passiveNotes = localActivities.filter((task) => task.controlState === "terminal" && task.tone !== "attention");
 
+  const importTasks = useMemo(() => queue?.jobs.map(importTask) ?? [], [queue]);
   const activeTasks = useMemo(() => {
-    const tasks = queue?.jobs
-      .filter((job) => !TERMINAL_IMPORT_STATUSES.has(job.status))
-      .map(importTask) ?? [];
+    const tasks = importTasks.filter((task) => task.controlState !== "terminal");
     if (clustering && ["queued", "running", "paused", "cancelling"].includes(clustering.status)) {
       tasks.push(autoClusterTask(clustering));
     }
@@ -842,19 +858,17 @@ const BackgroundTasksStatus: React.FC<{
       tasks.push(thumbnailTask(thumbnails));
     }
     return tasks.concat(libraryTasks, localActivities.filter((task) => task.controlState !== "terminal"));
-  }, [clustering, queue, thumbnails, libraryTasks, localActivities]);
+  }, [clustering, importTasks, thumbnails, libraryTasks, localActivities]);
 
   const history = useMemo(() => {
     if (!open) return [];
-    const imported = queue?.jobs
-      .filter((job) => TERMINAL_IMPORT_STATUSES.has(job.status))
-      .map(importTask) ?? [];
+    const imported = importTasks.filter((task) => task.controlState === "terminal");
     const byId = new Map<string, BackgroundTaskView>();
     [...imported, ...sessionHistory].forEach((entry) => byId.set(entry.id, entry));
     return [...byId.values()]
       .sort((left, right) => (right.finishedAt ?? "").localeCompare(left.finishedAt ?? ""))
       .slice(0, 8);
-  }, [open, queue, sessionHistory]);
+  }, [open, importTasks, sessionHistory]);
 
   // Waiting for the automatic restart is shown, but does not count as running work (trigger, announcements).
   const restartingTask = useMemo(

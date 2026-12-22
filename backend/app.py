@@ -524,10 +524,14 @@ def _publish_imports(*, library_replaced: bool = False) -> None:
         snapshot, progress=not library_replaced and bool(snapshot.get("running_count")),
     )
     event_hub.publish("imports", snapshot)
+    parked_face_jobs = sum(
+        job.get("status") == "paused" and bool(job.get("face_analysis_only"))
+        for job in snapshot.get("jobs", ())
+    )
     busy = bool(
         snapshot.get("running_count")
         or snapshot.get("queued_count")
-        or snapshot.get("paused_count")
+        or (snapshot.get("paused_count") or 0) > parked_face_jobs
     )
     current_progress = {
         str(job.get("id")): (
@@ -4061,6 +4065,8 @@ def _group_image_rows(
                 "is_favorite": bool("is_favorite" in r.keys() and r["is_favorite"]),
                 "faces": [],
             }
+            if "face_analysis_pending" in r.keys() and r["face_analysis_pending"]:
+                images[image_id]["face_analysis_pending"] = True
 
         # A photo without visible faces still belongs to the library.
         if r["face_id"] is None:

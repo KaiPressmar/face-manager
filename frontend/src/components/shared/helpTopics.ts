@@ -31,7 +31,7 @@ const openReview = { destination: "review", label: "Gesichter prüfen öffnen" }
 export const introduction: readonly HelpStep[] = [
   {
     title: "Bilder hinzufügen",
-    text: "Wähle einen oder mehrere Bilderordner. Face Manager fügt die Fotos deiner Bibliothek hinzu und sucht im Hintergrund nach Gesichtern.",
+    text: "Wähle einen oder mehrere Bilderordner. Ohne Gesichtsmodell fügt Face Manager die Fotos trotzdem hinzu. Nach der Einrichtung kannst du die Gesichtsanalyse unter „Aktivitäten“ starten.",
     anchors: ["import"],
     action: openImport,
   },
